@@ -29,6 +29,13 @@ import {
 import { formatMoney } from "@/lib/crm/money";
 import { holdMatchesPart, holdsForPart, sameIbanBlocked, sepaCoversMessage, sepaIntentBlocksPart } from "@/lib/crm/sepa-hold";
 import { cancelOrphanSepaIntents, claimSepaLock, releaseSepaLock, syncSepaIntent } from "@/lib/crm/sepa-ledger";
+import { canManageSharedCompany, decideSharedCollection } from "@/lib/crm/shared-company";
+import {
+  claimSharedCompanyLock,
+  loadSharedPayContext,
+  releaseSharedCompanyLock,
+  stampSharedCompany,
+} from "@/lib/crm/shared-company-store";
 import type { PayerKind } from "@/lib/crm/payer";
 import type { StayPayMethod } from "@/lib/crm/stripe-pay";
 import type Stripe from "stripe";
@@ -75,7 +82,9 @@ async function alertPay(customerId: string, summary: string) {
 export async function POST(request: Request) {
   const auth = await requireCustomer();
   if (auth instanceof NextResponse) return auth;
-  if (isCompanyMember(auth.customer)) {
+  const payAdmin = createServiceClient();
+  const sharedPay = await loadSharedPayContext(payAdmin, auth.customer.id).catch(() => null);
+  if (isCompanyMember(auth.customer) && !canManageSharedCompany(sharedPay?.role)) {
     return jsonError("Le règlement se fait depuis le compte qui porte l’encours.", 403);
   }
   if (clientHidesPrices(auth.customer)) {
@@ -104,6 +113,7 @@ export async function POST(request: Request) {
   let companyId: string | null = null;
   let mention = pooled ? "Reste à régler" : encoursPartLabel(payer || "personal", payer === "company" ? view.soleCompanyName : null);
 
+  let useShared = false;
   if (view.pockets?.length && (funding || payer === "company")) {
     if (!funding) return jsonError("Choisissez le compte à régler.");
     const pocket = view.pockets.find(
@@ -123,6 +133,21 @@ export async function POST(request: Request) {
       }
       return jsonError(PAY_COPY.pocketEmpty);
     }
+  } else if (sharedPay && payer === "company" && !funding) {
+    const sharedIban = savedSepaIban("company", sharedPay.serverIban);
+    const decision = decideSharedCollection({
+      role: sharedPay.role,
+      method,
+      legalName: sharedPay.legalName,
+      statement: sharedPay.statement,
+      mandate: sharedPay.mandate,
+      hold: sharedPay.hold,
+      ibanReady: !("error" in sharedIban),
+    });
+    if (!decision.ok) return jsonError(decision.error, decision.status);
+    amount = decision.amount;
+    mention = decision.mention;
+    useShared = true;
   } else if (!pooled) {
     const blocked = ledgerPayBlock({
       payer: payer || "personal",
@@ -246,7 +271,9 @@ export async function POST(request: Request) {
   }
 
   if (method === "sepa_debit") {
-    const saved = savedSepaIban(partPayer, auth.customer.iban);
+    const saved = useShared && sharedPay
+      ? savedSepaIban("company", sharedPay.serverIban)
+      : savedSepaIban(partPayer, auth.customer.iban);
     if ("error" in saved) {
       await notePay({
         customerId: auth.customer.id,
@@ -288,15 +315,29 @@ export async function POST(request: Request) {
     const ip = acceptIp(request);
     if (!ip) return jsonError(PAY_COPY.sepaNoConnection);
     const stripe = getStripe()!;
-    const admin = createServiceClient();
+    const admin = payAdmin;
+    let sharedLocked = false;
+    if (useShared && sharedPay) {
+      sharedLocked = await claimSharedCompanyLock(admin, {
+        companyId: sharedPay.companyId,
+        customerId: ledgerCustomerId,
+        amount,
+        currency: view.currency,
+      });
+      if (!sharedLocked) return jsonError(sepaAlreadyMessage(amountLabel), 409);
+    }
     let stripeCustomerId: string;
     try {
       stripeCustomerId = await ensureStripeCustomer(stripe, admin, auth.customer);
     } catch {
+      if (sharedLocked && sharedPay) await releaseSharedCompanyLock(admin, sharedPay.companyId);
       return jsonError(PAY_COPY.stripeCustomer, 502);
     }
     const holder =
-      (payer === "company" ? view.soleCompanyName : null) || customerFullName(auth.customer) || "Client";
+      (useShared && sharedPay ? sharedPay.legalName : null) ||
+      (payer === "company" ? view.soleCompanyName : null) ||
+      customerFullName(auth.customer) ||
+      "Client";
     const locked = await claimSepaLock(admin, {
       customerId: ledgerCustomerId,
       payer: partPayer,
@@ -304,7 +345,10 @@ export async function POST(request: Request) {
       amount,
       currency: view.currency,
     });
-    if (!locked) return jsonError(sepaAlreadyMessage(amountLabel), 409);
+    if (!locked) {
+      if (sharedLocked && sharedPay) await releaseSharedCompanyLock(admin, sharedPay.companyId);
+      return jsonError(sepaAlreadyMessage(amountLabel), 409);
+    }
     try {
       const outcome = await confirmSepaDebit({
         stripe,
@@ -317,6 +361,7 @@ export async function POST(request: Request) {
         customerId: ledgerCustomerId,
         payer: partPayer,
         companyId: companyId || "",
+        sharedCompanyId: useShared && sharedPay ? sharedPay.companyId : "",
         mention,
         reference,
         nonce,
@@ -334,6 +379,9 @@ export async function POST(request: Request) {
         try {
           const intent = await stripe.paymentIntents.retrieve(outcome.paymentIntentId, { expand: ["latest_charge"] });
           const synced = await syncSepaIntent(admin, intent, { customerId: ledgerCustomerId });
+          if (useShared && sharedPay && outcome.paymentIntentId) {
+            await stampSharedCompany(admin, outcome.paymentIntentId, sharedPay.companyId);
+          }
           if (!synced.ok) console.error("[sepa] réserve", outcome.paymentIntentId);
           const listed = await stripe.paymentIntents.list({ customer: stripeCustomerId, limit: 20 });
           await cancelOrphanSepaIntents(stripe, listed.data);
@@ -412,6 +460,7 @@ export async function POST(request: Request) {
       );
       return jsonError(message, 502);
     } finally {
+      if (sharedLocked && sharedPay) await releaseSharedCompanyLock(admin, sharedPay.companyId);
       await releaseSepaLock(admin, { customerId: ledgerCustomerId, payer: partPayer, companyId: companyId || "" });
     }
   }
@@ -481,6 +530,7 @@ async function confirmSepaDebit(input: {
   customerId: string;
   payer: PayerKind;
   companyId: string;
+  sharedCompanyId?: string;
   mention: string;
   reference: string;
   nonce: string | null;
@@ -537,6 +587,7 @@ async function confirmSepaDebit(input: {
         crm_customer_id: input.customerId,
         payer_kind: input.payer,
         billing_company_id: input.companyId,
+        shared_company_id: input.sharedCompanyId || "",
         pay_method: "sepa_debit",
         pay_mention: input.mention,
         reference: input.reference,

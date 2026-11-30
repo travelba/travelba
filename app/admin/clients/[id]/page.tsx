@@ -8,6 +8,8 @@ import { requireStaffPage } from "@/lib/crm/auth";
 import { CustomerEditor } from "@/components/admin/CustomerEditor";
 import { openPersonalDossiers } from "@/lib/crm/company-dossiers";
 import { TwinAccountPanel } from "@/components/admin/TwinAccountPanel";
+import { SharedCompanyBlock } from "@/components/admin/SharedCompanyBlock";
+import { staffCompanyViews } from "@/lib/crm/shared-company-store";
 import { HotelAccessCard } from "@/components/admin/HotelAccessCard";
 import { HotelDirectDesk, type DirectDeskStay } from "@/components/admin/HotelDirectDesk";
 import { CLIENT_PHASE_LABEL, type ClientPhase } from "@/lib/crm/hotel-direct";
@@ -365,6 +367,7 @@ export default async function AdminClientDetailPage({ params }: Props) {
       <div className="grid items-start gap-5 xl:grid-cols-[minmax(0,1fr)_22rem]">
         <div className="min-w-0 space-y-5">
       <TwinAccounts customerId={c.id} customerName={customerFullName(c)} />
+      <SharedCompanies customerId={c.id} />
       <CustomerEditor
         key={c.updated_at}
         customer={c}
@@ -611,6 +614,16 @@ export default async function AdminClientDetailPage({ params }: Props) {
       </div>
     </div>
   );
+}
+
+async function SharedCompanies({ customerId }: { customerId: string }) {
+  let companies: Awaited<ReturnType<typeof staffCompanyViews>> = [];
+  try {
+    companies = await staffCompanyViews(createServiceClient(), customerId);
+  } catch {
+    companies = [];
+  }
+  return <SharedCompanyBlock companies={companies} />;
 }
 
 async function TwinAccounts({ customerId, customerName }: { customerId: string; customerName: string }) {

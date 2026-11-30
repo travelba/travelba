@@ -35,6 +35,7 @@ Légende : **couvert** = le geste admin a déjà un outil. **ajouté** = outil d
 | Compte en veille, IBAN, téléphone secondaire | partiel : pas de champ dédié sur `mettre_a_jour_client` |
 | Retirer un accompagnateur de la fiche | `supprimer_compagnon` (`confirmer` = nom complet) — ajouté. Réservé aux administrateurs. Pièces d’identité et fichiers compris. S’il est voyageur, refus en listant les dossiers, sauf `retirer_des_dossiers` true (lignes voyageur seulement). Réservations, paiements, factures et grand livre inchangés |
 | Compte jumeau | `compte_jumeau` — ajouté. Sans `confirmer`, aperçu. `confirmer` true lie ou délie. Aucun message. `fiche_client` et `chercher_clients` exposent `jumeaux` |
+| Société partagée | `gerer_societe_partagee` — ajouté. Membres et rôles par identifiant de fiche. `fiche_client` et `grand_livre` montrent la société, le mandat et quatre caractères du RIB au plus. Aucun prélèvement lancé ici |
 | Zéro frais | `mettre_a_jour_client` `zero_frais` — ajouté. Retire les frais automatiques des dossiers non facturés de la fiche propriétaire |
 
 ## Dossiers et cartes

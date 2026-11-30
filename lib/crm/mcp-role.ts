@@ -184,6 +184,7 @@ export const MCP_TOOL_GATES: Record<string, McpToolGate> = {
   completer_inscription: "review_signups",
   creer_invitation: "review_signups",
   lister_parrainages: "review_signups",
+  gerer_societe_partagee: "edit_finances",
 };
 
 export type McpStaffGate = {

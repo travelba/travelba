@@ -53,6 +53,7 @@ import {
 import { lireFicheHotel } from "@/lib/crm/hotel-enrich";
 import { enrichirHotel } from "@/lib/crm/hotel-web-run";
 import { inviteClientAccess, setCompanyRole, updateCompanionIdentity, updateHolderProfile } from "@/lib/crm/mcp-account";
+import { gererSocietePartagee } from "@/lib/crm/shared-company-mcp";
 import { updateVoyageur } from "@/lib/crm/traveler-update";
 import { setSpouseTravelWhatsapp } from "@/lib/crm/travel-whatsapp-toggle";
 import { readReservationLittleEmperors } from "@/lib/crm/mcp-le";
@@ -171,7 +172,7 @@ import { societeDepense } from "@/lib/crm/mcp-expense-company";
 import { attachPostedCredit, payerKindFromInput } from "@/lib/crm/attach-credit";
 
 /** Plafond = nombre d’outils. Le relever dans le même changement qu’un outil nouveau. */
-export const MCP_TOOL_CAP = 169;
+export const MCP_TOOL_CAP = 170;
 
 async function attachCreditFromRegistry(args: Record<string, unknown>) {
   const id = [args.id, args.mouvement_id].find((value) => typeof value === "string" && value.trim());
@@ -423,7 +424,7 @@ export const MCP_TOOLS: ToolDef[] = [
   {
     name: "fiche_client",
     description:
-      "Fiche d’un client : coordonnées, toutes les sociétés de facturation (societes : identifiant, raison sociale, SIRET, identifiant d’entreprise, TVA ou numéro fiscal, e-mail, adresse, code postal, ville, pays en code ISO, principale ; pas de téléphone sur la société), encours (signe brut), pièces à échéance (type et date, jamais le numéro), fidelite (programme et numéro du titulaire), compagnons (lien et fidelite), masquer_prix (vrai si l’espace client ne reçoit plus les montants), zero_frais (vrai si cette fiche ne reçoit plus de frais automatiques), jumeaux (id et nom, accès séparés, mêmes dossiers). id ou q.",
+      "Fiche d’un client : coordonnées, toutes les sociétés de facturation (societes : identifiant, raison sociale, SIRET, identifiant d’entreprise, TVA ou numéro fiscal, e-mail, adresse, code postal, ville, pays en code ISO, principale ; pas de téléphone sur la société), societe_partagee (raison sociale, rôle, mandat, quatre caractères du RIB au plus, membres et dépenses, sans carnet), encours (signe brut), pièces à échéance (type et date, jamais le numéro), fidelite (programme et numéro du titulaire), compagnons (lien et fidelite), masquer_prix (vrai si l’espace client ne reçoit plus les montants), zero_frais (vrai si cette fiche ne reçoit plus de frais automatiques), jumeaux (id et nom, accès séparés, mêmes dossiers). id ou q.",
     input: { id, q },
     run: (args: ToolArgs) => readFicheClient({ id: str(args, "id"), q: str(args, "q") }),
   },
@@ -521,7 +522,7 @@ export const MCP_TOOLS: ToolDef[] = [
   {
     name: "grand_livre",
     description:
-      "Encours et derniers mouvements d’un client. Positif = avoir, négatif = reste à payer. prelevements_sepa liste un prélèvement déjà à la banque : le solde affiché est réduit de ce montant, ce n’est pas un encaissement. Un débit de séjour porte voyageurs : les noms cochés sur la carte, sinon les voyageurs du dossier. credits liste les crédits Revolut, Stripe et virements saisis encore rattachés (id, montant, paiement_id) pour remettre_non_rattache. id ou q. Lecture seule.",
+      "Encours et derniers mouvements d’un client. Positif = avoir, négatif = reste à payer. prelevements_sepa liste un prélèvement déjà à la banque : le solde affiché est réduit de ce montant, ce n’est pas un encaissement. societe_partagee donne l’encours de la société, le mandat et quatre caractères du RIB au plus, avec les dépenses par membre, sans le carnet. Un débit de séjour porte voyageurs : les noms cochés sur la carte, sinon les voyageurs du dossier. credits liste les crédits Revolut, Stripe et virements saisis encore rattachés (id, montant, paiement_id) pour remettre_non_rattache. id ou q. Lecture seule.",
     input: { id, q, page: listPage, limite: listLimit },
     run: (args: ToolArgs) => readGrandLivre({ id: str(args, "id"), q: str(args, "q"), ...pageOf(args) }),
   },
@@ -3378,6 +3379,31 @@ export const MCP_TOOLS: ToolDef[] = [
       "Parrainages par parrain : code, nombre en attente, nombre validés, note de récompense. Aucun mouvement d’argent. Réservé aux administrateurs. Le droit peut être ouvert au rôle manager.",
     input: {},
     run: () => listerParrainages(),
+  },
+  {
+    name: "gerer_societe_partagee",
+    write: true,
+    description:
+      "Société partagée : membres et rôles. societe_id. action lire, ajouter, role ou depart. client_id est l’identifiant de fiche : un nom, même unique, ne rattache personne. Sans confirmer, aperçu, rien n’est écrit. Un départ pose la date de fin : les dossiers déjà à la société restent, les nouveaux sont particuliers par défaut. Le RIB n’est pas renvoyé, au plus quatre caractères. Aucun prélèvement n’est lancé.",
+    input: {
+      societe_id: z.string().trim().max(80).describe("Identifiant de la société partagée"),
+      client_id: z.string().trim().max(80).optional().describe("Identifiant de la fiche. Obligatoire pour ajouter, changer le rôle ou le départ"),
+      nom: z.string().trim().max(120).optional().describe("Ignoré pour le rattachement. Un homonyme se rattache par client_id"),
+      role: z.string().trim().max(40).optional().describe("admin_payeur, co_admin ou membre"),
+      action: z.enum(["lire", "ajouter", "role", "depart"]).optional().describe("lire par défaut"),
+      plafond: z.number().optional().describe("Plafond de dépense en euros, vide pour l’effacer"),
+      confirmer: z.boolean().optional().describe("true pour écrire. Sans true : aperçu"),
+    },
+    run: (args) =>
+      gererSocietePartagee({
+        societe_id: str(args, "societe_id"),
+        client_id: str(args, "client_id"),
+        nom: str(args, "nom"),
+        role: str(args, "role"),
+        action: str(args, "action"),
+        plafond: typeof args.plafond === "number" ? args.plafond : undefined,
+        confirmer: flag(args, "confirmer"),
+      }),
   },
 ];
 

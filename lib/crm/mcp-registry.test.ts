@@ -172,6 +172,7 @@ const EXPECTED = [
   "completer_inscription",
   "creer_invitation",
   "lister_parrainages",
+  "gerer_societe_partagee",
 ];
 
 const WRITE_TOOLS = [
@@ -302,6 +303,7 @@ const WRITE_TOOLS = [
   "refuser_inscription",
   "completer_inscription",
   "creer_invitation",
+  "gerer_societe_partagee",
 ];
 
 test("mcp tools stay unique, named, and under the cap", () => {

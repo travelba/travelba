@@ -379,6 +379,15 @@ export const CLIENT_SPACE_ACTIONS: ClientSpaceAction[] = [
     rule: "Pas l’e-mail de connexion. Pas le rôle société, pas le plafond. L’IBAN n’est pas répété.",
   },
   {
+    id: "rib_societe",
+    page: "/mon-compte/profil/facturation",
+    route: "/api/client/societe/[id]/rib",
+    method: "PATCH",
+    client: "Enregistre le RIB de la société partagée.",
+    concierge: "rib_societe",
+    rule: "Admin ou co-admin seulement. L’IBAN n’est pas répété : quatre caractères au plus. Il sert à toute l’équipe, jamais à la part particulier.",
+  },
+  {
     id: "enregistrer_carte",
     page: "/mon-compte/profil/facturation",
     route: "/api/client/stripe/setup-intent",
