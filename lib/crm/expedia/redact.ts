@@ -4,9 +4,7 @@ export function redactExpedia(value: unknown): unknown {
     return value
       .replace(/EAN APIKey=[^,\s"]+/gi, "EAN APIKey=***")
       .replace(/Signature=[^,\s"]+/gi, "Signature=***")
-      .replace(/([?&]token=)[^&\s"]+/gi, "$1***")
-      .replace(/\b\d{13,19}\b/g, "****")
-      .replace(/("security_code"\s*:\s*")[^"]+"/gi, '$1***"');
+      .replace(/([?&]token=)[^&\s"]+/gi, "$1***");
   }
   if (Array.isArray(value)) return value.map(redactExpedia);
   if (value && typeof value === "object") {

@@ -292,9 +292,13 @@ export async function runProfileBookCycle(input: { profileId: ExpediaProfileId; 
   let retrieved = false;
   let cancelled = false;
   const links = bookedBody.links && typeof bookedBody.links === "object" ? (bookedBody.links as Record<string, { href?: string }>) : {};
+  let cancelHref = links.cancel?.href || null;
   if (itineraryId && links.retrieve?.href) {
     const got = await callExpedia({ method: "GET", href: links.retrieve.href, customerIp: input.customerIp, testHeader: "standard" });
     retrieved = got.status >= 200 && got.status < 300;
+    const gotBody = got.data && typeof got.data === "object" ? (got.data as Record<string, unknown>) : {};
+    const gotLinks = gotBody.links && typeof gotBody.links === "object" ? (gotBody.links as Record<string, { href?: string }>) : {};
+    if (!cancelHref && gotLinks.cancel?.href) cancelHref = gotLinks.cancel.href;
     exchanges.push({
       profileId: profile.id,
       step: "retrieve",
@@ -302,11 +306,11 @@ export async function runProfileBookCycle(input: { profileId: ExpediaProfileId; 
       path: "/itineraries",
       status: got.status,
       request: { test: "standard" },
-      response: redactExpedia({ http: got.status }),
+      response: redactExpedia({ http: got.status, links: Object.keys(gotLinks).slice(0, 8) }),
     });
   }
-  if (links.cancel?.href) {
-    const gone = await callExpedia({ method: "DELETE", href: links.cancel.href, customerIp: input.customerIp, testHeader: "standard" });
+  if (cancelHref) {
+    const gone = await callExpedia({ method: "DELETE", href: cancelHref, customerIp: input.customerIp, testHeader: "standard" });
     cancelled = gone.status >= 200 && gone.status < 300;
     exchanges.push({
       profileId: profile.id,
