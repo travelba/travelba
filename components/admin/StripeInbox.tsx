@@ -14,7 +14,7 @@ import { Icon } from "@/components/crm/icons";
 import { customerPickLabel, type PickableCustomer } from "@/lib/crm/customer-search";
 import {
   emptyPaymentTarget,
-  paymentTargetReady,
+  paymentTargetError,
   PaymentTargetFields,
   type PaymentTargetValue,
 } from "@/components/admin/PaymentTargetFields";
@@ -163,9 +163,10 @@ export function StripeInbox({
       return "Choisissez le client à créditer.";
     }
     const link = linkFor[id] || emptyPaymentTarget();
-    if (!paymentTargetReady(link)) {
-      setError("Choisissez le dossier et le payeur.");
-      return "Choisissez le dossier et le payeur.";
+    const targetError = paymentTargetError(link, { bookingOptional: true });
+    if (targetError) {
+      setError(targetError);
+      return targetError;
     }
     const ok = await post(
       id,
@@ -291,6 +292,7 @@ export function StripeInbox({
                           value={linkFor[row.id] || emptyPaymentTarget()}
                           onChange={(next) => setLinkFor((current) => ({ ...current, [row.id]: next }))}
                           disabled={rowBusy === row.id}
+                          bookingOptional
                         />
                       </div>
                     ) : null}

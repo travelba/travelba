@@ -4,6 +4,7 @@ import { assertStaffPermission } from "@/lib/crm/agency-guard";
 import { recordAgencyJournal } from "@/lib/crm/agency-log";
 import { jsonError, requireStaff } from "@/lib/crm/auth";
 import { isUuid } from "@/lib/crm/ids";
+import { creditTargetError } from "@/lib/crm/credit-target";
 import { applyRevolutToCustomer, refuseRevolutInbox } from "@/lib/crm/revolut-match";
 import { attachOutgoing, TripCostError } from "@/lib/crm/trip-costs-db";
 import { createServiceClient } from "@/lib/supabase/admin";
@@ -69,8 +70,11 @@ export async function POST(request: Request, ctx: Ctx) {
   const bookingId = typeof body?.booking_id === "string" ? body.booking_id : "";
   const payerKind = body?.payer_kind === "company" || body?.payer_kind === "personal" ? body.payer_kind : null;
   if (body?.lier === true) {
-    if (!bookingId || !payerKind) return jsonError("Choisissez le dossier et le payeur.");
-    if (payerKind === "company" && !billingCompanyId) return jsonError("Choisissez la société.");
+    const targetError = creditTargetError(
+      { bookingId, payerKind, companyId: billingCompanyId },
+      { bookingOptional: true }
+    );
+    if (targetError) return jsonError(targetError);
   }
   const result = await applyRevolutToCustomer(admin, movement, customerId, billingCompanyId, {
     bookingId: bookingId || null,

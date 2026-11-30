@@ -352,6 +352,67 @@ describe("revolut-match", () => {
     assert.equal(inserts[0]?.row.billing_company_id, undefined);
   });
 
+  it("crédite avec un dossier, ou seulement le payeur", async () => {
+    const inserts: { table: string; row: Record<string, unknown> }[] = [];
+    const admin = {
+      from(table: string) {
+        return {
+          insert(payload: Record<string, unknown>) {
+            inserts.push({ table, row: payload });
+            const result = { data: { id: `tx-${inserts.length}`, ...payload }, error: null };
+            return {
+              select() {
+                return { single: async () => result };
+              },
+            };
+          },
+          update() {
+            return { eq: async () => ({ error: null }) };
+          },
+          select() {
+            const chain = {
+              eq() {
+                return chain;
+              },
+              then(resolve: (value: { data: unknown; error: null }) => void) {
+                resolve({ data: [], error: null });
+              },
+            };
+            return chain;
+          },
+        };
+      },
+    };
+    const dossier = "33333333-3333-4333-8333-333333333333";
+    const societe = "11111111-1111-4111-8111-111111111111";
+    const withBooking = await applyRevolutToCustomer(
+      admin,
+      row({ id: "inbox-dossier", revolut_transaction_id: "rev-dossier", amount: 2100 }),
+      "customer-1",
+      null,
+      { bookingId: dossier, payerKind: "personal", companyId: null }
+    );
+    assert.equal(withBooking.ok, true);
+    assert.equal(inserts[0]?.row.booking_id, dossier);
+    assert.equal(inserts[0]?.row.payer_kind, "personal");
+    assert.equal(inserts[0]?.row.billing_company_id, undefined);
+    assert.equal(inserts[0]?.row.amount, 2100);
+
+    const accountOnly = await applyRevolutToCustomer(
+      admin,
+      row({ id: "inbox-compte", revolut_transaction_id: "rev-compte", amount: 2100 }),
+      "customer-1",
+      societe,
+      { bookingId: null, payerKind: "company", companyId: societe }
+    );
+    assert.equal(accountOnly.ok, true);
+    assert.equal(inserts[1]?.row.booking_id, null);
+    assert.equal(inserts[1]?.row.payer_kind, "company");
+    assert.equal(inserts[1]?.row.billing_company_id, societe);
+    assert.equal(inserts[1]?.row.customer_id, "customer-1");
+    assert.equal(inserts[1]?.row.direction, "credit");
+  });
+
   it("deux comptes : le virement attend le choix, puis se pose sur le compte indiqué", async () => {
     const inserts: { table: string; row: Record<string, unknown> }[] = [];
     const companies = [

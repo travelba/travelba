@@ -1,5 +1,6 @@
 import { NextResponse } from "next/server";
 import { jsonError, requireStaff } from "@/lib/crm/auth";
+import { creditTargetError } from "@/lib/crm/credit-target";
 import { applyStripeToCustomer, refuseStripeInbox } from "@/lib/crm/stripe-match";
 import { createServiceClient } from "@/lib/supabase/admin";
 import type { CrmStripeTransaction } from "@/lib/crm/types";
@@ -31,8 +32,11 @@ export async function POST(request: Request, ctx: Ctx) {
   const payerKind = body?.payer_kind === "company" || body?.payer_kind === "personal" ? body.payer_kind : null;
   const companyId = typeof body?.billing_company_id === "string" ? body.billing_company_id : null;
   if (body?.lier === true) {
-    if (!bookingId || !payerKind) return jsonError("Choisissez le dossier et le payeur.");
-    if (payerKind === "company" && !companyId) return jsonError("Choisissez la société.");
+    const targetError = creditTargetError(
+      { bookingId, payerKind, companyId },
+      { bookingOptional: true }
+    );
+    if (targetError) return jsonError(targetError);
   }
   const result = await applyStripeToCustomer(admin, movement, customerId, {
     bookingId: bookingId || null,
