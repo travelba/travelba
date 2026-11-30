@@ -4,6 +4,7 @@ import { companyLabelForTransaction } from "@/lib/crm/billing-companies";
 import { CUSTOMER_NAME_SELECT, type CustomerNameRow } from "@/lib/crm/customer-search";
 import { wireAccountChoices } from "@/lib/crm/funding-wallet";
 import { formatDateFr, formatMoney, postedLedgerTotals } from "@/lib/crm/money";
+import { listCompanyEncours } from "@/lib/crm/shared-company-store";
 import { stripeConfigured, stripeWebhookConfigured } from "@/lib/crm/stripe";
 import { customerFullName, visibleServiceCopy, type CrmBillingCompany, type CrmTransaction } from "@/lib/crm/types";
 import type { SupabaseClient } from "@supabase/supabase-js";
@@ -44,6 +45,7 @@ export async function GrandLivrePanel({ supabase }: { supabase: SupabaseClient }
   const { credits } = postedLedgerTotals(posted);
   const { debits } = postedLedgerTotals(expenseRows);
   const names = new Map(nameRows.map((customer) => [customer.id, customerFullName(customer)]));
+  const companiesEncours = await listCompanyEncours(supabase).catch(() => []);
 
   return (
     <div className="min-w-0">
@@ -65,6 +67,23 @@ export async function GrandLivrePanel({ supabase }: { supabase: SupabaseClient }
           <p className="mt-1 break-words font-display text-lg font-bold leading-tight sm:text-xl">{formatMoney(debits)}</p>
         </div>
       </div>
+      {companiesEncours.length ? (
+        <section className="mt-4">
+          <h2 className="mb-2 font-display text-lg font-bold text-[var(--admin-navy)]">Encours par société</h2>
+          <ul className="grid gap-2 sm:grid-cols-2">
+            {companiesEncours.map((company) => (
+              <li key={company.id} className="rounded-2xl border border-[#e5e3dc] bg-white px-4 py-3">
+                <p className="text-sm font-semibold text-[var(--admin-navy)]">{company.legalName}</p>
+                <p className="mt-1 font-display text-xl font-bold text-[var(--admin-navy)]">{formatMoney(company.balance, company.currency)}</p>
+                <p className="mt-1 text-xs text-muted">
+                  {company.mandateLabel}
+                  {company.ibanLast4 ? ` · ····${company.ibanLast4}` : ""}
+                </p>
+              </li>
+            ))}
+          </ul>
+        </section>
+      ) : null}
       {!stripeReady ? (
         <p className="mt-4 rounded-2xl border border-dashed border-[var(--border)] bg-white/70 px-4 py-3 text-sm text-muted">
           Cartes Stripe non ouvertes. Les virements Revolut et la saisie d’un virement suffisent.

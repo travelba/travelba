@@ -3,7 +3,9 @@ import type { CreateBookingInput } from "@/lib/crm/admin-schemas";
 import { ledgerWarning, nextBookingReference, parseIncludeInLedger, syncBookingLedger } from "@/lib/crm/bookings";
 import { resolveBillingCustomerId } from "@/lib/crm/company-role";
 import { dbErrorMessage, type DbErrorLike } from "@/lib/crm/db-error";
+import { missingDbColumn } from "@/lib/crm/optional-column";
 import { assignPayer, defaultPayer, resolveFeesFollowStay, type PayerCompany } from "@/lib/crm/payer";
+import { applySharedPayer, sharedMembershipState } from "@/lib/crm/shared-company-store";
 import { shownClientNote } from "@/lib/crm/public-booking";
 import type { CrmBooking, CrmCustomer } from "@/lib/crm/types";
 
@@ -57,10 +59,16 @@ export async function createStaffBooking(
     .order("sort_order");
   if (companyError) dbFail(companyError, 500, "Société introuvable.");
   const companies = (companyRows || []) as PayerCompany[];
-  const payer = body.payer_kind
-    ? assignPayer({ payerKind: body.payer_kind, companyId: body.billing_company_id, companies })
+  const explicit = body.payer_kind === "company" || body.payer_kind === "personal" ? body.payer_kind : null;
+  const basePayer = explicit
+    ? assignPayer({ payerKind: explicit, companyId: body.billing_company_id, companies })
     : defaultPayer(companies);
-  if ("error" in payer) throw new StaffWriteError(payer.error);
+  if ("error" in basePayer) throw new StaffWriteError(basePayer.error);
+  const state = await sharedMembershipState(supabase, customerId).catch(() => ({
+    membership: "none" as const,
+    companyId: null,
+  }));
+  const payer = applySharedPayer(basePayer, { explicit, state });
   let reference: string;
   try {
     reference = await nextBookingReference(referenceFrom);
@@ -68,9 +76,7 @@ export async function createStaffBooking(
     console.error("[bookings] reference:", err);
     throw new StaffWriteError("Impossible de générer la référence du dossier. Réessayez.", 500);
   }
-  const { data, error } = await supabase
-    .from("crm_bookings")
-    .insert({
+  const row: Record<string, unknown> = {
       customer_id: customerId,
       billing_customer_id: billingCustomerId,
       billing_company_id: payer.billing_company_id,
@@ -94,9 +100,15 @@ export async function createStaffBooking(
       notes_client: shownClientNote(body.notes_client),
       notes_internal: body.notes_internal?.trim() || null,
       visible_to_client: false,
-    })
-    .select("*")
-    .single();
+    };
+  if (payer.company_id) row.company_id = payer.company_id;
+  let { data, error } = await supabase.from("crm_bookings").insert(row).select("*").single();
+  if (error && payer.company_id && missingDbColumn(error, "company_id")) {
+    delete row.company_id;
+    const again = await supabase.from("crm_bookings").insert(row).select("*").single();
+    data = again.data;
+    error = again.error;
+  }
   if (error || !data) dbFail(error, 400, "Dossier non créé.");
   const booking = data as CrmBooking;
   const ledgerWarningText = await ledgerWarning(`Dossier ${reference} créé`, () =>

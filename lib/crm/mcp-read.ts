@@ -18,6 +18,7 @@ import { findAttachBookingIds } from "@/lib/crm/attach-search-db";
 import { adminTodoLines } from "@/lib/crm/admin-todo";
 import { loadAutonomousDesk } from "@/lib/crm/hotel-auto-run";
 import { clientCreditLines } from "@/lib/crm/unmatch-credit";
+import { sharedCompaniesOf } from "@/lib/crm/shared-company-mcp";
 import { dossierFlightStamp } from "@/lib/crm/airport-time";
 import { flightCities, flightIata, hotelDisplayName } from "@/lib/crm/carnet";
 import { ticketTravelerNames } from "@/lib/crm/document-passengers";
@@ -719,6 +720,7 @@ export async function readFicheClient(input: { id?: string; q?: string }, admin 
     masquer_prix,
     zero_frais,
     societes: billingCompaniesPublic(companies.companies),
+    societe_partagee: await sharedCompaniesOf(admin, customer.id),
     en_veille: customer.on_hold === true,
     encours: wallets,
     pieces_a_echeance: pieces.map((doc) => pieceLine(doc)),
@@ -1173,6 +1175,7 @@ export async function readGrandLivre(input: { id?: string; q?: string; page?: nu
       lance_le: hold.launchedAt,
       reference: hold.paymentIntentId,
     })),
+    societe_partagee: await sharedCompaniesOf(admin, customer.id),
     devises: ledger.wallets.map((wallet) => ({
       devise: wallet.currency,
       solde: formatMoney(wallet.balanceValue, wallet.currency),

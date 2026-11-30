@@ -151,6 +151,7 @@ const PHRASES: Record<string, string> = {
   deplacer_piece_dossier: "Pièce déplacée vers un autre dossier",
   reprendre_facture_mb3m: "Facture MB3M reprise",
   creer_fiche_mb3m: "Fiche envoyée à MB3M",
+  gerer_societe_partagee: "Société partagée mise à jour",
   comptabilite_sortie: "Sortie fournisseur rapprochée",
   refuser_encaissement: "Encaissement refusé",
 };

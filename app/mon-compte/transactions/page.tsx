@@ -1,6 +1,7 @@
 import { redirect } from "next/navigation";
 import { AccountPage } from "@/components/account/AccountPage";
 import { ClientTransactionsPanel } from "@/components/account/ClientTransactionsPanel";
+import { SharedCompanyEncours } from "@/components/account/SharedCompanyEncours";
 import { EncoursPayment } from "@/components/account/EncoursPayment";
 import { createClient } from "@/lib/supabase/server";
 import { ensureCustomerForUser } from "@/lib/crm/auth";
@@ -10,6 +11,8 @@ import { ibanLast4 } from "@/lib/crm/billing";
 import { stripePublishableKey } from "@/lib/crm/stripe-publishable";
 import { siteConfig } from "@/lib/site";
 import { CLIENT_MONEY_NOTICE, clientHidesPrices } from "@/lib/crm/client-price-privacy";
+import { listSharedForCustomer, loadSharedDesk } from "@/lib/crm/shared-company-store";
+import { createServiceClient } from "@/lib/supabase/admin";
 
 export const metadata = { title: `Transactions — ${siteConfig.shortName}` };
 
@@ -23,6 +26,13 @@ export default async function TransactionsPage() {
   const hidePrices = clientHidesPrices(customer);
   console.time("[espace] transactions");
   const view = hidePrices ? null : await loadClientLedger(supabase, customer, "client", { reconcile: false });
+  const shared = hidePrices
+    ? []
+    : await Promise.all(
+        (await listSharedForCustomer(createServiceClient(), customer.id)).map((company) =>
+          loadSharedDesk(createServiceClient(), company.id, customer.id)
+        )
+      );
   console.timeEnd("[espace] transactions");
 
   return (
@@ -39,30 +49,35 @@ export default async function TransactionsPage() {
           {CLIENT_MONEY_NOTICE}
         </p>
       ) : (
+      <>
+      {shared.flatMap((desk) => (desk ? [<SharedCompanyEncours key={desk.company.id} company={desk.company} />] : []))}
       <ClientTransactionsPanel
         view={view}
         billingHref="/mon-compte/profil/facturation"
         statementEndpoint="/api/client/ledger/releve"
         payments={
           view.member ||
-          (view.owed.total <= 0 && !view.pockets?.some((pocket) => pocket.due >= 0.5)) ? null : (
+          (view.owed.total <= 0 &&
+            !view.pockets?.some((pocket) => pocket.due >= 0.5) &&
+            !shared.some((desk) => desk?.company.canManage && (desk.company.encours || 0) >= 0.5)) ? null : (
             <EncoursPayment
               compact
-              company={view.owed.company}
+              company={shared.find((desk) => desk?.company.canManage)?.company.encours ?? view.owed.company}
               personal={view.owed.personal}
               pooled={view.owed.pooled}
               total={view.owed.total}
               currency={view.currency}
-              soleCompanyName={view.soleCompanyName}
+              soleCompanyName={shared.find((desk) => desk?.company.canManage)?.company.legalName || view.soleCompanyName}
               stripeKey={stripePublishableKey()}
               pockets={view.pockets}
-              ibanLast4={ibanLast4(customer.iban)}
+              ibanLast4={shared.find((desk) => desk?.company.canManage)?.company.ibanLast4 || ibanLast4(customer.iban)}
               billingHref="/mon-compte/profil/facturation"
               holds={view.sepaHolds}
             />
           )
         }
       />
+      </>
       )}
     </div>
     </AccountPage>

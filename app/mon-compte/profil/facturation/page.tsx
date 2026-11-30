@@ -5,9 +5,12 @@ import { readVerifiedUser } from "@/lib/crm/verified-user";
 import { isCompanyMember } from "@/lib/crm/company-role";
 import { customerFullName, type CrmBillingCompany, type CrmCustomer } from "@/lib/crm/types";
 import { BillingForm } from "@/components/account/BillingForm";
+import { SharedCompanyRib } from "@/components/account/SharedCompanyRib";
 import { AccountPage } from "@/components/account/AccountPage";
 import { SepaInFlight } from "@/components/account/SepaInFlight";
 import { loadCustomerSepaState } from "@/lib/crm/sepa-ledger";
+import { listSharedForCustomer } from "@/lib/crm/shared-company-store";
+import { createServiceClient } from "@/lib/supabase/admin";
 
 export default async function FacturationPage() {
   const supabase = await createClient();
@@ -22,6 +25,7 @@ export default async function FacturationPage() {
     .eq("customer_id", customer.id)
     .order("sort_order");
   const companies = (companyRows || []) as CrmBillingCompany[];
+  const shared = await listSharedForCustomer(createServiceClient(), customer.id);
   const sepa = isCompanyMember(customer) ? { holds: [], failures: [] } : await loadCustomerSepaState(customer);
 
   let billingParent: CrmCustomer | null = null;
@@ -41,6 +45,7 @@ export default async function FacturationPage() {
         <p className="text-[10px] font-bold uppercase tracking-[0.14em] text-[#9e7e51]">Société</p>
         <h2 className="font-display text-2xl font-bold tracking-tight text-[var(--admin-navy)]">Facturation</h2>
       </div>
+      <SharedCompanyRib companies={shared} />
       {isCompanyMember(customer) ? (
         <section className="rounded-2xl border border-[#e5e3dc] bg-white p-4">
           <p className="text-[10px] font-bold uppercase tracking-wider text-[#9c7c4e]">
