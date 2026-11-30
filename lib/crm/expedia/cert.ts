@@ -275,7 +275,15 @@ export async function runProfileBookCycle(input: { profileId: ExpediaProfileId; 
     path: "/itineraries",
     status: booked.status,
     request: redactExpedia({ ...payload, payments: payload.payments.map((row) => ({ ...row, number: "****", security_code: "***" })) }),
-    response: redactExpedia({ http: booked.status, itinerary_id: itineraryId, type: bookedBody.type || null, errors }),
+    response: redactExpedia({
+      http: booked.status,
+      itinerary_id: itineraryId,
+      type: bookedBody.type || null,
+      message: typeof bookedBody.message === "string" ? bookedBody.message.slice(0, 240) : null,
+      keys: Object.keys(bookedBody).slice(0, 12),
+      errors,
+      detail: booked.status >= 400 ? bookedBody : undefined,
+    }),
   });
   let retrieved = false;
   let cancelled = false;
