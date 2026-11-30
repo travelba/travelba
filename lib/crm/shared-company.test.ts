@@ -7,8 +7,10 @@ import { redactMcp } from "./mcp-redact";
 import {
   JOHN_DALIA_IBAN_LAST4,
   JOHN_DALIA_SIRET,
+  REPRISE_WRITE_REFUSED,
   RIB_TO_RENEW,
   TEAM_RIB_NOTE,
+  applySharedCompanyReprise,
   assertNoFullIban,
   decideSharedCollection,
   maskIban,
@@ -20,6 +22,8 @@ import {
   resolveMemberById,
   scrubIbanText,
   sharedCompanyStatement,
+  type RepriseApplyResult,
+  type RepriseWorld,
   type SharedLine,
   type SharedMember,
 } from "./shared-company";
@@ -337,5 +341,259 @@ test("la reprise SQL est un aperçu par défaut et cite JOHN DALIA", () => {
   assert.match(migration, /bdcec465/);
   assert.match(migration, /0707/);
   assert.match(script, /crm_shared_company_reprise\(false\)/);
-  assert.equal(/^\s*select\s+\*\s+from\s+public\.crm_shared_company_reprise\(true\)/im.test(script), false);
+  assert.match(script, /crm_shared_company_reprise\(true, '53049523300021'\)/);
+  assert.equal(/^\s*select\s+\*\s+from\s+public\.crm_shared_company_reprise\(true/im.test(script), false);
+});
+
+const OTHER_COMPANIES = [
+  ["10000000000001", "MESSIKA GROUP"],
+  ["10000000000002", "BCS GROUP"],
+  ["10000000000003", "EXPONENTIEL"],
+  ["10000000000004", "TRESOLEND"],
+  ["10000000000005", "ACRC"],
+  ["10000000000006", "BETV CAPITAL"],
+] as const;
+
+function repriseFixture(iban: string | null = IBAN): RepriseWorld {
+  const others = OTHER_COMPANIES.map(([siret, legalName], index) => ({
+    id: `c${index}000000-dddd-4ddd-8ddd-dddddddddddd`,
+    customerId: `other-${index}`,
+    legalName,
+    siret,
+  }));
+  return {
+    companies: [
+      { id: "a56b13c7-aaaa-4aaa-8aaa-aaaaaaaaaaaa", customerId: JON, legalName: "JOHN DALIA", siret: "530 495 233 00021" },
+      { id: "ae1b0c08-bbbb-4bbb-8bbb-bbbbbbbbbbbb", customerId: BEN, legalName: "JOHN DALIA", siret: "53049523300021" },
+      { id: "ffffffff-ffff-4fff-8fff-ffffffffffff", customerId: JON, legalName: "JOHN DALIA", siret: "53049523300021" },
+      { id: "cccccccc-cccc-4ccc-8ccc-cccccccccccc", customerId: "other-client", legalName: "Sans siret", siret: null },
+      ...others,
+    ],
+    customers: [
+      { id: JON, iban },
+      { id: BEN, iban: "FR7600000000000000000000999" },
+    ],
+    bookings: [
+      { id: "b0143", reference: "TB-2026-0143", customerId: BEN, payerKind: "company" },
+      { id: "b0144", reference: "TB-2026-0144", customerId: BEN, payerKind: "company" },
+      { id: "b0145", reference: "TB-2026-0145", customerId: BEN, payerKind: "company" },
+      { id: "b0151", reference: "TB-2026-0151", customerId: BEN, payerKind: "company" },
+      { id: "b0146", reference: "TB-2026-0146", customerId: JON, payerKind: "company" },
+      { id: "b0272", reference: "TB-2026-0272", customerId: JON, payerKind: null },
+      { id: "b0199", reference: "TB-2026-0199", customerId: BEN, payerKind: "personal" },
+      { id: "b0999", reference: "TB-2026-0999", customerId: "other-0", payerKind: "company" },
+    ],
+    transactions: [
+      { id: "t0143", bookingId: "b0143", payerKind: "company" },
+      { id: "t0144", bookingId: "b0144", payerKind: "personal" },
+      { id: "t0272", bookingId: "b0272", payerKind: null },
+      { id: "t0999", bookingId: "b0999", payerKind: "company" },
+    ],
+    sharedCompanies: [{ id: "already-other", legalName: "MESSIKA GROUP", siret: "10000000000001", ibanLast4: null }],
+    members: [],
+    billingLinks: [],
+  };
+}
+
+function otherBillingUntouched(result: RepriseApplyResult, before: RepriseWorld) {
+  const johnBills = new Set(["a56b13c7-aaaa-4aaa-8aaa-aaaaaaaaaaaa", "ae1b0c08-bbbb-4bbb-8bbb-bbbbbbbbbbbb"]);
+  for (const link of result.world.billingLinks) {
+    if (johnBills.has(link.id)) continue;
+    const previous = before.billingLinks.find((row) => row.id === link.id);
+    assert.equal(link.sharedCompanyId, previous?.sharedCompanyId ?? null);
+  }
+  const created = new Set(result.createdCompanySirets);
+  assert.equal(created.has("10000000000001"), false);
+  assert.equal(result.world.sharedCompanies.some((company) => company.siret !== JOHN_DALIA_SIRET && created.has(company.siret)), false);
+  assert.equal(result.world.sharedCompanies.filter((company) => company.legalName === "MESSIKA GROUP").length, 1);
+  assert.equal(result.mergesCustomers, false);
+  assert.equal(JSON.stringify(result).includes(IBAN), false);
+}
+
+test("l’écriture sans SIRET, ou avec un autre SIRET, ne crée aucune société", () => {
+  const world = repriseFixture();
+  const before = structuredClone(world);
+  for (const call of [
+    applySharedCompanyReprise({ apply: true, ...world }),
+    applySharedCompanyReprise({ apply: true, siret: "", ...world }),
+    applySharedCompanyReprise({ apply: true, siret: "10000000000001", ...world }),
+    applySharedCompanyReprise({ apply: true, siret: IBAN, ...world }),
+  ]) {
+    assert.equal(call.mode, "refuse");
+    assert.equal(call.wrote, false);
+    assert.equal(call.note, REPRISE_WRITE_REFUSED);
+    assert.deepEqual(call.createdCompanySirets, []);
+    assert.deepEqual(call.billingIdsWritten, []);
+    assert.deepEqual(call.bookingReferences, []);
+    assert.deepEqual(call.transactionIds, []);
+    assert.equal(call.johnDalia, null);
+    otherBillingUntouched(call, before);
+    assert.deepEqual(
+      call.world.sharedCompanies.map((company) => company.siret),
+      ["10000000000001"]
+    );
+  }
+  const ibanRefused = applySharedCompanyReprise({ apply: true, siret: IBAN, ...world });
+  assert.equal(ibanRefused.siret, null);
+  const otherRefused = applySharedCompanyReprise({ apply: true, siret: "10000000000001", ...world });
+  assert.equal(otherRefused.siret, "10000000000001");
+});
+
+test("l’aperçu liste les autres SIRET et n’écrit rien", () => {
+  const world = repriseFixture();
+  const preview = applySharedCompanyReprise({ apply: false, siret: "10000000000002", ...world });
+  assert.equal(preview.mode, "apercu");
+  assert.equal(preview.wrote, false);
+  assert.equal(preview.johnDalia?.status, "pret");
+  assert.equal(preview.groups.find((group) => group.legalName === "BCS GROUP")?.status, "a_valider");
+  assert.equal(preview.groups.find((group) => group.legalName === "EXPONENTIEL")?.status, "a_valider");
+  assert.equal(preview.groups.some((group) => group.status === "sans_siret"), true);
+  assert.deepEqual(preview.createdCompanySirets, []);
+  assert.deepEqual(preview.billingIdsWritten, []);
+  assert.equal(preview.world.billingLinks.every((link) => link.sharedCompanyId == null), true);
+  assert.equal(JSON.stringify(preview).includes(IBAN), false);
+});
+
+test("l’écriture JOHN DALIA ne crée aucune autre société et ne modifie aucune autre ligne", () => {
+  const world = repriseFixture();
+  const before = structuredClone(world);
+  const applied = applySharedCompanyReprise({ apply: true, siret: "530 495 233 00021", ...world });
+  assert.equal(applied.mode, "applique");
+  assert.equal(applied.wrote, true);
+  assert.deepEqual(applied.createdCompanySirets, [JOHN_DALIA_SIRET]);
+  assert.equal(applied.world.sharedCompanies.filter((company) => company.siret === JOHN_DALIA_SIRET).length, 1);
+  assert.equal(applied.world.sharedCompanies.find((company) => company.siret === JOHN_DALIA_SIRET)?.legalName, "JOHN DALIA");
+  assert.equal(applied.world.sharedCompanies.find((company) => company.siret === JOHN_DALIA_SIRET)?.ibanLast4, "0707");
+  assert.deepEqual(applied.billingIdsWritten.slice().sort(), [
+    "a56b13c7-aaaa-4aaa-8aaa-aaaaaaaaaaaa",
+    "ae1b0c08-bbbb-4bbb-8bbb-bbbbbbbbbbbb",
+  ]);
+  const third = applied.world.billingLinks.find((link) => link.id.startsWith("ffffffff"));
+  assert.equal(third?.sharedCompanyId, null);
+  assert.deepEqual(applied.memberCustomerIds.slice().sort(), [BEN, JON].slice().sort());
+  assert.deepEqual(applied.bookingReferences.slice().sort(), [
+    "TB-2026-0143",
+    "TB-2026-0144",
+    "TB-2026-0145",
+    "TB-2026-0146",
+    "TB-2026-0151",
+    "TB-2026-0272",
+  ]);
+  assert.equal(applied.world.bookings.find((booking) => booking.reference === "TB-2026-0199")?.companyId ?? null, null);
+  assert.equal(applied.world.bookings.find((booking) => booking.reference === "TB-2026-0999")?.companyId ?? null, null);
+  assert.equal(applied.world.bookings.find((booking) => booking.reference === "TB-2026-0272")?.payerKind, "company");
+  assert.deepEqual(applied.transactionIds.slice().sort(), ["t0143", "t0272"]);
+  assert.equal(applied.world.transactions.find((line) => line.id === "t0144")?.companyId ?? null, null);
+  assert.equal(applied.world.transactions.find((line) => line.id === "t0999")?.companyId ?? null, null);
+  assert.equal(applied.mergesCustomers, false);
+  assert.equal(new Set(applied.memberCustomerIds).size, 2);
+  otherBillingUntouched(applied, before);
+  assertNoFullIban(applied, [IBAN, "FR7600000000000000000000999"]);
+
+  const again = applySharedCompanyReprise({
+    apply: true,
+    siret: JOHN_DALIA_SIRET,
+    companies: applied.world.companies,
+    customers: world.customers,
+    bookings: applied.world.bookings,
+    transactions: applied.world.transactions,
+    sharedCompanies: applied.world.sharedCompanies,
+    members: applied.world.members,
+    billingLinks: applied.world.billingLinks,
+  });
+  assert.equal(again.mode, "applique");
+  assert.equal(again.wrote, false);
+  assert.deepEqual(again.createdCompanySirets, []);
+  assert.deepEqual(again.billingIdsWritten, []);
+  assert.deepEqual(again.memberCustomerIds, []);
+  assert.deepEqual(again.bookingReferences, []);
+  assert.deepEqual(again.transactionIds, []);
+  assert.equal(again.world.sharedCompanies.filter((company) => company.siret === JOHN_DALIA_SIRET).length, 1);
+  assert.equal(again.world.members.length, 2);
+});
+
+test("un IBAN qui ne finit pas par 0707 n’écrit pas JOHN DALIA", () => {
+  const world = repriseFixture("FR7630006000011234567890999");
+  const applied = applySharedCompanyReprise({ apply: true, siret: JOHN_DALIA_SIRET, ...world });
+  assert.equal(applied.mode, "a_valider");
+  assert.equal(applied.wrote, false);
+  assert.deepEqual(applied.createdCompanySirets, []);
+  assert.deepEqual(applied.billingIdsWritten, []);
+  assert.equal(applied.world.sharedCompanies.some((company) => company.siret === JOHN_DALIA_SIRET), false);
+  assert.equal(JSON.stringify(applied).includes("FR7630006000011234567890999"), false);
+});
+
+function stripSqlComments(sql: string) {
+  return sql
+    .split("\n")
+    .map((line) => line.replace(/--.*$/, ""))
+    .join("\n");
+}
+
+function auditRepriseSql(sql: string) {
+  const reasons: string[] = [];
+  if (!/drop function if exists public\.crm_shared_company_reprise\(boolean\)\s*;/.test(sql)) {
+    reasons.push("la signature (boolean) n’est pas retirée");
+  }
+  if (!/p_siret text/.test(sql)) reasons.push("p_siret absent");
+  if (!/security definer/.test(sql)) reasons.push("security definer absent");
+  if (!/set search_path = public/.test(sql)) reasons.push("search_path absent");
+  if (!/revoke all on function public\.crm_shared_company_reprise\(boolean, text\) from public, anon, authenticated/.test(sql)) {
+    reasons.push("revoke incomplet");
+  }
+  if (!/grant execute on function public\.crm_shared_company_reprise\(boolean, text\) to service_role/.test(sql)) {
+    reasons.push("grant service_role absent");
+  }
+  const bodyMatch = sql.match(/\$fn\$([\s\S]*)\$fn\$/);
+  if (!bodyMatch) {
+    reasons.push("corps absent");
+    return reasons;
+  }
+  const body = bodyMatch[1];
+  const start = body.indexOf("-- reprise_ecriture_debut");
+  const end = body.indexOf("-- reprise_ecriture_fin");
+  if (start < 0 || end < 0 || end < start) {
+    reasons.push("bloc d’écriture introuvable");
+    return reasons;
+  }
+  const prefix = body.slice(0, start);
+  const inside = body.slice(start, end);
+  const suffix = body.slice(end);
+  const outside = stripSqlComments(prefix + suffix);
+  if (/\b(insert\s+into|update\s+(?:public\.)?crm_|delete\s+from|merge\s+into|do\s+update)\b/i.test(outside)) {
+    reasons.push("écriture hors du SIRET JOHN DALIA");
+  }
+  if (!/siret_asked is distinct from '53049523300021'/.test(prefix) || !/statut := 'refuse'/.test(prefix)) {
+    reasons.push("true sans SIRET ne refuse pas avant d’écrire");
+  }
+  if (!prefix.includes(REPRISE_WRITE_REFUSED)) reasons.push("message de refus absent");
+  const writes = stripSqlComments(inside);
+  if (!/siret_asked = '53049523300021'/.test(writes)) reasons.push("le bloc d’écriture n’exige pas le SIRET");
+  if (!/insert into public\.crm_companies[\s\S]*'JOHN DALIA', '53049523300021'/.test(writes)) {
+    reasons.push("l’insert n’est pas limité à JOHN DALIA");
+  }
+  if (/rec\.siret_key|id = any \(rec\.ids\)/.test(writes)) reasons.push("l’écriture reprend encore tous les SIRET");
+  if (!/where id in \(bill_a, bill_b\)/.test(writes)) reasons.push("les lignes de facturation ne sont pas limitées à a56b13c7 et ae1b0c08");
+  for (const token of ["a56b13c7", "ae1b0c08", "661586c3", "bdcec465", "0143", "0144", "0145", "0151", "0146", "0272", "0707", "co_admin"]) {
+    if (!body.includes(token)) reasons.push(`JOHN DALIA incomplet : ${token}`);
+  }
+  if (!/on conflict \(siret\) where siret is not null/.test(writes)) reasons.push("la société n’est pas idempotente");
+  if (!/crm_transactions/.test(writes) || !/crm_bookings/.test(writes)) reasons.push("dossiers ou grand livre absents");
+  return reasons;
+}
+
+test("la nouvelle migration n’écrit que JOHN DALIA, l’ancienne fonction ne suffit pas", () => {
+  const root = join(dirname(fileURLToPath(import.meta.url)), "../..");
+  const fixed = readFileSync(join(root, "supabase/migrations/20261130150000_shared_company_reprise_siret.sql"), "utf8");
+  const applied = readFileSync(join(root, "supabase/migrations/20261130121500_shared_company.sql"), "utf8");
+  assert.deepEqual(auditRepriseSql(fixed), []);
+  assert.ok(auditRepriseSql(applied).length > 0);
+  assert.match(applied, /id = any \(rec\.ids\)/);
+  const poisoned = fixed.replace(
+    "-- reprise_ecriture_debut",
+    "insert into public.crm_companies (legal_name, siret) values ('MESSIKA GROUP', '10000000000001');\n  -- reprise_ecriture_debut"
+  );
+  assert.ok(auditRepriseSql(poisoned).some((reason) => reason.includes("hors du SIRET")));
+  assert.ok(fixed.includes(REPRISE_WRITE_REFUSED));
+  assert.equal(/^[0-9]{14}/.test("20261130150000") && "20261130150000" > "20261130125923", true);
 });
