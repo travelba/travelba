@@ -118,7 +118,7 @@ export function decideHotelMatch(left: MatchPlace, right: MatchPlace): MatchDeci
   if (distance != null && distance <= 0.4 && name >= 0.8) {
     return { status: "proposed", method: "geo_name", confidence: roundScore(name), distanceKm: distance };
   }
-  if (name >= 0.92 && (sameCity(left.city, right.city) || !cityFold(left.city) || !cityFold(right.city))) {
+  if (name >= 0.92) {
     return { status: "confirmed", method: "name_city", confidence: roundScore(name), distanceKm: distance };
   }
   if (addressAgrees(left.address, right.address) && name >= 0.85) {

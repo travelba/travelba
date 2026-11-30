@@ -70,7 +70,7 @@ test("rapprochement : GPS et nom confirment, un nom très proche aussi", () => {
   );
   assert.equal(far.status, "none");
   const across = decideHotelMatch(
-    { name: "Four Seasons Hotel George V", city: "Paris, France" },
+    { name: "Four Seasons Hotel George V", city: "Champs-Élysées" },
     { name: "Four Seasons George V Hotel", city: "Paris" }
   );
   assert.equal(across.status, "confirmed");
