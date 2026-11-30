@@ -71,6 +71,7 @@ import { ficheBookingTravelerLine, ficheTravelerCaption, mergeFicheBookings } fr
 import { formatDateFr, formatMoney, formatCreditDisponible } from "@/lib/crm/money";
 import { displayedEncours, sepaHoldBadge } from "@/lib/crm/sepa-hold";
 import { loadCustomerSepaState } from "@/lib/crm/sepa-ledger";
+import { SepaEcheancier } from "@/components/account/SepaEcheancier";
 import { SepaInFlight } from "@/components/account/SepaInFlight";
 import { CUSTOMER_PICK_SELECT, type PickableCustomer } from "@/lib/crm/customer-search";
 import { WhatsappThread } from "@/components/admin/WhatsappThread";
@@ -482,6 +483,7 @@ export default async function AdminClientDetailPage({ params }: Props) {
           </div>
         ) : null}
       </section>
+      <SepaEcheancier schedules={sepa.schedules || []} tone="admin" />
       <SepaInFlight holds={sepa.holds} failures={sepa.failures} tone="admin" />
       {payFollowUp ? (
         <ClientPayFollowUp
@@ -619,7 +621,15 @@ export default async function AdminClientDetailPage({ params }: Props) {
 async function SharedCompanies({ customerId }: { customerId: string }) {
   let companies: Awaited<ReturnType<typeof staffCompanyViews>> = [];
   try {
-    companies = await staffCompanyViews(createServiceClient(), customerId);
+    const admin = createServiceClient();
+    companies = await staffCompanyViews(admin, customerId);
+    const { loadSepaScheduleViews } = await import("@/lib/crm/sepa-schedule");
+    companies = await Promise.all(
+      companies.map(async (company) => ({
+        ...company,
+        schedules: await loadSepaScheduleViews(admin, { companyId: company.id }),
+      }))
+    );
   } catch {
     companies = [];
   }

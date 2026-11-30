@@ -44,6 +44,7 @@ import {
   roundSepaMoney,
   sepaFailureFromLabel,
   sepaFailuresFromRows,
+  scheduledSepaFromRows,
   sepaHoldsFromRows,
   type SepaFailureView,
   type SepaHoldView,
@@ -194,6 +195,7 @@ export function shapeClientLedger(input: {
     : personalScoped;
   const accounting = personalScoped.filter((row) => !row.status || row.status === "posted");
   const sepaHolds = member ? [] : sepaHoldsFromRows(personalScoped, input.companyNames);
+  const sepaScheduled = member ? [] : scheduledSepaFromRows(personalScoped);
   const sepaFailures = member
     ? []
     : sepaFailuresFromRows(personalScoped).filter(
@@ -300,7 +302,7 @@ export function shapeClientLedger(input: {
   const rawPockets = member ? null : fundingPockets(input.fundingCompanies || [], accounting, currency);
   const pockets = rawPockets
     ? rawPockets.map((pocket) => {
-        const held = sepaHolds
+        const held = [...sepaHolds, ...sepaScheduled]
           .filter((hold) => hold.companyId && hold.companyId === pocket.companyId)
           .reduce((sum, hold) => sum + hold.amount, 0);
         const balance = displayedEncours(pocket.balance, held);
@@ -322,7 +324,7 @@ export function shapeClientLedger(input: {
   const wallets = walletRows.map((wallet) => {
     const view = walletView(wallet.currency, wallet.balance, accounting);
     if (member) return view;
-    const held = sepaHolds
+    const held = [...sepaHolds, ...sepaScheduled]
       .filter((hold) => hold.currency.toUpperCase() === view.currency.toUpperCase())
       .reduce((sum, hold) => sum + hold.amount, 0);
     const postedBalance = view.balanceValue;
@@ -343,7 +345,7 @@ export function shapeClientLedger(input: {
     ? { pooled: false as const, total: Math.max(0, roundLedger(remaining)), company: split.company, personal: split.personal }
     : settlement.pooled
       ? { pooled: true as const, total: shownRemaining, company: 0, personal: 0 }
-      : { ...coverOwed(settlement, sepaHolds, currency), pooled: false as const };
+      : { ...coverOwed(settlement, [...sepaHolds, ...sepaScheduled], currency), pooled: false as const };
 
   return {
     member,

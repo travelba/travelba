@@ -17,6 +17,7 @@ import { insuranceLineLabel, itemPriceLabel, unlinkedDocuments, whatsappModifyHr
 import { isBoardingPassDocument } from "@/lib/crm/online-checkin";
 import { CarnetItinerary } from "@/components/account/CarnetItinerary";
 import { EncoursPayment } from "@/components/account/EncoursPayment";
+import { SepaEcheancier } from "@/components/account/SepaEcheancier";
 import { SepaInFlight } from "@/components/account/SepaInFlight";
 import { googlePhoneMap } from "@/lib/crm/calendar-ics";
 import { ClientTripBody } from "@/components/account/ClientTripBody";
@@ -26,6 +27,7 @@ import { ReservationFiles } from "@/components/crm/ReservationFiles";
 import { attachmentPreviews, passportPreviewsForStay } from "@/lib/crm/preview-files";
 import { loadHotelContacts } from "@/lib/crm/hotel-contact-load";
 import { withoutHotelRosterItems } from "@/lib/crm/hotel-contact";
+import { loadSepaScheduleViews } from "@/lib/crm/sepa-schedule";
 import { createServiceClient } from "@/lib/supabase/admin";
 import { TripSharePanel } from "@/components/account/TripSharePanel";
 import { TripPassportGroup } from "@/components/crm/TripPassportGroup";
@@ -145,6 +147,7 @@ export async function ClientStayRest({
     b.customer_id === customer.id ? loadClientRestaurantEvenings(b.id) : Promise.resolve([]),
     loadClientCheckinStatus(b.id),
   ]);
+  const schedules = hidePrices ? [] : await loadSepaScheduleViews(createServiceClient(), { customerId: customer.id });
 
   const visibleItems = (hidePrices ? withoutHotelRosterItems(catalogItems).map((item) => stripClientMoneyItem(item)) : withoutHotelRosterItems(catalogItems));
   const jar = await cookies();
@@ -207,6 +210,7 @@ export async function ClientStayRest({
   const encoursPay =
     hidePrices || !ledger || ledger.member || (ledger.owed.total <= 0 && !ledger.pockets?.some((pocket) => pocket.due >= 0.5)) ? null : (
       <section id="reglement" className="rounded-xl border border-[#e9e8e5]/60 bg-white p-4 shadow-sm">
+        <SepaEcheancier schedules={schedules} />
         <SepaInFlight holds={ledger.sepaHolds || []} failures={ledger.sepaFailures || []} />
         <EncoursPayment
           company={ledger.owed.company}

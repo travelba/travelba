@@ -11,6 +11,10 @@
       "schedule": "7,22,37,52 * * * *"
     },
     {
+      "path": "/api/cron/sepa-tranches",
+      "schedule": "27 5,16 * * *"
+    },
+    {
       "path": "/api/cron/pliant-sync",
       "schedule": "12,42 * * * *"
     },

@@ -7,6 +7,7 @@ import { customerFullName, type CrmBillingCompany, type CrmCustomer } from "@/li
 import { BillingForm } from "@/components/account/BillingForm";
 import { SharedCompanyRib } from "@/components/account/SharedCompanyRib";
 import { AccountPage } from "@/components/account/AccountPage";
+import { SepaEcheancier } from "@/components/account/SepaEcheancier";
 import { SepaInFlight } from "@/components/account/SepaInFlight";
 import { loadCustomerSepaState } from "@/lib/crm/sepa-ledger";
 import { listSharedForCustomer } from "@/lib/crm/shared-company-store";
@@ -66,6 +67,7 @@ export default async function FacturationPage() {
         </section>
       ) : (
         <>
+          <SepaEcheancier schedules={"schedules" in sepa ? sepa.schedules || [] : []} />
           <SepaInFlight holds={sepa.holds} failures={sepa.failures} />
           <BillingForm customer={customer} companies={companies} />
         </>

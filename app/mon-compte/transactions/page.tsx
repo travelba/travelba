@@ -11,6 +11,7 @@ import { ibanLast4 } from "@/lib/crm/billing";
 import { stripePublishableKey } from "@/lib/crm/stripe-publishable";
 import { siteConfig } from "@/lib/site";
 import { CLIENT_MONEY_NOTICE, clientHidesPrices } from "@/lib/crm/client-price-privacy";
+import { loadSepaScheduleViews } from "@/lib/crm/sepa-schedule";
 import { listSharedForCustomer, loadSharedDesk } from "@/lib/crm/shared-company-store";
 import { createServiceClient } from "@/lib/supabase/admin";
 
@@ -25,12 +26,14 @@ export default async function TransactionsPage() {
 
   const hidePrices = clientHidesPrices(customer);
   console.time("[espace] transactions");
-  const view = hidePrices ? null : await loadClientLedger(supabase, customer, "client", { reconcile: false });
-  const shared = hidePrices
+  const admin = hidePrices ? null : createServiceClient();
+  const view = hidePrices || !admin ? null : await loadClientLedger(supabase, customer, "client", { reconcile: false });
+  const schedules = hidePrices || !admin ? [] : await loadSepaScheduleViews(admin, { customerId: customer.id });
+  const shared = hidePrices || !admin
     ? []
     : await Promise.all(
-        (await listSharedForCustomer(createServiceClient(), customer.id)).map((company) =>
-          loadSharedDesk(createServiceClient(), company.id, customer.id)
+        (await listSharedForCustomer(admin, customer.id)).map((company) =>
+          loadSharedDesk(admin, company.id, customer.id)
         )
       );
   console.timeEnd("[espace] transactions");
@@ -50,11 +53,24 @@ export default async function TransactionsPage() {
         </p>
       ) : (
       <>
-      {shared.flatMap((desk) => (desk ? [<SharedCompanyEncours key={desk.company.id} company={desk.company} />] : []))}
+      {shared.flatMap((desk) =>
+        desk
+          ? [
+              <SharedCompanyEncours
+                key={desk.company.id}
+                company={desk.company}
+                schedules={schedules.filter((item) => item.companyId === desk.company.id)}
+              />,
+            ]
+          : []
+      )}
       <ClientTransactionsPanel
         view={view}
         billingHref="/mon-compte/profil/facturation"
         statementEndpoint="/api/client/ledger/releve"
+        schedules={schedules.filter(
+          (item) => !item.companyId || !shared.some((desk) => desk?.company.id === item.companyId)
+        )}
         payments={
           view.member ||
           (view.owed.total <= 0 &&

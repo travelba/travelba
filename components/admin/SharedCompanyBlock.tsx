@@ -3,7 +3,9 @@
 import { FormEvent, useState } from "react";
 import { useRouter } from "next/navigation";
 import { postJson } from "@/lib/crm/client-fetch";
+import { SepaEcheancier } from "@/components/account/SepaEcheancier";
 import { formatMoney } from "@/lib/crm/money";
+import type { SepaScheduleView } from "@/lib/crm/sepa-tranches";
 import { sharedRoleLabel, type SharedRole } from "@/lib/crm/shared-company";
 
 export type SharedCompanyAdminView = {
@@ -15,6 +17,7 @@ export type SharedCompanyAdminView = {
   encours: number;
   currency: string;
   members: { customerId: string; name: string; role: SharedRole; left: boolean; expenses: number }[];
+  schedules?: SepaScheduleView[];
 };
 
 export function SharedCompanyBlock({ companies }: { companies: SharedCompanyAdminView[] }) {
@@ -67,6 +70,11 @@ function CompanyCard({ company }: { company: SharedCompanyAdminView }) {
         Encours {formatMoney(company.encours, company.currency)}
         {company.siret ? ` · SIRET ${company.siret}` : ""}
       </p>
+      {company.schedules?.length ? (
+        <div className="mt-3">
+          <SepaEcheancier schedules={company.schedules} tone="admin" />
+        </div>
+      ) : null}
       <ul className="mt-3 space-y-2">
         {company.members.map((member) => (
           <li key={member.customerId} className="flex flex-wrap items-center justify-between gap-2 text-sm">

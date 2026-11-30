@@ -5,6 +5,7 @@ import { BookingEditor } from "@/components/admin/BookingEditor";
 import { DossierPliantBalance } from "@/components/admin/DossierPliantBalance";
 import { loadAdminBookingGate } from "@/lib/crm/admin-booking-gate";
 import { listCustomerTwins } from "@/lib/crm/customer-twins";
+import { loadSepaScheduleViews } from "@/lib/crm/sepa-schedule";
 import { createServiceClient } from "@/lib/supabase/admin";
 import { enrichedBookingHotels, loadAdminBookingCritical, reconciledBookingLedger } from "@/lib/crm/admin-booking-load";
 import { shellAdminBooking } from "@/lib/crm/admin-booking-shell";
@@ -86,6 +87,9 @@ export default async function AdminBookingPage({ params, searchParams }: Props) 
       deferredLedger={shell.reconcile.then((value) =>
         value ? { ...value, revision: shell.argentStamp, layer: 1 } : null
       )}
+      sepaSchedules={await loadSepaScheduleViews(createServiceClient(), {
+        customerId: booking.billing_customer_id || booking.customer_id,
+      })}
       pliantBalance={
         <Suspense fallback={<p className="rounded-3xl bg-[#faf9f6] px-5 py-4 text-sm text-muted">Solde Pliant…</p>}>
           <DossierPliantBalance />

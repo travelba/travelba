@@ -1,6 +1,7 @@
 import { formatDateFr, formatDateTimeFr } from "@/lib/crm/dates";
 import { formatMoney } from "@/lib/crm/money";
 import type { PayerKind } from "@/lib/crm/payer";
+import { isSepaLimitCode, isSepaTrancheExternalId, SEPA_LIMIT_MESSAGE } from "@/lib/crm/sepa-tranches";
 
 /**
  * Réservation d’un prélèvement SEPA vraiment lancé.
@@ -201,6 +202,7 @@ const RETRY_CODES = ["insufficient_funds", "generic_could_not_process", "process
  * Compte fermé, mandat révoqué, IBAN refusé : un nouveau RIB, pas le même mandat.
  */
 export function sepaBankFailure(code: string): { needsNewIban: boolean; message: string } {
+  if (isSepaLimitCode(code)) return { needsNewIban: false, message: SEPA_LIMIT_MESSAGE };
   const token = (code || "").toLowerCase();
   const retry =
     "Vous pouvez relancer le prélèvement, ou payer par carte ou par virement.";
@@ -263,6 +265,30 @@ export function isPendingSepaRow(row: LedgerLike) {
   if (row.status !== "pending" || row.direction !== "credit" || row.source !== "stripe") return false;
   if (isSepaLockId(row.external_id)) return false;
   return (row.label || "").startsWith(SEPA_PENDING_TITLE);
+}
+
+export function isScheduledSepaRow(row: LedgerLike) {
+  if (row.status !== "pending" || row.direction !== "credit" || row.source !== "stripe") return false;
+  if (isSepaLockId(row.external_id)) return false;
+  if (isSepaTrancheExternalId(row.external_id)) return true;
+  return (row.label || "").startsWith("Prélèvement SEPA · tranche");
+}
+
+/** Tranches pas encore envoyées à la banque. Elles réservent l’encours sans être « en cours ». */
+export function scheduledSepaFromRows(rows: LedgerLike[]) {
+  const found: { payer: SepaPayer; companyId: string | null; amount: number; currency: string }[] = [];
+  for (const row of rows) {
+    if (!isScheduledSepaRow(row)) continue;
+    const amount = Number(row.amount);
+    if (!Number.isFinite(amount) || amount <= 0) continue;
+    found.push({
+      payer: row.payer_kind === "personal" ? "personal" : "company",
+      companyId: (row.billing_company_id || "").trim() || null,
+      amount: roundSepaMoney(amount),
+      currency: (row.currency || "EUR").toUpperCase(),
+    });
+  }
+  return found;
 }
 
 export function sepaHoldsFromRows(

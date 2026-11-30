@@ -82,6 +82,7 @@ import { TrainRequestButton } from "@/components/admin/TrainRequestButton";
 import { trainFormDefaults } from "@/lib/crm/train-request";
 import { ResponsableForm } from "@/components/admin/ResponsableForm";
 import { ReglementSummary } from "@/components/admin/ReglementSummary";
+import { SepaEcheancier } from "@/components/account/SepaEcheancier";
 import { SepaInFlight } from "@/components/account/SepaInFlight";
 import { TripCostsBlock } from "@/components/admin/TripCostsBlock";
 import { attachedCostStamp, useTripProposals } from "@/components/admin/use-trip-proposals";
@@ -352,6 +353,7 @@ export function BookingEditor({
   visaRequests = [],
   pliantReady = false,
   pliantBalance = null,
+  sepaSchedules = [],
   shareUrl = null,
   shareCompanions = [],
   arrivals: arrivalsIn = [],
@@ -427,6 +429,7 @@ export function BookingEditor({
   pliantReady?: boolean;
   /** Disponible du compte Pliant de l’agence. Null : lecture impossible, le solde reste affiché. */
   pliantBalance?: ReactNode;
+  sepaSchedules?: import("@/lib/crm/sepa-tranches").SepaScheduleView[];
   shareUrl?: string | null;
   shareCompanions?: ShareCompanion[];
   arrivals?: CrmHotelArrival[];
@@ -2665,8 +2668,10 @@ export function BookingEditor({
 
       {tab === "argent" ? (
         <>
-          {(shownLedger?.sepaHolds || []).filter((hold) => !hold.bookingId || hold.bookingId === booking.id).length ? (
-            <div className="order-1">
+          {sepaSchedules.length ||
+          (shownLedger?.sepaHolds || []).filter((hold) => !hold.bookingId || hold.bookingId === booking.id).length ? (
+            <div className="order-1 space-y-3">
+              <SepaEcheancier schedules={sepaSchedules} tone="admin" />
               <SepaInFlight
                 holds={(shownLedger?.sepaHolds || []).filter((hold) => !hold.bookingId || hold.bookingId === booking.id)}
                 failures={shownLedger?.sepaFailures || []}

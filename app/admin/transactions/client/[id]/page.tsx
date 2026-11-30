@@ -6,6 +6,8 @@ import { PageEyebrow, PageTitle } from "@/components/crm/ui";
 import { requireStaffPage } from "@/lib/crm/auth";
 import { agencyPayFollowUp } from "@/lib/crm/client-pay";
 import { loadClientLedger } from "@/lib/crm/client-ledger-load";
+import { loadSepaScheduleViews } from "@/lib/crm/sepa-schedule";
+import { createServiceClient } from "@/lib/supabase/admin";
 import { customerFullName, type CrmCustomer } from "@/lib/crm/types";
 
 type Props = { params: Promise<{ id: string }> };
@@ -23,6 +25,7 @@ export default async function AdminClientTransactionsPage({ params }: Props) {
   if (!customer) notFound();
   const profile = customer as CrmCustomer;
   const view = await loadClientLedger(supabase, profile, "staff");
+  const schedules = await loadSepaScheduleViews(createServiceClient(), { customerId: profile.id });
   const { data: payRows } = await supabase
     .from("crm_customer_activity")
     .select("summary, detail, created_at")
@@ -74,6 +77,7 @@ export default async function AdminClientTransactionsPage({ params }: Props) {
           view={view}
           statementEndpoint={`/api/admin/clients/${profile.id}/releve`}
           statementAudience="staff"
+          schedules={schedules}
         />
       </div>
     </div>

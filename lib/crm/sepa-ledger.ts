@@ -186,10 +186,31 @@ export async function syncSepaIntent(
   if (existing && existing.customer_id && existing.customer_id !== customerId) {
     return { ok: true as const, action: "keep" as const };
   }
+  const trancheId = (enriched.metadata?.sepa_tranche_id || "").trim();
+  if (trancheId && (reading.kind === "failed" || reading.kind === "canceled")) {
+    const { applySepaTrancheReading } = await import("@/lib/crm/sepa-schedule");
+    const applied = await applySepaTrancheReading(admin, {
+      trancheId,
+      scheduleId: (enriched.metadata?.sepa_schedule_id || "").trim(),
+      reading,
+      code: reading.kind === "failed" ? reading.code : "",
+    });
+    if (applied.handled && !applied.continueLedger) {
+      return { ok: true as const, action: "keep" as const, customerId };
+    }
+  }
   const wrote = await writePlan(admin, enriched, reading, customerId, existing);
   if ("error" in wrote && wrote.error) {
     console.error("[sepa] écriture", reading.flight.paymentIntentId);
     return { ok: false as const, action: wrote.action, error: wrote.error };
+  }
+  if (trancheId && (reading.kind === "flight" || reading.kind === "succeeded")) {
+    const { applySepaTrancheReading } = await import("@/lib/crm/sepa-schedule");
+    await applySepaTrancheReading(admin, {
+      trancheId,
+      scheduleId: (enriched.metadata?.sepa_schedule_id || "").trim(),
+      reading,
+    });
   }
   if (wrote.action === "void" && wrote.changed && reading.kind === "failed") {
     const part = reading.flight.mention || (reading.flight.payer === "personal" ? "Particulier" : "Société");
@@ -406,7 +427,9 @@ export async function loadCustomerSepaState(customer: { id: string; stripe_custo
   const failures = sepaFailuresFromRows(rows).filter(
     (failure) => !holds.some((hold) => hold.payer === failure.payer && (hold.companyId || "") === (failure.companyId || ""))
   );
-  return { holds, failures };
+  const { loadSepaScheduleViews } = await import("@/lib/crm/sepa-schedule");
+  const schedules = await loadSepaScheduleViews(admin, { customerId: customer.id });
+  return { holds, failures, schedules };
 }
 
 export async function alertMandateRevoked(admin: SepaAdmin, paymentMethodId: string) {
