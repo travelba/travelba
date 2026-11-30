@@ -199,7 +199,7 @@ function bookBody(profile: ExpediaProfile) {
     affiliate_reference_id: `tb${randomUUID().replace(/-/g, "").slice(0, 20)}`,
     hold: false,
     email: "reservations@travelba.fr",
-    phone: { country_code: "33", number: "756841315" },
+    phone: { country_code: "33", area_code: "1", number: "756841315" },
     rooms: [{ given_name: "Test", family_name: "Booking", smoking: false }],
     payments: [payment],
   };
@@ -257,6 +257,17 @@ export async function runProfileBookCycle(input: { profileId: ExpediaProfileId; 
   });
   const bookedBody = booked.data && typeof booked.data === "object" ? (booked.data as Record<string, unknown>) : {};
   const itineraryId = typeof bookedBody.itinerary_id === "string" ? bookedBody.itinerary_id : null;
+  const errors = Array.isArray(bookedBody.errors) ? bookedBody.errors.slice(0, 6).map((item) => {
+    const row = item && typeof item === "object" ? (item as Record<string, unknown>) : {};
+    const fields = Array.isArray(row.fields)
+      ? row.fields.map((field) => (field && typeof field === "object" && typeof (field as { name?: unknown }).name === "string" ? (field as { name: string }).name : "")).filter(Boolean)
+      : [];
+    return {
+      type: typeof row.type === "string" ? row.type : null,
+      message: typeof row.message === "string" ? row.message.slice(0, 180) : null,
+      fields,
+    };
+  }) : [];
   exchanges.push({
     profileId: profile.id,
     step: "book",
@@ -264,7 +275,7 @@ export async function runProfileBookCycle(input: { profileId: ExpediaProfileId; 
     path: "/itineraries",
     status: booked.status,
     request: redactExpedia({ ...payload, payments: payload.payments.map((row) => ({ ...row, number: "****", security_code: "***" })) }),
-    response: redactExpedia({ http: booked.status, itinerary_id: itineraryId, type: bookedBody.type || null }),
+    response: redactExpedia({ http: booked.status, itinerary_id: itineraryId, type: bookedBody.type || null, errors }),
   });
   let retrieved = false;
   let cancelled = false;
