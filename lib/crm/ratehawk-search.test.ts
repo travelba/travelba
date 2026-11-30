@@ -86,6 +86,11 @@ test("une ville ETG prime, un slug d’hôtel exact aussi", () => {
   assert.deepEqual(sandbox, { kind: "hotel", hid: 8473727, nom: "Test Hotel" });
   assert.equal(pickCompletion("8473727", { hotels: [{ id: "test_hotel_do_not_book", hid: 8473727, name: "Test Hotel" }] })?.kind, "hotel");
   assert.equal(pickCompletion("nulle part", { regions: [], hotels: [] }), null);
+  const george = pickCompletion("Four Seasons Hotel George V", {
+    regions: [{ id: 1, name: "Paris", type: "City" }],
+    hotels: [{ id: "four_seasons_hotel_george_v", hid: 4242, name: "Four Seasons George V" }],
+  });
+  assert.deepEqual(george, { kind: "hotel", hid: 4242, nom: "Four Seasons George V" });
 });
 
 test("la fiche compacte sépare le net et la vente, et reprend images_ext", () => {

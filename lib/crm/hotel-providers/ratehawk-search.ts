@@ -42,9 +42,13 @@ export async function searchRatehawkRates(input: {
   };
   let call;
   let hotels;
+  let knownName: string | null = null;
+  let knownHid: number | null = null;
   if (input.hotelName) {
     const found = await completeQuery(input.hotelName, config);
     if (found.choice?.kind === "hotel") {
+      knownName = found.choice.nom;
+      knownHid = found.choice.hid;
       const shop = await searchHids(body, [found.choice.hid], config);
       call = shop.call;
       hotels = shop.hotels;
@@ -74,7 +78,11 @@ export async function searchRatehawkRates(input: {
   for (const hotel of hotels.slice(0, 30)) {
     const rate = hotel.rates[0];
     const fact = facts.get(hotel.hid);
-    const name = publicHotelName(fact?.name, hotel.name, hotel.hid);
+    const name = publicHotelName(
+      fact?.name,
+      hotel.hid === knownHid ? knownName || hotel.name : hotel.name,
+      hotel.hid
+    );
     if (!rate || name === "Hôtel") continue;
     const total = cents(rate.show_amount || rate.amount);
     if (total == null || total <= 0) continue;

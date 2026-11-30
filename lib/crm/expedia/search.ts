@@ -95,6 +95,48 @@ async function cityRegionId(input: {
   return hit;
 }
 
+async function neighborhoodPropertyIds(input: {
+  coords: { lat: number; lng: number };
+  customerIp: string | null;
+  signal?: AbortSignal;
+  fetchImpl?: typeof fetch;
+  timeoutMs: number;
+}) {
+  const query = new URLSearchParams();
+  repeated(query, "include", ["details"]);
+  query.set("language", "fr-FR");
+  query.set("supply_source", "expedia");
+  query.set("type", "neighborhood");
+  query.set("limit", "10");
+  query.set("area", `8,${input.coords.lat.toFixed(5)},${input.coords.lng.toFixed(5)}`);
+  const { data } = await eanGet("/regions", query, {
+    customerIp: input.customerIp,
+    signal: input.signal,
+    fetchImpl: input.fetchImpl,
+    timeoutMs: input.timeoutMs,
+  });
+  const regions = parseExpediaRegions(data).filter((region) => region.id).slice(0, 3);
+  const ids: string[] = [];
+  for (const region of regions) {
+    if (region.propertyIds.length) {
+      ids.push(...region.propertyIds);
+      continue;
+    }
+    const detail = new URLSearchParams();
+    detail.set("language", "fr-FR");
+    detail.set("include", "property_ids");
+    const { data: full } = await eanGet(`/regions/${region.id}`, detail, {
+      customerIp: input.customerIp,
+      signal: input.signal,
+      fetchImpl: input.fetchImpl,
+      timeoutMs: Math.min(4_000, input.timeoutMs),
+    });
+    const parsed = parseExpediaRegions(full).find((row) => row.id === region.id) || parseExpediaRegions(full)[0];
+    if (parsed) ids.push(...parsed.propertyIds);
+  }
+  return [...new Set(ids)].slice(0, 500);
+}
+
 async function propertyContent(
   ids: string[],
   customerIp: string | null,
@@ -162,11 +204,26 @@ export async function searchExpediaRates(input: {
   });
   if (!region || !region.propertyIds.length) return [];
   const prefer = (input.preferNames || []).map((name) => name.trim()).filter(Boolean);
-  let selected = region.propertyIds.slice(0, EXPEDIA_PROPERTY_BATCH);
+  let pool = region.propertyIds;
+  if (prefer.length && input.onlyPreferred) {
+    try {
+      const near = await neighborhoodPropertyIds({
+        coords: input.coords,
+        customerIp: input.customerIp,
+        signal: input.signal,
+        fetchImpl: input.fetchImpl,
+        timeoutMs: Math.min(8_000, left()),
+      });
+      if (near.length) pool = [...near, ...region.propertyIds];
+    } catch (err) {
+      console.error("[expedia] quartier", expediaFailureCode(err));
+    }
+  }
+  let selected = pool.slice(0, EXPEDIA_PROPERTY_BATCH);
   const content = new Map<string, ExpediaPropertyContent>();
   if (prefer.length) {
     const matched: string[] = [];
-    for (const batch of chunkPropertyIds(region.propertyIds).slice(0, 6)) {
+    for (const batch of chunkPropertyIds(pool).slice(0, input.onlyPreferred ? 8 : 6)) {
       if (left() < 7_000 && matched.length) break;
       try {
         const batchContent = await propertyContent(batch, input.customerIp, input.signal, input.fetchImpl, Math.min(8_000, left()));

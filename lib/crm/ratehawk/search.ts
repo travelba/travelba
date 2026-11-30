@@ -343,7 +343,16 @@ function scoreName(needle: string, name: string) {
   if (folded === needle) return 100;
   if (folded.startsWith(needle)) return 70;
   if (folded.includes(needle)) return 40;
-  return 0;
+  const stop = new Set(["hotel", "the", "le", "la", "de", "du", "des"]);
+  const tokens = (value: string) =>
+    foldName(value)
+      .split(/[^a-z0-9]+/)
+      .filter((token) => token.length > 2 && !stop.has(token));
+  const wanted = tokens(needle);
+  const seen = new Set(tokens(name));
+  if (wanted.length < 2 || !seen.size) return 0;
+  const shared = wanted.filter((token) => seen.has(token)).length;
+  return shared / wanted.length >= 0.75 ? 55 : 0;
 }
 
 /** Ville d’abord. Un hôtel dont le nom ou le slug est exact passe devant une région approchante. */
