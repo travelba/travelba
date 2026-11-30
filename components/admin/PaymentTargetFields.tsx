@@ -2,6 +2,7 @@
 
 import { useEffect, useMemo, useRef, useState } from "react";
 import { suggestCreditLink } from "@/lib/crm/attach-credit";
+import { NO_BOOKING_OPTION, creditTargetError } from "@/lib/crm/credit-target";
 
 type BookingRow = {
   id: string;
@@ -29,12 +30,15 @@ export function PaymentTargetFields({
   value,
   onChange,
   disabled = false,
+  bookingOptional = false,
 }: {
   customerId: string;
   label: string;
   value: PaymentTargetValue;
   onChange: (next: PaymentTargetValue) => void;
   disabled?: boolean;
+  /** À encaisser : le crédit peut entrer au compte, sans dossier. */
+  bookingOptional?: boolean;
 }) {
   const [bookings, setBookings] = useState<BookingRow[]>([]);
   const [companies, setCompanies] = useState<CompanyRow[]>([]);
@@ -127,7 +131,9 @@ export function PaymentTargetFields({
           }}
           className={field}
         >
-          <option value="">{bookings.length ? "Choisir un dossier…" : "Aucun dossier"}</option>
+          <option value="">
+            {bookingOptional ? NO_BOOKING_OPTION : bookings.length ? "Choisir un dossier…" : "Aucun dossier"}
+          </option>
           {bookings.map((booking) => (
             <option key={booking.id} value={booking.id}>
               {booking.reference} · {booking.label}
@@ -170,8 +176,10 @@ export function emptyPaymentTarget(): PaymentTargetValue {
   return { ...EMPTY };
 }
 
-export function paymentTargetReady(value: PaymentTargetValue) {
-  if (!value.bookingId) return false;
-  if (value.payerKind === "personal") return true;
-  return value.payerKind === "company" && Boolean(value.companyId);
+export function paymentTargetError(value: PaymentTargetValue, options?: { bookingOptional?: boolean }) {
+  return creditTargetError(value, options);
+}
+
+export function paymentTargetReady(value: PaymentTargetValue, options?: { bookingOptional?: boolean }) {
+  return paymentTargetError(value, options) === null;
 }

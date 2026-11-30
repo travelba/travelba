@@ -82,6 +82,12 @@ export const CRON_CADENCE: CronCadence[] = [
       "Le cron passe toutes les 10 minutes pour les départs proches. pollDue laisse les vols lointains à 12 h puis 4 h, et coupe la relecture rapprochée après le décollage. Décalé à la minute 5 pour ne pas tomber avec les autres.",
   },
   {
+    path: "/api/cron/train-billets",
+    schedule: "13,28,43,58 * * * *",
+    reason:
+      "Le PDF acheté part le matin du départ, à 8h locale, ou deux heures avant si le train est plus tôt. Toutes les 15 minutes, une fenêtre de 50 minutes ne rate pas le créneau.",
+  },
+  {
     path: "/api/cron/rail-tickets",
     schedule: "9,19,29,39,49,59 * * * *",
     reason:
@@ -111,8 +117,9 @@ export const CRON_CADENCE: CronCadence[] = [
   },
   {
     path: "/api/cron/ratehawk-content",
-    schedule: "10 3 * * *",
-    reason: "Le catalogue Ratehawk reste nocturne, une fois par jour, à 3 h 10 UTC, avant la matinée de l’agence.",
+    schedule: "10 * * * *",
+    reason:
+      "Le catalogue Ratehawk de production compte des dizaines de milliers d’hôtels : un passage par heure, à la minute 10, reprend le curseur (pays, position) et écrit jusqu’à 3 000 fiches, sous les limites ETG.",
   },
   {
     path: "/api/cron/club-new-year",

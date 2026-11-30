@@ -13,6 +13,7 @@ import {
   agencyHandoffSentence,
   buildConciergeDossier,
   dropUnrecordedHandoff,
+  HANDOFF_LABELS,
   isConciergeStop,
   leadReply,
   messageLanguage,
@@ -25,14 +26,14 @@ import {
   type ConciergePending,
   type HandoffKind,
 } from "./whatsapp-concierge";
-import { agencyRequestBody, type ConciergeGenerator, type ConciergeHistoryTurn } from "./whatsapp-conversation";
+import { agencyRequestBody, declinesAgencyOffer, type ConciergeGenerator, type ConciergeHistoryTurn } from "./whatsapp-conversation";
 import { signalWhatsappTyping } from "./whatsapp-typing";
 import { planPhase2 } from "./concierge-phase2";
 import { knowledgeSeed, type KnowledgeChunk } from "./concierge-knowledge";
 import type { PlannedFollowup, ProposalDraft, TripBrief } from "./concierge-journey";
 import type { QualityMark } from "./concierge-quality";
 import { sessionAddress } from "./whatsapp-session";
-import { nextParisMorning, threadIsPaused } from "./whatsapp-takeover";
+import { humanPauseUntil, threadIsPaused } from "./whatsapp-takeover";
 import {
   inboundAudio,
   normalizeAudioType,
@@ -378,6 +379,19 @@ export async function receiveWhatsappWebhook(input: {
    * (ou une réponse est déjà partie). `continue` : la pause habituelle s’applique.
    */
   beforeReply?(phone: string): Promise<"stop" | "continue">;
+  /**
+   * Après le traitement. Le moteur ombre calcule ici, sans envoi.
+   * Absent : le parcours actuel ne change pas.
+   */
+  observe?(event: {
+    customerId: string | null;
+    firstName: string;
+    phone: string;
+    messageId: string;
+    message: string;
+    now: Date;
+    bookingIds: string[] | null;
+  }): Promise<void>;
   send(message: { to: string; body: string; mediaUrl?: string | null }): Promise<{
     ok: boolean;
     sid?: string;
@@ -543,6 +557,23 @@ export async function receiveWhatsappWebhook(input: {
   });
   if ("duplicate" in inbound) return done(200);
 
+  const emitShadow = async (message: string) => {
+    if (!input.observe || !customer) return;
+    try {
+      await input.observe({
+        customerId: customer.id,
+        firstName: customer.first_name || "",
+        phone: e164,
+        messageId: inbound.id,
+        message: message.slice(0, 1500),
+        now: input.now ?? new Date(),
+        bookingIds: companion?.bookingIds ?? null,
+      });
+    } catch (err) {
+      console.error("[concierge-engine] ombre", err instanceof Error ? err.name : "error");
+    }
+  };
+
   if (companionPiece && companion) {
     await input.store.insertRequest({
       customer_id: customer?.id || null,
@@ -560,7 +591,10 @@ export async function receiveWhatsappWebhook(input: {
     if (gate === "stop") return done(200);
   }
 
-  if (customer && (await input.store.threadOpen?.(e164)) === false) return done(200);
+  if (customer && (await input.store.threadOpen?.(e164)) === false) {
+    await emitShadow(journal);
+    return done(200);
+  }
 
   if (!autoreply) {
     await holdInboundForAgency({
@@ -572,6 +606,7 @@ export async function receiveWhatsappWebhook(input: {
       messageId: inbound.id,
       body: journal,
     });
+    await emitShadow(journal);
     return done(200);
   }
 
@@ -589,6 +624,7 @@ export async function receiveWhatsappWebhook(input: {
   let bookingId: string | null = linkedBooking;
   let handoff: HandoffKind | null = null;
   let prior: ConciergeHistoryTurn[] = [];
+  let briefDossier: ReturnType<typeof buildConciergeDossier> | null = null;
   let answered = clientText;
   let tools: string[] | null = linkedBooking ? ["ajouter_piece"] : null;
   let authorizationCheck: AuthorizationCheckIntent | null = null;
@@ -648,6 +684,7 @@ export async function receiveWhatsappWebhook(input: {
     const loaded = await input.store.loadDossier(customer.id);
     const raw = companion ? scopeCompanionDossier(loaded, companion.bookingIds) : loaded;
     const dossier = buildConciergeDossier({ ...raw, firstName: customer.first_name });
+    briefDossier = dossier;
     if (!content && hadPiece && !stopping) {
       reply = withConciergeSignature(pieceSavedLine(lang));
     } else {
@@ -764,19 +801,38 @@ export async function receiveWhatsappWebhook(input: {
   if (mediaUrl) mediaUrl = await liveConciergeImage(mediaUrl, input.fetchImpl);
   const planned = turnMessages;
   let bubbles = (planned && reply === planned.join("\n\n") ? planned : [reply]).filter((line) => line.trim()).slice(0, 3);
-  if (bubbles.some((line) => replyClaimsAgencyHandoff(line)) && !handoff) handoff = "question";
-  if (bubbles.some((line) => replyClaimsEmptyPromise(line)) && !(tools && tools.length) && !handoff) {
+  const declined = declinesAgencyOffer(answered, prior);
+  if (declined) {
+    handoff = null;
+    if (bubbles.some((line) => replyClaimsAgencyHandoff(line))) {
+      bubbles = [
+        withConciergeSignature(
+          messageLanguage(answered) === "en"
+            ? "Understood. I won’t pass this to the agency."
+            : "D’accord, je ne transmets rien à l’agence."
+        ),
+      ];
+    }
+  }
+  if (!declined && bubbles.some((line) => replyClaimsAgencyHandoff(line)) && !handoff) handoff = "question";
+  if (!declined && bubbles.some((line) => replyClaimsEmptyPromise(line)) && !(tools && tools.length) && !handoff) {
     handoff = "question";
     tools = ["ouvrir_demande"];
   }
   if (handoff) {
+    const stay =
+      (bookingId ? briefDossier?.stays.find((row) => row.id === bookingId) : null) ||
+      (briefDossier?.stays.length === 1 ? briefDossier.stays[0] : null);
+    const stayLine = stay ? [stay.reference, stay.destination || stay.title].filter(Boolean).join(" · ") : null;
     const request: WhatsappRequestInsert = {
       customer_id: customers.length === 1 || companion ? customer?.id || null : null,
       phone: e164,
       booking_id: bookingId,
       message_id: inbound.id,
       kind: handoff,
-      body: redactIngestText(agencyRequestBody(answered, prior)),
+      body: redactIngestText(
+        agencyRequestBody(answered, prior, { stay: stayLine, expected: HANDOFF_LABELS[handoff] })
+      ),
       status: "open",
     };
     try {
@@ -813,6 +869,7 @@ export async function receiveWhatsappWebhook(input: {
       tools: index === 0 ? tools : null,
     });
   }
+  await emitShadow(answered || journal);
   return done(200);
 }
 
@@ -1502,7 +1559,7 @@ export function createWhatsappSupabaseStore(admin: SupabaseClient): WhatsappStor
         phone,
         customer_id: customerId,
         paused_at: now.toISOString(),
-        paused_until: nextParisMorning(now).toISOString(),
+        paused_until: humanPauseUntil(now).toISOString(),
         updated_at: now.toISOString(),
       });
       if (error) console.error("[whatsapp-concierge] pause", error.code || "error");

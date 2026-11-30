@@ -2,9 +2,11 @@ import { after, NextResponse } from "next/server";
 import { createServiceClient } from "@/lib/supabase/admin";
 import { notifyConciergeRequest } from "@/lib/crm/whatsapp-alert";
 import { issueConciergeMagicLink } from "@/lib/crm/whatsapp-access";
+import { conciergeEngineMode, recordConciergeShadow, type ShadowAdmin } from "@/lib/crm/concierge-engine";
 import { generateConciergeReply } from "@/lib/crm/whatsapp-conversation";
 import { settleTakeoverIdle } from "@/lib/crm/whatsapp-handoff";
 import { captureRestaurantChoice } from "@/lib/crm/restaurants-run";
+import { captureTrainReply } from "@/lib/crm/trains-inbound";
 import { conciergeAutoreplyEnabled, createWhatsappSupabaseStore, receiveWhatsappWebhook } from "@/lib/crm/whatsapp-inbound";
 import { sendWhatsappSession } from "@/lib/crm/whatsapp-session";
 import { rateLimit, rateLimitKey } from "@/lib/crm/rate-limit";
@@ -50,6 +52,12 @@ export async function POST(request: Request) {
       } catch (err) {
         console.error("[restaurants] choix", err instanceof Error ? err.name : "error");
       }
+      try {
+        const train = await captureTrainReply(admin, params);
+        if (train.handled) return;
+      } catch (err) {
+        console.error("[trains] choix", err instanceof Error ? err.name : "error");
+      }
       await receiveWhatsappWebhook({
         url,
         signature: request.headers.get("x-twilio-signature"),
@@ -74,6 +82,12 @@ export async function POST(request: Request) {
         },
         openAccess: (customer) => issueConciergeMagicLink(admin, customer.email),
         converse: generateConciergeReply,
+        observe:
+          conciergeEngineMode() === "off"
+            ? undefined
+            : async (event) => {
+                await recordConciergeShadow(admin as unknown as ShadowAdmin, (id) => store.loadDossier(id), event);
+              },
         send: (message) =>
           sendWhatsappSession({ to: message.to, body: message.body, mediaUrl: message.mediaUrl }),
         autoreply: conciergeAutoreplyEnabled(),
