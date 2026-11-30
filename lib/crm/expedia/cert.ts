@@ -341,6 +341,15 @@ export async function runProfileBookCycle(input: { profileId: ExpediaProfileId; 
       response: redactExpedia({
         http: done.status,
         message: typeof doneRecord.message === "string" ? doneRecord.message.slice(0, 180) : null,
+        errors: Array.isArray(doneRecord.errors)
+          ? doneRecord.errors.slice(0, 4).map((item) => {
+              const row = item && typeof item === "object" ? (item as Record<string, unknown>) : {};
+              const fields = Array.isArray(row.fields)
+                ? row.fields.map((field) => (field && typeof field === "object" && typeof (field as { name?: unknown }).name === "string" ? (field as { name: string }).name : "")).filter(Boolean)
+                : [];
+              return { type: row.type || null, fields };
+            })
+          : [],
         links: Object.keys((doneRecord.links as object) || {}).slice(0, 8),
       }),
     });

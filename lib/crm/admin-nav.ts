@@ -69,8 +69,8 @@ export function adminNavGroups(input: {
     return [
       {
         id: "ratehawk",
-        label: "Ratehawk",
-        items: [{ href: "/admin/ratehawk", label: "Ratehawk", icon: "hotel", exact: true }],
+        label: "Certification",
+        items: [{ href: "/admin/ratehawk", label: "Certification RateHawk", icon: "hotel", exact: true }],
       },
     ];
   }
@@ -93,7 +93,7 @@ export function adminNavGroups(input: {
         { href: "/admin/restaurants", label: "Restaurants", icon: "restaurant" },
         { href: `${ADMIN_ROUTES.dossiers}?vue=formalites`, label: "Formalités", icon: "shield_check" },
         { href: `${ADMIN_ROUTES.dossiers}?vue=services`, label: "Services à confirmer", icon: "headset" },
-        { href: "/admin/ratehawk", label: "Ratehawk", icon: "hotel" },
+        { href: "/admin/ratehawk", label: "Certification RateHawk", icon: "hotel" },
         { href: "/admin/hotels", label: "Hôtels", icon: "search" },
       ],
     },

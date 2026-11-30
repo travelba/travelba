@@ -5,6 +5,7 @@ import { CERTIFICATION_HOTELS } from "@/lib/crm/ratehawk/catalog";
 import { certificationEnvironmentAllowed, safeConfig } from "@/lib/crm/ratehawk/config";
 import { validateUserPhone } from "@/lib/crm/ratehawk/limits";
 import type { SupabaseClient } from "@supabase/supabase-js";
+import Link from "next/link";
 
 export const metadata = { title: "Ratehawk" };
 export const dynamic = "force-dynamic";
@@ -34,9 +35,16 @@ export default async function AdminRatehawkPage() {
         subtitle={
           cert
             ? "Recherche, pré-réservation, confirmation et annulation dans le bac à sable Emerging Travel."
-            : "Recherche, pré-réservation et confirmation Emerging Travel. Le carnet reste caché tant que l’agence ne le montre pas."
+            : "Bac à sable Emerging Travel. La recherche comparée, Little Emperors, RateHawk et Expedia, est dans Hôtels."
         }
       />
+      {cert ? null : (
+        <p className="mt-3 text-sm text-[#5c5348]">
+          <Link className="underline" href="/admin/hotels">
+            Ouvrir la barre Hôtels
+          </Link>
+        </p>
+      )}
       <div className="mt-6">
         <RatehawkDesk
           configured={Boolean(config?.keyId && config.apiKey)}
