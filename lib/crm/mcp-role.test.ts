@@ -39,6 +39,7 @@ test("chaque outil a un droit, les outils d’équipe sont administrateur", () =
     "fusionner_clients",
     "completer_payeurs_stripe",
     "depenses_types",
+    "creer_societe_partagee",
   ]) {
     assert.equal(MCP_TOOL_GATES[name], "admin");
     assert.match(MCP_TOOLS.find((tool) => tool.name === name)?.description || "", /administrateurs/);

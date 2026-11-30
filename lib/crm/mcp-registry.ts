@@ -53,7 +53,7 @@ import {
 import { lireFicheHotel } from "@/lib/crm/hotel-enrich";
 import { enrichirHotel } from "@/lib/crm/hotel-web-run";
 import { inviteClientAccess, setCompanyRole, updateCompanionIdentity, updateHolderProfile } from "@/lib/crm/mcp-account";
-import { gererSocietePartagee } from "@/lib/crm/shared-company-mcp";
+import { creerSocietePartagee, gererSocietePartagee } from "@/lib/crm/shared-company-mcp";
 import { updateVoyageur } from "@/lib/crm/traveler-update";
 import { setSpouseTravelWhatsapp } from "@/lib/crm/travel-whatsapp-toggle";
 import { readReservationLittleEmperors } from "@/lib/crm/mcp-le";
@@ -172,7 +172,7 @@ import { societeDepense } from "@/lib/crm/mcp-expense-company";
 import { attachPostedCredit, payerKindFromInput } from "@/lib/crm/attach-credit";
 
 /** Plafond = nombre d’outils. Le relever dans le même changement qu’un outil nouveau. */
-export const MCP_TOOL_CAP = 170;
+export const MCP_TOOL_CAP = 171;
 
 async function attachCreditFromRegistry(args: Record<string, unknown>) {
   const id = [args.id, args.mouvement_id].find((value) => typeof value === "string" && value.trim());
@@ -3403,6 +3403,42 @@ export const MCP_TOOLS: ToolDef[] = [
         action: str(args, "action"),
         plafond: typeof args.plafond === "number" ? args.plafond : undefined,
         confirmer: flag(args, "confirmer"),
+      }),
+  },
+  {
+    name: "creer_societe_partagee",
+    write: true,
+    selfJournal: true,
+    description:
+      "Crée une société partagée (crm_companies et ses membres), y compris sans SIRET, pour une société étrangère. nom. siret facultatif : 14 chiffres, vide sinon. lignes : identifiants crm_billing_companies à rattacher (shared_company_id), chacune doit appartenir à un membre. membres : client_id et rôle admin_payeur, co_admin ou membre. dry_run true par défaut : aperçu de la société, des membres, des lignes, des dossiers et des transactions qui seraient rattachés, rien n’est écrit. dry_run false écrit. Relancer ne crée pas de doublon. Un dossier particulier reste particulier. Un dossier déjà sur une autre société n’est pas pris. visible_to_client ne change pas. Aucun crédit n’est créé. Réservé aux administrateurs.",
+    input: {
+      nom: z.string().trim().min(1).max(200).describe("Raison sociale"),
+      siret: z.string().trim().max(40).optional().describe("14 chiffres. Vide pour une société étrangère"),
+      lignes: z.array(z.string().trim().max(80)).max(40).optional().describe("Identifiants des lignes crm_billing_companies à rattacher"),
+      membres: z
+        .array(
+          z.object({
+            client_id: z.string().trim().max(80).describe("Identifiant de la fiche"),
+            role: z.enum(["admin_payeur", "co_admin", "membre"]),
+          })
+        )
+        .max(40)
+        .describe("Membres à rattacher"),
+      dry_run: z.boolean().optional().describe("true par défaut : aperçu. false écrit"),
+    },
+    run: (args) =>
+      creerSocietePartagee({
+        nom: str(args, "nom"),
+        siret: str(args, "siret"),
+        lignes: Array.isArray(args.lignes) ? args.lignes.filter((id): id is string => typeof id === "string") : [],
+        membres: Array.isArray(args.membres)
+          ? args.membres.flatMap((member) => {
+              if (!member || typeof member !== "object") return [];
+              const row = member as { client_id?: unknown; role?: unknown };
+              return [{ client_id: typeof row.client_id === "string" ? row.client_id : "", role: typeof row.role === "string" ? row.role : "" }];
+            })
+          : [],
+        dry_run: args.dry_run === false ? false : true,
       }),
   },
 ];

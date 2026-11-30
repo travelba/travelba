@@ -47,3 +47,31 @@ jobs:
 
       - name: Migrations (horodatage unique, nommage)
         run: node scripts/check-migrations.mjs
+
+  reprise-siret:
+    name: reprise SIRET · société partagée
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    services:
+      postgres:
+        image: pgvector/pgvector:pg16
+        env:
+          POSTGRES_PASSWORD: postgres
+          POSTGRES_HOST_AUTH_METHOD: trust
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U postgres"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 20
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Client Postgres
+        run: sudo apt-get update && sudo apt-get install -y postgresql-client
+
+      - name: Reprise SIRET et création de société
+        env:
+          MIGRATION_DB_URL: postgres://postgres:postgres@localhost:5432/postgres
+        run: node scripts/check-reprise-siret.mjs
