@@ -70,7 +70,7 @@ async function callExpedia(input: {
 
 function inclusiveOf(property: Record<string, unknown>) {
   const rooms = Array.isArray(property.rooms) ? property.rooms : [];
-  let best: { cents: number; text: string; currency: string; member: boolean; mobile: boolean; packaged: boolean; refundable: boolean; priceCheck: string | null; due: string | null } | null = null;
+  let best: { cents: number; text: string; currency: string; member: boolean; mobile: boolean; packaged: boolean; refundable: boolean; priceCheck: string | null; due: string | null; linkNames: string } | null = null;
   for (const roomRow of rooms) {
     const room = roomRow && typeof roomRow === "object" ? (roomRow as Record<string, unknown>) : null;
     const rates = Array.isArray(room?.rates) ? room.rates : [];
@@ -93,8 +93,10 @@ function inclusiveOf(property: Record<string, unknown>) {
         return node && typeof node === "object" ? (node as { href?: string }).href || null : null;
       };
       let priceCheck = hrefOf(links);
-      if (!priceCheck && Array.isArray(rate.bed_groups)) {
-        for (const group of rate.bed_groups) {
+      const groups = rate.bed_groups;
+      const groupList = Array.isArray(groups) ? groups : groups && typeof groups === "object" ? Object.values(groups) : [];
+      if (!priceCheck) {
+        for (const group of groupList) {
           priceCheck = hrefOf(group && typeof group === "object" ? (group as { links?: unknown }).links : null);
           if (priceCheck) break;
         }
@@ -102,6 +104,14 @@ function inclusiveOf(property: Record<string, unknown>) {
       const fees = occ?.fees && typeof occ.fees === "object" ? (occ.fees as Record<string, unknown>) : {};
       const dueBag = fees.mandatory_tax && typeof fees.mandatory_tax === "object" ? (fees.mandatory_tax as Record<string, unknown>) : null;
       const dueRequest = dueBag?.request_currency && typeof dueBag.request_currency === "object" ? (dueBag.request_currency as { value?: string }).value || null : null;
+      const names: string[] = [];
+      const remember = (label: string, bag: unknown) => {
+        if (bag && typeof bag === "object") names.push(`${label}:${Object.keys(bag as object).slice(0, 8).join(",")}`);
+      };
+      remember("rate", links);
+      groupList.slice(0, 2).forEach((group, index) => {
+        if (group && typeof group === "object") remember(`bed${index}`, (group as { links?: unknown }).links);
+      });
       const row = {
         cents,
         text,
@@ -112,6 +122,7 @@ function inclusiveOf(property: Record<string, unknown>) {
         refundable: rate.refundable === true,
         priceCheck,
         due: dueRequest,
+        linkNames: names.join(" | ").slice(0, 240),
       };
       if (!best || row.cents < best.cents) best = row;
     }
@@ -159,7 +170,7 @@ export async function shopProfilePrice(input: {
     path: "/v3/properties/availability",
     status: result.status,
     request: redactExpedia({ query: query.toString(), profile: profile.id, channel: profile.salesChannel, environment: profile.salesEnvironment }),
-    response: redactExpedia(best ? { total: best.text, currency: best.currency, member: best.member, mobile: best.mobile, package: best.packaged, refundable: best.refundable, due: best.due, status: result.status } : { status: result.status, type: (result.data as { type?: string } | null)?.type || null }),
+    response: redactExpedia(best ? { total: best.text, currency: best.currency, member: best.member, mobile: best.mobile, package: best.packaged, refundable: best.refundable, due: best.due, status: result.status, priceCheck: Boolean(best.priceCheck), links: best.priceCheck ? undefined : best.linkNames } : { status: result.status, type: (result.data as { type?: string } | null)?.type || null }),
   };
   return { profile, best, priceCheck: best?.priceCheck || null, exchange };
 }
