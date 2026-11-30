@@ -205,6 +205,25 @@ function bookBody(profile: ExpediaProfile) {
   };
 }
 
+function findHref(value: unknown, name: string, depth = 0): string | null {
+  if (!value || typeof value !== "object" || depth > 6) return null;
+  if (Array.isArray(value)) {
+    for (const item of value) {
+      const found = findHref(item, name, depth + 1);
+      if (found) return found;
+    }
+    return null;
+  }
+  const record = value as Record<string, unknown>;
+  const node = record[name];
+  if (node && typeof node === "object" && typeof (node as { href?: unknown }).href === "string") return (node as { href: string }).href;
+  for (const item of Object.values(record)) {
+    const found = findHref(item, name, depth + 1);
+    if (found) return found;
+  }
+  return null;
+}
+
 function billing() {
   return {
     given_name: "Travel",
@@ -291,14 +310,12 @@ export async function runProfileBookCycle(input: { profileId: ExpediaProfileId; 
   });
   let retrieved = false;
   let cancelled = false;
-  const links = bookedBody.links && typeof bookedBody.links === "object" ? (bookedBody.links as Record<string, { href?: string }>) : {};
-  let cancelHref = links.cancel?.href || null;
-  if (itineraryId && links.retrieve?.href) {
-    const got = await callExpedia({ method: "GET", href: links.retrieve.href, customerIp: input.customerIp, testHeader: "standard" });
+  let cancelHref = findHref(bookedBody, "cancel");
+  const retrieveHref = findHref(bookedBody, "retrieve");
+  if (itineraryId && retrieveHref) {
+    const got = await callExpedia({ method: "GET", href: retrieveHref, customerIp: input.customerIp, testHeader: "standard" });
     retrieved = got.status >= 200 && got.status < 300;
-    const gotBody = got.data && typeof got.data === "object" ? (got.data as Record<string, unknown>) : {};
-    const gotLinks = gotBody.links && typeof gotBody.links === "object" ? (gotBody.links as Record<string, { href?: string }>) : {};
-    if (!cancelHref && gotLinks.cancel?.href) cancelHref = gotLinks.cancel.href;
+    if (!cancelHref) cancelHref = findHref(got.data, "cancel");
     exchanges.push({
       profileId: profile.id,
       step: "retrieve",
@@ -306,7 +323,7 @@ export async function runProfileBookCycle(input: { profileId: ExpediaProfileId; 
       path: "/itineraries",
       status: got.status,
       request: { test: "standard" },
-      response: redactExpedia({ http: got.status, links: Object.keys(gotLinks).slice(0, 8) }),
+      response: redactExpedia({ http: got.status, cancel: Boolean(cancelHref) }),
     });
   }
   if (cancelHref) {
