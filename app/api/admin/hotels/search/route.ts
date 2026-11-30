@@ -94,7 +94,8 @@ export async function POST(request: Request) {
     checkOut: parsed.query.checkOut,
     rooms: parsed.query.rooms,
   };
-  const direct = () => loadLittleEmperorsOffers({ ...stay, target: parsed.query.target, fetchImpl: fetch });
+  const direct = () =>
+    loadLittleEmperorsOffers({ ...stay, target: parsed.query.target, timeoutMs: 45_000, fetchImpl: fetch });
   const known =
     parsed.query.target?.kind === "hotel"
       ? []
@@ -109,29 +110,31 @@ export async function POST(request: Request) {
   if (expediaOn && catalogCoords) {
     prefetchExpediaRegion({ coords: catalogCoords, place: stay.city || stay.destination, customerIp: ip, fetchImpl: fetch });
   }
-  const stays: PricedStay[] = [];
-  let leFailed = false;
-  for await (const event of streamHotelSearch({ accounts: [direct, ...known], cached: null, timeoutMs: 55_000 })) {
-    if (event.type === "supplier_error") leFailed = true;
-    if (event.type !== "hotel") continue;
-    const index = stays.findIndex((row) => row.hotelKey === event.stay.hotelKey);
-    if (index < 0) stays.push(event.stay);
-    else stays[index] = event.stay;
-  }
-  let expediaFailed = false;
-  let expediaCode = "";
-  let expediaRates: NormalizedRate[] = [];
-  if (expediaOn) {
-    const coords = catalogCoords || stays.find((row) => row.coords)?.coords || null;
-    if (coords) {
+  const leTask = (async () => {
+    const stays: PricedStay[] = [];
+    let leFailed = false;
+    for await (const event of streamHotelSearch({ accounts: [direct, ...known], cached: null, timeoutMs: 55_000 })) {
+      if (event.type === "supplier_error") leFailed = true;
+      if (event.type !== "hotel") continue;
+      const index = stays.findIndex((row) => row.hotelKey === event.stay.hotelKey);
+      if (index < 0) stays.push(event.stay);
+      else stays[index] = event.stay;
+    }
+    return { stays, leFailed };
+  })();
+  const expediaTask = (async () => {
+    let expediaFailed = false;
+    let expediaCode = "";
+    let expediaRates: NormalizedRate[] = [];
+    if (expediaOn && catalogCoords) {
       try {
         expediaRates = await deadline(
           searchExpediaRates({
             ...stay,
             salesChannel,
             customerIp: ip,
-            coords,
-            preferNames: stays.map((row) => row.hotelName),
+            coords: catalogCoords,
+            preferNames: [],
           }),
           EXPEDIA_SEARCH_BUDGET_MS + 2_000
         );
@@ -141,23 +144,30 @@ export async function POST(request: Request) {
         console.error("[expedia] recherche", expediaCode);
       }
     }
-  }
-  let ratehawkRates: NormalizedRate[] = [];
-  let ratehawkFailed = false;
-  if (catalogCoords || stays.find((row) => row.coords)?.coords) {
-    try {
-      ratehawkRates = await searchRatehawkRates({
-        checkIn: stay.checkIn,
-        checkOut: stay.checkOut,
-        rooms: stay.rooms,
-        coords: catalogCoords || stays.find((row) => row.coords)?.coords || null,
-        city: stay.city || stay.destination,
-      });
-    } catch (err) {
-      ratehawkFailed = true;
-      console.error("[ratehawk] recherche", err instanceof Error ? err.message : "error");
+    return { expediaFailed, expediaCode, expediaRates };
+  })();
+  const ratehawkTask = (async () => {
+    let ratehawkRates: NormalizedRate[] = [];
+    let ratehawkFailed = false;
+    if (catalogCoords) {
+      try {
+        ratehawkRates = await searchRatehawkRates({
+          checkIn: stay.checkIn,
+          checkOut: stay.checkOut,
+          rooms: stay.rooms,
+          coords: catalogCoords,
+          city: stay.city || stay.destination,
+        });
+      } catch (err) {
+        ratehawkFailed = true;
+        console.error("[ratehawk] recherche", err instanceof Error ? err.message : "error");
+      }
     }
-  }
+    return { ratehawkRates, ratehawkFailed };
+  })();
+  const [{ stays, leFailed }, expedia, ratehawk] = await Promise.all([leTask, expediaTask, ratehawkTask]);
+  const { expediaFailed, expediaCode, expediaRates } = expedia;
+  const { ratehawkRates, ratehawkFailed } = ratehawk;
   const folded = foldProviderRates({
     stays,
     expedia: expediaRates,

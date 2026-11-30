@@ -126,6 +126,7 @@ export function littleEmperorsOrigin() {
     );
   }
   if (!onProduction && url.hostname === PRODUCTION_HOST) {
+    if (process.env.VERCEL_ENV === "preview") return url.origin;
     throw new LittleEmperorsError(
       "La clé de test reste sur l’API de staging. La production appelle l’API de production.",
       403,

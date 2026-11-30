@@ -82,6 +82,9 @@ describe("little emperors staging client", () => {
     process.env.VERCEL_ENV = "preview";
     delete process.env.LITTLE_EMPERORS_API_BASE;
     assert.equal(littleEmperorsOrigin(), LITTLE_EMPERORS_STAGING_ORIGIN);
+    process.env.LITTLE_EMPERORS_API_BASE = "https://api.littleemperors.com";
+    assert.equal(littleEmperorsOrigin(), LITTLE_EMPERORS_PRODUCTION_ORIGIN);
+    delete process.env.LITTLE_EMPERORS_API_BASE;
     process.env.VERCEL_ENV = "production";
     process.env.LITTLE_EMPERORS_API_KEY = "prod-key";
     delete process.env.LITTLE_EMPERORS_API_BASE;
