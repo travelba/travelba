@@ -7,6 +7,7 @@ import {
   parseSortOrder,
   refreshBookingLedger,
 } from "@/lib/crm/bookings";
+import { stampRailPassengerSeats } from "@/lib/crm/document-passengers";
 import { parseItemDetails } from "@/lib/crm/ingest-types";
 import { readMb3mActivityOverride, withMb3mActivity } from "@/lib/crm/mb3m-activity";
 import { applyExpensePricing, hasExpensePricingInput } from "@/lib/crm/expense-pricing";
@@ -189,6 +190,7 @@ export async function addStaffBookingCard(
     columnMode = priced ? "avec" : "sans";
     nextDetails = withCardPriceMode(nextDetails, columnMode);
   }
+  if (kind === "rail") nextDetails = stampRailPassengerSeats(nextDetails);
   const company = await billingCompanyPatch(supabase, bookingId, body.billing_company_id);
   if ("error" in company && company.error) return { error: company.error, status: 400 };
   const { data, error } = await writeBookingItem(supabase, "insert", {
@@ -304,6 +306,9 @@ export async function patchStaffBookingCard(
       patch.price_mode = stamped;
       patch.include_in_ledger = stamped === "avec";
     }
+  }
+  if (row.kind === "rail" && patch.details && typeof patch.details === "object" && !Array.isArray(patch.details)) {
+    patch.details = stampRailPassengerSeats(patch.details as Record<string, unknown>);
   }
   if (!Object.keys(patch).length) return { error: "Rien à mettre à jour", status: 400 };
   const { data, error } = await writeBookingItem(supabase, "update", patch, { id: itemId, bookingId });

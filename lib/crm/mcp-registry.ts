@@ -2360,7 +2360,7 @@ export const MCP_TOOLS: ToolDef[] = [
     name: "ajouter_carte",
     write: true,
     description:
-      "Ajoute une carte au dossier, comme le formulaire d’étape : train, transfert, activité, voiture, bateau, assurance, frais, chauffeur, VIP, visa, enregistrement, dépense, accueil, vol ou hôtel. La carte reste cachée. Le séjour caché ne débite pas. Aucun message. Vol et hôtel détaillés : ajouter_vol et ajouter_hotel. Pas de numéro de pièce ni de carte.",
+      "Ajoute une carte au dossier, comme le formulaire d’étape : train, transfert, activité, voiture, bateau, assurance, frais, chauffeur, VIP, visa, enregistrement, dépense, accueil, vol ou hôtel. La carte reste cachée. Le séjour caché ne débite pas. Aucun message. Pour un train, details.voiture et details.places (« Prénom 320, … ») sont recopiés sur chaque passager (voiture, seat). Une place absente reste vide. La visibilité ne change pas. Vol et hôtel détaillés : ajouter_vol et ajouter_hotel. Pas de numéro de pièce ni de carte.",
     input: {
       dossier_id: z.string().trim().max(80).optional(),
       reference: z.string().trim().max(80).optional(),
@@ -2380,7 +2380,7 @@ export const MCP_TOOLS: ToolDef[] = [
     name: "modifier_carte",
     write: true,
     description:
-      "Corrige une carte déjà au dossier (carte_id de fiche_dossier) : titre, fournisseur, confirmation, dates, prix, détails, categorie_mb3m. categorie_mb3m vaut automatique ou divers_terrestres. divers_terrestres facture cette ligne en activité 22, fournisseur DIVERS TERRESTRE, et la sort de la retenue billetterie. Le vol reste un vol : itinéraire, enregistrement, carte d’embarquement. fiche_dossier.cartes d’un vol porte categorie_mb3m. effacer_avertissement retire la lecture douteuse sans remplacer les autres détails : un champ details fourni en même temps est fusionné, pas une réécriture. Ne change pas la visibilité et n’envoie rien. Le séjour caché ne débite pas. Vol et hôtel détaillés : modifier_vol et modifier_hotel.",
+      "Corrige une carte déjà au dossier (carte_id de fiche_dossier) : titre, fournisseur, confirmation, dates, prix, détails, categorie_mb3m. categorie_mb3m vaut automatique ou divers_terrestres. divers_terrestres facture cette ligne en activité 22, fournisseur DIVERS TERRESTRE, et la sort de la retenue billetterie. Le vol reste un vol : itinéraire, enregistrement, carte d’embarquement. fiche_dossier.cartes d’un vol porte categorie_mb3m. effacer_avertissement retire la lecture douteuse sans remplacer les autres détails : un champ details fourni en même temps est fusionné, pas une réécriture. Pour un train, details.voiture et details.places (« Prénom 320, … ») sont recopiés sur chaque passager (voiture, seat). Une place absente reste vide. Ne change pas la visibilité et n’envoie rien. Le séjour caché ne débite pas. Vol et hôtel détaillés : modifier_vol et modifier_hotel.",
     input: {
       dossier_id: z.string().trim().max(80).optional(),
       reference: z.string().trim().max(80).optional(),

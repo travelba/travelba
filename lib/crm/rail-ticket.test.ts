@@ -3,6 +3,7 @@ import { test } from "node:test";
 import { timezoneForCity } from "./stay-timezone";
 import { whatsappCatalog } from "./whatsapp-catalog";
 import { freeMessageRatio } from "./free-message-whatsapp";
+import { mergeExtractItems } from "./item-match";
 import {
   RAIL_TICKET_LEAD_MS,
   RAIL_TICKET_TEMPLATE_ENV,
@@ -10,6 +11,7 @@ import {
   legMatchesCard,
   parseRailTicketText,
   planRailTicketSends,
+  railCardsFromTicketText,
   railDepartureInstant,
   railDepartureZone,
   railTicketChannel,
@@ -109,6 +111,143 @@ function pdf(patch: Partial<RailDocumentFace> & Pick<RailDocumentFace, "id">): R
 }
 
 const paris = (city: string) => (city.toLowerCase().includes("londres") || city.toLowerCase().includes("london") ? "Europe/London" : "Europe/Paris");
+
+const LYRIA_PAX = `
+VOTRE E-BILLET
+PARIS GARE DE LYON > LAUSANNE 240,00 EUR
+Nom : TEST
+Prénom : PAX
+Voyageur : ADULTE
+DOSSIER VOYAGE : RA00AA
+Départ / Arrivée
+PARIS GARE DE LYON
+LAUSANNE
+Date / Heure
+20/12 à 07h54
+20/12 à 11h41
+TGV LYRIA
+TRAIN N° 9261
+VOITURE 13 - PLACE 320
+1e CLASSE
+VOTRE E-BILLET
+LAUSANNE > PARIS GARE DE LYON 200,00 EUR
+Nom : TEST
+Prénom : PAX
+DOSSIER VOYAGE : RA00AA
+Départ / Arrivée
+LAUSANNE
+PARIS GARE DE LYON
+Date / Heure
+27/12 à 16h19
+27/12 à 20h06
+TGV LYRIA
+TRAIN N° 9270
+VOITURE 11 - PLACE 310
+1e CLASSE
+`;
+
+const LYRIA_INES = `
+VOTRE E-BILLET
+Nom : MARTIN
+Prénom : INES
+DOSSIER VOYAGE : RA00AA
+Départ / Arrivée
+PARIS GARE DE LYON
+LAUSANNE
+Date / Heure
+20/12 à 07h54
+20/12 à 11h41
+TGV LYRIA
+TRAIN N° 9261
+VOITURE 13 - PLACE 322
+VOTRE E-BILLET
+Nom : MARTIN
+Prénom : INES
+DOSSIER VOYAGE : RA00AA
+Départ / Arrivée
+LAUSANNE
+PARIS GARE DE LYON
+Date / Heure
+27/12 à 16h19
+27/12 à 20h06
+TGV LYRIA
+TRAIN N° 9270
+VOITURE 12 - PLACE 308
+`;
+
+test("un e-billet Lyria aller-retour écrit la voiture et la place de chaque voyageur", () => {
+  const file = "Billet-SNCF-Lyria-RA00AA-Pax-Test-20-12-2026.pdf";
+  const legs = parseRailTicketText(LYRIA_PAX, { filename: file });
+  assert.equal(legs.length, 2);
+  assert.equal(legs[0]?.number, "9261");
+  assert.equal(legs[0]?.date, "2026-12-20");
+  assert.equal(legs[0]?.passengers[0]?.firstName, "Pax");
+  assert.equal(legs[0]?.passengers[0]?.lastName, "Test");
+  assert.equal(legs[0]?.passengers[0]?.coach, "13");
+  assert.equal(legs[0]?.passengers[0]?.seat, "320");
+  assert.equal(legs[1]?.number, "9270");
+  assert.equal(legs[1]?.date, "2026-12-27");
+  assert.equal(legs[1]?.passengers[0]?.coach, "11");
+  assert.equal(legs[1]?.passengers[0]?.seat, "310");
+  assert.equal(legMatchesCard(legs[0]!, outbound), false);
+
+  const cards = railCardsFromTicketText(LYRIA_PAX, file);
+  assert.equal(cards.length, 2);
+  assert.equal(cards[0]?.confirmation_ref, "RA00AA");
+  assert.equal(cards[0]?.start_at, "2026-12-20T07:54:00");
+  assert.equal(cards[1]?.start_at, "2026-12-27T16:19:00");
+  const aller = (cards[0]?.details.passengers as { seat?: string; voiture?: string }[])[0];
+  const retour = (cards[1]?.details.passengers as { seat?: string; voiture?: string }[])[0];
+  assert.equal(aller?.voiture, "13");
+  assert.equal(aller?.seat, "320");
+  assert.equal(retour?.voiture, "11");
+  assert.equal(retour?.seat, "310");
+  assert.equal("visible_to_client" in (cards[0] || {}), false);
+
+  const second = railCardsFromTicketText(LYRIA_INES, "Billet-SNCF-Lyria-RA00AA-Ines-Martin-20-12-2026.pdf");
+  const merged = mergeExtractItems([
+    ...cards.map((card) => ({ kind: "rail" as const, ...card })),
+    ...second.map((card) => ({ kind: "rail" as const, ...card })),
+  ]);
+  assert.equal(merged.length, 2);
+  const outboundCard = merged.find((card) => card.details?.train_number === "9261");
+  const inboundCard = merged.find((card) => card.details?.train_number === "9270");
+  const outboundPeople = (outboundCard?.details?.passengers || []) as { first_name?: string; seat?: string; voiture?: string }[];
+  const inboundPeople = (inboundCard?.details?.passengers || []) as { first_name?: string; seat?: string; voiture?: string }[];
+  assert.deepEqual(
+    outboundPeople.map((row) => [row.first_name, row.voiture, row.seat]),
+    [
+      ["Pax", "13", "320"],
+      ["Ines", "13", "322"],
+    ]
+  );
+  assert.deepEqual(
+    inboundPeople.map((row) => [row.first_name, row.voiture, row.seat]),
+    [
+      ["Pax", "11", "310"],
+      ["Ines", "12", "308"],
+    ]
+  );
+
+  const bare = `
+VOTRE E-BILLET
+Nom : TEST
+Prénom : PAX
+DOSSIER VOYAGE : RA00AA
+Départ / Arrivée
+PARIS GARE DE LYON
+LAUSANNE
+Date / Heure
+20/12 à 07h54
+20/12 à 11h41
+TGV LYRIA
+TRAIN N° 9261
+`;
+  const unread = railCardsFromTicketText(bare, file);
+  const person = (unread[0]?.details.passengers as { seat?: string; voiture?: string }[])?.[0];
+  assert.equal(person?.seat, undefined);
+  assert.equal(person?.voiture, undefined);
+});
 
 test("le PDF SNCF Connect porte l’aller et le retour, avec voiture et place", () => {
   const legs = parseRailTicketText(TICKET);

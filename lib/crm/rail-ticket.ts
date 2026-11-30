@@ -48,6 +48,13 @@ const FOREIGN_STATION =
 
 const SMALL = new Set(["de", "du", "des", "la", "le", "les", "et", "a", "au", "aux", "en", "sur"]);
 
+export type RailNamedSeat = {
+  firstName: string;
+  lastName: string;
+  coach: string | null;
+  seat: string | null;
+};
+
 export type RailLeg = {
   date: string;
   time: string;
@@ -57,6 +64,11 @@ export type RailLeg = {
   number: string;
   coach: string | null;
   seat: string | null;
+  arrivalTime: string | null;
+  arrivalDate?: string | null;
+  passengers: RailNamedSeat[];
+  dossier?: string | null;
+  cabin?: string | null;
 };
 
 export type RailCardFace = {
@@ -155,8 +167,18 @@ function clockOf(hour: string, minute: string) {
   return `${pad(h)}:${pad(m)}`;
 }
 
-/** Trajets lus sur un e-billet (SNCF Connect, OUIGO, Eurostar). Rien n’est inventé. */
-export function parseRailTicketText(text: string | null | undefined): RailLeg[] {
+/** Trajets lus sur un e-billet (SNCF Connect, OUIGO, Eurostar, Lyria). Rien n’est inventé. */
+export function parseRailTicketText(
+  text: string | null | undefined,
+  hint?: { filename?: string | null }
+): RailLeg[] {
+  const named = parseSncfEbillet(text || "", hint?.filename || "");
+  if (named.length) return named;
+  return parseConnectLayout(text || "");
+}
+
+/** « Mon billet » SNCF Connect : une place par trajet, sans nom. */
+function parseConnectLayout(text: string): RailLeg[] {
   const lines = linesOf(text || "");
   const legs: RailLeg[] = [];
   let date = "";
@@ -180,6 +202,8 @@ export function parseRailTicketText(text: string | null | undefined): RailLeg[] 
         number,
         coach,
         seat,
+        arrivalTime: null,
+        passengers: [],
       });
     }
     time = "";
@@ -225,6 +249,284 @@ export function parseRailTicketText(text: string | null | undefined): RailLeg[] 
   }
   flush();
   return legs;
+}
+
+const TICKET_HEAD = /^votre e-billet\b/i;
+const LAST_NAME_LINE = /^nom\s*:\s*(.+)$/i;
+const FIRST_NAME_LINE = /^pr[eé]nom\s*:\s*(.+)$/i;
+const DOSSIER_LINE = /^dossier voyage\s*:\s*([A-Z0-9]{4,10})\b/i;
+const DEPARTURE_MARK = /^d[eé]part\s*\/\s*arriv[eé]e$/i;
+const DATE_MARK = /^date\s*\/\s*heure$/i;
+const TRAIN_NUMBER_LINE = /^train\s*n[°ºo.]?\s*(\d{2,5})\b/i;
+const DAY_CLOCK = /^(\d{1,2})\/(\d{1,2})(?:\/(\d{2,4}))?\s+[àa]\s+(\d{1,2})h(\d{2})\b/i;
+const SEAT_LINE = /voiture\s+(\d{1,2})\b[^\d]{0,40}place\s+(\d{1,4})\b/i;
+const BRAND_LINE =
+  /^(TGV\s+LYRIA|TGV\s+INOUI|OUIGO|EUROSTAR|THALYS|LYRIA|INTERCIT[EÉ]S|FRECCIAROSSA|TGV|INOUI|TER|ICE)$/i;
+const CLASS_LINE = /^(\d)\s*e\s+classe\b/i;
+
+type EbilletClock = { day: number; month: number; year: number | null; time: string };
+
+type EbilletBlock = {
+  first: string;
+  last: string;
+  dossier: string;
+  stations: string[];
+  wantStations: boolean;
+  clocks: EbilletClock[];
+  brand: string;
+  number: string;
+  coach: string | null;
+  seat: string | null;
+  cabin: string | null;
+  passengers: RailNamedSeat[];
+};
+
+function emptyBlock(): EbilletBlock {
+  return {
+    first: "",
+    last: "",
+    dossier: "",
+    stations: [],
+    wantStations: false,
+    clocks: [],
+    brand: "",
+    number: "",
+    coach: null,
+    seat: null,
+    cabin: null,
+    passengers: [],
+  };
+}
+
+function personKey(first: string, last: string) {
+  return fold(`${first} ${last}`);
+}
+
+function rememberPassenger(block: EbilletBlock, keepWithoutSeat = false) {
+  if (!block.first && !block.last) return;
+  if (!keepWithoutSeat && !block.coach && !block.seat) return;
+  const firstName = titlePlace(block.first);
+  const lastName = titlePlace(block.last);
+  const key = personKey(firstName, lastName);
+  if (block.passengers.some((row) => personKey(row.firstName, row.lastName) === key && row.seat === block.seat)) return;
+  block.passengers.push({ firstName, lastName, coach: block.coach, seat: block.seat });
+}
+
+function hintedYear(filename: string, text: string) {
+  const named = filename.match(/\b(20\d{2})\b/);
+  if (named) return Number(named[1]);
+  const years = [...new Set([...text.matchAll(/\b(20\d{2})\b/g)].map((match) => Number(match[1] || 0)))].filter(
+    (year) => year >= 2020 && year <= 2100
+  );
+  return years.length === 1 ? years[0] : null;
+}
+
+function isStationLine(line: string) {
+  if (line.length < 3 || line.length > 60 || /^\d/.test(line)) return false;
+  if (/voiture|place|classe|train|dossier|nom\s*:|pr[eé]nom|e-billet|eur|€|flex |transporteur/i.test(line)) return false;
+  return /[A-Za-zÀ-ÿ]/.test(line);
+}
+
+function displayBrand(brand: string, number: string) {
+  const key = brand.replace(/\s+/g, " ").trim().toUpperCase();
+  const labels: Record<string, string> = {
+    "TGV LYRIA": "TGV Lyria",
+    "TGV INOUI": "TGV INOUI",
+    OUIGO: "OUIGO",
+    EUROSTAR: "Eurostar",
+    THALYS: "Thalys",
+    LYRIA: "Lyria",
+    TGV: "TGV",
+    INOUI: "TGV INOUI",
+    TER: "TER",
+    ICE: "ICE",
+    INTERCITES: "Intercités",
+  };
+  const label = labels[key] || titlePlace(brand);
+  return number ? `${label} ${number}` : label;
+}
+
+/**
+ * E-billet SNCF / TGV / Lyria : une page par trajet, « VOITURE 13 - PLACE 325 »,
+ * souvent l’aller et le retour dans le même PDF. Une place absente reste vide.
+ */
+function parseSncfEbillet(text: string, filename: string): RailLeg[] {
+  if (!TICKET_HEAD.test(text) && !/voiture\s+\d{1,2}\b[^\n]{0,40}place\s+\d{1,4}/i.test(text)) return [];
+  if (!/sncf|tgv|lyria|inoui|ouigo/i.test(`${text}\n${filename}`)) return [];
+  const blocks: EbilletBlock[] = [];
+  let block = emptyBlock();
+  let started = false;
+
+  function flushBlock() {
+    rememberPassenger(block, Boolean(block.number));
+    if (block.number || block.passengers.length || block.clocks.length) blocks.push(block);
+    block = emptyBlock();
+  }
+
+  for (const line of linesOf(text)) {
+    if (TICKET_HEAD.test(line)) {
+      if (started) flushBlock();
+      started = true;
+      continue;
+    }
+    started = true;
+    const last = line.match(LAST_NAME_LINE);
+    const first = line.match(FIRST_NAME_LINE);
+    if (last || first) {
+      if (block.coach || block.seat) {
+        rememberPassenger(block);
+        block.coach = null;
+        block.seat = null;
+        block.first = "";
+        block.last = "";
+      }
+      if (last) block.last = (last[1] || "").trim();
+      if (first) block.first = (first[1] || "").trim();
+      continue;
+    }
+    const dossier = line.match(DOSSIER_LINE);
+    if (dossier) {
+      block.dossier = (dossier[1] || "").toUpperCase();
+      continue;
+    }
+    if (DEPARTURE_MARK.test(line)) {
+      block.wantStations = true;
+      continue;
+    }
+    if (DATE_MARK.test(line)) {
+      block.wantStations = false;
+      continue;
+    }
+    const clock = line.match(DAY_CLOCK);
+    if (clock) {
+      const yearRaw = clock[3] || "";
+      const year = yearRaw.length === 2 ? Number(`20${yearRaw}`) : yearRaw ? Number(yearRaw) : null;
+      const time = clockOf(clock[4] || "", clock[5] || "");
+      if (time) {
+        block.clocks.push({
+          day: Number(clock[1]),
+          month: Number(clock[2]),
+          year: year && year >= 2020 && year <= 2100 ? year : null,
+          time,
+        });
+      }
+      block.wantStations = false;
+      continue;
+    }
+    const trainNo = line.match(TRAIN_NUMBER_LINE);
+    if (trainNo) {
+      block.number = trainNo[1] || "";
+      continue;
+    }
+    if (BRAND_LINE.test(line) && !block.brand) {
+      block.brand = line.replace(/\s+/g, " ").trim().toUpperCase();
+      continue;
+    }
+    const seated = line.match(SEAT_LINE);
+    if (seated) {
+      block.coach = seated[1] || null;
+      block.seat = seated[2] || null;
+      continue;
+    }
+    const klass = line.match(CLASS_LINE);
+    if (klass && !block.cabin) block.cabin = `${klass[1]}e`;
+    if (block.wantStations && block.stations.length < 2 && isStationLine(line)) block.stations.push(line);
+  }
+  flushBlock();
+
+  let year = hintedYear(filename, text);
+  let prevMonth = 0;
+  const legs: RailLeg[] = [];
+  for (const row of blocks) {
+    const departure = row.clocks[0];
+    const arrival = row.clocks[1];
+    if (!departure || !row.number || !row.stations[0]) continue;
+    let used = departure.year;
+    if (!used && year) {
+      if (prevMonth && departure.month + 6 < prevMonth) year += 1;
+      used = year;
+    }
+    if (used) {
+      year = used;
+      prevMonth = departure.month;
+    }
+    const date = used ? dateFromParts(departure.day, departure.month, used) : "";
+    let arrivalYear = arrival?.year || used;
+    if (arrival && used && !arrival.year && arrival.month + 6 < departure.month) arrivalYear = used + 1;
+    const arrivalDate = arrival && arrivalYear ? dateFromParts(arrival.day, arrival.month, arrivalYear) : date;
+    const origin = titlePlace(row.stations[0] || "");
+    const destination = titlePlace(row.stations[1] || "");
+    const train = displayBrand(row.brand, row.number);
+    const sharedSeat = row.passengers.length === 1 ? row.passengers[0]?.seat || row.seat : null;
+    legs.push({
+      date,
+      time: departure.time,
+      origin,
+      destination,
+      train,
+      number: row.number,
+      coach: row.passengers.length > 1 ? null : row.passengers[0]?.coach || row.coach,
+      seat: sharedSeat,
+      arrivalTime: arrival?.time || null,
+      arrivalDate: arrival ? arrivalDate : null,
+      passengers: row.passengers,
+      dossier: row.dossier || null,
+      cabin: row.cabin,
+    });
+  }
+  return legs;
+}
+
+export type RailExtractCard = {
+  title: string;
+  supplier: string | null;
+  confirmation_ref: string | null;
+  start_at: string | null;
+  end_at: string | null;
+  amount: null;
+  details: Record<string, unknown>;
+};
+
+/** Une carte par trajet. Les places du retour ne vont pas sur l’aller. */
+export function railCardsFromTicketText(text: string, filename = ""): RailExtractCard[] {
+  const supplier = /sncf/i.test(`${text}\n${filename}`) ? "SNCF" : null;
+  return parseSncfEbillet(text, filename).map((leg) => {
+    const people = leg.passengers
+      .filter((row) => row.firstName || row.lastName)
+      .map((row) => ({
+        first_name: row.firstName || null,
+        last_name: row.lastName || null,
+        ...(row.seat ? { seat: row.seat } : {}),
+        ...(row.coach ? { voiture: row.coach } : {}),
+      }));
+    const coaches = [...new Set(leg.passengers.map((row) => row.coach).filter((value): value is string => Boolean(value)))];
+    const route = leg.origin && leg.destination ? `${leg.origin} → ${leg.destination}` : "";
+    const title = [leg.train, route].filter(Boolean).join(" ") || "Train";
+    const start = leg.date && leg.time ? `${leg.date}T${leg.time}:00` : leg.date || null;
+    const arrivalDate = leg.arrivalDate || leg.date;
+    const end = arrivalDate && leg.arrivalTime ? `${arrivalDate}T${leg.arrivalTime}:00` : null;
+    const missingYear = !leg.date;
+    return {
+      title,
+      supplier: supplier || (leg.train ? leg.train.split(" ")[0] || null : null),
+      confirmation_ref: leg.dossier || null,
+      start_at: start,
+      end_at: end,
+      amount: null,
+      details: {
+        train_number: leg.number,
+        flight_number: leg.number,
+        ...(leg.origin ? { from: leg.origin, city_from: leg.origin } : {}),
+        ...(leg.destination ? { to: leg.destination, city_to: leg.destination } : {}),
+        ...(coaches.length === 1 ? { voiture: coaches[0] } : {}),
+        ...(leg.cabin ? { cabin: leg.cabin } : {}),
+        ...(people.length ? { passengers: people } : {}),
+        ...(missingYear
+          ? { needs_review: true, review_reason: "L’année du départ n’est pas imprimée." }
+          : {}),
+      },
+    };
+  });
 }
 
 export function isPdfDocument(doc: { mime?: string | null; fileName?: string | null }) {
@@ -403,6 +705,11 @@ function filenameDay(fileName: string | null | undefined) {
 }
 
 function placePhrase(leg: RailLeg | null, card: RailCardFace) {
+  const named = (leg?.passengers || []).filter((row) => row.coach || row.seat);
+  if (named.length > 1) {
+    const distinct = new Set(named.map((row) => `${row.coach || ""}|${row.seat || ""}`));
+    if (distinct.size > 1) return "indiqué sur le billet";
+  }
   if (leg?.coach && leg.seat) return `voiture ${leg.coach}, place ${leg.seat}`;
   if (leg?.coach) return `voiture ${leg.coach}`;
   if (leg?.seat) return `place ${leg.seat}`;

@@ -37,6 +37,10 @@ const detailsObjectLoose = z
     baggage: looseString,
     terminal: looseString,
     seat: looseString,
+    train_number: looseString,
+    voiture: looseString,
+    coach: looseString,
+    places: looseString,
     hotel_name: looseString,
     room: looseString,
     city: looseString,
@@ -105,6 +109,8 @@ const detailsObjectLoose = z
           last_name: looseString,
           ticket_number: looseString,
           ticket_last4: looseString,
+          seat: looseString,
+          voiture: looseString,
         })
       )
       .optional(),

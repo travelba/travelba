@@ -3,7 +3,8 @@ import { extractHotelEmail, extractHotelPhone, extractHotelWebsite } from "./hot
 import { redactIngestText } from "./ingest-redact";
 import { detectCancellationDocument, detectRemovedPassengers, joinAgencyNotes, parseRefundAmount, type BookingExtract } from "./ingest-types";
 import { isPlaceholderTraveler } from "./person-match";
-import { findMatchingItem, mergeExtractItems } from "./item-match";
+import { findMatchingItem, mergeExtractItems, mergeFlightPassengers } from "./item-match";
+import { railCardsFromTicketText } from "./rail-ticket";
 import {
   collectTicketTokens,
   countRealTickets,
@@ -1836,6 +1837,12 @@ export function parserItemsComplete(
       .filter((item) => item.kind === "activity" || item.kind === "insurance")
       .every((item) => Boolean(item.title) && Boolean(item.start_at));
   }
+  if (
+    items.length > 0 &&
+    items.every((item) => item.kind === "rail" && Boolean(item.start_at) && Boolean(item.details?.train_number))
+  ) {
+    return true;
+  }
   return false;
 }
 
@@ -2124,6 +2131,12 @@ function overlayItem(target: ExtractItem, incoming: ExtractItem) {
     current.terminal = incoming.details.terminal;
   }
   if (incoming.details?.seat && !current.seat) current.seat = incoming.details.seat;
+  if ((target.kind || "") === "rail") {
+    if (incoming.details?.train_number && !current.train_number) current.train_number = incoming.details.train_number;
+    if (incoming.details?.voiture && !current.voiture) current.voiture = incoming.details.voiture;
+    const passengers = mergeFlightPassengers(target.details, incoming.details);
+    if (passengers.length) current.passengers = passengers;
+  }
   if (incoming.details?.document_amount != null && current.document_amount == null) {
     current.document_amount = incoming.details.document_amount;
     current.document_currency =
@@ -2184,7 +2197,7 @@ function upsertHint(items: ExtractItem[], incoming: ExtractItem) {
   else items.push(incoming);
 }
 
-export function parsedItemsFromText(text: string): {
+export function parsedItemsFromText(text: string, filename = ""): {
   items: ExtractItem[];
   status: BookingExtract["document_status"];
   notes: string[];
@@ -2265,6 +2278,18 @@ export function parsedItemsFromText(text: string): {
         if (named.length) travelers = named;
       }
     }
+  }
+  for (const card of railCardsFromTicketText(clean, filename)) {
+    items.push({
+      kind: "rail",
+      title: card.title,
+      supplier: card.supplier,
+      confirmation_ref: card.confirmation_ref,
+      start_at: card.start_at,
+      end_at: card.end_at,
+      amount: null,
+      details: card.details as BookingExtract["items"][number]["details"],
+    });
   }
   const transfer = parseTransferConfirmation(clean);
   if (transfer) items.push(withDocumentPrice(transferToItem(transfer), money));

@@ -120,7 +120,7 @@ const PROMPT_TAAP_CAR = `Location de voiture Expedia TAAP :
 
 const PROMPT_OTHER = `Toucan Discovery = activités (kind=activity). Les « étapes » du cadre ne sont PAS des réservations hôtel.
 Transfert : details.pickup / dropoff. Si « 2 h 30 avant le vol » sans heure clock → details.pickup_note, pas d’heure inventée.
-Train (rail) : comme un vol (n°, gares, horaires si écrits).
+Train (rail) : comme un vol (n°, gares, horaires si écrits). E-billet SNCF, TGV ou Lyria : une carte par trajet, aller et retour séparés. details.passengers[].voiture et details.passengers[].seat pour chaque voyageur nommé. Une place non lue reste vide. La carte reste masquée.
 Voiture (SIXT / loueur) : kind=car. confirmation_ref = n° de réservation. start_at / end_at = prise et restitution. details.pickup / dropoff / vehicle. Pas de franchise, caution, TTC, protection.
 Bateau (cruise) : une carte pour la traversée, pas un jour par port.`;
 
@@ -570,7 +570,7 @@ async function processPreparedFile(
     };
   }
 
-  const parsed = parsedItemsFromText(text);
+  const parsed = parsedItemsFromText(text, name);
   const complete = parserItemsComplete(family, parsed.items, parsed.travelers);
   const fromParser = () =>
     sanitizeExtractedPrices(

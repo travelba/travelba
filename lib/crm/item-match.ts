@@ -750,6 +750,7 @@ export type FlightPassengerRow = {
   ticket_last4?: string;
   ticket_number?: string;
   seat?: string;
+  voiture?: string;
 };
 
 function passengerTokens(person: { first_name?: string; last_name?: string }) {
@@ -764,6 +765,7 @@ function readPassenger(value: unknown): FlightPassengerRow | null {
     ticket_last4?: unknown;
     ticket_number?: unknown;
     seat?: unknown;
+    voiture?: unknown;
   };
   const first_name = String(record.first_name || "").trim();
   const last_name = String(record.last_name || "").trim();
@@ -771,6 +773,7 @@ function readPassenger(value: unknown): FlightPassengerRow | null {
   const ticket = String(record.ticket_number || "").replace(/\D/g, "");
   const ticket_number = ticket.length === 13 ? ticket : "";
   const seat = String(record.seat || "").trim();
+  const voiture = String(record.voiture || "").trim();
   const ticket_last4 = ticket_number ? ticket_number.slice(-4) : String(record.ticket_last4 || "").trim();
   return {
     first_name,
@@ -778,6 +781,7 @@ function readPassenger(value: unknown): FlightPassengerRow | null {
     ...(ticket_number ? { ticket_number } : {}),
     ...(ticket_last4 ? { ticket_last4 } : {}),
     ...(seat ? { seat } : {}),
+    ...(voiture ? { voiture } : {}),
   };
 }
 
@@ -792,6 +796,7 @@ function absorbPassenger(current: FlightPassengerRow, incoming: FlightPassengerR
     current.ticket_last4 = incoming.ticket_number.slice(-4);
   }
   if (writeTicket && !current.seat && incoming.seat) current.seat = incoming.seat;
+  if (!current.voiture && incoming.voiture) current.voiture = incoming.voiture;
 }
 
 /**
@@ -1084,13 +1089,19 @@ export function mergeExtractItems<T extends MatchableItem>(items: T[]): T[] {
     const incomingCount = itemTicketCount(item);
     const sourceFiles = (hit.kind || "") === "flight" ? unionSourceFiles(hit.details, item.details) : [];
     hit.details = mergeDetails(hit.details, item.details);
-    if ((hit.kind || "") === "flight") {
+    if ((hit.kind || "") === "flight" || (hit.kind || "") === "rail") {
       const passengers = mergeFlightPassengers(hit.details, item.details);
+      const rail = (hit.kind || "") === "rail";
       hit.details = {
         ...(hit.details || {}),
         ...(passengers.length
-          ? { passengers, ticket_count: countRealTickets(passengers) ?? passengers.length }
-          : { ticket_count: currentCount + incomingCount }),
+          ? {
+              passengers,
+              ...(rail ? {} : { ticket_count: countRealTickets(passengers) ?? passengers.length }),
+            }
+          : rail
+            ? {}
+            : { ticket_count: currentCount + incomingCount }),
         ...(sourceFiles.length ? { source_files: sourceFiles } : {}),
       };
     }

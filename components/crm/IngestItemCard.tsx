@@ -17,7 +17,7 @@ import { DateFrInput, Field, MoneyInput, fieldControlClass } from "@/components/
 import { BrandMark } from "@/components/crm/BrandMark";
 import { brandMarkForItem } from "@/lib/crm/brand-marks";
 import { applyRoomGuestLabels, guestsLabelFromKeys, type HouseholdMember } from "@/lib/crm/household";
-import { ticketPartyKeys } from "@/lib/crm/document-passengers";
+import { stampRailPassengerSeats, ticketPartyKeys } from "@/lib/crm/document-passengers";
 import { Trash2 } from "lucide-react";
 import { reviewDoubts } from "@/lib/crm/review-doubt";
 import { cardPriceError, readCardPriceMode, withCardPriceMode, type CardPriceMode } from "@/lib/crm/card-price";
@@ -540,8 +540,49 @@ export function IngestItemCard({
           <Field label="N° de train">
             <Text value={d.flight_number || ""} onChange={(v) => onChange(patchDetails(item, "flight_number", v))} />
           </Field>
-          <Field label="Classe / voiture">
+          <Field label="Classe">
             <Text value={d.cabin || ""} onChange={(v) => onChange(patchDetails(item, "cabin", v))} />
+          </Field>
+          <Field label="Voiture">
+            <Text
+              value={d.voiture || ""}
+              onChange={(v) => {
+                const previous = String(d.voiture || "");
+                const next = v.trim();
+                const rows = Array.isArray(d.passengers) ? d.passengers : [];
+                const passengers = rows.map((row) => {
+                  const own = String(row.voiture || "");
+                  if (own && own !== previous) return row;
+                  if (!next) {
+                    const rest = { ...row };
+                    delete rest.voiture;
+                    return rest;
+                  }
+                  return { ...row, voiture: next };
+                });
+                onChange({
+                  ...item,
+                  details: stampRailPassengerSeats({ ...d, voiture: next, passengers }) as ItemDraft["details"],
+                });
+              }}
+            />
+          </Field>
+          <Field label="Places" className="sm:col-span-2">
+            <Text
+              value={typeof d.places === "string" ? d.places : ""}
+              onChange={(v) => {
+                const rows = Array.isArray(d.passengers) ? d.passengers : [];
+                const passengers = rows.map((row) => {
+                  const rest = { ...row };
+                  delete rest.seat;
+                  return rest;
+                });
+                onChange({
+                  ...item,
+                  details: stampRailPassengerSeats({ ...d, places: v, passengers }) as ItemDraft["details"],
+                });
+              }}
+            />
           </Field>
           <Field label="Gare départ">
             <Text value={d.from || d.city_from || ""} onChange={(v) => onChange(patchDetails(item, "from", v))} />
@@ -569,16 +610,34 @@ export function IngestItemCard({
                         const nextKeys = checked
                           ? keys.filter((key) => key !== person.key)
                           : [...keys, person.key];
+                        const previous = Array.isArray(item.details?.passengers) ? item.details.passengers : [];
                         const passengers = nextKeys
                           .map((key) => household.find((member) => member.key === key))
                           .filter((member): member is HouseholdMember => Boolean(member))
-                          .map((member) => ({
-                            first_name: member.first_name,
-                            last_name: member.last_name,
-                          }));
+                          .map((member) => {
+                            const prior = previous.find(
+                              (row) =>
+                                String(row.first_name || "") === String(member.first_name || "") &&
+                                String(row.last_name || "") === String(member.last_name || "")
+                            );
+                            return {
+                              first_name: member.first_name,
+                              last_name: member.last_name,
+                              ...(prior?.seat ? { seat: prior.seat } : {}),
+                              ...(prior?.voiture ? { voiture: prior.voiture } : {}),
+                            };
+                          });
+                        const details =
+                          item.kind === "rail"
+                            ? (stampRailPassengerSeats({
+                                ...item.details,
+                                party_keys: nextKeys,
+                                passengers,
+                              }) as ItemDraft["details"])
+                            : { ...item.details, party_keys: nextKeys, passengers };
                         onChange({
                           ...item,
-                          details: { ...item.details, party_keys: nextKeys, passengers },
+                          details,
                         });
                       }}
                     />

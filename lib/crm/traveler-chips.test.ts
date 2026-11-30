@@ -106,6 +106,39 @@ test("une carte train à sept voyageurs montre des pastilles, pas une phrase", (
   assert.match(html, /Lyon Part-Dieu → Annecy/);
 });
 
+test("la voiture de la carte et la chaîne des places s’affichent sur chaque pastille", () => {
+  const places =
+    "Camille Martin 320, Inès 322, Léa Durand 323, Noa 325, Adam Petit 326, Lina 328, Hugo Morel 329, et une suite pour dépasser quarante-huit caractères";
+  const html = renderToStaticMarkup(
+    createElement(CarnetItinerary, {
+      booking,
+      docs: [],
+      items: [
+        item({
+          id: "train",
+          kind: "rail",
+          title: "Paris → Lausanne",
+          sort_order: 0,
+          start_at: "2026-12-20T07:54:00",
+          end_at: "2026-12-20T11:41:00",
+          details: {
+            city_from: "Paris",
+            city_to: "Lausanne",
+            from: "Paris Gare de Lyon",
+            to: "Lausanne",
+            voiture: "13",
+            places,
+            passengers: party.map(([first, last]) => ({ first_name: first, last_name: last })),
+          },
+        }),
+      ],
+    })
+  );
+  assert.match(html, /voiture 13 · place 320/);
+  assert.match(html, /voiture 13 · place 322/);
+  assert.match(html, /Inès Martin/);
+});
+
 test("au-delà de quatre noms, le reste est derrière +N", () => {
   const people: TicketTravelerFace[] = party.map(([first, last]) => ({
     name: `${first} ${last}`,
