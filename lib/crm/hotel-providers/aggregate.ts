@@ -47,6 +47,11 @@ function supplierLabel(rate: NormalizedRate, audience: "client" | "agent") {
 }
 
 function autreRate(rate: NormalizedRate, nights: number, audience: "client" | "agent"): AgentCompareRate {
+  const stay = rate.providerRateToken as { checkIn?: string; checkOut?: string } | null;
+  const detailHref =
+    rate.provider === "ratehawk" && stay?.checkIn && stay?.checkOut
+      ? `/admin/ratehawk?hid=${encodeURIComponent(rate.providerHotelId)}&arrivee=${stay.checkIn}&depart=${stay.checkOut}`
+      : undefined;
   return {
     kind: "autre",
     provider: rate.provider === "ratehawk" ? "ratehawk" : "expedia",
@@ -60,6 +65,7 @@ function autreRate(rate: NormalizedRate, nights: number, audience: "client" | "a
     refundable: rate.cancellation.refundable,
     legalLines: rate.legalLines,
     bookable: false,
+    detailHref,
   };
 }
 

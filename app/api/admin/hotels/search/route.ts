@@ -157,6 +157,7 @@ export async function POST(request: Request) {
           rooms: stay.rooms,
           coords: catalogCoords,
           city: stay.city || stay.destination,
+          supabase: auth.supabase,
         });
       } catch (err) {
         ratehawkFailed = true;

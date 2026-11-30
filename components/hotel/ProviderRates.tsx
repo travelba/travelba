@@ -34,6 +34,11 @@ export function ProviderRates({ rates }: { rates: ClientCompareRate[] }) {
             <p className="mt-2 text-[11px] font-semibold uppercase tracking-[0.06em] text-[#8c7352]">Non remboursable</p>
           )}
           {rate.cancellation ? <p className="mt-1 text-xs leading-snug text-[#3d3428]">{rate.cancellation}</p> : null}
+          {rate.detailHref ? (
+            <a href={rate.detailHref} className="mt-2 inline-block text-xs font-semibold text-[#0B192C] underline">
+              Voir la fiche
+            </a>
+          ) : null}
           {rate.legalLines.map((line) => (
             <p key={line} className="mt-2 text-[11px] leading-snug text-[#6d6458]">
               {line}

@@ -201,6 +201,9 @@ export function RatehawkDesk({
   mappedHotels,
   linkDossier = true,
   agencyPhone = "",
+  initialHid = null,
+  initialCheckin = "",
+  initialCheckout = "",
 }: {
   configured: boolean;
   bookingReady: boolean;
@@ -214,12 +217,15 @@ export function RatehawkDesk({
   linkDossier?: boolean;
   /** Préremplit le téléphone s’il a déjà 5 caractères. Le champ reste obligatoire. */
   agencyPhone?: string;
+  initialHid?: number | null;
+  initialCheckin?: string;
+  initialCheckout?: string;
 }) {
   const [query, setQuery] = useState("");
   const [choices, setChoices] = useState<Destination[]>([]);
   const [destination, setDestination] = useState<Destination | null>(null);
-  const [checkin, setCheckin] = useState(plusDays(30));
-  const [checkout, setCheckout] = useState(plusDays(32));
+  const [checkin, setCheckin] = useState(initialCheckin || plusDays(30));
+  const [checkout, setCheckout] = useState(initialCheckout || plusDays(32));
   const [residency, setResidency] = useState("fr");
   const [rooms, setRooms] = useState<RoomGuests[]>([emptyRoom()]);
   const [latitude, setLatitude] = useState("");
@@ -406,6 +412,14 @@ export function RatehawkDesk({
     showStep("rates");
     if (payload.error && !payload.hotel?.rates?.length) setError(payload.error);
   }
+
+  const openedHid = useRef<number | null>(null);
+  useEffect(() => {
+    if (!initialHid || openedHid.current === initialHid) return;
+    openedHid.current = initialHid;
+    void openHotel(initialHid, "Hôtel");
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- une seule ouverture pour le lien de la barre
+  }, [initialHid]);
 
   async function prebook(rate: ShownRate) {
     if (!hotel) return;

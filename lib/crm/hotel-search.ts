@@ -103,6 +103,8 @@ export type ClientCompareRate = {
   cancellation: string;
   refundable: boolean;
   legalLines: string[];
+  /** Fiche du tarif, pour l’agence. Absent côté client. */
+  detailHref?: string;
 };
 
 export type PricedStay = {

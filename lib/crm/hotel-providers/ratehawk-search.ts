@@ -1,7 +1,10 @@
 import "server-only";
 
+import type { SupabaseClient } from "@supabase/supabase-js";
 import type { HotelRoomOccupancy } from "@/lib/crm/hotel-search";
 import { loadRatehawkConfig, ratehawkSearchEnabled } from "@/lib/crm/ratehawk/config";
+import { loadHotelFacts } from "@/lib/crm/ratehawk/content";
+import { publicHotelName } from "@/lib/crm/ratehawk/display";
 import { searchGeo, callFailed } from "@/lib/crm/ratehawk/search";
 import type { NormalizedRate } from "./types";
 
@@ -19,6 +22,7 @@ export async function searchRatehawkRates(input: {
   rooms: HotelRoomOccupancy[];
   coords: { lat: number; lng: number } | null;
   city: string;
+  supabase?: SupabaseClient;
 }): Promise<NormalizedRate[]> {
   if (!input.coords || !ratehawkSearchEnabled()) return [];
   const config = loadRatehawkConfig();
@@ -44,25 +48,32 @@ export async function searchRatehawkRates(input: {
     console.error("[ratehawk] recherche", config.environment, new URL(config.baseUrl).hostname, call.httpStatus, call.error);
     throw new Error(call.error || `http_${call.httpStatus}`);
   }
+  const facts = await loadHotelFacts(
+    hotels.map((hotel) => hotel.hid),
+    input.supabase,
+    config
+  ).catch(() => new Map());
   const rates: NormalizedRate[] = [];
-  for (const hotel of hotels.slice(0, 20)) {
+  for (const hotel of hotels.slice(0, 30)) {
     const rate = hotel.rates[0];
-    if (!rate || !hotel.name) continue;
+    const fact = facts.get(hotel.hid);
+    const name = publicHotelName(fact?.name, hotel.name, hotel.hid);
+    if (!rate || name === "Hôtel") continue;
     const total = cents(rate.show_amount || rate.amount);
     if (total == null || total <= 0) continue;
     const due = rate.excluded_taxes.reduce((sum, tax) => sum + (cents(tax.amount) || 0), 0);
     rates.push({
       provider: "ratehawk",
       providerHotelId: String(hotel.hid),
-      providerRateToken: { bookHash: rate.book_hash },
+      providerRateToken: { bookHash: rate.book_hash, checkIn: input.checkIn, checkOut: input.checkOut },
       hotel: {
-        name: hotel.name,
+        name,
         city: input.city,
-        stars: hotel.star_rating,
-        address: hotel.address,
+        stars: fact?.stars ?? hotel.star_rating,
+        address: fact?.address || hotel.address,
         coords: null,
       },
-      room: { label: rate.room_name, images: hotel.images.slice(0, 1) },
+      room: { label: rate.room_name, images: fact?.image ? [fact.image] : hotel.images.slice(0, 1) },
       currency: rate.show_currency_code || rate.currency_code || "EUR",
       price: {
         totalInclusiveCents: total,

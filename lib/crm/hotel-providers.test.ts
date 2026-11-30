@@ -70,6 +70,27 @@ test("rapprochement : GPS et nom confirment, le doute reste à vérifier", () =>
   assert.equal(far.status, "none");
 });
 
+test("RateHawk sans coordonnées reste une carte, avec le lien de la fiche", () => {
+  const folded = foldProviderRates({
+    stays: [],
+    expedia: [],
+    extra: [
+      expediaRate({
+        provider: "ratehawk",
+        providerHotelId: "99",
+        providerRateToken: { checkIn: "2027-01-15", checkOut: "2027-01-17" },
+        hotel: { name: "Hôtel de Crillon", city: "Paris" },
+      }),
+    ],
+    nights: 2,
+    audience: "agent",
+  });
+  assert.equal(folded.created.length, 1);
+  assert.equal(folded.created[0].stay.hotelName, "Hôtel de Crillon");
+  assert.equal(folded.created[0].compares[0].label, "RateHawk");
+  assert.equal(folded.created[0].compares[0].detailHref, "/admin/ratehawk?hid=99&arrivee=2027-01-15&depart=2027-01-17");
+});
+
 test("fusion : deux offres confirmées côte à côte, le doute ne fusionne pas", () => {
   const le = stay({
     account: "little_emperors",

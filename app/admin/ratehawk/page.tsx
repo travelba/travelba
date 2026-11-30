@@ -13,8 +13,17 @@ export const dynamic = "force-dynamic";
 const ORDER_COLUMNS =
   "partner_order_id, status, status_reason, hotel_name, hid, checkin, checkout, sell_amount, currency, environment";
 
-export default async function AdminRatehawkPage() {
+export default async function AdminRatehawkPage({
+  searchParams,
+}: {
+  searchParams: Promise<Record<string, string | string[] | undefined>>;
+}) {
   const { supabase, staff } = await requireStaffPage();
+  const params = await searchParams;
+  const hidRaw = Array.isArray(params.hid) ? params.hid[0] : params.hid;
+  const arrivee = Array.isArray(params.arrivee) ? params.arrivee[0] : params.arrivee;
+  const depart = Array.isArray(params.depart) ? params.depart[0] : params.depart;
+  const hid = Number(hidRaw);
   const config = safeConfig();
   const cert = staff.role === "ratehawk_cert";
   if (cert && !certificationEnvironmentAllowed(config?.environment)) {
@@ -57,6 +66,9 @@ export default async function AdminRatehawkPage() {
           mappedHotels={mapped}
           linkDossier={!cert}
           agencyPhone={config?.agencyPhone && !validateUserPhone(config.agencyPhone) ? config.agencyPhone.trim() : ""}
+          initialHid={Number.isInteger(hid) && hid > 0 ? hid : null}
+          initialCheckin={/^\d{4}-\d{2}-\d{2}$/.test(arrivee || "") ? arrivee : ""}
+          initialCheckout={/^\d{4}-\d{2}-\d{2}$/.test(depart || "") ? depart : ""}
         />
       </div>
     </div>
