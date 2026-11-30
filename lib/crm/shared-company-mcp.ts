@@ -1,7 +1,9 @@
 import "server-only";
 import { createServiceClient } from "@/lib/supabase/admin";
+import { recordAgencyJournal } from "@/lib/crm/agency-log";
+import { currentMcpAccess } from "@/lib/crm/mcp-auth";
 import { parseSharedRole } from "@/lib/crm/shared-company";
-import { setSharedMember, staffCompanyViews } from "@/lib/crm/shared-company-store";
+import { missingSharedTable, setSharedMember, staffCompanyViews } from "@/lib/crm/shared-company-store";
 
 type Admin = ReturnType<typeof createServiceClient>;
 
@@ -84,4 +86,63 @@ export async function gererSocietePartagee(
   });
   if (!wrote.ok) return { message: wrote.error };
   return { message: wrote.message, societes: present(await staffCompanyViews(admin, args.client_id || "")) };
+}
+
+export type CreerSocieteMembre = { client_id?: string; role?: string };
+
+/** Société partagée, avec ou sans SIRET. dry_run true par défaut : rien n’est écrit. */
+export async function creerSocietePartagee(
+  args: {
+    nom?: string;
+    siret?: string;
+    lignes?: string[];
+    membres?: CreerSocieteMembre[];
+    dry_run?: boolean;
+  },
+  admin: Admin = createServiceClient()
+) {
+  const nom = (args.nom || "").trim();
+  if (!nom) return { ok: false, message: "Indiquez le nom de la société." };
+  const dryRun = args.dry_run !== false;
+  const lignes = [...new Set((args.lignes || []).map((id) => id.trim()).filter(Boolean))];
+  const membres = (args.membres || []).map((member) => ({
+    client_id: (member.client_id || "").trim(),
+    role: (member.role || "").trim(),
+  }));
+  const { data, error } = await admin.rpc("crm_creer_societe_partagee", {
+    p_nom: nom,
+    p_siret: (args.siret || "").trim() || null,
+    p_lignes: lignes,
+    p_membres: membres,
+    p_dry_run: dryRun,
+  });
+  if (error) {
+    const code = (error as { code?: string }).code || "";
+    const message = (error as { message?: string }).message || "";
+    if (missingSharedTable(error) || code === "42883" || code === "PGRST202" || /crm_creer_societe_partagee/i.test(message)) {
+      return { ok: false, message: "La création de société partagée n’est pas en place." };
+    }
+    return { ok: false, message: "Écriture impossible." };
+  }
+  const result = (data ?? { ok: false, message: "Écriture impossible." }) as {
+    ok?: boolean;
+    apercu?: boolean;
+    ecrit?: boolean;
+    societe_id?: string | null;
+    message?: string;
+  };
+  if (!dryRun && result.ok && result.ecrit) {
+    const staffId = currentMcpAccess().staff?.id;
+    if (staffId) {
+      await recordAgencyJournal({
+        staffId,
+        action: "create",
+        entityType: "finance",
+        entityId: result.societe_id || null,
+        summary: "Société partagée créée.",
+        path: "/api/mcp",
+      });
+    }
+  }
+  return result;
 }
