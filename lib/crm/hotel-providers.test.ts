@@ -87,6 +87,43 @@ test("une recherche par nom d’hôtel garde la ville après la virgule", () => 
   assert.ok(city.coords);
 });
 
+test("le George V RateHawk rejoint la carte Little Emperors", () => {
+  const le = stay({
+    account: "little_emperors",
+    hotelName: "Four Seasons Hotel George V, Paris",
+    city: "Paris",
+    proposed: 3991.86,
+    currency: "EUR",
+  });
+  const folded = foldProviderRates({
+    stays: [le],
+    expedia: [],
+    nights: 1,
+    audience: "agent",
+    extra: [
+      expediaRate({
+        provider: "ratehawk",
+        providerHotelId: "99",
+        hotel: { name: "Four Seasons George V Hotel", city: "Paris" },
+        price: {
+          totalInclusiveCents: 242500,
+          currency: "EUR",
+          baseRateCents: null,
+          taxesAndServiceFeesCents: null,
+          dueAtPropertyCents: 3186,
+          strikethroughCents: null,
+          payNowCents: 242500,
+          payLaterCents: 3186,
+        },
+      }),
+    ],
+  });
+  assert.equal(folded.created.length, 0);
+  assert.equal(folded.updates[0]?.compares.length, 2);
+  assert.equal(folded.updates[0]?.compares.some((rate) => rate.label === "RateHawk"), true);
+  assert.equal(folded.updates[0]?.compares.some((rate) => rate.label === "Little Emperors"), true);
+});
+
 test("RateHawk sans coordonnées reste une carte, avec le lien de la fiche", () => {
   const folded = foldProviderRates({
     stays: [],

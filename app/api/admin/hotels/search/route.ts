@@ -183,7 +183,9 @@ export async function POST(request: Request) {
   const { expediaFailed, expediaCode, expediaRates: listedExpedia } = expedia;
   const { ratehawkRates: listedRatehawk, ratehawkFailed } = ratehawk;
   const named = (name: string) => !place.hotelName || hotelNameScore(name, place.hotelName) >= 0.72;
-  const stays = listed.filter((row) => named(row.hotelName));
+  const stays = listed
+    .filter((row) => named(row.hotelName))
+    .map((row) => (place.hotelName ? { ...row, city: place.city } : row));
   const expediaRates = listedExpedia.filter((rate) => named(rate.hotel.name));
   const ratehawkRates = listedRatehawk.filter((rate) => named(rate.hotel.name));
   const folded = foldProviderRates({
