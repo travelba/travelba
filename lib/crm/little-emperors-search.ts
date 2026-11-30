@@ -100,7 +100,8 @@ export async function loadLittleEmperorsOffers(input: {
     );
     return offersFromLeAvailability(payload, input.city || input.destination);
   } catch (err) {
-    console.error("[hotels] disponibilités", failureCode(err));
+    const status = err instanceof LittleEmperorsError ? err.status : 0;
+    console.error("[hotels] disponibilités", failureCode(err), status);
     throw new Error("supplier");
   }
 }
