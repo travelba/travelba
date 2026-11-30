@@ -2,7 +2,9 @@ import { NextResponse } from "next/server";
 import { jsonError, requireStaff } from "@/lib/crm/auth";
 import { isUuid } from "@/lib/crm/ids";
 import { bookingsForExpenseMatch, revolutBookingPickLabel } from "@/lib/crm/revolut-debit";
+import { bookingsOfSharedCompany } from "@/lib/crm/shared-company-credit";
 import { staffStayLabel } from "@/lib/crm/staff-stay";
+import { createServiceClient } from "@/lib/supabase/admin";
 
 export const runtime = "nodejs";
 
@@ -27,7 +29,38 @@ type StayRow = {
 export async function GET(request: Request) {
   const auth = await requireStaff();
   if (auth instanceof NextResponse) return auth;
-  const customerId = new URL(request.url).searchParams.get("customer_id") || "";
+  const url = new URL(request.url);
+  const companyId = url.searchParams.get("company_id") || "";
+  if (isUuid(companyId)) {
+    const admin = createServiceClient();
+    const { data: memberRows } = await admin
+      .from("crm_company_members")
+      .select("customer_id, left_at")
+      .eq("company_id", companyId);
+    const memberIds = ((memberRows || []) as { customer_id: string; left_at?: string | null }[])
+      .filter((row) => !row.left_at)
+      .map((row) => row.customer_id);
+    if (!memberIds.length) return NextResponse.json({ bookings: [], companies: [], societe: true });
+    const withCompany = await admin.from("crm_bookings").select(`${COLUMNS}, company_id`).in("customer_id", memberIds);
+    const plain = withCompany.error
+      ? await admin.from("crm_bookings").select(COLUMNS).in("customer_id", memberIds)
+      : withCompany;
+    if (plain.error) return jsonError("Réservations indisponibles. Réessayez.", 500);
+    const stays = bookingsOfSharedCompany((plain.data || []) as (StayRow & { company_id?: string | null })[], companyId, memberIds);
+    return NextResponse.json({
+      bookings: stays.map((stay) => ({
+        id: stay.id,
+        reference: stay.reference,
+        label: revolutBookingPickLabel(stay),
+        status: staffStayLabel(stay),
+        payer_kind: "company",
+        billing_company_id: null,
+      })),
+      companies: [],
+      societe: true,
+    });
+  }
+  const customerId = url.searchParams.get("customer_id") || "";
   if (!isUuid(customerId)) return jsonError("Client invalide");
 
   const [asTraveler, asPayer] = await Promise.all([

@@ -9,6 +9,8 @@ export type CreditTarget = {
   bookingId?: string | null;
   payerKind?: string | null;
   companyId?: string | null;
+  /** Compte société partagé. Distinct de la société de facturation. */
+  sharedCompanyId?: string | null;
 };
 
 export function creditPayerKind(value: string | null | undefined): "company" | "personal" | null {
@@ -21,6 +23,7 @@ export function creditPayerKind(value: string | null | undefined): "company" | "
  * gardent les deux (`bookingOptional` faux).
  */
 export function creditTargetError(value: CreditTarget, options?: { bookingOptional?: boolean }): string | null {
+  if ((value.sharedCompanyId || "").trim()) return null;
   const bookingId = (value.bookingId || "").trim();
   const payerKind = creditPayerKind(value.payerKind);
   const companyId = (value.companyId || "").trim();

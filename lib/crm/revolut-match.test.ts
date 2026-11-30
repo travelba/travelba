@@ -575,4 +575,46 @@ describe("revolut-match", () => {
     assert.equal(inserts[0]?.booking_id, "22222222-2222-4222-8222-222222222222");
     assert.equal(inserts.some((row) => row.direction === "debit"), false);
   });
+
+  it("crédite le compte société, avec ou sans dossier", async () => {
+    const inserts: { table: string; row: Record<string, unknown> }[] = [];
+    const admin = {
+      from(table: string) {
+        return {
+          insert(payload: Record<string, unknown>) {
+            inserts.push({ table, row: payload });
+            const result = { data: { id: `tx-${inserts.length}`, ...payload }, error: null };
+            return { select() { return { single: async () => result }; } };
+          },
+          update() {
+            return { eq: async () => ({ error: null }) };
+          },
+        };
+      },
+    };
+    const company = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa";
+    const withoutStay = await applyRevolutToCustomer(
+      admin,
+      row({ id: "inbox-societe", revolut_transaction_id: "rev-societe", amount: 4200, counterparty_name: "Nilos Financial Services" }),
+      "eytan",
+      null,
+      { bookingId: null, payerKind: "company", sharedCompanyId: company }
+    );
+    assert.equal(withoutStay.ok, true);
+    assert.equal(inserts[0]?.row.company_id, company);
+    assert.equal(inserts[0]?.row.payer_kind, "company");
+    assert.equal(inserts[0]?.row.booking_id, null);
+    assert.equal(inserts[0]?.row.billing_company_id, null);
+    assert.equal(inserts[0]?.row.customer_id, "eytan");
+    const withStay = await applyRevolutToCustomer(
+      admin,
+      row({ id: "inbox-dossier-societe", revolut_transaction_id: "rev-dossier-societe", amount: 1800 }),
+      "raphael",
+      null,
+      { bookingId: "dossier-0211", payerKind: "company", sharedCompanyId: company }
+    );
+    assert.equal(withStay.ok, true);
+    assert.equal(inserts[1]?.row.booking_id, "dossier-0211");
+    assert.equal(inserts[1]?.row.company_id, company);
+  });
 });

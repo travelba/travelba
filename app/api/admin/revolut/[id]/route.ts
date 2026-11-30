@@ -6,6 +6,7 @@ import { jsonError, requireStaff } from "@/lib/crm/auth";
 import { isUuid } from "@/lib/crm/ids";
 import { creditTargetError } from "@/lib/crm/credit-target";
 import { applyRevolutToCustomer, refuseRevolutInbox } from "@/lib/crm/revolut-match";
+import { resolveSharedCredit } from "@/lib/crm/shared-company-store";
 import { attachOutgoing, TripCostError } from "@/lib/crm/trip-costs-db";
 import { createServiceClient } from "@/lib/supabase/admin";
 import type { CrmRevolutTransaction } from "@/lib/crm/types";
@@ -40,6 +41,7 @@ export async function POST(request: Request, ctx: Ctx) {
   }
 
   const customerId = String(body?.customer_id || "");
+  const sharedCompanyId = typeof body?.shared_company_id === "string" ? body.shared_company_id.trim() : "";
   if (movement.direction === "debit") {
     // Une sortie devient un coût du voyage désigné ; elle ne crédite ni ne débite le client.
     const bookingId = String(body?.booking_id || "");
@@ -64,6 +66,32 @@ export async function POST(request: Request, ctx: Ctx) {
       if (err instanceof TripCostError) return jsonError(err.message, err.status);
       return jsonError("Rattachement impossible. Réessayez.", 400);
     }
+  }
+  if (sharedCompanyId) {
+    if (!isUuid(sharedCompanyId)) return jsonError("Société invalide.");
+    const bookingId = typeof body?.booking_id === "string" ? body.booking_id.trim() : "";
+    const target = await resolveSharedCredit(admin, { companyId: sharedCompanyId, bookingId });
+    if (!target.ok) return jsonError(target.error);
+    const result = await applyRevolutToCustomer(admin, movement, target.customerId, null, {
+      bookingId: bookingId || null,
+      payerKind: "company",
+      companyId: null,
+      sharedCompanyId,
+    });
+    if (!result.ok) {
+      if (result.error === "already_matched") return jsonError("Déjà rapprochée");
+      if (result.error === "company_column") {
+        return jsonError("Le compte société n’est pas encore en place.");
+      }
+      if (result.error === "not_a_credit") {
+        return jsonError("Le rapprochement ne porte que sur les crédits reçus.");
+      }
+      if (result.error === "not_collectable") {
+        return jsonError("Ce mouvement ne se crédite pas à un client.");
+      }
+      return jsonError(result.error || "Rapprochement impossible", 400);
+    }
+    return NextResponse.json({ transaction: result.transaction, societe: true });
   }
   if (!customerId) return jsonError("Client requis");
   const billingCompanyId = typeof body?.billing_company_id === "string" ? body.billing_company_id : null;

@@ -13,6 +13,11 @@ import { CustomerPickDialog } from "@/components/admin/CustomerPickDialog";
 import { Icon } from "@/components/crm/icons";
 import { customerPickLabel, type PickableCustomer } from "@/lib/crm/customer-search";
 import {
+  initialCreditChoice,
+  type CreditChoice,
+  type CreditCompanyOption,
+} from "@/lib/crm/shared-company-credit";
+import {
   emptyPaymentTarget,
   paymentTargetError,
   PaymentTargetFields,
@@ -38,12 +43,18 @@ export function StripeInbox({
   rows,
   customers,
   suggestions: suggestionsById,
+  companies = [],
+  companySuggestions: companySuggestionsById = {},
+  pendingCompanies = {},
   configured,
   canBackfill = false,
 }: {
   rows: CrmStripeTransaction[];
   customers: PickableCustomer[];
   suggestions: Record<string, StripeSuggestion[]>;
+  companies?: CreditCompanyOption[];
+  companySuggestions?: Record<string, string[]>;
+  pendingCompanies?: Record<string, { legalName: string; detail: string }>;
   configured: boolean;
   canBackfill?: boolean;
 }) {
@@ -52,7 +63,7 @@ export function StripeInbox({
   const [rowBusy, setRowBusy] = useState<string | null>(null);
   const [message, setMessage] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
-  const [picked, setPicked] = useState<Record<string, string>>({});
+  const [choice, setChoice] = useState<Record<string, CreditChoice>>({});
   const [pickerRow, setPickerRow] = useState<string | null>(null);
   const [linkFor, setLinkFor] = useState<Record<string, PaymentTargetValue>>({});
   const [scope, setScope] = useState<"unmatched" | "all">("unmatched");
@@ -66,8 +77,12 @@ export function StripeInbox({
   );
 
   function chosenFor(rowId: string) {
-    if (picked[rowId]) return picked[rowId];
-    return stripeSuggestedCustomerId(suggestions.get(rowId) || []);
+    return initialCreditChoice({
+      picked: choice[rowId],
+      companyIds: companySuggestionsById[rowId] || [],
+      personId: stripeSuggestedCustomerId(suggestions.get(rowId) || []),
+      pending: Boolean(pendingCompanies[rowId]),
+    });
   }
 
   async function sync() {
@@ -156,13 +171,33 @@ export function StripeInbox({
   }
 
   /** Crédite le client : seulement au clic de confirmation. Renvoie l’erreur à afficher, sinon null. */
-  async function match(id: string, customerId: string, gross: number, currency: string) {
-    if (!customerId) {
-      setError("Choisissez le client à créditer.");
+  async function match(id: string, gross: number, currency: string) {
+    const selected = chosenFor(id);
+    if (!selected) {
+      setError("Choisissez le client ou la société à créditer.");
       setPickerRow(id);
-      return "Choisissez le client à créditer.";
+      return "Choisissez le client ou la société à créditer.";
     }
     const link = linkFor[id] || emptyPaymentTarget();
+    if (selected.kind === "company") {
+      const targetError = paymentTargetError(
+        { ...link, payerKind: "company", sharedCompanyId: selected.id },
+        { bookingOptional: true }
+      );
+      if (targetError) {
+        setError(targetError);
+        return targetError;
+      }
+      const ok = await post(
+        id,
+        { shared_company_id: selected.id, lier: true, booking_id: link.bookingId, payer_kind: "company" },
+        "Crédit impossible. Réessayez."
+      );
+      if (!ok) return "Crédit impossible. Réessayez.";
+      setMessage(`Crédit enregistré sur le compte société : ${formatMoney(gross, currency)}.`);
+      return null;
+    }
+    const customerId = selected.id;
     const targetError = paymentTargetError(link, { bookingOptional: true });
     if (targetError) {
       setError(targetError);
@@ -235,8 +270,13 @@ export function StripeInbox({
         {shown.map((row) => {
           const candidates = suggestions.get(row.id) || [];
           const top = stripeShownCandidate(candidates);
-          const chosenId = chosenFor(row.id);
-          const chosen = chosenId ? byId.get(chosenId) : undefined;
+          const selected = chosenFor(row.id);
+          const chosenCompany = selected?.kind === "company" ? companies.find((company) => company.id === selected.id) : undefined;
+          const chosen = selected?.kind === "person" ? byId.get(selected.id) : undefined;
+          const companyProposal = (companySuggestionsById[row.id] || [])
+            .map((id) => companies.find((company) => company.id === id))
+            .find((company) => company);
+          const pending = pendingCompanies[row.id];
           const signed = `+${formatMoney(Number(row.amount), row.currency)}`;
           const { sender, designation } = stripeInboxCopy(row);
           const method = stripeInboxMethodCaption(row.method, row.last4);
@@ -254,7 +294,15 @@ export function StripeInbox({
                   </p>
                   <div className="flex flex-wrap items-center gap-2">
                     <StatusChip tone={stripeStatusTone(row.status)}>{stripeStatusLabel(row.status)}</StatusChip>
-                    {row.status === "unmatched" && top ? (
+                    {row.status === "unmatched" && companyProposal ? (
+                      <span className="text-xs font-semibold text-[#9e7e51]">
+                        Proposition : {companyProposal.label} (compte société)
+                      </span>
+                    ) : null}
+                    {row.status === "unmatched" && pending ? (
+                      <span className="text-xs font-semibold text-[#9e7e51]">{pending.detail}</span>
+                    ) : null}
+                    {row.status === "unmatched" && !companyProposal && top ? (
                       <span className="text-xs font-semibold text-[#9e7e51]">
                         Proposition : {top.label} ({matchStripeReasonLabel(top.reason)})
                       </span>
@@ -276,18 +324,21 @@ export function StripeInbox({
                       className="inline-flex w-full items-center justify-between gap-2 rounded-xl border border-border bg-white px-3 py-2 text-left text-sm text-[var(--admin-navy)] sm:min-w-[12rem] sm:max-w-xs sm:w-auto"
                     >
                       <span className="min-w-0 truncate">
-                        {chosen
-                          ? customerPickLabel(chosen)
-                          : candidates.length
-                            ? stripePossibleClientsLabel(candidates.length)
-                            : "Choisir un client…"}
+                        {chosenCompany
+                          ? chosenCompany.legalName
+                          : chosen
+                            ? customerPickLabel(chosen)
+                            : candidates.length
+                              ? stripePossibleClientsLabel(candidates.length)
+                              : "Choisir un client…"}
                       </span>
                       <Icon name="search" className="h-4 w-4 shrink-0 text-muted" />
                     </button>
-                    {chosen ? (
+                    {chosenCompany || chosen ? (
                       <div className="w-full basis-full">
                         <PaymentTargetFields
-                          customerId={chosen.id}
+                          customerId={chosen?.id || ""}
+                          sharedCompany={chosenCompany ? { id: chosenCompany.id, legalName: chosenCompany.legalName } : null}
                           label={`${row.payer_name || ""} ${row.reference || ""}`}
                           value={linkFor[row.id] || emptyPaymentTarget()}
                           onChange={(next) => setLinkFor((current) => ({ ...current, [row.id]: next }))}
@@ -296,24 +347,32 @@ export function StripeInbox({
                         />
                       </div>
                     ) : null}
-                    {chosen ? (
+                    {chosenCompany || chosen ? (
                       <ConfirmAction
                         size="sm"
-                        label={`Créditer ${customerPickLabel(chosen)}`}
+                        label={`Créditer ${chosenCompany ? chosenCompany.legalName : customerPickLabel(chosen!)}`}
                         confirmLabel="Créditer"
-                        question={`Créditer ${signed} au compte de ${customerPickLabel(chosen)} ?`}
-                        hint="Le crédit entre au grand livre et dans l’espace du client. Un paiement crédité ne se rapproche plus."
+                        question={
+                          chosenCompany
+                            ? `Créditer ${signed} au compte société ${chosenCompany.legalName} ? Les admins et les co-admins le voient.`
+                            : `Créditer ${signed} au compte de ${customerPickLabel(chosen!)} ?`
+                        }
+                        hint={
+                          chosenCompany
+                            ? "Le crédit entre au grand livre de la société, pas sur un compte personnel. Un paiement crédité ne se rapproche plus."
+                            : "Le crédit entre au grand livre et dans l’espace du client. Un paiement crédité ne se rapproche plus."
+                        }
                         busyLabel="Crédit…"
                         disabled={rowBusy === row.id}
                         className="admin-af-btn rounded-full px-3 py-1 text-sm"
-                        onConfirm={() => match(row.id, chosenId, Number(row.amount), row.currency)}
+                        onConfirm={() => match(row.id, Number(row.amount), row.currency)}
                       />
                     ) : (
                       <button
                         type="button"
                         disabled={rowBusy === row.id}
                         className="admin-af-btn rounded-full px-3 py-1 text-sm"
-                        onClick={() => void match(row.id, chosenId, Number(row.amount), row.currency)}
+                        onClick={() => void match(row.id, Number(row.amount), row.currency)}
                       >
                         Créditer…
                       </button>
@@ -347,12 +406,25 @@ export function StripeInbox({
       <CustomerPickDialog
         open={Boolean(pickerRow)}
         customers={customers}
+        companies={companies}
+        suggestedCompanyIds={pickerRow ? companySuggestionsById[pickerRow] || [] : []}
+        pendingCompany={pickerRow ? pendingCompanies[pickerRow] || null : null}
         suggestedIds={pickerRow ? (suggestions.get(pickerRow) || []).map((candidate) => candidate.customer_id) : []}
-        selectedId={pickerRow ? chosenFor(pickerRow) : ""}
+        selectedId={pickerRow ? chosenFor(pickerRow)?.id || "" : ""}
         title="Créditer un client"
+        onSelectCompany={(company) => {
+          if (!pickerRow) return;
+          setChoice((current) => ({ ...current, [pickerRow]: { kind: "company", id: company.id } }));
+          setLinkFor((current) => ({
+            ...current,
+            [pickerRow]: { bookingId: "", payerKind: "company", companyId: "", sharedCompanyId: company.id },
+          }));
+          setError(null);
+        }}
         onSelect={(customer) => {
           if (!pickerRow) return;
-          setPicked((current) => ({ ...current, [pickerRow]: customer.id }));
+          setChoice((current) => ({ ...current, [pickerRow]: { kind: "person", id: customer.id } }));
+          setLinkFor((current) => ({ ...current, [pickerRow]: emptyPaymentTarget() }));
           setError(null);
         }}
         onClose={() => setPickerRow(null)}

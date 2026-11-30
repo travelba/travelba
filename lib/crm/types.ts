@@ -595,6 +595,8 @@ export type CrmTransaction = {
   billing_company_id?: string | null;
   /** Société ou particulier, quand le règlement n’est pas lié à un seul dossier. */
   payer_kind?: "company" | "personal" | null;
+  /** Compte société partagé. Absent du solde personnel. */
+  company_id?: string | null;
   created_at: string;
   updated_at: string;
 };

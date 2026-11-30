@@ -19,6 +19,15 @@ import { stripeConfigured } from "@/lib/crm/stripe";
 import { pieceDigits, type PayerHistory, type PayerPiece } from "@/lib/crm/stripe-payer";
 import { loadStripeSuggestHints } from "@/lib/crm/stripe-suggest-load";
 import { scoreStripeMatches, type StripeMatchCandidate, type StripeMatchCustomer } from "@/lib/crm/stripe-match";
+import {
+  matchTransferToCompanies,
+  pendingSharedCompany,
+  toCreditCompanyOption,
+  type BillingNameHint,
+  type CreditCompany,
+} from "@/lib/crm/shared-company-credit";
+import { listCreditCompanies } from "@/lib/crm/shared-company-store";
+import { revolutSenderName } from "@/lib/crm/revolut-inbox";
 import { createServiceClient } from "@/lib/supabase/admin";
 
 type Props = {
@@ -76,9 +85,48 @@ export async function EncaisserPanel({
   ]);
   const index = (people || []) as (RevolutMatchCustomer & StripeMatchCustomer & PickableCustomer)[];
   const customerIds = index.map((row) => row.id);
-  const { data: companyRows } = customerIds.length
-    ? await admin.from("crm_billing_companies").select("customer_id, company_name").in("customer_id", customerIds)
-    : { data: [] };
+  const richCompanies = customerIds.length
+    ? await admin
+        .from("crm_billing_companies")
+        .select("customer_id, company_name, siret, shared_company_id")
+        .in("customer_id", customerIds)
+    : { data: [], error: null };
+  const companyRows = richCompanies.error
+    ? (
+        await admin.from("crm_billing_companies").select("customer_id, company_name").in("customer_id", customerIds)
+      ).data
+    : richCompanies.data;
+  let creditCompanies: CreditCompany[] = [];
+  try {
+    const listed = await listCreditCompanies(admin);
+    creditCompanies = listed.map((company) => ({
+      id: company.id,
+      legalName: company.legalName,
+      siret: company.siret,
+      members: company.members.flatMap((member) => {
+        if (member.role !== "admin_payeur" && member.role !== "co_admin" && member.role !== "membre") return [];
+        return [{ customerId: member.customerId, name: member.name || "Membre", role: member.role, leftAt: member.leftAt }];
+      }),
+    }));
+  } catch {
+    creditCompanies = [];
+  }
+  const companyOptions = creditCompanies.map(toCreditCompanyOption);
+  const billingHints: BillingNameHint[] = ((companyRows || []) as {
+    customer_id: string;
+    company_name: string | null;
+    siret?: string | null;
+    shared_company_id?: string | null;
+  }[]).map((row) => ({
+    customerId: row.customer_id,
+    legalName: row.company_name || "",
+    siret: row.siret || null,
+    sharedCompanyId: row.shared_company_id || null,
+  }));
+  for (const person of index) {
+    if (!person.company_name) continue;
+    billingHints.push({ customerId: person.id, legalName: person.company_name, siret: null, sharedCompanyId: null });
+  }
   const byCustomer = companiesByCustomer((companyRows || []) as { customer_id: string; company_name: string | null }[]);
   const customers: PickableCustomer[] = index.map(({ id, first_name, last_name, usage_name, company_name, email, phone }) => ({
     id,
@@ -115,6 +163,15 @@ export async function EncaisserPanel({
   const inboxByIntent = new Map(stripeRows.map((row) => [row.stripe_payment_intent_id, row]));
 
   const revolutSuggestions: Record<string, RevolutMatchCandidate[]> = {};
+  const revolutCompanySuggestions: Record<string, string[]> = {};
+  const revolutPending: Record<string, { legalName: string; detail: string }> = {};
+  const stripeCompanySuggestions: Record<string, string[]> = {};
+  const stripePending: Record<string, { legalName: string; detail: string }> = {};
+  function companyPick(text: string) {
+    const matches = matchTransferToCompanies(text, creditCompanies).filter((match) => match.score >= 90);
+    const pending = pendingSharedCompany(text, creditCompanies, billingHints);
+    return { ids: matches.map((match) => match.companyId), pending };
+  }
   for (const row of revolutRows) {
     if (row.status !== "unmatched") continue;
     if (row.category && row.category !== "client" && row.category !== "stripe_paiement") continue;
@@ -151,17 +208,26 @@ export async function EncaisserPanel({
         }
       }
       revolutSuggestions[row.id] = mapped;
+      const stripeCompany = companyPick(`${name || ""} ${designation || ""}`);
+      if (stripeCompany.ids.length) revolutCompanySuggestions[row.id] = stripeCompany.ids;
+      if (stripeCompany.pending) revolutPending[row.id] = stripeCompany.pending;
       if (email || name) {
         row.stripe_line = { ...line, email: email || line.email, name: name || line.name };
       }
       continue;
     }
     revolutSuggestions[row.id] = scoreRevolutMatches(row, index).candidates;
+    const wire = companyPick(`${revolutSenderName(row)} ${row.reference || ""}`);
+    if (wire.ids.length) revolutCompanySuggestions[row.id] = wire.ids;
+    if (wire.pending) revolutPending[row.id] = wire.pending;
   }
   const stripeSuggestions: Record<string, StripeMatchCandidate[]> = {};
   for (const row of stripeRows) {
     if (row.status !== "unmatched") continue;
     stripeSuggestions[row.id] = scoreStripeMatches(row, index, hints).candidates;
+    const card = companyPick(`${row.payer_name || ""} ${row.reference || ""}`);
+    if (card.ids.length) stripeCompanySuggestions[row.id] = card.ids;
+    if (card.pending) stripePending[row.id] = card.pending;
   }
 
   const client = clientId ? index.find((person) => person.id === clientId) || null : null;
@@ -208,7 +274,10 @@ export async function EncaisserPanel({
         <RevolutInbox
           rows={revolutRows}
           customers={customers}
+          companies={companyOptions}
           suggestions={revolutSuggestions}
+          companySuggestions={revolutCompanySuggestions}
+          pendingCompanies={revolutPending}
           accounts={accounts}
           configured={revolutConfigured()}
           connected={connected}
@@ -224,6 +293,9 @@ export async function EncaisserPanel({
           rows={stripeRows.map((row) => ({ ...row, raw: {} }))}
           customers={customers}
           suggestions={stripeSuggestions}
+          companies={companyOptions}
+          companySuggestions={stripeCompanySuggestions}
+          pendingCompanies={stripePending}
           configured={stripeConfigured()}
           canBackfill={canBackfill}
         />

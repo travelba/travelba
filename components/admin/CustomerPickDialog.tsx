@@ -10,6 +10,7 @@ import {
   filterCustomersForPick,
   type PickableCustomer,
 } from "@/lib/crm/customer-search";
+import { companyMatchesQuery, type CreditCompanyOption } from "@/lib/crm/shared-company-credit";
 
 export function CustomerPickDialog({
   open,
@@ -20,6 +21,10 @@ export function CustomerPickDialog({
   onSelect,
   onCreate,
   createLabel = "Nouveau client",
+  companies = [],
+  suggestedCompanyIds = [],
+  pendingCompany = null,
+  onSelectCompany,
   onClose,
 }: {
   open: boolean;
@@ -28,6 +33,10 @@ export function CustomerPickDialog({
   selectedId?: string;
   title?: string;
   onSelect: (customer: PickableCustomer) => void;
+  companies?: CreditCompanyOption[];
+  suggestedCompanyIds?: string[];
+  pendingCompany?: { legalName: string; detail: string } | null;
+  onSelectCompany?: (company: CreditCompanyOption) => void;
   /** Fiche sans invitation. Reçoit le texte déjà saisi. */
   onCreate?: (query: string) => void;
   createLabel?: string;
@@ -71,12 +80,27 @@ export function CustomerPickDialog({
     () => filterCustomersForPick(customers, query, suggestedIds),
     [customers, query, suggestedIds]
   );
-  const first = suggested[0] || rest[0] || null;
+  const companyHits = useMemo(
+    () => companies.filter((company) => companyMatchesQuery(company.search, query)),
+    [companies, query]
+  );
+  const suggestedCompanies = suggestedCompanyIds.flatMap((id) => {
+    const hit = companyHits.find((company) => company.id === id);
+    return hit ? [hit] : [];
+  });
+  const otherCompanies = companyHits.filter((company) => !suggestedCompanies.some((item) => item.id === company.id));
+  const firstCompany = suggestedCompanies[0] || otherCompanies[0] || null;
+  const first = firstCompany || suggested[0] || rest[0] || null;
 
   if (!open || !mounted) return null;
 
   function pick(customer: PickableCustomer) {
     onSelect(customer);
+    onCloseRef.current();
+  }
+
+  function pickCompany(company: CreditCompanyOption) {
+    onSelectCompany?.(company);
     onCloseRef.current();
   }
 
@@ -125,10 +149,10 @@ export function CustomerPickDialog({
               value={query}
               onChange={(event) => setQuery(event.target.value)}
               onKeyDown={(event) => {
-                if (event.key === "Enter" && first) {
-                  event.preventDefault();
-                  pick(first);
-                }
+                if (event.key !== "Enter" || !first) return;
+                event.preventDefault();
+                if ("legalName" in first) pickCompany(first);
+                else pick(first);
               }}
               placeholder="Rechercher un client…"
               className="admin-af-input w-full text-sm text-[#0b192c] placeholder:text-[#5c6370]"
@@ -139,14 +163,32 @@ export function CustomerPickDialog({
           </div>
         </div>
         <div className="min-h-0 flex-1 overflow-y-auto bg-white px-2 py-2">
-          {!customers.length ? (
+          {pendingCompany ? (
+            <div className="mx-3 mb-2 rounded-2xl border border-[#c5a880] bg-[#f8f4ed] px-3 py-3" role="status">
+              <p className="text-[11px] font-bold uppercase tracking-[0.14em] text-[#9e7e51]">Compte société à créer</p>
+              <p className="mt-1 text-sm text-[#0b192c]">{pendingCompany.detail}</p>
+            </div>
+          ) : null}
+          {!customers.length && !companies.length ? (
             <p className="px-3 py-8 text-center text-sm text-[#44474c]">Aucun client dans le CRM.</p>
-          ) : !suggested.length && !rest.length ? (
+          ) : !suggested.length && !rest.length && !companyHits.length && !pendingCompany ? (
             <p className="px-3 py-8 text-center text-sm text-[#44474c]">Aucun client pour cette recherche.</p>
           ) : (
             <>
-              {suggested.length ? (
+              {suggestedCompanies.length ? (
                 <Section heading="Propositions">
+                  {suggestedCompanies.map((company) => (
+                    <CompanyRow
+                      key={company.id}
+                      company={company}
+                      selected={company.id === selectedId}
+                      onPick={pickCompany}
+                    />
+                  ))}
+                </Section>
+              ) : null}
+              {suggested.length ? (
+                <Section heading={suggestedCompanies.length ? undefined : "Propositions"}>
                   {suggested.map((c) => (
                     <CustomerRow
                       key={c.id}
@@ -158,8 +200,20 @@ export function CustomerPickDialog({
                   ))}
                 </Section>
               ) : null}
+              {otherCompanies.length ? (
+                <Section heading="Sociétés">
+                  {otherCompanies.map((company) => (
+                    <CompanyRow
+                      key={company.id}
+                      company={company}
+                      selected={company.id === selectedId}
+                      onPick={pickCompany}
+                    />
+                  ))}
+                </Section>
+              ) : null}
               {rest.length ? (
-                <Section heading={suggested.length ? "Tous les clients" : undefined}>
+                <Section heading={suggested.length || suggestedCompanies.length ? "Tous les clients" : undefined}>
                   {rest.map((c) => (
                     <CustomerRow
                       key={c.id}
@@ -207,6 +261,45 @@ function Section({
       ) : null}
       <ul>{children}</ul>
     </div>
+  );
+}
+
+function CompanyRow({
+  company,
+  selected,
+  onPick,
+}: {
+  company: CreditCompanyOption;
+  selected: boolean;
+  onPick: (company: CreditCompanyOption) => void;
+}) {
+  const words = company.legalName.split(/\s+/).filter(Boolean);
+  const initials = (
+    words.length > 1 ? words.slice(0, 2).map((part) => part[0]).join("") : company.legalName.replace(/[^A-Za-z]/g, "").slice(0, 2)
+  ).toUpperCase();
+  return (
+    <li>
+      <button
+        type="button"
+        onClick={() => onPick(company)}
+        className={`flex w-full items-center gap-3 rounded-2xl px-3 py-2.5 text-left transition ${
+          selected ? "bg-[#f3f1ea] ring-1 ring-[#c5a880]" : "hover:bg-[#f3f1ea]"
+        }`}
+      >
+        <span className="inline-flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-[#0b192c] text-[11px] font-bold tracking-wide text-[#faf9f6]">
+          {initials || "S"}
+        </span>
+        <span className="min-w-0 flex-1">
+          <span className="flex flex-wrap items-center gap-2">
+            <span className="text-[15px] font-semibold leading-tight text-[#0b192c]">{company.label}</span>
+            <span className="rounded-full bg-[#0b192c] px-2 py-0.5 text-[10px] font-bold uppercase tracking-wide text-[#faf9f6]">
+              Société
+            </span>
+          </span>
+          <span className="mt-0.5 block text-[13px] leading-snug text-[#44474c]">Compte société partagé</span>
+        </span>
+      </button>
+    </li>
   );
 }
 

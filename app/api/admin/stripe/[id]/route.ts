@@ -2,6 +2,8 @@ import { NextResponse } from "next/server";
 import { jsonError, requireStaff } from "@/lib/crm/auth";
 import { creditTargetError } from "@/lib/crm/credit-target";
 import { applyStripeToCustomer, refuseStripeInbox } from "@/lib/crm/stripe-match";
+import { resolveSharedCredit } from "@/lib/crm/shared-company-store";
+import { isUuid } from "@/lib/crm/ids";
 import { createServiceClient } from "@/lib/supabase/admin";
 import type { CrmStripeTransaction } from "@/lib/crm/types";
 
@@ -27,6 +29,27 @@ export async function POST(request: Request, ctx: Ctx) {
   }
 
   const customerId = String(body?.customer_id || "");
+  const sharedCompanyId = typeof body?.shared_company_id === "string" ? body.shared_company_id.trim() : "";
+  if (sharedCompanyId) {
+    if (!isUuid(sharedCompanyId)) return jsonError("Société invalide.");
+    const bookingId = typeof body?.booking_id === "string" ? body.booking_id.trim() : "";
+    const target = await resolveSharedCredit(admin, { companyId: sharedCompanyId, bookingId });
+    if (!target.ok) return jsonError(target.error);
+    const result = await applyStripeToCustomer(admin, movement, target.customerId, {
+      bookingId: bookingId || null,
+      payerKind: "company",
+      companyId: null,
+      sharedCompanyId,
+    });
+    if (!result.ok) {
+      if (result.error === "already_matched") return jsonError("Déjà rapproché");
+      if (result.error === "not_a_credit") {
+        return jsonError("Le rapprochement ne porte que sur les crédits reçus.");
+      }
+      return jsonError("Rapprochement impossible. Réessayez.", 400);
+    }
+    return NextResponse.json({ transaction: result.transaction, societe: true });
+  }
   if (!customerId) return jsonError("Client requis");
   const bookingId = typeof body?.booking_id === "string" ? body.booking_id : "";
   const payerKind = body?.payer_kind === "company" || body?.payer_kind === "personal" ? body.payer_kind : null;
