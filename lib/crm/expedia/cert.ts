@@ -230,7 +230,7 @@ export async function runProfileBookCycle(input: { profileId: ExpediaProfileId; 
     method: "GET",
     href: shop.priceCheck,
     customerIp: input.customerIp,
-    testHeader: "available",
+    testHeader: null,
   });
   const checkBody = checked.data && typeof checked.data === "object" ? (checked.data as Record<string, unknown>) : {};
   const bookLink = checkBody.links && typeof checkBody.links === "object" ? (checkBody.links as { book?: { href?: string } }).book?.href : null;
@@ -240,7 +240,7 @@ export async function runProfileBookCycle(input: { profileId: ExpediaProfileId; 
     method: "GET",
     path: "/price_check",
     status: checked.status,
-    request: { test: "available" },
+    request: { test: null },
     response: redactExpedia({ status: checkBody.status || null, http: checked.status }),
   });
   if (!bookLink) {
@@ -274,7 +274,11 @@ export async function runProfileBookCycle(input: { profileId: ExpediaProfileId; 
     method: "POST",
     path: "/itineraries",
     status: booked.status,
-    request: redactExpedia({ ...payload, payments: payload.payments.map((row) => ({ ...row, number: "****", security_code: "***" })) }),
+    request: redactExpedia({
+      ...payload,
+      payments: payload.payments.map((row) => ({ ...row, number: "****", security_code: "***" })),
+      query: [...testUrl(bookLink, "https://test.ean.com").searchParams.keys()].filter((key) => key !== "token"),
+    }),
     response: redactExpedia({
       http: booked.status,
       itinerary_id: itineraryId,
