@@ -1,7 +1,7 @@
 import type { SupabaseClient } from "@supabase/supabase-js";
 import type { SandboxOrderSuffix } from "./catalog";
 import type { RatehawkConfig } from "./config";
-import { requireBookingConfig, requireConfig } from "./config";
+import { requireBookingConfig, requireConfig, assertRatehawkBookingOpen } from "./config";
 import { etgPost, newPartnerOrderId } from "./client";
 import {
   decideBookingFinish,
@@ -398,6 +398,7 @@ export async function cancelBooking(
   config = requireConfig(),
   options: { touchCrm?: boolean } = {}
 ) {
+  assertRatehawkBookingOpen();
   const { data } = await supabase.from("crm_ratehawk_bookings").select("id, status, environment, crm_booking_item_id").eq("partner_order_id", partnerOrderId).maybeSingle();
   const row = data as { id: string; status: string; environment: string; crm_booking_item_id: string | null } | null;
   if (!row) return { ok: false as const, error: "Réservation introuvable." };

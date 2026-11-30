@@ -53,9 +53,6 @@ export function loadRatehawkConfig(env: Record<string, string | undefined> = pro
   if (mode !== "sandbox" && mode !== "production") {
     throw new RatehawkConfigError("RATEHAWK_ENV vaut sandbox ou production.");
   }
-  if (env.VERCEL_ENV === "preview" && mode === "production") {
-    throw new RatehawkConfigError("Le bac à sable Ratehawk seul est admis en preview.");
-  }
   const baseUrl = (env.RATEHAWK_BASE_URL || `https://${DEFAULT_HOST[mode]}`).trim().replace(/\/$/, "");
   let url: URL;
   try {
@@ -115,7 +112,18 @@ export function loadRatehawkConfig(env: Record<string, string | undefined> = pro
   };
 }
 
-/** Le relecteur de certification n’appelle Emerging Travel que dans le bac à sable. */
+/** Preview : recherche seulement. Aucune pré-réservation, création ni annulation. */
+export function ratehawkBookingClosed(env: Record<string, string | undefined> = process.env) {
+  if (env.VERCEL_ENV === "preview") return true;
+  const flag = (env.RATEHAWK_BOOKING || "").trim().toLowerCase();
+  return flag === "0" || flag === "off" || flag === "false";
+}
+
+export function assertRatehawkBookingOpen(env: Record<string, string | undefined> = process.env) {
+  if (ratehawkBookingClosed(env)) {
+    throw new RatehawkConfigError("La réservation Ratehawk est fermée ici. La recherche reste ouverte.");
+  }
+}
 export function certificationEnvironmentAllowed(environment: string | null | undefined) {
   return environment === "sandbox";
 }
@@ -152,7 +160,8 @@ export function requireConfig(): RatehawkConfig {
   return config;
 }
 
-export function requireBookingConfig(): RatehawkConfig {
+export function requireBookingConfig(env: Record<string, string | undefined> = process.env): RatehawkConfig {
+  assertRatehawkBookingOpen(env);
   const config = requireConfig();
   if (!config.agencyEmail.includes("@")) {
     throw new RatehawkConfigError("RATEHAWK_AGENCY_EMAIL est l’adresse fixe de l’agence pour user.email.");

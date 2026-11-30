@@ -7,6 +7,7 @@ import { coordsForPlace } from "@/lib/crm/expedia/places";
 import { EXPEDIA_SEARCH_BUDGET_MS, prefetchExpediaRegion, searchExpediaRates } from "@/lib/crm/expedia/search";
 import { foldProviderRates, type AgentCompareRate } from "@/lib/crm/hotel-providers/aggregate";
 import { searchRatehawkRates } from "@/lib/crm/hotel-providers/ratehawk-search";
+import { ratehawkSearchEnabled } from "@/lib/crm/ratehawk/config";
 import { rememberHotelMatches } from "@/lib/crm/hotel-providers/remember";
 import type { NormalizedRate } from "@/lib/crm/hotel-providers/types";
 import { foldHotelLabel } from "@/lib/crm/hotel-catalog";
@@ -142,6 +143,7 @@ export async function POST(request: Request) {
     }
   }
   let ratehawkRates: NormalizedRate[] = [];
+  let ratehawkFailed = false;
   if (catalogCoords || stays.find((row) => row.coords)?.coords) {
     try {
       ratehawkRates = await searchRatehawkRates({
@@ -152,6 +154,7 @@ export async function POST(request: Request) {
         city: stay.city || stay.destination,
       });
     } catch (err) {
+      ratehawkFailed = true;
       console.error("[ratehawk] recherche", err instanceof Error ? err.name : "error");
     }
   }
@@ -194,6 +197,17 @@ export async function POST(request: Request) {
         provider: "expedia",
         ok: expediaOn && !expediaFailed,
         message: expediaOn ? (expediaFailed ? expediaFailureText(expediaCode) : "") : "Expedia est désactivé.",
+      },
+      {
+        provider: "ratehawk",
+        ok: ratehawkSearchEnabled() && !ratehawkFailed && ratehawkRates.length > 0,
+        message: !ratehawkSearchEnabled()
+          ? "RateHawk est désactivé."
+          : ratehawkFailed
+            ? "RateHawk n’a pas répondu."
+            : ratehawkRates.length
+              ? ""
+              : "Aucun tarif RateHawk.",
       },
     ],
   });

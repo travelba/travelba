@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import test from "node:test";
 import { etgValidationDetail, newPartnerOrderId } from "./ratehawk/client";
-import { loadRatehawkConfig, RatehawkConfigError } from "./ratehawk/config";
+import { loadRatehawkConfig, RatehawkConfigError, assertRatehawkBookingOpen } from "./ratehawk/config";
 import { collectImageUrls, formatApiDeadline, mealLabel, metapolicyLines, partitionTaxes, penaltyLines, preferHotelImages, publicHotelName, rgExtEqual, taxLabel } from "./ratehawk/display";
 import { assembleFinishGuests, bookingUser, bookingUserIp, guestsPayload, validateBookingGuests, validateStay, validateUserPhone, validPersonName } from "./ratehawk/limits";
 import {
@@ -310,10 +310,16 @@ test("l’identifiant de scénario survit à une régénération, les environnem
     () => loadRatehawkConfig({ RATEHAWK_ENV: "production", RATEHAWK_BASE_URL: "https://api-sandbox.worldota.net" }),
     RatehawkConfigError
   );
-  assert.throws(
-    () => loadRatehawkConfig({ RATEHAWK_ENV: "production", VERCEL_ENV: "preview", RATEHAWK_BASE_URL: "https://api.ratehawk.com" }),
-    RatehawkConfigError
-  );
+  const previewSearch = loadRatehawkConfig({
+    RATEHAWK_ENV: "production",
+    VERCEL_ENV: "preview",
+    RATEHAWK_BASE_URL: "https://api.ratehawk.com",
+    RATEHAWK_KEY_ID: "key",
+    RATEHAWK_API_KEY: "secret",
+  });
+  assert.equal(previewSearch.environment, "production");
+  assert.equal(previewSearch.baseUrl, "https://api.ratehawk.com");
+  assert.throws(() => assertRatehawkBookingOpen({ VERCEL_ENV: "preview" }), RatehawkConfigError);
   assert.equal(loadRatehawkConfig({ RATEHAWK_MARGIN_PERCENT: "5", RATEHAWK_PRICE_INCREASE_PERCENT: "10" }).marginPercent, 5);
   const fixed = loadRatehawkConfig({
     RATEHAWK_ENV: "sandbox",
