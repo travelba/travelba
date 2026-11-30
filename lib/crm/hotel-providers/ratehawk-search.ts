@@ -2,7 +2,7 @@ import "server-only";
 
 import type { HotelRoomOccupancy } from "@/lib/crm/hotel-search";
 import { loadRatehawkConfig, ratehawkSearchEnabled } from "@/lib/crm/ratehawk/config";
-import { searchGeo } from "@/lib/crm/ratehawk/search";
+import { searchGeo, callFailed } from "@/lib/crm/ratehawk/search";
 import type { NormalizedRate } from "./types";
 
 function cents(amount: string | null | undefined) {
@@ -26,7 +26,7 @@ export async function searchRatehawkRates(input: {
     adults: room.adults,
     children: room.children.map((child) => child.age),
   }));
-  const { hotels } = await searchGeo(
+  const { call, hotels } = await searchGeo(
     {
       checkin: input.checkIn,
       checkout: input.checkOut,
@@ -40,6 +40,10 @@ export async function searchRatehawkRates(input: {
     5_000,
     config
   );
+  if (callFailed(call)) {
+    console.error("[ratehawk] recherche", config.environment, new URL(config.baseUrl).hostname, call.httpStatus, call.error);
+    throw new Error(call.error || `http_${call.httpStatus}`);
+  }
   const rates: NormalizedRate[] = [];
   for (const hotel of hotels.slice(0, 20)) {
     const rate = hotel.rates[0];

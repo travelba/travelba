@@ -155,7 +155,7 @@ export async function POST(request: Request) {
       });
     } catch (err) {
       ratehawkFailed = true;
-      console.error("[ratehawk] recherche", err instanceof Error ? err.name : "error");
+      console.error("[ratehawk] recherche", err instanceof Error ? err.message : "error");
     }
   }
   const folded = foldProviderRates({
