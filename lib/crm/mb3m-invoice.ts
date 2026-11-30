@@ -172,6 +172,17 @@ export type Mb3mInvoiceContext = {
   hadExpenses: boolean;
   /** Vols déjà importés par Amadeus. Absent : rien à écarter. */
   gdsPlan?: Mb3mGdsPlan;
+  /**
+   * Dossier MB3M de la pièce imprimée du même séjour.
+   * La pro forma complémentaire le reprend au lieu d’en ouvrir un autre.
+   */
+  reuseFolder?: {
+    folderId: string;
+    folderUid: string | null;
+    customerUid: string | null;
+  } | null;
+  /** Évite une seconde pièce si la facture imprimée est réclamée deux fois. */
+  complementDepth?: number;
 };
 
 export type Mb3mStoredPiece = {
@@ -846,6 +857,7 @@ export async function runMb3mInvoice(ctx: Mb3mInvoiceContext, deps: Mb3mInvoiceD
   }
   let rememberFailure = true;
   try {
+    piece = await reusePrintedFolder(ctx, deps, piece);
     if (!ctx.lines.length && piece.pieceNumber && deps.recordPayments) {
       // Facture déjà imprimée qui couvre tout : plus rien à facturer, mais les règlements en attente partent.
       const state = piece.printedAt ? "printed" : await deps.findPiece(piece.pieceNumber);
@@ -916,9 +928,25 @@ export async function runMb3mInvoice(ctx: Mb3mInvoiceContext, deps: Mb3mInvoiceD
           ));
         }
         // Nouvelle pièce pour les dépenses encore hors facture. La facture imprimée n’est pas annulée.
-        // L’avoir, lui, vérifie le lettrage avant d’écrire (reissueMb3mInvoice).
+        // Elle reste dans le même dossier MB3M. L’avoir, lui, vérifie le lettrage avant d’écrire.
+        if ((ctx.complementDepth ?? 0) >= 1) {
+          throw new Mb3mError(
+            `La pièce MB3M n° ${piece.pieceNumber} est imprimée. Le CRM n’ajoute pas de pièce à la place.`,
+            -1
+          );
+        }
+        const folder = piece.folderId
+          ? { folderId: piece.folderId, folderUid: piece.folderUid, customerUid: piece.customerUid }
+          : ctx.reuseFolder || null;
         return await runMb3mInvoice(
-          { ...ctx, lines: fresh, amount: Math.round(fresh.reduce((sum, line) => sum + line.amount, 0) * 100) / 100, hadExpenses: true },
+          {
+            ...ctx,
+            lines: fresh,
+            amount: Math.round(fresh.reduce((sum, line) => sum + line.amount, 0) * 100) / 100,
+            hadExpenses: true,
+            complementDepth: (ctx.complementDepth ?? 0) + 1,
+            reuseFolder: folder,
+          },
           deps
         );
       }
@@ -1169,6 +1197,26 @@ async function ensureCustomer(ctx: Mb3mInvoiceContext, deps: Mb3mInvoiceDeps) {
   });
 }
 
+/** Pose le dossier de la pièce imprimée du même séjour sur une ligne encore sans dossier. */
+async function reusePrintedFolder(ctx: Mb3mInvoiceContext, deps: Mb3mInvoiceDeps, piece: Mb3mStoredPiece) {
+  if (piece.folderId) return piece;
+  let source = ctx.reuseFolder?.folderId ? ctx.reuseFolder : null;
+  if (!source && deps.printedInvoice) {
+    const printed = await deps.printedInvoice(ctx.bookingId);
+    if (printed?.folderId && printed.id !== piece.id) {
+      source = { folderId: printed.folderId, folderUid: printed.folderUid, customerUid: printed.customerUid };
+    }
+  }
+  if (!source?.folderId) return piece;
+  const customerUid = piece.customerUid || source.customerUid;
+  await deps.save(piece.id, {
+    folderId: source.folderId,
+    folderUid: source.folderUid,
+    ...(piece.customerUid ? {} : { customerUid }),
+  });
+  return { ...piece, folderId: source.folderId, folderUid: source.folderUid, customerUid };
+}
+
 async function ensureFolder(ctx: Mb3mInvoiceContext, deps: Mb3mInvoiceDeps, piece: Mb3mStoredPiece) {
   let customerUid = piece.customerUid;
   if (!customerUid) {
@@ -1323,6 +1371,9 @@ export async function loadMb3mInvoiceContext(supabase: SupabaseClient, bookingId
     charges: inputs.charges,
     folderId,
   });
+  const printedFolder = [...inputs.printed]
+    .filter((piece) => piece.folderId)
+    .sort((left, right) => (right.printedAt || "").localeCompare(left.printedAt || ""))[0];
   return {
     ...buildMb3mInvoiceContext({
       booking: stay,
@@ -1337,6 +1388,13 @@ export async function loadMb3mInvoiceContext(supabase: SupabaseClient, bookingId
       ...(discountCuts ? { discountCuts } : {}),
     }),
     gdsPlan,
+    reuseFolder: printedFolder?.folderId
+      ? {
+          folderId: printedFolder.folderId,
+          folderUid: printedFolder.folderUid,
+          customerUid: printedFolder.customerUid,
+        }
+      : null,
   };
 }
 

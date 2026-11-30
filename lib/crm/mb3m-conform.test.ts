@@ -28,7 +28,9 @@ import {
   resolveMb3mSupplier,
 } from "./mb3m-conform";
 import { mb3mInvoiceBlocker, type Mb3mInvoiceContext } from "./mb3m-invoice";
-import type { Mb3mAccountLine } from "./mb3m-account";
+import { mb3mLineSignature, mb3mPieceStale, type Mb3mAccountLine } from "./mb3m-account";
+import { mb3mPiecesControl } from "./mb3m-prep";
+import { formatMoney } from "./money";
 import { MB3M_VERIFIED_PROVIDERS, mb3mVerifiedProviderId } from "./mb3m-verified-providers";
 import { parseMb3mActivityInput, readMb3mActivityOverride, withMb3mActivity } from "./mb3m-activity";
 
@@ -795,6 +797,128 @@ describe("lignes de facture", () => {
     if (!("error" in cleared)) assert.equal("mb3m_activity" in cleared.details, false);
     assert.equal("error" in parseMb3mActivityInput("hôtel"), true);
   });
+
+describe("frais de billetterie saisi et contrôle de pièce", () => {
+  const ticket = (label: string, title?: string) =>
+    conformMb3mAccountLines(
+      [
+        {
+          transactionId: "tx-ticket",
+          label,
+          amount: 25,
+          activityId: 22,
+          margin: 25,
+          itemId: "exp-ticket",
+          chargeKind: "expense",
+        },
+      ],
+      [{ id: "exp-ticket", kind: "expense", title: title || label }],
+      "TB-2026-0152"
+    )[0];
+
+  it("envoie une dépense « billetterie » en frais d’agence 401, pas en divers terrestre", () => {
+    for (const label of ["Frais billetterie", "FRAIS DE BILLETTERIE", "Frais de billétterie", "Dépense · Frais de billeterie — TB-2026-0152"]) {
+      const line = ticket(label, "Frais billetterie");
+      assert.equal(line?.customCode, "401", label);
+      assert.equal(line?.label, "Frais Agence Billetterie", label);
+      assert.equal(line?.activityId ?? null, null, label);
+      assert.equal(line?.agencyProvider, true, label);
+      assert.equal(line?.margin ?? null, null, label);
+      const soap = mb3mConformInvoiceLine(line!, 0.01);
+      assert.equal(soap.type, "Custom");
+      assert.equal(soap.customType?.complementary, "401");
+      assert.equal(soap.netPriceUnit, 25);
+      assert.equal(soap.marginUnit ?? null, null);
+      assert.equal(soap.activityId ?? null, null);
+    }
+    const other = conformMb3mAccountLines(
+      [{ transactionId: "tx-tip", label: "Dépense · Pourboire — TB-2026-0152", amount: 10, activityId: 22, margin: 10, itemId: "tip", chargeKind: "expense" }],
+      [{ id: "tip", kind: "expense", title: "Pourboire" }],
+      "TB-2026-0152"
+    )[0];
+    assert.equal(other?.customCode ?? null, null);
+    assert.equal(other?.activityId, 22);
+    assert.match(other?.label || "", /^Dépense · Pourboire/);
+    const commission = conformMb3mAccountLines(
+      [{ transactionId: "tx-fee", label: "Commission d’agence", amount: 100, activityId: null, margin: 100, chargeKind: "fee" }],
+      [{ id: "hotel", kind: "hotel" }],
+      "TB-2026-0152",
+      null,
+      0.1
+    )[0];
+    assert.equal(commission?.customCode, "12");
+    assert.equal(commission?.label, "Frais agence 10 % · TB-2026-0152");
+    assert.notEqual(commission?.label, "Frais Agence Tourisme");
+  });
+
+  it("ne signale la marge que si le montant ou la marge conformée a changé", () => {
+    const raw = [
+      {
+        transactionId: "tx-fee",
+        label: "Commission d’agence",
+        amount: 976.02,
+        activityId: null as number | null,
+        margin: 976.02,
+        chargeKind: "fee",
+      },
+    ];
+    const conformed = conformMb3mAccountLines(raw, [{ id: "hotel", kind: "hotel" }, { id: "flight", kind: "flight" }], "TB-2026-0152", null, 0.1);
+    assert.equal(conformed[0]?.customCode, "12");
+    assert.equal(conformed[0]?.label, "Frais agence 10 % · TB-2026-0152");
+    const tourism = conformMb3mAccountLines(
+      [{ transactionId: "tx-tour", label: "Frais de séjour", amount: 40, activityId: null, margin: 40, chargeKind: "fee" }],
+      [{ id: "hotel", kind: "hotel" }, { id: "flight", kind: "flight" }],
+      "TB-2026-0152"
+    );
+    assert.equal(tourism[0]?.label, "Frais Agence Tourisme");
+    assert.equal(tourism[0]?.customCode, "13");
+    const tourismSignature = mb3mLineSignature(tourism);
+    assert.equal(mb3mPieceStale({ transactionIds: ["tx-tour"], signature: tourismSignature }, [{ ...tourism[0], label: "Frais de séjour", margin: 40 }]), true);
+    assert.equal(mb3mPieceStale({ transactionIds: ["tx-tour"], signature: tourismSignature }, tourism), false);
+    const signature = mb3mLineSignature(conformed);
+    const piece = { transactionIds: ["tx-fee"], signature };
+    assert.equal(mb3mPieceStale(piece, raw), true);
+    assert.equal(mb3mPieceStale(piece, conformed), false);
+    const amount = conformed.map((line) => ({ ...line, amount: line.amount + 1 }));
+    assert.equal(mb3mPieceStale(piece, amount), true);
+    const hotel = conformMb3mAccountLines(
+      [{ transactionId: "tx-hotel", label: "Hôtel", amount: 200, activityId: 7, margin: 40, itemId: "hotel", chargeKind: "hotel" }],
+      [{ id: "hotel", kind: "hotel", supplier: "Little Emperors", details: { le_hotel_id: 1 } }]
+    );
+    const hotelSignature = mb3mLineSignature(hotel);
+    assert.equal(mb3mPieceStale({ transactionIds: ["tx-hotel"], signature: hotelSignature }, hotel), false);
+    assert.equal(
+      mb3mPieceStale(
+        { transactionIds: ["tx-hotel"], signature: hotelSignature },
+        hotel.map((line) => ({ ...line, margin: 30 }))
+      ),
+      true
+    );
+  });
+
+  it("détaille chaque pièce et ne signale un écart que s’il est réel", () => {
+    const printed = formatMoney(6676.52, "EUR");
+    const proforma = formatMoney(3083.67, "EUR");
+    const total = formatMoney(9760.19, "EUR");
+    const even = mb3mPiecesControl({
+      pieces: [
+        { number: "2278", amount: 3083.67, printed: false },
+        { number: "2212", amount: 6676.52, printed: true },
+      ],
+      saleTotal: 9760.19,
+    });
+    assert.equal(even?.gap, false);
+    assert.equal(even?.text, `Imprimée n° 2212 : ${printed} + pro forma n° 2278 : ${proforma} = ${total} · ventes au livre ${total}`);
+    const gap = mb3mPiecesControl({
+      pieces: [{ number: "2212", amount: 6676.52, printed: true }],
+      saleTotal: 9760.19,
+    });
+    assert.equal(gap?.gap, true);
+    assert.match(gap?.text || "", /écart/);
+    assert.match(gap?.text || "", /ventes au livre/);
+    assert.equal(mb3mPiecesControl({ pieces: [], saleTotal: 9760.19 }), null);
+  });
+});
 
 function invoiceContext(lines: Mb3mAccountLine[]): Mb3mInvoiceContext {
   return {

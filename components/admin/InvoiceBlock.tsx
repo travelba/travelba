@@ -14,7 +14,9 @@ import {
   mb3mInvoiceActionLabel,
   mb3mInvoiceChip,
   mb3mLettrageHoldNotice,
+  mb3mPiecesControl,
   mb3mReglementNote,
+  type Mb3mControlPiece,
   type Mb3mPreparationView,
 } from "@/lib/crm/mb3m-prep";
 
@@ -32,6 +34,8 @@ export type InvoiceBlockView = {
   marginStale: boolean;
   /** Somme des factures imprimées, pour le contrôle avec les ventes au livre. */
   printedTotal: number | null;
+  /** Chaque pièce numérotée, imprimée ou pro forma. */
+  pieces?: Mb3mControlPiece[];
   saleTotal: number | null;
   preparation: Mb3mPreparationView;
   amadeus?: { label: string; invoiceNumber: string; placement: "move" | "here" | "other" }[];
@@ -162,8 +166,7 @@ export function InvoiceBlock({
     }
   }
 
-  const control =
-    view.printedTotal == null || view.saleTotal == null ? null : Math.abs(view.printedTotal - view.saleTotal) < 0.005;
+  const control = mb3mPiecesControl({ pieces: view.pieces || [], saleTotal: view.saleTotal });
   const chip = mb3mInvoiceChip({
     marginStale: view.marginStale,
     printed: view.printed,
@@ -267,12 +270,8 @@ export function InvoiceBlock({
       ) : null}
       {view.number ? <InvoiceSendPanel bookingId={bookingId} /> : null}
 
-      {control != null ? (
-        <p className="text-xs text-muted">
-          {control
-            ? `Factures imprimées égales aux ventes au livre (${formatMoney(view.printedTotal || 0, "EUR")}).`
-            : `Factures imprimées ${formatMoney(view.printedTotal || 0, "EUR")} · ventes au livre ${formatMoney(view.saleTotal || 0, "EUR")}.`}
-        </p>
+      {control ? (
+        <p className={control.gap ? "text-sm font-semibold text-[var(--admin-navy)]" : "text-xs text-muted"}>{control.text}</p>
       ) : null}
       {running && view.preparation.message ? (
         <p className="text-sm text-[var(--admin-navy)]">{view.preparation.message}</p>

@@ -37,7 +37,7 @@ function view(lines: AccountedLine[], proposed: TripAccountingView["proposed"] =
     totals: { sale, cost, margin: Math.round((sale - cost) * 100) / 100, unsoldCost: 0 },
     proposed,
     state: proposed.length ? "a_pointer" : "pointe",
-    invoice: { number: null, printed: false, marginStale: false, byTransaction: {}, printedTotal: null },
+    invoice: { number: null, printed: false, marginStale: false, byTransaction: {}, printedTotal: null, pieces: [] },
     anomalies: [],
   };
 }

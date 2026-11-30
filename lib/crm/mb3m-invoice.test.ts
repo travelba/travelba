@@ -346,10 +346,18 @@ describe("facture MB3M", () => {
     assert.equal(auto?.customCode, "401");
     assert.equal(auto?.label, "Frais Agence Billetterie");
     assert.equal(auto?.amount, 25);
-    assert.equal(manual?.activityId, 22);
-    assert.equal(manual?.customCode ?? null, null);
+    assert.equal(manual?.activityId ?? null, null);
+    assert.equal(manual?.customCode, "401");
+    assert.equal(manual?.agencyProvider, true);
+    assert.equal(manual?.margin ?? null, null);
     assert.equal(manual?.amount, 25);
-    assert.equal(manual?.label, "Dépense · Frais de billetterie — TB-2026-0212");
+    assert.equal(manual?.label, "Frais Agence Billetterie");
+    const manualSoap = mb3mSoapLines(second.lines, 0.01);
+    assert.equal(manualSoap[0]?.type, "Custom");
+    assert.equal(manualSoap[0]?.customType?.complementary, "401");
+    assert.equal(manualSoap[0]?.netPriceUnit, 25);
+    assert.equal(manualSoap[0]?.marginUnit ?? null, null);
+    assert.equal(manualSoap[0]?.activityId ?? null, null);
 
     const agency = "ba3e9d2d-c2a5-4872-b5d2-99e74b483831";
     const simple = linesXml("InvoiceLine", mb3mSoapLines(first.lines, 0.01), agency);
@@ -370,15 +378,16 @@ describe("facture MB3M", () => {
     const grouped = assembleGroupedMb3m([first, second]);
     const groupedXml = linesXml("InvoiceLine", grouped.lines, agency);
     assert.match(groupedXml, /<Label>Dépense · Frais hôtel — TB-2026-0211<\/Label>/);
-    assert.match(groupedXml, /<Label>Dépense · Frais de billetterie — TB-2026-0212<\/Label>/);
+    assert.equal(groupedXml.includes("Dépense · Frais de billetterie"), false);
     assert.match(groupedXml, /<ActivityId>22<\/ActivityId>/);
     assert.match(groupedXml, /Frais Agence Billetterie/);
+    assert.match(groupedXml, /<Complementary>401<\/Complementary>/);
     assert.match(groupedXml, /TB-2026-0211/);
     assert.equal(groupedXml.includes("<Note>"), false);
     assert.equal(groupedXml.includes("<Complementary>12</Complementary>"), false);
     assert.equal(grouped.lines.every((line) => !line.note), true);
     const spent = grouped.lines.filter((line) => line.label.startsWith("Dépense · "));
-    assert.equal(spent.length, 2);
+    assert.equal(spent.length, 1);
     assert.equal(
       spent.every((line) => line.activityId === 22 && line.type === "Standard" && Math.round(((line.netPriceUnit || 0) + (line.marginUnit || 0)) * 100) / 100 > 0),
       true
@@ -2002,5 +2011,76 @@ describe("facture MB3M", () => {
     });
     assert.equal(credit?.statut, "bloque_lettrage");
     assert.match(credit?.avertissement || "", /2217/);
+  });
+
+  it("la pro forma complémentaire reprend le dossier de la pièce imprimée du même séjour", async () => {
+    const printed = blankPiece({
+      id: "printed",
+      customerUid: "customer-uid",
+      folderId: "01-0002212",
+      folderUid: "folder-2212",
+      pieceNumber: "2212",
+      amount: 6676.52,
+      printedAt: "2026-11-01T10:00:00.000Z",
+      transactionIds: ["tx-old"],
+    });
+    const folders: { id?: string }[] = [];
+    const invoices: string[] = [];
+    let claims = 0;
+    const deps = (printedLookup: boolean): Mb3mInvoiceDeps => ({
+      now: () => Date.now(),
+      claim: async () => {
+        claims += 1;
+        if (claims === 1 && !printedLookup) return { piece: { ...printed }, created: false, owned: true };
+        return { piece: blankPiece({ id: "complement" }), created: true, owned: true };
+      },
+      ...(printedLookup ? { printedInvoice: async () => ({ ...printed }) } : {}),
+      save: async () => undefined,
+      remove: async () => undefined,
+      savePerson: async () => {
+        throw new Error("fiche en double");
+      },
+      saveCompany: async () => {
+        throw new Error("fiche société");
+      },
+      saveFolder: async (input) => {
+        folders.push({ id: input.id });
+        return { id: input.id || "22-NEW", uid: "new-folder" };
+      },
+      addInvoice: async (input) => {
+        invoices.push(input.folderId);
+        return { number: "2278", uid: "piece-2278" };
+      },
+      findPiece: async (number) => (number === "2212" ? "printed" : "missing"),
+      cancelInvoice: async () => {
+        throw new Error("annulation");
+      },
+      renderPiece: async () => ({ bytes: Buffer.from("%PDF-1.4") }),
+      putPdf: async () => "doc-1",
+    });
+    const fresh = { transactionId: "tx-new", label: "Transfert", amount: 3083.67, activityId: 22 };
+    const recursive = await runMb3mInvoice(
+      context({
+        lines: [{ transactionId: "tx-old", label: "Hôtel", amount: 6676.52, activityId: 7 }, fresh],
+        amount: 9760.19,
+      }),
+      deps(false)
+    );
+    assert.equal(recursive.number, "2278");
+    assert.equal(recursive.created, true);
+    assert.deepEqual(invoices, ["01-0002212"]);
+    assert.equal(folders.every((folder) => folder.id === "01-0002212"), true);
+    assert.equal(folders.some((folder) => !folder.id), false);
+
+    claims = 0;
+    invoices.length = 0;
+    folders.length = 0;
+    const direct = await runMb3mInvoice(
+      context({ lines: [fresh], amount: 3083.67, reuseFolder: { folderId: "01-0002212", folderUid: "folder-2212", customerUid: "customer-uid" } }),
+      deps(true)
+    );
+    assert.equal(direct.number, "2278");
+    assert.deepEqual(invoices, ["01-0002212"]);
+    assert.equal(folders.some((folder) => !folder.id), false);
   });
 });

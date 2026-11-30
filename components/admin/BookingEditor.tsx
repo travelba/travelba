@@ -2839,6 +2839,7 @@ export function BookingEditor({
                 printed: Boolean(accounting?.invoice.printed),
                 marginStale: Boolean(accounting?.invoice.marginStale),
                 printedTotal: accounting?.invoice.printedTotal ?? null,
+                pieces: accounting?.invoice.pieces ?? [],
                 saleTotal: accounting?.totals.sale ?? null,
                 preparation: mb3m.preparation,
                 amadeus: mb3m.amadeus,

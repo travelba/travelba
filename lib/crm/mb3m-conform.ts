@@ -468,9 +468,16 @@ export function mb3mFeeLabel(code: Mb3mFeeCode, fallback?: string | null) {
 /**
  * Frais d’agence de 10 % (facture société) : complémentaire 12, libellé « Frais agence ».
  * Custom, LineType 4, fournisseur = l’agence. Le frais de billeterie reste en 401.
- * Une dépense de dossier (kind=expense) n’utilise pas ce code : elle repart en activité 22.
+ * Une dépense dont le libellé contient « billetterie » part aussi en 401.
+ * Les autres dépenses de dossier n’utilisent pas ce code : elles repartent en activité 22.
  */
 export const MB3M_CLIENT_FEE_CODE: Mb3mFeeCode = "12";
+
+/** « billetterie » ou « billeterie », sans casse ni accent. */
+export function mb3mTicketingFeeLabel(value: string | null | undefined) {
+  const folded = foldMb3mName(value);
+  return folded.includes("billeterie") || folded.includes("billetterie");
+}
 
 const EXPENSE_PREFIX = /^dépense\s*[·•]\s*/i;
 const LEDGER_DOSSIER_REF = /\s[—–-]\s*(TB-[\w-]+)\s*$/i;
@@ -664,6 +671,28 @@ export function conformMb3mAccountLines(
         held: false,
         supplierReason: null,
         label: mb3mFeeLabel(code, line.label),
+      };
+    }
+    // Dépense saisie « Frais billetterie » (fee_mode ticketing_off) : même complémentaire 401
+    // que les frais automatiques. Le test du libellé précède la catégorie Dépense.
+    if (isMb3mClientExpense(kind, line.label) && (mb3mTicketingFeeLabel(line.label) || mb3mTicketingFeeLabel(item?.title))) {
+      return {
+        ...line,
+        activityId: null,
+        customCode: "401",
+        agencyProvider: true,
+        providerId: null,
+        providerName: null,
+        margin: null,
+        note: null,
+        held: false,
+        supplierReason: null,
+        supplierWarning: null,
+        chargeKind: "fee",
+        refPiece: null,
+        refCommand: null,
+        ticketRefs: [],
+        label: mb3mFeeLabel("401", line.label),
       };
     }
     // Dépense de dossier : le chemin d’avant la #823. Standard, activité 22, fournisseur résolu
