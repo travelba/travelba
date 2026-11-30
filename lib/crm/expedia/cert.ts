@@ -29,7 +29,7 @@ function testUrl(href: string, base: string) {
 }
 
 async function callExpedia(input: {
-  method: "GET" | "POST" | "DELETE";
+  method: "GET" | "POST" | "PUT" | "DELETE";
   href: string;
   body?: unknown;
   customerIp: string;
@@ -303,7 +303,8 @@ export async function runProfileBookCycle(input: { profileId: ExpediaProfileId; 
       itinerary_id: itineraryId,
       type: bookedBody.type || null,
       message: typeof bookedBody.message === "string" ? bookedBody.message.slice(0, 240) : null,
-      keys: Object.keys(bookedBody).slice(0, 12),
+      keys: Object.keys(bookedBody).filter((key) => key !== "encoded_challenge_config").slice(0, 12),
+      links: bookedBody.links && typeof bookedBody.links === "object" ? Object.keys(bookedBody.links as object).slice(0, 8) : [],
       errors,
       detail: booked.status >= 400 ? bookedBody : undefined,
     }),
@@ -311,7 +312,23 @@ export async function runProfileBookCycle(input: { profileId: ExpediaProfileId; 
   let retrieved = false;
   let cancelled = false;
   let cancelHref = findHref(bookedBody, "cancel");
-  const retrieveHref = findHref(bookedBody, "retrieve");
+  let retrieveHref = findHref(bookedBody, "retrieve");
+  const sessionHref = findHref(bookedBody, "complete_payment_session");
+  if (sessionHref) {
+    const done = await callExpedia({ method: "PUT", href: sessionHref, customerIp: input.customerIp, testHeader: "complete_payment_session" });
+    const doneBody = done.data && typeof done.data === "object" ? done.data : null;
+    if (!retrieveHref) retrieveHref = findHref(doneBody, "retrieve");
+    if (!cancelHref) cancelHref = findHref(doneBody, "cancel");
+    exchanges.push({
+      profileId: profile.id,
+      step: "payment_session",
+      method: "PUT",
+      path: "/payment-sessions",
+      status: done.status,
+      request: { test: "complete_payment_session" },
+      response: redactExpedia({ http: done.status, links: doneBody && !Array.isArray(doneBody) ? Object.keys((doneBody as { links?: object }).links || {}).slice(0, 8) : [] }),
+    });
+  }
   if (itineraryId && retrieveHref) {
     const got = await callExpedia({ method: "GET", href: retrieveHref, customerIp: input.customerIp, testHeader: "standard" });
     retrieved = got.status >= 200 && got.status < 300;
