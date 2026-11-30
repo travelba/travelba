@@ -150,6 +150,34 @@ function fakeAdmin(opts: {
   return { admin, writes };
 }
 
+test("un paiement Stripe se crédite avec un dossier ou seulement le payeur", async () => {
+  const dossier = "33333333-3333-4333-8333-333333333333";
+  const societe = "11111111-1111-4111-8111-111111111111";
+  const account = fakeAdmin({});
+  const open = await applyStripeToCustomer(account.admin, row(), ADA.id, {
+    bookingId: null,
+    payerKind: "company",
+    companyId: societe,
+  });
+  assert.equal(open.ok, true);
+  assert.equal(account.writes[0].payload.booking_id, null);
+  assert.equal(account.writes[0].payload.payer_kind, "company");
+  assert.equal(account.writes[0].payload.billing_company_id, societe);
+  assert.equal(account.writes[0].payload.customer_id, ADA.id);
+
+  const linked = fakeAdmin({});
+  const posted = await applyStripeToCustomer(
+    linked.admin,
+    row({ id: "row-2", stripe_payment_intent_id: "pi_2" }),
+    ADA.id,
+    { bookingId: dossier, payerKind: "personal", companyId: null }
+  );
+  assert.equal(posted.ok, true);
+  assert.equal(linked.writes[0].payload.booking_id, dossier);
+  assert.equal(linked.writes[0].payload.payer_kind, "personal");
+  assert.equal(linked.writes[0].payload.billing_company_id, null);
+});
+
 test("le crédit carte est idempotent et le refus n’écrit pas au grand livre", async () => {
   const fresh = fakeAdmin({});
   const created = await applyStripeToCustomer(fresh.admin, row(), ADA.id);

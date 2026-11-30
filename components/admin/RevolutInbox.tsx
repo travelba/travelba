@@ -29,7 +29,7 @@ import {
 } from "@/lib/crm/revolut-match";
 import {
   emptyPaymentTarget,
-  paymentTargetReady,
+  paymentTargetError,
   PaymentTargetFields,
   type PaymentTargetValue,
 } from "@/components/admin/PaymentTargetFields";
@@ -163,9 +163,10 @@ export function RevolutInbox({
       setError("Choisissez le compte : crédit ou Pro.");
       return "Choisissez le compte : crédit ou Pro.";
     }
-    if (!paymentTargetReady(link)) {
-      setError("Choisissez le dossier et le payeur.");
-      return "Choisissez le dossier et le payeur.";
+    const targetError = paymentTargetError(link, { bookingOptional: true });
+    if (targetError) {
+      setError(targetError);
+      return targetError;
     }
     const json = await post(
       id,
@@ -333,6 +334,7 @@ export function RevolutInbox({
                           value={linkFor[r.id] || emptyPaymentTarget()}
                           onChange={(next) => setLinkFor((current) => ({ ...current, [r.id]: next }))}
                           disabled={rowBusy === r.id}
+                          bookingOptional
                         />
                       </div>
                     ) : null}
