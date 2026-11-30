@@ -4,6 +4,7 @@ import type { HotelRoomOccupancy } from "@/lib/crm/hotel-search";
 import { eanGet, expediaFailureCode } from "./client";
 import { parseExpediaContent, parseExpediaRegions, type ExpediaPropertyContent } from "./content-parse";
 import { loadExpediaConfig, type ExpediaSalesChannel } from "./config";
+import { applyExpediaProfile, profileForSearch, type ExpediaProfile } from "./profiles";
 import { normalizeExpediaProperty } from "./normalize";
 import type { NormalizedRate } from "@/lib/crm/hotel-providers/types";
 
@@ -137,6 +138,7 @@ export async function searchExpediaRates(input: {
   checkOut: string;
   rooms: HotelRoomOccupancy[];
   salesChannel: ExpediaSalesChannel;
+  profile?: ExpediaProfile;
   customerIp: string | null;
   coords: { lat: number; lng: number } | null;
   preferNames?: string[];
@@ -187,8 +189,13 @@ export async function searchExpediaRates(input: {
   query.set("country_code", "FR");
   query.set("language", "fr-FR");
   query.set("rate_plan_count", "1");
-  query.set("sales_channel", input.salesChannel);
-  query.set("sales_environment", "hotel_only");
+  const profile =
+    input.profile ||
+    profileForSearch({
+      audience: input.salesChannel === "agent_tool" ? "agent" : "client",
+      mobile: input.salesChannel === "mobile_web" || input.salesChannel === "mobile_app",
+    });
+  applyExpediaProfile(query, profile);
   repeated(query, "occupancy", input.rooms.map(occupancyToken));
   repeated(query, "property_id", selected);
   const { data } = await eanGet("/properties/availability", query, {

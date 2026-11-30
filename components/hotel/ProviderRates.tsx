@@ -9,7 +9,16 @@ function money(cents: number, currency: string) {
 export function ProviderRates({ rates }: { rates: ClientCompareRate[] }) {
   const sideBySide = rates.length > 1;
   return (
-    <div className={sideBySide ? "grid grid-cols-2 gap-2 px-4 py-3" : "px-4 pb-3"} data-provider-rates="1">
+    <div
+      className={
+        rates.length > 2
+          ? "grid grid-cols-1 gap-2 px-4 py-3 sm:grid-cols-3"
+          : sideBySide
+            ? "grid grid-cols-2 gap-2 px-4 py-3"
+            : "px-4 pb-3"
+      }
+      data-provider-rates="1"
+    >
       {rates.map((rate) => (
         <div key={`${rate.kind}-${rate.label}`} className="min-w-0 rounded-2xl border border-[#e5e3dc] bg-[#fbf8f2] p-3">
           <p className="text-[11px] font-semibold uppercase tracking-[0.08em] text-[#8c7352]">{rate.label}</p>

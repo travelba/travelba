@@ -3,7 +3,7 @@ import { decideHotelMatch, type MatchDecision } from "./matching";
 import type { NormalizedRate } from "./types";
 
 export type AgentCompareRate = ClientCompareRate & {
-  provider: "little_emperors" | "expedia";
+  provider: "little_emperors" | "expedia" | "ratehawk";
   bookable: boolean;
 };
 
@@ -41,11 +41,16 @@ function membreRate(stay: PricedStay, nights: number, audience: "client" | "agen
   };
 }
 
+function supplierLabel(rate: NormalizedRate, audience: "client" | "agent") {
+  if (rate.provider === "ratehawk") return audience === "agent" ? "RateHawk" : "Tarif partenaire";
+  return audience === "agent" ? "Expedia" : "Autre tarif";
+}
+
 function autreRate(rate: NormalizedRate, nights: number, audience: "client" | "agent"): AgentCompareRate {
   return {
     kind: "autre",
-    provider: "expedia",
-    label: audience === "agent" ? "Expedia" : "Autre tarif",
+    provider: rate.provider === "ratehawk" ? "ratehawk" : "expedia",
+    label: supplierLabel(rate, audience),
     sellCents: rate.price.totalInclusiveCents,
     perNightCents: perNightCents(rate.price.totalInclusiveCents, nights),
     currency: rate.currency,
@@ -60,7 +65,7 @@ function autreRate(rate: NormalizedRate, nights: number, audience: "client" | "a
 
 function offerFromRate(rate: NormalizedRate): HotelOffer {
   return {
-    account: "expedia",
+    account: rate.provider === "ratehawk" ? "net" : "expedia",
     hotelName: rate.hotel.name,
     city: rate.hotel.city,
     proposed: rate.price.totalInclusiveCents / 100,
@@ -114,19 +119,21 @@ function bestPair(rate: NormalizedRate, stays: PricedStay[]): Pair | null {
 export function foldProviderRates(input: {
   stays: PricedStay[];
   expedia: NormalizedRate[];
+  /** Autres fournisseurs (RateHawk). Même rapprochement que Expedia. */
+  extra?: NormalizedRate[];
   nights: number;
   audience: "client" | "agent";
   confirmedKeys?: Map<string, string>;
 }): FoldedRates {
   const byKey = new Map(input.stays.map((stay) => [stay.hotelKey, stay]));
-  const grouped = new Map<string, { stay: PricedStay; expedia: NormalizedRate | null }>();
-  for (const stay of input.stays) grouped.set(stay.hotelKey, { stay, expedia: null });
+  const grouped = new Map<string, { stay: PricedStay; extras: NormalizedRate[] }>();
+  for (const stay of input.stays) grouped.set(stay.hotelKey, { stay, extras: [] });
   const created: FoldedRates["created"] = [];
   const reviews: FoldedRates["reviews"] = [];
   const links: FoldedRates["links"] = [];
   const seenExpedia = new Set<string>();
 
-  for (const rate of input.expedia) {
+  for (const rate of [...input.expedia, ...(input.extra || [])]) {
     if (seenExpedia.has(rate.providerHotelId)) continue;
     seenExpedia.add(rate.providerHotelId);
     const linkedKey = input.confirmedKeys?.get(rate.providerHotelId);
@@ -134,8 +141,8 @@ export function foldProviderRates(input: {
     const pair = linked ? { stay: linked, decision: { status: "confirmed" as const, method: "geo_name" as const, confidence: 1, distanceKm: null } } : bestPair(rate, input.stays);
     if (pair?.decision.status === "confirmed") {
       const current = grouped.get(pair.stay.hotelKey);
-      if (current && !current.expedia) current.expedia = rate;
-      else if (!current) grouped.set(pair.stay.hotelKey, { stay: pair.stay, expedia: rate });
+      if (current && !current.extras.some((row) => row.provider === rate.provider)) current.extras.push(rate);
+      else if (!current) grouped.set(pair.stay.hotelKey, { stay: pair.stay, extras: [rate] });
       links.push({
         canonicalName: pair.stay.hotelName,
         canonicalCity: pair.stay.city,
@@ -176,10 +183,13 @@ export function foldProviderRates(input: {
 
   const updates: FoldedRates["updates"] = [];
   for (const group of grouped.values()) {
-    if (!group.expedia) continue;
+    if (!group.extras.length) continue;
     updates.push({
       hotelKey: group.stay.hotelKey,
-      compares: [membreRate(group.stay, input.nights, input.audience), autreRate(group.expedia, input.nights, input.audience)],
+      compares: [
+        membreRate(group.stay, input.nights, input.audience),
+        ...group.extras.map((rate) => autreRate(rate, input.nights, input.audience)),
+      ],
     });
   }
   return { updates, created, reviews, links };

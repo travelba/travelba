@@ -7,6 +7,7 @@ import { decimalStringToCents } from "./expedia/money";
 import { normalizeExpediaProperty } from "./expedia/normalize";
 import { expediaFailureCode, expediaFailureText, ExpediaError } from "./expedia/client";
 import { chunkPropertyIds, EXPEDIA_PROPERTY_BATCH } from "./expedia/search";
+import { applyExpediaProfile, EXPEDIA_PROFILES, profileForSearch } from "./expedia/profiles";
 import { eanAuthorization, eanSignature } from "./expedia/signature";
 
 const SIGNATURE = "9dc8a27898ae68fd3b0eeb8bf32cc5d43b2de7da0e82ec0039b4d475703fe24194a45b983b3b97d1a4d64f115bd3e37ee371677cddd5627d1d148a223047cae3";
@@ -68,6 +69,24 @@ test("une région Expedia expose ses property_id", () => {
   assert.deepEqual(mapped[0].propertyIds, ["12"]);
   const objects = parseExpediaRegions({ id: "2734", property_ids: ["123456789"] });
   assert.deepEqual(objects[0].propertyIds, ["123456789"]);
+});
+
+test("les cinq profils Expedia posent les paramètres du mail", () => {
+  const leisure = EXPEDIA_PROFILES["616819"];
+  const query = new URLSearchParams();
+  applyExpediaProfile(query, leisure);
+  assert.equal(query.get("partner_point_of_sale"), "B2B_HC_SA_MOD_LEISURE");
+  assert.equal(query.get("payment_terms"), "B2B_VCC");
+  assert.equal(query.get("sales_channel"), "agent_tool");
+  assert.equal(query.get("rate_option"), "member");
+  assert.equal(query.get("filter"), "property_collect");
+  assert.equal(query.get("travel_purpose"), "leisure");
+  assert.equal(EXPEDIA_PROFILES["616820"].salesEnvironment, "hotel_package");
+  assert.equal(EXPEDIA_PROFILES["616820"].pending?.includes("leisure"), true);
+  assert.equal(EXPEDIA_PROFILES["616822"].partnerPointOfSale, "B2C_HC_SA_MOD_MOB_CORP");
+  assert.equal(profileForSearch({ audience: "client", mobile: true }).salesChannel, "mobile_web");
+  assert.equal(EXPEDIA_PROFILES["616818"].paymentType, "virtual_card");
+  assert.equal(EXPEDIA_PROFILES["616821"].paymentType, "customer_card");
 });
 
 test("un montant à plus de deux décimales n’est pas arrondi", () => {

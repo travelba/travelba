@@ -124,6 +124,18 @@ export function ratehawkConfigured(config = safeConfig()): boolean {
   return Boolean(config?.keyId && config?.apiKey);
 }
 
+/** Recherche dans la barre Hôtels. Coupé tant que RATEHAWK_SEARCH_ENABLED n’est pas 1. */
+export function ratehawkSearchEnabled(env: Record<string, string | undefined> = process.env) {
+  const flag = (env.RATEHAWK_SEARCH_ENABLED || "").trim().toLowerCase();
+  if (flag !== "1" && flag !== "true" && flag !== "on") return false;
+  try {
+    const config = loadRatehawkConfig(env);
+    return Boolean(config.keyId && config.apiKey);
+  } catch {
+    return false;
+  }
+}
+
 export function safeConfig(): RatehawkConfig | null {
   try {
     return loadRatehawkConfig();

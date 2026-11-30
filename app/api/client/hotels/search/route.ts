@@ -15,6 +15,7 @@ import {
   type PricedStay,
 } from "@/lib/crm/hotel-search";
 import { clientCompares, foldProviderRates } from "@/lib/crm/hotel-providers/aggregate";
+import { searchRatehawkRates } from "@/lib/crm/hotel-providers/ratehawk-search";
 import { rememberHotelMatches } from "@/lib/crm/hotel-providers/remember";
 import { expediaFailureCode, expediaFailureText } from "@/lib/crm/expedia/client";
 import { expediaSearchEnabled, resolveExpediaSalesChannel, safeExpediaConfig } from "@/lib/crm/expedia/config";
@@ -204,9 +205,22 @@ export async function POST(request: Request) {
                 extra = { rates: [], failed: true, code };
               }
             }
+            let ratehawk: NormalizedRate[] = [];
+            try {
+              ratehawk = await searchRatehawkRates({
+                checkIn: parsed.query.checkIn,
+                checkOut: parsed.query.checkOut,
+                rooms: parsed.query.rooms,
+                coords,
+                city: parsed.query.city || parsed.query.destination,
+              });
+            } catch (err) {
+              console.error("[ratehawk] recherche", err instanceof Error ? err.name : "error");
+            }
             const folded = foldProviderRates({
               stays,
               expedia: extra.rates,
+              extra: ratehawk,
               nights: parsed.nights,
               audience: "client",
             });
