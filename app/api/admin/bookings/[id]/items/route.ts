@@ -21,6 +21,7 @@ import { noteCarnetAdditions, type CarnetAdditionCard } from "@/lib/crm/carnet-a
 import { verifiedJournalSummary } from "@/lib/crm/review-doubt";
 import { cardVisibilityUpdate, detailsForCardVisibility, keptHiddenFromClient } from "@/lib/crm/carnet";
 import { applyStayCommit, planDeletedCardDocuments } from "@/lib/crm/stay-commit";
+import { stampRailPassengerSeats } from "@/lib/crm/document-passengers";
 import { parseItemDetails } from "@/lib/crm/ingest-types";
 import { readMb3mActivityOverride, withMb3mActivity } from "@/lib/crm/mb3m-activity";
 import { parseMoney } from "@/lib/crm/money";
@@ -167,6 +168,9 @@ async function insertBookingItem(
     amountForInsert = frozen.card.amount;
     detailsForInsert = frozen.card.details;
     if (frozen.card.amount == null) ledger = false;
+  }
+  if (kind === "rail" && detailsForInsert && typeof detailsForInsert === "object") {
+    detailsForInsert = stampRailPassengerSeats(detailsForInsert as Record<string, unknown>);
   }
   const company = await billingCompanyPatch(supabase, bookingId, body.billing_company_id);
   if ("error" in company && company.error) return { error: jsonError(company.error) };
@@ -345,6 +349,9 @@ async function updateBookingItem(
   ) {
     const stamped = (patch.details as Record<string, unknown>).price_mode;
     if (stamped === "avec" || stamped === "sans") patch.price_mode = stamped;
+  }
+  if (nextKind === "rail" && patch.details && typeof patch.details === "object" && !Array.isArray(patch.details)) {
+    patch.details = stampRailPassengerSeats(patch.details as Record<string, unknown>);
   }
   if (!Object.keys(patch).length) return { error: jsonError("Rien à mettre à jour") };
   const wasHidden =

@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { guestPerson, peopleNotOnStay, passengersFromDetails, planTravelerInsert, printedStayTravelers, ticketPartyKeys, ticketTravelerFaces, ticketTravelerNames, travelerChipLimit, uniquePeople } from "./document-passengers";
+import { guestPerson, peopleNotOnStay, passengersFromDetails, planTravelerInsert, printedStayTravelers, stampRailPassengerSeats, ticketPartyKeys, ticketTravelerFaces, ticketTravelerNames, travelerChipLimit, uniquePeople } from "./document-passengers";
 import { roomOccupancyLabel } from "./hotel-party";
 
 test("les passagers du document s’ajoutent s’ils ne sont pas déjà sur le séjour", () => {
@@ -244,6 +244,44 @@ test("les pastilles reprennent le siège ou la classe écrits, pas un siège rec
     passengers: [{ first_name: "Léa", last_name: "Martin" }],
   });
   assert.equal(alone[0]?.detail, "12A · Classe Y");
+
+  const places =
+    "Andréa Martin 307, Ora 308, Camille Langlade 310, Abigaël 311, Jonathan 328, Excelsis Bruce 326, Sasha-Ellie 329, Léa 12";
+  assert.ok(places.length > 48);
+  const group = ticketTravelerFaces({
+    voiture: "13",
+    places,
+    passengers: [
+      { first_name: "Andréa", last_name: "Martin" },
+      { first_name: "Ora", last_name: "Durand" },
+      { first_name: "Camille Victoria Eugénie", last_name: "Langlade" },
+      { first_name: "Léa", last_name: "Martin" },
+      { first_name: "Léa", last_name: "Bernard" },
+      { first_name: "Excelsis Anota", last_name: "Bruce" },
+      { first_name: "Sasha-Ellie", last_name: "Amar" },
+    ],
+  });
+  assert.equal(group[0]?.detail, "voiture 13 · place 307");
+  assert.equal(group[1]?.detail, "voiture 13 · place 308");
+  assert.equal(group[2]?.detail, "voiture 13 · place 310");
+  assert.equal(group[3]?.detail, "voiture 13");
+  assert.equal(group[4]?.detail, "voiture 13");
+  assert.equal(group[5]?.detail, "voiture 13 · place 326");
+  assert.equal(group[6]?.detail, "voiture 13 · place 329");
+
+  const stamped = stampRailPassengerSeats({
+    voiture: "13",
+    places: "Inès Martin 17",
+    passengers: [
+      { first_name: "Camille", last_name: "Martin", seat: "12", voiture: "2" },
+      { first_name: "Inès", last_name: "Martin" },
+    ],
+  });
+  const rows = stamped.passengers as { first_name?: string; seat?: string; voiture?: string }[];
+  assert.equal(rows[0]?.seat, "12");
+  assert.equal(rows[0]?.voiture, "2");
+  assert.equal(rows[1]?.seat, "17");
+  assert.equal(rows[1]?.voiture, "13");
   assert.equal(travelerChipLimit(320), 4);
   assert.equal(travelerChipLimit(339), 4);
   assert.equal(travelerChipLimit(340), 5);

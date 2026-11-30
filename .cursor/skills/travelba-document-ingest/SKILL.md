@@ -80,6 +80,7 @@ Pièces iOS parfois absentes du VM : le dire, demander le trombone desktop, ou l
 | Toucan Discovery | étapes du cadre + excursions | `activity` — les étapes **ne sont pas** des hôtels |
 | Maeva / Pierre & Vacances | maeva.com + N° DE DOSSIER / VOS OPTIONS | `parseMaevaStay` — **1 hôtel** + forfaits / matériel / cours (`activity`) + assurance. Réf. dossier **sur l’hôtel seulement**. Dates only. Pas de frais de dossier, PAN, totaux à 0 |
 | Transavia | transavia.com, N° de réservation, Passagers | `parseTransaviaConfirmation` — **1 vol / segment**, passagers imprimés → `travelers` (une fois). Orly `ORY`, Tel Aviv `TLV`. Heure de départ / arrivée seulement. Total « services additionnels » ≠ prix des billets |
+| E-billet SNCF / TGV / Lyria | « VOTRE E-BILLET », « VOITURE 13 - PLACE 325 », TRAIN N° | `railCardsFromTicketText` — **1 carte par trajet**. Aller et retour du même PDF = deux cartes. `passengers[].voiture` et `passengers[].seat` par voyageur, rapprochés par nom. Place absente = vide. Cartes importées masquées |
 | Passeport | MRZ `P<FRA` | **identité**, pas une résa |
 
 IATA **8 chiffres** (20287864, 20255270, 96020293, 20289905) = code agence, **jamais** un PNR.

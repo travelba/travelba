@@ -4,6 +4,7 @@ import { describe, it } from "node:test";
 import { roundTripPairs } from "./flight-roundtrip";
 import { redactIngestText } from "./ingest-redact";
 import {
+  bookingExtractSchema,
   bookingNotesFromImport,
   bookingStatusFromExtract,
   emptyBookingExtract,
@@ -1688,3 +1689,56 @@ Total des services additionnels
 Total
 2391.01 €
 `;
+
+describe("e-billet SNCF", () => {
+  const text = `
+VOTRE E-BILLET
+Nom : TEST
+Prénom : PAX
+DOSSIER VOYAGE : RA00AA
+Départ / Arrivée
+PARIS GARE DE LYON
+LAUSANNE
+Date / Heure
+20/12 à 07h54
+20/12 à 11h41
+TGV LYRIA
+TRAIN N° 9261
+VOITURE 13 - PLACE 320
+VOTRE E-BILLET
+Nom : TEST
+Prénom : PAX
+DOSSIER VOYAGE : RA00AA
+Départ / Arrivée
+LAUSANNE
+PARIS GARE DE LYON
+Date / Heure
+27/12 à 16h19
+27/12 à 20h06
+TGV LYRIA
+TRAIN N° 9270
+VOITURE 11 - PLACE 310
+`;
+
+  it("ventile l’aller et le retour, et garde la place au schéma", () => {
+    const parsed = parsedItemsFromText(text, "Billet-SNCF-Lyria-RA00AA-20-12-2026.pdf");
+    assert.equal(parsed.items.length, 2);
+    assert.equal(parserItemsComplete("unknown", parsed.items, []), true);
+    assert.equal(parsed.items[0]?.details?.train_number, "9261");
+    assert.equal(parsed.items[1]?.details?.train_number, "9270");
+    const kept = bookingExtractSchema.safeParse({
+      document_status: "confirmed",
+      currency: "EUR",
+      items: parsed.items,
+      travelers: parsed.travelers,
+    });
+    assert.equal(kept.success, true);
+    const outbound = kept.success ? kept.data.items.find((item) => item.details?.train_number === "9261") : null;
+    const inbound = kept.success ? kept.data.items.find((item) => item.details?.train_number === "9270") : null;
+    assert.equal(outbound?.details?.passengers?.[0]?.seat, "320");
+    assert.equal(outbound?.details?.passengers?.[0]?.voiture, "13");
+    assert.equal(inbound?.details?.passengers?.[0]?.seat, "310");
+    assert.equal(inbound?.details?.passengers?.[0]?.voiture, "11");
+    assert.equal(outbound?.amount, null);
+  });
+});

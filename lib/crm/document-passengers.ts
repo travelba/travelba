@@ -1,10 +1,12 @@
 import { shownPersonName } from "./identity";
 import type { BookingExtract } from "./ingest-types";
 import {
+  firstNameOnlyMatches,
   firstNamesMatch,
   foldName,
   isDerivedOccupancyTraveler,
   isPlaceholderTraveler,
+  namesReferToSamePerson,
   parseGuestLabel,
   sameRecordedTraveler,
   type PersonName,
@@ -61,6 +63,8 @@ export type TicketTravelerFace = {
 
 type TravelerDraft = {
   name: string;
+  first: string;
+  last: string;
   seats: Set<string>;
   coaches: Set<string>;
   classes: Set<string>;
@@ -125,11 +129,118 @@ function dropShared(people: { seat: string | null; coach: string | null }[], key
   }
 }
 
+type SeatPerson = {
+  first: string;
+  last: string;
+  seat: string | null;
+  coach: string | null;
+};
+
+/** « Prénom [Nom] 320, … ». Pas de limite de longueur : la chaîne du groupe est souvent longue. */
+export function parsedPlaceList(value: unknown): { label: string; seat: string }[] {
+  if (typeof value !== "string") return [];
+  const text = value.replace(/\s+/g, " ").trim();
+  if (!text) return [];
+  const out: { label: string; seat: string }[] = [];
+  for (const part of text.split(/[,;\n]/)) {
+    const match = part.trim().match(/^(.+?)\s+(\d{1,4})$/);
+    if (!match) continue;
+    const label = (match[1] || "").trim();
+    const seat = match[2] || "";
+    if (!label || !seat || /\d/.test(label)) continue;
+    out.push({ label, seat });
+  }
+  return out;
+}
+
+function fullPlaceMatch(person: SeatPerson, label: string) {
+  const parsed = parseGuestLabel(label);
+  if (!parsed) return false;
+  return namesReferToSamePerson(
+    { first_name: person.first || null, last_name: person.last || null },
+    parsed
+  );
+}
+
+function givenPlaceMatch(person: SeatPerson, label: string) {
+  if (parseGuestLabel(label)) return false;
+  return firstNameOnlyMatches(label, person.first);
+}
+
+/**
+ * Recopie une place lue dans `details.places` sur le voyageur qui correspond.
+ * Prénom seul si une seule personne correspond. Rien n’est inventé.
+ */
+function fillSeatsFromPlaces(people: SeatPerson[], places: unknown) {
+  const assignments = parsedPlaceList(places);
+  const taken = new Set<number>();
+  for (const person of people) {
+    if (person.seat) continue;
+    const hits = assignments
+      .map((row, index) => ({ row, index }))
+      .filter(({ row, index }) => !taken.has(index) && fullPlaceMatch(person, row.label));
+    if (hits.length !== 1) continue;
+    person.seat = hits[0].row.seat;
+    taken.add(hits[0].index);
+  }
+  for (const person of people) {
+    if (person.seat) continue;
+    const hits = assignments
+      .map((row, index) => ({ row, index }))
+      .filter(({ row, index }) => !taken.has(index) && givenPlaceMatch(person, row.label));
+    if (hits.length !== 1) continue;
+    const label = hits[0].row.label;
+    const rivals = people.filter((other) => givenPlaceMatch(other, label));
+    if (rivals.length !== 1) continue;
+    person.seat = hits[0].row.seat;
+    taken.add(hits[0].index);
+  }
+}
+
+/**
+ * Voiture de la carte et chaîne `places` recopient les champs vides de chaque voyageur.
+ * Une place déjà lue n’est pas remplacée. La visibilité n’est pas touchée.
+ */
+export function stampRailPassengerSeats(details: Record<string, unknown> | null | undefined) {
+  const base = { ...(details || {}) };
+  const rows = Array.isArray(base.passengers) ? base.passengers : [];
+  if (!rows.length) return base;
+  const coach = readShort(base, ["voiture", "coach"]);
+  const people: (SeatPerson & { record: Record<string, unknown> })[] = [];
+  for (const row of rows) {
+    if (!row || typeof row !== "object") continue;
+    const record = { ...(row as Record<string, unknown>) };
+    const first = String(record.first_name || "").trim();
+    const last = String(record.last_name || "").trim();
+    if (!first && !last) continue;
+    people.push({
+      record,
+      first,
+      last,
+      seat: readShort(record, ["seat", "siege", "place"]),
+      coach: readShort(record, ["voiture", "coach"]),
+    });
+  }
+  fillSeatsFromPlaces(people, base.places);
+  for (const person of people) {
+    if (!person.coach && coach) person.coach = coach;
+  }
+  base.passengers = people.map((person) => {
+    const next = { ...person.record };
+    if (person.seat) next.seat = person.seat;
+    if (person.coach) next.voiture = person.coach;
+    return next;
+  });
+  return base;
+}
+
 /**
  * Une pastille par voyageur du billet.
  * Le siège ou la classe n’apparaissent que s’ils sont écrits pour cette personne.
  * Un seul siège recopié sur tout le groupe ne devient pas le siège de chacun.
- * Une personne seule reprend le siège, la voiture ou la classe de la carte.
+ * La voiture de la carte s’applique à tout le groupe quand le voyageur n’en a pas.
+ * Une chaîne `places` (« Prénom [Nom] 320, … ») remplit la place manquante.
+ * Une personne seule reprend aussi le siège ou la classe de la carte.
  */
 export function ticketTravelerFaces(details: Record<string, unknown> | null | undefined): TicketTravelerFace[] {
   const rows = details?.passengers;
@@ -146,7 +257,7 @@ export function ticketTravelerFaces(details: Record<string, unknown> | null | un
     if (!name) continue;
     let draft = drafts.find((person) => sameShownName(person.name, name));
     if (!draft) {
-      draft = { name, seats: new Set(), coaches: new Set(), classes: new Set() };
+      draft = { name, first, last, seats: new Set(), coaches: new Set(), classes: new Set() };
       drafts.push(draft);
     }
     const seat = readShort(record, ["seat", "siege", "place"]);
@@ -159,18 +270,23 @@ export function ticketTravelerFaces(details: Record<string, unknown> | null | un
   const card = details || {};
   const people = drafts.map((draft) => ({
     name: draft.name,
+    first: draft.first,
+    last: draft.last,
     seat: onlyValue(draft.seats),
     coach: onlyValue(draft.coaches),
     classe: onlyValue(draft.classes),
   }));
+  fillSeatsFromPlaces(people, card.places);
+  const cardCoach = readShort(card, ["voiture", "coach"]);
+  for (const person of people) {
+    if (!person.coach && cardCoach) person.coach = cardCoach;
+  }
   if (people.length === 1) {
     const person = people[0];
     person.seat = person.seat || readShort(card, ["seat", "siege", "place"]);
-    person.coach = person.coach || readShort(card, ["voiture", "coach"]);
     person.classe = person.classe || readShort(card, ["cabin", "classe", "travel_class"]);
   } else if (people.length > 1) {
     dropShared(people, "seat");
-    if (!people.some((person) => person.seat)) dropShared(people, "coach");
   }
   return people.map((person) => {
     const place = [person.coach ? coachLabel(person.coach) : "", person.seat ? seatLabel(person.seat) : ""]
