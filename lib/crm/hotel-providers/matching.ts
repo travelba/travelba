@@ -94,7 +94,8 @@ function addressAgrees(left?: string | null, right?: string | null) {
 
 /**
  * GPS sous 150 m et nom proche : confirmé.
- * GPS proche mais nom seulement plausible, ou nom très proche sans GPS : à vérifier.
+ * Nom très proche dans la même ville, sans GPS : confirmé.
+ * Adresse et nom proches, sans GPS : à vérifier.
  * Un rejet déjà enregistré n’est pas recalculé ici.
  */
 export function decideHotelMatch(left: MatchPlace, right: MatchPlace): MatchDecision {
@@ -114,7 +115,10 @@ export function decideHotelMatch(left: MatchPlace, right: MatchPlace): MatchDeci
   if (distance != null && distance <= 0.4 && name >= 0.8) {
     return { status: "proposed", method: "geo_name", confidence: roundScore(name), distanceKm: distance };
   }
-  if ((sameCity(left.city, right.city) && name >= 0.92) || (addressAgrees(left.address, right.address) && name >= 0.85)) {
+  if (sameCity(left.city, right.city) && name >= 0.92) {
+    return { status: "confirmed", method: "name_city", confidence: roundScore(name), distanceKm: distance };
+  }
+  if (addressAgrees(left.address, right.address) && name >= 0.85) {
     return { status: "proposed", method: "name_city", confidence: roundScore(name), distanceKm: distance };
   }
   return { status: "none", method: "name_city", confidence: roundScore(name), distanceKm: distance };

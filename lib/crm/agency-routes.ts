@@ -141,13 +141,17 @@ export function classifyAgencyRoute(method: string, rawPath: string): AgencyRout
     });
   }
 
-  if (path === "/api/admin/hotels/search" || path === "/api/admin/hotels/certification") {
+  if (path === "/api/admin/hotels/search" || path === "/api/admin/hotels/citation" || path === "/api/admin/hotels/certification") {
     return classify({
       permission: null,
       action: path.endsWith("/certification") ? "create" : "view",
       entity: "dossier",
       journal: true,
-      summary: path.endsWith("/certification") ? "Certification Expedia, test seulement." : "Recherche hôtels.",
+      summary: path.endsWith("/certification")
+        ? "Certification Expedia, test seulement."
+        : path.endsWith("/citation")
+          ? "Prix bruts des fournisseurs, sans clé."
+          : "Recherche hôtels.",
     });
   }
 

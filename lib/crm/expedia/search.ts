@@ -142,6 +142,7 @@ export async function searchExpediaRates(input: {
   customerIp: string | null;
   coords: { lat: number; lng: number } | null;
   preferNames?: string[];
+  onlyPreferred?: boolean;
   signal?: AbortSignal;
   fetchImpl?: typeof fetch;
 }): Promise<NormalizedRate[]> {
@@ -178,9 +179,11 @@ export async function searchExpediaRates(input: {
         console.error("[expedia] contenu", expediaFailureCode(err));
         break;
       }
+      if (matched.length >= 1 && input.onlyPreferred) break;
       if (matched.length >= 8) break;
     }
     if (matched.length) selected = matched.slice(0, EXPEDIA_PROPERTY_BATCH);
+    else if (input.onlyPreferred) return [];
   }
   const query = new URLSearchParams();
   query.set("checkin", input.checkIn);

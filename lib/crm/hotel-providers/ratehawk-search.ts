@@ -5,7 +5,7 @@ import type { HotelRoomOccupancy } from "@/lib/crm/hotel-search";
 import { loadRatehawkConfig, ratehawkSearchEnabled } from "@/lib/crm/ratehawk/config";
 import { loadHotelFacts } from "@/lib/crm/ratehawk/content";
 import { publicHotelName } from "@/lib/crm/ratehawk/display";
-import { searchGeo, callFailed } from "@/lib/crm/ratehawk/search";
+import { searchGeo, searchHids, callFailed, completeQuery } from "@/lib/crm/ratehawk/search";
 import type { NormalizedRate } from "./types";
 
 function cents(amount: string | null | undefined) {
@@ -22,28 +22,45 @@ export async function searchRatehawkRates(input: {
   rooms: HotelRoomOccupancy[];
   coords: { lat: number; lng: number } | null;
   city: string;
+  hotelName?: string | null;
   supabase?: SupabaseClient;
 }): Promise<NormalizedRate[]> {
-  if (!input.coords || !ratehawkSearchEnabled()) return [];
+  if (!ratehawkSearchEnabled()) return [];
+  if (!input.coords && !input.hotelName) return [];
   const config = loadRatehawkConfig();
   const guests = input.rooms.map((room) => ({
     adults: room.adults,
     children: room.children.map((child) => child.age),
   }));
-  const { call, hotels } = await searchGeo(
-    {
-      checkin: input.checkIn,
-      checkout: input.checkOut,
-      residency: "fr",
-      guests,
-      currency: config.currency || "EUR",
-      timeout: config.searchTimeoutSeconds,
-    },
-    input.coords.lat,
-    input.coords.lng,
-    5_000,
-    config
-  );
+  const body = {
+    checkin: input.checkIn,
+    checkout: input.checkOut,
+    residency: "fr",
+    guests,
+    currency: config.currency || "EUR",
+    timeout: config.searchTimeoutSeconds,
+  };
+  let call;
+  let hotels;
+  if (input.hotelName) {
+    const found = await completeQuery(input.hotelName, config);
+    if (found.choice?.kind === "hotel") {
+      const shop = await searchHids(body, [found.choice.hid], config);
+      call = shop.call;
+      hotels = shop.hotels;
+    } else if (input.coords) {
+      const shop = await searchGeo(body, input.coords.lat, input.coords.lng, 5_000, config);
+      call = shop.call;
+      hotels = shop.hotels;
+    } else {
+      return [];
+    }
+  } else {
+    if (!input.coords) return [];
+    const shop = await searchGeo(body, input.coords.lat, input.coords.lng, 5_000, config);
+    call = shop.call;
+    hotels = shop.hotels;
+  }
   if (callFailed(call)) {
     console.error("[ratehawk] recherche", config.environment, new URL(config.baseUrl).hostname, call.httpStatus, call.error);
     throw new Error(call.error || `http_${call.httpStatus}`);

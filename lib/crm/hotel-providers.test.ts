@@ -5,6 +5,7 @@ import { decideHotelMatch, distanceKm, hotelNameScore } from "./hotel-providers/
 import { expediaNotOpenBook, littleEmperorsBook, littleEmperorsCancel } from "./hotel-providers/outcomes";
 import { littleEmperorsPort } from "./hotel-supplier";
 import { priceStayOffer, type HotelOffer, type PricedStay } from "./hotel-search";
+import { searchPlace } from "./expedia/places";
 import type { NormalizedRate } from "./hotel-providers/types";
 
 function stay(partial: HotelOffer): PricedStay {
@@ -49,7 +50,7 @@ function expediaRate(partial: Partial<NormalizedRate> & Pick<NormalizedRate, "pr
   };
 }
 
-test("rapprochement : GPS et nom confirment, le doute reste à vérifier", () => {
+test("rapprochement : GPS et nom confirment, un nom très proche aussi", () => {
   assert.ok((distanceKm({ lat: 48.868, lng: 2.328 }, { lat: 48.8681, lng: 2.3281 }) || 99) < 0.15);
   assert.equal(hotelNameScore("Ritz Paris", "Hôtel Ritz Paris", "Paris"), 1);
   const confirmed = decideHotelMatch(
@@ -62,12 +63,23 @@ test("rapprochement : GPS et nom confirment, le doute reste à vérifier", () =>
     { name: "Four Seasons George V", city: "Paris" },
     { name: "Four Seasons Hotel George V", city: "Paris", address: "31 avenue George V" }
   );
-  assert.equal(review.status, "proposed");
+  assert.equal(review.status, "confirmed");
   const far = decideHotelMatch(
     { name: "Ritz Paris", city: "Paris", lat: 48.868, lng: 2.328 },
     { name: "Plaza Athénée", city: "Paris", lat: 48.866, lng: 2.303 }
   );
   assert.equal(far.status, "none");
+});
+
+test("une recherche par nom d’hôtel garde la ville après la virgule", () => {
+  const named = searchPlace("Four Seasons Hotel George V, Paris", "Four Seasons Hotel George V, Paris");
+  assert.equal(named.city, "Paris");
+  assert.equal(named.hotelName, "Four Seasons Hotel George V");
+  assert.ok(named.coords);
+  const city = searchPlace("Paris", "Paris");
+  assert.equal(city.hotelName, null);
+  assert.equal(city.city, "Paris");
+  assert.ok(city.coords);
 });
 
 test("RateHawk sans coordonnées reste une carte, avec le lien de la fiche", () => {
@@ -91,7 +103,7 @@ test("RateHawk sans coordonnées reste une carte, avec le lien de la fiche", () 
   assert.equal(folded.created[0].compares[0].detailHref, "/admin/ratehawk?hid=99&arrivee=2027-01-15&depart=2027-01-17");
 });
 
-test("fusion : deux offres confirmées côte à côte, le doute ne fusionne pas", () => {
+test("fusion : deux offres confirmées côte à côte, un nom éloigné reste une carte", () => {
   const le = stay({
     account: "little_emperors",
     hotelName: "Ritz Paris",
@@ -132,9 +144,13 @@ test("fusion : deux offres confirmées côte à côte, le doute ne fusionne pas"
         providerHotelId: "77",
         hotel: { name: "Four Seasons Hotel George V", city: "Paris" },
       }),
+      expediaRate({
+        providerHotelId: "88",
+        hotel: { name: "Hôtel de Crillon", city: "Paris" },
+      }),
     ],
   });
-  assert.equal(folded.updates.length, 1);
+  assert.equal(folded.updates.length, 2);
   assert.equal(folded.updates[0]?.hotelKey, le.hotelKey);
   assert.equal(folded.updates[0]?.compares.length, 2);
   assert.equal(folded.updates[0]?.compares[0]?.label, "Offre membre");
@@ -142,7 +158,9 @@ test("fusion : deux offres confirmées côte à côte, le doute ne fusionne pas"
   assert.equal(folded.updates[0]?.compares[1]?.sellCents, 24000);
   assert.equal(folded.updates[0]?.compares[1]?.taxesCents, 2500);
   assert.equal(JSON.stringify(folded.updates).includes("Expedia"), false);
-  assert.equal(folded.reviews.length, 1);
+  const georgeUpdate = folded.updates.find((item) => item.hotelKey === george.hotelKey);
+  assert.equal(georgeUpdate?.compares.length, 2);
+  assert.equal(folded.reviews.length, 0);
   assert.equal(folded.created.length, 1);
   assert.equal(folded.created[0]?.compares[0]?.bookable, false);
 

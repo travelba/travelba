@@ -7,11 +7,13 @@ function money(cents: number, currency: string) {
 
 /** Deux tarifs du même hôtel, côte à côte. Le total affiché est celui du fournisseur. */
 export function ProviderRates({ rates }: { rates: ClientCompareRate[] }) {
-  const sideBySide = rates.length > 1;
+  const ordered = [...rates].sort((left, right) => left.sellCents - right.sellCents);
+  const cheapest = ordered[0]?.sellCents;
+  const sideBySide = ordered.length > 1;
   return (
     <div
       className={
-        rates.length > 2
+        ordered.length > 2
           ? "grid grid-cols-1 gap-2 px-4 py-3 sm:grid-cols-3"
           : sideBySide
             ? "grid grid-cols-2 gap-2 px-4 py-3"
@@ -19,9 +21,12 @@ export function ProviderRates({ rates }: { rates: ClientCompareRate[] }) {
       }
       data-provider-rates="1"
     >
-      {rates.map((rate) => (
-        <div key={`${rate.kind}-${rate.label}`} className="min-w-0 rounded-2xl border border-[#e5e3dc] bg-[#fbf8f2] p-3">
+      {ordered.map((rate) => (
+        <div key={`${rate.kind}-${rate.label}-${rate.sellCents}`} className="min-w-0 rounded-2xl border border-[#e5e3dc] bg-[#fbf8f2] p-3">
           <p className="text-[11px] font-semibold uppercase tracking-[0.08em] text-[#8c7352]">{rate.label}</p>
+          {ordered.length > 1 && rate.sellCents === cheapest ? (
+            <p className="mt-1 text-[11px] font-semibold uppercase tracking-[0.06em] text-[#8c7352]">Le moins cher</p>
+          ) : null}
           <p className="mt-1 text-base font-semibold leading-tight text-[#0B192C]">{money(rate.sellCents, rate.currency)} TTC</p>
           <p className="text-xs text-[#5c5348]">{money(rate.perNightCents, rate.currency)} / nuit</p>
           {rate.taxesCents != null ? (

@@ -3,9 +3,10 @@ import { jsonError, requireStaff } from "@/lib/crm/auth";
 import { parisTodayIso } from "@/lib/crm/dates";
 import { expediaFailureCode, expediaFailureText } from "@/lib/crm/expedia/client";
 import { expediaSearchEnabled, resolveExpediaSalesChannel, safeExpediaConfig } from "@/lib/crm/expedia/config";
-import { coordsForPlace } from "@/lib/crm/expedia/places";
+import { searchPlace } from "@/lib/crm/expedia/places";
 import { EXPEDIA_SEARCH_BUDGET_MS, prefetchExpediaRegion, searchExpediaRates } from "@/lib/crm/expedia/search";
 import { foldProviderRates, type AgentCompareRate } from "@/lib/crm/hotel-providers/aggregate";
+import { hotelNameScore } from "@/lib/crm/hotel-providers/matching";
 import { searchRatehawkRates } from "@/lib/crm/hotel-providers/ratehawk-search";
 import { ratehawkSearchEnabled } from "@/lib/crm/ratehawk/config";
 import { rememberHotelMatches } from "@/lib/crm/hotel-providers/remember";
@@ -80,7 +81,8 @@ export async function POST(request: Request) {
   const parsed = parseHotelSearchQuery(body, parisTodayIso());
   if (!parsed.ok) return jsonError(parsed.message, 400);
   const expediaOn = expediaSearchEnabled();
-  const catalogCoords = coordsForPlace(parsed.query.destination, parsed.query.city);
+  const place = searchPlace(parsed.query.destination, parsed.query.city);
+  const catalogCoords = place.coords;
   const salesChannel = resolveExpediaSalesChannel({
     mode: safeExpediaConfig()?.salesChannelMode || "auto",
     audience: "agent",
@@ -108,7 +110,7 @@ export async function POST(request: Request) {
             }),
         ];
   if (expediaOn && catalogCoords) {
-    prefetchExpediaRegion({ coords: catalogCoords, place: stay.city || stay.destination, customerIp: ip, fetchImpl: fetch });
+    prefetchExpediaRegion({ coords: catalogCoords, place: place.city || stay.destination, customerIp: ip, fetchImpl: fetch });
   }
   const leTask = (async () => {
     const stays: PricedStay[] = [];
@@ -131,10 +133,12 @@ export async function POST(request: Request) {
         expediaRates = await deadline(
           searchExpediaRates({
             ...stay,
+            city: place.city || stay.city,
             salesChannel,
             customerIp: ip,
             coords: catalogCoords,
-            preferNames: [],
+            preferNames: place.hotelName ? [place.hotelName] : [],
+            onlyPreferred: Boolean(place.hotelName),
           }),
           EXPEDIA_SEARCH_BUDGET_MS + 2_000
         );
@@ -149,14 +153,15 @@ export async function POST(request: Request) {
   const ratehawkTask = (async () => {
     let ratehawkRates: NormalizedRate[] = [];
     let ratehawkFailed = false;
-    if (catalogCoords) {
+    if (catalogCoords || place.hotelName) {
       try {
         ratehawkRates = await searchRatehawkRates({
           checkIn: stay.checkIn,
           checkOut: stay.checkOut,
           rooms: stay.rooms,
           coords: catalogCoords,
-          city: stay.city || stay.destination,
+          city: place.city || stay.destination,
+          hotelName: place.hotelName,
           supabase: auth.supabase,
         });
       } catch (err) {
@@ -166,9 +171,13 @@ export async function POST(request: Request) {
     }
     return { ratehawkRates, ratehawkFailed };
   })();
-  const [{ stays, leFailed }, expedia, ratehawk] = await Promise.all([leTask, expediaTask, ratehawkTask]);
-  const { expediaFailed, expediaCode, expediaRates } = expedia;
-  const { ratehawkRates, ratehawkFailed } = ratehawk;
+  const [{ stays: listed, leFailed }, expedia, ratehawk] = await Promise.all([leTask, expediaTask, ratehawkTask]);
+  const { expediaFailed, expediaCode, expediaRates: listedExpedia } = expedia;
+  const { ratehawkRates: listedRatehawk, ratehawkFailed } = ratehawk;
+  const named = (name: string) => !place.hotelName || hotelNameScore(name, place.hotelName) >= 0.72;
+  const stays = listed.filter((row) => named(row.hotelName));
+  const expediaRates = listedExpedia.filter((rate) => named(rate.hotel.name));
+  const ratehawkRates = listedRatehawk.filter((rate) => named(rate.hotel.name));
   const folded = foldProviderRates({
     stays,
     expedia: expediaRates,
@@ -184,16 +193,19 @@ export async function POST(request: Request) {
   const hotels = stays.map((row) => {
     const update = folded.updates.find((item) => item.hotelKey === row.hotelKey);
     const created = folded.created.find((item) => item.stay.hotelKey === row.hotelKey);
+    const compares = [...(update?.compares || created?.compares || [memberRate(row, parsed.nights)])].sort(
+      (left, right) => left.sellCents - right.sellCents
+    );
     return {
       hotelKey: row.hotelKey,
       name: row.hotelName,
       city: row.city,
       photo: row.photoUrl,
       stars: row.stars,
-      sellCents: row.sellCents,
+      sellCents: compares[0]?.sellCents ?? row.sellCents,
       currency: row.currency,
       benefits: row.benefits,
-      compares: update?.compares || created?.compares || [memberRate(row, parsed.nights)],
+      compares,
     };
   });
   if (leFailed && hotels.length === 0 && (!expediaOn || expediaFailed || expediaRates.length === 0)) {
