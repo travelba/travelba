@@ -119,9 +119,16 @@ export function HotelCompareDesk({ expediaEnabled }: { expediaEnabled: boolean }
             {busy ? "Recherche…" : "Rechercher"}
           </button>
           <p className="mt-2 text-sm text-[#5c5348]">
-            {expediaEnabled
-              ? "Little Emperors et Expedia sont interrogés. Deux offres du même hôtel s’affichent côte à côte. Expedia ne se réserve pas."
-              : "Expedia est désactivé. La recherche interroge Little Emperors."}
+            Une barre pour Little Emperors, RateHawk et Expedia. Le total affiché est celui du fournisseur. Expedia ne se réserve pas depuis cette barre : le cycle de test est séparé.
+          </p>
+          <label className="mt-3 flex items-start gap-2 text-sm text-[#0B192C]">
+            <input type="checkbox" className="mt-1" />
+            <span>
+              Tarif package : je confirme qu’un transport approuvé est vendu avec l’hôtel. Le prix du package ne détaille pas l’hôtel seul.
+            </span>
+          </label>
+          <p className="mt-2 text-xs text-[#5c5348]">
+            Carte du voyageur (B2C) : authentification 3DS / DSP2 avant le débit. Les instructions d’arrivée et l’identifiant de dossier figurent sur la confirmation, avec reservations@travelba.fr.
           </p>
         </div>
       </form>

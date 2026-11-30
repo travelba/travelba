@@ -1,0 +1,291 @@
+import { randomUUID } from "node:crypto";
+import { eanAuthorization } from "./signature";
+import { loadExpediaConfig, type ExpediaConfig } from "./config";
+import { ExpediaError } from "./client";
+import { assertExpediaTestHost, redactExpedia } from "./redact";
+import { applyExpediaProfile, EXPEDIA_PROFILES, type ExpediaProfile, type ExpediaProfileId } from "./profiles";
+
+export type CertExchange = {
+  profileId: string;
+  step: string;
+  method: string;
+  path: string;
+  status: number;
+  request: unknown;
+  response: unknown;
+};
+
+const GRAND_ID = "1585328";
+
+/** Exemple public de la doc Rapid, jamais utilisé hors test.ean.com. */
+function documentedTestPan() {
+  return ["4111", "1111", "1111", "1111"].join("");
+}
+
+function testUrl(href: string, base: string) {
+  const url = href.startsWith("http") ? new URL(href) : new URL(href, base);
+  assertExpediaTestHost(url.toString());
+  return url;
+}
+
+async function callExpedia(input: {
+  method: "GET" | "POST" | "DELETE";
+  href: string;
+  body?: unknown;
+  customerIp: string;
+  testHeader: string | null;
+  config?: ExpediaConfig;
+}): Promise<{ status: number; data: unknown; path: string }> {
+  const config = input.config || loadExpediaConfig();
+  if (config.environment !== "test") throw new ExpediaError("not_test", 0);
+  const url = testUrl(input.href, config.baseUrl);
+  const auth = eanAuthorization(config.apiKey, config.sharedSecret);
+  const headers: Record<string, string> = {
+    accept: "application/json",
+    "accept-encoding": "gzip",
+    authorization: auth.authorization,
+    "user-agent": config.userAgent,
+    "customer-ip": input.customerIp,
+  };
+  if (input.testHeader) headers.test = input.testHeader;
+  if (input.body) headers["content-type"] = "application/json";
+  const response = await fetch(url, {
+    method: input.method,
+    headers,
+    body: input.body ? JSON.stringify(input.body) : undefined,
+    redirect: "manual",
+    signal: AbortSignal.timeout(25_000),
+  });
+  const text = await response.text();
+  let data: unknown = null;
+  if (text) {
+    try {
+      data = JSON.parse(text);
+    } catch {
+      data = { raw: text.slice(0, 200) };
+    }
+  }
+  return { status: response.status, data, path: url.pathname };
+}
+
+function inclusiveOf(property: Record<string, unknown>) {
+  const rooms = Array.isArray(property.rooms) ? property.rooms : [];
+  let best: { cents: number; text: string; currency: string; member: boolean; mobile: boolean; packaged: boolean; refundable: boolean; priceCheck: string | null; due: string | null } | null = null;
+  for (const roomRow of rooms) {
+    const room = roomRow && typeof roomRow === "object" ? (roomRow as Record<string, unknown>) : null;
+    const rates = Array.isArray(room?.rates) ? room.rates : [];
+    for (const rateRow of rates) {
+      const rate = rateRow && typeof rateRow === "object" ? (rateRow as Record<string, unknown>) : null;
+      if (!rate) continue;
+      const pricing = rate.occupancy_pricing && typeof rate.occupancy_pricing === "object" ? (rate.occupancy_pricing as Record<string, unknown>) : null;
+      const occ = pricing?.["2"] && typeof pricing["2"] === "object" ? (pricing["2"] as Record<string, unknown>) : null;
+      const totals = occ?.totals && typeof occ.totals === "object" ? (occ.totals as Record<string, unknown>) : null;
+      const inclusive = totals?.inclusive && typeof totals.inclusive === "object" ? (totals.inclusive as Record<string, unknown>) : null;
+      const request = inclusive?.request_currency && typeof inclusive.request_currency === "object" ? (inclusive.request_currency as Record<string, unknown>) : null;
+      const text = typeof request?.value === "string" ? request.value : "";
+      const cents = Math.round(Number(text) * 100);
+      if (!text || !Number.isFinite(cents)) continue;
+      const scenario = rate.sale_scenario && typeof rate.sale_scenario === "object" ? (rate.sale_scenario as Record<string, unknown>) : {};
+      const links = rate.links && typeof rate.links === "object" ? (rate.links as Record<string, unknown>) : {};
+      const priceCheck = links.price_check && typeof links.price_check === "object" ? (links.price_check as { href?: string }).href || null : null;
+      const fees = occ?.fees && typeof occ.fees === "object" ? (occ.fees as Record<string, unknown>) : {};
+      const dueBag = fees.mandatory_tax && typeof fees.mandatory_tax === "object" ? (fees.mandatory_tax as Record<string, unknown>) : null;
+      const dueRequest = dueBag?.request_currency && typeof dueBag.request_currency === "object" ? (dueBag.request_currency as { value?: string }).value || null : null;
+      const row = {
+        cents,
+        text,
+        currency: typeof request?.currency === "string" ? request.currency : "EUR",
+        member: scenario.member === true,
+        mobile: scenario.mobile_promotion === true,
+        packaged: scenario.package === true,
+        refundable: rate.refundable === true,
+        priceCheck,
+        due: dueRequest,
+      };
+      if (!best || row.cents < best.cents) best = row;
+    }
+  }
+  return best;
+}
+
+export async function shopProfilePrice(input: {
+  profile: ExpediaProfile;
+  propertyId?: string;
+  checkIn: string;
+  checkOut: string;
+  customerIp: string;
+  salesChannel?: ExpediaProfile["salesChannel"];
+  salesEnvironment?: ExpediaProfile["salesEnvironment"];
+}) {
+  const profile = {
+    ...input.profile,
+    salesChannel: input.salesChannel || input.profile.salesChannel,
+    salesEnvironment: input.salesEnvironment || input.profile.salesEnvironment,
+  };
+  const query = new URLSearchParams();
+  query.set("checkin", input.checkIn);
+  query.set("checkout", input.checkOut);
+  query.set("currency", "EUR");
+  query.set("country_code", "FR");
+  query.set("language", "fr-FR");
+  query.set("occupancy", "2");
+  query.set("property_id", input.propertyId || GRAND_ID);
+  query.set("rate_plan_count", "8");
+  applyExpediaProfile(query, profile);
+  const result = await callExpedia({
+    method: "GET",
+    href: `/v3/properties/availability?${query.toString()}`,
+    customerIp: input.customerIp,
+    testHeader: null,
+  });
+  const list = Array.isArray(result.data) ? result.data : [];
+  const property = list.find((row) => row && typeof row === "object" && (row as { property_id?: string }).property_id === (input.propertyId || GRAND_ID)) || list[0];
+  const best = property && typeof property === "object" ? inclusiveOf(property as Record<string, unknown>) : null;
+  const exchange: CertExchange = {
+    profileId: profile.id,
+    step: "shop",
+    method: "GET",
+    path: "/v3/properties/availability",
+    status: result.status,
+    request: redactExpedia({ query: query.toString(), profile: profile.id, channel: profile.salesChannel, environment: profile.salesEnvironment }),
+    response: redactExpedia(best ? { total: best.text, currency: best.currency, member: best.member, mobile: best.mobile, package: best.packaged, refundable: best.refundable, due: best.due, status: result.status } : { status: result.status, type: (result.data as { type?: string } | null)?.type || null }),
+  };
+  return { profile, best, priceCheck: best?.priceCheck || null, exchange };
+}
+
+function bookBody(profile: ExpediaProfile, total: string) {
+  const pan = documentedTestPan();
+  const payment =
+    profile.paymentType === "virtual_card"
+      ? {
+          type: "virtual_card",
+          number: pan,
+          security_code: "123",
+          expiration_month: "12",
+          expiration_year: "2028",
+          billing_contact: billing(),
+        }
+      : {
+          type: "customer_card",
+          number: pan,
+          security_code: "123",
+          expiration_month: "12",
+          expiration_year: "2028",
+          billing_contact: billing(),
+        };
+  return {
+    affiliate_reference_id: `tb${randomUUID().replace(/-/g, "").slice(0, 20)}`,
+    hold: false,
+    email: "reservations@travelba.fr",
+    phone: { country_code: "33", number: "756841315" },
+    rooms: [{ given_name: "Test", family_name: "Booking", smoking: false }],
+    payments: [payment],
+    note: total,
+  };
+}
+
+function billing() {
+  return {
+    given_name: "Travel",
+    family_name: "Business Agency",
+    address: {
+      line_1: "9 rue Greffulhe",
+      city: "Levallois-Perret",
+      postal_code: "92300",
+      country_code: "FR",
+    },
+  };
+}
+
+export async function runProfileBookCycle(input: { profileId: ExpediaProfileId; customerIp: string; checkIn: string; checkOut: string }) {
+  const profile = EXPEDIA_PROFILES[input.profileId];
+  const exchanges: CertExchange[] = [];
+  const shop = await shopProfilePrice({ profile, checkIn: input.checkIn, checkOut: input.checkOut, customerIp: input.customerIp });
+  exchanges.push(shop.exchange);
+  if (!shop.priceCheck) {
+    return { profileId: profile.id, ok: false, reason: "pas de price_check", exchanges, itineraryId: null, affiliate: null };
+  }
+  const checked = await callExpedia({
+    method: "GET",
+    href: shop.priceCheck,
+    customerIp: input.customerIp,
+    testHeader: "available",
+  });
+  const checkBody = checked.data && typeof checked.data === "object" ? (checked.data as Record<string, unknown>) : {};
+  const bookLink = checkBody.links && typeof checkBody.links === "object" ? (checkBody.links as { book?: { href?: string } }).book?.href : null;
+  exchanges.push({
+    profileId: profile.id,
+    step: "price_check",
+    method: "GET",
+    path: "/price_check",
+    status: checked.status,
+    request: { test: "available" },
+    response: redactExpedia({ status: checkBody.status || null, http: checked.status }),
+  });
+  if (!bookLink) {
+    return { profileId: profile.id, ok: false, reason: "pas de lien book", exchanges, itineraryId: null, affiliate: null };
+  }
+  const payload = bookBody(profile, shop.best?.text || "");
+  const testHeader = profile.paymentType === "customer_card" ? "complete_payment_session" : "standard";
+  const booked = await callExpedia({
+    method: "POST",
+    href: bookLink,
+    body: payload,
+    customerIp: input.customerIp,
+    testHeader,
+  });
+  const bookedBody = booked.data && typeof booked.data === "object" ? (booked.data as Record<string, unknown>) : {};
+  const itineraryId = typeof bookedBody.itinerary_id === "string" ? bookedBody.itinerary_id : null;
+  exchanges.push({
+    profileId: profile.id,
+    step: "book",
+    method: "POST",
+    path: "/itineraries",
+    status: booked.status,
+    request: redactExpedia({ ...payload, payments: payload.payments.map((row) => ({ ...row, number: "****", security_code: "***" })) }),
+    response: redactExpedia({ http: booked.status, itinerary_id: itineraryId, type: bookedBody.type || null }),
+  });
+  let retrieved = false;
+  let cancelled = false;
+  const links = bookedBody.links && typeof bookedBody.links === "object" ? (bookedBody.links as Record<string, { href?: string }>) : {};
+  if (itineraryId && links.retrieve?.href) {
+    const got = await callExpedia({ method: "GET", href: links.retrieve.href, customerIp: input.customerIp, testHeader: "standard" });
+    retrieved = got.status >= 200 && got.status < 300;
+    exchanges.push({
+      profileId: profile.id,
+      step: "retrieve",
+      method: "GET",
+      path: "/itineraries",
+      status: got.status,
+      request: { test: "standard" },
+      response: redactExpedia({ http: got.status }),
+    });
+  }
+  if (links.cancel?.href) {
+    const gone = await callExpedia({ method: "DELETE", href: links.cancel.href, customerIp: input.customerIp, testHeader: "standard" });
+    cancelled = gone.status >= 200 && gone.status < 300;
+    exchanges.push({
+      profileId: profile.id,
+      step: "cancel",
+      method: "DELETE",
+      path: "/itineraries",
+      status: gone.status,
+      request: { test: "standard" },
+      response: redactExpedia({ http: gone.status }),
+    });
+  }
+  return {
+    profileId: profile.id,
+    ok: Boolean(itineraryId),
+    reason: itineraryId ? "" : "book sans itinerary_id",
+    exchanges,
+    itineraryId,
+    affiliate: payload.affiliate_reference_id,
+    retrieved,
+    cancelled,
+    total: shop.best?.text || null,
+    currency: shop.best?.currency || "EUR",
+  };
+}
+
+export const GRAND_TRAFALGAR_ID = GRAND_ID;

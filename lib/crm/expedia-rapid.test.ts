@@ -8,6 +8,7 @@ import { normalizeExpediaProperty } from "./expedia/normalize";
 import { expediaFailureCode, expediaFailureText, ExpediaError } from "./expedia/client";
 import { chunkPropertyIds, EXPEDIA_PROPERTY_BATCH } from "./expedia/search";
 import { applyExpediaProfile, EXPEDIA_PROFILES, profileForSearch } from "./expedia/profiles";
+import { redactExpedia } from "./expedia/redact";
 import { eanAuthorization, eanSignature } from "./expedia/signature";
 
 const SIGNATURE = "9dc8a27898ae68fd3b0eeb8bf32cc5d43b2de7da0e82ec0039b4d475703fe24194a45b983b3b97d1a4d64f115bd3e37ee371677cddd5627d1d148a223047cae3";
@@ -87,6 +88,10 @@ test("les cinq profils Expedia posent les paramètres du mail", () => {
   assert.equal(profileForSearch({ audience: "client", mobile: true }).salesChannel, "mobile_web");
   assert.equal(EXPEDIA_PROFILES["616818"].paymentType, "virtual_card");
   assert.equal(EXPEDIA_PROFILES["616821"].paymentType, "customer_card");
+  const pan = ["4111", "1111", "1111", "1111"].join("");
+  const secret = redactExpedia({ authorization: "EAN APIKey=abc,Signature=deadbeef", number: pan });
+  assert.equal(JSON.stringify(secret).includes("deadbeef"), false);
+  assert.equal(JSON.stringify(secret).includes(pan), false);
 });
 
 test("un montant à plus de deux décimales n’est pas arrondi", () => {

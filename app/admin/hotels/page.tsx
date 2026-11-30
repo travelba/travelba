@@ -3,7 +3,7 @@ import { PageEyebrow, PageTitle } from "@/components/crm/ui";
 import { requireStaffPage } from "@/lib/crm/auth";
 import { expediaSearchEnabled } from "@/lib/crm/expedia/config";
 
-export const metadata = { title: "Recherche hôtels" };
+export const metadata = { title: "Hôtels" };
 export const dynamic = "force-dynamic";
 
 export default async function AdminHotelSearchPage() {
@@ -13,9 +13,16 @@ export default async function AdminHotelSearchPage() {
     <div>
       <PageEyebrow>Espace agence</PageEyebrow>
       <PageTitle
-        title="Recherche hôtels"
-        subtitle="Comparer les disponibilités. Une réservation Little Emperors se fait dans l’espace client. Expedia reste en lecture."
+        title="Hôtels"
+        subtitle="Une barre. Little Emperors, RateHawk et Expedia, côte à côte. RateHawk part si son accès est ouvert."
       />
+      <p className="mt-3 text-sm text-[#5c5348]">
+        Les agents acceptent les{" "}
+        <a className="underline" href="https://developers.expediagroup.com/rapid/setup/agent-terms-links">
+          conditions agents
+        </a>{" "}
+        avant une réservation Expedia. Le type de lit n’est pas garanti. Support : reservations@travelba.fr.
+      </p>
       <div className="mt-6">
         <HotelCompareDesk expediaEnabled={expediaEnabled} />
       </div>

@@ -141,13 +141,13 @@ export function classifyAgencyRoute(method: string, rawPath: string): AgencyRout
     });
   }
 
-  if (path === "/api/admin/hotels/search") {
+  if (path === "/api/admin/hotels/search" || path === "/api/admin/hotels/certification") {
     return classify({
       permission: null,
-      action: "view",
+      action: path.endsWith("/certification") ? "create" : "view",
       entity: "dossier",
       journal: true,
-      summary: "Recherche hôtels.",
+      summary: path.endsWith("/certification") ? "Certification Expedia, test seulement." : "Recherche hôtels.",
     });
   }
 

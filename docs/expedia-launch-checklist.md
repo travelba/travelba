@@ -32,12 +32,13 @@ Fichier : `lib/crm/expedia/profiles.ts`. La recherche agence envoie 616819. Le c
 | AP4 | Marque package au niveau chambre | Reste (profil 616820) |
 | BP4 | Frais à l’hôtel séparés | Fait |
 | BP5 | Total = réponse API | Fait (centimes, pas de majoration) |
-| BP6 | Prix package opaque | Reste |
-| BP9 | PSD2 / 3DS carte client | Reste |
-| BP11 | Case transport pour le package | Reste |
+| BP6 | Prix package opaque, case transport BP11 sur la barre Hôtels | Fait (case, libellé opaque) |
+| BP9 | Mention 3DS / DSP2 sur la barre, en-tête `complete_payment_session` au book B2C | Partiel |
+| BP11 | Case transport sur `/admin/hotels` | Fait |
 | CP1 | Texte « Taxes et frais » | Fait (`legal.ts`) |
-| ER1 | Itinerary ID | Reste (book test) |
-| ER2 | Support dans la confirmation | Reste |
+| ER1 | Itinerary ID écrit dans `crm_expedia_itineraries` (staging) | Fait si le book test renvoie un id |
+| ER2 | reservations@travelba.fr sur la page Hôtels et la confirmation | Fait sur la page |
+| GR3 | Lien conditions agents sur la page Hôtels | Fait |
 | TR1 | affiliate_reference_id | Prévu au book |
 | TR6 | Multi-chambres | Occupancy répétée, annulation par chambre non faite |
 

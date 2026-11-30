@@ -94,7 +94,7 @@ export function adminNavGroups(input: {
         { href: `${ADMIN_ROUTES.dossiers}?vue=formalites`, label: "Formalités", icon: "shield_check" },
         { href: `${ADMIN_ROUTES.dossiers}?vue=services`, label: "Services à confirmer", icon: "headset" },
         { href: "/admin/ratehawk", label: "Ratehawk", icon: "hotel" },
-        { href: "/admin/hotels", label: "Recherche hôtels", icon: "search" },
+        { href: "/admin/hotels", label: "Hôtels", icon: "search" },
       ],
     },
     {
@@ -112,7 +112,7 @@ export function adminNavGroups(input: {
       title: "Boîte de réception",
       items: [
         { href: `${ADMIN_ROUTES.boite}?onglet=fournisseurs`, label: "Fournisseurs", icon: "inbox", badge: ["emails", "le"] },
-        { href: `${ADMIN_ROUTES.boite}?onglet=hotels`, label: "Hôtels", icon: "hotel", badge: "hotels" },
+        { href: `${ADMIN_ROUTES.boite}?onglet=hotels`, label: "Courrier hôtels", icon: "hotel", badge: "hotels" },
         { href: `${ADMIN_ROUTES.boite}?onglet=whatsapp`, label: "WhatsApp", icon: "forum", badge: "whatsapp" },
       ],
     },
