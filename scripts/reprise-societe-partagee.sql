@@ -1,10 +1,20 @@
 -- Reprise du compte société partagé.
--- Ne pas lancer l’application sans l’accord du propriétaire.
--- La migration 20261130121500_shared_company.sql doit déjà être jouée.
--- Cette requête est un aperçu : aucune écriture, aucune fiche fusionnée.
--- JOHN DALIA (SIRET 530 495 233 00021) y apparaît avec le statut pret ou a_valider.
--- Après accord, et seulement alors, remplacer false par true dans un appel séparé :
+-- Ne pas lancer l’écriture sans l’accord du propriétaire.
+-- Jouer d’abord 20261130121500_shared_company.sql (déjà en production,
+-- version 20261130125923), puis 20261130150000_shared_company_reprise_siret.sql.
+-- Sans cette seconde migration, crm_shared_company_reprise(true) crée une
+-- société pour chaque SIRET. Ne pas l’appeler.
+--
+-- Aperçu, lecture seule, tous les SIRET (les autres restent a_valider) :
+--   select * from public.crm_shared_company_reprise(false);
+--
+-- Écriture sans SIRET : refus, aucune société, aucune ligne modifiée :
 --   select * from public.crm_shared_company_reprise(true);
+--
+-- Écriture, JOHN DALIA seulement (53049523300021), après accord :
+--   select * from public.crm_shared_company_reprise(true, '53049523300021');
+--
+-- Cette requête est l’aperçu : aucune écriture, aucune fiche fusionnée.
 
 select *
 from public.crm_shared_company_reprise(false);

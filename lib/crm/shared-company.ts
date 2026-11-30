@@ -23,6 +23,8 @@ export const JOHN_DALIA_BENJAMIN = "bdcec465";
 export const JOHN_DALIA_IBAN_LAST4 = "0707";
 export const JOHN_DALIA_BEN_BOOKINGS = ["0143", "0144", "0145", "0151"] as const;
 export const JOHN_DALIA_JONATHAN_BOOKINGS = ["0146", "0272"] as const;
+export const REPRISE_WRITE_REFUSED =
+  "Écriture refusée : le SIRET est obligatoire. Seul 53049523300021 (JOHN DALIA) peut être écrit. Les autres lignes restent a_valider.";
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
@@ -355,6 +357,43 @@ export type RepriseBooking = {
   reference: string;
   customerId: string;
   payerKind?: string | null;
+  companyId?: string | null;
+};
+
+export type RepriseLedgerLine = {
+  id: string;
+  bookingId: string;
+  payerKind?: string | null;
+  companyId?: string | null;
+};
+
+export type RepriseSharedCompany = {
+  id: string;
+  legalName: string;
+  siret: string;
+  ibanLast4: string | null;
+};
+
+export type RepriseMemberRow = {
+  companyId: string;
+  customerId: string;
+  role: SharedRole;
+  leftAt?: string | null;
+};
+
+export type RepriseBillingLink = {
+  id: string;
+  sharedCompanyId: string | null;
+};
+
+export type RepriseWorld = {
+  companies: BillingSource[];
+  customers: RepriseCustomer[];
+  bookings: RepriseBooking[];
+  transactions: RepriseLedgerLine[];
+  sharedCompanies: RepriseSharedCompany[];
+  members: RepriseMemberRow[];
+  billingLinks: RepriseBillingLink[];
 };
 
 export type RepriseGroup = {
@@ -479,6 +518,191 @@ export function planSharedCompanyReprise(input: {
     });
   }
   return { groups, johnDalia };
+}
+
+function repriseSiretArgument(value: string | null | undefined) {
+  const key = normalizeSiretKey(value);
+  return key && /^[0-9]{14}$/.test(key) ? key : null;
+}
+
+function withoutIbans(world: RepriseWorld): RepriseWorld {
+  return { ...world, customers: world.customers.map((customer) => ({ id: customer.id })) };
+}
+
+function repriseWorld(input: Partial<RepriseWorld> & { companies?: BillingSource[] }): RepriseWorld {
+  const companies = input.companies || [];
+  const given = new Map((input.billingLinks || []).map((link) => [link.id, link.sharedCompanyId]));
+  return {
+    companies,
+    customers: input.customers || [],
+    bookings: input.bookings || [],
+    transactions: input.transactions || [],
+    sharedCompanies: input.sharedCompanies || [],
+    members: input.members || [],
+    billingLinks: companies.map((company) => ({
+      id: company.id,
+      sharedCompanyId: given.get(company.id) ?? null,
+    })),
+  };
+}
+
+export type RepriseApplyResult = {
+  mode: "apercu" | "refuse" | "applique" | "a_valider";
+  wrote: boolean;
+  note: string;
+  siret: string | null;
+  mergesCustomers: false;
+  createdCompanySirets: string[];
+  billingIdsWritten: string[];
+  memberCustomerIds: string[];
+  bookingReferences: string[];
+  transactionIds: string[];
+  ibanLast4: string | null;
+  groups: RepriseGroup[];
+  johnDalia: RepriseGroup | null;
+  world: RepriseWorld;
+};
+
+/**
+ * Écriture de la reprise. Seul le SIRET JOHN DALIA est accepté.
+ * false liste tous les SIRET et ne modifie rien. true sans ce SIRET refuse.
+ * L’IBAN complet n’entre pas dans le résultat : quatre caractères au plus.
+ */
+export function applySharedCompanyReprise(input: {
+  apply: boolean;
+  siret?: string | null;
+} & Partial<RepriseWorld>): RepriseApplyResult {
+  const before = repriseWorld(input);
+  const plan = planSharedCompanyReprise(before);
+  const asked = repriseSiretArgument(input.siret);
+  const untouched = (): RepriseApplyResult => ({
+    mode: "apercu",
+    wrote: false,
+    note: "",
+    siret: asked,
+    mergesCustomers: false,
+    createdCompanySirets: [],
+    billingIdsWritten: [],
+    memberCustomerIds: [],
+    bookingReferences: [],
+    transactionIds: [],
+    ibanLast4: null,
+    groups: plan.groups,
+    johnDalia: plan.johnDalia,
+    world: withoutIbans(before),
+  });
+
+  if (!input.apply) {
+    const preview = untouched();
+    preview.note = "Aperçu : aucune écriture.";
+    preview.ibanLast4 = plan.johnDalia?.ibanLast4 ?? null;
+    return preview;
+  }
+
+  if (asked !== JOHN_DALIA_SIRET) {
+    const refused = untouched();
+    refused.mode = "refuse";
+    refused.note = REPRISE_WRITE_REFUSED;
+    refused.groups = [];
+    refused.johnDalia = null;
+    refused.ibanLast4 = null;
+    return refused;
+  }
+
+  const john = plan.johnDalia;
+  if (!john || john.status !== "pret") {
+    const waiting = untouched();
+    waiting.mode = "a_valider";
+    waiting.siret = JOHN_DALIA_SIRET;
+    waiting.note = john?.note || "Rattachement incomplet : à valider avant d’appliquer.";
+    waiting.groups = [];
+    waiting.ibanLast4 = john?.ibanLast4 ?? null;
+    return waiting;
+  }
+
+  const world = structuredClone(before);
+  const existing = world.sharedCompanies.find((company) => company.siret === JOHN_DALIA_SIRET);
+  const companyId = existing?.id || `crm-company-${JOHN_DALIA_SIRET}`;
+  if (!existing) {
+    world.sharedCompanies.push({
+      id: companyId,
+      legalName: "JOHN DALIA",
+      siret: JOHN_DALIA_SIRET,
+      ibanLast4: null,
+    });
+  }
+  const stored = world.sharedCompanies.find((company) => company.id === companyId);
+  if (stored && john.ibanLast4 === JOHN_DALIA_IBAN_LAST4 && (stored.ibanLast4 == null || stored.ibanLast4 === JOHN_DALIA_IBAN_LAST4)) {
+    stored.ibanLast4 = JOHN_DALIA_IBAN_LAST4;
+  }
+
+  const memberCustomerIds: string[] = [];
+  for (const customerId of john.customerIds) {
+    const active = world.members.some((member) => member.companyId === companyId && member.customerId === customerId && !member.leftAt);
+    if (!active) {
+      world.members.push({ companyId, customerId, role: "co_admin" });
+      memberCustomerIds.push(customerId);
+    }
+  }
+
+  const billingIds = new Set(john.billingIds);
+  const billingIdsWritten: string[] = [];
+  for (const link of world.billingLinks) {
+    if (!billingIds.has(link.id)) continue;
+    if (link.sharedCompanyId && link.sharedCompanyId !== companyId) continue;
+    if (link.sharedCompanyId !== companyId) {
+      link.sharedCompanyId = companyId;
+      billingIdsWritten.push(link.id);
+    }
+  }
+
+  const allowedCustomers = new Set(john.customerIds);
+  const allowedRefs = new Set(john.bookingReferences);
+  const bookingReferences: string[] = [];
+  for (const booking of world.bookings) {
+    if (!allowedRefs.has(booking.reference) || !allowedCustomers.has(booking.customerId)) continue;
+    if (booking.payerKind === "personal") continue;
+    if (booking.companyId && booking.companyId !== companyId) continue;
+    const payerKind = booking.payerKind == null ? "company" : booking.payerKind;
+    const changed = booking.companyId !== companyId || payerKind !== booking.payerKind;
+    booking.companyId = companyId;
+    booking.payerKind = payerKind;
+    if (changed) bookingReferences.push(booking.reference);
+  }
+
+  const companyBookingIds = new Set(world.bookings.filter((booking) => booking.companyId === companyId).map((booking) => booking.id));
+  const transactionIds: string[] = [];
+  for (const line of world.transactions) {
+    if (!companyBookingIds.has(line.bookingId)) continue;
+    if (line.payerKind === "personal") continue;
+    if (line.companyId && line.companyId !== companyId) continue;
+    if (line.companyId !== companyId) {
+      line.companyId = companyId;
+      transactionIds.push(line.id);
+    }
+  }
+
+  const createdCompanySirets = existing ? [] : [JOHN_DALIA_SIRET];
+  const ibanChanged = (existing?.ibanLast4 ?? null) !== (stored?.ibanLast4 ?? null);
+  const wrote =
+    createdCompanySirets.length + billingIdsWritten.length + memberCustomerIds.length + bookingReferences.length + transactionIds.length > 0 ||
+    ibanChanged;
+  return {
+    mode: "applique",
+    wrote,
+    note: john.note,
+    siret: JOHN_DALIA_SIRET,
+    mergesCustomers: false,
+    createdCompanySirets,
+    billingIdsWritten,
+    memberCustomerIds,
+    bookingReferences,
+    transactionIds,
+    ibanLast4: stored?.ibanLast4 === JOHN_DALIA_IBAN_LAST4 ? JOHN_DALIA_IBAN_LAST4 : null,
+    groups: [],
+    johnDalia: john,
+    world: withoutIbans(world),
+  };
 }
 
 export type SharedCompanyPublic = {
