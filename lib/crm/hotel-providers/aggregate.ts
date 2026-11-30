@@ -177,7 +177,12 @@ export function foldProviderRates(input: {
     }
     const offer = offerFromRate(rate);
     const stay = priceStayOffer(offer);
-    if (!stay || byKey.has(stay.hotelKey)) continue;
+    if (!stay) continue;
+    if (byKey.has(stay.hotelKey)) {
+      const current = grouped.get(stay.hotelKey);
+      if (current && !current.extras.some((row) => row.provider === rate.provider)) current.extras.push(rate);
+      continue;
+    }
     created.push({ stay, compares: [autreRate(rate, input.nights, input.audience)] });
   }
 
