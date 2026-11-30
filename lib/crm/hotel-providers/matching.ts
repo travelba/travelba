@@ -62,7 +62,10 @@ function cityFold(city: string) {
 export function sameCity(left: string, right: string) {
   const a = cityFold(left);
   const b = cityFold(right);
-  return Boolean(a && b && a === b);
+  if (!a || !b) return false;
+  if (a === b) return true;
+  const words = (value: string) => value.split(" ").filter((token) => token.length >= 4);
+  return words(a).some((token) => words(b).includes(token));
 }
 
 function tokens(name: string, city: string) {
@@ -115,7 +118,7 @@ export function decideHotelMatch(left: MatchPlace, right: MatchPlace): MatchDeci
   if (distance != null && distance <= 0.4 && name >= 0.8) {
     return { status: "proposed", method: "geo_name", confidence: roundScore(name), distanceKm: distance };
   }
-  if (sameCity(left.city, right.city) && name >= 0.92) {
+  if (name >= 0.92 && (sameCity(left.city, right.city) || !cityFold(left.city) || !cityFold(right.city))) {
     return { status: "confirmed", method: "name_city", confidence: roundScore(name), distanceKm: distance };
   }
   if (addressAgrees(left.address, right.address) && name >= 0.85) {

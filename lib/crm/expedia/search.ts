@@ -108,14 +108,14 @@ async function neighborhoodPropertyIds(input: {
   query.set("supply_source", "expedia");
   query.set("type", "neighborhood");
   query.set("limit", "10");
-  query.set("area", `8,${input.coords.lat.toFixed(5)},${input.coords.lng.toFixed(5)}`);
+  query.set("area", `3,${input.coords.lat.toFixed(5)},${input.coords.lng.toFixed(5)}`);
   const { data } = await eanGet("/regions", query, {
     customerIp: input.customerIp,
     signal: input.signal,
     fetchImpl: input.fetchImpl,
     timeoutMs: input.timeoutMs,
   });
-  const regions = parseExpediaRegions(data).filter((region) => region.id).slice(0, 3);
+  const regions = parseExpediaRegions(data).filter((region) => region.id).slice(0, 1);
   const ids: string[] = [];
   for (const region of regions) {
     if (region.propertyIds.length) {

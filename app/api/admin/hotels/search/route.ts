@@ -124,32 +124,6 @@ export async function POST(request: Request) {
     }
     return { stays, leFailed };
   })();
-  const expediaTask = (async () => {
-    let expediaFailed = false;
-    let expediaCode = "";
-    let expediaRates: NormalizedRate[] = [];
-    if (expediaOn && catalogCoords) {
-      try {
-        expediaRates = await deadline(
-          searchExpediaRates({
-            ...stay,
-            city: place.city || stay.city,
-            salesChannel,
-            customerIp: ip,
-            coords: catalogCoords,
-            preferNames: place.hotelName ? [place.hotelName] : [],
-            onlyPreferred: Boolean(place.hotelName),
-          }),
-          EXPEDIA_SEARCH_BUDGET_MS + 2_000
-        );
-      } catch (err) {
-        expediaFailed = true;
-        expediaCode = expediaFailureCode(err);
-        console.error("[expedia] recherche", expediaCode);
-      }
-    }
-    return { expediaFailed, expediaCode, expediaRates };
-  })();
   const ratehawkTask = (async () => {
     let ratehawkRates: NormalizedRate[] = [];
     let ratehawkFailed = false;
@@ -171,7 +145,41 @@ export async function POST(request: Request) {
     }
     return { ratehawkRates, ratehawkFailed };
   })();
-  const [{ stays: listed, leFailed }, expedia, ratehawk] = await Promise.all([leTask, expediaTask, ratehawkTask]);
+  const loadExpedia = async (coords: { lat: number; lng: number } | null) => {
+    let expediaFailed = false;
+    let expediaCode = "";
+    let expediaRates: NormalizedRate[] = [];
+    if (expediaOn && coords) {
+      try {
+        expediaRates = await deadline(
+          searchExpediaRates({
+            ...stay,
+            city: place.city || stay.city,
+            salesChannel,
+            customerIp: ip,
+            coords,
+            preferNames: place.hotelName ? [place.hotelName] : [],
+            onlyPreferred: Boolean(place.hotelName),
+          }),
+          EXPEDIA_SEARCH_BUDGET_MS + 2_000
+        );
+      } catch (err) {
+        expediaFailed = true;
+        expediaCode = expediaFailureCode(err);
+        console.error("[expedia] recherche", expediaCode);
+      }
+    }
+    return { expediaFailed, expediaCode, expediaRates };
+  };
+  const leAndHawk = Promise.all([leTask, ratehawkTask]);
+  const namedStayCoords = (
+    stays: { hotelName: string; coords?: { lat: number; lng: number } | null }[]
+  ) =>
+    stays.find((row) => row.coords && hotelNameScore(row.hotelName, place.hotelName || "", place.city) >= 0.72)?.coords ||
+    catalogCoords;
+  const [{ stays: listed, leFailed }, ratehawk, expedia] = place.hotelName
+    ? await leAndHawk.then(async ([le, hawk]) => [le, hawk, await loadExpedia(namedStayCoords(le.stays))] as const)
+    : await Promise.all([leTask, ratehawkTask, loadExpedia(catalogCoords)]);
   const { expediaFailed, expediaCode, expediaRates: listedExpedia } = expedia;
   const { ratehawkRates: listedRatehawk, ratehawkFailed } = ratehawk;
   const named = (name: string) => !place.hotelName || hotelNameScore(name, place.hotelName) >= 0.72;
@@ -208,6 +216,7 @@ export async function POST(request: Request) {
       compares,
     };
   });
+  hotels.sort((left, right) => right.compares.length - left.compares.length || left.sellCents - right.sellCents);
   if (leFailed && hotels.length === 0 && (!expediaOn || expediaFailed || expediaRates.length === 0)) {
     return jsonError("La recherche n’a pas abouti. Réessayez.", 502);
   }

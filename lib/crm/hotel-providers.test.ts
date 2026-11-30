@@ -69,6 +69,11 @@ test("rapprochement : GPS et nom confirment, un nom très proche aussi", () => {
     { name: "Plaza Athénée", city: "Paris", lat: 48.866, lng: 2.303 }
   );
   assert.equal(far.status, "none");
+  const across = decideHotelMatch(
+    { name: "Four Seasons Hotel George V", city: "Paris, France" },
+    { name: "Four Seasons George V Hotel", city: "Paris" }
+  );
+  assert.equal(across.status, "confirmed");
 });
 
 test("une recherche par nom d’hôtel garde la ville après la virgule", () => {
