@@ -247,7 +247,7 @@ export type CollectionDecision =
 /**
  * Un seul prélèvement pour la société, quel que soit l’admin.
  * Un membre reçoit 403. Un mandat révoqué ne se relance pas.
- * Un prélèvement en cours ferme le second prélèvement, la carte et le virement.
+ * La part déjà engagée ferme le prélèvement, la carte et le virement. Le surplus reste payable.
  */
 export function decideSharedCollection(input: {
   role: SharedRole | null;
@@ -256,9 +256,14 @@ export function decideSharedCollection(input: {
   statement: Pick<CompanyStatement, "amount">;
   mandate: MandateStatus | null;
   hold: boolean;
+  /** Euros déjà engagés (tranches en attente ou à la banque). Absent : `hold` bloque tout le montant. */
+  engaged?: number;
   ibanReady: boolean;
 }): CollectionDecision {
   const mention = `Encours société ${(input.legalName || "Société").trim()}`;
+  const engaged =
+    input.engaged == null ? (input.hold ? input.statement.amount : 0) : roundCompanyMoney(Math.max(0, input.engaged));
+  const remainder = roundCompanyMoney(Math.max(0, input.statement.amount - engaged));
   if (!canManageSharedCompany(input.role)) {
     return {
       ok: false,
@@ -267,13 +272,13 @@ export function decideSharedCollection(input: {
       error: "Le prélèvement se lance depuis un admin ou un co-admin de la société.",
     };
   }
-  if (input.hold) {
+  if (remainder < 0.5 && (input.hold || engaged >= 0.5)) {
     return {
       ok: false,
       status: 409,
       relance: false,
       error:
-        "Un prélèvement est déjà en cours pour cette société. La carte et le virement sont fermés pour toute l’équipe jusqu’à la réponse de la banque.",
+        "Un prélèvement est déjà en cours pour cette société. La carte et le virement sont fermés pour la part déjà engagée, jusqu’à la réponse de la banque.",
     };
   }
   if (input.method === "sepa_debit" && (input.mandate === "revoked" || input.mandate === "failed")) {
@@ -293,10 +298,10 @@ export function decideSharedCollection(input: {
         "Le prélèvement n’a pas démarré : l’IBAN de la société n’est pas enregistré. Un admin ou un co-admin l’ajoute dans Facturation.",
     };
   }
-  if (input.statement.amount < 0.5) {
+  if (remainder < 0.5) {
     return { ok: false, status: 400, relance: false, error: "Il n’y a pas de montant à régler." };
   }
-  return { ok: true, amount: roundCompanyMoney(input.statement.amount), relance: false, mention };
+  return { ok: true, amount: remainder, relance: false, mention };
 }
 
 export function planIbanChange(input: { role: SharedRole | null; iban: unknown; legalName: string }) {

@@ -1,10 +1,13 @@
+import { SepaEcheancier } from "@/components/account/SepaEcheancier";
 import { Ledger } from "@/components/admin/Ledger";
 import { TransactionsPanels } from "@/components/admin/TransactionsPanels";
 import { companyLabelForTransaction } from "@/lib/crm/billing-companies";
 import { CUSTOMER_NAME_SELECT, type CustomerNameRow } from "@/lib/crm/customer-search";
 import { wireAccountChoices } from "@/lib/crm/funding-wallet";
 import { formatDateFr, formatMoney, postedLedgerTotals } from "@/lib/crm/money";
+import { loadSepaScheduleViews } from "@/lib/crm/sepa-schedule";
 import { listCompanyEncours } from "@/lib/crm/shared-company-store";
+import { createServiceClient } from "@/lib/supabase/admin";
 import { stripeConfigured, stripeWebhookConfigured } from "@/lib/crm/stripe";
 import { customerFullName, visibleServiceCopy, type CrmBillingCompany, type CrmTransaction } from "@/lib/crm/types";
 import type { SupabaseClient } from "@supabase/supabase-js";
@@ -33,6 +36,7 @@ export async function GrandLivrePanel({ supabase }: { supabase: SupabaseClient }
     "id" | "customer_id" | "company_name" | "funding" | "sort_order"
   >[];
   const stripeReady = stripeConfigured() && stripeWebhookConfigured();
+  const sepaSchedules = await loadSepaScheduleViews(createServiceClient());
   const rows = (transactions || []) as CrmTransaction[];
   const expenseRows = (expenses || []) as CrmTransaction[];
   // Les noms des seuls clients présents dans ces lignes : pas toute la table (A-06).
@@ -67,6 +71,11 @@ export async function GrandLivrePanel({ supabase }: { supabase: SupabaseClient }
           <p className="mt-1 break-words font-display text-lg font-bold leading-tight sm:text-xl">{formatMoney(debits)}</p>
         </div>
       </div>
+      {sepaSchedules.length ? (
+        <div className="mt-4">
+          <SepaEcheancier schedules={sepaSchedules} tone="admin" />
+        </div>
+      ) : null}
       {companiesEncours.length ? (
         <section className="mt-4">
           <h2 className="mb-2 font-display text-lg font-bold text-[var(--admin-navy)]">Encours par société</h2>

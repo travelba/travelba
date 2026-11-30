@@ -1,12 +1,14 @@
 import type { ReactNode } from "react";
 import Link from "next/link";
 import { LedgerMovements } from "@/components/account/LedgerMovements";
+import { SepaEcheancier } from "@/components/account/SepaEcheancier";
 import { SepaInFlight } from "@/components/account/SepaInFlight";
 import { SpendingBookings } from "@/components/account/SpendingBookings";
 import { EmptyState } from "@/components/crm/ui";
 import { Icon } from "@/components/crm/icons";
 import { StatementRequest } from "@/components/account/StatementRequest";
 import type { ClientLedgerView, ClientLedgerWallet } from "@/lib/crm/client-ledger";
+import type { SepaScheduleView } from "@/lib/crm/sepa-tranches";
 import { formatMoney } from "@/lib/crm/money";
 import { spendingUsedPct, type SpendingAccount, type SpendingDesk } from "@/lib/crm/spending-desk";
 import { siteConfig } from "@/lib/site";
@@ -102,10 +104,12 @@ export function ClientTransactionsPanel({
   payments = null,
   statementEndpoint = null,
   statementAudience = "client",
+  schedules = [],
 }: {
   view: ClientLedgerView;
   billingHref?: string | null;
   payments?: ReactNode | null;
+  schedules?: SepaScheduleView[];
   /** GET télécharge le PDF, POST l’envoie sur WhatsApp. */
   statementEndpoint?: string | null;
   statementAudience?: "client" | "staff";
@@ -119,11 +123,14 @@ export function ClientTransactionsPanel({
   return (
     <div className="space-y-5">
       {member ? null : (
-        <SepaInFlight
-          holds={view.sepaHolds || []}
-          failures={view.sepaFailures || []}
-          tone={statementAudience === "staff" ? "admin" : "client"}
-        />
+        <>
+          <SepaEcheancier schedules={schedules} tone={statementAudience === "staff" ? "admin" : "client"} />
+          <SepaInFlight
+            holds={view.sepaHolds || []}
+            failures={view.sepaFailures || []}
+            tone={statementAudience === "staff" ? "admin" : "client"}
+          />
+        </>
       )}
       <section className="rounded-xl border border-[#e9e8e5]/60 bg-white p-4 shadow-sm">
         <div className="flex items-center justify-between gap-2">

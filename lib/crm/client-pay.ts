@@ -1,6 +1,7 @@
 import { ibanError, ibanLast4, normalizeIban } from "@/lib/crm/billing";
 import { formatMoney } from "@/lib/crm/money";
 import type { PayerKind } from "@/lib/crm/payer";
+import { isSepaLimitCode, SEPA_LIMIT_MESSAGE } from "@/lib/crm/sepa-tranches";
 import { stayPayMethods, type StayPayMethod } from "@/lib/crm/stripe-pay";
 
 /**
@@ -60,6 +61,7 @@ export function wireClientMessage(amountLabel: string, notified: boolean, last4?
 }
 
 export function sepaFailureMessage(code: string) {
+  if (isSepaLimitCode(code)) return SEPA_LIMIT_MESSAGE;
   if (/iban|bank_account|account_number|payment_method_invalid/i.test(code)) return PAY_COPY.sepaBadIban;
   return PAY_COPY.sepaFailed;
 }

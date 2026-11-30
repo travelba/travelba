@@ -1,8 +1,16 @@
+import { SepaEcheancier } from "@/components/account/SepaEcheancier";
 import { formatMoney } from "@/lib/crm/money";
+import type { SepaScheduleView } from "@/lib/crm/sepa-tranches";
 import { sharedRoleLabel, type SharedCompanyPublic } from "@/lib/crm/shared-company";
 
 /** Encours de la société partagée. Dépenses par membre, sans lien vers un carnet. */
-export function SharedCompanyEncours({ company }: { company: SharedCompanyPublic }) {
+export function SharedCompanyEncours({
+  company,
+  schedules = [],
+}: {
+  company: SharedCompanyPublic;
+  schedules?: SepaScheduleView[];
+}) {
   const currency = company.currency || "EUR";
   return (
     <section className="rounded-xl border border-[#e9e8e5]/60 bg-white p-4 shadow-sm">
@@ -16,6 +24,11 @@ export function SharedCompanyEncours({ company }: { company: SharedCompanyPublic
         {company.mandateLabel}
         {company.canManage && company.ibanLast4 ? ` · compte ····${company.ibanLast4}` : ""}. {company.teamNote}.
       </p>
+      {schedules.length ? (
+        <div className="mt-3">
+          <SepaEcheancier schedules={schedules} />
+        </div>
+      ) : null}
       {company.members?.length ? (
         <ul className="mt-4 space-y-2 border-t border-[#e9e8e5] pt-3">
           {company.members.map((member) => (

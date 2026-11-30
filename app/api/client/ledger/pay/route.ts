@@ -29,6 +29,8 @@ import {
 import { formatMoney } from "@/lib/crm/money";
 import { holdMatchesPart, holdsForPart, sameIbanBlocked, sepaCoversMessage, sepaIntentBlocksPart } from "@/lib/crm/sepa-hold";
 import { cancelOrphanSepaIntents, claimSepaLock, releaseSepaLock, syncSepaIntent } from "@/lib/crm/sepa-ledger";
+import { loadSepaEngaged, sepaEngagedSentence, startSepaCollection } from "@/lib/crm/sepa-schedule";
+import { sepaTrancheMaxEur } from "@/lib/crm/sepa-tranches";
 import { canManageSharedCompany, decideSharedCollection } from "@/lib/crm/shared-company";
 import {
   claimSharedCompanyLock,
@@ -135,16 +137,29 @@ export async function POST(request: Request) {
     }
   } else if (sharedPay && payer === "company" && !funding) {
     const sharedIban = savedSepaIban("company", sharedPay.serverIban);
+    const engaged = await loadSepaEngaged(payAdmin, { companyId: sharedPay.companyId });
     const decision = decideSharedCollection({
       role: sharedPay.role,
       method,
       legalName: sharedPay.legalName,
       statement: sharedPay.statement,
       mandate: sharedPay.mandate,
-      hold: sharedPay.hold,
+      hold: engaged.ready ? false : sharedPay.hold,
+      engaged: engaged.ready ? engaged.total : undefined,
       ibanReady: !("error" in sharedIban),
     });
-    if (!decision.ok) return jsonError(decision.error, decision.status);
+    if (!decision.ok) {
+      if (method === "sepa_debit" && decision.status === 409 && engaged.ready) {
+        return NextResponse.json({
+          sepa: {
+            status: "already",
+            message: sepaEngagedSentence(engaged, view.currency),
+            amountLabel: formatMoney(engaged.total, view.currency),
+          },
+        });
+      }
+      return jsonError(decision.error, decision.status);
+    }
     amount = decision.amount;
     mention = decision.mention;
     useShared = true;
@@ -157,6 +172,22 @@ export async function POST(request: Request) {
     });
     if ("error" in blocked) {
       const held = holdsForPart(view.sepaHolds || [], payer || "personal", requestedCompany || null);
+      if (blocked.error === PAY_COPY.nothingDue && method === "sepa_debit") {
+        const engaged = await loadSepaEngaged(payAdmin, {
+          customerId: auth.customer.id,
+          payer: payer || "personal",
+          billingCompanyId: requestedCompany || "",
+        });
+        if (engaged.ready && (engaged.waiting >= 0.5 || engaged.inflight >= 0.5)) {
+          return NextResponse.json({
+            sepa: {
+              status: "already",
+              message: sepaEngagedSentence(engaged, view.currency),
+              amountLabel: formatMoney(engaged.total, view.currency),
+            },
+          });
+        }
+      }
       if (held.length && blocked.error === PAY_COPY.nothingDue) {
         return jsonError(sepaCoversMessage(formatMoney(held.reduce((sum, hold) => sum + hold.amount, 0), view.currency)), 409);
       }
@@ -179,14 +210,9 @@ export async function POST(request: Request) {
     companyId = anchorBillingCompanyId((txs || []) as CrmTransaction[], view.currency);
   }
   const reference = customerFullName(auth.customer) || "Encours";
+  const savedLast4 = ibanLast4(auth.customer.iban);
   const cents = amountToCents(amount);
   const amountLabel = payActivityDetail(amount, view.currency) || "";
-  const savedLast4 = ibanLast4(auth.customer.iban);
-  const partHolds = pooled ? [] : holdsForPart(view.sepaHolds || [], partPayer, companyId);
-  if (method === "sepa_debit" && partHolds.length) {
-    const reserved = formatMoney(partHolds.reduce((sum, hold) => sum + hold.amount, 0), view.currency);
-    return jsonError(sepaAlreadyMessage(reserved), 409);
-  }
   const partFailure = pooled
     ? undefined
     : (view.sepaFailures || []).find((failure) => holdMatchesPart(failure, partPayer, companyId));
@@ -350,6 +376,96 @@ export async function POST(request: Request) {
       return jsonError(sepaAlreadyMessage(amountLabel), 409);
     }
     try {
+      const userAgent = (request.headers.get("user-agent") || "Travelba").slice(0, 200);
+      const planned = await startSepaCollection(admin, stripe, {
+        customerId: ledgerCustomerId,
+        payer: partPayer,
+        companyId: useShared && sharedPay ? sharedPay.companyId : null,
+        billingCompanyId: useShared ? null : companyId || null,
+        mention,
+        amount,
+        currency: view.currency,
+        iban: saved.iban,
+        last4: saved.last4,
+        holder: holder.slice(0, 200),
+        email,
+        ip,
+        userAgent,
+        returnUrl: returnUrl(request),
+        stripeCustomerId,
+      });
+      if (!planned.ok && "missingTable" in planned && planned.missingTable) {
+        if (!planned.single) {
+          const ceiling = sepaTrancheMaxEur().toLocaleString("fr-FR");
+          return jsonError(
+            `Ce montant dépasse le plafond d’un prélèvement (${ceiling} €). L’échéancier n’est pas encore ouvert. Payez par carte ou par virement, ou écrivez à l’agence.`,
+            503
+          );
+        }
+      }
+      if (planned.ok) {
+        if (planned.paymentMethodId) {
+          await admin.from("crm_payment_methods").upsert(
+            {
+              customer_id: ledgerCustomerId,
+              stripe_payment_method_id: planned.paymentMethodId,
+              brand: "sepa",
+              last4: saved.last4,
+              exp_month: null,
+              exp_year: null,
+              is_default: false,
+            },
+            { onConflict: "stripe_payment_method_id" }
+          );
+        }
+        await notePay({
+          customerId: auth.customer.id,
+          authUserId: auth.user.id,
+          method,
+          payer: activityPayer,
+          amount,
+          currency: view.currency,
+          ok: true,
+          next: "Prélèvement planifié. Les tranches suivantes partent seules.",
+        });
+        await alertPay(
+          auth.customer.id,
+          clientPayAlertSummary({
+            action: "sepa",
+            partLabel: mention,
+            amountLabel,
+            last4: saved.last4,
+          })
+        );
+        return NextResponse.json({
+          sepa: { status: "processing", message: planned.message, amountLabel },
+          clientSecret: planned.clientSecret,
+          amountLabel,
+        });
+      }
+      if (!planned.ok && !("missingTable" in planned && planned.missingTable)) {
+        await notePay({
+          customerId: auth.customer.id,
+          authUserId: auth.user.id,
+          method,
+          payer: activityPayer,
+          amount,
+          currency: view.currency,
+          ok: false,
+          next: planned.error,
+        });
+        await alertPay(
+          auth.customer.id,
+          clientPayAlertSummary({
+            action: "sepa_failed",
+            partLabel: mention,
+            amountLabel,
+            last4: saved.last4,
+            reason: planned.error,
+          })
+        );
+        return jsonError(planned.error, planned.status);
+      }
       const outcome = await confirmSepaDebit({
         stripe,
         stripeCustomerId,
@@ -366,7 +482,7 @@ export async function POST(request: Request) {
         reference,
         nonce,
         ip,
-        userAgent: (request.headers.get("user-agent") || "Travelba").slice(0, 200),
+        userAgent,
         returnUrl: returnUrl(request),
       });
       const started = outcome.status === "processing" || outcome.status === "succeeded";

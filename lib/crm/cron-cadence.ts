@@ -24,6 +24,12 @@ export const CRON_CADENCE: CronCadence[] = [
       "Même quart d’heure pour les encaissements, décalé à la minute 7. Le webhook payment_intent.succeeded crédite déjà ; le cron rattrape un prélèvement dont le webhook a manqué.",
   },
   {
+    path: "/api/cron/sepa-tranches",
+    schedule: "27 5,16 * * *",
+    reason:
+      "Les tranches de prélèvement déjà planifiées partent deux fois par jour, à 5 h 27 et 16 h 27 UTC. Une tranche due le matin est rattrapée le soir. La minute 27 ne croise aucun autre cron.",
+  },
+  {
     path: "/api/cron/pliant-sync",
     schedule: "12,42 * * * *",
     reason:
