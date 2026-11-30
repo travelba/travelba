@@ -28,6 +28,11 @@ import {
   type RevolutMatchCandidate,
 } from "@/lib/crm/revolut-match";
 import {
+  initialCreditChoice,
+  type CreditChoice,
+  type CreditCompanyOption,
+} from "@/lib/crm/shared-company-credit";
+import {
   emptyPaymentTarget,
   paymentTargetError,
   PaymentTargetFields,
@@ -39,6 +44,9 @@ export function RevolutInbox({
   rows,
   customers,
   suggestions: suggestionsById,
+  companies = [],
+  companySuggestions: companySuggestionsById = {},
+  pendingCompanies = {},
   /** Clients qui ont crédit et Pro : le virement reçu attend le compte. */
   accounts = {},
   configured,
@@ -50,6 +58,9 @@ export function RevolutInbox({
   customers: PickableCustomer[];
   /** Candidats par ligne, calculés côté serveur (l’IBAN ne quitte pas le serveur). */
   suggestions: Record<string, RevolutMatchCandidate[]>;
+  companies?: CreditCompanyOption[];
+  companySuggestions?: Record<string, string[]>;
+  pendingCompanies?: Record<string, { legalName: string; detail: string }>;
   accounts?: Record<string, { id: string; label: string }[]>;
   configured: boolean;
   connected: boolean;
@@ -61,7 +72,7 @@ export function RevolutInbox({
   const [rowBusy, setRowBusy] = useState<string | null>(null);
   const [message, setMessage] = useState<string | null>(initialMessage);
   const [error, setError] = useState<string | null>(null);
-  const [picked, setPicked] = useState<Record<string, string>>({});
+  const [choice, setChoice] = useState<Record<string, CreditChoice>>({});
   const [accountFor, setAccountFor] = useState<Record<string, string>>({});
   const [linkFor, setLinkFor] = useState<Record<string, PaymentTargetValue>>({});
   const [pickerRow, setPickerRow] = useState<string | null>(null);
@@ -89,10 +100,14 @@ export function RevolutInbox({
     [suggestionsById]
   );
 
-  /** Présélection seulement sur un rapprochement certain et unique ; un partiel reste à choisir. */
+  /** Société d’abord. Une personne n’est présélectionnée que s’il n’y a pas de compte société à créer. */
   function chosenFor(rowId: string) {
-    if (picked[rowId]) return picked[rowId];
-    return suggestedCustomerId(suggestions.get(rowId) || []);
+    return initialCreditChoice({
+      picked: choice[rowId],
+      companyIds: companySuggestionsById[rowId] || [],
+      personId: suggestedCustomerId(suggestions.get(rowId) || []),
+      pending: Boolean(pendingCompanies[rowId]),
+    });
   }
 
   function connect() {
@@ -149,17 +164,42 @@ export function RevolutInbox({
   }
 
   /** Crédite le client : seulement au clic de confirmation. Renvoie l’erreur à afficher, sinon null. */
-  async function match(id: string, customerId: string, gross: number, currency: string) {
-    if (!customerId) {
-      setError("Choisissez le client à créditer.");
+  async function match(id: string, gross: number, currency: string) {
+    const selected = chosenFor(id);
+    if (!selected) {
+      setError("Choisissez le client ou la société à créditer.");
       setPickerRow(id);
-      return "Choisissez le client à créditer.";
+      return "Choisissez le client ou la société à créditer.";
     }
-    const choices = accounts[customerId] || [];
     const link = linkFor[id] || emptyPaymentTarget();
+    if (selected.kind === "company") {
+      const targetError = paymentTargetError(
+        { ...link, payerKind: "company", sharedCompanyId: selected.id },
+        { bookingOptional: true }
+      );
+      if (targetError) {
+        setError(targetError);
+        return targetError;
+      }
+      const json = await post(
+        id,
+        {
+          shared_company_id: selected.id,
+          lier: true,
+          booking_id: link.bookingId,
+          payer_kind: "company",
+        },
+        "Crédit impossible. Réessayez."
+      );
+      if (!json) return "Crédit impossible. Réessayez.";
+      setMessage(`Crédit enregistré sur le compte société : ${formatMoney(gross, currency)}.`);
+      return null;
+    }
+    const customerId = selected.id;
+    const choices = accounts[customerId] || [];
     const billingCompanyId =
       choices.length > 1 ? accountFor[id] || "" : link.payerKind === "company" ? link.companyId : "";
-    if (choices.length > 1 && !choices.some((choice) => choice.id === billingCompanyId)) {
+    if (choices.length > 1 && !choices.some((account) => account.id === billingCompanyId)) {
       setError("Choisissez le compte : crédit ou Pro.");
       return "Choisissez le compte : crédit ou Pro.";
     }
@@ -246,8 +286,13 @@ export function RevolutInbox({
                   ["email", "stripe_history", "piece", "metadata", "stripe_customer", "stripe"].includes(candidate.reason)
                 ) || certain
               : certain;
-          const chosenId = chosenFor(r.id);
-          const chosen = chosenId ? byId.get(chosenId) : undefined;
+          const selected = chosenFor(r.id);
+          const chosenCompany = selected?.kind === "company" ? companies.find((company) => company.id === selected.id) : undefined;
+          const chosen = selected?.kind === "person" ? byId.get(selected.id) : undefined;
+          const companyProposal = (companySuggestionsById[r.id] || [])
+            .map((id) => companies.find((company) => company.id === id))
+            .find(Boolean);
+          const pending = pendingCompanies[r.id];
           const amount = Number(r.amount);
           const signed = `${amount < 0 ? "−" : "+"}${formatMoney(Math.abs(amount), r.currency)}`;
           const { sender, designation } = revolutInboxCopy(r);
@@ -275,7 +320,15 @@ export function RevolutInbox({
                         Dossier {r.stripe_line.dossier_ref || ""}
                       </Link>
                     ) : null}
-                    {r.status === "unmatched" && top ? (
+                    {r.status === "unmatched" && companyProposal ? (
+                      <span className="text-xs font-semibold text-[#9e7e51]">
+                        Proposition : {companyProposal.label} (compte société)
+                      </span>
+                    ) : null}
+                    {r.status === "unmatched" && pending ? (
+                      <span className="text-xs font-semibold text-[#9e7e51]">{pending.detail}</span>
+                    ) : null}
+                    {r.status === "unmatched" && !companyProposal && top ? (
                       <span className="text-xs font-semibold text-[#9e7e51]">
                         Proposition : {top.label} ({matchReasonLabel(top.reason)})
                       </span>
@@ -297,15 +350,17 @@ export function RevolutInbox({
                       className="inline-flex w-full items-center justify-between gap-2 rounded-xl border border-border bg-white px-3 py-2 text-left text-sm text-[var(--admin-navy)] sm:min-w-[12rem] sm:max-w-xs sm:w-auto"
                     >
                       <span className="min-w-0 truncate">
-                        {chosen
-                          ? customerPickLabel(chosen)
-                          : candidates.length
-                            ? possibleClientsLabel(candidates.length)
-                            : "Choisir un client…"}
+                        {chosenCompany
+                          ? chosenCompany.legalName
+                          : chosen
+                            ? customerPickLabel(chosen)
+                            : candidates.length
+                              ? possibleClientsLabel(candidates.length)
+                              : "Choisir un client…"}
                       </span>
                       <Icon name="search" className="h-4 w-4 shrink-0 text-muted" />
                     </button>
-                    {(accounts[chosenId] || []).length > 1 ? (
+                    {chosen && (accounts[chosen.id] || []).length > 1 ? (
                       <label className="flex w-full flex-col gap-1 text-[11px] font-semibold uppercase tracking-[0.08em] text-muted sm:w-auto">
                         Compte
                         <select
@@ -318,18 +373,19 @@ export function RevolutInbox({
                           className="rounded-xl border border-border bg-white px-3 py-2 text-sm font-medium normal-case tracking-normal text-[var(--admin-navy)]"
                         >
                           <option value="">Choisir…</option>
-                          {(accounts[chosenId] || []).map((choice) => (
-                            <option key={choice.id} value={choice.id}>
-                              {choice.label}
+                          {(accounts[chosen.id] || []).map((account) => (
+                            <option key={account.id} value={account.id}>
+                              {account.label}
                             </option>
                           ))}
                         </select>
                       </label>
                     ) : null}
-                    {chosen ? (
+                    {chosenCompany || chosen ? (
                       <div className="w-full basis-full">
                         <PaymentTargetFields
-                          customerId={chosen.id}
+                          customerId={chosen?.id || ""}
+                          sharedCompany={chosenCompany ? { id: chosenCompany.id, legalName: chosenCompany.legalName } : null}
                           label={`${sender} ${designation}`}
                           value={linkFor[r.id] || emptyPaymentTarget()}
                           onChange={(next) => setLinkFor((current) => ({ ...current, [r.id]: next }))}
@@ -338,24 +394,32 @@ export function RevolutInbox({
                         />
                       </div>
                     ) : null}
-                    {chosen ? (
+                    {chosenCompany || chosen ? (
                       <ConfirmAction
                         size="sm"
-                        label={`Créditer ${customerPickLabel(chosen)}`}
+                        label={`Créditer ${chosenCompany ? chosenCompany.legalName : customerPickLabel(chosen!)}`}
                         confirmLabel="Créditer"
-                        question={`Créditer ${signed} au compte de ${customerPickLabel(chosen)} ?`}
-                        hint="Le crédit entre au grand livre et dans l’espace du client. Un virement crédité ne se rapproche plus."
+                        question={
+                          chosenCompany
+                            ? `Créditer ${signed} au compte société ${chosenCompany.legalName} ? Les admins et les co-admins le voient.`
+                            : `Créditer ${signed} au compte de ${customerPickLabel(chosen!)} ?`
+                        }
+                        hint={
+                          chosenCompany
+                            ? "Le crédit entre au grand livre de la société, pas sur un compte personnel. Un virement crédité ne se rapproche plus."
+                            : "Le crédit entre au grand livre et dans l’espace du client. Un virement crédité ne se rapproche plus."
+                        }
                         busyLabel="Crédit…"
                         disabled={rowBusy === r.id}
                         className="admin-af-btn rounded-full px-3 py-1 text-sm"
-                        onConfirm={() => match(r.id, chosenId, Number(r.amount), r.currency)}
+                        onConfirm={() => match(r.id, Number(r.amount), r.currency)}
                       />
                     ) : (
                       <button
                         type="button"
                         disabled={rowBusy === r.id}
                         className="admin-af-btn rounded-full px-3 py-1 text-sm"
-                        onClick={() => void match(r.id, chosenId, Number(r.amount), r.currency)}
+                        onClick={() => void match(r.id, Number(r.amount), r.currency)}
                       >
                         Créditer…
                       </button>
@@ -402,13 +466,26 @@ export function RevolutInbox({
       <CustomerPickDialog
         open={Boolean(pickerRow)}
         customers={customers}
+        companies={companies}
+        suggestedCompanyIds={pickerRow ? companySuggestionsById[pickerRow] || [] : []}
+        pendingCompany={pickerRow ? pendingCompanies[pickerRow] || null : null}
         suggestedIds={pickerRow ? (suggestions.get(pickerRow) || []).map((c) => c.customer_id) : []}
-        selectedId={pickerRow ? chosenFor(pickerRow) : ""}
+        selectedId={pickerRow ? chosenFor(pickerRow)?.id || "" : ""}
         title="Créditer un client"
+        onSelectCompany={(company) => {
+          if (!pickerRow) return;
+          setChoice((current) => ({ ...current, [pickerRow]: { kind: "company", id: company.id } }));
+          setLinkFor((current) => ({
+            ...current,
+            [pickerRow]: { bookingId: "", payerKind: "company", companyId: "", sharedCompanyId: company.id },
+          }));
+          setError(null);
+        }}
         onSelect={(customer) => {
           if (!pickerRow) return;
-          setPicked((current) => ({ ...current, [pickerRow]: customer.id }));
+          setChoice((current) => ({ ...current, [pickerRow]: { kind: "person", id: customer.id } }));
           setAccountFor((current) => ({ ...current, [pickerRow]: "" }));
+          setLinkFor((current) => ({ ...current, [pickerRow]: emptyPaymentTarget() }));
           setError(null);
         }}
         onClose={() => setPickerRow(null)}

@@ -3,6 +3,7 @@ import { recordAgencyJournal, recordClientPayAlert } from "@/lib/crm/agency-log"
 import { missingDbColumn, queryWithOptionalColumn } from "@/lib/crm/optional-column";
 import { isSepaLockId, SEPA_PENDING_TITLE } from "@/lib/crm/sepa-hold";
 import { customerFullName } from "@/lib/crm/types";
+import { bookingsOfSharedCompany, payerMember } from "@/lib/crm/shared-company-credit";
 import {
   activeMembership,
   canManageSharedCompany,
@@ -488,6 +489,72 @@ export async function releaseSharedCompanyLock(admin: Admin, companyId: string) 
     .eq("source", "stripe")
     .eq("external_id", `sepa-lock:company:${companyId}`)
     .eq("status", "pending");
+}
+
+export async function listCreditCompanies(admin: Admin) {
+  const { data, error } = await admin.from("crm_companies").select("id, legal_name, siret").order("legal_name");
+  if (error || !data?.length) return [];
+  const companies = data as { id: string; legal_name: string; siret?: string | null }[];
+  const ids = companies.map((company) => company.id);
+  const { data: memberRows, error: memberError } = await admin
+    .from("crm_company_members")
+    .select("company_id, customer_id, role, spending_cap, joined_at, left_at")
+    .in("company_id", ids);
+  if (memberError) return [];
+  const members = (memberRows || []) as MemberRow[];
+  const names = await namesOf(admin, members.map((member) => member.customer_id));
+  return companies.map((company) => ({
+    id: company.id,
+    legalName: company.legal_name,
+    siret: company.siret || null,
+    members: members
+      .filter((member) => member.company_id === company.id)
+      .map((member) => toMember(member, names.get(member.customer_id))),
+  }));
+}
+
+export async function resolveSharedCredit(
+  admin: Admin,
+  input: { companyId: string; bookingId?: string | null }
+) {
+  const { data: company, error: companyError } = await admin
+    .from("crm_companies")
+    .select("id")
+    .eq("id", input.companyId)
+    .maybeSingle();
+  if (companyError && missingSharedTable(companyError)) {
+    return { ok: false as const, error: "Le compte société n’est pas encore en place." };
+  }
+  if (companyError || !company) {
+    return { ok: false as const, error: "Compte société à créer. Rien n’est créé à l’encaissement." };
+  }
+  const { data: memberRows, error } = await admin
+    .from("crm_company_members")
+    .select("company_id, customer_id, role, joined_at, left_at")
+    .eq("company_id", input.companyId);
+  if (error) return { ok: false as const, error: "Les membres de la société ne sont pas lisibles." };
+  const members = ((memberRows || []) as MemberRow[]).map((row) => toMember(row));
+  const payer = payerMember(members);
+  if (!payer) return { ok: false as const, error: "Cette société n’a pas d’admin pour porter le crédit." };
+  const bookingId = (input.bookingId || "").trim();
+  if (!bookingId) return { ok: true as const, customerId: payer.customerId };
+  const loaded = await admin
+    .from("crm_bookings")
+    .select("id, customer_id, payer_kind, company_id, archived_at, status")
+    .eq("id", bookingId)
+    .maybeSingle();
+  const booking = loaded.data as {
+    id: string;
+    customer_id: string;
+    payer_kind?: string | null;
+    company_id?: string | null;
+    archived_at?: string | null;
+    status?: string | null;
+  } | null;
+  if (loaded.error || !booking) return { ok: false as const, error: "Ce dossier n’est pas un dossier de cette société." };
+  const allowed = bookingsOfSharedCompany([booking], input.companyId, members.map((member) => member.customerId));
+  if (!allowed.length) return { ok: false as const, error: "Ce dossier n’est pas un dossier de cette société." };
+  return { ok: true as const, customerId: payer.customerId };
 }
 
 export type { CompanyStatement };

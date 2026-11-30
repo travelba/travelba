@@ -1,5 +1,6 @@
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { bookingIdsWhereClientTravels, filterClientLedgerRows, isCompanyMember } from "@/lib/crm/company-role";
+import { alignPersonalBalance, isSharedCompanyCredit } from "@/lib/crm/shared-company-credit";
 import { clientTwinIds } from "@/lib/crm/company-peers";
 import {
   ledgerMovementTitle,
@@ -179,15 +180,23 @@ export function shapeClientLedger(input: {
   );
   const keptRows = withoutOffAgencyStay(input.rows, offAgency);
   const dropped = input.rows.filter((row) => !keptRows.includes(row));
-  const scoped = filterClientLedgerRows(keptRows, {
+  const sharedCredits = member ? [] : keptRows.filter((row) => isSharedCompanyCredit(row));
+  const personalKept = member ? keptRows : keptRows.filter((row) => !isSharedCompanyCredit(row));
+  const personalScoped = filterClientLedgerRows(personalKept, {
     companyRole: input.companyRole,
     travelerBookingIds: input.travelerBookingIds,
   }).filter((row) => !isSepaLockId(row.external_id));
-  const accounting = scoped.filter((row) => !row.status || row.status === "posted");
-  const sepaHolds = member ? [] : sepaHoldsFromRows(scoped, input.companyNames);
+  const extraCredits = sharedCredits.filter(
+    (row) => !isSepaLockId(row.external_id) && !personalScoped.some((item) => item.id === row.id)
+  );
+  const scoped = extraCredits.length
+    ? [...personalScoped, ...extraCredits].sort((a, b) => String(b.occurred_on || "").localeCompare(String(a.occurred_on || "")))
+    : personalScoped;
+  const accounting = personalScoped.filter((row) => !row.status || row.status === "posted");
+  const sepaHolds = member ? [] : sepaHoldsFromRows(personalScoped, input.companyNames);
   const sepaFailures = member
     ? []
-    : sepaFailuresFromRows(scoped).filter(
+    : sepaFailuresFromRows(personalScoped).filter(
         (failure) =>
           !sepaHolds.some(
             (hold) => hold.payer === failure.payer && (hold.companyId || "") === (failure.companyId || "")
@@ -503,6 +512,31 @@ async function loadSepaLedgerRows(customerId: string): Promise<CrmTransaction[]>
   }
 }
 
+async function sharedCompanyCreditsFor(supabase: SupabaseClient, customerId: string): Promise<CrmTransaction[]> {
+  try {
+    const { data, error } = await supabase
+      .from("crm_company_members")
+      .select("company_id, role, left_at")
+      .eq("customer_id", customerId);
+    if (error || !data?.length) return [];
+    const ids = (data as { company_id: string; role: string; left_at?: string | null }[])
+      .filter((row) => !row.left_at && (row.role === "admin_payeur" || row.role === "co_admin"))
+      .map((row) => row.company_id);
+    if (!ids.length) return [];
+    const txs = await supabase
+      .from("crm_transactions")
+      .select("*")
+      .in("company_id", ids)
+      .eq("payer_kind", "company")
+      .eq("direction", "credit")
+      .in("status", ["posted", "pending"]);
+    if (txs.error) return [];
+    return (txs.data || []) as CrmTransaction[];
+  } catch {
+    return [];
+  }
+}
+
 async function loadClientLedgerRows(
   supabase: SupabaseClient,
   customer: Pick<CrmCustomer, "id" | "company_role"> &
@@ -547,8 +581,11 @@ async function loadClientLedgerRows(
     // Un solde par devise : l’euro reste la devise principale (règlement), les autres ont leur bloc.
     wallets = ((balances || []) as CrmBalance[]).map((row) => ({
       currency: row.currency || "EUR",
-      balance: Number(row.balance),
+      balance: alignPersonalBalance(Number(row.balance), rows, row.currency || "EUR"),
     }));
+    const sharedCredits = await sharedCompanyCreditsFor(supabase, customer.id);
+    const seen = new Set(rows.map((row) => row.id));
+    rows = [...rows, ...sharedCredits.filter((row) => !seen.has(row.id))];
     const balance = primaryWallet(wallets);
     walletBalance = balance ? balance.balance : 0;
     currency = balance?.currency || "EUR";

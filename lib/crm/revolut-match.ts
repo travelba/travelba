@@ -1,3 +1,4 @@
+import { sharedCompanyCreditFields } from "./shared-company-credit";
 import { resolveWireAccount } from "./funding-wallet";
 import { classifyStoredRevolut, revolutRowCollectable } from "./revolut-classify";
 import { isRevolutCredit, revolutSenderName } from "./revolut-inbox";
@@ -352,7 +353,12 @@ export async function applyRevolutToCustomer(
   row: CrmRevolutTransaction,
   customerId: string,
   billingCompanyId?: string | null,
-  link?: { bookingId?: string | null; payerKind?: "company" | "personal" | null; companyId?: string | null } | null
+  link?: {
+    bookingId?: string | null;
+    payerKind?: "company" | "personal" | null;
+    companyId?: string | null;
+    sharedCompanyId?: string | null;
+  } | null
 ) {
   if (row.status === "matched") {
     return { ok: false as const, error: "already_matched" };
@@ -370,7 +376,60 @@ export async function applyRevolutToCustomer(
   const sender = revolutSenderName(row);
   const designation = (row.reference || "").trim();
   const labelBase = [sender, designation].filter(Boolean).join(" — ") || row.revolut_transaction_id;
-  const label = `Virement Revolut ${labelBase}`.trim();
+  const sharedCompanyId = (link?.sharedCompanyId || "").trim();
+  const label = sharedCompanyId
+    ? `Virement Revolut ${labelBase} · compte société`.trim()
+    : `Virement Revolut ${labelBase}`.trim();
+  if (sharedCompanyId) {
+    const fields = sharedCompanyCreditFields({
+      customerId,
+      companyId: sharedCompanyId,
+      bookingId: link?.bookingId,
+      amount: Math.abs(Number(row.amount)),
+      currency: row.currency,
+    });
+    const { data: tx, error } = await admin
+      .from("crm_transactions")
+      .insert({
+        ...fields,
+        occurred_on: row.booked_at ? String(row.booked_at).slice(0, 10) : null,
+        label,
+        source: "revolut",
+        external_id: row.revolut_transaction_id,
+      })
+      .select("*")
+      .single();
+    if (error) {
+      if (/company_id/i.test(String(error.message || "")) && /column|schema cache|could not find/i.test(String(error.message || ""))) {
+        return { ok: false as const, error: "company_column" };
+      }
+      if (!/duplicate|unique/i.test(String(error.message || ""))) {
+        return { ok: false as const, error: error.message as string };
+      }
+    }
+    let posted = tx;
+    if (error) {
+      const { data: existing } = await admin
+        .from("crm_transactions")
+        .select("*")
+        .eq("source", "revolut")
+        .eq("external_id", row.revolut_transaction_id)
+        .eq("status", "posted")
+        .maybeSingle();
+      if (!existing) return { ok: false as const, error: error.message as string };
+      posted = existing;
+    }
+    if (!posted) return { ok: false as const, error: "insert_failed" };
+    await admin
+      .from("crm_revolut_transactions")
+      .update({
+        status: "matched",
+        matched_customer_id: customerId,
+        matched_transaction_id: posted.id,
+      })
+      .eq("id", row.id);
+    return { ok: true as const, transaction: posted };
+  }
   const account = resolveWireAccount(await customerFundingCompanies(admin, customerId), billingCompanyId);
   if ("error" in account) return { ok: false as const, error: "account_required" as const };
 

@@ -1,4 +1,5 @@
 import { payerKindOf } from "@/lib/crm/payer";
+import { sharedCompanyCreditFields } from "@/lib/crm/shared-company-credit";
 import {
   matchTokens,
   normalizeMatchText,
@@ -270,17 +271,39 @@ export async function applyStripeToCustomer(
   admin: StripeAdmin,
   row: CrmStripeTransaction,
   customerId: string,
-  link?: { bookingId?: string | null; payerKind?: "company" | "personal" | null; companyId?: string | null } | null
+  link?: {
+    bookingId?: string | null;
+    payerKind?: "company" | "personal" | null;
+    companyId?: string | null;
+    sharedCompanyId?: string | null;
+  } | null
 ) {
   if (row.status === "matched") return { ok: false as const, error: "already_matched" };
   if (row.direction === "debit") return { ok: false as const, error: "not_a_credit" };
   if (!row.stripe_payment_intent_id) return { ok: false as const, error: "missing_intent" };
 
-  const payload = creditPayload(row, customerId);
+  const sharedCompanyId = (link?.sharedCompanyId || "").trim();
+  const payload = sharedCompanyId
+    ? {
+        ...sharedCompanyCreditFields({
+          customerId,
+          companyId: sharedCompanyId,
+          bookingId: link?.bookingId,
+          amount: Math.abs(Number(row.amount)),
+          currency: (row.currency || "EUR").toUpperCase(),
+        }),
+        occurred_on: row.booked_at ? String(row.booked_at).slice(0, 10) : null,
+        label: `${stripeInboxCreditLabel({ payerName: row.payer_name, method: (row.method || "other") as StripeInboxMethod })} · compte société`,
+        source: "stripe" as const,
+        external_id: row.stripe_payment_intent_id,
+      }
+    : creditPayload(row, customerId);
+  if (!sharedCompanyId) {
   if (link?.bookingId) payload.booking_id = link.bookingId;
   if (link?.payerKind) {
     payload.payer_kind = link.payerKind;
     payload.billing_company_id = link.payerKind === "company" ? link.companyId || null : null;
+  }
   }
   const { data: tx, error } = await admin
     .from("crm_transactions")
