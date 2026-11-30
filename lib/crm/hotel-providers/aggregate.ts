@@ -69,6 +69,7 @@ function offerFromRate(rate: NormalizedRate): HotelOffer {
     hotelName: rate.hotel.name,
     city: rate.hotel.city,
     proposed: rate.price.totalInclusiveCents / 100,
+    net: rate.price.totalInclusiveCents / 100,
     currency: rate.currency,
     roomLabel: rate.room.label,
     photoUrl: rate.room.images?.[0] || null,
