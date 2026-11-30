@@ -87,7 +87,18 @@ function inclusiveOf(property: Record<string, unknown>) {
       if (!text || !Number.isFinite(cents)) continue;
       const scenario = rate.sale_scenario && typeof rate.sale_scenario === "object" ? (rate.sale_scenario as Record<string, unknown>) : {};
       const links = rate.links && typeof rate.links === "object" ? (rate.links as Record<string, unknown>) : {};
-      const priceCheck = links.price_check && typeof links.price_check === "object" ? (links.price_check as { href?: string }).href || null : null;
+      const hrefOf = (bag: unknown) => {
+        if (!bag || typeof bag !== "object") return null;
+        const node = (bag as Record<string, unknown>).price_check;
+        return node && typeof node === "object" ? (node as { href?: string }).href || null : null;
+      };
+      let priceCheck = hrefOf(links);
+      if (!priceCheck && Array.isArray(rate.bed_groups)) {
+        for (const group of rate.bed_groups) {
+          priceCheck = hrefOf(group && typeof group === "object" ? (group as { links?: unknown }).links : null);
+          if (priceCheck) break;
+        }
+      }
       const fees = occ?.fees && typeof occ.fees === "object" ? (occ.fees as Record<string, unknown>) : {};
       const dueBag = fees.mandatory_tax && typeof fees.mandatory_tax === "object" ? (fees.mandatory_tax as Record<string, unknown>) : null;
       const dueRequest = dueBag?.request_currency && typeof dueBag.request_currency === "object" ? (dueBag.request_currency as { value?: string }).value || null : null;
