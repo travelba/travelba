@@ -205,20 +205,24 @@ function bookBody(profile: ExpediaProfile) {
   };
 }
 
-function findHref(value: unknown, name: string, depth = 0): string | null {
+function findLink(value: unknown, name: string, depth = 0): { href: string; method: "GET" | "POST" | "PUT" | "DELETE" } | null {
   if (!value || typeof value !== "object" || depth > 6) return null;
   if (Array.isArray(value)) {
     for (const item of value) {
-      const found = findHref(item, name, depth + 1);
+      const found = findLink(item, name, depth + 1);
       if (found) return found;
     }
     return null;
   }
   const record = value as Record<string, unknown>;
   const node = record[name];
-  if (node && typeof node === "object" && typeof (node as { href?: unknown }).href === "string") return (node as { href: string }).href;
+  if (node && typeof node === "object" && typeof (node as { href?: unknown }).href === "string") {
+    const method = String((node as { method?: unknown }).method || "GET").toUpperCase();
+    const allowed = method === "POST" || method === "PUT" || method === "DELETE" ? method : "GET";
+    return { href: (node as { href: string }).href, method: allowed };
+  }
   for (const item of Object.values(record)) {
-    const found = findHref(item, name, depth + 1);
+    const found = findLink(item, name, depth + 1);
     if (found) return found;
   }
   return null;
@@ -311,28 +315,40 @@ export async function runProfileBookCycle(input: { profileId: ExpediaProfileId; 
   });
   let retrieved = false;
   let cancelled = false;
-  let cancelHref = findHref(bookedBody, "cancel");
-  let retrieveHref = findHref(bookedBody, "retrieve");
-  const sessionHref = findHref(bookedBody, "complete_payment_session");
-  if (sessionHref) {
-    const done = await callExpedia({ method: "PUT", href: sessionHref, customerIp: input.customerIp, testHeader: "complete_payment_session" });
+  let cancelHref = findLink(bookedBody, "cancel")?.href || null;
+  let retrieveHref = findLink(bookedBody, "retrieve")?.href || null;
+  const session = findLink(bookedBody, "complete_payment_session");
+  if (session) {
+    const challenge = typeof bookedBody.encoded_challenge_config === "string" ? bookedBody.encoded_challenge_config : "";
+    const done = await callExpedia({
+      method: session.method === "GET" ? "PUT" : session.method,
+      href: session.href,
+      customerIp: input.customerIp,
+      testHeader: "complete_payment_session",
+      body: challenge ? { encoded_challenge_result: challenge } : {},
+    });
     const doneBody = done.data && typeof done.data === "object" ? done.data : null;
-    if (!retrieveHref) retrieveHref = findHref(doneBody, "retrieve");
-    if (!cancelHref) cancelHref = findHref(doneBody, "cancel");
+    if (!retrieveHref) retrieveHref = findLink(doneBody, "retrieve")?.href || null;
+    if (!cancelHref) cancelHref = findLink(doneBody, "cancel")?.href || null;
+    const doneRecord = doneBody && !Array.isArray(doneBody) ? (doneBody as Record<string, unknown>) : {};
     exchanges.push({
       profileId: profile.id,
       step: "payment_session",
-      method: "PUT",
+      method: session.method === "GET" ? "PUT" : session.method,
       path: "/payment-sessions",
       status: done.status,
       request: { test: "complete_payment_session" },
-      response: redactExpedia({ http: done.status, links: doneBody && !Array.isArray(doneBody) ? Object.keys((doneBody as { links?: object }).links || {}).slice(0, 8) : [] }),
+      response: redactExpedia({
+        http: done.status,
+        message: typeof doneRecord.message === "string" ? doneRecord.message.slice(0, 180) : null,
+        links: Object.keys((doneRecord.links as object) || {}).slice(0, 8),
+      }),
     });
   }
   if (itineraryId && retrieveHref) {
     const got = await callExpedia({ method: "GET", href: retrieveHref, customerIp: input.customerIp, testHeader: "standard" });
     retrieved = got.status >= 200 && got.status < 300;
-    if (!cancelHref) cancelHref = findHref(got.data, "cancel");
+    if (!cancelHref) cancelHref = findLink(got.data, "cancel")?.href || null;
     exchanges.push({
       profileId: profile.id,
       step: "retrieve",
