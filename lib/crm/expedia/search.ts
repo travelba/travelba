@@ -193,7 +193,7 @@ export async function searchExpediaRates(input: {
     input.profile ||
     profileForSearch({
       audience: input.salesChannel === "agent_tool" ? "agent" : "client",
-      mobile: input.salesChannel === "mobile_web" || input.salesChannel === "mobile_app",
+      mobile: input.salesChannel === "mobile_web",
     });
   applyExpediaProfile(query, profile);
   repeated(query, "occupancy", input.rooms.map(occupancyToken));

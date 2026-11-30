@@ -262,7 +262,7 @@ export function normalizeExpediaProperty(input: {
       needsCard: true,
     },
     perks: [],
-    legalLines: [EXPEDIA_TAX_LEGAL_FR],
+    legalLines: content?.checkInText ? [EXPEDIA_TAX_LEGAL_FR, content.checkInText] : [EXPEDIA_TAX_LEGAL_FR],
     expiresAt: new Date(Date.now() + 15 * 60 * 1000).toISOString(),
   };
 }

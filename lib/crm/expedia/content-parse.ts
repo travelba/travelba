@@ -8,6 +8,7 @@ export type ExpediaPropertyContent = {
   lng: number | null;
   stars: number | null;
   image: string | null;
+  checkInText: string | null;
 };
 
 function record(value: unknown): Record<string, unknown> | null {
@@ -34,6 +35,26 @@ function firstImage(images: unknown) {
     }
   }
   return null;
+}
+
+function plain(value: unknown) {
+  if (typeof value !== "string") return "";
+  return value.replace(/<[^>]+>/g, " ").replace(/\s+/g, " ").trim();
+}
+
+function checkInTextOf(row: Record<string, unknown>) {
+  const checkin = record(row.checkin);
+  if (!checkin) return null;
+  const begin = plain(checkin.begin_time);
+  const instructions = plain(checkin.instructions);
+  const special = plain(checkin.special_instructions);
+  const parts = [
+    begin ? `Arrivée à partir de ${begin}.` : "",
+    instructions,
+    special ? `Consigne : ${special}` : "",
+  ].filter(Boolean);
+  const text = parts.join(" ").slice(0, 280);
+  return text || null;
 }
 
 function starsOf(ratings: unknown) {
@@ -71,6 +92,7 @@ export function parseExpediaContent(payload: unknown): ExpediaPropertyContent[] 
       lng: Number.isFinite(lng) && Math.abs(lng) <= 180 ? lng : null,
       stars: starsOf(row.ratings),
       image: firstImage(row.images),
+      checkInText: checkInTextOf(row),
     });
   }
   return rows;

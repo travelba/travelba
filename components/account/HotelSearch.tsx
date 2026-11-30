@@ -873,6 +873,11 @@ export function HotelSearch({
             </button>
           </div>
         )}
+        {sheet ? null : (
+          <p className="px-1 pt-2 text-xs h-muted">
+            Carte personnelle : authentification 3DS / DSP2 avant le débit. Les instructions d’arrivée et le dossier figurent sur la confirmation, avec reservations@travelba.fr.
+          </p>
+        )}
         {note && !sheet ? <p className="px-1 pt-2 text-sm h-gold">{note}</p> : null}
         {searched && hotels.length > 0 ? (
           <div className="mt-2 flex items-center gap-1.5 overflow-x-auto">

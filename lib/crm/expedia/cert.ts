@@ -153,7 +153,7 @@ export async function shopProfilePrice(input: {
   return { profile, best, priceCheck: best?.priceCheck || null, exchange };
 }
 
-function bookBody(profile: ExpediaProfile, total: string) {
+function bookBody(profile: ExpediaProfile) {
   const pan = documentedTestPan();
   const payment =
     profile.paymentType === "virtual_card"
@@ -180,7 +180,6 @@ function bookBody(profile: ExpediaProfile, total: string) {
     phone: { country_code: "33", number: "756841315" },
     rooms: [{ given_name: "Test", family_name: "Booking", smoking: false }],
     payments: [payment],
-    note: total,
   };
 }
 
@@ -225,7 +224,7 @@ export async function runProfileBookCycle(input: { profileId: ExpediaProfileId; 
   if (!bookLink) {
     return { profileId: profile.id, ok: false, reason: "pas de lien book", exchanges, itineraryId: null, affiliate: null };
   }
-  const payload = bookBody(profile, shop.best?.text || "");
+  const payload = bookBody(profile);
   const testHeader = profile.paymentType === "customer_card" ? "complete_payment_session" : "standard";
   const booked = await callExpedia({
     method: "POST",

@@ -164,3 +164,15 @@ test("normalisation Expedia : total exact, taxes groupées, annulation, sans maj
   assert.equal(rate.hotel.stars, 5);
   assert.equal(JSON.stringify(rate).includes("secret"), false);
 });
+
+test("les instructions d’arrivée du contenu rejoignent la carte", () => {
+  const content = parseExpediaContent({
+    "7": {
+      property_id: "7",
+      name: "Hôtel Essai",
+      address: { city: "Paris" },
+      checkin: { begin_time: "15:00", instructions: "Pièce d’identité exigée.", special_instructions: "Code 12." },
+    },
+  })[0];
+  assert.equal(content.checkInText, "Arrivée à partir de 15:00. Pièce d’identité exigée. Consigne : Code 12.");
+});

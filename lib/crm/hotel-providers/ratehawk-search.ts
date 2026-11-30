@@ -86,8 +86,10 @@ export async function searchRatehawkRates(input: {
         penalties: [],
         text: rate.free_cancellation_before ? `Annulation gratuite jusqu’au ${rate.free_cancellation_before}.` : "Non remboursable.",
       },
-      payment: { merchantOfRecord: "unknown", timing: "pay_now", needs3ds: false },
+      payment: { collect: "supplier", merchantOfRecord: "unknown", needsCard: true },
+      perks: [],
       legalLines: [],
+      expiresAt: new Date(Date.now() + 15 * 60 * 1000).toISOString(),
     });
   }
   return rates;

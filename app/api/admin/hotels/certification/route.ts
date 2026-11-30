@@ -5,13 +5,19 @@ import { GRAND_TRAFALGAR_ID, runProfileBookCycle, shopProfilePrice } from "@/lib
 import { loadExpediaConfig } from "@/lib/crm/expedia/config";
 
 export const runtime = "nodejs";
-export const maxDuration = 60;
+export const maxDuration = 300;
 
 const IDS = Object.keys(EXPEDIA_PROFILES) as ExpediaProfileId[];
 
 function channels(id: ExpediaProfileId) {
   if (id === "616821" || id === "616822") return ["website", "mobile_web", "mobile_app"] as const;
   return ["agent_tool"] as const;
+}
+
+function shopCents(total: string | null) {
+  if (!total) return null;
+  const cents = Math.round(Number(total) * 100);
+  return Number.isFinite(cents) ? cents : null;
 }
 
 export async function POST(request: Request) {
@@ -25,8 +31,10 @@ export async function POST(request: Request) {
   const action = body && typeof body === "object" ? (body as { action?: string }).action : "";
   const ip = (request.headers.get("x-forwarded-for") || "203.0.113.10").split(",")[0]?.trim() || "203.0.113.10";
   if (action === "prices") {
+    const only = body && typeof body === "object" ? String((body as { profile?: string }).profile || "") : "";
+    const selected = only && IDS.includes(only as ExpediaProfileId) ? [only as ExpediaProfileId] : IDS;
     const rows = [];
-    for (const id of IDS) {
+    for (const id of selected) {
       const profile = EXPEDIA_PROFILES[id];
       const environments = id === "616820" ? (["hotel_package", "hotel_only"] as const) : ([profile.salesEnvironment] as const);
       for (const salesChannel of channels(id)) {
@@ -91,6 +99,7 @@ export async function POST(request: Request) {
         check_in: "2027-01-15",
         check_out: "2027-01-17",
         currency: cycle.currency,
+        total_cents: shopCents(cycle.total),
         test_header: EXPEDIA_PROFILES[id as ExpediaProfileId].paymentType === "customer_card" ? "complete_payment_session" : "standard",
       });
     }
