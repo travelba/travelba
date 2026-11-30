@@ -1564,7 +1564,9 @@ export async function readComptabiliteVoyage(input: { id?: string; reference?: s
   if (!id && !reference) return { message: "Indiquez l’identifiant ou la référence du dossier." };
   let query = admin
     .from("crm_bookings")
-    .select("id, reference, title, destination, currency, client_settles_stay, agency_commission, customer_id, billing_customer_id");
+    .select(
+      "id, reference, title, destination, currency, client_settles_stay, agency_commission, agency_fee_rate, customer_id, billing_customer_id"
+    );
   if (id) {
     if (!UUID.test(id)) return { message: "Identifiant inconnu." };
     query = query.eq("id", id);
@@ -1584,6 +1586,7 @@ export async function readComptabiliteVoyage(input: { id?: string; reference?: s
     currency?: string | null;
     client_settles_stay: boolean | null;
     agency_commission?: boolean | null;
+    agency_fee_rate?: number | string | null;
     customer_id?: string | null;
     billing_customer_id?: string | null;
   }[];
@@ -1591,7 +1594,10 @@ export async function readComptabiliteVoyage(input: { id?: string; reference?: s
   if (rows.length > 1) return { choix: rows.map((row) => ({ id: row.id, reference: row.reference, titre: row.title || row.destination })) };
   const booking = rows[0];
   const [{ data: items }, inputs] = await Promise.all([
-    admin.from("crm_booking_items").select("id, kind, details, lifecycle").eq("booking_id", booking.id),
+    admin
+      .from("crm_booking_items")
+      .select("id, kind, title, supplier, confirmation_ref, details, lifecycle")
+      .eq("booking_id", booking.id),
     loadDossierAccountingInputs(admin, booking.id),
   ]);
   const view = await buildTripAccountingView(

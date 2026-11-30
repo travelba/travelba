@@ -204,3 +204,38 @@ export function mb3mReglementNote(
     })
     .join(" ");
 }
+
+export type Mb3mControlPiece = {
+  number: string;
+  amount: number;
+  printed: boolean;
+};
+
+/**
+ * Chaque pièce MB3M avec son numéro et son montant.
+ * L’écart n’est nommé que si la somme (imprimées + pro forma) diffère des ventes au livre.
+ */
+export function mb3mPiecesControl(input: {
+  pieces: Mb3mControlPiece[];
+  saleTotal: number | null;
+}): { text: string; gap: boolean } | null {
+  const pieces = input.pieces.filter((piece) => piece.number.trim());
+  if (!pieces.length || input.saleTotal == null || !Number.isFinite(input.saleTotal)) return null;
+  const ordered = [...pieces].sort(
+    (left, right) => Number(right.printed) - Number(left.printed) || left.number.localeCompare(right.number, "fr", { numeric: true })
+  );
+  const parts = ordered.map((piece, index) => {
+    const name = piece.printed ? "Imprimée" : "pro forma";
+    const label = index === 0 ? name.charAt(0).toUpperCase() + name.slice(1) : name;
+    return `${label} n° ${piece.number.trim()} : ${formatMoney(piece.amount, "EUR")}`;
+  });
+  const total = Math.round(ordered.reduce((sum, piece) => sum + Number(piece.amount || 0), 0) * 100) / 100;
+  const sale = Math.round(input.saleTotal * 100) / 100;
+  const gap = Math.abs(total - sale) >= 0.005;
+  const body = ordered.length > 1 ? `${parts.join(" + ")} = ${formatMoney(total, "EUR")}` : parts[0];
+  const sales = `ventes au livre ${formatMoney(sale, "EUR")}`;
+  const text = gap
+    ? `${body} · ${sales} · écart ${formatMoney(Math.abs(Math.round((total - sale) * 100) / 100), "EUR")}`
+    : `${body} · ${sales}`;
+  return { text, gap };
+}

@@ -722,6 +722,8 @@ export type TripAccountingView = {
     byTransaction: Record<string, { number: string; printed: boolean }>;
     /** Somme des factures imprimées non annulées par un avoir. */
     printedTotal: number | null;
+    /** Chaque pièce numérotée du séjour, imprimée ou pro forma encore ouverte. */
+    pieces: { number: string; amount: number; printed: boolean }[];
   };
   anomalies: string[];
 };

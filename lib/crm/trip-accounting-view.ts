@@ -3,6 +3,7 @@ import "server-only";
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { mb3mRealm } from "./mb3m";
 import { mb3mDossierLines, mb3mPieceStale, withCommercialDiscountLines, type Mb3mLedgerRow } from "./mb3m-account";
+import { conformMb3mAccountLines, type Mb3mConformItem } from "./mb3m-conform";
 import { loadStayPricedDiscounts } from "./displayed-stay";
 import { isStayAmountKind } from "./bookings";
 import {
@@ -78,8 +79,14 @@ export async function loadDossierAccountingInputs(admin: SupabaseClient, booking
 /** Le bloc « Comptabilité du voyage » de l’onglet Argent. */
 export async function buildTripAccountingView(
   admin: SupabaseClient,
-  booking: { id: string; client_settles_stay?: boolean | null; currency?: string | null },
-  items: { id?: string | null; kind?: string | null; details?: Record<string, unknown> | null }[],
+  booking: {
+    id: string;
+    reference?: string | null;
+    agency_fee_rate?: number | string | null;
+    client_settles_stay?: boolean | null;
+    currency?: string | null;
+  },
+  items: Mb3mConformItem[],
   inputs: DossierAccountingInputs,
   options?: { skipOutgoingQueue?: boolean }
 ): Promise<TripAccountingView> {
@@ -112,10 +119,24 @@ export async function buildTripAccountingView(
     const cardCost = line.itemId ? cardCostByItem.get(line.itemId) ?? null : null;
     return cardCost == null ? line : { ...line, cardCost };
   });
-  const mbLines = withCommercialDiscountLines(
+  // La signature stockée porte le libellé conformé (« Frais Agence Tourisme », « Frais agence 10 % »).
+  // La comparer au libellé brut du livre (« Commission d’agence ») allumait « Marge à corriger » à tort.
+  const agencyFeeRate =
+    booking.agency_fee_rate == null || booking.agency_fee_rate === "" ? null : Number(booking.agency_fee_rate);
+  const conformed = conformMb3mAccountLines(
     mb3mDossierLines(inputs.charges, items, marginByTransaction(accounted)),
-    cuts
+    items,
+    booking.reference,
+    inputs.costs.map((cost) => ({
+      source: cost.source,
+      sourceId: cost.sourceId,
+      bookingItemId: cost.bookingItemId,
+      amountEur: cost.amountEur,
+      originalCurrency: cost.originalCurrency,
+    })),
+    agencyFeeRate
   );
+  const mbLines = withCommercialDiscountLines(conformed, cuts);
   const valid = inputs.pieces.filter((row) => row.printed_at && !row.credited_at);
   const stale = valid.filter((row) =>
     mb3mPieceStale({ transactionIds: row.transaction_ids || [], signature: row.line_signature }, mbLines)
@@ -152,6 +173,13 @@ export async function buildTripAccountingView(
       marginStale,
       byTransaction,
       printedTotal: valid.length ? Math.round(valid.reduce((sum, row) => sum + Number(row.amount || 0), 0) * 100) / 100 : null,
+      pieces: inputs.pieces
+        .filter((row) => !row.credited_at && (row.piece_number || "").trim())
+        .map((row) => ({
+          number: (row.piece_number || "").trim(),
+          amount: Math.round(Number(row.amount || 0) * 100) / 100,
+          printed: Boolean(row.printed_at),
+        })),
     },
     anomalies,
   };
