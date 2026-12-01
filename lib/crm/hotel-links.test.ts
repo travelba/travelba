@@ -123,7 +123,7 @@ test("le point peut venir du contenu stocké", () => {
 });
 
 test("la migration est générique et ne touche pas aux chambres ni à l’onglet client", () => {
-  const sql = readFileSync(join(root, "supabase/migrations/20261201105423_crm_hotel_links.sql"), "utf8");
+  const sql = readFileSync(join(root, "supabase/migrations/20261201120000_crm_hotel_links.sql"), "utf8");
   assert.match(sql, /create table if not exists public\.crm_hotel_links/);
   assert.match(sql, /supplier_a/);
   assert.match(sql, /supplier_hotel_id_a/);
