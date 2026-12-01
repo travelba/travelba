@@ -22,7 +22,7 @@ const BOOK_PROFILES = new Set<ExpediaProfileId>(["616818", "616819", "616820", "
 /** Rapid renvoie souvent un chemin `/v3/...`. Seul test.ean.com est signé. */
 export function absoluteExpediaTestHref(href: string): string | null {
   const raw = href.trim();
-  if (!raw || raw.length > 4000 || raw.includes("\\") || raw.includes("@")) return null;
+  if (!raw || raw.length > 16_000 || raw.includes("\\")) return null;
   const absolute = raw.startsWith("/") ? `https://test.ean.com${raw}` : raw;
   if (!absolute.startsWith("https://")) return null;
   let url: URL;
@@ -31,7 +31,7 @@ export function absoluteExpediaTestHref(href: string): string | null {
   } catch {
     return null;
   }
-  if (url.protocol !== "https:" || url.hostname !== "test.ean.com" || url.port) return null;
+  if (url.username || url.password || url.protocol !== "https:" || url.hostname !== "test.ean.com" || url.port) return null;
   if (!url.pathname.startsWith("/v3/")) return null;
   return url.toString();
 }
