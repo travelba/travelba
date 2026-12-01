@@ -534,16 +534,34 @@ function positiveMoney(value: unknown): string | null {
   return null;
 }
 
-/** Net agent : `commission_info.charge.amount_net`, sinon le `amount` du dépôt. Jamais `show_amount`. */
-export function agentNetAmount(payment: PaymentType | null): string | null {
-  return positiveMoney(payment?.commission_info?.charge?.amount_net) || positiveMoney(payment?.amount);
+function differentFromRetail(value: string | null, retail: string | null) {
+  if (!value) return false;
+  if (!retail) return true;
+  return Math.abs(Number(value) - Number(retail)) > 0.009;
+}
+
+/** Net agent, dans la devise demandée quand ETG l’y donne. Jamais le prix public `show_amount`. */
+export function agentNetAmount(payment: PaymentType | null): { amount: string; currency: string } | null {
+  const chargeNet = positiveMoney(payment?.commission_info?.charge?.amount_net);
+  const showNet = positiveMoney(payment?.commission_info?.show?.amount_net);
+  const retail = positiveMoney(payment?.show_amount);
+  const amount = positiveMoney(payment?.amount);
+  const chargeCurrency = payment?.currency_code || "";
+  const showCurrency = (payment?.show_currency_code || chargeCurrency).toUpperCase();
+  if (showCurrency === "EUR" && differentFromRetail(showNet, retail) && showNet) {
+    return { amount: showNet, currency: showCurrency };
+  }
+  if (differentFromRetail(chargeNet, retail) && chargeNet) return { amount: chargeNet, currency: chargeCurrency };
+  if (chargeNet) return { amount: chargeNet, currency: chargeCurrency };
+  if (amount) return { amount, currency: chargeCurrency };
+  return null;
 }
 
 export function shownPrice(payment: PaymentType | null, margin: number) {
   const net = agentNetAmount(payment);
-  const currency = payment?.currency_code || "";
+  const currency = net?.currency || payment?.currency_code || "";
   const retail = payment?.show_amount || null;
-  const netNumber = net == null ? null : Number(net);
+  const netNumber = net == null ? null : Number(net.amount);
   const sell = netNumber != null && Number.isFinite(netNumber) ? sellFromNet(netNumber, margin) : null;
-  return { net, currency, sell, retail };
+  return { net: net?.amount || null, currency, sell, retail };
 }

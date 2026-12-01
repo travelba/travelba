@@ -57,6 +57,7 @@ function hotel(hid: number, hash = "h-1", amount = "100.00"): HotelCard {
         show_amount: amount,
         show_currency_code: "EUR",
         net_amount: amount,
+        net_currency_code: "EUR",
         sell_amount: hash ? "112.00" : null,
         needs_card: false,
         excluded_taxes: [],
@@ -404,4 +405,34 @@ test("le George V compare le net agent, pas le prix public", () => {
   const view = presentHotels(cards);
   assert.equal(view.hotels[0].tarifs[0].net, "1874.00");
   assert.equal(view.hotels[0].tarifs[0].debit, "1874.00");
+  const retailOnly = normalizeHotels(
+    {
+      hotels: [
+        {
+          hid: 4242,
+          rates: [
+            {
+              room_name: "Superior Room King",
+              payment_options: {
+                payment_types: [
+                  {
+                    type: "deposit",
+                    amount: "2425.00",
+                    show_amount: "2425.00",
+                    currency_code: "EUR",
+                    show_currency_code: "EUR",
+                    commission_info: { show: { amount_gross: "2425.00", amount_net: "1874.00", amount_commission: "551.00" } },
+                  },
+                ],
+              },
+            },
+          ],
+        },
+      ],
+    },
+    { paymentType: "deposit", marginPercent: 0 }
+  );
+  assert.equal(retailOnly[0].rates[0].net_amount, "1874.00");
+  assert.equal(retailOnly[0].rates[0].show_amount, "2425.00");
+  assert.equal(retailOnly[0].rates[0].net_currency_code, "EUR");
 });

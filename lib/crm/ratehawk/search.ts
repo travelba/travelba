@@ -39,6 +39,7 @@ export type ShownRate = {
   show_currency_code: string;
   /** Net agent. Sert au tri et à la comparaison. `show_amount` reste le prix public recommandé. */
   net_amount: string;
+  net_currency_code: string;
   commission_info?: PaymentType["commission_info"];
   sell_amount: string | null;
   needs_card: boolean;
@@ -135,7 +136,8 @@ export function normalizeRate(
     currency_code: chargeCurrency,
     show_amount: String(payment.show_amount || ""),
     show_currency_code: showCurrency || chargeCurrency,
-    net_amount: net,
+    net_amount: net.amount,
+    net_currency_code: net.currency || chargeCurrency,
     commission_info: payment.commission_info,
     sell_amount: price.sell == null ? null : price.sell.toFixed(2),
     needs_card: Boolean(payment.is_need_credit_card_data || payment.is_need_cvc),
