@@ -5,7 +5,7 @@ import { PAGE_POLL_MS, pollRunsWhileVisible } from "@/lib/crm/page-poll";
 import { BusyBar } from "@/components/crm/BusyBar";
 import { fieldControlClass, Field } from "@/components/crm/fields";
 import { CERTIFICATION_HOTELS } from "@/lib/crm/ratehawk/catalog";
-import { CHARGE_EXPLANATION, starLabel, stayLine } from "@/lib/crm/ratehawk/display";
+import { CHARGE_EXPLANATION, purchasePriceText, PURCHASE_PRICE_LABEL, staffRatePriceLine, starLabel, stayLine } from "@/lib/crm/ratehawk/display";
 import { assembleFinishGuests, validateUserPhone, type RoomGuests } from "@/lib/crm/ratehawk/limits";
 
 type Destination =
@@ -82,8 +82,13 @@ function HotelPhoto({ src, className }: { src: string; className: string }) {
   );
 }
 
-function sameMoney(rate: ShownRate) {
-  return rate.show_amount === rate.amount && rate.show_currency_code === rate.currency_code;
+function cheapestPurchase(card: HotelCard) {
+  const priced = card.rates.filter((rate) => (rate.show_amount || rate.amount).trim());
+  if (!priced.length) return null;
+  const cheapest = [...priced].sort(
+    (left, right) => Number(left.show_amount || left.amount) - Number(right.show_amount || right.amount)
+  )[0];
+  return purchasePriceText(cheapest);
 }
 
 function RateRow({
@@ -99,18 +104,14 @@ function RateRow({
   onPrebook: () => void;
   onContinue: () => void;
 }) {
+  const priceLine = staffRatePriceLine(rate);
   return (
     <li className={`rounded-xl border p-3 ${picked ? "border-[var(--admin-navy)] bg-[#f8f1e6]" : "border-[#e5e3dc]"}`}>
       {picked ? <p className="text-xs font-semibold uppercase tracking-wide text-[#9e7e51]">Tarif choisi</p> : null}
       <p className="font-medium">{rate.room_name}</p>
       <p className="text-sm">{rate.meal_label}</p>
       {stay ? <p className="text-sm">{stay}</p> : null}
-      <p className="mt-1 text-sm">
-        {rate.show_amount ? `Affiché ${rate.show_amount} ${rate.show_currency_code}` : null}
-        {rate.amount && !sameMoney(rate) ? ` · Débit ${rate.amount} ${rate.currency_code}` : null}
-        {!rate.show_amount && rate.amount ? `Débit ${rate.amount} ${rate.currency_code}` : null}
-        {rate.sell_amount ? ` · Prix agence ${rate.sell_amount} ${rate.show_currency_code || rate.currency_code}` : ""}
-      </p>
+      {priceLine ? <p className="mt-1 text-sm">{priceLine}</p> : null}
       {rate.taxes.length ? (
         <ul className="mt-2 text-sm">
           {rate.taxes.map((tax) => (
@@ -445,7 +446,7 @@ export function RatehawkDesk({
     if (payload.price?.increased) {
       const shown =
         payload.rate.show_amount && payload.rate.show_currency_code
-          ? `Le prix affiché passe de ${payload.price.before.toFixed(2)} à ${payload.price.after.toFixed(2)} ${payload.rate.show_currency_code}. `
+          ? `Le prix d’achat passe de ${payload.price.before.toFixed(2)} à ${payload.price.after.toFixed(2)} ${payload.rate.show_currency_code}. `
           : "";
       const charged =
         payload.price.charge_before != null
@@ -591,7 +592,7 @@ export function RatehawkDesk({
       <section className="rounded-2xl border border-[#e5e3dc] bg-white p-4 text-sm text-[var(--admin-navy)]">
         <p>
           Environnement <strong>{environment}</strong>, paiement <strong>{paymentType}</strong>, hausse pré-réservation{" "}
-          <strong>{priceIncreasePercent} %</strong>, marge <strong>{marginPercent} %</strong> du net.
+          <strong>{priceIncreasePercent} %</strong>, marge <strong>{marginPercent} %</strong>. Les tarifs indiquent le prix d’achat.
         </p>
         <p className="mt-2">
           Hôtels de certification en base : {mappedHotels.includes(10004834) ? "Conrad Los Angeles" : "Conrad Los Angeles manquant"}
@@ -774,6 +775,7 @@ export function RatehawkDesk({
             </div>
             {results.map((card) => {
               const selected = hotel?.hid === card.hid;
+              const purchase = cheapestPurchase(card);
               return (
                 <article
                   key={card.hid}
@@ -786,6 +788,7 @@ export function RatehawkDesk({
                         <h3 className="font-semibold">{card.name}</h3>
                         {starLabel(card.star_rating) ? <p className="text-sm">{starLabel(card.star_rating)}</p> : null}
                         {card.address ? <p className="text-sm">{card.address}</p> : null}
+                        {purchase ? <p className="mt-1 text-sm font-medium">{purchase}</p> : null}
                         {selected ? <p className="text-xs text-muted">Sélectionné</p> : null}
                       </div>
                     </div>
@@ -888,9 +891,7 @@ export function RatehawkDesk({
           <p className="mt-1 text-sm">
             {chosen.room_name} · {chosen.meal_label}
             {stay ? ` · ${stay}` : ""}
-            {chosen.show_amount ? ` · affiché ${chosen.show_amount} ${chosen.show_currency_code}` : ""}
-            {chosen.amount ? ` · débit ${chosen.amount} ${chosen.currency_code}` : ""}
-            {chosen.sell_amount ? ` · agence ${chosen.sell_amount} ${chosen.show_currency_code || chosen.currency_code}` : ""}
+            {staffRatePriceLine(chosen) ? ` · ${staffRatePriceLine(chosen)}` : ""}
           </p>
           <div className="mt-4 max-w-md">
             <Field label="Téléphone" hint="Contact envoyé à Ratehawk. Au moins 5 caractères." error={phoneError}>
@@ -1019,7 +1020,7 @@ export function RatehawkDesk({
                 </ul>
               ) : null}
               <p>
-                {receipt.showAmount ? `Affiché ${receipt.showAmount} ${receipt.showCurrency}` : null}
+                {receipt.showAmount ? `${PURCHASE_PRICE_LABEL} ${receipt.showAmount} ${receipt.showCurrency}` : null}
                 {receipt.chargeAmount ? ` · Débit envoyé ${receipt.chargeAmount} ${receipt.chargeCurrency}` : null}
               </p>
               <p className="text-muted">{CHARGE_EXPLANATION}</p>

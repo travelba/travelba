@@ -1,3 +1,5 @@
+import { RATEHAWK_MARGIN_PERCENT } from "./pricing";
+
 export type RatehawkEnv = "sandbox" | "production";
 
 export type PaymentTypeName = "deposit" | "hotel" | "now";
@@ -90,8 +92,6 @@ export function loadRatehawkConfig(env: Record<string, string | undefined> = pro
     proxy = proxyUrl.toString();
   }
 
-  const marginRaw = Number(env.RATEHAWK_MARGIN_PERCENT);
-  const marginPercent = Number.isFinite(marginRaw) ? Math.max(12, marginRaw) : 12;
   const priceIncreasePercent = clampInt(env.RATEHAWK_PRICE_INCREASE_PERCENT, 10, 0, 100);
 
   return {
@@ -102,7 +102,8 @@ export function loadRatehawkConfig(env: Record<string, string | undefined> = pro
     proxy,
     paymentType: "deposit",
     priceIncreasePercent,
-    marginPercent,
+    // Constante du code. Une ancienne RATEHAWK_MARGIN_PERCENT d’environnement ne revient pas.
+    marginPercent: RATEHAWK_MARGIN_PERCENT,
     searchTimeoutSeconds: SEARCH_TIMEOUT_SECONDS,
     prebookTimeoutMs: PREBOOK_TIMEOUT_MS,
     bookingCutoffSeconds: BOOKING_MAX_SECONDS,

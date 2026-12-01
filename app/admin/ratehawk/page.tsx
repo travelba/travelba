@@ -3,6 +3,7 @@ import { PageEyebrow, PageTitle } from "@/components/crm/ui";
 import { requireStaffPage } from "@/lib/crm/auth";
 import { CERTIFICATION_HOTELS } from "@/lib/crm/ratehawk/catalog";
 import { certificationEnvironmentAllowed, safeConfig } from "@/lib/crm/ratehawk/config";
+import { RATEHAWK_MARGIN_PERCENT } from "@/lib/crm/ratehawk/pricing";
 import { validateUserPhone } from "@/lib/crm/ratehawk/limits";
 import type { SupabaseClient } from "@supabase/supabase-js";
 
@@ -44,7 +45,7 @@ export default async function AdminRatehawkPage() {
           environment={config?.environment || "sandbox"}
           paymentType={config?.paymentType || "deposit"}
           priceIncreasePercent={config?.priceIncreasePercent ?? 10}
-          marginPercent={config?.marginPercent ?? 12}
+          marginPercent={config?.marginPercent ?? RATEHAWK_MARGIN_PERCENT}
           orders={orders}
           mappedHotels={mapped}
           linkDossier={!cert}

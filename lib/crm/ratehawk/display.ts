@@ -520,3 +520,57 @@ export function shownPrice(payment: PaymentType | null, margin: number) {
   const sell = netNumber != null && Number.isFinite(netNumber) ? sellFromNet(netNumber, margin) : null;
   return { net, currency, sell };
 }
+
+export const PURCHASE_PRICE_LABEL = "Prix d’achat";
+
+type StaffRateMoney = {
+  show_amount?: string | null;
+  show_currency_code?: string | null;
+  amount?: string | null;
+  currency_code?: string | null;
+  sell_amount?: string | null;
+};
+
+function trimmedMoney(value: string | null | undefined) {
+  return (value || "").trim();
+}
+
+function withCurrency(label: string, value: string, currency: string) {
+  return currency ? `${label} ${value} ${currency}` : `${label} ${value}`;
+}
+
+/** Net demandé, dans la devise de recherche. C’est le prix d’achat affiché à l’agence. */
+export function purchasePriceText(rate: StaffRateMoney): string | null {
+  const show = trimmedMoney(rate.show_amount);
+  const amount = trimmedMoney(rate.amount);
+  const value = show || amount;
+  if (!value) return null;
+  const currency = show ? trimmedMoney(rate.show_currency_code) : trimmedMoney(rate.currency_code);
+  return withCurrency(PURCHASE_PRICE_LABEL, value, currency);
+}
+
+/**
+ * Ligne staff d’un tarif : prix d’achat, débit contrat s’il diffère,
+ * prix agence seulement quand la marge l’écarte du net.
+ */
+export function staffRatePriceLine(rate: StaffRateMoney): string {
+  const show = trimmedMoney(rate.show_amount);
+  const showCurrency = trimmedMoney(rate.show_currency_code);
+  const amount = trimmedMoney(rate.amount);
+  const chargeCurrency = trimmedMoney(rate.currency_code);
+  const parts: string[] = [];
+  if (show) {
+    parts.push(withCurrency(PURCHASE_PRICE_LABEL, show, showCurrency));
+    if (amount && (show !== amount || showCurrency !== chargeCurrency)) {
+      parts.push(withCurrency("Débit", amount, chargeCurrency));
+    }
+  } else if (amount) {
+    parts.push(withCurrency(PURCHASE_PRICE_LABEL, amount, chargeCurrency));
+  }
+  const sell = trimmedMoney(rate.sell_amount);
+  const purchase = show || amount;
+  if (sell && purchase && Number(sell) !== Number(purchase)) {
+    parts.push(withCurrency("Prix agence", sell, showCurrency || chargeCurrency));
+  }
+  return parts.join(" · ");
+}
