@@ -6,6 +6,7 @@ import {
   mealLabel,
   partitionTaxes,
   penaltyLines,
+  agentNetAmount,
   pickPaymentType,
   preferHotelImages,
   publicHotelName,
@@ -36,6 +37,9 @@ export type ShownRate = {
   currency_code: string;
   show_amount: string;
   show_currency_code: string;
+  /** Net agent. Sert au tri et à la comparaison. `show_amount` reste le prix public recommandé. */
+  net_amount: string;
+  commission_info?: PaymentType["commission_info"];
   sell_amount: string | null;
   needs_card: boolean;
   excluded_taxes: { name: string; label: string; amount: string; currency_code: string }[];
@@ -104,7 +108,8 @@ export function normalizeRate(
   const hash = typeof rate.book_hash === "string" ? rate.book_hash : "";
   if (requireHash && !hash.startsWith("h-") && !hash.startsWith("p-")) return null;
   const payment = paymentOf(rate, config.paymentType);
-  if (!payment?.amount || !payment.currency_code) return null;
+  const net = agentNetAmount(payment);
+  if (!payment?.amount || !payment.currency_code || !net) return null;
   const meal = mealLabel(typeof rate.meal_data === "object" && rate.meal_data && "value" in rate.meal_data ? String((rate.meal_data as { value?: string }).value || "") : String(rate.meal || ""));
   const taxes = partitionTaxes(asRecord(payment.tax_data)?.taxes);
   const price = shownPrice(payment, config.marginPercent);
@@ -130,6 +135,8 @@ export function normalizeRate(
     currency_code: chargeCurrency,
     show_amount: String(payment.show_amount || ""),
     show_currency_code: showCurrency || chargeCurrency,
+    net_amount: net,
+    commission_info: payment.commission_info,
     sell_amount: price.sell == null ? null : price.sell.toFixed(2),
     needs_card: Boolean(payment.is_need_credit_card_data || payment.is_need_cvc),
     excluded_taxes: taxes.excluded.map((tax) => ({ name: tax.name, label: tax.label, amount: tax.amount, currency_code: tax.currency_code })),
@@ -148,7 +155,7 @@ export function normalizeRate(
 }
 
 function lowest(rates: ShownRate[], count: number) {
-  return [...rates].sort((a, b) => Number(a.show_amount) - Number(b.show_amount)).slice(0, count);
+  return [...rates].sort((a, b) => Number(a.net_amount || a.amount) - Number(b.net_amount || b.amount)).slice(0, count);
 }
 
 export function normalizeHotels(
@@ -299,9 +306,9 @@ export function presentHotels(
           hash: rate.book_hash,
           chambre: rate.room_name,
           repas: rate.meal_label,
-          net: rate.show_amount,
+          net: rate.net_amount || rate.amount,
           vente: rate.sell_amount,
-          devise: rate.show_currency_code,
+          devise: rate.currency_code,
           debit: rate.amount,
           devise_debit: rate.currency_code,
           remboursable: Boolean(rate.free_cancellation_before),

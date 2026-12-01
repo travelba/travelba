@@ -56,6 +56,7 @@ function hotel(hid: number, hash = "h-1", amount = "100.00"): HotelCard {
         currency_code: "EUR",
         show_amount: amount,
         show_currency_code: "EUR",
+        net_amount: amount,
         sell_amount: hash ? "112.00" : null,
         needs_card: false,
         excluded_taxes: [],
@@ -255,7 +256,7 @@ test("rechercher lit une région, des hid, ou la fiche, sans autre appel", async
     ["h-a", "h-b", "h-c"]
   );
   assert.equal(opened.hotels[0].tarifs[1].remboursable, false);
-  assert.equal(opened.hotels[0].tarifs[0].net, "80.00");
+  assert.equal(opened.hotels[0].tarifs[0].net, "100.00");
   assert.equal(opened.hotels[0].tarifs[0].vente, "112.00");
 });
 
@@ -331,6 +332,7 @@ test("le slug et le hid ne deviennent pas le nom, le paiement hôtel est écart�
   assert.equal(cards[0].rates[0].amount, "2492.00");
   assert.equal(cards[0].rates[0].currency_code, "USD");
   assert.equal(cards[0].rates[0].show_amount, "2200.00");
+  assert.equal(cards[0].rates[0].net_amount, "2492.00");
   assert.equal(cards[0].rates[0].taxes[0].label, "Taxe de séjour");
   const named = withStoredFacts(cards, [
     { hid: 10004834, name: "Conrad Los Angeles", address: "100 South Grand Avenue", star_rating: 5, images: ["https://cdn.worldota.net/t/{size}/content/conrad.jpeg"] },
@@ -339,4 +341,67 @@ test("le slug et le hid ne deviennent pas le nom, le paiement hôtel est écart�
   assert.equal(named[0].address, "100 South Grand Avenue");
   assert.equal(named[0].star_rating, 5);
   assert.equal(named[0].images[0], "https://cdn.worldota.net/t/640x400/content/conrad.jpeg");
+});
+
+test("le George V compare le net agent, pas le prix public", () => {
+  const cards = normalizeHotels(
+    {
+      hotels: [
+        {
+          hid: 4242,
+          id: "four_seasons_hotel_george_v",
+          name: "Four Seasons George V",
+          rates: [
+            {
+              book_hash: "h-dear",
+              room_name: "Deluxe",
+              payment_options: {
+                payment_types: [
+                  {
+                    type: "deposit",
+                    amount: "2100.00",
+                    show_amount: "2600.00",
+                    currency_code: "EUR",
+                    show_currency_code: "EUR",
+                    commission_info: { charge: { amount_net: "2100.00", amount_gross: "2600.00", amount_commission: "500.00" } },
+                  },
+                ],
+              },
+            },
+            {
+              book_hash: "h-king",
+              room_name: "Superior Room King",
+              payment_options: {
+                payment_types: [
+                  {
+                    type: "deposit",
+                    amount: "1874.00",
+                    show_amount: "2425.00",
+                    currency_code: "EUR",
+                    show_currency_code: "EUR",
+                    tax_data: { taxes: [{ name: "city_tax", included_by_supplier: false, amount: "31.86", currency_code: "EUR" }] },
+                    commission_info: {
+                      show: { amount_gross: "2425.00", amount_net: "1874.00", amount_commission: "551.00" },
+                      charge: { amount_gross: "2425.00", amount_net: "1874.00", amount_commission: "551.00" },
+                    },
+                  },
+                ],
+              },
+            },
+          ],
+        },
+      ],
+    },
+    { paymentType: "deposit", marginPercent: 12 }
+  );
+  const king = cards[0].rates[0];
+  assert.equal(king.room_name, "Superior Room King");
+  assert.equal(king.net_amount, "1874.00");
+  assert.equal(king.amount, "1874.00");
+  assert.equal(king.show_amount, "2425.00");
+  assert.equal(king.excluded_taxes[0].amount, "31.86");
+  assert.equal(king.sell_amount, "2098.88");
+  const view = presentHotels(cards);
+  assert.equal(view.hotels[0].tarifs[0].net, "1874.00");
+  assert.equal(view.hotels[0].tarifs[0].debit, "1874.00");
 });

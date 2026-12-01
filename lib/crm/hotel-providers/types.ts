@@ -35,6 +35,9 @@ export type NormalizedMoney = {
   totalInclusiveCents: number;
   /** Chaîne d’origine quand le fournisseur l’envoie. Expedia : ne pas la réarrondir. */
   totalInclusive?: string;
+  /** Prix public recommandé. N’entre pas dans la comparaison. */
+  retailCents?: number | null;
+  retail?: string;
   currency: string;
   baseRateCents: number | null;
   taxesAndServiceFeesCents: number | null;

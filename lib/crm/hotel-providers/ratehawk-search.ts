@@ -84,9 +84,15 @@ export async function searchRatehawkRates(input: {
       hotel.hid
     );
     if (!rate || name === "Hôtel") continue;
-    const total = cents(rate.show_amount || rate.amount);
+    const net = rate.net_amount || rate.amount;
+    const total = cents(net);
     if (total == null || total <= 0) continue;
+    const retail = cents(rate.show_amount);
     const due = rate.excluded_taxes.reduce((sum, tax) => sum + (cents(tax.amount) || 0), 0);
+    const charge = rate.commission_info?.charge;
+    const commission = cents(typeof charge?.amount_commission === "number" ? charge.amount_commission.toFixed(2) : charge?.amount_commission);
+    const gross = cents(typeof charge?.amount_gross === "number" ? charge.amount_gross.toFixed(2) : charge?.amount_gross);
+    const commissionPct = commission != null && gross ? Math.round((commission / gross) * 10000) / 100 : null;
     rates.push({
       provider: "ratehawk",
       providerHotelId: String(hotel.hid),
@@ -99,11 +105,13 @@ export async function searchRatehawkRates(input: {
         coords: null,
       },
       room: { label: rate.room_name, images: fact?.image ? [fact.image] : hotel.images.slice(0, 1) },
-      currency: rate.show_currency_code || rate.currency_code || "EUR",
+      currency: rate.currency_code || "EUR",
       price: {
         totalInclusiveCents: total,
-        totalInclusive: rate.show_amount || rate.amount,
-        currency: rate.show_currency_code || "EUR",
+        totalInclusive: net,
+        retailCents: retail,
+        retail: rate.show_amount || undefined,
+        currency: rate.currency_code || "EUR",
         baseRateCents: null,
         taxesAndServiceFeesCents: null,
         dueAtPropertyCents: due || null,
@@ -112,12 +120,12 @@ export async function searchRatehawkRates(input: {
         payLaterCents: due,
       },
       agency: {
-        supplierCostCents: cents(rate.amount),
-        commissionPct: null,
-        commissionCents: null,
+        supplierCostCents: total,
+        commissionPct,
+        commissionCents: commission,
         markupCents: 0,
         discountCents: 0,
-        earningCents: null,
+        earningCents: commission,
         earningKind: "commission",
       },
       cancellation: {

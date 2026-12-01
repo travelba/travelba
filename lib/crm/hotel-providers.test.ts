@@ -106,13 +106,16 @@ test("le George V RateHawk rejoint la carte Little Emperors", () => {
         providerHotelId: "99",
         hotel: { name: "Four Seasons George V Hotel", city: "Paris" },
         price: {
-          totalInclusiveCents: 242500,
+          totalInclusiveCents: 187400,
+          totalInclusive: "1874.00",
+          retailCents: 242500,
+          retail: "2425.00",
           currency: "EUR",
           baseRateCents: null,
           taxesAndServiceFeesCents: null,
           dueAtPropertyCents: 3186,
           strikethroughCents: null,
-          payNowCents: 242500,
+          payNowCents: 187400,
           payLaterCents: 3186,
         },
       }),
@@ -120,6 +123,9 @@ test("le George V RateHawk rejoint la carte Little Emperors", () => {
   });
   assert.equal(folded.created.length, 0);
   assert.equal(folded.updates[0]?.compares.length, 2);
+  const ratehawk = folded.updates[0]?.compares.find((rate) => rate.label === "RateHawk");
+  assert.equal(ratehawk?.sellCents, 187400);
+  assert.equal(ratehawk?.dueAtPropertyCents, 3186);
   assert.equal(folded.updates[0]?.compares.some((rate) => rate.label === "RateHawk"), true);
   assert.equal(folded.updates[0]?.compares.some((rate) => rate.label === "Little Emperors"), true);
 });

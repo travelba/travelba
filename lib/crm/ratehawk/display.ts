@@ -496,6 +496,17 @@ export function readHotelFacts(
 export const CHARGE_EXPLANATION =
   "Le montant débité sur le dépôt est celui du contrat (amount). Le prix affiché est le montant renvoyé pour la devise demandée (show_amount). Les deux chiffres viennent de Ratehawk : l’agence ne convertit pas l’un dans l’autre.";
 
+export type CommissionAmounts = {
+  amount_gross?: string | number;
+  amount_net?: string | number;
+  amount_commission?: string | number;
+};
+
+export type CommissionInfo = {
+  show?: CommissionAmounts;
+  charge?: CommissionAmounts;
+};
+
 export type PaymentType = {
   type?: string;
   amount?: string;
@@ -505,6 +516,7 @@ export type PaymentType = {
   is_need_credit_card_data?: boolean;
   is_need_cvc?: boolean;
   tax_data?: { taxes?: unknown };
+  commission_info?: CommissionInfo;
   cancellation_penalties?: { policies?: Policy[]; free_cancellation_before?: string | null };
 };
 
@@ -513,10 +525,25 @@ export function pickPaymentType(types: PaymentType[] | null | undefined, _prefer
   return (types || []).find((row) => row.type === "deposit") ?? null;
 }
 
+function positiveMoney(value: unknown): string | null {
+  if (typeof value === "number" && Number.isFinite(value) && value > 0) return value.toFixed(2);
+  if (typeof value === "string" && value.trim()) {
+    const parsed = Number(value);
+    if (Number.isFinite(parsed) && parsed > 0) return value.trim();
+  }
+  return null;
+}
+
+/** Net agent : `commission_info.charge.amount_net`, sinon le `amount` du dépôt. Jamais `show_amount`. */
+export function agentNetAmount(payment: PaymentType | null): string | null {
+  return positiveMoney(payment?.commission_info?.charge?.amount_net) || positiveMoney(payment?.amount);
+}
+
 export function shownPrice(payment: PaymentType | null, margin: number) {
-  const net = payment?.show_amount || payment?.amount || null;
-  const currency = payment?.show_currency_code || payment?.currency_code || "";
+  const net = agentNetAmount(payment);
+  const currency = payment?.currency_code || "";
+  const retail = payment?.show_amount || null;
   const netNumber = net == null ? null : Number(net);
   const sell = netNumber != null && Number.isFinite(netNumber) ? sellFromNet(netNumber, margin) : null;
-  return { net, currency, sell };
+  return { net, currency, sell, retail };
 }
