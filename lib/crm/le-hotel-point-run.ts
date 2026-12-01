@@ -45,7 +45,7 @@ export async function rememberLeHotelPoints(points: LeHotelPoint[]) {
   for (const point of batch) {
     const { data, error } = await db
       .from("crm_le_hotels")
-      .update({ latitude: point.latitude, longitude: point.longitude })
+      .update({ latitude: point.latitude, longitude: point.longitude, coord_absent: false })
       .eq("le_hotel_id", point.id)
       .is("latitude", null)
       .select("le_hotel_id");
