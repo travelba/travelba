@@ -147,6 +147,7 @@ export function adminNavGroups(input: {
             { href: `${ADMIN_ROUTES.reglages}/billeterie`, label: "Frais de billeterie", icon: "airplane_ticket" },
             { href: "/admin/concierge", label: "Savoir du Concierge", icon: "menu_book" },
             { href: `${ADMIN_ROUTES.reglages}/hotels`, label: "Accès Hôtels", icon: "lock" },
+            { href: `${ADMIN_ROUTES.reglages}/liens-hotels`, label: "Liens d’hôtels", icon: "pin" },
             { href: `${ADMIN_ROUTES.reglages}/gmail`, label: "Diagnostic Gmail", icon: "activity" },
             ...(input.showExample
               ? [{ href: "/exemple", label: "Aperçu espace client", icon: "eye", newTab: true } satisfies AdminNavItem]

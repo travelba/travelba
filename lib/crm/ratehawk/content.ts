@@ -48,13 +48,22 @@ function capArray(value: unknown, limit: number) {
   return Array.isArray(value) ? value.slice(0, limit) : [];
 }
 
-/** Photos, textes et politiques lus par l’écran. Le reste du JSON ETG n’est pas stocké. */
+function coordinate(value: unknown, limit: number): number | null {
+  const number = typeof value === "number" ? value : typeof value === "string" && value.trim() ? Number(value) : Number.NaN;
+  if (!Number.isFinite(number) || Math.abs(number) > limit) return null;
+  return Math.round(number * 1e6) / 1e6;
+}
+
+/** Photos, textes, politiques et point GPS. Le reste du JSON ETG n’est pas stocké. */
 function storedRaw(raw: Record<string, unknown>) {
+  const latitude = coordinate(raw.latitude, 90);
+  const longitude = coordinate(raw.longitude, 180);
   return {
     images_ext: capArray(raw.images_ext, STORED_IMAGES),
     description_struct: raw.description_struct ?? null,
     amenity_groups: raw.amenity_groups ?? null,
     policy_struct: raw.policy_struct ?? null,
+    ...(latitude != null && longitude != null ? { latitude, longitude } : {}),
   };
 }
 

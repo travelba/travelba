@@ -115,6 +115,16 @@ test("la fiche stockée garde douze photos et les textes lus par l’écran", ()
   assert.equal((row.room_groups as { images: unknown[] }[])[0].images.length, 4);
 });
 
+test("la fiche stockée garde le point GPS quand ETG l’envoie", () => {
+  const row = hotelRecord({ hid: 11, name: "Alpina", latitude: 45.923, longitude: 6.869, images: [] }, "fr");
+  assert.ok(row);
+  const raw = row.raw as { latitude?: number; longitude?: number };
+  assert.equal(raw.latitude, 45.923);
+  assert.equal(raw.longitude, 6.869);
+  const bare = hotelRecord({ hid: 12, name: "Sans point" }, "fr");
+  assert.equal((bare?.raw as { latitude?: number }).latitude, undefined);
+});
+
 test("un curseur du bac à sable ne sert pas en production", () => {
   assert.deepEqual(cursorFor({ countries: [59, 189, 201], country_index: 1 }, "production"), { environment: "production" });
   assert.equal(cursorFor({ countries: [59, 189, 201], country_index: 1 }, "sandbox").country_index, 1);
