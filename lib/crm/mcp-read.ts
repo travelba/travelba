@@ -714,8 +714,10 @@ export async function readFicheClient(input: { id?: string; q?: string }, admin 
   const fidelite = loyaltyRead.error
     ? []
     : loyaltyLines((loyaltyRead.data || {}) as { loyalty?: LoyaltyMap | null; flying_blue?: string | null });
+  const home = await admin.from("crm_customers").select("city").eq("id", customer.id).maybeSingle();
   return {
     ...customerLine(customer),
+    ville_domicile: home.error ? null : (home.data as { city?: string | null } | null)?.city || null,
     fidelite,
     masquer_prix,
     zero_frais,
@@ -1002,8 +1004,12 @@ export async function readFicheDossier(input: { id?: string; reference?: string 
   } catch (err) {
     logRead("remise", err as { code?: string; message?: string });
   }
+  const home = booking.customer_id
+    ? await admin.from("crm_customers").select("city").eq("id", booking.customer_id).maybeSingle()
+    : { data: null, error: null };
   return {
     ...bookingLine(booking, names, amounts, companies),
+    ville_domicile: home.error ? null : (home.data as { city?: string | null } | null)?.city || null,
     remise,
     remises,
     en_charge: people.owner?.name ?? null,

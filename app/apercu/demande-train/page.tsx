@@ -279,7 +279,7 @@ export default function ApercuDemandeTrainPage() {
                   tarif: "non_remboursable",
                   journal: [{ at: "2026-11-27T09:20:00.000Z", texte: "Tu veux rester sur le 08h52 ? Dis-moi.", ia: true, kind: "aucun" }],
                 })}
-                bureau={{ pause: false, prise_en_main: false, ia: null, ia_globale: false, cle_openai: false }}
+                bureau={{ pause: false, prise_en_main: false, ia: null, ia_globale: false, cle_openai: false, telephone_test: "+33600000000" }}
               />
             </article>
             <Suivi

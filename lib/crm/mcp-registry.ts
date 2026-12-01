@@ -156,6 +156,7 @@ import { envoyerRestaurants, fileWhatsapp, partagerSejour, propositionConcierge 
 import { deposerModelesTrainWhatsapp, statutModelesTrainWhatsapp } from "@/lib/crm/mcp-train-templates";
 import {
   annulerDemandeTrain,
+  creerDemandeTrain,
   reproposerTarifTrain,
   piloterDemandeTrain,
   demandesTrain,
@@ -172,7 +173,7 @@ import { societeDepense } from "@/lib/crm/mcp-expense-company";
 import { attachPostedCredit, payerKindFromInput } from "@/lib/crm/attach-credit";
 
 /** Plafond = nombre d’outils. Le relever dans le même changement qu’un outil nouveau. */
-export const MCP_TOOL_CAP = 171;
+export const MCP_TOOL_CAP = 172;
 
 async function attachCreditFromRegistry(args: Record<string, unknown>) {
   const id = [args.id, args.mouvement_id].find((value) => typeof value === "string" && value.trim());
@@ -424,7 +425,7 @@ export const MCP_TOOLS: ToolDef[] = [
   {
     name: "fiche_client",
     description:
-      "Fiche d’un client : coordonnées, toutes les sociétés de facturation (societes : identifiant, raison sociale, SIRET, identifiant d’entreprise, TVA ou numéro fiscal, e-mail, adresse, code postal, ville, pays en code ISO, principale ; pas de téléphone sur la société), societe_partagee (raison sociale, rôle, mandat, quatre caractères du RIB au plus, membres et dépenses, sans carnet), encours (signe brut), pièces à échéance (type et date, jamais le numéro), fidelite (programme et numéro du titulaire), compagnons (lien et fidelite), masquer_prix (vrai si l’espace client ne reçoit plus les montants), zero_frais (vrai si cette fiche ne reçoit plus de frais automatiques), jumeaux (id et nom, accès séparés, mêmes dossiers). id ou q.",
+      "Fiche d’un client : coordonnées, ville_domicile (la ville de la fiche, vide si elle n’est pas connue), toutes les sociétés de facturation (societes : identifiant, raison sociale, SIRET, identifiant d’entreprise, TVA ou numéro fiscal, e-mail, adresse, code postal, ville, pays en code ISO, principale ; pas de téléphone sur la société), societe_partagee (raison sociale, rôle, mandat, quatre caractères du RIB au plus, membres et dépenses, sans carnet), encours (signe brut), pièces à échéance (type et date, jamais le numéro), fidelite (programme et numéro du titulaire), compagnons (lien et fidelite), masquer_prix (vrai si l’espace client ne reçoit plus les montants), zero_frais (vrai si cette fiche ne reçoit plus de frais automatiques), jumeaux (id et nom, accès séparés, mêmes dossiers). id ou q.",
     input: { id, q },
     run: (args: ToolArgs) => readFicheClient({ id: str(args, "id"), q: str(args, "q") }),
   },
@@ -451,7 +452,7 @@ export const MCP_TOOLS: ToolDef[] = [
   {
     name: "fiche_dossier",
     description:
-      "Un dossier : cartes (carte_id, villes puis code aéroport), voyageurs (voyageur_id et nom), statut non_visible, visible ou annule (statut_libelle : Non visible, Visible, Annulé). Un dossier archivé a etat Archivée. Société facturée (societe, paye_par), commission d’agence (commission_agence, commission_source, commission_appliquee), remises (id, libellé, type, quantité, prix ou pourcentage, montant en euros). qui s’en occupe (en_charge, null = à prendre ; cree_par ; intervenants). Chaque vol porte terminal, porte et enregistrement (statut, ouverture, par, alerte). carte_id sert à modifier_vol, à modifier_hotel et à enregistrement_en_ligne. voyageur_id sert à modifier_voyageur, modifier_vol, ajouter_voyageur et retirer_voyageur. id ou reference. Pas les contacts d’hôtel. Pas de passeport ni de MRZ.",
+      "Un dossier : cartes (carte_id, villes puis code aéroport), voyageurs (voyageur_id et nom), ville_domicile du client, statut non_visible, visible ou annule (statut_libelle : Non visible, Visible, Annulé). Un dossier archivé a etat Archivée. Société facturée (societe, paye_par), commission d’agence (commission_agence, commission_source, commission_appliquee), remises (id, libellé, type, quantité, prix ou pourcentage, montant en euros). qui s’en occupe (en_charge, null = à prendre ; cree_par ; intervenants). Chaque vol porte terminal, porte et enregistrement (statut, ouverture, par, alerte). carte_id sert à modifier_vol, à modifier_hotel et à enregistrement_en_ligne. voyageur_id sert à modifier_voyageur, modifier_vol, ajouter_voyageur et retirer_voyageur. id ou reference. Pas les contacts d’hôtel. Pas de passeport ni de MRZ.",
     input: {
       id,
       reference: z.string().trim().max(80).optional().describe("Référence du dossier"),
@@ -3051,13 +3052,36 @@ export const MCP_TOOLS: ToolDef[] = [
     name: "statut_modeles_train_whatsapp",
     openWorld: true,
     description:
-      "Statut d’approbation Meta des modèles WhatsApp train. pret vrai quand tous sont approuvés. Lecture seule. N’envoie aucun message.",
+      "Statut d’approbation Meta des modèles WhatsApp train. pret vrai quand les modèles soumis sont approuvés (train_accroche, train_classe, train_tarif, train_accord, train_modifier, train_billet). modeles_approuves les nomme. listes_session nomme train_horaires_aller_* et train_horaires_retour_* : elles restent hors Meta, une liste non soumise ne rend pas pret faux. Lecture seule. N’envoie aucun message.",
     run: (args) => statutModelesTrainWhatsapp(args),
+  },
+  {
+    name: "creer_demande_train",
+    write: true,
+    openWorld: true,
+    description:
+      "Crée une demande de train sur un dossier, comme le bouton Demande de train. dossier_id ou reference. depart (ville ou gare) et arrivee. date_aller, heure_aller_min (08:00 par défaut, « À partir de 8h »), date_retour, heure_retour_min (16:00 par défaut). aller_simple vrai pour un aller simple. voyageur_ids : défaut, tous les voyageurs du dossier. notes facultatives. telephone_test facultatif, forme +33700000000 : tous les WhatsApp de cette demande partent vers ce numéro, la fiche client ne change pas. Sans confirmer, aperçu : champs, placement, dates du séjour, destinataire WhatsApp. confirmer true crée la demande, n’envoie aucun WhatsApp, et prévient seulement le bot SNCF. Si la ville de domicile est inconnue, depart est obligatoire.",
+    input: {
+      dossier_id: z.string().trim().max(80).optional(),
+      reference: z.string().trim().max(40).optional(),
+      depart: z.string().trim().max(80).optional(),
+      arrivee: z.string().trim().max(80).optional(),
+      date_aller: z.string().trim().max(12).optional(),
+      heure_aller_min: z.string().trim().max(20).optional(),
+      date_retour: z.string().trim().max(12).optional(),
+      heure_retour_min: z.string().trim().max(20).optional(),
+      aller_simple: z.boolean().optional(),
+      voyageur_ids: z.array(z.string().trim().max(80)).max(12).optional(),
+      notes: z.string().trim().max(400).optional(),
+      telephone_test: z.string().trim().max(20).optional(),
+      confirmer: confirmOpt,
+    },
+    run: (args) => creerDemandeTrain(args),
   },
   {
     name: "demandes_train",
     description:
-      "Demandes de train en attente pour le bot SNCF : nouvelle, recherche en cours, prix à reconfirmer, choix reçu. statut facultatif pour filtrer.",
+      "Demandes de train ouvertes pour le bot SNCF. Sans filtre : nouvelle, recherche, propositions, en_attente, prix à reconfirmer, choix reçu. statut facultatif pour n’en garder qu’un (y compris commande ou annulee).",
     input: { statut: z.string().trim().max(40).optional() },
     run: (args) => demandesTrain(args),
   },
@@ -3134,7 +3158,7 @@ export const MCP_TOOLS: ToolDef[] = [
     write: true,
     openWorld: true,
     description:
-      "Actions sur une demande de train : relancer, reverifier, horaires, tarifs, pause, reprendre, annuler, changer, billets, message, prendre, rendre, ia, ia_globale. Sans confirmer, aperçu, rien n’est envoyé. confirmer true écrit et peut envoyer. Pause et prise en main coupent l’automatique et l’IA. L’IA n’achète pas et ne confirme pas à la place du client.",
+      "Actions sur une demande de train : relancer, reverifier, horaires, tarifs, pause, reprendre, annuler, changer, billets, message, prendre, rendre, ia, ia_globale, telephone. telephone pose ou retire telephone_test (vide pour retirer). L’aperçu donne destinataire, le numéro qui recevra le WhatsApp. Sans confirmer, rien n’est envoyé. confirmer true écrit et peut envoyer. Pause et prise en main coupent l’automatique et l’IA. L’IA n’achète pas et ne confirme pas à la place du client.",
     input: {
       demande_id: z.string().trim().max(80),
       action: z.string().trim().max(40),
@@ -3144,6 +3168,7 @@ export const MCP_TOOLS: ToolDef[] = [
       retour_date: z.string().trim().max(12).optional(),
       aller_creneau: z.string().trim().max(40).optional(),
       retour_creneau: z.string().trim().max(40).optional(),
+      telephone_test: z.string().trim().max(20).optional().describe("Pour l’action telephone. Vide retire le numéro de test."),
       confirmer: confirmOpt,
     },
     run: (args) => piloterDemandeTrain(args),

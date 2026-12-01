@@ -6,8 +6,12 @@ import { TRAIN_DESK_ACTIONS, type TrainDeskAction } from "./train-desk";
 import { loadTrainDeskRow, runTrainDesk } from "./train-desk-run";
 import { ageOnDate, partyHasChild, seatingPreference, TRAIN_STATUS_LABEL, type TrainStatus } from "./train-request";
 import { availableTrainFares } from "./train-fares";
-import { parseTrainOffers, planTrainAccord, planTrainCombinations, planTrainLegQuestion, quoteTotal, trainChoiceSummary, trainGreeting, trainUnavailableBody, type TrainOffer } from "./train-whatsapp";
+import { trainWhatsappRecipient } from "./train-phone";
+import { parseTrainOffers, planTrainAccord, planTrainCombinations, planTrainLegQuestion, quoteTotal, trainChoiceSummary, trainGreeting, trainUnavailableBody, type TrainOffer, type TrainPlan } from "./train-whatsapp";
 import { decodeUploadedBytes } from "./mcp-piece";
+import { createTrainRequest } from "./train-create";
+
+export const TRAIN_QUEUE_STATUSES = ["nouvelle", "recherche", "propositions", "en_attente", "prix_a_reconfirmer", "choix"] as const;
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const OPEN = ["nouvelle", "recherche", "propositions", "en_attente", "prix_a_reconfirmer", "choix"];
@@ -36,7 +40,16 @@ type Row = {
   prix_paye: number | null;
   suite: string | null;
   item_id: string | null;
+  telephone_test?: string | null;
 };
+
+async function outboundPhone(admin: SupabaseClient, row: { customer_id: string; telephone_test?: string | null }) {
+  const { data } = await admin.from("crm_customers").select("phone").eq("id", row.customer_id).maybeSingle();
+  return trainWhatsappRecipient({
+    telephone_test: row.telephone_test,
+    customer_phone: (data as { phone?: string | null } | null)?.phone,
+  });
+}
 
 function text(value: unknown) {
   return typeof value === "string" ? value.trim() : "";
@@ -63,7 +76,7 @@ export async function demandesTrain(input: Record<string, unknown>) {
   const admin = await db();
   const statut = text(input.statut);
   let query = admin.from("crm_train_requests").select("id, booking_id, status, depart_ville, arrivee_ville, aller_date, retour_date, placement, updated_at").order("updated_at", { ascending: false }).limit(40);
-  query = statut ? query.eq("status", statut) : query.in("status", ["nouvelle", "recherche", "prix_a_reconfirmer", "choix"]);
+  query = statut ? query.eq("status", statut) : query.in("status", [...TRAIN_QUEUE_STATUSES]);
   const { data, error } = await query;
   if (missing(error)) return { demandes: [], message: "La migration des demandes de train n’est pas appliquée." };
   if (error) throw new McpWriteError("Lecture impossible.");
@@ -162,6 +175,11 @@ export async function lireDemandeTrain(input: Record<string, unknown>) {
       email: (customer as { email?: string | null } | null)?.email || null,
       telephone: (customer as { phone?: string | null } | null)?.phone || null,
     },
+    telephone_test: row.telephone_test || null,
+    destinataire: trainWhatsappRecipient({
+      telephone_test: row.telephone_test,
+      customer_phone: (customer as { phone?: string | null } | null)?.phone,
+    }).numero || null,
     choix: row.classe
       ? {
           aller: row.aller[row.choix_aller ?? -1] || null,
@@ -220,9 +238,12 @@ export async function deposerPropositionsTrain(input: Record<string, unknown>) {
     offers: aller.offers,
     sessionOpen: false,
   });
+  const dest = await outboundPhone(admin, row);
   const preview = {
     demande_id: id,
     messages: [{ partie: "aller", texte: plan.corps }],
+    destinataire: dest.numero || null,
+    destinataire_test: dest.test,
     envoie: true as const,
     note: "Rien n’est acheté. L’accord du client viendra après la classe et le tarif.",
   };
@@ -246,12 +267,16 @@ export async function deposerPropositionsTrain(input: Record<string, unknown>) {
     if (error) throw new McpWriteError("Enregistrement impossible.");
     const { syncServiceCardStatus } = await import("./service-request");
     await syncServiceCardStatus(admin, id, "propositions");
-    const { data: personRow } = await admin.from("crm_customers").select("phone").eq("id", row.customer_id).maybeSingle();
-    const phone = (personRow as { phone?: string | null } | null)?.phone || "";
-    const { deliverTrainPlan } = await import("./train-send");
-    const sent = phone ? await deliverTrainPlan({ phone, plan }) : { ok: false as const, raison: "Téléphone absent" };
+    const sent = await sendTrainPlan(admin, row, plan);
     return { ecrit: true, envoye: sent.ok, ...(sent.ok ? { sid: sent.sid } : { raison: sent.raison }), ...preview };
   });
+}
+
+async function sendTrainPlan(admin: SupabaseClient, row: { customer_id: string; telephone_test?: string | null }, plan: TrainPlan) {
+  const dest = await outboundPhone(admin, row);
+  if (!dest.numero) return { ok: false as const, raison: dest.erreur || (dest.test ? "Numéro de test invalide." : "Téléphone absent"), sid: undefined };
+  const { deliverTrainPlan } = await import("./train-send");
+  return deliverTrainPlan({ phone: dest.numero, plan });
 }
 
 export async function signalerTrainIndisponible(input: Record<string, unknown>) {
@@ -259,20 +284,19 @@ export async function signalerTrainIndisponible(input: Record<string, unknown>) 
   const train = text(input.train).slice(0, 20);
   if (!UUID.test(id) || !train) throw new McpWriteError("Indiquez la demande et le train.");
   const corps = trainUnavailableBody(train);
-  return runIfConfirmed(input, { demande_id: id, texte: corps, statut: "recherche", envoie: true as const }, async () => {
-    const admin = await db();
+  const admin = await db();
+  const current = await load(admin, id);
+  const dest = await outboundPhone(admin, current);
+  return runIfConfirmed(
+    input,
+    { demande_id: id, texte: corps, statut: "recherche", destinataire: dest.numero || null, destinataire_test: dest.test, envoie: true as const },
+    async () => {
     const { error } = await admin
       .from("crm_train_requests")
       .update({ status: "recherche", step: "aller", choix_aller: null, choix_retour: null, classe: null, tarif: null, updated_at: new Date().toISOString() })
       .eq("id", id);
     if (error) throw new McpWriteError("Mise à jour impossible.");
-    const current = await load(admin, id);
-    const { data: personRow } = await admin.from("crm_customers").select("phone").eq("id", current.customer_id).maybeSingle();
-    const phone = (personRow as { phone?: string | null } | null)?.phone || "";
-    const { deliverTrainPlan } = await import("./train-send");
-    const sent = phone
-      ? await deliverTrainPlan({ phone, plan: { modele: "train_indisponible", corps } })
-      : { ok: false as const, raison: "Téléphone absent" };
+    const sent = await sendTrainPlan(admin, current, { modele: "train_indisponible", corps });
     return { ecrit: true, envoye: sent.ok, ...(sent.ok ? { sid: sent.sid } : { raison: sent.raison }), texte: corps };
   });
 }
@@ -349,8 +373,9 @@ export async function piloterDemandeTrain(input: Record<string, unknown>) {
     retour_date: text(input.retour_date),
     aller_creneau: text(input.aller_creneau),
     retour_creneau: text(input.retour_creneau),
+    telephone_test: text(input.telephone_test),
   });
-  return runIfConfirmed(input, { demande_id: id, action, texte: preview.texte, envoie: preview.envoie !== "aucun" }, async () => {
+  return runIfConfirmed(input, { demande_id: id, action, texte: preview.texte, envoie: preview.envoie !== "aucun", destinataire: preview.destinataire, destinataire_test: preview.destinataire_test }, async () => {
     const done = await runTrainDesk(admin, loaded.row, action as TrainDeskAction, {
       envoyer: true,
       texte: text(input.texte),
@@ -359,8 +384,9 @@ export async function piloterDemandeTrain(input: Record<string, unknown>) {
       retour_date: text(input.retour_date),
       aller_creneau: text(input.aller_creneau),
       retour_creneau: text(input.retour_creneau),
+      telephone_test: text(input.telephone_test),
     });
-    return { ecrit: true, demande_id: id, action, texte: done.texte, envoye: done.envoye, raison: "raison" in done ? done.raison : "" };
+    return { ecrit: true, demande_id: id, action, texte: done.texte, envoye: done.envoye, destinataire: done.destinataire, raison: "raison" in done ? done.raison : "" };
   });
 }
 
@@ -392,6 +418,7 @@ export async function reproposerTarifTrain(input: Record<string, unknown>) {
         total: quote.libelle,
       })
     : planTrainCombinations(fares);
+  const dest = await outboundPhone(admin, row);
   const preview = {
     demande_id: id,
     aller: aller.numero,
@@ -399,6 +426,8 @@ export async function reproposerTarifTrain(input: Record<string, unknown>) {
     combinaisons: fares.map((fare) => fare.titre),
     texte: plan.corps,
     boutons: plan.boutons || [],
+    destinataire: dest.numero || null,
+    destinataire_test: dest.test,
     envoie: true as const,
     note: seul
       ? "Un seul tarif : pas de question. Le récapitulatif part avec le prix. L’aller et le retour choisis restent."
@@ -420,10 +449,7 @@ export async function reproposerTarifTrain(input: Record<string, unknown>) {
     if (error) throw new McpWriteError("Mise à jour impossible.");
     const { syncServiceCardStatus } = await import("./service-request");
     await syncServiceCardStatus(admin, id, "propositions");
-    const { data: personRow } = await admin.from("crm_customers").select("phone").eq("id", row.customer_id).maybeSingle();
-    const phone = (personRow as { phone?: string | null } | null)?.phone || "";
-    const { deliverTrainPlan } = await import("./train-send");
-    const sent = phone ? await deliverTrainPlan({ phone, plan }) : { ok: false as const, raison: "Téléphone absent" };
+    const sent = await sendTrainPlan(admin, row, plan);
     return { ecrit: true, envoye: sent.ok, ...(sent.ok ? { sid: sent.sid } : { raison: sent.raison }), ...preview };
   });
 }
@@ -441,5 +467,51 @@ export async function annulerDemandeTrain(input: Record<string, unknown>) {
     await syncServiceCardStatus(admin, id, "annulee");
     await notifyTrainBot({ evenement: "refus", demande_id: id, dossier_id: row.booking_id });
     return { ecrit: true, statut: "annulee" };
+  });
+}
+
+export async function creerDemandeTrain(input: Record<string, unknown>) {
+  const dossier = text(input.dossier_id);
+  const reference = text(input.reference);
+  if (!dossier && !reference) throw new McpWriteError("Indiquez le dossier.");
+  const admin = await db();
+  const column = UUID.test(dossier) ? "id" : "reference";
+  const value = UUID.test(dossier) ? dossier : reference || dossier;
+  const found = await admin.from("crm_bookings").select("id").eq(column, value).limit(2);
+  const rows = (found.data || []) as { id: string }[];
+  if (found.error || rows.length !== 1) throw new McpWriteError("Dossier introuvable.");
+  const ids = Array.isArray(input.voyageur_ids) ? input.voyageur_ids.map((value) => text(value)).filter(Boolean) : [];
+  const created = await createTrainRequest(admin, {
+    bookingId: rows[0].id,
+    depart: text(input.depart),
+    arrivee: text(input.arrivee),
+    allerDate: text(input.date_aller),
+    retourDate: text(input.date_retour),
+    allerCreneau: text(input.heure_aller_min) || "08:00",
+    retourCreneau: text(input.heure_retour_min) || "16:00",
+    simple: input.aller_simple === true,
+    voyageurIds: ids,
+    notes: text(input.notes),
+    telephoneTest: text(input.telephone_test),
+    write: false,
+  });
+  if ("error" in created) throw new McpWriteError(created.error || "Enregistrement impossible.");
+  return runIfConfirmed(input, { ...created.preview, envoie: false as const }, async () => {
+    const written = await createTrainRequest(admin, {
+      bookingId: rows[0].id,
+      depart: text(input.depart),
+      arrivee: text(input.arrivee),
+      allerDate: text(input.date_aller),
+      retourDate: text(input.date_retour),
+      allerCreneau: text(input.heure_aller_min) || "08:00",
+      retourCreneau: text(input.heure_retour_min) || "16:00",
+      simple: input.aller_simple === true,
+      voyageurIds: ids,
+      notes: text(input.notes),
+      telephoneTest: text(input.telephone_test),
+      write: true,
+    });
+    if ("error" in written) throw new McpWriteError(written.error || "Enregistrement impossible.");
+    return written;
   });
 }

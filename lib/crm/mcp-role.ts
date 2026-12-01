@@ -161,6 +161,7 @@ export const MCP_TOOL_GATES: Record<string, McpToolGate> = {
   envoyer_restaurants: "message_client",
   deposer_modeles_train_whatsapp: "change_settings",
   statut_modeles_train_whatsapp: "agency",
+  creer_demande_train: "message_client",
   demandes_train: "agency",
   lire_demande_train: "agency",
   prendre_demande_train: "edit_dossiers",

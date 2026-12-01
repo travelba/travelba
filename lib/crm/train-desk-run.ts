@@ -8,6 +8,7 @@ import { planTrainDesk, type TrainDeskAction, type TrainDeskRow } from "./train-
 import { productionOnlySecret } from "./preview-secrets";
 import { sendContentTemplate } from "./whatsapp";
 import { freeMessageSignedPath } from "./free-message-link";
+import { trainWhatsappRecipient } from "./train-phone";
 
 export async function loadTrainDeskRow(admin: SupabaseClient, id: string, bookingId?: string) {
   let query = admin.from("crm_train_requests").select("*").eq("id", id);
@@ -22,35 +23,40 @@ export async function runTrainDesk(
   admin: SupabaseClient,
   row: TrainDeskRow & { customer_id: string },
   action: TrainDeskAction,
-  extra: { texte?: string; ia?: boolean | null; aller_date?: string; retour_date?: string; aller_creneau?: string; retour_creneau?: string; envoyer?: boolean }
+  extra: { texte?: string; ia?: boolean | null; aller_date?: string; retour_date?: string; aller_creneau?: string; retour_creneau?: string; telephone_test?: string; envoyer?: boolean }
 ) {
   const [{ data: person }, { data: last }] = await Promise.all([
     admin.from("crm_customers").select("first_name, phone").eq("id", row.customer_id).maybeSingle(),
     admin.from("crm_whatsapp_messages").select("created_at").eq("customer_id", row.customer_id).eq("direction", "inbound").order("created_at", { ascending: false }).limit(1),
   ]);
   const prenom = (person as { first_name?: string | null } | null)?.first_name || "";
-  const phone = (person as { phone?: string | null } | null)?.phone || "";
+  const customerPhone = (person as { phone?: string | null } | null)?.phone || "";
+  const testSource = action === "telephone" ? extra.telephone_test || "" : row.telephone_test;
+  const dest = trainWhatsappRecipient({ telephone_test: testSource, customer_phone: customerPhone });
+  const phone = dest.numero;
   const inbound = ((last || []) as { created_at?: string }[])[0]?.created_at || null;
   const plan = planTrainDesk(row, action, { ...extra, prenom, sessionOuverte: sessionWindowOpenNow(inbound) });
+  const marked = { ...plan, destinataire: phone || null, destinataire_test: dest.test };
   if (action === "ia_globale") {
-    if (!extra.envoyer) return { ...plan, envoye: false as const };
+    if (!extra.envoyer) return { ...marked, envoye: false as const };
     const actif = extra.ia !== false;
     const existing = await admin.from("crm_integrations").select("id").eq("provider", "train-ia").maybeSingle();
     const id = (existing.data as { id?: string } | null)?.id;
     if (id) await admin.from("crm_integrations").update({ extra: { actif }, updated_at: new Date().toISOString() }).eq("id", id);
     else await admin.from("crm_integrations").insert({ provider: "train-ia", extra: { actif } });
-    return { ...plan, envoye: false as const };
+    return { ...marked, envoye: false as const };
   }
-  if (!extra.envoyer) return { ...plan, envoye: false as const };
+  if (!extra.envoyer) return { ...marked, envoye: false as const };
+  if (action === "telephone" && !("telephone_test" in plan.patch)) return { ...marked, envoye: false as const, raison: plan.texte };
   const { error } = await admin.from("crm_train_requests").update({ ...plan.patch, updated_at: new Date().toISOString() }).eq("id", row.id);
-  if (error) return { ...plan, envoye: false as const, raison: "Enregistrement impossible." };
+  if (error) return { ...marked, envoye: false as const, raison: "Enregistrement impossible." };
   if (plan.bot) await notifyTrainBot({ evenement: plan.bot, demande_id: row.id, dossier_id: row.booking_id });
   if (typeof plan.patch.status === "string") {
     const { syncServiceCardStatus } = await import("./service-request");
     await syncServiceCardStatus(admin, row.id, plan.patch.status);
   }
-  let raison = "";
-  if (phone && plan.envoie === "accroche") {
+  let raison = dest.erreur || "";
+  if (!raison && phone && plan.envoie === "accroche") {
     const sent = await deliverTrainPlan({
       phone,
       plan: planTrainAccroche({ prenom: trainGreeting({ firstName: prenom }), route: `${row.depart_ville} → ${row.arrivee_ville}` }),
@@ -70,7 +76,7 @@ export async function runTrainDesk(
   } else if (plan.envoie === "billets") {
     raison = await resendTrainTicket(admin, row, phone);
   }
-  return { ...plan, envoye: !raison, ...(raison ? { raison } : {}) };
+  return { ...marked, envoye: !raison, ...(raison ? { raison } : {}) };
 }
 
 function planTrainAccroche(input: { prenom: string; route: string }) {

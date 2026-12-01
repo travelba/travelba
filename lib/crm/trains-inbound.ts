@@ -6,6 +6,7 @@ import { appendTrainJournal, trainAutomationOff, trainIaEnabled } from "./train-
 import { availableTrainFares } from "./train-fares";
 import { nextTrainTurn, planTrainCombinations, trainGreeting, type TrainChoiceState, type TrainOffer } from "./train-whatsapp";
 import { deliverTrainPlan } from "./train-send";
+import { trainWhatsappRecipient } from "./train-phone";
 
 type RequestRow = TrainChoiceState & {
   id: string;
@@ -19,6 +20,7 @@ type RequestRow = TrainChoiceState & {
   prise_en_main?: boolean | null;
   ia?: boolean | null;
   journal?: unknown;
+  telephone_test?: string | null;
 };
 
 function missing(error: { code?: string; message?: string } | null) {
@@ -29,6 +31,25 @@ function missing(error: { code?: string; message?: string } | null) {
 export async function captureTrainReply(admin: SupabaseClient, params: URLSearchParams) {
   const phone = phoneFromWhatsapp(params.get("From"));
   if (!phone) return { handled: false as const };
+  const tested = await admin
+    .from("crm_train_requests")
+    .select("*")
+    .eq("telephone_test", phone)
+    .in("status", ["propositions", "en_attente", "prix_a_reconfirmer", "commande"])
+    .order("updated_at", { ascending: false })
+    .limit(1);
+  if (!missing(tested.error) && tested.data?.length) {
+    const row = tested.data[0] as RequestRow;
+    const person = await admin.from("crm_customers").select("id, first_name, last_name, sex, phone").eq("id", row.customer_id).maybeSingle();
+    const customer = (person.data || { id: row.customer_id, first_name: null, last_name: null, sex: null, phone: null }) as {
+      id: string;
+      first_name: string | null;
+      last_name: string | null;
+      sex: string | null;
+      phone?: string | null;
+    };
+    return continueTrainReply(admin, row, customer, params);
+  }
   const [primary, secondary] = await Promise.all([
     admin.from("crm_customers").select("id, first_name, last_name, sex").eq("phone", phone),
     admin.from("crm_customers").select("id, first_name, last_name, sex").eq("phone_secondary", phone),
@@ -52,6 +73,17 @@ export async function captureTrainReply(admin: SupabaseClient, params: URLSearch
     .limit(1);
   if (missing(open.error) || !open.data?.length) return { handled: false as const };
   const row = open.data[0] as RequestRow;
+  return continueTrainReply(admin, row, { ...customer, phone }, params);
+}
+
+async function continueTrainReply(
+  admin: SupabaseClient,
+  row: RequestRow,
+  customer: { first_name: string | null; last_name: string | null; sex: string | null; phone?: string | null },
+  params: URLSearchParams
+) {
+  const outbound = trainWhatsappRecipient({ telephone_test: row.telephone_test, customer_phone: customer.phone });
+  const phone = outbound.numero;
   if (trainAutomationOff(row)) return { handled: true as const, action: "pause" as const };
   const turn = nextTrainTurn({
     state: {

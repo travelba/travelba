@@ -9,6 +9,7 @@ export type TrainDeskState = {
   ia: boolean | null;
   ia_globale: boolean;
   cle_openai: boolean;
+  telephone_test?: string | null;
 };
 
 const ACTIONS: { id: TrainDeskAction; label: string }[] = [
@@ -35,6 +36,7 @@ export function TrainRequestDesk({
   state: TrainDeskState;
   preview?: boolean;
 }) {
+  const [testPhone, setTestPhone] = useState(state.telephone_test || "");
   const [note, setNote] = useState("");
   const [texte, setTexte] = useState("");
   const [busy, setBusy] = useState(false);
@@ -96,6 +98,26 @@ export function TrainRequestDesk({
           className="h-7 rounded-full bg-white px-2 text-[11px] font-semibold text-muted ring-1 ring-[var(--border)] disabled:opacity-50"
         >
           IA globale {state.ia_globale ? "ouverte" : "fermée"}
+        </button>
+      </div>
+      <div className="mt-1.5 flex flex-wrap items-center gap-1.5">
+        {testPhone.trim().startsWith("+") || state.telephone_test ? (
+          <span className="rounded-full bg-[var(--admin-navy)] px-2 py-0.5 text-[10px] font-bold tracking-wide text-white">TEST</span>
+        ) : null}
+        <input
+          aria-label="Numéro de test"
+          value={testPhone}
+          onChange={(event) => setTestPhone(event.target.value)}
+          placeholder="Numéro de test, +337…"
+          className="h-8 min-w-0 flex-1 rounded-lg border border-[var(--border)] bg-white px-2 text-xs text-[var(--admin-navy)] outline-none"
+        />
+        <button
+          type="button"
+          disabled={busy}
+          onClick={() => void run("telephone", { telephone_test: testPhone.trim() })}
+          className="h-8 shrink-0 rounded-full bg-white px-2 text-[11px] font-semibold text-[var(--admin-navy)] ring-1 ring-[var(--border)] disabled:opacity-50"
+        >
+          Enregistrer
         </button>
       </div>
       <div className="mt-1.5 flex gap-1.5">
