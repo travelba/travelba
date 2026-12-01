@@ -36,7 +36,7 @@ export async function POST(request: Request) {
     const rows = [];
     for (const id of selected) {
       const profile = EXPEDIA_PROFILES[id];
-      const environments = id === "616820" ? (["hotel_package", "hotel_only"] as const) : ([profile.salesEnvironment] as const);
+      const environments = profile.salesEnvironments;
       for (const salesChannel of channels(id)) {
         for (const salesEnvironment of environments) {
           try {

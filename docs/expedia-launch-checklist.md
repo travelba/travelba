@@ -12,9 +12,9 @@ Captures : `staging-admin-hotels-bar.png` (barre, case package, 3DS, conditions 
 |---|---|---|---|
 | 616818 | B2B_HC_SA_MOD_CORP | virtual_card | — |
 | 616819 | B2B_HC_SA_MOD_LEISURE | virtual_card | — |
-| 616820 | B2B_VCC_SA_PKG_MOD_CORP | virtual_card | Nommé CORP, `travel_purpose=leisure` dans le mail |
+| 616820 | B2B_VCC_SA_PKG_MOD_CORP | virtual_card | Confirmé le 1er décembre : leisure ou business, hotel_only ou hotel_package |
 | 616821 | B2C_HC_SA_MOD_MOB_CORP | customer_card | — |
-| 616822 | B2C_HC_SA_MOD_MOB_LEISURE | customer_card | POS recopié `…_CORP` |
+| 616822 | B2C_HC_SA_MOD_MOB_LEISURE | customer_card | Confirmé le 1er décembre : POS `B2C_HC_SA_MOD_MOB_LEISURE` |
 
 Fichier : `lib/crm/expedia/profiles.ts`. La recherche agence envoie 616819. Le client envoie 616822 (`mobile_web` si l’écran est mobile).
 
@@ -78,8 +78,15 @@ La carte du book test est l’exemple public de la doc Rapid (Visa de test, 12/2
 
 ## Questions pour Expedia
 
-1. Le POS de 616822 dans le mail est celui de 616821 (`B2C_HC_SA_MOD_MOB_CORP`). Quel POS pour le loisir ?
-2. 616820 est nommé CORP et le mail impose `travel_purpose=leisure`. Quelle valeur garder ?
+Clara a répondu le 1er décembre 2026 (ticket 2267726) :
+
+1. Le POS de 616822 est `B2C_HC_SA_MOD_MOB_LEISURE`. Canaux `website`, `mobile_web` et `mobile_app`. `payment_terms=B2C_CC`, `rate_option=member`, `sales_environment=hotel_only`, `travel_purpose=leisure`, `filter=property_collect`. Le book envoie `payments.type=customer_card`.
+2. 616820 sert au loisir et au corporate. `travel_purpose=leisure` hors dossier société, `business` si le client est une société. `payment_terms=PREPAY_VCC`, `sales_channel=agent_tool`, `rate_option=member`, `sales_environment=hotel_only` ou `hotel_package`, `filter=expedia_collect`. Le book envoie `payments.type=virtual_card`.
+
+Les journaux `docs/expedia-cert-logs/` ont été pris avant cette confirmation. Le shop 616822 y envoie encore le POS `…_CORP`. Le shop 616820 y envoie `travel_purpose=leisure`.
+
+Reste ouvert :
+
 3. Qui émet la VCC réelle (Pliant, Conferma, autre) ? Quels champs `additional_handling` sont obligatoires ? L’exemple Visa de la doc suffit-il pour le test ?
 4. Pour la carte voyageur, quel corps termine `complete_payment_session` en test, et où est le lien de lecture / annulation ? Le PUT avec `encoded_challenge_result` répond 400.
 5. `reservations@travelba.fr` est-il le contact surveillé à enregistrer ?

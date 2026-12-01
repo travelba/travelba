@@ -1,9 +1,12 @@
 /**
- * Profils Rapid transmis par Clara Ortega le 30 novembre 2026 (ticket 2267726).
- * Deux valeurs sont celles du mail, en attendant confirmation : voir `pending`.
+ * Profils Rapid. Clara Ortega, ticket 2267726 : mail du 30 novembre,
+ * confirmation du 1er décembre pour 616820 et 616822.
  */
 
 export type ExpediaProfileId = "616818" | "616819" | "616820" | "616821" | "616822";
+
+export type ExpediaTravelPurpose = "business" | "leisure";
+export type ExpediaSalesEnvironment = "hotel_only" | "hotel_package";
 
 export type ExpediaProfile = {
   id: ExpediaProfileId;
@@ -13,11 +16,15 @@ export type ExpediaProfile = {
   paymentTerms: "B2B_VCC" | "PREPAY_VCC" | "B2C_CC";
   salesChannel: "agent_tool" | "website" | "mobile_web" | "mobile_app";
   rateOption: "member";
-  salesEnvironment: "hotel_only" | "hotel_package";
-  travelPurpose: "business" | "leisure";
+  salesEnvironment: ExpediaSalesEnvironment;
+  /** Environnements admis. Le premier est celui du shop par défaut. */
+  salesEnvironments: ExpediaSalesEnvironment[];
+  travelPurpose: ExpediaTravelPurpose;
+  /** Motifs admis. Hors dossier société, le premier sert. */
+  travelPurposes: ExpediaTravelPurpose[];
   filter: "property_collect" | "expedia_collect";
   paymentType: "virtual_card" | "customer_card";
-  /** Null si le mail est cohérent. Sinon, le point à faire confirmer. */
+  /** Null si Clara a confirmé le profil. */
   pending: string | null;
 };
 
@@ -31,7 +38,9 @@ export const EXPEDIA_PROFILES: Record<ExpediaProfileId, ExpediaProfile> = {
     salesChannel: "agent_tool",
     rateOption: "member",
     salesEnvironment: "hotel_only",
+    salesEnvironments: ["hotel_only"],
     travelPurpose: "business",
+    travelPurposes: ["business"],
     filter: "property_collect",
     paymentType: "virtual_card",
     pending: null,
@@ -45,7 +54,9 @@ export const EXPEDIA_PROFILES: Record<ExpediaProfileId, ExpediaProfile> = {
     salesChannel: "agent_tool",
     rateOption: "member",
     salesEnvironment: "hotel_only",
+    salesEnvironments: ["hotel_only"],
     travelPurpose: "leisure",
+    travelPurposes: ["leisure"],
     filter: "property_collect",
     paymentType: "virtual_card",
     pending: null,
@@ -59,10 +70,12 @@ export const EXPEDIA_PROFILES: Record<ExpediaProfileId, ExpediaProfile> = {
     salesChannel: "agent_tool",
     rateOption: "member",
     salesEnvironment: "hotel_package",
+    salesEnvironments: ["hotel_package", "hotel_only"],
     travelPurpose: "leisure",
+    travelPurposes: ["leisure", "business"],
     filter: "expedia_collect",
     paymentType: "virtual_card",
-    pending: "Nommé CORP, le mail impose travel_purpose=leisure.",
+    pending: null,
   },
   "616821": {
     id: "616821",
@@ -73,7 +86,9 @@ export const EXPEDIA_PROFILES: Record<ExpediaProfileId, ExpediaProfile> = {
     salesChannel: "website",
     rateOption: "member",
     salesEnvironment: "hotel_only",
+    salesEnvironments: ["hotel_only"],
     travelPurpose: "business",
+    travelPurposes: ["business"],
     filter: "property_collect",
     paymentType: "customer_card",
     pending: null,
@@ -82,15 +97,17 @@ export const EXPEDIA_PROFILES: Record<ExpediaProfileId, ExpediaProfile> = {
     id: "616822",
     code: "B2C_HC_SA_MOD_MOB_LEISURE",
     audience: "client",
-    partnerPointOfSale: "B2C_HC_SA_MOD_MOB_CORP",
+    partnerPointOfSale: "B2C_HC_SA_MOD_MOB_LEISURE",
     paymentTerms: "B2C_CC",
     salesChannel: "website",
     rateOption: "member",
     salesEnvironment: "hotel_only",
+    salesEnvironments: ["hotel_only"],
     travelPurpose: "leisure",
+    travelPurposes: ["leisure"],
     filter: "property_collect",
     paymentType: "customer_card",
-    pending: "Le mail recopie le POS de 616821 (…_CORP) pour le profil loisir.",
+    pending: null,
   },
 };
 
@@ -106,12 +123,28 @@ export function profileForSearch(input: { audience: "client" | "agent"; mobile: 
   return { ...leisure, salesChannel: "mobile_web" };
 }
 
-export function applyExpediaProfile(query: URLSearchParams, profile: ExpediaProfile) {
+/** 616820 : business si le dossier est au nom d’une société, sinon leisure. Les autres profils ont un seul motif. */
+export function expediaTravelPurpose(profile: ExpediaProfile, corporate = false): ExpediaTravelPurpose {
+  if (corporate && profile.travelPurposes.includes("business")) return "business";
+  if (!corporate && profile.travelPurposes.includes("leisure")) return "leisure";
+  return profile.travelPurpose;
+}
+
+export function applyExpediaProfile(
+  query: URLSearchParams,
+  profile: ExpediaProfile,
+  options?: { corporate?: boolean; travelPurpose?: ExpediaTravelPurpose }
+) {
+  const requested = options?.travelPurpose;
+  const purpose =
+    requested && profile.travelPurposes.includes(requested)
+      ? requested
+      : expediaTravelPurpose(profile, Boolean(options?.corporate));
   query.set("partner_point_of_sale", profile.partnerPointOfSale);
   query.set("payment_terms", profile.paymentTerms);
   query.set("sales_channel", profile.salesChannel);
   query.set("rate_option", profile.rateOption);
   query.set("sales_environment", profile.salesEnvironment);
-  query.set("travel_purpose", profile.travelPurpose);
+  query.set("travel_purpose", purpose);
   query.set("filter", profile.filter);
 }
