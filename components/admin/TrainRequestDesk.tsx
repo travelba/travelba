@@ -19,6 +19,7 @@ const ACTIONS: { id: TrainDeskAction; label: string }[] = [
   { id: "tarifs", label: "Tarifs" },
   { id: "pause", label: "Pause" },
   { id: "reprendre", label: "Reprendre" },
+  { id: "reinitialiser", label: "Recommencer" },
   { id: "annuler", label: "Annuler" },
   { id: "billets", label: "Renvoyer les billets" },
   { id: "prendre", label: "Prendre la main" },

@@ -1,5 +1,5 @@
 import { normalizeTrainTestPhone } from "./train-phone";
-import { trainAccrocheBody, trainGreeting, type TrainOffer } from "./train-whatsapp";
+import { trainAccrocheBody, trainGreeting, trainListRoute, type TrainOffer } from "./train-whatsapp";
 import type { TrainBotEvent } from "./train-bot";
 import { appendTrainJournal, readTrainJournal, type TrainJournalEntry } from "./train-journal";
 
@@ -19,6 +19,8 @@ export const TRAIN_DESK_ACTIONS = [
   "ia",
   "ia_globale",
   "telephone",
+  "reinitialiser",
+  "reset",
 ] as const;
 
 export type TrainDeskAction = (typeof TRAIN_DESK_ACTIONS)[number];
@@ -96,7 +98,9 @@ export function planTrainDesk(
       ? line
         ? `Petit rappel : ${line}. Dis-moi si tu veux changer.`
         : "Je te remets les horaires dès que tu réponds."
-      : trainAccrocheBody().replace("{{1}}", trainGreeting({ firstName: extra.prenom })).replace("{{2}}", `${row.depart_ville} → ${row.arrivee_ville}`);
+      : trainAccrocheBody()
+          .replace("{{1}}", trainGreeting({ firstName: extra.prenom }))
+          .replace("{{2}}", trainListRoute(row.aller, row.depart_ville, row.arrivee_ville));
     const journal = note(row, "Relance du client.", "relance");
     return { ...base, envoie: extra.sessionOuverte ? "rappel" : "accroche", texte, journal, patch: { journal } };
   }
@@ -181,6 +185,30 @@ export function planTrainDesk(
   if (action === "rendre") {
     const journal = note(row, "Main rendue.", "main");
     return { ...base, texte: "Main rendue.", journal, patch: { prise_en_main: false, journal } };
+  }
+  if (action === "reinitialiser" || action === "reset") {
+    const journal = note(row, "Propositions et choix effacés. La demande repart en recherche. Le numéro de test reste.", "reset");
+    return {
+      ...base,
+      bot: "recherche",
+      texte: "La demande repart en recherche, sans les trains déjà proposés. Le numéro de test reste.",
+      journal,
+      patch: {
+        status: "recherche",
+        step: "aller",
+        choix_aller: null,
+        choix_retour: null,
+        classe: null,
+        tarif: null,
+        aller: [],
+        retour: [],
+        prix_annonce: null,
+        ambigu_compte: 0,
+        besoin_agence: false,
+        horaire_leg: null,
+        journal,
+      },
+    };
   }
   if (action === "telephone") {
     const raw = (extra.telephone_test || "").trim();

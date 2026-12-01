@@ -3088,7 +3088,7 @@ export const MCP_TOOLS: ToolDef[] = [
   {
     name: "lire_demande_train",
     description:
-      "Tout le nécessaire pour acheter : itinéraire, dates, créneaux, placement, voyageurs (nom de la pièce, naissance, âge, carte SNCF), e-mail et téléphone du client. Pas de numéro de carte bancaire. Paiement : creer_carte_pliant avec trois_ds faux. carte_arrivee n’est pas ce paiement.",
+      "Tout le nécessaire pour acheter : itinéraire, dates, créneaux, placement, voyageurs (nom de la pièce, naissance, âge, carte SNCF), e-mail et téléphone du client. Pas de numéro de carte bancaire. Paiement : creer_carte_pliant avec trois_ds true, SNCF Connect exige le 3DS. carte_arrivee n’est pas ce paiement.",
     input: { demande_id: z.string().trim().max(80) },
     run: (args) => lireDemandeTrain(args),
   },
@@ -3104,11 +3104,20 @@ export const MCP_TOOLS: ToolDef[] = [
     write: true,
     openWorld: true,
     description:
-      "Dépose les trains aller et retour. Au moins 3 trains par sens, 9 au plus (10 boutons avec Autres horaires). Moins de 3 est refusé. Sans confirmer, aperçu. confirmer true enregistre et envoie les boutons de l’aller si TWILIO_CONTENT_TRAIN_HORAIRES_ALLER_N est posé. Ensuite le retour s’il y en a un, la classe, puis le tarif seulement s’il en existe plusieurs pour cette classe sur les trains choisis. Le choix se fait en cliquant un bouton. Rien n’est acheté ici.",
+      "Dépose les trains aller et retour. Au moins 3 trains par sens, 9 au plus (10 boutons avec Autres horaires). Moins de 3 est refusé. Le message au client nomme les gares des propositions, pas la ville demandée si elle diffère. segments peut porter la suite (Lausanne → Montreux → Gstaad). prix : {\"2nde\": {\"non_remboursable\": n, \"flex\": n}, \"1ere\": {\"non_remboursable\": n, \"flex\": n}}. Une autre clé, ou un nombre seul, est refusée. Sans confirmer, aperçu. confirmer true enregistre et envoie les boutons de l’aller si TWILIO_CONTENT_TRAIN_HORAIRES_ALLER_N est posé. Ensuite le retour s’il y en a un, la classe, puis le tarif seulement s’il en existe plusieurs pour cette classe sur les trains choisis. Le choix se fait en cliquant un bouton. Rien n’est acheté ici.",
     input: {
       demande_id: z.string().trim().max(80),
-      aller: z.array(z.record(z.string(), z.unknown())).max(9),
-      retour: z.array(z.record(z.string(), z.unknown())).max(9).optional(),
+      aller: z
+        .array(z.record(z.string(), z.unknown()))
+        .max(9)
+        .describe(
+          'Trains. numero, depart_gare, arrivee_gare, date AAAA-MM-JJ, heure_depart, heure_arrivee. segments facultatif : liste {depart_gare, arrivee_gare, numero, transporteur, heure_depart, heure_arrivee} pour la correspondance finale. prix obligatoire dans cette forme : {"2nde": {"non_remboursable": n, "flex": n}, "1ere": {"non_remboursable": n, "flex": n}}. 2de et 1re sont acceptés comme alias. Toute autre clé est refusée.'
+        ),
+      retour: z
+        .array(z.record(z.string(), z.unknown()))
+        .max(9)
+        .optional()
+        .describe("Même forme que aller, y compris prix {2nde, 1ere} et segments."),
       confirmer: confirmOpt,
     },
     run: (args) => deposerPropositionsTrain(args),
@@ -3158,7 +3167,7 @@ export const MCP_TOOLS: ToolDef[] = [
     write: true,
     openWorld: true,
     description:
-      "Actions sur une demande de train : relancer, reverifier, horaires, tarifs, pause, reprendre, annuler, changer, billets, message, prendre, rendre, ia, ia_globale, telephone. telephone pose ou retire telephone_test (vide pour retirer). L’aperçu donne destinataire, le numéro qui recevra le WhatsApp. Sans confirmer, rien n’est envoyé. confirmer true écrit et peut envoyer. Pause et prise en main coupent l’automatique et l’IA. L’IA n’achète pas et ne confirme pas à la place du client.",
+      "Actions sur une demande de train : relancer, reverifier, horaires, tarifs, pause, reprendre, annuler, changer, billets, message, prendre, rendre, ia, ia_globale, telephone, reinitialiser. reset est le même geste que reinitialiser : efface les choix et les propositions, remet la demande en recherche, et garde telephone_test. telephone pose ou retire telephone_test (vide pour retirer). ia true ou false ne change que cette demande, pas l’interrupteur global. L’aperçu donne destinataire, le numéro qui recevra le WhatsApp. Sans confirmer, rien n’est envoyé. confirmer true écrit et peut envoyer. Pause et prise en main coupent l’automatique et l’IA. L’IA n’achète pas et ne confirme pas à la place du client.",
     input: {
       demande_id: z.string().trim().max(80),
       action: z.string().trim().max(40),

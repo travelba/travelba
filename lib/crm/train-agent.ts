@@ -13,6 +13,7 @@ import {
   planTrainClasseQuestion,
   planTrainCombinations,
   planTrainLegQuestion,
+  trainListRoute,
   planTrainTarifQuestion,
   quoteTotal,
   TRAIN_LIST_ID,
@@ -301,7 +302,7 @@ function planEtape(state: TrainAgentState, etape: "aller" | "tarif" | "retour" |
   if (etape === "classe") return planTrainClasseQuestion();
   const leg: TrainLeg = etape === "retour" ? "retour" : "aller";
   const offers = legOffers(state, leg);
-  const route = leg === "retour" ? `${state.arrivee} → ${state.depart}` : `${state.depart} → ${state.arrivee}`;
+  const route = trainListRoute(offers, leg === "retour" ? state.arrivee : state.depart, leg === "retour" ? state.depart : state.arrivee);
   return planTrainLegQuestion({
     greeting: state.prenom || "toi",
     route,

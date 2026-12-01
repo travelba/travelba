@@ -457,7 +457,7 @@ export function trainRecipeMarkdown(recipes = trainRecipes()) {
     "",
     "Ordre : aller, retour s’il y en a un, classe, tarif s’il en existe plusieurs, récapitulatif. Tutoiement, prénom seul. On n’achète qu’après ton ok, dit seulement au récap.",
     "Horaires proposés par défaut : aller à partir de 8h, retour à partir de 16h. Dates déduites de l’hôtel (lundi → mardi : aller lundi, retour mardi), modifiables.",
-    "Paiement : `creer_carte_pliant` sur le dossier, `trois_ds` faux. Le numéro n’est pas dans ces messages.",
+    "Paiement : `creer_carte_pliant` sur le dossier, `trois_ds` vrai. SNCF Connect exige le 3DS. Le numéro n’est pas dans ces messages.",
     "Tutoiement, prénom seul. Aller, puis retour s’il y en a un, puis classe, puis tarif seulement s’il en existe plusieurs sur les trains choisis. Dans la fenêtre de 24 h, une liste : chaque ligne est l’heure de départ (08h12), plus Autres horaires. Le train choisi est l’id (train:aller:0). Hors fenêtre, un court modèle « Voir les horaires » ouvre la session, puis la liste part. Un numéro tapé ne choisit pas le train.",
     "Au moins 3 trains par sens, 9 au plus (10 boutons avec Autres horaires). Les listes de session sont `train_horaires_aller_3` à `_9` et `train_horaires_retour_3` à `_9` (`TWILIO_CONTENT_TRAIN_HORAIRES_ALLER_N` et `TWILIO_CONTENT_TRAIN_HORAIRES_RETOUR_N`). Hors fenêtre, `train_accroche` (`TWILIO_CONTENT_TRAIN_ACCROCHE`). Le matin, `TWILIO_CONTENT_TRAIN_BILLET`.",
     "",
