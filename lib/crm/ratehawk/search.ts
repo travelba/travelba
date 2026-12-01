@@ -287,6 +287,61 @@ export async function hotelPage(input: SearchInput, hid: number, config: Ratehaw
   return { call, hotel: hotels[0] || null };
 }
 
+function slimHpRates(data: unknown) {
+  const root = asRecord(data);
+  const hotels = Array.isArray(root?.hotels) ? root.hotels : [];
+  const rows: Array<Record<string, unknown>> = [];
+  for (const hotel of hotels) {
+    const card = asRecord(hotel);
+    const rates = Array.isArray(card?.rates) ? card.rates : [];
+    for (const rateRow of rates) {
+      const rate = asRecord(rateRow);
+      if (!rate) continue;
+      const payment = paymentOf(rate, "deposit");
+      const meal = typeof rate.meal === "string" ? rate.meal : "";
+      rows.push({
+        chambre: typeof rate.room_name === "string" ? rate.room_name : "",
+        repas: meal,
+        amount: payment?.amount || null,
+        show_amount: payment?.show_amount || null,
+        currency_code: payment?.currency_code || null,
+        show_currency_code: payment?.show_currency_code || null,
+        amount_net: payment?.commission_info?.show?.amount_net || payment?.commission_info?.charge?.amount_net || null,
+        paiement: payment?.type || null,
+        remboursable: Boolean(payment?.cancellation_penalties?.free_cancellation_before),
+      });
+    }
+  }
+  rows.sort((left, right) => Number(left.amount || left.show_amount || 0) - Number(right.amount || right.show_amount || 0));
+  return rows;
+}
+
+/** Lecture seule : compare les tarifs hotelpage selon résidence et devise. */
+export async function probeHotelPage(hid: number, config: RatehawkConfig) {
+  const guests = [{ adults: 2, children: [] }];
+  const base = { checkin: "2027-01-08", checkout: "2027-01-09", language: config.language, guests, timeout: config.searchTimeoutSeconds, hid };
+  const cases: Array<{ id: string; body: Record<string, unknown> }> = [
+    { id: "fr-eur", body: { ...base, residency: "fr", currency: "EUR" } },
+    { id: "gb-eur", body: { ...base, residency: "gb", currency: "EUR" } },
+    { id: "us-eur", body: { ...base, residency: "us", currency: "EUR" } },
+    { id: "fr-sans-devise", body: { ...base, residency: "fr" } },
+  ];
+  const out = [];
+  for (const item of cases) {
+    const call = await etgPost("/api/b2b/v3/search/hp/", item.body, (config.searchTimeoutSeconds + 5) * 1000, null, config);
+    const rates = slimHpRates(call.data);
+    out.push({
+      id: item.id,
+      http: call.httpStatus,
+      erreur: call.error,
+      nombre: rates.length,
+      moinsCher: rates[0] || null,
+      autour: rates.filter((rate) => /king|cour|1874|floor/i.test(`${rate.chambre} ${rate.amount}`)).slice(0, 8),
+    });
+  }
+  return out;
+}
+
 export function callFailed(call: EtgCall) {
   return call.httpStatus === 0 || call.httpStatus >= 400 || (call.error != null && call.status !== "ok");
 }

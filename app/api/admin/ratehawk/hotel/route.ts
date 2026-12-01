@@ -3,7 +3,7 @@ import { fillThinHotelFacts } from "@/lib/crm/ratehawk/content";
 import { readHotelFacts, type RoomGroupStatic } from "@/lib/crm/ratehawk/display";
 import { ratehawkJson, staffOrResponse } from "@/lib/crm/ratehawk/http";
 import { validateStay, type RoomGuests } from "@/lib/crm/ratehawk/limits";
-import { hotelPage } from "@/lib/crm/ratehawk/search";
+import { hotelPage, probeHotelPage } from "@/lib/crm/ratehawk/search";
 import { ratehawkDb } from "@/lib/crm/ratehawk/store";
 
 export const dynamic = "force-dynamic";
@@ -22,6 +22,10 @@ export async function POST(request: Request) {
     residency?: string;
     guests?: RoomGuests[];
   } | null;
+  if (body && (body as { sonde?: boolean }).sonde === true && body.hid) {
+    const comparaison = await probeHotelPage(body.hid, config);
+    return ratehawkJson({ comparaison });
+  }
   if (!body?.hid || !body.checkin || !body.checkout || !body.guests) return ratehawkJson({ error: "Fiche hôtel incomplète." }, 400);
   const stayError = validateStay({
     checkin: body.checkin,
