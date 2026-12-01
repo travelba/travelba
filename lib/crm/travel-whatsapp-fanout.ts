@@ -1,4 +1,5 @@
 import type { SupabaseClient } from "@supabase/supabase-js";
+import { twinIdsOf } from "./customer-twins";
 import { schemaMissesColumn } from "./whatsapp-inbox";
 import { sendContentTemplate } from "./whatsapp";
 import { sendWhatsappSession, sessionAddress } from "./whatsapp-session";
@@ -11,6 +12,7 @@ import {
   type TravelAudienceCompanion,
   type TravelAudienceHolder,
   type TravelAudienceTraveler,
+  type TravelAudienceTwin,
 } from "./travel-whatsapp-audience";
 
 type Admin = SupabaseClient;
@@ -115,6 +117,35 @@ export async function loadTravelWhatsappAudience(admin: Admin, bookingId: string
       introSentAt: item.whatsapp_intro_sent_at || null,
     }));
   }
+  let twins: TravelAudienceTwin[] = [];
+  try {
+    const twinIds = (await twinIdsOf(admin, row.customer_id)).filter((id) => id !== row.customer_id);
+    if (twinIds.length) {
+      const twinCustomers = await admin
+        .from("crm_customers")
+        .select("id, phone, phone_secondary, first_name, whatsapp_opt_in_at, whatsapp_opt_out_at")
+        .in("id", twinIds);
+      if (!twinCustomers.error) {
+        twins = ((twinCustomers.data || []) as {
+          id: string;
+          phone: string | null;
+          phone_secondary?: string | null;
+          first_name: string | null;
+          whatsapp_opt_in_at: string | null;
+          whatsapp_opt_out_at: string | null;
+        }[]).map((item) => ({
+          id: item.id,
+          phone: item.phone,
+          phoneSecondary: item.phone_secondary,
+          firstName: item.first_name,
+          optInAt: item.whatsapp_opt_in_at,
+          optOutAt: item.whatsapp_opt_out_at,
+        }));
+      }
+    }
+  } catch {
+    twins = [];
+  }
   const phones = companionRows.map((item) => item.phone).filter((value): value is string => Boolean(value));
   const other: { customerId: string; phone: string | null }[] = [];
   if (phones.length) {
@@ -145,7 +176,13 @@ export async function loadTravelWhatsappAudience(admin: Admin, bookingId: string
   }));
   return {
     booking: row,
-    audience: selectTravelWhatsappAudience({ holder, travelers, companions: companionRows, otherCustomerPhones: other }),
+    audience: selectTravelWhatsappAudience({
+      holder,
+      travelers,
+      companions: companionRows,
+      twins,
+      otherCustomerPhones: other,
+    }),
   };
 }
 
@@ -157,7 +194,7 @@ async function markIntro(admin: Admin, phone: string, companionId: string) {
   return true;
 }
 
-/** Envoie le texte voyage aux conjoints du dossier. Le titulaire est déjà prévenu par l’appelant. */
+/** Envoie le texte voyage aux conjoints et aux jumeaux du dossier. Le titulaire est déjà prévenu par l’appelant. */
 export async function copyTravelNoticeToSpouses(
   admin: Admin,
   input: {
@@ -203,7 +240,7 @@ export async function runSpouseDeliveries(
   const sent: string[] = [];
   const intros: string[] = [];
   for (const row of plan) {
-    if (row.intro) {
+    if (row.intro && row.companionId) {
       const introSend = send
         ? await send({ phone: row.phone, body: row.intro, intro: true })
         : await defaultSend({ phone: row.phone, body: row.intro, intro: true, firstName: row.firstName, dossier });

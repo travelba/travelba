@@ -105,23 +105,52 @@ export async function draftConciergeTouchpoints(admin: Admin, now = new Date()) 
       .filter((row) => row.status === "sent")
       .map((row) => `${row.phone}|${row.kind}|${row.slot || ""}`)
   );
+  const knownPhones = new Set(phones);
+  async function coverPhones(extra: string[]) {
+    const missing = [...new Set(extra.filter((phone) => phone && !knownPhones.has(phone)))];
+    if (!missing.length) return true;
+    const [moreInbound, morePrior] = await Promise.all([
+      admin
+        .from("crm_whatsapp_messages")
+        .select("phone, created_at")
+        .eq("direction", "inbound")
+        .in("phone", missing)
+        .order("created_at", { ascending: false })
+        .limit(200),
+      admin.from("crm_concierge_followups").select("phone, kind, slot, status").in("phone", missing),
+    ]);
+    if (moreInbound.error || morePrior.error) return false;
+    for (const row of (moreInbound.data || []) as { phone: string | null; created_at: string }[]) {
+      if (row.phone && !lastInbound.has(row.phone)) lastInbound.set(row.phone, row.created_at);
+    }
+    for (const row of (morePrior.data || []) as { phone: string; kind: string; slot: string | null; status: string }[]) {
+      if (row.status === "sent") sent.add(`${row.phone}|${row.kind}|${row.slot || ""}`);
+    }
+    for (const phone of missing) knownPhones.add(phone);
+    return true;
+  }
 
   const rows: Record<string, unknown>[] = [];
   for (const booking of bookings) {
     const person = people.get(booking.customer_id);
     const phone = toE164(person?.phone || "");
     const holderOk = Boolean(person && phone && proactiveWhatsappAllowed(person));
-    let spouses: { phone: string; firstName: string }[] = [];
+    let copies: { phone: string; firstName: string; customerId: string | null }[] = [];
     try {
       const loaded = await loadTravelWhatsappAudience(admin, booking.id);
-      spouses = (loaded?.audience.recipients || [])
-        .filter((row) => row.role === "spouse")
-        .map((row) => ({ phone: row.phone, firstName: row.firstName }));
+      copies = (loaded?.audience.recipients || [])
+        .filter((row) => row.role === "spouse" || row.role === "jumeau")
+        .map((row) => ({
+          phone: row.phone,
+          firstName: row.firstName,
+          customerId: row.role === "jumeau" ? row.customerId : null,
+        }));
     } catch {
-      spouses = [];
+      copies = [];
     }
     if (!person) continue;
-    if (!holderOk && !spouses.length) continue;
+    const audible = (await coverPhones(copies.map((row) => row.phone))) ? copies : [];
+    if (!holderOk && !audible.length) continue;
     const itemRows = ((items.data || []) as {
       id: string;
       booking_id: string;
@@ -192,18 +221,18 @@ export async function draftConciergeTouchpoints(admin: Admin, now = new Date()) 
       bookingId: booking.id,
     });
     const audiences = holderOk && phone ? [{ phone, firstName: touch.firstName, customerId: person.id as string | null, planned }] : [];
-    for (const spouse of spouses) {
+    for (const copy of audible) {
       audiences.push({
-        phone: spouse.phone,
-        firstName: spouse.firstName,
-        customerId: null,
+        phone: copy.phone,
+        firstName: copy.firstName,
+        customerId: copy.customerId,
         planned: planFollowups({
           now,
-          lastInbound: lastInbound.get(spouse.phone) ? new Date(lastInbound.get(spouse.phone) as string) : null,
+          lastInbound: lastInbound.get(copy.phone) ? new Date(lastInbound.get(copy.phone) as string) : null,
           stayStart: touch.stay.startDate,
           stayEnd: touch.stay.endDate,
           briefOpen: false,
-          firstName: spouse.firstName || touch.firstName,
+          firstName: copy.firstName || touch.firstName,
           stay: touch.stay,
           lang: touch.lang,
           facts: touch.facts,
