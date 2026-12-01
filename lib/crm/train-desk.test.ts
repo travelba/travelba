@@ -73,4 +73,9 @@ test("les actions de la fiche écrivent le suivi et préviennent le bot", () => 
   assert.equal(cherche.bot, "recherche");
   assert.equal(cherche.patch.aller_date, "2027-04-01");
   assert.equal(cherche.patch.status, "recherche");
+  const testNumber = planTrainDesk(row, "telephone", { telephone_test: "+33772158257" });
+  assert.equal(testNumber.patch.telephone_test, "+33772158257");
+  assert.equal(testNumber.journal.at(-1)?.kind, "telephone_test");
+  assert.match(testNumber.journal.at(-1)?.texte || "", /fiche client/);
+  assert.equal(planTrainDesk(row, "telephone", { telephone_test: "0612" }).patch.telephone_test, undefined);
 });

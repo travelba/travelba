@@ -1,4 +1,5 @@
 import { McpWriteError } from "./mcp-write";
+import { trainContentDrafts } from "./train-content";
 import { ensureTrainTemplates, trainTemplatesStatus, TRAIN_TEMPLATE_CATEGORY, type TrainTemplateReport } from "./train-templates-arm";
 
 const LABEL: Record<TrainTemplateReport["statut"], string> = {
@@ -37,14 +38,28 @@ export async function deposerModelesTrainWhatsapp(input: Record<string, unknown>
   return { ok: result.ok, categorie: TRAIN_TEMPLATE_CATEGORY, modeles: result.modeles.map(present), note: NOTE };
 }
 
+export function trainTemplateReadiness(modeles: { nom: string; statut: string }[]) {
+  const session = new Set(trainContentDrafts().filter((draft) => draft.approuver === false).map((draft) => draft.friendlyName));
+  const approuves = modeles.filter((row) => !session.has(row.nom));
+  const listes = modeles.filter((row) => session.has(row.nom));
+  return {
+    pret: approuves.length > 0 && approuves.every((row) => row.statut === "approved"),
+    modeles_approuves: approuves.map((row) => row.nom),
+    listes_session: listes.map((row) => row.nom),
+  };
+}
+
 export async function statutModelesTrainWhatsapp(input: Record<string, unknown>, fetchImpl?: typeof fetch) {
   void input;
   const result = await trainTemplatesStatus(fetchImpl);
+  const ready = trainTemplateReadiness(result.modeles);
   return {
     ok: result.ok,
     modeles: result.modeles.map(present),
     ...(result.message ? { message: result.message } : {}),
-    pret: result.modeles.length > 0 && result.modeles.every((row) => row.statut === "approved"),
-    note: NOTE,
+    pret: ready.pret,
+    modeles_approuves: ready.modeles_approuves,
+    listes_session: ready.listes_session,
+    note: "pret compte les modèles soumis à Meta (train_accroche, train_classe, train_tarif, train_accord, train_modifier, train_billet). Les listes train_horaires_aller_* et train_horaires_retour_* restent en session, elles ne sont pas soumises.",
   };
 }

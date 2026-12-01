@@ -26,6 +26,7 @@ export async function POST(request: Request, ctx: Ctx) {
     retour_date: typeof body?.retour_date === "string" ? body.retour_date : "",
     aller_creneau: typeof body?.aller_creneau === "string" ? body.aller_creneau : "",
     retour_creneau: typeof body?.retour_creneau === "string" ? body.retour_creneau : "",
+    telephone_test: typeof body?.telephone_test === "string" ? body.telephone_test : "",
   });
   return NextResponse.json({ ok: true, texte: result.texte, envoye: result.envoye, raison: "raison" in result ? result.raison : "" });
 }

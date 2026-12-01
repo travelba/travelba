@@ -3,6 +3,7 @@ import { freeMessageSignedPath } from "./free-message-link";
 import { productionOnlySecret } from "./preview-secrets";
 import { TRAIN_BILLET_ENV, formatTrainDateFr, trainClock, trainRouteLabel } from "./train-whatsapp";
 import { trainTicketSendWindow } from "./train-ticket-plan";
+import { trainWhatsappRecipient } from "./train-phone";
 import { sendContentTemplate } from "./whatsapp";
 
 type Offer = { date?: string; heure_depart?: string; heure_arrivee?: string; numero?: string; depart_gare?: string; arrivee_gare?: string };
@@ -16,7 +17,7 @@ export async function runMorningTrainTickets(
   if (!sid) return { dus: 0, envoyes: 0, raison: `${TRAIN_BILLET_ENV} absente` };
   const { data, error } = await admin
     .from("crm_train_requests")
-    .select("id, booking_id, customer_id, aller, retour, choix_aller, choix_retour, billets_envoyes")
+    .select("id, booking_id, customer_id, aller, retour, choix_aller, choix_retour, billets_envoyes, telephone_test")
     .eq("status", "commande")
     .limit(40);
   if (error) return { dus: 0, envoyes: 0, raison: error.code === "42P01" ? "migration" : "lecture" };
@@ -33,6 +34,7 @@ export async function runMorningTrainTickets(
       choix_aller: number | null;
       choix_retour: number | null;
       billets_envoyes: string[] | null;
+      telephone_test?: string | null;
     };
     const legs = [record.aller?.[record.choix_aller ?? -1], record.retour?.[record.choix_retour ?? -1]].filter(Boolean) as Offer[];
     const sentDays = new Set(record.billets_envoyes || []);
@@ -49,15 +51,16 @@ export async function runMorningTrainTickets(
         admin.from("crm_customers").select("first_name, phone, whatsapp_opt_in_at, whatsapp_opt_out_at").eq("id", record.customer_id).maybeSingle(),
         admin.from("crm_booking_documents").select("id, file_name").eq("booking_id", record.booking_id).eq("kind", "billet de train").order("created_at", { ascending: false }).limit(1),
       ]);
-      const phone = (customer as { phone?: string | null; whatsapp_opt_out_at?: string | null; whatsapp_opt_in_at?: string | null } | null)?.phone;
+      const customerPhone = (customer as { phone?: string | null; whatsapp_opt_out_at?: string | null; whatsapp_opt_in_at?: string | null } | null)?.phone;
+      const dest = trainWhatsappRecipient({ telephone_test: record.telephone_test, customer_phone: customerPhone });
       const optedOut = Boolean((customer as { whatsapp_opt_out_at?: string | null } | null)?.whatsapp_opt_out_at);
       const optedIn = Boolean((customer as { whatsapp_opt_in_at?: string | null } | null)?.whatsapp_opt_in_at);
       const doc = ((docs || []) as { id: string; file_name: string | null }[])[0];
       const file = doc?.file_name || "billet-train.pdf";
       const media = doc ? freeMessageSignedPath(doc.id, file.endsWith(".pdf") ? file : "billet-train.pdf", now.getTime()) : null;
-      if (!phone || optedOut || !optedIn || !media) continue;
+      if (!dest.numero || (!dest.test && (optedOut || !optedIn)) || !media) continue;
       const sent = await send({
-        phone,
+        phone: dest.numero,
         contentSid: sid,
         variables: {
           "1": ((customer as { first_name?: string | null } | null)?.first_name || "voyageur").slice(0, 40),

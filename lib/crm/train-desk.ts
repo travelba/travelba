@@ -1,3 +1,4 @@
+import { normalizeTrainTestPhone } from "./train-phone";
 import { trainAccrocheBody, trainGreeting, type TrainOffer } from "./train-whatsapp";
 import type { TrainBotEvent } from "./train-bot";
 import { appendTrainJournal, readTrainJournal, type TrainJournalEntry } from "./train-journal";
@@ -17,6 +18,7 @@ export const TRAIN_DESK_ACTIONS = [
   "rendre",
   "ia",
   "ia_globale",
+  "telephone",
 ] as const;
 
 export type TrainDeskAction = (typeof TRAIN_DESK_ACTIONS)[number];
@@ -41,6 +43,7 @@ export type TrainDeskRow = {
   prise_en_main: boolean;
   ia: boolean | null;
   journal: unknown;
+  telephone_test?: string | null;
 };
 
 export type TrainDeskPlan = {
@@ -81,7 +84,7 @@ function note(row: TrainDeskRow, texte: string, kind: string, ia = false): Train
 export function planTrainDesk(
   row: TrainDeskRow,
   action: TrainDeskAction,
-  extra: { texte?: string; sessionOuverte?: boolean; prenom?: string; ia?: boolean | null; aller_date?: string; retour_date?: string; aller_creneau?: string; retour_creneau?: string } = {}
+  extra: { texte?: string; sessionOuverte?: boolean; prenom?: string; ia?: boolean | null; aller_date?: string; retour_date?: string; aller_creneau?: string; retour_creneau?: string; telephone_test?: string } = {}
 ): TrainDeskPlan {
   const base = { patch: {} as Record<string, unknown>, bot: null as TrainBotEvent | null, envoie: "aucun" as TrainDeskPlan["envoie"] };
   if (action === "ia_globale") {
@@ -178,6 +181,22 @@ export function planTrainDesk(
   if (action === "rendre") {
     const journal = note(row, "Main rendue.", "main");
     return { ...base, texte: "Main rendue.", journal, patch: { prise_en_main: false, journal } };
+  }
+  if (action === "telephone") {
+    const raw = (extra.telephone_test || "").trim();
+    const parsed = normalizeTrainTestPhone(raw);
+    if (!parsed.ok) return { ...base, texte: parsed.error, journal: readJournalSafe(row) };
+    const journal = note(
+      row,
+      parsed.numero ? `Numéro de test ${parsed.numero}. La fiche client n’est pas modifiée.` : "Numéro de test retiré.",
+      "telephone_test"
+    );
+    return {
+      ...base,
+      texte: parsed.numero ? `Les WhatsApp de cette demande partent vers ${parsed.numero}.` : "Les WhatsApp repartent vers le téléphone de la fiche.",
+      journal,
+      patch: { telephone_test: parsed.numero, journal },
+    };
   }
   const journal = note(row, extra.ia === false ? "IA coupée sur cette demande." : "IA ouverte sur cette demande.", "ia");
   return { ...base, texte: extra.ia === false ? "IA coupée." : "IA ouverte.", journal, patch: { ia: extra.ia === false ? false : true, journal } };
