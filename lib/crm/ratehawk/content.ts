@@ -194,6 +194,105 @@ function hotelsOf(data: unknown) {
   return Array.isArray(root.hotels) ? root.hotels : [];
 }
 
+export const COORD_BACKFILL_LIMIT = 3_000;
+const COORD_BACKFILL_BUDGET_MS = 45_000;
+const COORD_BACKFILL_CALL_MS = 20_000;
+
+export function planCoordinateBackfill(rows: { hid: number; raw: unknown }[]) {
+  const copied: { hid: number; latitude: number; longitude: number }[] = [];
+  const read: number[] = [];
+  for (const row of rows) {
+    if (!Number.isInteger(row.hid) || row.hid <= 0) continue;
+    const raw = row.raw && typeof row.raw === "object" ? (row.raw as Record<string, unknown>) : {};
+    if (raw.coord_absent === true) continue;
+    const latitude = coordinate(raw.latitude, 90);
+    const longitude = coordinate(raw.longitude, 180);
+    if (latitude != null && longitude != null) copied.push({ hid: row.hid, latitude, longitude });
+    else read.push(row.hid);
+  }
+  return { copied, read };
+}
+
+type MissingRow = { hid: number; raw: unknown };
+
+type MissingDb = {
+  from(table: string): {
+    select(columns: string): {
+      is(column: string, value: null): {
+        or(filters: string): {
+          order(column: string): {
+            limit(count: number): Promise<{ data: MissingRow[] | null; error: { message: string } | null }>;
+          };
+        };
+      };
+    };
+    update(patch: Record<string, unknown>): {
+      eq(column: string, value: number): Promise<{ error: { message: string } | null }>;
+    };
+  };
+};
+
+/** Copie le point déjà dans `raw`, puis relit le contenu des autres, au plus 3 000. */
+export async function fillMissingCoordinates(
+  supabase: SupabaseClient,
+  post: typeof etgPost,
+  config: RatehawkConfig,
+  budgetMs = COORD_BACKFILL_BUDGET_MS
+) {
+  const db = supabase as unknown as MissingDb;
+  const { data, error } = await db
+    .from("crm_ratehawk_hotels")
+    .select("hid, raw")
+    .is("latitude", null)
+    .or("raw->>coord_absent.is.null,raw->>coord_absent.eq.false")
+    .order("hid")
+    .limit(COORD_BACKFILL_LIMIT);
+  if (error) throw new Error(error.message);
+  const rows = data || [];
+  const plan = planCoordinateBackfill(rows);
+  let copied = 0;
+  for (const row of plan.copied) {
+    const { error: updateError } = await db
+      .from("crm_ratehawk_hotels")
+      .update({ latitude: row.latitude, longitude: row.longitude })
+      .eq("hid", row.hid);
+    if (updateError) throw new Error(updateError.message);
+    copied += 1;
+  }
+  const rawByHid = new Map(rows.map((row) => [Number(row.hid), row.raw]));
+  const started = Date.now();
+  let read = 0;
+  const batch = config.environment === "sandbox" ? CONTENT_CHUNK : SYNC_CHUNK;
+  const markAbsent = async (hid: number) => {
+    const previous = rawByHid.get(hid);
+    const raw = previous && typeof previous === "object" ? { ...(previous as Record<string, unknown>), coord_absent: true } : { coord_absent: true };
+    const { error: updateError } = await db.from("crm_ratehawk_hotels").update({ raw }).eq("hid", hid);
+    if (updateError) throw new Error(updateError.message);
+  };
+  for (let offset = 0; offset < plan.read.length && Date.now() - started < budgetMs; offset += batch) {
+    const hids = plan.read.slice(offset, offset + batch);
+    const call = await post(
+      "/api/content/v1/hotel_content_by_ids/",
+      { hids, language: config.language },
+      COORD_BACKFILL_CALL_MS,
+      null,
+      config
+    );
+    if (callFailedOf(call)) throw new Error(`hotel_content_by_ids: ${call.error || call.httpStatus}`);
+    const found = hotelsOf(call.data)
+      .map((hotel) => hotelRecord(hotel as Record<string, unknown>, config.language))
+      .filter((row): row is NonNullable<ReturnType<typeof hotelRecord>> => Boolean(row));
+    const foundIds = new Set(found.map((row) => row.hid));
+    const withPoint = found.filter((row) => typeof row.latitude === "number");
+    if (withPoint.length) await upsertContent(supabase, withPoint);
+    for (const hid of hids) {
+      if (!foundIds.has(hid) || typeof found.find((item) => item.hid === hid)?.latitude !== "number") await markAbsent(hid);
+    }
+    read += withPoint.length;
+  }
+  return { copied, read };
+}
+
 async function upsertContent(supabase: SupabaseClient, rows: Record<string, unknown>[]) {
   if (!rows.length) return 0;
   const { error } = await supabase.from("crm_ratehawk_hotels").upsert(rows, { onConflict: "hid" });
@@ -303,6 +402,9 @@ export async function syncRatehawkContent(supabase = ratehawkDb(), config = requ
     regions: 0,
     certification: sandbox ? CERTIFICATION_HOTELS.map((hotel) => hotel.hid) : ([] as number[]),
     country: null as number | null,
+    points_copied: 0,
+    points_read: 0,
+    points_error: null as string | null,
     error: null as string | null,
   };
   let cursor: ContentCursor = { environment: config.environment };
@@ -399,6 +501,16 @@ export async function syncRatehawkContent(supabase = ratehawkDb(), config = requ
     return { ok: false as const, ...report, error: message };
   }
 
+  const attachPoints = async () => {
+    try {
+      const points = await fillMissingCoordinates(supabase, post, config);
+      report.points_copied = points.copied;
+      report.points_read = points.read;
+    } catch (err) {
+      report.points_error = err instanceof Error ? err.message : "points";
+    }
+  };
+
   try {
     const regionsFresh = cursor.regions_done_at && now() - new Date(cursor.regions_done_at).getTime() < 20 * 60 * 60 * 1000;
     if (!regionsFresh && now() - started < REGIONS_START_BEFORE_MS) {
@@ -445,10 +557,12 @@ export async function syncRatehawkContent(supabase = ratehawkDb(), config = requ
         await save({ last_ok_at: new Date(now()).toISOString(), last_error: null });
       }
     }
+    await attachPoints();
     return { ok: true as const, ...report };
   } catch (caught) {
     const message = caught instanceof Error ? caught.message : "regions";
     await save({ last_error: `regions: ${message}` }).catch(() => undefined);
+    await attachPoints();
     return { ok: false as const, ...report, error: `regions: ${message}` };
   }
 }

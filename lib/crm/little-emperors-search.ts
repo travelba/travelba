@@ -9,6 +9,8 @@ import {
   type LeSearchHit,
 } from "./little-emperors-availability";
 import { supplierRoomOccupancy, type HotelOffer, type HotelRoomOccupancy, type HotelSearchTarget, type PlaceSuggestion } from "./hotel-search";
+import { scheduleLeHotelPoints } from "./le-hotel-point-run";
+import type { LeHotelPoint } from "./le-hotel-point";
 
 const SEARCH_TIMEOUT_MS = 25_000;
 const SUGGEST_TIMEOUT_MS = 8_000;
@@ -18,6 +20,15 @@ function failureCode(err: unknown) {
   if (err instanceof Error && (err.name === "TimeoutError" || err.name === "AbortError")) return "timeout";
   if (err instanceof Error && err.name === "TypeError") return "type";
   return "error";
+}
+
+function rememberPoints(offers: HotelOffer[], extra: LeHotelPoint[] = []) {
+  const points: LeHotelPoint[] = [...extra];
+  for (const offer of offers) {
+    if (!offer.hotelId || !offer.coords) continue;
+    points.push({ id: offer.hotelId, latitude: offer.coords.lat, longitude: offer.coords.lng });
+  }
+  scheduleLeHotelPoints(points);
 }
 
 async function predictive(query: string, fetchImpl: typeof fetch | undefined, timeoutMs: number): Promise<LeSearchHit[]> {
@@ -98,7 +109,9 @@ export async function loadLittleEmperorsOffers(input: {
       },
       input.fetchImpl
     );
-    return offersFromLeAvailability(payload, input.city || input.destination);
+    const offers = offersFromLeAvailability(payload, input.city || input.destination);
+    rememberPoints(offers);
+    return offers;
   } catch (err) {
     console.error("[hotels] disponibilités", failureCode(err));
     throw new Error("supplier");
@@ -175,7 +188,10 @@ export async function loadLittleEmperorsHotelFile(input: {
     const profile = profileFromLeHotel(hotel);
     const gallery = await publicHotelGallery(input.hotelId, input.fetchImpl);
     if (gallery.length) profile.images = gallery;
-    return { offers: offersFromLeAvailability(availability, ""), profile };
+    const offers = offersFromLeAvailability(availability, "");
+    const extra = profile.coords ? [{ id: input.hotelId, latitude: profile.coords.lat, longitude: profile.coords.lng }] : [];
+    rememberPoints(offers, extra);
+    return { offers, profile };
   } catch (err) {
     console.error("[hotels] fiche", failureCode(err));
     return null;
