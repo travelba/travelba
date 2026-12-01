@@ -121,6 +121,8 @@ test("la fiche stockée garde le point GPS quand ETG l’envoie", () => {
   const raw = row.raw as { latitude?: number; longitude?: number };
   assert.equal(raw.latitude, 45.923);
   assert.equal(raw.longitude, 6.869);
+  assert.equal(row.latitude, 45.923);
+  assert.equal(row.longitude, 6.869);
   const bare = hotelRecord({ hid: 12, name: "Sans point" }, "fr");
   assert.equal((bare?.raw as { latitude?: number }).latitude, undefined);
 });
