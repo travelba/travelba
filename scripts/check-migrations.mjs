@@ -36,6 +36,7 @@ const LEGACY_DUPLICATE_VERSIONS = new Set([
   "20261005100000", // card_links / crm_pliant_cards
   "20261006153000", // booking_items_order_custom / esta_checks
   "20261007183000", // billing_company_funding / companion_loyalty
+  "20261201120000", // hotel_links / train_test_phone (prod : 20261201105423 et 20261201105112)
 ]);
 
 /**
