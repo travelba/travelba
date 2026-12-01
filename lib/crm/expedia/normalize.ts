@@ -167,6 +167,23 @@ function cancellationOf(rate: Record<string, unknown>, now: Date) {
   return { refundable, freeUntil, penalties, text: text.slice(0, 400) };
 }
 
+function priceCheckHref(rate: Record<string, unknown>): string | null {
+  const hrefOf = (bag: unknown) => {
+    if (!bag || typeof bag !== "object") return null;
+    const node = (bag as Record<string, unknown>).price_check;
+    return node && typeof node === "object" && typeof (node as { href?: unknown }).href === "string" ? (node as { href: string }).href : null;
+  };
+  const direct = hrefOf(rate.links);
+  if (direct) return direct;
+  const groups = rate.bed_groups;
+  const list = Array.isArray(groups) ? groups : groups && typeof groups === "object" ? Object.values(groups) : [];
+  for (const group of list) {
+    const href = hrefOf(group && typeof group === "object" ? (group as { links?: unknown }).links : null);
+    if (href) return href;
+  }
+  return null;
+}
+
 function merchantOf(rate: Record<string, unknown>): "supplier" | "property" | "unknown" {
   const value = typeof rate.merchant_of_record === "string" ? rate.merchant_of_record : "";
   if (value === "expedia") return "supplier";
@@ -221,10 +238,11 @@ export function normalizeExpediaProperty(input: {
   const payNow = merchant === "property" ? 0 : picked.price.cents;
   const payLater = merchant === "property" ? picked.price.cents + (due || 0) : due || 0;
   const rateId = typeof picked.rate.id === "string" ? picked.rate.id : "";
+  const priceCheck = priceCheckHref(picked.rate);
   return {
     provider: "expedia",
     providerHotelId: propertyId,
-    providerRateToken: { propertyId, rateId },
+    providerRateToken: { propertyId, rateId, priceCheck },
     hotel: {
       name,
       city: content?.city || "",

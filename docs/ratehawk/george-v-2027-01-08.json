@@ -1,0 +1,21 @@
+{
+  "sejour": "Four Seasons Hotel George V, Paris",
+  "arrivee": "2027-01-08",
+  "depart": "2027-01-09",
+  "adultes": 2,
+  "hote": "api.ratehawk.com",
+  "endpoint": "POST /api/b2b/v3/search/serp/hotels/",
+  "note": "Le tarif le moins cher renvoyé a amount = show_amount = amount_net. La commission est 0. Le site B2B à 1 874 € (Superior Room King) n’est pas dans cette réponse.",
+  "tarif_retenu": {
+    "chambre": "Supérieure double chambre (lit double)",
+    "amount": "2425.00",
+    "show_amount": "2425.00",
+    "currency_code": "EUR",
+    "show_currency_code": "EUR",
+    "commission_info": {
+      "show": { "amount_gross": "2425.00", "amount_net": "2425.00", "amount_commission": "0.00" },
+      "charge": { "amount_gross": "2425.00", "amount_net": "2425.00", "amount_commission": "0.00" }
+    },
+    "sur_place": "31.86"
+  }
+}

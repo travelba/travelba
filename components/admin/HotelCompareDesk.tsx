@@ -7,7 +7,7 @@ import { addIsoDays, parisTodayIso } from "@/lib/crm/dates";
 import type { ClientCompareRate } from "@/lib/crm/hotel-search";
 import { formatMoney } from "@/lib/crm/money";
 
-type DeskRate = ClientCompareRate & { provider?: string; bookable?: boolean };
+type DeskRate = ClientCompareRate & { provider?: string; bookable?: boolean; hold?: string };
 
 type DeskHotel = {
   hotelKey: string;
@@ -36,6 +36,20 @@ export function HotelCompareDesk({ expediaEnabled }: { expediaEnabled: boolean }
   const [hotels, setHotels] = useState<DeskHotel[]>([]);
   const [reviews, setReviews] = useState<Review[]>([]);
   const [sources, setSources] = useState<Source[]>([]);
+  const [hold, setHold] = useState<DeskRate | null>(null);
+  const [prenom, setPrenom] = useState("");
+  const [nom, setNom] = useState("");
+  const [booking, setBooking] = useState(false);
+  const [confirmation, setConfirmation] = useState<{
+    itineraryId: string;
+    hotel: string;
+    total: string;
+    currency: string;
+    cancellation: string;
+    email: string;
+    emailSent: boolean;
+    annuler: string | null;
+  } | null>(null);
 
   async function onSearch(event: FormEvent) {
     event.preventDefault();
@@ -74,6 +88,70 @@ export function HotelCompareDesk({ expediaEnabled }: { expediaEnabled: boolean }
       setNote("La recherche n’a pas abouti.");
     } finally {
       setBusy(false);
+    }
+  }
+
+  async function reserve(event: FormEvent) {
+    event.preventDefault();
+    if (!hold?.hold) return;
+    setBooking(true);
+    setNote("");
+    try {
+      const response = await fetch("/api/admin/hotels/expedia", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ action: "reserver", hold: hold.hold, prenom, nom }),
+      });
+      const payload = (await response.json().catch(() => null)) as {
+        error?: string;
+        itineraryId?: string;
+        hotel?: string;
+        total?: string;
+        currency?: string;
+        cancellation?: string;
+        email?: string;
+        emailSent?: boolean;
+        annuler?: string | null;
+      } | null;
+      if (!response.ok || !payload?.itineraryId) {
+        setNote(payload?.error || "La réservation n’a pas abouti.");
+        return;
+      }
+      setConfirmation({
+        itineraryId: payload.itineraryId,
+        hotel: payload.hotel || hold.label,
+        total: payload.total || "",
+        currency: payload.currency || "EUR",
+        cancellation: payload.cancellation || hold.cancellation,
+        email: payload.email || "",
+        emailSent: Boolean(payload.emailSent),
+        annuler: payload.annuler || null,
+      });
+      setHold(null);
+    } catch {
+      setNote("La réservation n’a pas abouti.");
+    } finally {
+      setBooking(false);
+    }
+  }
+
+  async function cancelStay() {
+    if (!confirmation?.annuler) return;
+    setBooking(true);
+    try {
+      const response = await fetch("/api/admin/hotels/expedia", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ action: "annuler", hold: confirmation.annuler }),
+      });
+      const payload = (await response.json().catch(() => null)) as { error?: string } | null;
+      if (!response.ok) {
+        setNote(payload?.error || "L’annulation n’a pas abouti.");
+        return;
+      }
+      setConfirmation({ ...confirmation, annuler: null, cancellation: "Annulée." });
+    } finally {
+      setBooking(false);
     }
   }
 
@@ -162,6 +240,42 @@ export function HotelCompareDesk({ expediaEnabled }: { expediaEnabled: boolean }
           </ul>
         </section>
       ) : null}
+      {hold?.hold ? (
+        <form onSubmit={reserve} className="rounded-2xl border border-[#e5e3dc] bg-white p-4">
+          <h2 className="text-sm font-semibold text-[#0B192C]">Réserver chez Expedia — {hold.label}</h2>
+          <p className="mt-1 text-sm text-[#5c5348]">Carte de test, test.ean.com. L’e-mail part seulement vers @travelba.fr.</p>
+          <div className="mt-3 grid gap-3 sm:grid-cols-2">
+            <label className="text-sm">
+              Prénom
+              <input value={prenom} onChange={(event) => setPrenom(event.target.value)} required className="mt-1 h-11 w-full rounded-xl border border-[#e5e3dc] px-3" />
+            </label>
+            <label className="text-sm">
+              Nom
+              <input value={nom} onChange={(event) => setNom(event.target.value)} required className="mt-1 h-11 w-full rounded-xl border border-[#e5e3dc] px-3" />
+            </label>
+          </div>
+          <button type="submit" disabled={booking} className="mt-3 h-11 rounded-full bg-[#0B192C] px-5 text-sm font-semibold text-[#C5A880] disabled:opacity-60">
+            {booking ? "Réservation…" : "Confirmer la réservation"}
+          </button>
+        </form>
+      ) : null}
+      {confirmation ? (
+        <section className="rounded-2xl border border-[#e5e3dc] bg-white p-4" data-expedia-voucher="1">
+          <h2 className="text-sm font-semibold text-[#0B192C]">Confirmation</h2>
+          <p className="mt-2 text-sm text-[#0B192C]">{confirmation.hotel}</p>
+          <p className="text-sm text-[#0B192C]">Itinerary ID {confirmation.itineraryId}</p>
+          <p className="text-sm text-[#0B192C]">{confirmation.total} {confirmation.currency}</p>
+          <p className="mt-1 text-sm text-[#3d3428]">{confirmation.cancellation}</p>
+          <p className="mt-1 text-sm text-[#5c5348]">
+            {confirmation.emailSent ? `E-mail envoyé à ${confirmation.email}.` : "L’e-mail de test n’est pas parti."}
+          </p>
+          {confirmation.annuler ? (
+            <button type="button" onClick={() => void cancelStay()} disabled={booking} className="mt-3 h-10 rounded-full border border-[#0B192C] px-4 text-sm font-semibold text-[#0B192C]">
+              Annuler
+            </button>
+          ) : null}
+        </section>
+      ) : null}
       <ul className="space-y-4">
         {hotels.map((hotel) => (
           <li key={hotel.hotelKey} className="overflow-hidden rounded-2xl border border-[#e5e3dc] bg-white">
@@ -183,7 +297,13 @@ export function HotelCompareDesk({ expediaEnabled }: { expediaEnabled: boolean }
                 ) : null}
               </div>
             </div>
-            <ProviderRates rates={hotel.compares} />
+            <ProviderRates
+              rates={hotel.compares}
+              onBook={(rate) => {
+                setConfirmation(null);
+                setHold(rate as DeskRate);
+              }}
+            />
             {hotel.benefits.length ? (
               <div className="px-4 pb-4">
                 <HotelBenefits lines={hotel.benefits} />

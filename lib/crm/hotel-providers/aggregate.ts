@@ -5,6 +5,8 @@ import type { NormalizedRate } from "./types";
 export type AgentCompareRate = ClientCompareRate & {
   provider: "little_emperors" | "expedia" | "ratehawk";
   bookable: boolean;
+  providerHotelId?: string;
+  hold?: string;
 };
 
 export type FoldedRates = {
@@ -65,6 +67,7 @@ function autreRate(rate: NormalizedRate, nights: number, audience: "client" | "a
     refundable: rate.cancellation.refundable,
     legalLines: rate.legalLines,
     bookable: false,
+    providerHotelId: rate.providerHotelId,
     detailHref,
   };
 }

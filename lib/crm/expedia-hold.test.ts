@@ -1,0 +1,46 @@
+import assert from "node:assert/strict";
+import test from "node:test";
+import { expediaTestRecipient, readExpediaHold, signExpediaHold } from "./expedia/hold";
+
+test("un jeton Expedia de test se relit, une adresse hors agence est refusée", () => {
+  const token = signExpediaHold(
+    {
+      kind: "book",
+      priceCheck: "https://test.ean.com/v3/properties/1/rooms/2/rates/3?token=abc",
+      profileId: "616819",
+      hotel: "Grand",
+      room: "Chambre",
+      total: "606.20",
+      currency: "EUR",
+      checkIn: "2027-01-15",
+      checkOut: "2027-01-17",
+      cancellation: "Non remboursable.",
+    },
+    "secret-test"
+  );
+  assert.ok(token);
+  const hold = readExpediaHold(token || "", "secret-test");
+  assert.equal(hold?.hotel, "Grand");
+  assert.equal(hold?.profileId, "616819");
+  assert.equal(readExpediaHold(token || "", "autre"), null);
+  assert.equal(expediaTestRecipient("expedia.review@travelba.fr"), "expedia.review@travelba.fr");
+  assert.equal(expediaTestRecipient("client@example.com"), null);
+  assert.equal(
+    signExpediaHold(
+      {
+        kind: "book",
+        priceCheck: "https://api.ean.com/v3/properties/1",
+        profileId: "616819",
+        hotel: "Grand",
+        room: "Chambre",
+        total: "1",
+        currency: "EUR",
+        checkIn: "2027-01-15",
+        checkOut: "2027-01-17",
+        cancellation: "",
+      },
+      "secret-test"
+    ),
+    null
+  );
+});

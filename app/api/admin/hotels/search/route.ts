@@ -2,8 +2,10 @@ import { NextResponse } from "next/server";
 import { jsonError, requireStaff } from "@/lib/crm/auth";
 import { parisTodayIso } from "@/lib/crm/dates";
 import { expediaFailureCode, expediaFailureText } from "@/lib/crm/expedia/client";
-import { expediaSearchEnabled, resolveExpediaSalesChannel, safeExpediaConfig } from "@/lib/crm/expedia/config";
+import { expediaSearchEnabled, loadExpediaConfig, resolveExpediaSalesChannel, safeExpediaConfig } from "@/lib/crm/expedia/config";
+import { signExpediaHold } from "@/lib/crm/expedia/hold";
 import { searchPlace } from "@/lib/crm/expedia/places";
+import { profileForSearch } from "@/lib/crm/expedia/profiles";
 import { EXPEDIA_SEARCH_BUDGET_MS, prefetchExpediaRegion, searchExpediaRates } from "@/lib/crm/expedia/search";
 import { foldProviderRates, type AgentCompareRate } from "@/lib/crm/hotel-providers/aggregate";
 import { hotelNameScore } from "@/lib/crm/hotel-providers/matching";
@@ -24,6 +26,44 @@ import { createServiceClient } from "@/lib/supabase/admin";
 
 export const runtime = "nodejs";
 export const maxDuration = 60;
+
+function attachExpediaHold(
+  compare: AgentCompareRate,
+  hotelName: string,
+  checkIn: string,
+  checkOut: string,
+  rates: NormalizedRate[]
+): AgentCompareRate {
+  if (compare.provider !== "expedia" || !compare.providerHotelId) return compare;
+  const rate = rates.find((item) => item.providerHotelId === compare.providerHotelId);
+  const token = rate?.providerRateToken as { priceCheck?: string | null } | null;
+  const priceCheck = token?.priceCheck || "";
+  if (!priceCheck.includes("test.ean.com")) return compare;
+  let secret = "";
+  try {
+    secret = loadExpediaConfig().sharedSecret;
+  } catch {
+    return compare;
+  }
+  const profile = profileForSearch({ audience: "agent", mobile: false });
+  const hold = signExpediaHold(
+    {
+      kind: "book",
+      priceCheck,
+      profileId: profile.id,
+      hotel: hotelName,
+      room: rate?.room.label || "",
+      total: (compare.sellCents / 100).toFixed(2),
+      currency: compare.currency,
+      checkIn,
+      checkOut,
+      cancellation: compare.cancellation,
+    },
+    secret
+  );
+  if (!hold) return compare;
+  return { ...compare, hold, bookable: true };
+}
 
 function catalogCity(destination: string, city: string) {
   const head = (city || destination).split(",")[0]?.trim() || "";
@@ -203,9 +243,9 @@ export async function POST(request: Request) {
   const hotels = stays.map((row) => {
     const update = folded.updates.find((item) => item.hotelKey === row.hotelKey);
     const created = folded.created.find((item) => item.stay.hotelKey === row.hotelKey);
-    const compares = [...(update?.compares || created?.compares || [memberRate(row, parsed.nights)])].sort(
-      (left, right) => left.sellCents - right.sellCents
-    );
+    const compares = [...(update?.compares || created?.compares || [memberRate(row, parsed.nights)])]
+      .map((compare) => attachExpediaHold(compare, row.hotelName, stay.checkIn, stay.checkOut, expediaRates))
+      .sort((left, right) => left.sellCents - right.sellCents);
     return {
       hotelKey: row.hotelKey,
       name: row.hotelName,

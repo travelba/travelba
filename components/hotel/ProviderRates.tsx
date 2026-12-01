@@ -6,7 +6,13 @@ function money(cents: number, currency: string) {
 }
 
 /** Deux tarifs du même hôtel, côte à côte. Le total affiché est celui du fournisseur. */
-export function ProviderRates({ rates }: { rates: ClientCompareRate[] }) {
+export function ProviderRates({
+  rates,
+  onBook,
+}: {
+  rates: ClientCompareRate[];
+  onBook?: (rate: ClientCompareRate & { hold?: string }) => void;
+}) {
   const ordered = [...rates].sort((left, right) => left.sellCents - right.sellCents);
   const cheapest = ordered[0]?.sellCents;
   const sideBySide = ordered.length > 1;
@@ -43,6 +49,15 @@ export function ProviderRates({ rates }: { rates: ClientCompareRate[] }) {
             <a href={rate.detailHref} className="mt-2 inline-block text-xs font-semibold text-[#0B192C] underline">
               Voir la fiche
             </a>
+          ) : null}
+          {(rate as { bookable?: boolean; hold?: string }).bookable && (rate as { hold?: string }).hold && onBook ? (
+            <button
+              type="button"
+              className="mt-3 h-9 rounded-full bg-[#0B192C] px-4 text-xs font-semibold text-[#C5A880]"
+              onClick={() => onBook(rate as ClientCompareRate & { hold?: string })}
+            >
+              Réserver
+            </button>
           ) : null}
           {rate.legalLines.map((line) => (
             <p key={line} className="mt-2 text-[11px] leading-snug text-[#6d6458]">

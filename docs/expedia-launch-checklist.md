@@ -16,7 +16,7 @@ Captures : `staging-admin-hotels-bar.png` (barre, case package, 3DS, conditions 
 | 616821 | B2C_HC_SA_MOD_MOB_CORP | customer_card | — |
 | 616822 | B2C_HC_SA_MOD_MOB_LEISURE | customer_card | Confirmé le 1er décembre : POS `B2C_HC_SA_MOD_MOB_LEISURE` |
 
-Fichier : `lib/crm/expedia/profiles.ts`. La recherche agence envoie 616819. Le client envoie 616822 (`mobile_web` si l’écran est mobile).
+Fichier : `lib/crm/expedia/profiles.ts`. La recherche agence envoie 616819. Le bouton **Réserver** sur une offre Expedia de `/admin/hotels` fait le price-check puis le book `virtual_card` sur `test.ean.com`, avec la carte de test de la doc. L’e-mail de confirmation ne part que vers une adresse `@travelba.fr`. Le client envoie 616822 (`mobile_web` si l’écran est mobile). Le PUT `complete_payment_session` est tenté sans en-tête Test, et le journal note les champs refusés.
 
 ## Grand, 15–17 janvier 2027, 2 adultes
 
