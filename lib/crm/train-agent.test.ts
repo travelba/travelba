@@ -389,4 +389,46 @@ test("moins de 3 trains ne partent pas en liste", async () => {
   assert.equal(effet.patch.status, "recherche");
   assert.equal(effet.events[0]?.evenement, "contrainte");
   assert.equal(trainPlanShowsPrice(effet.plan), false);
+  assert.equal("aller_creneau" in effet.patch, false);
+});
+
+test("Autres horaires demande le créneau, puis l’enregistre avant la recherche", async () => {
+  const effet = await tour(etat({ step: "retour", choix_aller: 0, tarif: "flex", retour_creneau: "À partir de 16h" }), {
+    body: "Un autre créneau",
+    button: "train:horaires",
+    act: async (call) => {
+      await call("demander_recherche", { sens: "retour", contrainte: "train:horaires" });
+    },
+  });
+  assert.match(effet.plan?.corps || "", /quelle heure pour le retour/);
+  assert.equal(effet.patch.step, "horaires");
+  assert.equal(effet.patch.horaire_leg, "retour");
+  assert.equal(effet.patch.status, "propositions");
+  assert.equal(effet.events.some((event) => event.evenement === "contrainte"), false);
+  assert.equal("retour_creneau" in effet.patch, false);
+
+  let appele = false;
+  const suite = await runTrainAgent({
+    state: etat({ step: "horaires", horaire_leg: "retour", choix_aller: 0, tarif: "flex" }),
+    body: "après 18h",
+    complete: async () => {
+      appele = true;
+      return { texte: "non" };
+    },
+  });
+  assert.equal(appele, false);
+  assert.equal(suite.fallback, false);
+  assert.equal(suite.effect?.patch.retour_creneau, "après 18h");
+  assert.equal(suite.effect?.patch.status, "recherche");
+  assert.equal(suite.effect?.events[0]?.contrainte, "après 18h");
+  assert.equal("aller_creneau" in (suite.effect?.patch || {}), false);
+
+  const aller = await runTrainAgent({
+    state: etat({ step: "horaires", horaire_leg: "aller" }),
+    body: "avant 7h",
+    complete: async () => ({ texte: "non" }),
+  });
+  assert.equal(aller.effect?.patch.aller_creneau, "avant 7h");
+  assert.equal(aller.effect?.patch.status, "recherche");
+  assert.equal("retour_creneau" in (aller.effect?.patch || {}), false);
 });

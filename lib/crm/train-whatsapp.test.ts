@@ -415,3 +415,54 @@ test("l’accroche nomme les gares proposées, et un prix mal formé est refusé
   assert.match(TRAIN_CARD_PAYMENT.note, /trois_ds true/);
   assert.doesNotMatch(TRAIN_CARD_PAYMENT.note, /Sans 3DS/);
 });
+
+test("Un autre créneau demande l’heure, et la réponse est le créneau du sens", () => {
+  const offers = [0, 1, 2].map((index) => ({
+    numero: `67${index}`,
+    depart_gare: "Lausanne",
+    arrivee_gare: "Paris",
+    date: "2026-06-03",
+    heure_depart: `${String(16 + index).padStart(2, "0")}:12`,
+    heure_arrivee: "20:05",
+  }));
+  const state = {
+    status: "propositions",
+    step: "retour" as const,
+    aller: offers,
+    retour: offers,
+    choix_aller: 0,
+    choix_retour: null,
+    classe: null,
+    tarif: "flex" as const,
+    ambigu_compte: 0,
+    besoin_agence: false,
+    horaire_leg: null,
+    retour_creneau: "À partir de 16h",
+  };
+  const tap = nextTrainTurn({
+    state,
+    greeting: "Raphaël",
+    depart: "Paris",
+    arrivee: "Gstaad",
+    body: "Un autre créneau",
+    buttonPayload: "train:horaires",
+  });
+  assert.equal(tap.action, "question");
+  if (tap.action !== "question") return;
+  assert.match(tap.plan.corps, /quelle heure pour le retour/);
+  assert.equal(tap.patch.step, "horaires");
+  assert.equal(tap.patch.horaire_leg, "retour");
+  assert.notEqual(tap.patch.status, "recherche");
+  assert.equal(tap.patch.retour_creneau, undefined);
+  const answered = nextTrainTurn({
+    state: { ...state, step: "horaires", horaire_leg: "retour" },
+    greeting: "Raphaël",
+    depart: "Paris",
+    arrivee: "Gstaad",
+    body: "après 18h",
+  });
+  assert.equal(answered.action, "contrainte");
+  assert.equal(answered.patch.retour_creneau, "après 18h");
+  assert.equal(answered.patch.status, "recherche");
+  assert.equal(answered.patch.aller_creneau, undefined);
+});
