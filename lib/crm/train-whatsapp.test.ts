@@ -8,8 +8,12 @@ import { deliverTrainPlan } from "./train-send";
 import { trainBilletContentCreateBody } from "./train-content";
 import {
   nextTrainTurn,
+  parseTrainOffer,
   parseTrainOffers,
   planTrainLegQuestion,
+  TRAIN_CARD_PAYMENT,
+  trainJourneyLabel,
+  trainListRoute,
   trainAccordBody,
   trainAccordContentCreateBody,
   trainClasseContentCreateBody,
@@ -348,4 +352,66 @@ test("le billet part à 8h, ou deux heures avant si le train est tôt", () => {
   });
   assert.equal(early?.raison, "deux heures avant le train");
   assert.equal(early?.due, true);
+});
+
+test("l’accroche nomme les gares proposées, et un prix mal formé est refusé", () => {
+  const base = {
+    numero: "6601",
+    depart_gare: "Paris",
+    arrivee_gare: "Lausanne",
+    date: "2026-06-02",
+    heure_depart: "08:12",
+    heure_arrivee: "12:05",
+  };
+  const parsed = parseTrainOffer(
+    {
+      ...base,
+      prix: { "2nde": { non_remboursable: 40, flex: 55 }, "1ere": { non_remboursable: 70, flex: 90 } },
+      segments: [
+        { depart_gare: "Lausanne", arrivee_gare: "Montreux", transporteur: "GoldenPass" },
+        { depart_gare: "Montreux", arrivee_gare: "Gstaad", transporteur: "MOB" },
+      ],
+    },
+    "Aller 1"
+  );
+  assert.equal("error" in parsed, false);
+  if ("error" in parsed) return;
+  assert.equal(parsed.prix?.["2de"]?.flex, 55);
+  assert.equal(parsed.prix?.["1re"]?.non_remboursable, 70);
+  assert.match(trainJourneyLabel(parsed), /Paris → Lausanne → Montreux → Gstaad/);
+  assert.match(trainJourneyLabel(parsed), /GoldenPass/);
+  const offers = [0, 1, 2].map((index) => ({
+    ...base,
+    numero: `66${index}`,
+    heure_depart: `${String(8 + index).padStart(2, "0")}:12`,
+  }));
+  const hook = planTrainLegQuestion({
+    greeting: "Camille",
+    route: trainListRoute(offers, "Paris", "Gstaad"),
+    date: "2026-06-02",
+    leg: "aller",
+    offers,
+    sessionOpen: false,
+  });
+  assert.equal(hook.modele, "train_accroche");
+  assert.match(hook.corps, /Paris → Lausanne/);
+  assert.doesNotMatch(hook.corps, /Gstaad/);
+  const full = planTrainLegQuestion({
+    greeting: "Camille",
+    route: trainListRoute([parsed, parsed, parsed], "Paris", "Gstaad"),
+    date: "2026-06-02",
+    leg: "aller",
+    offers: [parsed, parsed, parsed],
+    sessionOpen: false,
+  });
+  assert.match(full.corps, /Lausanne → Montreux → Gstaad/);
+  const badKey = parseTrainOffer({ ...base, prix: { total: 40 } }, "Aller 1");
+  assert.equal("error" in badKey, true);
+  if ("error" in badKey) assert.match(badKey.error, /2nde/);
+  const bare = parseTrainOffer({ ...base, prix: 120 }, "Aller 1");
+  assert.equal("error" in bare, true);
+  if ("error" in bare) assert.match(bare.error, /2nde/);
+  assert.equal(TRAIN_CARD_PAYMENT.trois_ds, true);
+  assert.match(TRAIN_CARD_PAYMENT.note, /trois_ds true/);
+  assert.doesNotMatch(TRAIN_CARD_PAYMENT.note, /Sans 3DS/);
 });

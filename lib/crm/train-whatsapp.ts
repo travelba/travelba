@@ -76,6 +76,15 @@ export type TrainPrices = {
   flex?: number | null;
 };
 
+export type TrainSegment = {
+  numero?: string | null;
+  depart_gare: string;
+  arrivee_gare: string;
+  heure_depart?: string | null;
+  heure_arrivee?: string | null;
+  transporteur?: string | null;
+};
+
 export type TrainOffer = {
   numero: string;
   depart_gare: string;
@@ -85,7 +94,19 @@ export type TrainOffer = {
   heure_arrivee: string;
   duree?: string | null;
   prix?: { "2de"?: TrainPrices | null; "1re"?: TrainPrices | null } | null;
+  /** Suite du trajet, après le train principal. Ex. Lausanne → Montreux → Gstaad. */
+  segments?: TrainSegment[] | null;
 };
+
+/** SNCF Connect exige le 3DS. Les autres cartes voyage restent sans 3DS. */
+export const TRAIN_CARD_PAYMENT = {
+  outil: "creer_carte_pliant" as const,
+  trois_ds: true as const,
+  lecture: "lire_carte_pliant" as const,
+  note: "SNCF Connect exige le 3DS. Appeler creer_carte_pliant avec trois_ds true. Cette réponse ne contient aucun numéro de carte bancaire. carte_arrivee est la carte d’arrivée hôtel, pas le paiement du train.",
+};
+
+export const TRAIN_PRIX_SHAPE = '{"2nde": {"non_remboursable": n, "flex": n}, "1ere": {"non_remboursable": n, "flex": n}}';
 
 const DAY = /^\d{4}-\d{2}-\d{2}$/;
 
@@ -203,6 +224,43 @@ export function trainRouteLabel(from: string, to: string) {
   return clip(`${from} → ${to}`, 80);
 }
 
+function pushStop(stops: string[], value: string | null | undefined) {
+  const clean = (value || "").replace(/\s+/g, " ").trim();
+  if (clean && clean !== stops.at(-1)) stops.push(clean);
+}
+
+/** Gares réellement proposées, y compris la correspondance finale. */
+export function trainJourneyStops(offer: TrainOffer) {
+  const stops: string[] = [];
+  pushStop(stops, offer.depart_gare);
+  pushStop(stops, offer.arrivee_gare);
+  for (const segment of offer.segments || []) {
+    pushStop(stops, segment.depart_gare);
+    pushStop(stops, segment.arrivee_gare);
+  }
+  return stops;
+}
+
+export function trainJourneyLabel(offer: TrainOffer) {
+  const stops = trainJourneyStops(offer);
+  const carriers = [...new Set((offer.segments || []).map((segment) => (segment.transporteur || "").trim()).filter(Boolean))];
+  const base = stops.join(" → ");
+  return carriers.length ? `${base} (${carriers.join(", ")})` : base;
+}
+
+/**
+ * Trajet annoncé au client. Les gares des propositions gagnent sur la ville demandée :
+ * un aller qui s’arrête à Lausanne ne dit pas Gstaad.
+ */
+export function trainListRoute(offers: TrainOffer[], requestedFrom: string, requestedTo: string) {
+  if (!offers.length) return trainRouteLabel(requestedFrom, requestedTo);
+  const labels = offers.map((offer) => trainJourneyLabel(offer));
+  if (new Set(labels).size === 1) return clip(labels[0] || "", 80) || trainRouteLabel(requestedFrom, requestedTo);
+  const froms = [...new Set(offers.map((offer) => offer.depart_gare).filter(Boolean))];
+  const tos = [...new Set(offers.map((offer) => trainJourneyStops(offer).at(-1) || "").filter(Boolean))];
+  return trainRouteLabel(froms.length === 1 ? froms[0] : requestedFrom, tos.length === 1 ? tos[0] : requestedTo);
+}
+
 function plain(value: string, max: number) {
   return clip(value, max);
 }
@@ -230,7 +288,10 @@ export function trainDepartTitle(offer: TrainOffer) {
 
 export function trainArriveeLine(offer: TrainOffer) {
   const clock = trainClock(offer.heure_arrivee) || offer.heure_arrivee;
-  return clip(clock ? `arrivée ${clock}` : offer.numero ? `train ${offer.numero}` : "Horaire", 72);
+  const end = trainJourneyStops(offer).at(-1) || "";
+  const suite = offer.segments?.length && end && end !== offer.arrivee_gare ? `, puis ${end}` : "";
+  const base = clock ? `arrivée ${clock}${suite}` : offer.numero ? `train ${offer.numero}` : "Horaire";
+  return clip(base, 72);
 }
 
 export function trainClasseBody() {
@@ -518,7 +579,7 @@ export function trainChoiceSummary(input: {
   const leg = (offer: TrainOffer) => {
     const depart = trainClock(offer.heure_depart) || offer.heure_depart;
     const when = formatTrainDateFr(offer.date);
-    return `${trainRouteLabel(offer.depart_gare, offer.arrivee_gare)}, train ${offer.numero}, ${when} à ${depart}`;
+    return `${trainJourneyLabel(offer)}, train ${offer.numero}, ${when} à ${depart}`;
   };
   const back = input.retour ? ` Retour : ${leg(input.retour)}.` : "";
   return `Aller : ${leg(input.aller)}.${back} ${classeLabel(input.classe)}, tarif ${tarifLabel(input.tarif)}.`;
@@ -832,7 +893,7 @@ function askNext(args: {
       patch: { ...patch, step: "retour" },
       plan: planTrainLegQuestion({
         greeting: args.greeting,
-        route: trainRouteLabel(args.input.arrivee, args.input.depart),
+        route: trainListRoute(state.retour, args.input.arrivee, args.input.depart),
         date: state.retour[0]?.date || "",
         leg: "retour",
         offers: state.retour,
@@ -1002,7 +1063,7 @@ export function nextTrainTurn(input: {
       patch: { ambigu_compte: 0, besoin_agence: false, step: leg },
       plan: planTrainLegQuestion({
         greeting,
-        route: trainRouteLabel(leg === "retour" ? input.arrivee : input.depart, leg === "retour" ? input.depart : input.arrivee),
+        route: trainListRoute(offers, leg === "retour" ? input.arrivee : input.depart, leg === "retour" ? input.depart : input.arrivee),
         date: offers[0]?.date || "",
         leg,
         offers,
@@ -1074,7 +1135,7 @@ export function nextTrainTurn(input: {
       patch: { ...clear, step: "aller", choix_aller: null, choix_retour: null, classe: null, tarif: null, status: "propositions" },
       plan: planTrainLegQuestion({
         greeting,
-        route: trainRouteLabel(input.depart, input.arrivee),
+        route: trainListRoute(state.aller, input.depart, input.arrivee),
         date: state.aller[0]?.date || "",
         leg: "aller",
         offers: state.aller,
@@ -1155,6 +1216,8 @@ export function parseTrainOffer(raw: unknown, label: string): TrainOffer | { err
   if (!heureDepart || !heureArrivee) return { error: `${label} : heures invalides.` };
   const prix = parsePrix(row.prix);
   if ("error" in prix) return { error: `${label} : ${prix.error}` };
+  const segments = parseSegments(row.segments, label);
+  if ("error" in segments) return segments;
   const duree = text("duree", 20) || trainDuration(heureDepart, heureArrivee);
   return {
     numero,
@@ -1165,7 +1228,39 @@ export function parseTrainOffer(raw: unknown, label: string): TrainOffer | { err
     heure_arrivee: heureArrivee.replace("h", ":"),
     ...(duree ? { duree } : {}),
     ...(prix.prix ? { prix: prix.prix } : {}),
+    ...(segments.segments?.length ? { segments: segments.segments } : {}),
   };
+}
+
+function parseSegments(raw: unknown, label: string): { segments?: TrainSegment[] } | { error: string } {
+  if (raw == null) return {};
+  if (!Array.isArray(raw)) return { error: `${label} : segments doit être une liste.` };
+  if (raw.length > 6) return { error: `${label} : 6 correspondances au plus.` };
+  const segments: TrainSegment[] = [];
+  for (let index = 0; index < raw.length; index += 1) {
+    const item = raw[index];
+    if (!item || typeof item !== "object" || Array.isArray(item)) return { error: `${label} : segment ${index + 1} illisible.` };
+    const row = item as Record<string, unknown>;
+    const text = (key: string, max: number) => (typeof row[key] === "string" ? clip(row[key] as string, max) : "");
+    const depart = text("depart_gare", 80);
+    const arrivee = text("arrivee_gare", 80);
+    if (!depart || !arrivee) return { error: `${label} : segment ${index + 1}, gares requises.` };
+    const heureDepart = text("heure_depart", 8);
+    const heureArrivee = text("heure_arrivee", 8);
+    const departClock = heureDepart ? trainClock(heureDepart) : null;
+    const arriveeClock = heureArrivee ? trainClock(heureArrivee) : null;
+    if (heureDepart && !departClock) return { error: `${label} : segment ${index + 1}, heure de départ invalide.` };
+    if (heureArrivee && !arriveeClock) return { error: `${label} : segment ${index + 1}, heure d’arrivée invalide.` };
+    segments.push({
+      depart_gare: depart,
+      arrivee_gare: arrivee,
+      numero: text("numero", 20) || null,
+      transporteur: text("transporteur", 40) || null,
+      heure_depart: departClock ? departClock.replace("h", ":") : null,
+      heure_arrivee: arriveeClock ? arriveeClock.replace("h", ":") : null,
+    });
+  }
+  return { segments };
 }
 
 function money(value: unknown) {
@@ -1175,27 +1270,41 @@ function money(value: unknown) {
   return { ok: true as const, value: Math.round(number * 100) / 100 };
 }
 
+const PRIX_CLASS: Record<string, "2de" | "1re"> = { "2nde": "2de", "2de": "2de", "1ere": "1re", "1re": "1re" };
+
 function parsePrix(raw: unknown): { prix?: TrainOffer["prix"] } | { error: string } {
   if (raw == null) return {};
-  if (typeof raw !== "object") return { error: "prix illisible." };
+  if (typeof raw !== "object" || Array.isArray(raw)) {
+    return { error: `prix illisible. Attendu ${TRAIN_PRIX_SHAPE}.` };
+  }
   const row = raw as Record<string, unknown>;
-  const block = (value: unknown) => {
-    if (value == null) return { ok: true as const, prices: null };
-    if (typeof value !== "object") return { ok: false as const, prices: null };
+  const keys = Object.keys(row);
+  if (!keys.length) return { error: `prix vide. Attendu ${TRAIN_PRIX_SHAPE}.` };
+  const unknown = keys.find((key) => !PRIX_CLASS[key]);
+  if (unknown) return { error: `prix : clé « ${unknown} » inconnue. Attendu 2nde et 1ere, chacune avec non_remboursable et flex.` };
+  const prix: NonNullable<TrainOffer["prix"]> = {};
+  for (const key of keys) {
+    const classe = PRIX_CLASS[key];
+    if (prix[classe]) return { error: `prix : la classe ${classe === "2de" ? "2nde" : "1ere"} est indiquée deux fois.` };
+    const value = row[key];
+    if (value == null) continue;
+    if (typeof value !== "object" || Array.isArray(value)) {
+      return { error: `prix.${key} doit être un objet {non_remboursable, flex}, pas un nombre seul.` };
+    }
     const source = value as Record<string, unknown>;
+    const extra = Object.keys(source).find((name) => name !== "non_remboursable" && name !== "flex");
+    if (extra) return { error: `prix.${key} : champ « ${extra} » inconnu. Attendu non_remboursable et flex.` };
     const locked = money(source.non_remboursable);
     const flex = money(source.flex);
-    if (!locked.ok || !flex.ok) return { ok: false as const, prices: null };
+    if (!locked.ok || !flex.ok) return { error: `prix.${key} : non_remboursable et flex sont des nombres.` };
     const prices: TrainPrices = {};
     if (locked.value != null) prices.non_remboursable = locked.value;
     if (flex.value != null) prices.flex = flex.value;
-    return { ok: true as const, prices: Object.keys(prices).length ? prices : null };
-  };
-  const seconde = block(row["2de"]);
-  const premiere = block(row["1re"]);
-  if (!seconde.ok || !premiere.ok) return { error: "prix illisible." };
-  if (!seconde.prices && !premiere.prices) return {};
-  return { prix: { ...(seconde.prices ? { "2de": seconde.prices } : {}), ...(premiere.prices ? { "1re": premiere.prices } : {}) } };
+    if (!Object.keys(prices).length) return { error: `prix.${key} : indique non_remboursable ou flex.` };
+    prix[classe] = prices;
+  }
+  if (!prix["2de"] && !prix["1re"]) return { error: `prix vide. Attendu ${TRAIN_PRIX_SHAPE}.` };
+  return { prix };
 }
 
 export function parseTrainOffers(raw: unknown, label: string, bounds: { min: number; max: number }) {

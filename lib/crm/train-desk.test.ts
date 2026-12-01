@@ -78,4 +78,17 @@ test("les actions de la fiche écrivent le suivi et préviennent le bot", () => 
   assert.equal(testNumber.journal.at(-1)?.kind, "telephone_test");
   assert.match(testNumber.journal.at(-1)?.texte || "", /fiche client/);
   assert.equal(planTrainDesk(row, "telephone", { telephone_test: "0612" }).patch.telephone_test, undefined);
+  const reset = planTrainDesk({ ...row, telephone_test: "+33772158257", arrivee_ville: "Gstaad" }, "reset");
+  assert.equal(reset.patch.status, "recherche");
+  assert.deepEqual(reset.patch.aller, []);
+  assert.deepEqual(reset.patch.retour, []);
+  assert.equal(reset.patch.choix_aller, null);
+  assert.equal(reset.patch.choix_retour, null);
+  assert.equal(reset.patch.classe, null);
+  assert.equal(reset.patch.tarif, null);
+  assert.equal("telephone_test" in reset.patch, false);
+  assert.equal(reset.bot, "recherche");
+  const again = planTrainDesk(row, "reinitialiser");
+  assert.equal(again.patch.status, "recherche");
+  assert.equal(again.envoie, "aucun");
 });

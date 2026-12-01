@@ -2,6 +2,7 @@ import type { SupabaseClient } from "@supabase/supabase-js";
 import { phoneFromWhatsapp } from "./whatsapp-inbound";
 import { notifyTrainBot, trainBotEventsForTurn } from "./train-bot";
 import { askTrainAssistant, openAiKey } from "./train-assistant";
+import { trainAgentJournal, runTrainAgent, readPrixAnnonce, type TrainAgentEffect, type TrainAgentState } from "./train-agent";
 import { appendTrainJournal, trainAutomationOff, trainIaEnabled } from "./train-journal";
 import { availableTrainFares } from "./train-fares";
 import { nextTrainTurn, planTrainCombinations, trainGreeting, type TrainChoiceState, type TrainOffer } from "./train-whatsapp";
@@ -21,6 +22,7 @@ type RequestRow = TrainChoiceState & {
   ia?: boolean | null;
   journal?: unknown;
   telephone_test?: string | null;
+  prix_annonce?: number | string | null;
 };
 
 function missing(error: { code?: string; message?: string } | null) {
@@ -85,6 +87,37 @@ async function continueTrainReply(
   const outbound = trainWhatsappRecipient({ telephone_test: row.telephone_test, customer_phone: customer.phone });
   const phone = outbound.numero;
   if (trainAutomationOff(row)) return { handled: true as const, action: "pause" as const };
+  const enabled = trainIaEnabled({
+    key: openAiKey(),
+    globalOn: await trainIaGlobal(admin),
+    ia: row.ia ?? null,
+    pause: row.pause,
+    prise_en_main: row.prise_en_main,
+  });
+  let skipAssistant = false;
+  if (enabled) {
+    try {
+      const outcome = await runTrainAgent({
+        state: agentState(row, customer),
+        body: params.get("Body"),
+        buttonPayload: params.get("ListId") || params.get("ButtonPayload"),
+        sessionOpen: true,
+      });
+      if (!outcome.fallback && outcome.effect) {
+        await persistTrainAgent(admin, row, outcome.effect);
+        return { handled: true as const, action: "agent" as const };
+      }
+      if (outcome.raison === "erreur" || outcome.raison === "delai") {
+        skipAssistant = true;
+        const texte = outcome.raison === "delai" ? "Délai dépassé. Le parcours habituel reprend." : "L’IA n’a pas répondu. Le parcours habituel reprend.";
+        const journal = appendTrainJournal(row.journal, { at: new Date().toISOString(), texte, ia: true, kind: "repli" });
+        await admin.from("crm_train_requests").update({ journal, updated_at: new Date().toISOString() }).eq("id", row.id);
+        row.journal = journal;
+      }
+    } catch {
+      skipAssistant = true;
+    }
+  }
   const turn = nextTrainTurn({
     state: {
       status: row.status,
@@ -109,6 +142,7 @@ async function continueTrainReply(
     placement: row.placement,
   });
   if (turn.action === "ignorer") {
+    if (skipAssistant) return { handled: false as const };
     const answered = await answerTrainWithAssistant(admin, row, customer.first_name, params.get("Body") || "", phone);
     return answered ? { handled: true as const, action: "ia" as const } : { handled: false as const };
   }
@@ -131,6 +165,53 @@ async function continueTrainReply(
   }
   if (phone) await deliverTrainPlan({ phone, plan: turn.plan });
   return { handled: true as const, action: turn.action };
+}
+
+function agentState(
+  row: RequestRow,
+  customer: { first_name: string | null; last_name: string | null; sex: string | null; phone?: string | null }
+): TrainAgentState {
+  return {
+    status: row.status,
+    step: row.step,
+    aller: (row.aller || []) as TrainOffer[],
+    retour: (row.retour || []) as TrainOffer[],
+    choix_aller: row.choix_aller ?? null,
+    choix_retour: row.choix_retour ?? null,
+    classe: row.classe ?? null,
+    tarif: row.tarif ?? null,
+    ambigu_compte: row.ambigu_compte || 0,
+    besoin_agence: Boolean(row.besoin_agence),
+    horaire_leg: row.horaire_leg ?? null,
+    prenom: trainGreeting(customer),
+    depart: row.depart_ville,
+    arrivee: row.arrivee_ville,
+    voyageurs: row.voyageur_ids?.length || 1,
+    placement: row.placement,
+    telephone_test: row.telephone_test,
+    customer_phone: customer.phone,
+    prix_annonce: readPrixAnnonce(row.prix_annonce),
+  };
+}
+
+async function persistTrainAgent(admin: SupabaseClient, row: RequestRow, effect: TrainAgentEffect) {
+  const journal = trainAgentJournal(row.journal, effect.journal);
+  const patch = { ...effect.patch, journal, updated_at: new Date().toISOString() };
+  await admin.from("crm_train_requests").update(patch).eq("id", row.id);
+  if (typeof effect.patch.status === "string") {
+    const { syncServiceCardStatus } = await import("./service-request");
+    await syncServiceCardStatus(admin, row.id, effect.patch.status);
+  }
+  for (const event of effect.events) {
+    await notifyTrainBot({
+      evenement: event.evenement,
+      demande_id: row.id,
+      dossier_id: row.booking_id,
+      contrainte: event.contrainte,
+      suite: event.suite,
+    });
+  }
+  if (effect.plan && effect.recipient) await deliverTrainPlan({ phone: effect.recipient, plan: effect.plan });
 }
 
 async function trainIaGlobal(admin: SupabaseClient) {
