@@ -49,7 +49,7 @@ export async function searchRatehawkRates(input: {
     if (found.choice?.kind === "hotel") {
       knownName = found.choice.nom;
       knownHid = found.choice.hid;
-      const shop = await searchHids(body, [found.choice.hid], config);
+      const shop = await searchHids(body, [found.choice.hid], config, 20);
       call = shop.call;
       hotels = shop.hotels;
     } else if (input.coords) {
@@ -90,7 +90,17 @@ export async function searchRatehawkRates(input: {
     const retail = cents(rate.show_amount);
     const due = rate.excluded_taxes.reduce((sum, tax) => sum + (cents(tax.amount) || 0), 0);
     if (name.toLowerCase().includes("george")) {
-      console.error("[ratehawk] prix", name, JSON.stringify(rate.prixBrut));
+      console.error(
+        "[ratehawk] prix",
+        name,
+        JSON.stringify(
+          hotel.rates.map((row) => ({
+            chambre: row.room_name,
+            net: row.net_amount,
+            brut: row.prixBrut,
+          }))
+        )
+      );
     }
     const charge = rate.commission_info?.charge;
     const commission = cents(typeof charge?.amount_commission === "number" ? charge.amount_commission.toFixed(2) : charge?.amount_commission);
@@ -104,6 +114,7 @@ export async function searchRatehawkRates(input: {
           checkIn: input.checkIn,
           checkOut: input.checkOut,
           prixBrut: rate.prixBrut,
+          tarifs: hotel.rates.map((row) => ({ chambre: row.room_name, net: row.net_amount, brut: row.prixBrut })),
         },
       hotel: {
         name,

@@ -136,6 +136,8 @@ export function ratePriceSnapshot(rate: Record<string, unknown>, payment: Paymen
     currency_code: payment?.currency_code ?? null,
     show_currency_code: payment?.show_currency_code ?? null,
     commission_info: keep(payment?.commission_info) ?? null,
+    recommended_price: keep((payment as { recommended_price?: unknown } | null)?.recommended_price) ?? null,
+    vat_data: keep((payment as { vat_data?: unknown } | null)?.vat_data) ?? null,
     rate_commission_info: keep(rate.commission_info) ?? null,
     payment_keys: payment ? Object.keys(payment).filter((key) => !/hash|token|url/i.test(key)) : [],
   };
@@ -251,7 +253,7 @@ export async function searchRegion(input: SearchInput, regionId: number, config:
   return { call, hotels: normalizeHotels(call.data, config, [], 2) };
 }
 
-export async function searchGeo(input: SearchInput, latitude: number, longitude: number, radius: number, config: RatehawkConfig) {
+export async function searchGeo(input: SearchInput, latitude: number, longitude: number, radius: number, config: RatehawkConfig, rateLimit = 2) {
   const call = await etgPost(
     "/api/b2b/v3/search/serp/geo/",
     searchBody(input, { latitude, longitude, radius }, config.language),
@@ -259,10 +261,10 @@ export async function searchGeo(input: SearchInput, latitude: number, longitude:
     null,
     config
   );
-  return { call, hotels: normalizeHotels(call.data, config, [], 2) };
+  return { call, hotels: normalizeHotels(call.data, config, [], rateLimit) };
 }
 
-export async function searchHids(input: SearchInput, hids: number[], config: RatehawkConfig) {
+export async function searchHids(input: SearchInput, hids: number[], config: RatehawkConfig, rateLimit = 2) {
   const call = await etgPost(
     "/api/b2b/v3/search/serp/hotels/",
     searchBody(input, { hids }, config.language),
@@ -270,7 +272,7 @@ export async function searchHids(input: SearchInput, hids: number[], config: Rat
     null,
     config
   );
-  return { call, hotels: normalizeHotels(call.data, config, [], 2) };
+  return { call, hotels: normalizeHotels(call.data, config, [], rateLimit) };
 }
 
 export async function hotelPage(input: SearchInput, hid: number, config: RatehawkConfig, roomGroups: RoomGroupStatic[] = []) {

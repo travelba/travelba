@@ -233,7 +233,8 @@ export async function POST(request: Request) {
         affiche: rate.price.totalInclusive,
         devise: rate.currency,
         surPlace: rate.price.dueAtPropertyCents,
-        brut: (rate.providerRateToken as { prixBrut?: unknown } | null)?.prixBrut ?? null,
+        brut: (rate.providerRateToken as { prixBrut?: unknown; tarifs?: unknown } | null)?.prixBrut ?? null,
+        tarifs: (rate.providerRateToken as { tarifs?: unknown } | null)?.tarifs ?? null,
       })),
     sources: [
       { provider: "little_emperors", ok: !leFailed || stays.some((row) => row.account === "little_emperors") },
