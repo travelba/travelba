@@ -2,8 +2,9 @@ import { toE164 } from "./phone";
 import { foldLetters } from "./text";
 
 /**
- * Infos voyage WhatsApp pour un conjoint, dossier par dossier.
+ * Infos voyage WhatsApp pour un conjoint et pour un compte jumeau du titulaire.
  * L’argent, le compte et l’espace client n’entrent pas dans cet éventail.
+ * Le jumeau a son propre espace : pas de message d’intro, et les liens de séjour restent.
  */
 
 const SPOUSE_KEYS = new Set([
@@ -101,6 +102,19 @@ export function travelTextForSpouse(body: string) {
     .trim();
 }
 
+/**
+ * Le jumeau ouvre son propre espace. Le chemin /mon-compte reste.
+ * Le lien magique /e/ du titulaire est retiré : il ouvrirait l’autre compte.
+ */
+export function travelTextForTwin(body: string) {
+  return body
+    .split("\n")
+    .map((line) => line.replace(/https?:\/\/\S*\/e\/\S*/gi, "").replace(/[ \t]{2,}/g, " ").trim())
+    .filter((line) => line && !/\/e\/[A-Za-z0-9]/i.test(line))
+    .join("\n")
+    .trim();
+}
+
 const COMPANION_ACCOUNT =
   /encours|reste a payer|solde|transaction|coffre|passeport|mon-compte|espace personnel|ouvrir mon espace|relev[eé]|facture/i;
 
@@ -144,8 +158,18 @@ export type TravelAudienceCompanion = {
   introSentAt?: string | null;
 };
 
+/** Fiche jumelée au titulaire. L’opt-in est le sien, pas celui du conjoint. */
+export type TravelAudienceTwin = {
+  id: string;
+  phone: string | null;
+  phoneSecondary?: string | null;
+  firstName?: string | null;
+  optInAt?: string | null;
+  optOutAt?: string | null;
+};
+
 export type TravelAudienceRecipient = {
-  role: "holder" | "spouse";
+  role: "holder" | "spouse" | "jumeau";
   phone: string;
   customerId: string | null;
   companionId: string | null;
@@ -157,6 +181,7 @@ export type TravelAudienceRecipient = {
 export type TravelAudienceSkip = {
   companionId: string | null;
   travelerId: string | null;
+  customerId?: string | null;
   reason: string;
 };
 
@@ -170,9 +195,15 @@ function holderPhones(holder: TravelAudienceHolder) {
   return [handset(holder.phone), handset(holder.phoneSecondary)].filter((value): value is string => Boolean(value));
 }
 
+function twinPhone(twin: TravelAudienceTwin) {
+  return handset(twin.phone) || handset(twin.phoneSecondary);
+}
+
 /**
- * Titulaire (s’il a déjà accepté WhatsApp) et conjoints cochés de CE dossier.
- * Même numéro que le titulaire : un seul envoi. Numéro d’une autre fiche : pas de second envoi, pas de fusion.
+ * Titulaire (s’il a déjà accepté WhatsApp), jumeaux du titulaire, puis conjoints cochés de CE dossier.
+ * Le jumeau entre s’il a un téléphone, un opt-in WhatsApp et pas de Stop. Pas de message d’intro.
+ * Même numéro (titulaire, jumeau, conjoint) : un seul envoi. Le jumeau passe avant le conjoint.
+ * Le téléphone d’un jumeau n’est pas écarté comme une autre fiche.
  * Un non-conjoint, un téléphone invalide ou une case décochée sort de la liste.
  * Le conjoint ne voit que les dossiers où il est voyageur : l’appelant passe les voyageurs de ce dossier-là.
  */
@@ -180,17 +211,22 @@ export function selectTravelWhatsappAudience(input: {
   holder: TravelAudienceHolder;
   travelers: TravelAudienceTraveler[];
   companions: TravelAudienceCompanion[];
+  twins?: TravelAudienceTwin[];
   otherCustomerPhones?: { customerId: string; phone: string | null }[];
 }): { recipients: TravelAudienceRecipient[]; skipped: TravelAudienceSkip[] } {
   const recipients: TravelAudienceRecipient[] = [];
   const skipped: TravelAudienceSkip[] = [];
   const used = new Set<string>();
   const holderSet = new Set(holderPhones(input.holder));
+  const twins = (input.twins || []).filter((row) => row.id !== input.holder.id);
+  const twinIds = new Set(twins.map((row) => row.id));
+  const twinHandsets = new Set(twins.map(twinPhone).filter((value): value is string => Boolean(value)));
   const otherPhones = new Set<string>();
   for (const row of input.otherCustomerPhones || []) {
-    if (row.customerId === input.holder.id) continue;
+    if (row.customerId === input.holder.id || twinIds.has(row.customerId)) continue;
     const phone = handset(row.phone);
-    if (phone) otherPhones.add(phone);
+    if (!phone || twinHandsets.has(phone)) continue;
+    otherPhones.add(phone);
   }
 
   const holderPhone = handset(input.holder.phone);
@@ -206,6 +242,38 @@ export function selectTravelWhatsappAudience(input: {
       introSent: true,
     });
     used.add(holderPhone);
+  }
+
+  const stoppedTwinPhones = new Set<string>();
+  for (const twin of twins) {
+    const phone = twinPhone(twin);
+    if (twin.optOutAt) {
+      if (phone) stoppedTwinPhones.add(phone);
+      skipped.push({ companionId: null, travelerId: null, customerId: twin.id, reason: "stop" });
+      continue;
+    }
+    if (!phone) {
+      skipped.push({ companionId: null, travelerId: null, customerId: twin.id, reason: "telephone" });
+      continue;
+    }
+    if (!twin.optInAt) {
+      skipped.push({ companionId: null, travelerId: null, customerId: twin.id, reason: "optin" });
+      continue;
+    }
+    if (holderSet.has(phone) || used.has(phone)) {
+      skipped.push({ companionId: null, travelerId: null, customerId: twin.id, reason: "doublon" });
+      continue;
+    }
+    used.add(phone);
+    recipients.push({
+      role: "jumeau",
+      phone,
+      customerId: twin.id,
+      companionId: null,
+      travelerId: null,
+      firstName: (twin.firstName || "").trim(),
+      introSent: true,
+    });
   }
 
   const companions = new Map(input.companions.map((row) => [row.id, row]));
@@ -229,7 +297,7 @@ export function selectTravelWhatsappAudience(input: {
       skipped.push({ companionId: companion.id, travelerId: traveler.id, reason: "telephone" });
       continue;
     }
-    if (companion.optOutAt) {
+    if (companion.optOutAt || stoppedTwinPhones.has(phone)) {
       skipped.push({ companionId: companion.id, travelerId: traveler.id, reason: "stop" });
       continue;
     }
@@ -258,7 +326,7 @@ export function selectTravelWhatsappAudience(input: {
 
 export type SpouseDelivery = {
   phone: string;
-  companionId: string;
+  companionId: string | null;
   travelerId: string | null;
   firstName: string;
   intro: string | null;
@@ -276,12 +344,24 @@ export function planSpouseTravelDeliveries(input: {
 }): SpouseDelivery[] {
   if (!input.visible || !isTravelNoticeKind(input.kind) || isAccountNoticeKind(input.kind)) return [];
   const text = travelTextForSpouse(input.body);
-  if (!text) return [];
   const except = new Set((input.exceptPhones || []).map((value) => handset(value)).filter((value): value is string => Boolean(value)));
   const deliveries: SpouseDelivery[] = [];
   for (const row of input.audience.recipients) {
-    if (row.role !== "spouse" || !row.companionId) continue;
     if (except.has(row.phone)) continue;
+    if (row.role === "jumeau") {
+      const twinBody = travelTextForTwin(input.body);
+      if (!twinBody) continue;
+      deliveries.push({
+        phone: row.phone,
+        companionId: null,
+        travelerId: null,
+        firstName: row.firstName,
+        intro: null,
+        body: twinBody,
+      });
+      continue;
+    }
+    if (row.role !== "spouse" || !row.companionId || !text) continue;
     deliveries.push({
       phone: row.phone,
       companionId: row.companionId,
