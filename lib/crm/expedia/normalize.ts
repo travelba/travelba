@@ -167,6 +167,18 @@ function cancellationOf(rate: Record<string, unknown>, now: Date) {
   return { refundable, freeUntil, penalties, text: text.slice(0, 400) };
 }
 
+function linkNames(rate: Record<string, unknown>): string[] {
+  const names: string[] = [];
+  if (rate.links && typeof rate.links === "object") names.push(...Object.keys(rate.links as object));
+  const groups = rate.bed_groups;
+  const list = Array.isArray(groups) ? groups : groups && typeof groups === "object" ? Object.values(groups) : [];
+  for (const group of list) {
+    const links = group && typeof group === "object" ? (group as { links?: unknown }).links : null;
+    if (links && typeof links === "object") names.push(...Object.keys(links as object).map((name) => `lit:${name}`));
+  }
+  return [...new Set(names)].slice(0, 12);
+}
+
 function priceCheckHref(rate: Record<string, unknown>): string | null {
   const hrefOf = (bag: unknown) => {
     if (!bag || typeof bag !== "object") return null;
@@ -242,7 +254,7 @@ export function normalizeExpediaProperty(input: {
   return {
     provider: "expedia",
     providerHotelId: propertyId,
-    providerRateToken: { propertyId, rateId, priceCheck },
+    providerRateToken: { propertyId, rateId, priceCheck, liens: linkNames(picked.rate) },
     hotel: {
       name,
       city: content?.city || "",

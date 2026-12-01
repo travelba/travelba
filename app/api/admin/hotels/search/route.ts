@@ -221,6 +221,25 @@ export async function POST(request: Request) {
     ? await leAndHawk.then(async ([le, hawk]) => [le, hawk, await loadExpedia(namedStayCoords(le.stays))] as const)
     : await Promise.all([leTask, ratehawkTask, loadExpedia(catalogCoords)]);
   const { expediaFailed, expediaCode, expediaRates: listedExpedia } = expedia;
+  const lienClasses: Record<string, number> = {};
+  let lienNames: string[] = [];
+  for (const rate of listedExpedia) {
+    const token = rate.providerRateToken as { priceCheck?: string | null; liens?: string[] } | null;
+    const href = token?.priceCheck || "";
+    let kind = "absent";
+    if (href.startsWith("/v3/")) kind = "v3";
+    else if (href.startsWith("/")) kind = "relatif";
+    else if (href.startsWith("https://")) {
+      try {
+        kind = new URL(href).hostname;
+      } catch {
+        kind = "illisible";
+      }
+    } else if (href) kind = "autre";
+    lienClasses[kind] = (lienClasses[kind] || 0) + 1;
+    if (!lienNames.length && token?.liens?.length) lienNames = token.liens;
+  }
+  if (listedExpedia.length) console.error("[expedia] liens", JSON.stringify({ tarifs: listedExpedia.length, classes: lienClasses, cles: lienNames }));
   const { ratehawkRates: listedRatehawk, ratehawkFailed } = ratehawk;
   const named = (name: string) => !place.hotelName || hotelNameScore(name, place.hotelName) >= 0.72;
   const stays = listed
