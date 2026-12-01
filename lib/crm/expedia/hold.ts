@@ -19,11 +19,32 @@ export type ExpediaHold = {
 
 const BOOK_PROFILES = new Set<ExpediaProfileId>(["616818", "616819", "616820", "616821", "616822"]);
 
+/** Rapid renvoie souvent un chemin `/v3/...`. Seul test.ean.com est signé. */
+export function absoluteExpediaTestHref(href: string): string | null {
+  const raw = href.trim();
+  if (!raw || raw.length > 4000 || raw.includes("\\") || raw.includes("@")) return null;
+  const absolute = raw.startsWith("/") ? `https://test.ean.com${raw}` : raw;
+  if (!absolute.startsWith("https://")) return null;
+  let url: URL;
+  try {
+    url = new URL(absolute);
+  } catch {
+    return null;
+  }
+  if (url.protocol !== "https:" || url.hostname !== "test.ean.com" || url.port) return null;
+  if (!url.pathname.startsWith("/v3/")) return null;
+  return url.toString();
+}
+
 export function signExpediaHold(hold: Omit<ExpediaHold, "exp">, secret: string, now = Date.now()): string | null {
   if (!secret || !BOOK_PROFILES.has(hold.profileId)) return null;
-  const href = hold.kind === "cancel" ? hold.cancelHref || "" : hold.priceCheck || "";
-  if (!href.includes("test.ean.com")) return null;
-  const body: ExpediaHold = { ...hold, exp: now + 20 * 60 * 1000 };
+  const raw = hold.kind === "cancel" ? hold.cancelHref || "" : hold.priceCheck || "";
+  const href = absoluteExpediaTestHref(raw);
+  if (!href) return null;
+  const body: ExpediaHold =
+    hold.kind === "cancel"
+      ? { ...hold, cancelHref: href, exp: now + 20 * 60 * 1000 }
+      : { ...hold, priceCheck: href, exp: now + 20 * 60 * 1000 };
   const payload = Buffer.from(JSON.stringify(body)).toString("base64url");
   const sig = createHmac("sha256", secret).update(payload).digest("base64url");
   return `${payload}.${sig}`;

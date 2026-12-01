@@ -1,4 +1,5 @@
 import { randomUUID } from "node:crypto";
+import { absoluteExpediaTestHref } from "./hold";
 import { eanAuthorization } from "./signature";
 import { loadExpediaConfig, type ExpediaConfig } from "./config";
 import { ExpediaError } from "./client";
@@ -319,13 +320,11 @@ export async function runProfileBookCycle(input: { profileId: ExpediaProfileId; 
   let retrieveHref = findLink(bookedBody, "retrieve")?.href || null;
   const session = findLink(bookedBody, "complete_payment_session");
   if (session) {
-    const challenge = typeof bookedBody.encoded_challenge_config === "string" ? bookedBody.encoded_challenge_config : "";
     const done = await callExpedia({
-      method: session.method === "GET" ? "PUT" : session.method,
+      method: "PUT",
       href: session.href,
       customerIp: input.customerIp,
-      testHeader: "complete_payment_session",
-      body: challenge ? { encoded_challenge_result: challenge } : {},
+      testHeader: null,
     });
     const doneBody = done.data && typeof done.data === "object" ? done.data : null;
     if (!retrieveHref) retrieveHref = findLink(doneBody, "retrieve")?.href || null;
@@ -337,7 +336,7 @@ export async function runProfileBookCycle(input: { profileId: ExpediaProfileId; 
       method: session.method === "GET" ? "PUT" : session.method,
       path: "/payment-sessions",
       status: done.status,
-      request: { test: "complete_payment_session" },
+      request: { test: null, corps: false },
       response: redactExpedia({
         http: done.status,
         message: typeof doneRecord.message === "string" ? doneRecord.message.slice(0, 180) : null,
@@ -405,13 +404,15 @@ export async function bookFromPriceCheck(input: {
   familyName: string;
   email: string;
 }) {
-  if (!input.priceCheck.includes("test.ean.com")) {
+  const priceCheck = absoluteExpediaTestHref(input.priceCheck);
+  if (!priceCheck) {
     return { ok: false as const, reason: "Hors test.ean.com.", itineraryId: null, cancelHref: null, cancellation: "" };
   }
-  const checked = await callExpedia({ method: "GET", href: input.priceCheck, customerIp: input.customerIp, testHeader: null });
+  const checked = await callExpedia({ method: "GET", href: priceCheck, customerIp: input.customerIp, testHeader: null });
   const checkBody = checked.data && typeof checked.data === "object" ? (checked.data as Record<string, unknown>) : {};
   const bookLink = checkBody.links && typeof checkBody.links === "object" ? (checkBody.links as { book?: { href?: string } }).book?.href : null;
-  if (!bookLink || !bookLink.includes("test.ean.com")) {
+  const bookHref = absoluteExpediaTestHref(bookLink || "");
+  if (!bookHref) {
     return { ok: false as const, reason: "Le tarif n’est plus disponible.", itineraryId: null, cancelHref: null, cancellation: "" };
   }
   const payload = bookBody(input.profile);
@@ -420,7 +421,7 @@ export async function bookFromPriceCheck(input: {
   const testHeader = input.profile.paymentType === "customer_card" ? "complete_payment_session" : "standard";
   const booked = await callExpedia({
     method: "POST",
-    href: bookLink,
+    href: bookHref,
     body: payload,
     customerIp: input.customerIp,
     testHeader,
@@ -435,19 +436,25 @@ export async function bookFromPriceCheck(input: {
   let retrieveHref = findLink(bookedBody, "retrieve")?.href || null;
   const session = findLink(bookedBody, "complete_payment_session");
   if (session) {
-    const challenge = typeof bookedBody.encoded_challenge_config === "string" ? bookedBody.encoded_challenge_config : "";
     const done = await callExpedia({
       method: "PUT",
       href: session.href,
       customerIp: input.customerIp,
       testHeader: null,
-      body: { encoded_challenge_result: challenge },
     });
     const doneBody = done.data && typeof done.data === "object" ? (done.data as Record<string, unknown>) : {};
     if (!retrieveHref) retrieveHref = findLink(doneBody, "retrieve")?.href || null;
     if (!cancelHref) cancelHref = findLink(doneBody, "cancel")?.href || null;
     if (done.status >= 400) {
+      const fields = nestedExpediaFields(doneBody).flatMap((row) => row.fields);
       console.error("[expedia] session", done.status, JSON.stringify(nestedExpediaFields(doneBody)).slice(0, 500));
+      return {
+        ok: false as const,
+        reason: fields.length ? `Session de paiement refusée (${fields.join(", ")}).` : "La session de paiement n’a pas abouti.",
+        itineraryId,
+        cancelHref: null,
+        cancellation: "",
+      };
     }
   }
   let cancellation = "";
@@ -460,8 +467,9 @@ export async function bookFromPriceCheck(input: {
 }
 
 export async function cancelExpediaHref(href: string, customerIp: string) {
-  if (!href.includes("test.ean.com")) return { ok: false as const, reason: "Hors test.ean.com." };
-  const gone = await callExpedia({ method: "DELETE", href, customerIp, testHeader: "standard" });
+  const cancelHref = absoluteExpediaTestHref(href);
+  if (!cancelHref) return { ok: false as const, reason: "Hors test.ean.com." };
+  const gone = await callExpedia({ method: "DELETE", href: cancelHref, customerIp, testHeader: "standard" });
   return { ok: gone.status >= 200 && gone.status < 300, status: gone.status };
 }
 

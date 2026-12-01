@@ -16,7 +16,7 @@ Captures : `staging-admin-hotels-bar.png` (barre, case package, 3DS, conditions 
 | 616821 | B2C_HC_SA_MOD_MOB_CORP | customer_card | — |
 | 616822 | B2C_HC_SA_MOD_MOB_LEISURE | customer_card | Confirmé le 1er décembre : POS `B2C_HC_SA_MOD_MOB_LEISURE` |
 
-Fichier : `lib/crm/expedia/profiles.ts`. La recherche agence envoie 616819. Le bouton **Réserver** sur une offre Expedia de `/admin/hotels` fait le price-check puis le book `virtual_card` sur `test.ean.com`, avec la carte de test de la doc. L’e-mail de confirmation ne part que vers une adresse `@travelba.fr`. Le client envoie 616822 (`mobile_web` si l’écran est mobile). Le PUT `complete_payment_session` est tenté sans en-tête Test, et le journal note les champs refusés.
+Fichier : `lib/crm/expedia/profiles.ts`. La recherche agence envoie 616819. Le bouton **Réserver** sur une offre Expedia de `/admin/hotels` fait le price-check puis le book `virtual_card` sur `test.ean.com`, avec la carte de test de la doc. L’e-mail de confirmation ne part que vers une adresse `@travelba.fr`. Le client envoie 616822 (`mobile_web` si l’écran est mobile). Le PUT `complete_payment_session` part sans en-tête Test et sans corps : la doc Rapid dit que cette requête n’ajoute aucun champ SCA. Le journal de certification note le statut et les noms de champs refusés.
 
 ## Grand, 15–17 janvier 2027, 2 adultes
 
@@ -88,7 +88,7 @@ Les journaux `docs/expedia-cert-logs/` ont été pris avant cette confirmation. 
 Reste ouvert :
 
 3. Qui émet la VCC réelle (Pliant, Conferma, autre) ? Quels champs `additional_handling` sont obligatoires ? L’exemple Visa de la doc suffit-il pour le test ?
-4. Pour la carte voyageur, quel corps termine `complete_payment_session` en test, et où est le lien de lecture / annulation ? Le PUT avec `encoded_challenge_result` répond 400.
+4. Le corps du PUT `complete_payment_session` : la doc Rapid (SCA, étape 5) dit que la requête n’ajoute aucun champ. L’ancien essai envoyait `encoded_challenge_result` et l’en-tête Test, et Rapid répondait 400. Le PUT est maintenant vide. À confirmer sur un book 616822.
 5. `reservations@travelba.fr` est-il le contact surveillé à enregistrer ?
 6. Le drapeau `mobile_promotion` reste faux sur `mobile_web` et `mobile_app` pour cet hôtel. Est-ce attendu sur l’inventaire de test ?
 7. La revue du site peut-elle se faire sur l’alias Vercel protégé, sans DNS `staging.travelba.fr` ?
