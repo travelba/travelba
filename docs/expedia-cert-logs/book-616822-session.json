@@ -1,0 +1,21 @@
+{
+  "profileId": "616822",
+  "date": "2026-12-01",
+  "property": "1585328",
+  "stay": "2027-01-15/2027-01-17",
+  "ok": true,
+  "itineraryId": "7852435304918",
+  "total": "606.58",
+  "currency": "EUR",
+  "retrieved": true,
+  "cancelled": true,
+  "note": "PUT complete_payment_session sans corps et sans en-tête Test. Le lien retrieve est sur la réponse du PUT. L’itinéraire de test a été annulé.",
+  "steps": [
+    { "step": "shop", "method": "GET", "status": 200 },
+    { "step": "price_check", "method": "GET", "status": 200 },
+    { "step": "book", "method": "POST", "status": 201, "links": ["complete_payment_session"] },
+    { "step": "payment_session", "method": "PUT", "status": 200, "test": null, "corps": false, "links": ["retrieve"] },
+    { "step": "retrieve", "method": "GET", "status": 200 },
+    { "step": "cancel", "method": "DELETE", "status": 204 }
+  ]
+}

@@ -45,7 +45,9 @@ Journaux : `docs/expedia-cert-logs/`. Hôtel de test, en-tête Rapid Test, hôte
 | 616821 | 200 | 200 | 201 `complete_payment_session` | lien absent | lien absent |
 | 616822 | 200 | 200 | 201 `complete_payment_session` | lien absent | lien absent |
 
-Les trois profils carte virtuelle sont lus puis annulés. Les deux profils carte voyageur renvoient l’Itinerary ID et le lien `complete_payment_session`. Le PUT de fin de session répond 400 `invalid_input`. La réponse de création ne contient pas de lien de lecture.
+Les trois profils carte virtuelle sont lus puis annulés. Les deux profils carte voyageur renvoient l’Itinerary ID et le lien `complete_payment_session`. Le premier PUT, avec un corps et l’en-tête Test, répondait 400 `invalid_input`. La réponse de création ne contient pas de lien de lecture.
+
+Rejoué le 1er décembre 2026, profil 616822 : book 201, PUT sans corps ni en-tête Test 200, le lien de lecture est sur cette réponse, lecture 200, annulation 204. Journal : `docs/expedia-cert-logs/book-616822-session.json`.
 
 Les dossiers sont dans `crm_expedia_itineraries` sur la branche Supabase `lnygnjbvuzgarseqfjlm`. La production n’a pas cette table.
 
@@ -68,7 +70,7 @@ La carte du book test est l’exemple public de la doc Rapid (Visa de test, 12/2
 | BP4 | Frais à l’hôtel séparés | Fait | cartes de résultat |
 | BP5 | Total = réponse API | Fait | — |
 | BP6 | Prix package opaque | Fait, phrase sur la barre | `staging-admin-hotels-bar.png` |
-| BP9 | 3DS / DSP2 | Partiel : phrase B2C, en-tête `complete_payment_session`, le PUT de test est refusé | capture agence |
+| BP9 | 3DS / DSP2 | PUT de test 616822 en 200, sans corps. L’iframe du client n’est pas à l’écran | `book-616822-session.json` |
 | BP11 | Case transport avant un package | Fait sur `/admin/hotels` | `staging-admin-hotels-bar.png` |
 | CP1 | Texte « Taxes et frais » | Fait | cartes de résultat |
 | ER1 | Itinerary ID sur la confirmation | Fait | `staging-admin-hotels-confirmation.png` |
@@ -88,7 +90,8 @@ Les journaux `docs/expedia-cert-logs/` ont été pris avant cette confirmation. 
 Reste ouvert :
 
 3. Qui émet la VCC réelle (Pliant, Conferma, autre) ? Quels champs `additional_handling` sont obligatoires ? L’exemple Visa de la doc suffit-il pour le test ?
-4. Le corps du PUT `complete_payment_session` : la doc Rapid (SCA, étape 5) dit que la requête n’ajoute aucun champ. L’ancien essai envoyait `encoded_challenge_result` et l’en-tête Test, et Rapid répondait 400. Le PUT est maintenant vide. À confirmer sur un book 616822.
-5. `reservations@travelba.fr` est-il le contact surveillé à enregistrer ?
-6. Le drapeau `mobile_promotion` reste faux sur `mobile_web` et `mobile_app` pour cet hôtel. Est-ce attendu sur l’inventaire de test ?
-7. La revue du site peut-elle se faire sur l’alias Vercel protégé, sans DNS `staging.travelba.fr` ?
+4. `reservations@travelba.fr` est-il le contact surveillé à enregistrer ?
+5. Le drapeau `mobile_promotion` reste faux sur `mobile_web` et `mobile_app` pour cet hôtel. Est-ce attendu sur l’inventaire de test ?
+6. La revue du site peut-elle se faire sur l’alias Vercel protégé, sans DNS `staging.travelba.fr` ?
+
+Le PUT `complete_payment_session` est tranché : corps vide, sans en-tête Test. Rapid répond 200 et donne le lien de lecture. L’en-tête Test et `encoded_challenge_result` restent sur le POST de création, pas sur le PUT.
