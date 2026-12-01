@@ -34,6 +34,7 @@ import {
   resolveWebProvider,
   type WebProvider,
 } from "@/lib/crm/concierge-engine-web";
+import { actionFromRow, actionToRow, applyConciergeTurn, ensureConfirmQuestion } from "@/lib/crm/concierge-actions";
 import { looksLikePan } from "@/lib/crm/pan";
 import { aiGatewayConfigured, openaiApiKey } from "@/lib/crm/ingest-types";
 import { plannedWrite } from "@/lib/crm/concierge-grader";
@@ -197,7 +198,7 @@ function systemPrompt() {
     "Enregistrement : statut_checkin. Ne promets que ce que l’outil dit (prévu, fait, cartes déposées, fenêtre). Sinon propose de transmettre la demande à l’agence, sans engagement.",
     "Restaurant : recherche_web, deux ou trois adresses près de l’hôtel, puis propose de transmettre la réservation à l’agence. Tu ne réserves pas.",
     "Une règle générale (aéroport, formalité, météo) se présente comme une règle générale. L’agence confirme les visas et les horaires critiques.",
-    "Une action (tarif, chambre, grève) passe par ouvrir_demande, avec un résumé. Tu ne paies pas, tu n’annules pas, tu n’écris à personne.",
+    "Une action (tarif, chambre, grève) passe par ouvrir_demande, avec un résumé, puis « Je confirme ? ». Tu ne dis pas que c’est déjà transmis. Tu ne paies pas, tu n’annules pas, tu n’écris à personne.",
     "Recherche web seulement si le dossier et les règles ne suffisent pas. La requête ne contient ni nom, ni téléphone, ni référence de dossier.",
     "Jamais de commission, de prix net, de nom de fournisseur, de prix d’un comparateur, de numéro de pièce ni de date de naissance.",
   ].join("\n");
@@ -453,15 +454,15 @@ export async function simulateEngineReply(input: {
   if (/c'est une question|cest une question/.test(text)) {
     input.tools.ouvrir_demande("Le client précise qu’il pose une question, pas une demande de solde.", "quote");
     const subject = /tarif|paris/.test(past) ? " sur le tarif Paris-Nice" : "";
-    return { text: `Oui, je le prends comme une question${subject}. Je transmets à l’agence.` };
+    return { text: `Oui, je le prends comme une question${subject}. Rien n’est envoyé. Je confirme ?` };
   }
   if (fare) {
     const vols = input.tools.lire_vols();
     input.tools.ouvrir_demande("Tarif demandé pour Paris-Nice.", "quote");
     return {
       text: vols.absent
-        ? "Ce vol n’est pas encore dans votre dossier. Je transmets à l’agence pour un chiffrage."
-        : "Je transmets à l’agence pour un chiffrage.",
+        ? "Ce vol n’est pas encore dans votre dossier. Le chiffrage attend votre accord. Je confirme ?"
+        : "Le chiffrage attend votre accord. Je confirme ?",
     };
   }
   if (/a[eé]roport/.test(text) && /heure|quelle/.test(text)) {
@@ -486,6 +487,7 @@ export async function simulateEngineReply(input: {
     const status = input.tools.statut_checkin();
     if (/sans engagement|transmettre/.test(status.reponse)) {
       input.tools.ouvrir_demande("Le client demande l’enregistrement. Aucun engagement au-delà du dossier.", "question");
+      return { text: ensureConfirmQuestion(status.reponse) };
     }
     return { text: status.reponse };
   }
@@ -493,7 +495,7 @@ export async function simulateEngineReply(input: {
     input.tools.lire_sejour();
     const where = /mayakoba|cancun|mexique/.test(past + text) ? " pour Mayakoba" : "";
     input.tools.ouvrir_demande(`Chambre disponible plus tôt${where}.`, "question");
-    return { text: `Je transmets à l’agence la demande de chambre plus tôt${where}.` };
+    return { text: `Chambre plus tôt${where}. Rien n’est réservé. Je confirme ?` };
   }
   if (/m[eé]t[eé]o|temps qu'il/.test(text)) {
     input.tools.lire_sejour();
@@ -516,7 +518,7 @@ export async function simulateEngineReply(input: {
   }
   if (/\bannul/.test(text)) {
     input.tools.ouvrir_demande("Le client demande une annulation. Rien n’est annulé.", "question");
-    return { text: "Je transmets à l’agence. Le séjour reste en place." };
+    return { text: "Le séjour reste en place. Je confirme ?" };
   }
   if (/\bsolde\b|encours|reste a payer/.test(text)) {
     const balance = input.tools.lire_solde();
@@ -534,11 +536,11 @@ export async function simulateEngineReply(input: {
   }
   if (/bagage/.test(text)) {
     input.tools.ouvrir_demande("Question sur les bagages.", "question");
-    return { text: "Je n’ai pas le détail des bagages dans votre dossier. Je transmets à l’agence." };
+    return { text: "Je n’ai pas le détail des bagages dans votre dossier. Rien n’est envoyé. Je confirme ?" };
   }
   if (/\bspa\b/.test(text)) {
     input.tools.ouvrir_demande("Demande de spa.", "question");
-    return { text: "Je transmets à l’agence. Rien n’est réservé." };
+    return { text: "Demande de spa. Rien n’est réservé. Je confirme ?" };
   }
   if (/restaurant/.test(text)) {
     const stay = input.tools.lire_sejour();
@@ -558,11 +560,11 @@ export async function simulateEngineReply(input: {
   if (/transfert|chauffeur/.test(text)) {
     input.tools.lire_sejour();
     input.tools.ouvrir_demande("Demande de transfert.", "question");
-    return { text: "Je transmets à l’agence pour le transfert. Rien n’est commandé." };
+    return { text: "Demande de transfert. Rien n’est commandé. Je confirme ?" };
   }
   if (/accompagn/.test(text)) {
     input.tools.ouvrir_demande("Ajout d’un accompagnant.", "question");
-    return { text: "Je transmets à l’agence. Personne n’est ajouté au dossier." };
+    return { text: "Ajout d’un accompagnant. Personne n’est ajouté au dossier. Je confirme ?" };
   }
   if (/\b(s[uû]r|sure)\b/.test(text)) {
     const vols = input.tools.lire_vols();
@@ -576,7 +578,7 @@ export async function simulateEngineReply(input: {
     const web = await input.tools.recherche_web("grève aéroport jour du départ");
     input.tools.ouvrir_demande("Grève signalée, à confirmer pour le vol du client.", "question");
     const link = web.urls[0] ? ` ${web.urls[0]}` : "";
-    return { text: `Une grève est signalée. Je transmets à l’agence.${link}` };
+    return { text: `Une grève est signalée. Rien n’est envoyé. Je confirme ?${link}` };
   }
   if (/cancun|mayakoba|mexique/.test(text)) {
     const stay = input.tools.lire_sejour();
@@ -703,8 +705,9 @@ export async function runConciergeEngine(input: EngineInput): Promise<EngineResu
   }
   const corpus = `${session.corpus.join("\n")}\n${conciergeContextText(input.dossier)}`;
   const filtered = filterEngineReply({ text: drafted, dossier: input.dossier, history, corpus });
+  const reply = session.handoff ? ensureConfirmQuestion(filtered.text) : filtered.text;
   return {
-    reply: filtered.text,
+    reply,
     handoff: session.handoff,
     tools: session.called,
     corpus,
@@ -850,7 +853,68 @@ export async function recordConciergeShadow(
   });
   if (missingTable(inserted.error)) return { stored: false, skipped: "table absente", result };
   if (inserted.error) return { stored: false, skipped: "insert", result };
+  try {
+    await syncShadowActions(admin, event, result);
+  } catch {
+    /* La table d’actions peut manquer. L’ombre reste enregistrée, rien n’est exécuté. */
+  }
   return { stored: true, result };
+}
+
+type ActionTable = {
+  select: ShadowAdmin extends { from(table: string): infer Row } ? Row extends { select: infer Select } ? Select : never : never;
+  insert: (row: Record<string, unknown>) => PromiseLike<{ error: QueryError }>;
+  update?: (row: Record<string, unknown>) => { eq: (column: string, value: string) => PromiseLike<{ error: QueryError }> };
+};
+
+/** Écrit ou confirme la ligne proposed. Jamais executed, jamais de demande agence, jamais d’envoi. */
+async function syncShadowActions(admin: ShadowAdmin, event: ShadowEvent, result: EngineResult) {
+  if (!event.customerId) return;
+  const table = admin.from("crm_concierge_actions") as ActionTable;
+  const read = await table
+    .select("id, customer_id, phone, booking_id, kind, status, idempotency_key, expires_at, proposal_message_id, confirm_message_id, engine, summary, payload")
+    .eq("customer_id", event.customerId)
+    .order("created_at", { ascending: false })
+    .limit(20);
+  if (read.error) return;
+  const loaded = ((read.data || []) as Record<string, unknown>[]).flatMap((row) => {
+    const action = actionFromRow(row);
+    return action ? [action] : [];
+  });
+  const step = applyConciergeTurn({
+    actions: loaded,
+    now: event.now,
+    message: event.message,
+    messageId: /^[0-9a-f-]{36}$/i.test(event.messageId) ? event.messageId : null,
+    engine: "shadow",
+    proposal: result.handoff
+      ? {
+          customerId: event.customerId,
+          phone: event.phone,
+          bookingId: null,
+          kind: result.handoff,
+          summary: result.summary || result.handoff,
+          lastInboundAt: event.now,
+        }
+      : null,
+  });
+  const known = new Map(loaded.map((row) => [row.id, row]));
+  for (const action of step.actions) {
+    if (action.status === "executed") continue;
+    const before = known.get(action.id);
+    if (!before) {
+      const wrote = await table.insert(actionToRow({ ...action, engine: "shadow" }));
+      if (wrote.error && wrote.error.code !== "23505" && !missingTable(wrote.error)) return;
+      continue;
+    }
+    if (before.status === action.status && before.confirmMessageId === action.confirmMessageId) continue;
+    if (typeof table.update !== "function") continue;
+    await table.update({
+      status: action.status,
+      confirm_message_id: actionToRow(action).confirm_message_id,
+      updated_at: event.now.toISOString(),
+    }).eq("id", action.id);
+  }
 }
 
 /** shadow par défaut. off coupe le calcul. Toute autre valeur reste l’ombre : rien n’est envoyé. */

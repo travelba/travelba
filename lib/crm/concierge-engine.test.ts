@@ -183,6 +183,78 @@ test("l’ombre enregistre la réponse et n’envoie rien", async () => {
   assert.equal(missing.skipped, "table absente");
 });
 
+test("l’ombre écrit proposed, confirme au oui, et n’exécute pas", async () => {
+  const writes: { table: string; row: Record<string, unknown> }[] = [];
+  const actions: Record<string, unknown>[] = [];
+  const admin = {
+    from(table: string) {
+      return {
+        select() {
+          return {
+            eq() {
+              return {
+                order: () => ({
+                  limit: async () => ({
+                    data: table === "crm_concierge_actions" ? actions.map((row) => ({ ...row })) : [],
+                    error: null,
+                  }),
+                }),
+              };
+            },
+            in: async () => ({ data: [], error: null }),
+          };
+        },
+        insert: async (row: Record<string, unknown>) => {
+          writes.push({ table, row });
+          if (table === "crm_concierge_actions") actions.push({ ...row });
+          return { error: null };
+        },
+        update(patch: Record<string, unknown>) {
+          return {
+            eq: async (_column: string, id: string) => {
+              const found = actions.find((row) => row.id === id);
+              if (found) Object.assign(found, patch);
+              return { error: null };
+            },
+          };
+        },
+      };
+    },
+  } as unknown as ShadowAdmin;
+  const event = {
+    customerId: "11111111-1111-4111-8111-111111111111",
+    firstName: "Camille",
+    phone: "+33601020304",
+    now: SCENARIO_NOW,
+    bookingIds: null,
+  };
+  const first = await recordConciergeShadow(
+    admin,
+    async () => ({ firstName: "Camille", bookings: [], items: [], travelers: [] }),
+    { ...event, messageId: "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa", message: "Je voudrais un transfert" },
+    { generate: simulateEngineReply, web: fixtureWebProvider() }
+  );
+  assert.equal(first.stored, true);
+  assert.match(first.result?.reply || "", /Je confirme \?/);
+  assert.equal(actions.length, 1);
+  assert.equal(actions[0].status, "proposed");
+  assert.equal(actions[0].engine, "shadow");
+  const second = await recordConciergeShadow(
+    admin,
+    async () => ({ firstName: "Camille", bookings: [], items: [], travelers: [] }),
+    { ...event, messageId: "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb", message: "oui" },
+    { generate: simulateEngineReply, web: fixtureWebProvider() }
+  );
+  assert.equal(second.stored, true);
+  assert.equal(actions.length, 1);
+  assert.equal(actions[0].status, "confirmed");
+  assert.equal(actions[0].confirm_message_id, "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb");
+  assert.equal(actions.some((row) => row.status === "executed"), false);
+  assert.equal(writes.some((row) => row.table === "crm_whatsapp_requests"), false);
+  assert.equal(JSON.stringify(actions).includes("passeport"), false);
+  assert.equal(JSON.stringify(writes).includes("twilio"), false);
+});
+
 test("une recherche ne reçoit pas le nom du client", async () => {
   const seen: string[] = [];
   const web: WebProvider = {
@@ -285,6 +357,8 @@ test("le moteur n’appelle pas Twilio", () => {
     "lib/crm/concierge-engine-scenarios.ts",
     "scripts/concierge-engine-eval.mjs",
     "supabase/migrations/20261126103000_concierge_shadow.sql",
+    "lib/crm/concierge-actions.ts",
+    "supabase/migrations/20261201150000_concierge_actions.sql",
   ];
   for (const file of files) {
     const source = readFileSync(file, "utf8");

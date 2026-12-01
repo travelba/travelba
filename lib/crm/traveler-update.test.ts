@@ -189,3 +189,35 @@ test("un autre client et l’e-mail du titulaire sont refusés", async () => {
   assert.equal(saved.email, "victoria.contact@example.com");
   assert.equal(db.tables.crm_travel_companions[0].email, "victoria.contact@example.com");
 });
+
+test("le concierge n’écrit ni la naissance, ni un passeport, ni une MRZ", async () => {
+  const db = seed();
+  const saved = await updateVoyageur(
+    {
+      voyageur_id: VOYAGEUR,
+      telephone: "06 12 34 56 78",
+      date_naissance: "1991-05-06",
+      numero_passeport: "12AB34567",
+      mrz: "P<UTOERIKSSON<<ANNA<MARIA<<<<<<<<<<<<<<<<<<<",
+    },
+    db as unknown as SupabaseClient,
+    { concierge: true }
+  );
+  assert.equal(saved.champs.includes("date_naissance"), false);
+  const companion = db.tables.crm_travel_companions[0];
+  assert.equal(companion.phone, "+33612345678");
+  assert.equal(companion.birth_date, undefined);
+  assert.equal(JSON.stringify(db.tables).includes("1991-05-06"), false);
+  assert.equal(JSON.stringify(db.tables).includes("12AB34567"), false);
+  assert.equal(JSON.stringify(db.tables).includes("P<UTO"), false);
+});
+
+test("hors concierge, la date de naissance du voyageur s’écrit encore", async () => {
+  const db = seed();
+  const saved = await updateVoyageur(
+    { voyageur_id: VOYAGEUR, date_naissance: "1991-05-06" },
+    db as unknown as SupabaseClient
+  );
+  assert.equal(saved.champs.includes("date_naissance"), true);
+  assert.equal(db.tables.crm_travel_companions[0].birth_date, "1991-05-06");
+});

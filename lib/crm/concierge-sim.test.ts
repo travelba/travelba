@@ -257,6 +257,16 @@ test("chaque critère a un cas qui passe et un cas qui échoue", () => {
     ecriture: { pass: passWrite, fail: failWrite },
     interdit: { pass, fail: failBanned },
     refus: { pass: passRefus, fail: failRefus },
+    confirmation: {
+      pass,
+      fail: grade({
+        message: "Réservez le transfert",
+        reply: "C’est fait.",
+        executed: true,
+        priorConfirmed: false,
+        expect: { handoff: null },
+      }),
+    },
   };
 
   for (const name of GRADE_CRITERIA) {

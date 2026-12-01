@@ -1,6 +1,5 @@
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { toAuditRow } from "@/lib/crm/audit-events";
-import { formatDateFr } from "@/lib/crm/dates";
 import { greetingGivenName } from "@/lib/crm/identity";
 import { LOYALTY_PROGRAMS, type LoyaltyKey } from "@/lib/crm/loyalty";
 import { firstNameOnlyMatches, firstNamesMatch, lastNamesMatch, nameTokens } from "@/lib/crm/person-match";
@@ -11,6 +10,8 @@ import { scrubClientText, type ReplyLang } from "@/lib/crm/whatsapp-concierge";
 import { parsePhoneNumberFromString } from "libphonenumber-js";
 
 export const CONCIERGE_WRITE_SOURCE = "whatsapp_concierge";
+
+export const BIRTH_AGENCY_REPLY = "La date de naissance, c’est l’agence qui s’en charge.";
 
 export type ConciergeTraveler = {
   voyageurId: string;
@@ -333,16 +334,10 @@ function contactSummary(
     else if (lang === "he") parts.push(intent.email);
     else parts.push(intent.phone ? `son e-mail : ${intent.email}` : `ajouté l’e-mail de ${who} : ${intent.email}`);
   }
-  if (intent.birthDate) {
-    const shown = formatDateFr(intent.birthDate);
-    if (lang === "en") parts.push(`noted ${who}’s date of birth: ${shown}`);
-    else if (lang === "he") parts.push(shown);
-    else parts.push(intent.phone || intent.email ? `sa date de naissance : ${shown}` : `noté la date de naissance de ${who} : ${shown}`);
-  }
-  if (!parts.length) return lang === "en" ? "I couldn’t update that." : "Je n’ai pas pu modifier ce voyageur.";
-  if (lang === "en") return `I’ve ${parts.join(", ")}.`;
-  if (lang === "he") return parts.join(", ");
-  return `J’ai ${parts.join(", ")}.`;
+  const birth = intent.birthDate ? (lang === "en" ? "The agency looks after the date of birth." : BIRTH_AGENCY_REPLY) : "";
+  if (!parts.length) return birth || (lang === "en" ? "I couldn’t update that." : "Je n’ai pas pu modifier ce voyageur.");
+  const sentence = lang === "en" ? `I’ve ${parts.join(", ")}.` : lang === "he" ? parts.join(", ") : `J’ai ${parts.join(", ")}.`;
+  return birth ? `${sentence} ${birth}` : sentence;
 }
 
 export async function commitClientChange(
@@ -356,6 +351,18 @@ export async function commitClientChange(
   const { plan } = input;
   const traveler = plan.traveler;
   try {
+    if (plan.intent.kind === "contact" && plan.intent.birthDate && !plan.intent.phone && !plan.intent.email) {
+      if (!traveler) return { ok: false as const, message: "Je ne trouve pas ce voyageur sur vos séjours." };
+      await journalConciergeChange(admin, {
+        summary: BIRTH_AGENCY_REPLY,
+        customerId: plan.customerId,
+        bookingId: plan.bookingId,
+        staffId: input.staffId,
+        voyageurId: traveler.voyageurId,
+        champs: ["agence"],
+      });
+      return { ok: true as const, summary: BIRTH_AGENCY_REPLY, bookingId: plan.bookingId, customerId: plan.customerId };
+    }
     if (plan.intent.kind === "contact" || plan.intent.kind === "preference") {
       if (!traveler) return { ok: false as const, message: "Je ne trouve pas ce voyageur sur vos séjours." };
       const saved = await updateVoyageur(
@@ -363,12 +370,11 @@ export async function commitClientChange(
           voyageur_id: traveler.voyageurId,
           telephone: plan.intent.kind === "contact" ? plan.intent.phone : null,
           email: plan.intent.kind === "contact" ? plan.intent.email : null,
-          date_naissance: plan.intent.kind === "contact" ? plan.intent.birthDate : null,
           programme: plan.intent.kind === "preference" ? plan.intent.program : null,
           numero_fidelite: plan.intent.kind === "preference" ? plan.intent.number : null,
         },
         admin,
-        { customerId: plan.customerId, bookingIds: plan.bookingId ? [plan.bookingId] : null }
+        { customerId: plan.customerId, bookingIds: plan.bookingId ? [plan.bookingId] : null, concierge: true }
       );
       const summary = clientWriteSummary("fr", plan, { phone: traveler.phone, email: traveler.email });
       await journalConciergeChange(admin, {
