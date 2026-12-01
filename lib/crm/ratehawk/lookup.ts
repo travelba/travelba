@@ -48,13 +48,13 @@ export type RatehawkSearchResult = {
   devise: string;
   langue: "en" | "fr";
   marge: number;
-  prix: "net = prix ETG, vente = prix agence";
+  prix: "net = prix d’achat, vente = prix d’achat majoré de la marge";
   destination: { type: "region" | "hotel"; id: number; nom?: string } | null;
   hotels: SearchHotelView[];
   tronque: boolean;
 };
 
-const PRICE_LABEL = "net = prix ETG, vente = prix agence" as const;
+const PRICE_LABEL = "net = prix d’achat, vente = prix d’achat majoré de la marge" as const;
 
 function text(value: unknown) {
   return typeof value === "string" ? value.trim() : "";

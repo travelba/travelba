@@ -155,6 +155,42 @@ test("la fiche compacte sépare le net et la vente, et reprend images_ext", () =
   });
 });
 
+test("sans marge, la vente Ratehawk est le prix d’achat", () => {
+  const cards = normalizeHotels(
+    {
+      hotels: [
+        {
+          hid: 1,
+          rates: [
+            {
+              book_hash: "h-net",
+              room_name: "Double",
+              meal: "nomeal",
+              payment_options: {
+                payment_types: [
+                  {
+                    type: "deposit",
+                    amount: "100.00",
+                    show_amount: "100.00",
+                    currency_code: "EUR",
+                    show_currency_code: "EUR",
+                  },
+                ],
+              },
+            },
+          ],
+        },
+      ],
+    },
+    { paymentType: "deposit", marginPercent: 0 },
+    [],
+    2,
+    true
+  );
+  assert.equal(cards[0].rates[0].show_amount, "100.00");
+  assert.equal(cards[0].rates[0].sell_amount, "100.00");
+});
+
 test("rechercher lit une région, des hid, ou la fiche, sans autre appel", async () => {
   const region = parseRatehawkLookup(stay({ destination: "Paris" }), today);
   assert.equal(region.residency, "fr");
@@ -188,7 +224,7 @@ test("rechercher lit une région, des hid, ou la fiche, sans autre appel", async
   assert.equal(listed.fiche, false);
   assert.equal(listed.ecrit, false);
   assert.equal(listed.langue, "fr");
-  assert.equal(listed.prix, "net = prix ETG, vente = prix agence");
+  assert.equal(listed.prix, "net = prix d’achat, vente = prix d’achat majoré de la marge");
   assert.equal(listed.hotels.length, 8);
   assert.equal(listed.tronque, true);
   assert.deepEqual(listed.destination, { type: "region", id: 2734, nom: "Paris" });
