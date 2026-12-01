@@ -1,10 +1,14 @@
-/** Marge agence sur le net ETG. Plancher 12 %. */
-export const MIN_MARGIN_PERCENT = 12;
+/**
+ * Marge Ratehawk sur le prix d’achat ETG (`show_amount`).
+ * 0 : le tarif affiché et les montants de devis / réservation sont le net.
+ * Remettre 12 pour rétablir l’ancienne marge. Ce n’est pas une variable d’environnement.
+ */
+export const RATEHAWK_MARGIN_PERCENT = 0;
 
-export function marginPercent(raw: unknown): number {
+export function marginPercent(raw: unknown = RATEHAWK_MARGIN_PERCENT): number {
   const value = typeof raw === "number" ? raw : Number(raw);
-  if (!Number.isFinite(value)) return MIN_MARGIN_PERCENT;
-  return Math.max(MIN_MARGIN_PERCENT, value);
+  if (!Number.isFinite(value) || value < 0) return RATEHAWK_MARGIN_PERCENT;
+  return value;
 }
 
 export function roundMoney(value: number): number {
@@ -20,8 +24,8 @@ export function moneyNumber(value: unknown): number | null {
   return null;
 }
 
-/** Prix vendu = net × (1 + marge). Les taxes non incluses ne s’ajoutent pas. */
-export function sellFromNet(net: number, margin = MIN_MARGIN_PERCENT): number {
+/** Prix = net × (1 + marge). À 0 %, c’est le prix d’achat. Les taxes non incluses ne s’ajoutent pas. */
+export function sellFromNet(net: number, margin = RATEHAWK_MARGIN_PERCENT): number {
   return roundMoney(net * (1 + marginPercent(margin) / 100));
 }
 

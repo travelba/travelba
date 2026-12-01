@@ -3,7 +3,7 @@ import { readFileSync } from "node:fs";
 import test from "node:test";
 import { etgValidationDetail, newPartnerOrderId } from "./ratehawk/client";
 import { loadRatehawkConfig, RatehawkConfigError } from "./ratehawk/config";
-import { collectImageUrls, formatApiDeadline, mealLabel, metapolicyLines, partitionTaxes, penaltyLines, preferHotelImages, publicHotelName, rgExtEqual, taxLabel } from "./ratehawk/display";
+import { collectImageUrls, formatApiDeadline, mealLabel, metapolicyLines, partitionTaxes, penaltyLines, preferHotelImages, publicHotelName, PURCHASE_PRICE_LABEL, rgExtEqual, staffRatePriceLine, taxLabel } from "./ratehawk/display";
 import { assembleFinishGuests, bookingUser, bookingUserIp, guestsPayload, validateBookingGuests, validateStay, validateUserPhone, validPersonName } from "./ratehawk/limits";
 import {
   applyCutoff,
@@ -19,7 +19,7 @@ import {
   reduceStatus,
   type EtgHttp,
 } from "./ratehawk/machine";
-import { formPriceNeedsAcceptance, marginPercent, sellFromNet } from "./ratehawk/pricing";
+import { formPriceNeedsAcceptance, marginPercent, RATEHAWK_MARGIN_PERCENT, sellFromNet } from "./ratehawk/pricing";
 import { readQuote, signQuote } from "./ratehawk/quote";
 import { redact } from "./ratehawk/redact";
 import { currentBookingUserIp, requestIp, runWithBookingUserIp } from "./ratehawk/http";
@@ -152,8 +152,32 @@ test("le repas n’est jamais amélioré et les taxes exclues restent à part", 
   ]);
   assert.equal(taxes.excluded.length, 1);
   assert.equal(taxes.included.length, 1);
+  assert.equal(RATEHAWK_MARGIN_PERCENT, 0);
+  assert.equal(sellFromNet(100), 100);
+  assert.equal(sellFromNet(100, 0), 100);
   assert.equal(sellFromNet(100, 12), 112);
-  assert.equal(marginPercent(5), 12);
+  assert.equal(marginPercent(5), 5);
+  assert.equal(marginPercent(undefined), 0);
+  assert.equal(
+    staffRatePriceLine({
+      show_amount: "100.00",
+      show_currency_code: "EUR",
+      amount: "110.00",
+      currency_code: "USD",
+      sell_amount: "100.00",
+    }),
+    `${PURCHASE_PRICE_LABEL} 100.00 EUR · Débit 110.00 USD`
+  );
+  assert.equal(
+    staffRatePriceLine({
+      show_amount: "100.00",
+      show_currency_code: "EUR",
+      amount: "100.00",
+      currency_code: "EUR",
+      sell_amount: "112.00",
+    }),
+    `${PURCHASE_PRICE_LABEL} 100.00 EUR · Prix agence 112.00 EUR`
+  );
   assert.equal(formPriceNeedsAcceptance(100, 110, false), true);
   assert.equal(formPriceNeedsAcceptance(100, 110, true), false);
 });
@@ -313,7 +337,13 @@ test("l’identifiant de scénario survit à une régénération, les environnem
     () => loadRatehawkConfig({ RATEHAWK_ENV: "production", VERCEL_ENV: "preview", RATEHAWK_BASE_URL: "https://api.ratehawk.com" }),
     RatehawkConfigError
   );
-  assert.equal(loadRatehawkConfig({ RATEHAWK_MARGIN_PERCENT: "5", RATEHAWK_PRICE_INCREASE_PERCENT: "10" }).marginPercent, 12);
+  const priced = loadRatehawkConfig({ RATEHAWK_MARGIN_PERCENT: "12", RATEHAWK_PRICE_INCREASE_PERCENT: "10" });
+  assert.equal(priced.marginPercent, 0);
+  assert.equal(priced.priceIncreasePercent, 10);
+  const desk = readFileSync(new URL("../../components/admin/RatehawkDesk.tsx", import.meta.url), "utf8");
+  assert.match(desk, /staffRatePriceLine/);
+  assert.match(desk, /cheapestPurchase/);
+  assert.match(desk, /Les tarifs indiquent le prix d’achat/);
   const fixed = loadRatehawkConfig({
     RATEHAWK_ENV: "sandbox",
     RATEHAWK_KEY_ID: "key",
