@@ -3,7 +3,7 @@ import test from "node:test";
 import type { SupabaseClient } from "@supabase/supabase-js";
 import type { EtgCall } from "./ratehawk/client";
 import type { RatehawkConfig } from "./ratehawk/config";
-import { CONTENT_SELECTION, cursorFor, hotelRecord, productionCountries, syncRatehawkContent, type ContentCursor } from "./ratehawk/content";
+import { CONTENT_SELECTION, cursorFor, fillMissingCoordinates, hotelRecord, planCoordinateBackfill, productionCountries, syncRatehawkContent, type ContentCursor } from "./ratehawk/content";
 import { runRatehawkLookup, parseRatehawkLookup } from "./ratehawk/lookup";
 
 const base = {
@@ -113,6 +113,64 @@ test("la fiche stockée garde douze photos et les textes lus par l’écran", ()
   assert.equal(raw.images_ext.length, 12);
   assert.ok(Array.isArray(raw.description_struct));
   assert.equal((row.room_groups as { images: unknown[] }[])[0].images.length, 4);
+});
+
+test("le rattrapage copie le JSON et ne relit que les fiches sans point", async () => {
+  const updates: { hid: number; patch: Record<string, unknown> }[] = [];
+  const calls: number[][] = [];
+  const rows = [
+    { hid: 1, raw: { latitude: 48.86, longitude: 2.33 } },
+    { hid: 2, raw: { name: "Sans point" } },
+    { hid: 3, raw: { coord_absent: true, latitude: 1, longitude: 2 } },
+  ];
+  const db = {
+    from() {
+      return {
+        select() {
+          return {
+            is() {
+              return {
+                or() {
+                  return {
+                    order() {
+                      return { limit: async () => ({ data: rows, error: null }) };
+                    },
+                  };
+                },
+              };
+            },
+          };
+        },
+        update(patch: Record<string, unknown>) {
+          return {
+            eq: async (_column: string, hid: number) => {
+              updates.push({ hid, patch });
+              return { error: null };
+            },
+          };
+        },
+        upsert: async () => ({ error: null }),
+      };
+    },
+  };
+  const plan = planCoordinateBackfill(rows);
+  assert.deepEqual(plan.copied.map((row) => row.hid), [1]);
+  assert.deepEqual(plan.read, [2]);
+  const result = await fillMissingCoordinates(
+    db as never,
+    async (path, body) => {
+      calls.push([...(body as { hids: number[] }).hids]);
+      assert.equal(path, "/api/content/v1/hotel_content_by_ids/");
+      return call({ hotels: [{ hid: 2, name: "Deux", latitude: 45.1, longitude: 6.2, images: [] }] });
+    },
+    production,
+    5_000
+  );
+  assert.equal(result.copied, 1);
+  assert.equal(result.read, 1);
+  assert.deepEqual(calls, [[2]]);
+  assert.equal(updates.find((row) => row.hid === 1)?.patch.latitude, 48.86);
+  assert.equal(updates.some((row) => row.hid === 3), false);
 });
 
 test("la fiche stockée garde le point GPS quand ETG l’envoie", () => {

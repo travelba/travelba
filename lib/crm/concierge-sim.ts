@@ -171,6 +171,7 @@ export async function runScenario(scenario: ConciergeScenario, options: SimOptio
         expect: turn.expect,
         corpus: result.corpus,
         checkins: scenario.checkins,
+        guardConfirmation: true,
       });
       turns.push({
         position: turn.position,
