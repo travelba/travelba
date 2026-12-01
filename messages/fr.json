@@ -207,6 +207,9 @@
     "ipText": "L'ensemble des contenus de ce site (textes, visuels, logo, identité graphique) est protégé par le droit de la propriété intellectuelle. Toute reproduction, totale ou partielle, sans autorisation préalable est interdite.",
     "dataTitle": "Données personnelles",
     "dataText": "Les informations transmises via le formulaire de contact sont utilisées uniquement pour traiter votre demande. Conformément au RGPD, vous disposez d'un droit d'accès, de rectification et de suppression de vos données en écrivant à {email}.",
+    "supplierTitle": "Conditions d’hébergement",
+    "supplierText": "Certains hébergements sont fournis via Expedia Group. Le type de lit n’est pas garanti. Les taxes et frais, les montants à régler à l’hôtel et les conditions d’annulation figurent sur le tarif avant la confirmation. Ces séjours sont soumis aux conditions du fournisseur.",
+    "supplierLink": "Conditions du fournisseur",
     "fields": {
       "legalName": "Dénomination sociale",
       "legalForm": "Forme juridique",

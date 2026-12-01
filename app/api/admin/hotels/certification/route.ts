@@ -1,7 +1,7 @@
 import { NextResponse } from "next/server";
 import { jsonError, requireStaff } from "@/lib/crm/auth";
 import { EXPEDIA_PROFILES, type ExpediaProfileId } from "@/lib/crm/expedia/profiles";
-import { GRAND_TRAFALGAR_ID, runProfileBookCycle, shopProfilePrice } from "@/lib/crm/expedia/cert";
+import { GRAND_TRAFALGAR_ID, runProfileBookCycle, runTwoRoomCycle, shopProfilePrice } from "@/lib/crm/expedia/cert";
 import { loadExpediaConfig } from "@/lib/crm/expedia/config";
 
 export const runtime = "nodejs";
@@ -79,6 +79,10 @@ export async function POST(request: Request) {
       }
     }
     return NextResponse.json({ propertyId: GRAND_TRAFALGAR_ID, stay: "2027-01-15/2027-01-17", rows });
+  }
+  if (action === "chambres") {
+    const cycle = await runTwoRoomCycle({ customerIp: ip, checkIn: "2027-01-15", checkOut: "2027-01-17" });
+    return NextResponse.json(cycle);
   }
   if (action === "book") {
     const id = body && typeof body === "object" ? String((body as { profile?: string }).profile || "") : "";

@@ -17,8 +17,10 @@ import {
 import { clientCompares, foldProviderRates } from "@/lib/crm/hotel-providers/aggregate";
 import { searchRatehawkRates } from "@/lib/crm/hotel-providers/ratehawk-search";
 import { rememberHotelMatches } from "@/lib/crm/hotel-providers/remember";
+import { attachExpediaHolds } from "@/lib/crm/expedia/attach-hold";
 import { expediaFailureCode, expediaFailureText } from "@/lib/crm/expedia/client";
-import { expediaSearchEnabled, resolveExpediaSalesChannel, safeExpediaConfig } from "@/lib/crm/expedia/config";
+import { expediaSearchEnabled, loadExpediaConfig, resolveExpediaSalesChannel, safeExpediaConfig } from "@/lib/crm/expedia/config";
+import { profileForSearch } from "@/lib/crm/expedia/profiles";
 import { coordsForPlace } from "@/lib/crm/expedia/places";
 import { EXPEDIA_SEARCH_BUDGET_MS, prefetchExpediaRegion, searchExpediaRates } from "@/lib/crm/expedia/search";
 import type { NormalizedRate } from "@/lib/crm/hotel-providers/types";
@@ -224,13 +226,30 @@ export async function POST(request: Request) {
               nights: parsed.nights,
               audience: "client",
             });
+            let bookSecret = "";
+            try {
+              bookSecret = loadExpediaConfig().sharedSecret;
+            } catch {
+              bookSecret = "";
+            }
+            const bookProfile = profileForSearch({ audience: "client", mobile: mobileScreen(request, body) });
+            const withHold = (compares: typeof folded.updates[number]["compares"], hotelName: string) =>
+              clientCompares(
+                attachExpediaHolds(
+                  compares,
+                  extra.rates,
+                  { hotelName, checkIn: parsed.query.checkIn, checkOut: parsed.query.checkOut },
+                  bookProfile,
+                  bookSecret
+                )
+              );
             for (const update of folded.updates) {
               const stay = stays.find((row) => row.hotelKey === update.hotelKey);
               if (!stay) continue;
               send({
                 type: "hotel",
                 replaced: true,
-                hotel: { ...toClientHotel(stay, parsed.nights, null), compares: clientCompares(update.compares) },
+                hotel: { ...toClientHotel(stay, parsed.nights, null), compares: withHold(update.compares, stay.hotelName) },
               });
             }
             for (const created of folded.created) {
@@ -238,7 +257,7 @@ export async function POST(request: Request) {
               send({
                 type: "hotel",
                 replaced: false,
-                hotel: { ...toClientHotel(created.stay, parsed.nights, null), compares: clientCompares(created.compares) },
+                hotel: { ...toClientHotel(created.stay, parsed.nights, null), compares: withHold(created.compares, created.stay.hotelName) },
               });
             }
             void rememberHotelMatches(folded.links);

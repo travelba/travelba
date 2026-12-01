@@ -8,6 +8,7 @@ import { HotelMap } from "@/components/account/HotelMap";
 import { HotelWait } from "@/components/account/HotelWait";
 import { AgencyLogo } from "@/components/AgencyLogo";
 import { HotelBenefits } from "@/components/crm/HotelBenefits";
+import { ExpediaClientBook } from "@/components/account/ExpediaClientBook";
 import { ProviderRates } from "@/components/hotel/ProviderRates";
 import { Icon } from "@/components/crm/icons";
 import { localTodayIso, parisTodayIso } from "@/lib/crm/dates";
@@ -53,6 +54,7 @@ import {
   parseHotelSearchDraft,
   shiftStayForward,
   stayPartyLabel,
+  type ClientCompareRate,
   type ClientHotel,
   type HotelPerks,
   type HotelRoomOccupancy,
@@ -391,6 +393,7 @@ export function HotelSearch({
   const recentRaw = useSyncExternalStore(subscribeRecent, readRecentSnapshot, emptyRecentSnapshot);
   const recent = useMemo(() => parseRecent(recentRaw), [recentRaw]);
   const [committed, setCommitted] = useState<{ rooms: HotelRoomOccupancy[] } | null>(null);
+  const [bookRate, setBookRate] = useState<(ClientCompareRate & { hold?: string }) | null>(null);
 
   function tokenOf(hotel: ClientHotel) {
     return String(hotel.hotelId || hotel.hotelKey);
@@ -972,9 +975,18 @@ export function HotelSearch({
           />
         ) : null}
         {searched && hotels.length > 0 && layout === "carte" && canMap ? <HotelMap hotels={shown} onOpen={openHotel} /> : null}
+        {bookRate?.hold ? (
+          <ExpediaClientBook rate={bookRate} firstName={firstName} lastName={lastName} onClose={() => setBookRate(null)} />
+        ) : null}
         {layout === "liste" || !canMap
           ? visible.map((hotel, index) => (
-              <HotelCard key={hotel.hotelKey} hotel={hotel} first={index === 0} onOpen={() => openHotel(hotel)} />
+              <HotelCard
+                key={hotel.hotelKey}
+                hotel={hotel}
+                first={index === 0}
+                onOpen={() => openHotel(hotel)}
+                onBook={(rate) => setBookRate(rate)}
+              />
             ))
           : null}
         {(layout === "liste" || !canMap) && shown.length > visible.length ? (
@@ -1564,9 +1576,21 @@ function Stepper({
  * Juste en dessous : le tarif et « Voir l’hôtel ». Les avantages (`HotelBenefits`) ferment la carte.
  * Sans avantage lu, une seule ligne discrète (annulation gratuite) reste à cette place.
  */
-function HotelCard({ hotel, first, onOpen }: { hotel: ClientHotel; first: boolean; onOpen: () => void }) {
+function HotelCard({
+  hotel,
+  first,
+  onOpen,
+  onBook,
+}: {
+  hotel: ClientHotel;
+  first: boolean;
+  onOpen: () => void;
+  onBook: (rate: ClientCompareRate & { hold?: string }) => void;
+}) {
   const hasBenefits = hotel.benefits.length > 0;
   const perk = hasBenefits ? "" : discreetSearchPerk(hotel.perks);
+  const compares = hotel.compares || [];
+  const showRates = compares.length > 1 || (compares.length === 1 && compares[0]?.kind === "autre");
   return (
     <article className="hotel-rise h-result" data-hotel-card="1">
       <div className="h-cover" data-hotel-cover="1">
@@ -1577,9 +1601,12 @@ function HotelCard({ hotel, first, onOpen }: { hotel: ClientHotel; first: boolea
           {hotel.city ? <p className="mt-0.5 text-sm text-white/80">{hotel.city}</p> : null}
         </div>
       </div>
+      {showRates ? <ProviderRates rates={compares} onBook={onBook} /> : null}
       <button type="button" onClick={onOpen} className="block w-full text-left">
-        {hotel.compares && hotel.compares.length > 1 ? (
-          <ProviderRates rates={hotel.compares} />
+        {showRates ? (
+          <span className="mx-4 mb-3 inline-flex rounded-full border border-[#C5A880] px-3 py-1.5 text-sm font-semibold text-[#8c7352]">
+            Voir l’hôtel
+          </span>
         ) : (
           <div className="flex items-end justify-between gap-3 px-4 py-3" data-hotel-price="1">
             <p className="min-w-0 text-lg font-medium leading-tight h-ink">
@@ -1591,12 +1618,6 @@ function HotelCard({ hotel, first, onOpen }: { hotel: ClientHotel; first: boolea
             </span>
           </div>
         )}
-        {hotel.compares && hotel.compares.length > 1 ? (
-          <span className="mx-4 mb-3 inline-flex rounded-full border border-[#C5A880] px-3 py-1.5 text-sm font-semibold text-[#8c7352]">
-            Voir l’hôtel
-          </span>
-        ) : null}
-        {hotel.compares?.length === 1 && hotel.compares[0]?.kind === "autre" ? <ProviderRates rates={hotel.compares} /> : null}
         {hotel.perks.freeCancellation || hotel.perks.breakfast ? (
           <div className="flex flex-wrap gap-2 px-4 pb-2">
             {hotel.perks.freeCancellation ? <span className="rounded-full bg-[#f4efe6] px-2.5 py-1 text-[12px] font-semibold text-[#8c7352]">Annulation gratuite</span> : null}

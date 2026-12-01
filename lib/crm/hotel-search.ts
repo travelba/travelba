@@ -105,6 +105,9 @@ export type ClientCompareRate = {
   legalLines: string[];
   /** Fiche du tarif, pour l’agence. Absent côté client. */
   detailHref?: string;
+  /** Jeton signé de réservation de test. L’URL fournisseur n’y est pas lisible. */
+  bookable?: boolean;
+  hold?: string;
 };
 
 export type PricedStay = {

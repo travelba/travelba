@@ -54,7 +54,10 @@ export function ProviderRates({
             <button
               type="button"
               className="mt-3 h-9 rounded-full bg-[#0B192C] px-4 text-xs font-semibold text-[#C5A880]"
-              onClick={() => onBook(rate as ClientCompareRate & { hold?: string })}
+              onClick={(event) => {
+                event.stopPropagation();
+                onBook(rate as ClientCompareRate & { hold?: string });
+              }}
             >
               Réserver
             </button>

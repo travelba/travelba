@@ -1,0 +1,138 @@
+"use client";
+
+import { useState, type FormEvent } from "react";
+import type { ClientCompareRate } from "@/lib/crm/hotel-search";
+import { EXPEDIA_AGENT_TERMS_URL } from "@/lib/crm/expedia/legal";
+
+type Booked = {
+  itineraryId: string;
+  hotel: string;
+  total: string;
+  currency: string;
+  cancellation: string;
+  annuler: string | null;
+};
+
+/** Réservation de test du tarif « Autre tarif ». Le mot du fournisseur reste dans les mentions légales. */
+export function ExpediaClientBook({
+  rate,
+  firstName,
+  lastName,
+  onClose,
+}: {
+  rate: ClientCompareRate & { hold?: string };
+  firstName: string;
+  lastName: string;
+  onClose: () => void;
+}) {
+  const [prenom, setPrenom] = useState(firstName);
+  const [nom, setNom] = useState(lastName);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState("");
+  const [booked, setBooked] = useState<Booked | null>(null);
+
+  async function reserve(event: FormEvent) {
+    event.preventDefault();
+    if (!rate.hold) return;
+    setBusy(true);
+    setError("");
+    try {
+      const response = await fetch("/api/client/hotels/expedia", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ action: "reserver", hold: rate.hold, prenom, nom }),
+      });
+      const payload = await response.json().catch(() => null);
+      if (!response.ok || !payload?.itineraryId) {
+        setError(typeof payload?.error === "string" ? payload.error : "La réservation n’a pas abouti.");
+        return;
+      }
+      setBooked({
+        itineraryId: payload.itineraryId,
+        hotel: payload.hotel || rate.label,
+        total: payload.total || "",
+        currency: payload.currency || rate.currency,
+        cancellation: payload.cancellation || rate.cancellation,
+        annuler: payload.annuler || null,
+      });
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function cancelStay() {
+    if (!booked?.annuler) return;
+    setBusy(true);
+    setError("");
+    try {
+      const response = await fetch("/api/client/hotels/expedia", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ action: "annuler", hold: booked.annuler }),
+      });
+      const payload = await response.json().catch(() => null);
+      if (!response.ok) {
+        setError(typeof payload?.error === "string" ? payload.error : "L’annulation n’a pas abouti.");
+        return;
+      }
+      setBooked({ ...booked, annuler: null, cancellation: "Annulée." });
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  if (booked) {
+    return (
+      <section className="rounded-2xl border border-[#e5e3dc] bg-white p-4" data-expedia-client="confirmation">
+        <h2 className="text-sm font-semibold text-[#0B192C]">Confirmation</h2>
+        <p className="mt-2 text-sm text-[#0B192C]">{booked.hotel}</p>
+        <p className="text-sm text-[#0B192C]">Itinerary ID {booked.itineraryId}</p>
+        <p className="text-sm text-[#0B192C]">
+          {booked.total} {booked.currency}
+        </p>
+        <p className="mt-1 text-sm text-[#3d3428]">{booked.cancellation}</p>
+        {booked.annuler ? (
+          <button type="button" onClick={() => void cancelStay()} disabled={busy} className="mt-3 h-10 rounded-full border border-[#0B192C] px-4 text-sm font-semibold text-[#0B192C]">
+            Annuler
+          </button>
+        ) : null}
+        {error ? <p className="mt-2 text-sm text-[#0B192C]">{error}</p> : null}
+        <button type="button" onClick={onClose} className="mt-3 block text-sm text-[#5c5348] underline">
+          Fermer
+        </button>
+      </section>
+    );
+  }
+
+  return (
+    <form onSubmit={(event) => void reserve(event)} className="rounded-2xl border border-[#e5e3dc] bg-white p-4" data-expedia-client="form">
+      <h2 className="text-sm font-semibold text-[#0B192C]">Réserver — Autre tarif</h2>
+      <p className="mt-1 text-sm text-[#5c5348]">
+        Paiement de test. Aucun numéro de carte n’est saisi ici. En confirmant, vous acceptez les{" "}
+        <a className="underline" href={EXPEDIA_AGENT_TERMS_URL} target="_blank" rel="noreferrer">
+          conditions du fournisseur
+        </a>
+        .
+      </p>
+      <div className="mt-3 grid gap-3 sm:grid-cols-2">
+        <label className="text-sm">
+          Prénom
+          <input value={prenom} onChange={(event) => setPrenom(event.target.value)} required className="mt-1 h-11 w-full rounded-xl border border-[#e5e3dc] px-3" />
+        </label>
+        <label className="text-sm">
+          Nom
+          <input value={nom} onChange={(event) => setNom(event.target.value)} required className="mt-1 h-11 w-full rounded-xl border border-[#e5e3dc] px-3" />
+        </label>
+      </div>
+      {error ? <p className="mt-2 text-sm text-[#0B192C]">{error}</p> : null}
+      <div className="mt-3 flex items-center gap-3">
+        <button type="submit" disabled={busy} className="h-11 rounded-full bg-[#0B192C] px-5 text-sm font-semibold text-[#C5A880] disabled:opacity-60">
+          {busy ? "Réservation…" : "Confirmer la réservation"}
+        </button>
+        <button type="button" onClick={onClose} className="text-sm text-[#5c5348] underline">
+          Fermer
+        </button>
+      </div>
+    </form>
+  );
+}

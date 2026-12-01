@@ -5,6 +5,7 @@ import { ProviderRates } from "@/components/hotel/ProviderRates";
 import { HotelBenefits } from "@/components/crm/HotelBenefits";
 import { addIsoDays, parisTodayIso } from "@/lib/crm/dates";
 import type { ClientCompareRate } from "@/lib/crm/hotel-search";
+import { EXPEDIA_AGENT_TERMS_URL } from "@/lib/crm/expedia/legal";
 import { formatMoney } from "@/lib/crm/money";
 
 type DeskRate = ClientCompareRate & { provider?: string; bookable?: boolean; hold?: string };
@@ -243,7 +244,13 @@ export function HotelCompareDesk({ expediaEnabled }: { expediaEnabled: boolean }
       {hold?.hold ? (
         <form onSubmit={reserve} className="rounded-2xl border border-[#e5e3dc] bg-white p-4">
           <h2 className="text-sm font-semibold text-[#0B192C]">Réserver chez Expedia — {hold.label}</h2>
-          <p className="mt-1 text-sm text-[#5c5348]">Carte de test, test.ean.com. L’e-mail part seulement vers @travelba.fr.</p>
+          <p className="mt-1 text-sm text-[#5c5348]">
+            Carte de test, test.ean.com. L’e-mail part seulement vers @travelba.fr.{" "}
+            <a className="underline" href={EXPEDIA_AGENT_TERMS_URL} target="_blank" rel="noreferrer">
+              Conditions Expedia
+            </a>
+            .
+          </p>
           <div className="mt-3 grid gap-3 sm:grid-cols-2">
             <label className="text-sm">
               Prénom

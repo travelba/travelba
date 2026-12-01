@@ -222,5 +222,7 @@ export function clientCompares(rates: AgentCompareRate[]): ClientCompareRate[] {
     cancellation: rate.cancellation,
     refundable: rate.refundable,
     legalLines: rate.legalLines,
+    bookable: Boolean(rate.bookable && rate.hold),
+    hold: rate.hold,
   }));
 }

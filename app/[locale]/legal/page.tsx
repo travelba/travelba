@@ -3,6 +3,7 @@ import { useTranslations } from "next-intl";
 import { getTranslations, setRequestLocale } from "next-intl/server";
 import { ArrowLeft } from "lucide-react";
 import { Link } from "@/i18n/navigation";
+import { EXPEDIA_AGENT_TERMS_URL } from "@/lib/crm/expedia/legal";
 import { siteConfig } from "@/lib/site";
 
 export async function generateMetadata({
@@ -90,6 +91,14 @@ function LegalContent() {
       <section className="mt-10">
         <h2 className="font-display text-xl font-semibold">{t("ipTitle")}</h2>
         <p className="mt-3 leading-relaxed text-muted">{t("ipText")}</p>
+      </section>
+
+      <section className="mt-10">
+        <h2 className="font-display text-xl font-semibold">{t("supplierTitle")}</h2>
+        <p className="mt-3 leading-relaxed text-muted">{t("supplierText")}</p>
+        <a className="mt-3 inline-block text-sm underline" href={EXPEDIA_AGENT_TERMS_URL} target="_blank" rel="noreferrer">
+          {t("supplierLink")}
+        </a>
       </section>
 
       <section className="mt-10">

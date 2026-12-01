@@ -1,6 +1,6 @@
 import { NextResponse } from "next/server";
 import { jsonError, requireStaff } from "@/lib/crm/auth";
-import { bookFromPriceCheck, cancelExpediaHref } from "@/lib/crm/expedia/cert";
+import { bookFromPriceCheck, cancelExpediaHref, cancelItineraryByEmail } from "@/lib/crm/expedia/cert";
 import { loadExpediaConfig } from "@/lib/crm/expedia/config";
 import { expediaTestRecipient, readExpediaHold, signExpediaHold } from "@/lib/crm/expedia/hold";
 import { expediaProfile, type ExpediaProfileId } from "@/lib/crm/expedia/profiles";
@@ -33,12 +33,20 @@ export async function POST(request: Request) {
   if (config.environment !== "test" || !config.baseUrl.includes("test.ean.com")) {
     return jsonError("Réservation Expedia réservée à test.ean.com.", 403);
   }
+  const ip = customerIp(request);
   const body = await request.json().catch(() => null);
   const action = body && typeof body === "object" ? String((body as { action?: string }).action || "") : "";
+  if (action === "annuler_id") {
+    const itineraryId = body && typeof body === "object" ? String((body as { itineraryId?: string }).itineraryId || "") : "";
+    const email = expediaTestRecipient(body && typeof body === "object" ? String((body as { email?: string }).email || "") : "");
+    if (!email) return jsonError("Adresse hors agence.", 400);
+    const gone = await cancelItineraryByEmail({ itineraryId, email, customerIp: ip });
+    if (!gone.ok) return jsonError(gone.reason || "L’annulation n’a pas abouti.", 502);
+    return NextResponse.json(gone);
+  }
   const token = body && typeof body === "object" ? String((body as { hold?: string }).hold || "") : "";
   const hold = readExpediaHold(token, config.sharedSecret);
   if (!hold) return jsonError("Ce tarif a expiré. Relancez la recherche.", 400);
-  const ip = customerIp(request);
 
   if (action === "annuler") {
     if (hold.kind !== "cancel" || !hold.cancelHref) return jsonError("Cette réservation ne s’annule pas d’ici.", 400);

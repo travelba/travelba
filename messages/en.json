@@ -207,6 +207,9 @@
     "ipText": "All content on this website (text, visuals, logo, graphic identity) is protected by intellectual property law. Any reproduction, in whole or in part, without prior authorisation is prohibited.",
     "dataTitle": "Personal data",
     "dataText": "Information submitted through the contact form is used solely to process your request. Under the GDPR, you have the right to access, rectify and delete your data by writing to {email}.",
+    "supplierTitle": "Accommodation terms",
+    "supplierText": "Some stays are supplied through Expedia Group. Bed type is not guaranteed. Taxes and fees, amounts due at the property and the cancellation terms are shown on the rate before you confirm. Those stays follow the supplier’s terms.",
+    "supplierLink": "Supplier terms",
     "fields": {
       "legalName": "Company name",
       "legalForm": "Legal form",

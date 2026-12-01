@@ -1,5 +1,6 @@
 import { randomUUID } from "node:crypto";
 import { absoluteExpediaTestHref } from "./hold";
+import { expediaCancelLinks, expediaDepositFigures, expediaRoomCount } from "./itinerary";
 import { eanAuthorization } from "./signature";
 import { loadExpediaConfig, type ExpediaConfig } from "./config";
 import { ExpediaError } from "./client";
@@ -139,6 +140,7 @@ export async function shopProfilePrice(input: {
   customerIp: string;
   salesChannel?: ExpediaProfile["salesChannel"];
   salesEnvironment?: ExpediaProfile["salesEnvironment"];
+  rooms?: 1 | 2;
 }) {
   const profile = {
     ...input.profile,
@@ -151,7 +153,8 @@ export async function shopProfilePrice(input: {
   query.set("currency", "EUR");
   query.set("country_code", "FR");
   query.set("language", "fr-FR");
-  query.set("occupancy", "2");
+  const roomCount = input.rooms === 2 ? 2 : 1;
+  for (let index = 0; index < roomCount; index += 1) query.append("occupancy", "2");
   query.set("property_id", input.propertyId || GRAND_ID);
   query.set("rate_plan_count", "8");
   applyExpediaProfile(query, profile);
@@ -176,7 +179,7 @@ export async function shopProfilePrice(input: {
   return { profile, best, priceCheck: best?.priceCheck || null, exchange };
 }
 
-function bookBody(profile: ExpediaProfile) {
+function bookBody(profile: ExpediaProfile, guests: { given_name: string; family_name: string }[] = [{ given_name: "Test", family_name: "Booking" }]) {
   const pan = documentedTestPan();
   const payment =
     profile.paymentType === "virtual_card"
@@ -201,7 +204,7 @@ function bookBody(profile: ExpediaProfile) {
     hold: false,
     email: "reservations@travelba.fr",
     phone: { country_code: "33", area_code: "1", number: "756841315" },
-    rooms: [{ given_name: "Test", family_name: "Booking", smoking: false }],
+    rooms: guests.map((guest) => ({ given_name: guest.given_name, family_name: guest.family_name, smoking: false })),
     payments: [payment],
   };
 }
@@ -491,4 +494,114 @@ function cancellationText(data: unknown) {
   const rate = first.rate && typeof first.rate === "object" ? (first.rate as Record<string, unknown>) : {};
   if (rate.refundable === false) return "Non remboursable.";
   return "Voir les conditions du tarif.";
+}
+
+function stepStatus(step: string, status: number, extra: Record<string, unknown> = {}) {
+  return { step, status, ...extra };
+}
+
+/** Relit un itinéraire de test par son identifiant et l’e-mail de création, puis annule chaque chambre. */
+export async function cancelItineraryByEmail(input: { itineraryId: string; email: string; customerIp: string }) {
+  if (!/^\d{6,20}$/.test(input.itineraryId)) {
+    return { ok: false as const, reason: "Identifiant illisible.", itineraryId: input.itineraryId, etapes: [] as { step: string; status: number }[] };
+  }
+  const href = `/v3/itineraries/${input.itineraryId}?email=${encodeURIComponent(input.email)}`;
+  const got = await callExpedia({ method: "GET", href, customerIp: input.customerIp, testHeader: "standard" });
+  const links = expediaCancelLinks(got.data);
+  const etapes: { step: string; status: number; chambres?: number; liens?: number; acomptes?: string[] }[] = [
+    stepStatus("retrieve", got.status, {
+      chambres: expediaRoomCount(got.data),
+      liens: links.length,
+      acomptes: expediaDepositFigures(got.data),
+    }),
+  ];
+  if (got.status >= 400 || links.length === 0) {
+    return { ok: false as const, reason: got.status >= 400 ? "Itinéraire introuvable." : "Pas de lien d’annulation.", itineraryId: input.itineraryId, etapes };
+  }
+  let annules = 0;
+  for (const link of links) {
+    const gone = await callExpedia({ method: "DELETE", href: link.href, customerIp: input.customerIp, testHeader: "standard" });
+    etapes.push(stepStatus("cancel", gone.status));
+    if (gone.status >= 200 && gone.status < 300) annules += 1;
+  }
+  return {
+    ok: annules === links.length,
+    reason: annules === links.length ? "" : "Une chambre n’a pas été annulée.",
+    itineraryId: input.itineraryId,
+    annules,
+    etapes,
+  };
+}
+
+/** Deux chambres, puis une annulation par lien. Le résumé ne contient pas les URL. */
+export async function runTwoRoomCycle(input: { customerIp: string; checkIn: string; checkOut: string }) {
+  const profile = EXPEDIA_PROFILES["616819"];
+  const shop = await shopProfilePrice({
+    profile,
+    checkIn: input.checkIn,
+    checkOut: input.checkOut,
+    customerIp: input.customerIp,
+    rooms: 2,
+  });
+  const etapes: { step: string; status: number; chambres?: number; liens?: number; acomptes?: string[] }[] = [
+    stepStatus("shop", shop.exchange.status),
+  ];
+  const priceCheck = absoluteExpediaTestHref(shop.priceCheck || "");
+  if (!priceCheck) return { ok: false as const, reason: "pas de price_check", profileId: profile.id, itineraryId: null, etapes };
+  const checked = await callExpedia({ method: "GET", href: priceCheck, customerIp: input.customerIp, testHeader: null });
+  etapes.push(stepStatus("price_check", checked.status));
+  const checkBody = checked.data && typeof checked.data === "object" ? (checked.data as Record<string, unknown>) : {};
+  const bookLink = checkBody.links && typeof checkBody.links === "object" ? (checkBody.links as { book?: { href?: string } }).book?.href : null;
+  const bookHref = absoluteExpediaTestHref(bookLink || "");
+  if (!bookHref) return { ok: false as const, reason: "pas de lien book", profileId: profile.id, itineraryId: null, etapes };
+  const payload = bookBody(profile, [
+    { given_name: "Ada", family_name: "Revue" },
+    { given_name: "Bea", family_name: "Revue" },
+  ]);
+  const booked = await callExpedia({ method: "POST", href: bookHref, body: payload, customerIp: input.customerIp, testHeader: "standard" });
+  const bookedBody = booked.data && typeof booked.data === "object" ? (booked.data as Record<string, unknown>) : {};
+  const itineraryId = typeof bookedBody.itinerary_id === "string" ? bookedBody.itinerary_id : null;
+  etapes.push(stepStatus("book", booked.status, { chambres: expediaRoomCount(bookedBody), liens: expediaCancelLinks(bookedBody).length }));
+  if (!itineraryId) {
+    return { ok: false as const, reason: "book sans itinerary_id", profileId: profile.id, itineraryId: null, etapes };
+  }
+  let current: unknown = bookedBody;
+  let links = expediaCancelLinks(current);
+  if (links.length === 0) {
+    const retrieve = findLink(current, "retrieve");
+    if (retrieve) {
+      const got = await callExpedia({ method: "GET", href: retrieve.href, customerIp: input.customerIp, testHeader: "standard" });
+      current = got.data;
+      links = expediaCancelLinks(current);
+      etapes.push(stepStatus("retrieve", got.status, { chambres: expediaRoomCount(current), liens: links.length, acomptes: expediaDepositFigures(current) }));
+    }
+  } else {
+    etapes.push(stepStatus("acomptes", 200, { acomptes: expediaDepositFigures(current), chambres: expediaRoomCount(current), liens: links.length }));
+  }
+  const first = links[0];
+  if (!first) return { ok: false as const, reason: "pas de lien d’annulation", profileId: profile.id, itineraryId, etapes };
+  const one = await callExpedia({ method: "DELETE", href: first.href, customerIp: input.customerIp, testHeader: "standard" });
+  etapes.push(stepStatus("cancel_chambre", one.status));
+  const retrieve = findLink(current, "retrieve") || findLink(bookedBody, "retrieve");
+  let left = 0;
+  if (retrieve) {
+    const again = await callExpedia({ method: "GET", href: retrieve.href, customerIp: input.customerIp, testHeader: "standard" });
+    left = expediaCancelLinks(again.data).length;
+    etapes.push(stepStatus("retrieve_apres", again.status, { liens: left, chambres: expediaRoomCount(again.data) }));
+    for (const link of expediaCancelLinks(again.data)) {
+      const gone = await callExpedia({ method: "DELETE", href: link.href, customerIp: input.customerIp, testHeader: "standard" });
+      etapes.push(stepStatus("cancel_reste", gone.status));
+    }
+  }
+  return {
+    ok: one.status >= 200 && one.status < 300,
+    reason: "",
+    profileId: profile.id,
+    itineraryId,
+    chambres: expediaRoomCount(current),
+    liensAvant: links.length,
+    liensApres: left,
+    acomptes: expediaDepositFigures(current),
+    etapes,
+  };
 }
