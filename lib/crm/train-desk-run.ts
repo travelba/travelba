@@ -2,7 +2,7 @@ import type { SupabaseClient } from "@supabase/supabase-js";
 import { sessionWindowOpenNow } from "./whatsapp-inbox";
 import { notifyTrainBot } from "./train-bot";
 import { availableTrainFares } from "./train-fares";
-import { planTrainCombinations, trainGreeting, TRAIN_BILLET_ENV, type TrainOffer } from "./train-whatsapp";
+import { planTrainCombinations, trainGreeting, trainListRoute, TRAIN_BILLET_ENV, type TrainOffer } from "./train-whatsapp";
 import { deliverTrainPlan } from "./train-send";
 import { planTrainDesk, type TrainDeskAction, type TrainDeskRow } from "./train-desk";
 import { productionOnlySecret } from "./preview-secrets";
@@ -59,7 +59,7 @@ export async function runTrainDesk(
   if (!raison && phone && plan.envoie === "accroche") {
     const sent = await deliverTrainPlan({
       phone,
-      plan: planTrainAccroche({ prenom: trainGreeting({ firstName: prenom }), route: `${row.depart_ville} → ${row.arrivee_ville}` }),
+      plan: planTrainAccroche({ prenom: trainGreeting({ firstName: prenom }), route: trainListRoute(row.aller, row.depart_ville, row.arrivee_ville) }),
     });
     if (!sent.ok) raison = sent.raison;
   } else if (phone && (plan.envoie === "rappel" || plan.envoie === "message") && plan.texte) {

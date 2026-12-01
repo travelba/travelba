@@ -7,7 +7,7 @@ import { loadTrainDeskRow, runTrainDesk } from "./train-desk-run";
 import { ageOnDate, partyHasChild, seatingPreference, TRAIN_STATUS_LABEL, type TrainStatus } from "./train-request";
 import { availableTrainFares } from "./train-fares";
 import { trainWhatsappRecipient } from "./train-phone";
-import { parseTrainOffers, planTrainAccord, planTrainCombinations, planTrainLegQuestion, quoteTotal, trainChoiceSummary, trainGreeting, trainUnavailableBody, type TrainOffer, type TrainPlan } from "./train-whatsapp";
+import { parseTrainOffers, planTrainAccord, planTrainCombinations, planTrainLegQuestion, quoteTotal, TRAIN_CARD_PAYMENT, trainChoiceSummary, trainGreeting, trainListRoute, trainUnavailableBody, type TrainOffer, type TrainPlan } from "./train-whatsapp";
 import { decodeUploadedBytes } from "./mcp-piece";
 import { createTrainRequest } from "./train-create";
 
@@ -189,12 +189,7 @@ export async function lireDemandeTrain(input: Record<string, unknown>) {
         }
       : null,
     propositions: { aller: row.aller, retour: row.retour },
-    paiement: {
-      outil: "creer_carte_pliant",
-      trois_ds: false,
-      lecture: "lire_carte_pliant",
-      note: "Sans 3DS. Cette réponse ne contient aucun numéro de carte bancaire. carte_arrivee est la carte d’arrivée hôtel, pas le paiement du train.",
-    },
+    paiement: TRAIN_CARD_PAYMENT,
   };
 }
 
@@ -232,7 +227,7 @@ export async function deposerPropositionsTrain(input: Record<string, unknown>) {
   const person = customer as { first_name?: string | null; last_name?: string | null; sex?: string | null } | null;
   const plan = planTrainLegQuestion({
     greeting: trainGreeting({ sex: person?.sex, lastName: person?.last_name, firstName: person?.first_name }),
-    route: `${row.depart_ville} → ${row.arrivee_ville}`,
+    route: trainListRoute(aller.offers, row.depart_ville, row.arrivee_ville),
     date: String(row.aller_date).slice(0, 10),
     leg: "aller",
     offers: aller.offers,
