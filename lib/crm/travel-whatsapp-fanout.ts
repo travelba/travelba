@@ -78,7 +78,7 @@ export async function loadTravelWhatsappAudience(admin: Admin, bookingId: string
   };
   const travelerQuery = await admin
     .from("crm_booking_travelers")
-    .select("id, companion_id, is_account_holder, whatsapp_travel_updates")
+    .select("id, companion_id, is_account_holder, whatsapp_travel_updates, first_name, last_name")
     .eq("booking_id", bookingId);
   if (columnMissing(travelerQuery.error, "whatsapp_travel_updates")) return null;
   if (travelerQuery.error) return null;
@@ -87,13 +87,15 @@ export async function loadTravelWhatsappAudience(admin: Admin, bookingId: string
     companion_id: string | null;
     is_account_holder: boolean;
     whatsapp_travel_updates?: boolean | null;
+    first_name?: string | null;
+    last_name?: string | null;
   }[];
   const companionIds = travelerRows.map((item) => item.companion_id).filter((id): id is string => Boolean(id));
   let companionRows: TravelAudienceCompanion[] = [];
   if (companionIds.length) {
     const companions = await admin
       .from("crm_travel_companions")
-      .select("id, customer_id, relationship, phone, first_name, whatsapp_opt_out_at, whatsapp_intro_sent_at")
+      .select("id, customer_id, relationship, phone, first_name, last_name, usage_name, birth_date, whatsapp_opt_out_at, whatsapp_intro_sent_at")
       .in("id", companionIds);
     if (columnMissing(companions.error, "whatsapp_opt_out_at") || columnMissing(companions.error, "whatsapp_intro_sent_at")) {
       return null;
@@ -105,6 +107,9 @@ export async function loadTravelWhatsappAudience(admin: Admin, bookingId: string
       relationship: string | null;
       phone: string | null;
       first_name: string | null;
+      last_name?: string | null;
+      usage_name?: string | null;
+      birth_date?: string | null;
       whatsapp_opt_out_at?: string | null;
       whatsapp_intro_sent_at?: string | null;
     }[]).map((item) => ({
@@ -113,6 +118,9 @@ export async function loadTravelWhatsappAudience(admin: Admin, bookingId: string
       relationship: item.relationship,
       phone: item.phone,
       firstName: item.first_name,
+      lastName: item.last_name,
+      usageName: item.usage_name,
+      birthDate: item.birth_date,
       optOutAt: item.whatsapp_opt_out_at || null,
       introSentAt: item.whatsapp_intro_sent_at || null,
     }));
@@ -123,7 +131,7 @@ export async function loadTravelWhatsappAudience(admin: Admin, bookingId: string
     if (twinIds.length) {
       const twinCustomers = await admin
         .from("crm_customers")
-        .select("id, phone, phone_secondary, first_name, whatsapp_opt_in_at, whatsapp_opt_out_at")
+        .select("id, phone, phone_secondary, first_name, last_name, usage_name, birth_date, whatsapp_opt_in_at, whatsapp_opt_out_at")
         .in("id", twinIds);
       if (!twinCustomers.error) {
         twins = ((twinCustomers.data || []) as {
@@ -131,6 +139,9 @@ export async function loadTravelWhatsappAudience(admin: Admin, bookingId: string
           phone: string | null;
           phone_secondary?: string | null;
           first_name: string | null;
+          last_name?: string | null;
+          usage_name?: string | null;
+          birth_date?: string | null;
           whatsapp_opt_in_at: string | null;
           whatsapp_opt_out_at: string | null;
         }[]).map((item) => ({
@@ -138,6 +149,9 @@ export async function loadTravelWhatsappAudience(admin: Admin, bookingId: string
           phone: item.phone,
           phoneSecondary: item.phone_secondary,
           firstName: item.first_name,
+          lastName: item.last_name,
+          usageName: item.usage_name,
+          birthDate: item.birth_date,
           optInAt: item.whatsapp_opt_in_at,
           optOutAt: item.whatsapp_opt_out_at,
         }));
@@ -173,6 +187,8 @@ export async function loadTravelWhatsappAudience(admin: Admin, bookingId: string
     companionId: item.companion_id,
     isAccountHolder: item.is_account_holder,
     whatsappTravelUpdates: item.whatsapp_travel_updates,
+    firstName: item.first_name,
+    lastName: item.last_name,
   }));
   return {
     booking: row,
