@@ -38,7 +38,7 @@ function attachExpediaHold(
   const rate = rates.find((item) => item.providerHotelId === compare.providerHotelId);
   const token = rate?.providerRateToken as { priceCheck?: string | null } | null;
   const priceCheck = token?.priceCheck || "";
-  if (!priceCheck.includes("test.ean.com")) return compare;
+  if (!priceCheck) return compare;
   let secret = "";
   try {
     secret = loadExpediaConfig().sharedSecret;
