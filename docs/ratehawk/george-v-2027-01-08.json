@@ -5,7 +5,7 @@
   "adultes": 2,
   "hote": "api.ratehawk.com",
   "endpoint": "POST /api/b2b/v3/search/serp/hotels/",
-  "note": "Le tarif le moins cher renvoyé a amount = show_amount = amount_net. La commission est 0. Le site B2B à 1 874 € (Superior Room King) n’est pas dans cette réponse.",
+  "note": "serp/hotels et search/hp (fr, gb, us, avec EUR et sans devise) renvoient les mêmes quatre tarifs. Le moins cher est 2 425,00 EUR, amount = show_amount = amount_net, commission 0. La chambre King à 1 874 € du site B2B n’est dans aucune de ces réponses.",
   "tarif_retenu": {
     "chambre": "Supérieure double chambre (lit double)",
     "amount": "2425.00",
@@ -17,5 +17,11 @@
       "charge": { "amount_gross": "2425.00", "amount_net": "2425.00", "amount_commission": "0.00" }
     },
     "sur_place": "31.86"
-  }
+  },
+  "hotelpage": [
+    { "id": "fr-eur", "http": 200, "nombre": 4, "moins_cher": "2425.00", "chambre": "Supérieure double chambre (lit double)" },
+    { "id": "gb-eur", "http": 200, "nombre": 4, "moins_cher": "2425.00", "chambre": "Supérieure double chambre (2 lits jumeaux)" },
+    { "id": "us-eur", "http": 200, "nombre": 4, "moins_cher": "2425.00", "chambre": "Supérieure double chambre (2 lits jumeaux)" },
+    { "id": "fr-sans-devise", "http": 200, "nombre": 4, "moins_cher": "2425.00", "chambre": "Supérieure double chambre (lit double)" }
+  ]
 }
