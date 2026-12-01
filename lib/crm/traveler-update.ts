@@ -16,6 +16,8 @@ export type TravelerUpdateScope = {
   customerId?: string | null;
   /** Séjours autorisés. Absent : tous les séjours du client. */
   bookingIds?: string[] | null;
+  /** Le concierge n’écrit ni date de naissance, ni passeport, ni MRZ. */
+  concierge?: boolean;
 };
 
 type Admin = SupabaseClient;
@@ -132,7 +134,7 @@ export async function updateVoyageur(input: Record<string, unknown>, admin?: Adm
   const reference = optionalText(input.reference, "Référence", 80);
   const phone = phoneOf(input.telephone);
   const email = emailOf(input.email);
-  const birth = birthOf(input.date_naissance);
+  const birth = scope?.concierge ? null : birthOf(input.date_naissance);
   const sex = sexOf(input.sexe ?? input.civilite);
   const nationality = input.nationalite == null || input.nationalite === "" ? null : nationalityOf(input.nationalite);
   const prenoms = optionalText(input.prenoms, "Prénoms", 120);
