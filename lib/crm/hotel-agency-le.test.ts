@@ -48,7 +48,7 @@ function memory() {
         currency: "EUR",
         benefits: [],
         account: "little_emperors",
-        expires_at: "2027-12-01T00:00:00.000Z",
+        expires_at: "2028-01-01T00:00:00.000Z",
         free_cancellation: true,
         rooms: [{ adults: 1, children: [] }],
         adults: 1,

@@ -45,6 +45,7 @@ const DENIED = [
   ["GET", "/api/admin/revolut"],
   ["GET", "/api/admin/journal"],
   ["POST", "/api/admin/cles"],
+  ["POST", "/api/admin/hotel-links"],
 ] as const;
 
 function decide(role: StaffRole, method: string, path: string) {

@@ -48,13 +48,22 @@ function capArray(value: unknown, limit: number) {
   return Array.isArray(value) ? value.slice(0, limit) : [];
 }
 
-/** Photos, textes et politiques lus par l’écran. Le reste du JSON ETG n’est pas stocké. */
+function coordinate(value: unknown, limit: number): number | null {
+  const number = typeof value === "number" ? value : typeof value === "string" && value.trim() ? Number(value) : Number.NaN;
+  if (!Number.isFinite(number) || Math.abs(number) > limit) return null;
+  return Math.round(number * 1e6) / 1e6;
+}
+
+/** Photos, textes, politiques et point GPS. Le reste du JSON ETG n’est pas stocké. */
 function storedRaw(raw: Record<string, unknown>) {
+  const latitude = coordinate(raw.latitude, 90);
+  const longitude = coordinate(raw.longitude, 180);
   return {
     images_ext: capArray(raw.images_ext, STORED_IMAGES),
     description_struct: raw.description_struct ?? null,
     amenity_groups: raw.amenity_groups ?? null,
     policy_struct: raw.policy_struct ?? null,
+    ...(latitude != null && longitude != null ? { latitude, longitude } : {}),
   };
 }
 
@@ -78,6 +87,9 @@ export function hotelRecord(raw: Record<string, unknown>, language: "en" | "fr")
   if (!Number.isInteger(hid)) return null;
   const region = raw.region && typeof raw.region === "object" ? (raw.region as Record<string, unknown>) : null;
   const images = collectImageUrls(Array.isArray(raw.images) && raw.images.length ? raw.images : raw.images_ext, STORED_IMAGES);
+  const latitude = coordinate(raw.latitude, 90);
+  const longitude = coordinate(raw.longitude, 180);
+  const point = latitude != null && longitude != null ? { latitude, longitude } : {};
   return {
     hid,
     slug: typeof raw.id === "string" ? raw.id : null,
@@ -91,6 +103,7 @@ export function hotelRecord(raw: Record<string, unknown>, language: "en" | "fr")
     check_in_time: typeof raw.check_in_time === "string" ? raw.check_in_time : null,
     check_out_time: typeof raw.check_out_time === "string" ? raw.check_out_time : null,
     images,
+    ...point,
     metapolicy_struct: raw.metapolicy_struct ?? null,
     metapolicy_extra_info: typeof raw.metapolicy_extra_info === "string" ? raw.metapolicy_extra_info : null,
     room_groups: storedRoomGroups(raw.room_groups),
@@ -184,7 +197,11 @@ function hotelsOf(data: unknown) {
 async function upsertContent(supabase: SupabaseClient, rows: Record<string, unknown>[]) {
   if (!rows.length) return 0;
   const { error } = await supabase.from("crm_ratehawk_hotels").upsert(rows, { onConflict: "hid" });
-  if (error) throw new Error(error.message);
+  if (!error) return rows.length;
+  if (!/latitude|longitude|schema cache/i.test(error.message)) throw new Error(error.message);
+  const slim = rows.map(({ latitude: _lat, longitude: _lng, ...rest }) => rest);
+  const retry = await supabase.from("crm_ratehawk_hotels").upsert(slim, { onConflict: "hid" });
+  if (retry.error) throw new Error(retry.error.message);
   return rows.length;
 }
 

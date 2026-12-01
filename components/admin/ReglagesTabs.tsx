@@ -14,6 +14,7 @@ export function reglagesTabs(input: { admin: boolean; showExample: boolean }): R
     ...(input.admin
       ? [
           { href: "/admin/reglages/hotels", label: "Accès Hôtels" },
+          { href: "/admin/reglages/liens-hotels", label: "Liens d’hôtels" },
           { href: "/admin/reglages/gmail", label: "Diagnostic Gmail" },
         ]
       : []),

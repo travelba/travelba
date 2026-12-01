@@ -309,6 +309,16 @@ export function classifyAgencyRoute(method: string, rawPath: string): AgencyRout
     return classify({ permission: "change_settings", action, entity: "setting", journal: true });
   }
 
+  if (path === "/api/admin/hotel-links") {
+    return classify({
+      permission: "change_settings",
+      action: "update",
+      entity: "setting",
+      journal: mutation,
+      summary: mutation ? "Lien d’hôtel confirmé ou refusé." : undefined,
+    });
+  }
+
   if (/\/clients\/[^/]+$/.test(path) && upper === "DELETE") {
     return classify({ permission: "delete_archive", action: "delete", entity: "client", journal: true });
   }
