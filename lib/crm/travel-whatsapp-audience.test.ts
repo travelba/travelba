@@ -96,9 +96,29 @@ function twin(patch: Partial<TravelAudienceTwin> = {}): TravelAudienceTwin {
     id: "twin",
     phone: twinPhone,
     firstName: "Léa",
+    lastName: "Martin",
     optInAt: "2026-12-01T00:00:00Z",
     optOutAt: null,
     ...patch,
+  };
+}
+
+/** Compagnon du titulaire : autre nom de famille, même premier prénom. */
+function represented(patch: Partial<TravelAudienceCompanion> = {}): TravelAudienceCompanion {
+  return spouse({
+    id: "represented",
+    relationship: "ami",
+    phone: null,
+    firstName: "Léa Marie",
+    lastName: "Dupont",
+    ...patch,
+  });
+}
+
+function tripWithTwin(extra?: { travelers?: TravelAudienceTraveler[]; companions?: TravelAudienceCompanion[] }) {
+  return {
+    travelers: [traveler({ id: "lea-trip", companionId: "represented" }), ...(extra?.travelers || [])],
+    companions: [represented(), ...(extra?.companions || [])],
   };
 }
 
@@ -286,8 +306,8 @@ test("la case refuse un non-conjoint et un téléphone absent", () => {
   assert.equal(spouseTravelToggleRefusal({ found: true, relationship: "mari", phone: "+33611223344", columnReady: true }), null);
 });
 
-test("le jumeau opt-in reçoit les infos voyage, sans intro, avec le lien de son espace", () => {
-  const selected = audience({ twins: [twin()], travelers: [], companions: [] });
+test("le jumeau voyageur reçoit les infos voyage, sans intro, avec le lien de son espace", () => {
+  const selected = audience({ twins: [twin()], ...tripWithTwin() });
   const twinRow = selected.recipients.find((row) => row.role === "jumeau");
   assert.equal(twinRow?.phone, twinPhone);
   assert.equal(twinRow?.customerId, "twin");
@@ -312,8 +332,45 @@ test("le jumeau opt-in reçoit les infos voyage, sans intro, avec le lien de son
   }
 });
 
+test("le jumeau absent du séjour ne reçoit rien", () => {
+  const absent = audience({ twins: [twin()] });
+  assert.equal(absent.recipients.some((row) => row.role === "jumeau"), false);
+  assert.equal(absent.skipped.some((row) => row.customerId === "twin" && row.reason === "voyageur"), true);
+  assert.equal(absent.recipients.some((row) => row.role === "holder"), true);
+
+  const homonyms = audience({
+    twins: [twin()],
+    travelers: [
+      traveler({ id: "one", companionId: "one" }),
+      traveler({ id: "two", companionId: "two" }),
+    ],
+    companions: [
+      represented({ id: "one", firstName: "Léa", lastName: "Bernard" }),
+      represented({ id: "two", firstName: "Léa", lastName: "Colin" }),
+    ],
+  });
+  assert.equal(homonyms.recipients.some((row) => row.role === "jumeau"), false);
+
+  const named = audience({
+    twins: [twin()],
+    travelers: [
+      traveler({ id: "fiche", companionId: null, firstName: "Léa", lastName: "Martin" }),
+      traveler({ id: "other", companionId: "other" }),
+    ],
+    companions: [represented({ id: "other", firstName: "Léa", lastName: "Noel" })],
+  });
+  assert.equal(named.recipients.some((row) => row.role === "jumeau"), true);
+
+  const otherBirth = audience({
+    twins: [twin({ birthDate: "1990-01-02" })],
+    ...tripWithTwin(),
+    companions: [represented({ birthDate: "2012-03-04" })],
+  });
+  assert.equal(otherBirth.recipients.some((row) => row.role === "jumeau"), false);
+});
+
 test("le jumeau ne reçoit pas les messages d’argent", () => {
-  const selected = audience({ twins: [twin()] });
+  const selected = audience({ twins: [twin()], ...tripWithTwin({ travelers: [traveler()], companions: [spouse()] }) });
   assert.equal(selected.recipients.some((row) => row.role === "jumeau"), true);
   for (const kind of ACCOUNT_NOTICE_KINDS) {
     const plan = planSpouseTravelDeliveries({
@@ -330,8 +387,7 @@ test("le jumeau ne reçoit pas les messages d’argent", () => {
 test("le Stop du jumeau bloque son numéro, le titulaire reste", () => {
   const stopped = audience({
     twins: [twin({ optOutAt: "2026-12-01T12:00:00Z" })],
-    travelers: [],
-    companions: [],
+    ...tripWithTwin(),
   });
   assert.equal(stopped.recipients.some((row) => row.role === "jumeau"), false);
   assert.equal(stopped.skipped.some((row) => row.customerId === "twin" && row.reason === "stop"), true);
@@ -339,6 +395,7 @@ test("le Stop du jumeau bloque son numéro, le titulaire reste", () => {
 
   const shared = audience({
     twins: [twin({ optOutAt: "2026-12-01T12:00:00Z", phone: "+33611223344" })],
+    ...tripWithTwin({ travelers: [traveler()], companions: [spouse()] }),
   });
   assert.equal(shared.recipients.some((row) => row.phone === "+33611223344"), false);
   assert.equal(shared.skipped.some((row) => row.reason === "stop"), true);
@@ -347,8 +404,7 @@ test("le Stop du jumeau bloque son numéro, le titulaire reste", () => {
 test("le même numéro n’est envoyé qu’une fois, et le téléphone du jumeau n’est pas une autre fiche", () => {
   const sameAsHolder = audience({
     twins: [twin({ phone: "06 01 02 03 04" })],
-    travelers: [],
-    companions: [],
+    ...tripWithTwin(),
   });
   assert.equal(sameAsHolder.recipients.length, 1);
   assert.equal(sameAsHolder.recipients[0]?.role, "holder");
@@ -357,6 +413,7 @@ test("le même numéro n’est envoyé qu’une fois, et le téléphone du jumea
 
   const sameAsSpouse = audience({
     twins: [twin({ phone: "+33611223344" })],
+    ...tripWithTwin({ travelers: [traveler()], companions: [spouse()] }),
     other: [
       { customerId: "twin", phone: "+33611223344" },
       { customerId: "other", phone: "+33611223344" },
@@ -369,14 +426,13 @@ test("le même numéro n’est envoyé qu’une fois, et le téléphone du jumea
 
   const listedAsOther = audience({
     twins: [twin()],
-    travelers: [],
-    companions: [],
+    ...tripWithTwin(),
     other: [{ customerId: "twin", phone: twinPhone }],
   });
   assert.equal(listedAsOther.recipients.some((row) => row.role === "jumeau" && row.phone === twinPhone), true);
   assert.equal(listedAsOther.skipped.some((row) => row.reason === "autre_fiche"), false);
 
-  const quiet = audience({ twins: [twin({ optInAt: null })], travelers: [], companions: [] });
+  const quiet = audience({ twins: [twin({ optInAt: null })], ...tripWithTwin() });
   assert.equal(quiet.recipients.some((row) => row.role === "jumeau"), false);
   assert.equal(quiet.skipped.some((row) => row.reason === "optin"), true);
 });
@@ -407,7 +463,31 @@ test("le chargement du dossier ajoute le jumeau opt-in du titulaire", async () =
       },
     ],
     crm_bookings: [{ id: bookingId, customer_id: holderId, reference: "TB-2026-0001", title: "Tel Aviv", visible_to_client: true }],
-    crm_booking_travelers: [],
+    crm_booking_travelers: [
+      {
+        id: "55555555-5555-4555-8555-555555555555",
+        booking_id: bookingId,
+        companion_id: "44444444-4444-4444-8444-444444444444",
+        is_account_holder: false,
+        first_name: "Léa Marie",
+        last_name: "Dupont",
+        whatsapp_travel_updates: true,
+      },
+    ],
+    crm_travel_companions: [
+      {
+        id: "44444444-4444-4444-8444-444444444444",
+        customer_id: holderId,
+        relationship: null,
+        phone: null,
+        first_name: "Léa Marie",
+        last_name: "Dupont",
+        usage_name: null,
+        birth_date: null,
+        whatsapp_opt_out_at: null,
+        whatsapp_intro_sent_at: null,
+      },
+    ],
     crm_customer_twins: [{ customer_a: holderId, customer_b: twinId }],
   });
   const loaded = await loadTravelWhatsappAudience(db as unknown as SupabaseClient, bookingId);
@@ -415,6 +495,43 @@ test("le chargement du dossier ajoute le jumeau opt-in du titulaire", async () =
   assert.deepEqual(roles, ["holder", "jumeau"]);
   assert.equal(loaded?.audience.recipients.find((row) => row.role === "jumeau")?.customerId, twinId);
   assert.equal(loaded?.audience.skipped.some((row) => row.reason === "autre_fiche"), false);
+
+  const away = memory({
+    crm_customers: [
+      {
+        id: holderId,
+        first_name: "Camille",
+        last_name: "Martin",
+        phone: "+33601020304",
+        whatsapp_opt_in_at: "2026-01-01T00:00:00Z",
+        whatsapp_opt_out_at: null,
+      },
+      {
+        id: twinId,
+        first_name: "Léa",
+        last_name: "Martin",
+        phone: twinPhone,
+        whatsapp_opt_in_at: "2026-12-01T00:00:00Z",
+        whatsapp_opt_out_at: null,
+      },
+    ],
+    crm_bookings: [{ id: bookingId, customer_id: holderId, reference: "TB-2026-0001", title: "Tel Aviv", visible_to_client: true }],
+    crm_booking_travelers: [
+      {
+        id: "55555555-5555-4555-8555-555555555555",
+        booking_id: bookingId,
+        companion_id: null,
+        is_account_holder: false,
+        first_name: "Hugo",
+        last_name: "Martin",
+        whatsapp_travel_updates: true,
+      },
+    ],
+    crm_customer_twins: [{ customer_a: holderId, customer_b: twinId }],
+  });
+  const missed = await loadTravelWhatsappAudience(away as unknown as SupabaseClient, bookingId);
+  assert.equal(missed?.audience.recipients.some((row) => row.role === "jumeau"), false);
+  assert.equal(missed?.audience.skipped.some((row) => row.reason === "voyageur"), true);
 });
 
 test("les envois d’argent n’appellent pas l’éventail, les envois voyage oui", () => {

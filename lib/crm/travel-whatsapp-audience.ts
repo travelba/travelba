@@ -1,3 +1,4 @@
+import { firstNameOnlyMatches, foldName, nameTokens, sameRecordedIdentity, type PersonIdentity } from "./person-match";
 import { toE164 } from "./phone";
 import { foldLetters } from "./text";
 
@@ -5,6 +6,7 @@ import { foldLetters } from "./text";
  * Infos voyage WhatsApp pour un conjoint et pour un compte jumeau du titulaire.
  * L’argent, le compte et l’espace client n’entrent pas dans cet éventail.
  * Le jumeau a son propre espace : pas de message d’intro, et les liens de séjour restent.
+ * Il ne les reçoit que s’il est voyageur de ce dossier.
  */
 
 const SPOUSE_KEYS = new Set([
@@ -146,6 +148,8 @@ export type TravelAudienceTraveler = {
   isAccountHolder: boolean;
   /** Absent ou vrai : coché. Faux : l’agence a retiré ce dossier. */
   whatsappTravelUpdates?: boolean | null;
+  firstName?: string | null;
+  lastName?: string | null;
 };
 
 export type TravelAudienceCompanion = {
@@ -154,6 +158,9 @@ export type TravelAudienceCompanion = {
   relationship: string | null;
   phone: string | null;
   firstName?: string | null;
+  lastName?: string | null;
+  usageName?: string | null;
+  birthDate?: string | null;
   optOutAt?: string | null;
   introSentAt?: string | null;
 };
@@ -164,6 +171,9 @@ export type TravelAudienceTwin = {
   phone: string | null;
   phoneSecondary?: string | null;
   firstName?: string | null;
+  lastName?: string | null;
+  usageName?: string | null;
+  birthDate?: string | null;
   optInAt?: string | null;
   optOutAt?: string | null;
 };
@@ -199,9 +209,66 @@ function twinPhone(twin: TravelAudienceTwin) {
   return handset(twin.phone) || handset(twin.phoneSecondary);
 }
 
+function birthDay(value: string | null | undefined) {
+  const raw = (value || "").trim();
+  return raw ? raw.slice(0, 10) : "";
+}
+
 /**
- * Titulaire (s’il a déjà accepté WhatsApp), jumeaux du titulaire, puis conjoints cochés de CE dossier.
- * Le jumeau entre s’il a un téléphone, un opt-in WhatsApp et pas de Stop. Pas de message d’intro.
+ * Le jumeau est voyageur de ce dossier.
+ * D’abord l’identité déjà en fiche (prénom et nom de naissance ou d’usage, date s’il y en a une).
+ * Sinon le compagnon du titulaire qui le représente : le premier prénom est le sien,
+ * un seul voyageur du dossier le porte, et une date de naissance différente l’écarte.
+ * Deux prénoms pareils sans nom commun : personne n’est choisi.
+ */
+export function twinTravelsOnBooking(input: {
+  twin: TravelAudienceTwin;
+  holderId: string;
+  travelers: TravelAudienceTraveler[];
+  companions: TravelAudienceCompanion[];
+}) {
+  const companions = new Map(input.companions.map((row) => [row.id, row]));
+  const parties: PersonIdentity[] = [];
+  for (const traveler of input.travelers) {
+    if (traveler.isAccountHolder) continue;
+    const companion = traveler.companionId ? companions.get(traveler.companionId) : undefined;
+    if (companion && companion.customerId === input.holderId) {
+      parties.push({
+        first_name: companion.firstName || traveler.firstName || null,
+        last_name: companion.lastName || traveler.lastName || null,
+        usage_name: companion.usageName,
+        birth_date: companion.birthDate,
+      });
+      continue;
+    }
+    parties.push({
+      first_name: traveler.firstName || null,
+      last_name: traveler.lastName || null,
+    });
+  }
+  const self: PersonIdentity = {
+    first_name: input.twin.firstName || null,
+    last_name: input.twin.lastName || null,
+    usage_name: input.twin.usageName,
+    birth_date: input.twin.birthDate,
+  };
+  if (!nameTokens(self.first_name).length && !foldName(self.last_name)) return false;
+  if (parties.some((party) => sameRecordedIdentity(self, party))) return true;
+  const aligned = parties.filter((party) => {
+    const left = birthDay(self.birth_date);
+    const right = birthDay(party.birth_date);
+    if (left && right && left !== right) return false;
+    return (
+      firstNameOnlyMatches(self.first_name, party.first_name) ||
+      firstNameOnlyMatches(party.first_name, self.first_name)
+    );
+  });
+  return aligned.length === 1;
+}
+
+/**
+ * Titulaire (s’il a déjà accepté WhatsApp), jumeaux voyageurs du dossier, puis conjoints cochés de CE dossier.
+ * Le jumeau entre s’il est voyageur, et s’il a un téléphone, un opt-in WhatsApp et pas de Stop. Pas de message d’intro.
  * Même numéro (titulaire, jumeau, conjoint) : un seul envoi. Le jumeau passe avant le conjoint.
  * Le téléphone d’un jumeau n’est pas écarté comme une autre fiche.
  * Un non-conjoint, un téléphone invalide ou une case décochée sort de la liste.
@@ -219,8 +286,16 @@ export function selectTravelWhatsappAudience(input: {
   const used = new Set<string>();
   const holderSet = new Set(holderPhones(input.holder));
   const twins = (input.twins || []).filter((row) => row.id !== input.holder.id);
-  const twinIds = new Set(twins.map((row) => row.id));
-  const twinHandsets = new Set(twins.map(twinPhone).filter((value): value is string => Boolean(value)));
+  const traveling = twins.filter((row) =>
+    twinTravelsOnBooking({
+      twin: row,
+      holderId: input.holder.id,
+      travelers: input.travelers,
+      companions: input.companions,
+    })
+  );
+  const twinIds = new Set(traveling.map((row) => row.id));
+  const twinHandsets = new Set(traveling.map(twinPhone).filter((value): value is string => Boolean(value)));
   const otherPhones = new Set<string>();
   for (const row of input.otherCustomerPhones || []) {
     if (row.customerId === input.holder.id || twinIds.has(row.customerId)) continue;
@@ -246,6 +321,10 @@ export function selectTravelWhatsappAudience(input: {
 
   const stoppedTwinPhones = new Set<string>();
   for (const twin of twins) {
+    if (!twinIds.has(twin.id)) {
+      skipped.push({ companionId: null, travelerId: null, customerId: twin.id, reason: "voyageur" });
+      continue;
+    }
     const phone = twinPhone(twin);
     if (twin.optOutAt) {
       if (phone) stoppedTwinPhones.add(phone);
