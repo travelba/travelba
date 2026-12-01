@@ -13,6 +13,7 @@ import {
   planTrainClasseQuestion,
   planTrainCombinations,
   planTrainLegQuestion,
+  isTrainSlotPrompt,
   trainListRoute,
   planTrainTarifQuestion,
   quoteTotal,
@@ -124,6 +125,8 @@ const PATCH_KEYS = new Set([
   "besoin_agence",
   "horaire_leg",
   "prix_annonce",
+  "aller_creneau",
+  "retour_creneau",
 ]);
 
 /** `TRAIN_AGENT_MODEL`, sinon le modèle du Concierge. */
@@ -170,7 +173,8 @@ export function trainAgentSystem() {
     "Le prix n’existe que dans envoyer_recap. Avant, tu ne le dis pas.",
     "Le train, le tarif et la classe se choisissent en tapant. Un numéro tapé ne choisit rien.",
     "Au moins 3 trains par sens. Tu n’inventes aucun horaire.",
-    "Plus tôt, plus tard ou une autre date : demander_recherche. Le bot SNCF cherche.",
+    "Plus tôt, plus tard ou une autre date : demander_recherche avec l’heure dite par le client.",
+    "Le bouton Autres horaires ou Un autre créneau n’est pas une heure : on demande le créneau, on l’enregistre, puis seulement on cherche.",
     "S’il réfléchit : pause. Ses choix restent.",
     "Échange, annulation, remboursement, réclamation : passer_agence.",
     "Tu n’achètes rien. Il n’existe pas de fonction d’achat. L’accord prévient seulement le bot SNCF.",
@@ -313,7 +317,20 @@ function planEtape(state: TrainAgentState, etape: "aller" | "tarif" | "retour" |
   });
 }
 
-function resumeSearch(draft: Draft, sens: "aller" | "retour", contrainte: string) {
+function legOf(draft: Draft, sens?: "aller" | "retour"): "aller" | "retour" {
+  if (sens === "retour" || sens === "aller") return sens;
+  if (draft.state.horaire_leg === "retour") return "retour";
+  return prochaineEtapeTrain(draft.state) === "retour" ? "retour" : "aller";
+}
+
+function askSlot(draft: Draft, sens: "aller" | "retour") {
+  draft.handled = true;
+  draft.plan = sessionPlan(trainHoursAskBody(sens));
+  touch(draft, { status: "propositions", step: "horaires", horaire_leg: sens, ambigu_compte: 0, besoin_agence: false });
+  return { ok: true as const, etape: "horaires" as const, sens };
+}
+
+function resumeSearch(draft: Draft, sens: "aller" | "retour", contrainte: string, recordSlot = true) {
   const texte = (contrainte || draft.body || "autres horaires").replace(/\s+/g, " ").trim().slice(0, 80) || "autres horaires";
   touch(draft, {
     status: "recherche",
@@ -326,6 +343,7 @@ function resumeSearch(draft: Draft, sens: "aller" | "retour", contrainte: string
     besoin_agence: false,
     horaire_leg: sens,
     prix_annonce: null,
+    ...(recordSlot ? (sens === "retour" ? { retour_creneau: texte } : { aller_creneau: texte }) : {}),
   });
   draft.events.push({ evenement: "contrainte", contrainte: texte });
   draft.plan = sessionPlan(`Je cherche d’autres trains pour ${sens === "retour" ? "le retour" : "l’aller"}, ${texte}.`);
@@ -395,7 +413,7 @@ function envoyerQuestion(draft: Draft, demandee: string): Record<string, unknown
     return { ok: false, raison: "rien à demander" };
   }
   if ((etape === "aller" || etape === "retour") && legOffers(draft.state, etape).length < TRAIN_LIST_MIN) {
-    return resumeSearch(draft, etape, "au moins 3 trains");
+    return resumeSearch(draft, etape, "au moins 3 trains", false);
   }
   const plan = planEtape(draft.state, etape, draft.sessionOpen);
   draft.plan = trainPlanShowsPrice(plan) ? sessionPlan(etape === "tarif" ? "Non remboursable ou Flex ?" : "Choisis dans la liste.") : plan;
@@ -428,7 +446,7 @@ function enregistrerChoix(draft: Draft, args: Record<string, unknown>): Record<s
       draft.reask = true;
       return { ok: false, raison: "le train se choisit dans la liste, pas en tapant un numéro" };
     }
-    if (offers.length < TRAIN_LIST_MIN) return resumeSearch(draft, quoi, "au moins 3 trains");
+    if (offers.length < TRAIN_LIST_MIN) return resumeSearch(draft, quoi, "au moins 3 trains", false);
     touch(draft, quoi === "aller" ? { choix_aller: index, ambigu_compte: 0 } : { choix_retour: index, ambigu_compte: 0 });
     draft.plan = null;
     if (quoi === "retour" && draft.state.tarif && !comboStillThere(draft.state)) return reproposer(draft);
@@ -557,14 +575,10 @@ function appliquerBouton(draft: Draft) {
     return false;
   }
   if (button === "train:horaires") {
-    const etape = prochaineEtapeTrain(draft.state);
-    const sens = etape === "retour" || draft.state.horaire_leg === "retour" ? "retour" : "aller";
+    const sens = legOf(draft);
     draft.plan = null;
-    if (!draft.body.trim()) draft.plan = sessionPlan(trainHoursAskBody(sens));
+    if (isTrainSlotPrompt(draft.body)) askSlot(draft, sens);
     else resumeSearch(draft, sens, draft.body);
-    if (!draft.body.trim()) {
-      touch(draft, { step: "horaires", horaire_leg: sens, ambigu_compte: 0 });
-    }
     return true;
   }
   if (button === "train:accord:refuse") {
@@ -665,8 +679,10 @@ function appeler(draft: Draft, name: string, args: Record<string, unknown>) {
     return enregistrerChoix(draft, args);
   }
   if (name === "demander_recherche") {
-    const sens = args.sens === "retour" ? "retour" : prochaineEtapeTrain(draft.state) === "retour" ? "retour" : "aller";
-    return resumeSearch(draft, sens, String(args.contrainte || draft.body || ""));
+    const sens = args.sens === "retour" || args.sens === "aller" ? args.sens : legOf(draft);
+    const raw = String(args.contrainte || draft.body || "");
+    if (isTrainSlotPrompt(raw)) return askSlot(draft, sens);
+    return resumeSearch(draft, sens, raw);
   }
   if (name === "envoyer_recap") return envoyerRecap(draft);
   if (name === "enregistrer_accord") return enregistrerAccord(draft);
@@ -700,7 +716,7 @@ function toolSchemas() {
       }),
     },
     demander_recherche: {
-      description: "Relance la recherche SNCF (plus tôt, plus tard, autre date). Même notification qu’aujourd’hui. N’achète pas.",
+      description: "Relance la recherche SNCF avec le créneau dit par le client (avant 7h, après 18h). « Autres horaires » ou « Un autre créneau » ne sont pas un créneau : la fonction demande l’heure d’abord. N’achète pas.",
       schema: z.object({
         sens: z.enum(["aller", "retour"]).optional(),
         contrainte: z.string().max(80).optional(),
@@ -836,6 +852,12 @@ export async function runTrainAgent(input: {
     body,
     button,
   };
+  if (state.step === "horaires" && body && !button.startsWith("train:") && !isTrainSlotPrompt(body)) {
+    const sens = state.horaire_leg === "retour" ? "retour" : "aller";
+    resumeSearch(draft, sens, body);
+    note(draft, "creneau", sens === "retour" ? `Créneau retour : ${body}` : `Créneau aller : ${body}`);
+    return { fallback: false, raison: "ok", effect: materialize(draft, at), journal: journalOf(draft, at) };
+  }
   if (state.status === "en_attente" && (body || button) && !autreHoraire(body)) {
     reprise(draft);
     note(draft, "reprise", "Le client revient. Le bot revérifie le prix. Les choix restent.");

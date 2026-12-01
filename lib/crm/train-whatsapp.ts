@@ -66,6 +66,14 @@ export const TRAIN_MODIFIER_BUTTONS = [
 
 export const TRAIN_HOURS_ID = "train:horaires";
 
+/** Le libellé du bouton, pas une heure. « Autres horaires », « Un autre créneau », ou l’id. */
+export function isTrainSlotPrompt(value: string | null | undefined) {
+  const raw = (value || "").trim();
+  if (!raw || /^train:/i.test(raw)) return true;
+  const folded = fold(raw).replace(/['’]/g, " ");
+  return /^(voir les horaires|autres horaires|un autre creneau|montre-moi|montre moi)$/.test(folded);
+}
+
 export type TrainClasse = "2de" | "1re";
 export type TrainTarif = "non_remboursable" | "flex";
 export type TrainLeg = "aller" | "retour";
@@ -844,6 +852,8 @@ export type TrainChoiceState = {
   ambigu_compte: number;
   besoin_agence: boolean;
   horaire_leg?: TrainLeg | null;
+  aller_creneau?: string | null;
+  retour_creneau?: string | null;
 };
 
 export type TrainTurn =
@@ -1091,6 +1101,7 @@ export function nextTrainTurn(input: {
         classe: null,
         tarif: null,
         horaire_leg: leg,
+        ...(leg === "retour" ? { retour_creneau: parsed.texte } : { aller_creneau: parsed.texte }),
       },
       plan: sessionPlan(
         `Je cherche d’autres trains pour ${leg === "retour" ? "le retour" : "l’aller"}, ${parsed.texte}.`
