@@ -225,6 +225,16 @@ export async function POST(request: Request) {
   return NextResponse.json({
     hotels,
     reviews: folded.reviews,
+    ratehawkPrix: ratehawkRates
+      .filter((rate) => /george/i.test(rate.hotel.name))
+      .map((rate) => ({
+        nom: rate.hotel.name,
+        chambre: rate.room.label,
+        affiche: rate.price.totalInclusive,
+        devise: rate.currency,
+        surPlace: rate.price.dueAtPropertyCents,
+        brut: (rate.providerRateToken as { prixBrut?: unknown } | null)?.prixBrut ?? null,
+      })),
     sources: [
       { provider: "little_emperors", ok: !leFailed || stays.some((row) => row.account === "little_emperors") },
       {

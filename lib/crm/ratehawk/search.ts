@@ -41,6 +41,8 @@ export type ShownRate = {
   net_amount: string;
   net_currency_code: string;
   commission_info?: PaymentType["commission_info"];
+  /** Chiffres bruts du tarif retenu. Pas de secret. */
+  prixBrut?: ReturnType<typeof ratePriceSnapshot>;
   sell_amount: string | null;
   needs_card: boolean;
   excluded_taxes: { name: string; label: string; amount: string; currency_code: string }[];
@@ -88,15 +90,54 @@ function paymentOf(rate: Record<string, unknown>, preferred: string): PaymentTyp
   const types = Array.isArray(options?.payment_types) ? (options.payment_types as PaymentType[]) : [];
   const chosen = pickPaymentType(types, preferred);
   if (!chosen) return null;
+  const fromRate = asRecord(rate.commission_info);
+  const withCommission = fromRate && !chosen.commission_info ? { ...chosen, commission_info: fromRate as PaymentType["commission_info"] } : chosen;
   const penalties = asRecord(rate.cancellation_penalties);
-  if (!penalties) return chosen;
+  if (!penalties) return withCommission;
   const policies = Array.isArray(penalties.policies) ? penalties.policies : [];
   return {
-    ...chosen,
+    ...withCommission,
     cancellation_penalties: {
       policies: policies as NonNullable<PaymentType["cancellation_penalties"]>["policies"],
       free_cancellation_before: typeof penalties.free_cancellation_before === "string" ? penalties.free_cancellation_before : null,
     },
+  };
+}
+
+/** Chiffres du tarif seulement. Pas de jeton, pas d’URL. */
+export function ratePriceSnapshot(rate: Record<string, unknown>, payment: PaymentType | null) {
+  const keep = (value: unknown, depth = 0): unknown => {
+    if (depth > 4) return null;
+    if (typeof value === "number" && Number.isFinite(value)) return value;
+    if (typeof value === "boolean") return value;
+    if (typeof value === "string") {
+      const trimmed = value.trim();
+      if (/^-?\d+(?:[.,]\d+)?$/.test(trimmed)) return trimmed;
+      if (/^[A-Za-z]{3}$/.test(trimmed)) return trimmed;
+      return undefined;
+    }
+    if (Array.isArray(value)) {
+      return value.slice(0, 6).map((item) => keep(item, depth + 1)).filter((item) => item !== undefined);
+    }
+    if (value && typeof value === "object") {
+      const out: Record<string, unknown> = {};
+      for (const [key, item] of Object.entries(value as Record<string, unknown>)) {
+        if (/hash|token|url|image|email|phone|card|secret|sign|guest|name|address/i.test(key)) continue;
+        const next = keep(item, depth + 1);
+        if (next !== undefined) out[key] = next;
+      }
+      return out;
+    }
+    return undefined;
+  };
+  return {
+    amount: payment?.amount ?? null,
+    show_amount: payment?.show_amount ?? null,
+    currency_code: payment?.currency_code ?? null,
+    show_currency_code: payment?.show_currency_code ?? null,
+    commission_info: keep(payment?.commission_info) ?? null,
+    rate_commission_info: keep(rate.commission_info) ?? null,
+    payment_keys: payment ? Object.keys(payment).filter((key) => !/hash|token|url/i.test(key)) : [],
   };
 }
 
@@ -139,6 +180,7 @@ export function normalizeRate(
     net_amount: net.amount,
     net_currency_code: net.currency || chargeCurrency,
     commission_info: payment.commission_info,
+    prixBrut: ratePriceSnapshot(rate, payment),
     sell_amount: price.sell == null ? null : price.sell.toFixed(2),
     needs_card: Boolean(payment.is_need_credit_card_data || payment.is_need_cvc),
     excluded_taxes: taxes.excluded.map((tax) => ({ name: tax.name, label: tax.label, amount: tax.amount, currency_code: tax.currency_code })),
