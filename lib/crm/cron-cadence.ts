@@ -125,7 +125,7 @@ export const CRON_CADENCE: CronCadence[] = [
     path: "/api/cron/ratehawk-content",
     schedule: "10 * * * *",
     reason:
-      "Le catalogue Ratehawk de production compte des dizaines de milliers d’hôtels : un passage par heure, à la minute 10, reprend le curseur (pays, position) et écrit jusqu’à 3 000 fiches, sous les limites ETG.",
+      "Le catalogue Ratehawk reprend le curseur chaque heure, à la minute 10, jusqu’à 3 000 fiches. Le même passage copie les points déjà dans le JSON et relit jusqu’à 3 000 hôtels encore sans coordonnées, puis s’arrête tout seul.",
   },
   {
     path: "/api/cron/club-new-year",
