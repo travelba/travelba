@@ -190,6 +190,11 @@ function chain(answer: (calls: Call[]) => { data: unknown; error: { code?: strin
   api.then = (resolve: (value: { data: unknown; error: { code?: string; message?: string } | null }) => void) => {
     resolve(answer(calls));
   };
+  api.maybeSingle = () => {
+    const result = answer(calls);
+    const row = Array.isArray(result.data) ? (result.data[0] ?? null) : result.data;
+    return Promise.resolve({ data: row, error: result.error });
+  };
   return api;
 }
 
