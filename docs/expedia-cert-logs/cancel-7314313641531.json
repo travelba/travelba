@@ -1,0 +1,11 @@
+{
+  "date": "2026-12-01",
+  "itineraryId": "7314313641531",
+  "hotel": "La Maison Favart",
+  "email": "revue.agence@travelba.fr",
+  "note": "Relecture par identifiant et e-mail, puis DELETE. Une chambre, un lien, pas d’acompte.",
+  "etapes": [
+    { "step": "retrieve", "method": "GET", "status": 200, "chambres": 1, "liens": 1, "acomptes": [] },
+    { "step": "cancel", "method": "DELETE", "status": 204 }
+  ]
+}

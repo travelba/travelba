@@ -1,0 +1,23 @@
+{
+  "profileId": "616819",
+  "date": "2026-12-01",
+  "property": "1585328",
+  "stay": "2027-01-15/2027-01-17",
+  "occupancy": ["2", "2"],
+  "itineraryId": "7271739331722",
+  "ok": true,
+  "chambres": 2,
+  "liensAvant": 2,
+  "liensApres": 1,
+  "acomptes": [],
+  "note": "Deux chambres. Le premier DELETE laisse un lien. Le second DELETE répond 204. Aucun acompte dans la réponse. Après la première annulation, la lecture compte encore deux chambres et un seul lien.",
+  "etapes": [
+    { "step": "shop", "status": 200 },
+    { "step": "price_check", "status": 200 },
+    { "step": "book", "status": 201 },
+    { "step": "retrieve", "status": 200, "chambres": 2, "liens": 2, "acomptes": [] },
+    { "step": "cancel_chambre", "method": "DELETE", "status": 204 },
+    { "step": "retrieve_apres", "status": 200, "chambres": 2, "liens": 1 },
+    { "step": "cancel_reste", "method": "DELETE", "status": 204 }
+  ]
+}

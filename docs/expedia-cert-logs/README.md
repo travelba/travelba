@@ -8,6 +8,8 @@ Chaque fichier `book-*.json` est un cycle : shop, price check, création, lectur
 
 Rien ici n’a été joué sur `api.ean.com`. Les dossiers sont dans `crm_expedia_itineraries` sur la branche Supabase `staging` seulement.
 
+Compléments du 1er décembre 2026 : `book-616821-session.json` et `book-616822-session.json` (PUT vide, 200, puis annulation), `cancel-7314313641531.json` (La Maison Favart), `book-two-rooms.json` (deux chambres, un DELETE par lien, pas d’acompte), `book-client-616822.json` (clic voyageur, puis annulation).
+
 Clara a confirmé le 1er décembre 2026 (ticket 2267726) deux profils. Le code suit cette confirmation. Ces fichiers, eux, gardent la requête réellement envoyée avant :
 
 - 616822 : le shop a encore `partner_point_of_sale=B2C_HC_SA_MOD_MOB_CORP`. Le POS confirmé est `B2C_HC_SA_MOD_MOB_LEISURE`. Le reste (B2C_CC, hotel_only, leisure, property_collect, customer_card) était déjà celui du mail.

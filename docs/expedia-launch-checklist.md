@@ -42,12 +42,18 @@ Journaux : `docs/expedia-cert-logs/`. Hôtel de test, en-tête Rapid Test, hôte
 | 616818 | 200 | 200 | 201 `standard` | 200 | 204 |
 | 616819 | 200 | 200 | 201 `standard` | 200 | 204 |
 | 616820 | 200 | 200 | 201 `standard` | 200 | 204 |
-| 616821 | 200 | 200 | 201 `complete_payment_session` | lien absent | lien absent |
+| 616821 | 200 | 200 | 201 `complete_payment_session` | 200 après PUT vide | 204 |
 | 616822 | 200 | 200 | 201 `complete_payment_session` | lien absent | lien absent |
 
 Les trois profils carte virtuelle sont lus puis annulés. Les deux profils carte voyageur renvoient l’Itinerary ID et le lien `complete_payment_session`. Le premier PUT, avec un corps et l’en-tête Test, répondait 400 `invalid_input`. La réponse de création ne contient pas de lien de lecture.
 
-Rejoué le 1er décembre 2026, profil 616822 : book 201, PUT sans corps ni en-tête Test 200, le lien de lecture est sur cette réponse, lecture 200, annulation 204. Journal : `docs/expedia-cert-logs/book-616822-session.json`.
+Rejoué le 1er décembre 2026. 616822 et 616821 : book 201, PUT sans corps ni en-tête Test 200, lecture 200, annulation 204. Journaux : `book-616822-session.json`, `book-616821-session.json`.
+
+L’itinéraire de test La Maison Favart `7314313641531` a été relu puis annulé (DELETE 204). Journal : `cancel-7314313641531.json`.
+
+Deux chambres, profil 616819, The Grand, 15–17 janvier 2027 : itinéraire `7271739331722`, deux liens d’annulation, aucun acompte. Le premier DELETE laisse un lien, le second répond 204. Journal : `book-two-rooms.json`.
+
+Côté voyageur, `/mon-compte/hotels`, compte `revue-hotels@travelba.fr`, profil 616822 : La Maison Favart, 15–17 janvier, Itinerary ID `7491349338396`, 728,13 EUR, puis Annuler. Journal : `book-client-616822.json`.
 
 Les dossiers sont dans `crm_expedia_itineraries` sur la branche Supabase `lnygnjbvuzgarseqfjlm`. La production n’a pas cette table.
 
@@ -58,7 +64,7 @@ La carte du book test est l’exemple public de la doc Rapid (Visa de test, 12/2
 | Id | Où | État | Capture |
 |---|---|---|---|
 | GR1 | Client : « Autre tarif », pas le mot Expedia | Fait | `staging-client-paris-both.png` |
-| GR2 | Lien CG Expedia dans les CGV du site | Reste | — |
+| GR2 | Lien conditions du fournisseur dans les mentions et sur l’écran de réservation | Fait. Le tableau Rapid n’a pas de lien fr_fr : le lien posé est en_us | `/legal` |
 | GR3 | Lien conditions agents sur Hôtels | Fait | `staging-admin-hotels-bar.png` |
 | GR6 | `reservations@travelba.fr` sur la page et la confirmation | Fait à l’écran, à confirmer par Expedia | les deux captures agence |
 | GR10 | Recherche derrière login | Fait | captures agence et client |
@@ -70,13 +76,13 @@ La carte du book test est l’exemple public de la doc Rapid (Visa de test, 12/2
 | BP4 | Frais à l’hôtel séparés | Fait | cartes de résultat |
 | BP5 | Total = réponse API | Fait | — |
 | BP6 | Prix package opaque | Fait, phrase sur la barre | `staging-admin-hotels-bar.png` |
-| BP9 | 3DS / DSP2 | PUT de test 616822 en 200, sans corps. L’iframe du client n’est pas à l’écran | `book-616822-session.json` |
+| BP9 | 3DS / DSP2 | PUT 616821 et 616822 en 200, sans corps. Le bouton client enchaîne cette session. L’iframe du navigateur n’est pas à l’écran | `book-616821-session.json` |
 | BP11 | Case transport avant un package | Fait sur `/admin/hotels` | `staging-admin-hotels-bar.png` |
 | CP1 | Texte « Taxes et frais » | Fait | cartes de résultat |
 | ER1 | Itinerary ID sur la confirmation | Fait | `staging-admin-hotels-confirmation.png` |
 | ER2 | `reservations@travelba.fr` sur la confirmation | Fait | même capture |
 | TR1 | `affiliate_reference_id` | Fait, préfixe `tb` | journaux |
-| TR6 | Multi-chambres | Occupancy répétée, annulation par chambre non faite | — |
+| TR6 | Multi-chambres | Fait sur test.ean.com : deux chambres, un DELETE par lien. Pas d’acompte dans cette réponse | `book-two-rooms.json` |
 
 ## Questions pour Expedia
 
@@ -93,5 +99,7 @@ Reste ouvert :
 4. `reservations@travelba.fr` est-il le contact surveillé à enregistrer ?
 5. Le drapeau `mobile_promotion` reste faux sur `mobile_web` et `mobile_app` pour cet hôtel. Est-ce attendu sur l’inventaire de test ?
 6. La revue du site peut-elle se faire sur l’alias Vercel protégé, sans DNS `staging.travelba.fr` ?
+7. Le tableau des conditions Rapid n’a pas de lien `fr_fr`. Le site pointe `en_us`. Quel lien pour un voyageur qui réserve depuis la France ?
+8. Sur un séjour à deux chambres (hôtel collect, 616819), la lecture ne contient pas d’acompte. Après l’annulation d’une chambre, il reste deux chambres et un seul lien. Est-ce la forme attendue, et un acompte doit-il apparaître sur un autre tarif ?
 
 Le PUT `complete_payment_session` est tranché : corps vide, sans en-tête Test. Rapid répond 200 et donne le lien de lecture. L’en-tête Test et `encoded_challenge_result` restent sur le POST de création, pas sur le PUT.
