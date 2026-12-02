@@ -24,6 +24,11 @@ import { frenchLeBenefitLine } from "@/lib/crm/ingest-parse";
 import { loadLittleEmperorsHotelFile } from "@/lib/crm/little-emperors-search";
 import { clientPaymentTerms, leDeadlineParisLabel } from "@/lib/crm/le-self-book";
 import { collapseRooms, type ClientHotelFile, type ClientRate, type ClientRoom } from "@/lib/crm/hotel-journey";
+import { loadExpediaConfig } from "@/lib/crm/expedia/config";
+import { signExpediaHold } from "@/lib/crm/expedia/hold";
+import { profileForSearch } from "@/lib/crm/expedia/profiles";
+import { searchExpediaRates } from "@/lib/crm/expedia/search";
+import type { HotelSearchQuery } from "@/lib/crm/hotel-search";
 
 export const runtime = "nodejs";
 export const maxDuration = 60;
@@ -34,6 +39,91 @@ function clock(value: string) {
 
 function line(value: string) {
   return frenchHotelLine(frenchLeBenefitLine(publicHotelText(value)));
+}
+
+function customerIp(request: Request) {
+  const forwarded = request.headers.get("x-forwarded-for") || request.headers.get("x-real-ip") || "";
+  return forwarded.split(",")[0]?.trim() || "203.0.113.10";
+}
+
+/** Tarif Expedia de test sur la fiche, même si l’offre Little Emperors n’a pas d’identifiant. */
+async function expediaFicheRates(input: {
+  request: Request;
+  name: string;
+  city: string;
+  coords: { lat: number; lng: number } | null;
+  query: HotelSearchQuery;
+  nights: number;
+}): Promise<ClientRate[]> {
+  if (!input.coords) return [];
+  try {
+    const config = loadExpediaConfig();
+    if (config.environment !== "test" || !config.baseUrl.includes("test.ean.com") || !config.sharedSecret) return [];
+    const profile = profileForSearch({ audience: "client", mobile: false });
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), 18_000);
+    const found = await searchExpediaRates({
+      destination: input.name,
+      city: input.city,
+      checkIn: input.query.checkIn,
+      checkOut: input.query.checkOut,
+      rooms: input.query.rooms,
+      salesChannel: "website",
+      profile,
+      customerIp: customerIp(input.request),
+      coords: input.coords,
+      preferNames: [input.name],
+      onlyPreferred: true,
+      signal: controller.signal,
+    }).finally(() => clearTimeout(timer));
+    const rates: ClientRate[] = [];
+    for (const item of found) {
+      const priceCheck = (item.providerRateToken as { priceCheck?: string | null } | null)?.priceCheck || "";
+      const hold = signExpediaHold(
+        {
+          kind: "book",
+          priceCheck,
+          profileId: profile.id,
+          hotel: input.name,
+          room: item.room.label || "Séjour",
+          total: (item.price.totalInclusiveCents / 100).toFixed(2),
+          currency: item.currency || "EUR",
+          checkIn: input.query.checkIn,
+          checkOut: input.query.checkOut,
+          cancellation: item.cancellation.text || "",
+        },
+        config.sharedSecret
+      );
+      if (!hold) continue;
+      rates.push({
+        offerId: null,
+        hold,
+        room: item.room.label || "Séjour",
+        title: "Expedia",
+        detail: "",
+        cancellation: item.cancellation.text || "",
+        benefits: [],
+        footnotes: [],
+        perks: {
+          breakfast: false,
+          freeCancellation: item.cancellation.refundable,
+          upgrade: false,
+          credit: false,
+          earlyCheckIn: false,
+          lateCheckOut: false,
+        },
+        sellCents: item.price.totalInclusiveCents,
+        perNightCents: perNightCents(item.price.totalInclusiveCents, input.nights),
+        currency: item.currency || "EUR",
+        images: item.room.images || [],
+        terms: item.legalLines.filter(Boolean).join(" "),
+      });
+    }
+    return rates;
+  } catch {
+    console.error("[expedia] fiche indisponible");
+    return [];
+  }
 }
 
 export async function POST(request: Request) {
@@ -141,6 +231,22 @@ export async function POST(request: Request) {
     current.rates.push(rate);
     if (!current.images.length) current.images = stay.images;
     groups.set(key, current);
+  }
+
+  const expediaRates = await expediaFicheRates({
+    request,
+    name,
+    city,
+    coords: profile.coords,
+    query: parsed.query,
+    nights: parsed.nights,
+  });
+  if (expediaRates.length) {
+    if (!groups.size) {
+      groups.set("expedia", { name: expediaRates[0].room || "Séjour", detail: "", images: expediaRates[0].images, rates: expediaRates });
+    } else {
+      for (const room of groups.values()) room.rates.push(...expediaRates);
+    }
   }
 
   const rooms = collapseRooms([...groups.values()]);

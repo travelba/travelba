@@ -7,6 +7,8 @@ import {
   agencyPayOffered,
   discreetSearchPerk,
   initialRate,
+  rateBookable,
+  withHoldRates,
   hotelJourneySearch,
   hotelJourneyStep,
   offeredPayMethods,
@@ -210,4 +212,42 @@ test("deux tarifs identiques n’en font qu’un, une pension différente reste"
   ]);
   assert.equal(split.length, 2);
   assert.equal(initialRate([]) , null);
+});
+
+test("un tarif Expedia sans offre reste sélectionnable", () => {
+  const locked = sampleRate({ offerId: null, title: "Séjour" });
+  const expedia = sampleRate({ offerId: null, hold: "jeton", title: "Expedia", sellCents: 18000 });
+  assert.equal(rateBookable(locked), false);
+  assert.equal(rateBookable(expedia), true);
+  assert.equal(initialRate([locked, expedia])?.hold, "jeton");
+  const rooms = withHoldRates(
+    [{ name: "Chambre", detail: "", images: [], rates: [locked] }],
+    [{
+      kind: "autre",
+      label: "Expedia",
+      sellCents: 18000,
+      perNightCents: 18000,
+      currency: "EUR",
+      taxesCents: null,
+      dueAtPropertyCents: null,
+      cancellation: "Non remboursable",
+      refundable: false,
+      legalLines: [],
+      hold: "jeton",
+    }]
+  );
+  assert.equal(rooms[0]?.rates.some((rate) => rate.hold === "jeton"), true);
+  assert.deepEqual(
+    payStepAction({
+      method: "",
+      trial: true,
+      failed: false,
+      sending: false,
+      cardOpen: false,
+      cardComplete: false,
+      offerReady: true,
+      hold: true,
+    }),
+    { label: "Confirmer la réservation", disabled: false }
+  );
 });

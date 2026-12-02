@@ -806,6 +806,7 @@ export function HotelSearch({
           onOpenOther={openHotel}
           trial={trial}
           leApi={leApi}
+          accountEmail={accountEmail}
         />
       ) : null}
       {openedLive || clubOpen || pricesOpen ? null : <>

@@ -23,10 +23,12 @@ import {
   offeredPayMethods,
   payStepAction,
   presentRates,
+  rateBookable,
   rateBoardLine,
   rateCancelBadge,
   rateChips,
   stayBenefits,
+  withHoldRates,
   type PayMethod,
   type BookingStep,
   type ClientHotelFile,
@@ -389,6 +391,7 @@ export function HotelJourney({
   onOpenOther,
   trial = true,
   leApi = false,
+  accountEmail = "",
 }: {
   hotel: ClientHotel;
   stayRooms: HotelRoomOccupancy[];
@@ -403,6 +406,7 @@ export function HotelJourney({
   trial?: boolean;
   /** Réservation par l’API. Les autres clients gardent le parcours e-mail. */
   leApi?: boolean;
+  accountEmail?: string;
 }) {
   const requestKey = hotel.hotelId
     ? `${hotel.hotelId}|${query.destination}|${query.checkIn}|${query.checkOut}|${query.rooms.length}`
@@ -435,6 +439,10 @@ export function HotelJourney({
     () => null,
   );
   const [done, setDone] = useState("");
+  const [travellerEmail, setTravellerEmail] = useState(accountEmail);
+  const [travellerPhone, setTravellerPhone] = useState("");
+  const [expediaRef, setExpediaRef] = useState("");
+  const [expediaCancel, setExpediaCancel] = useState<string | null>(null);
   const [payMethod, setPayMethod] = useState<PayMethod | "">("");
   const [stripeReady, setStripeReady] = useState(false);
   const [authorizing, setAuthorizing] = useState(false);
@@ -508,7 +516,7 @@ export function HotelJourney({
       .then((response) => (response.ok ? response.json() : null))
       .then((json: { file?: ClientHotelFile } | null) => {
         if (json?.file) {
-          setFile({ ...json.file, rooms: collapseRooms(json.file.rooms) });
+          setFile({ ...json.file, rooms: collapseRooms(withHoldRates(json.file.rooms, hotel.compares)) });
           setRatesState("ready");
         } else setRatesState("error");
       })
@@ -560,8 +568,8 @@ export function HotelJourney({
   }
 
   function chooseRate(next: ClientRate) {
-    if (!next.offerId) return;
-    const same = rate?.offerId === next.offerId && rate.title === next.title && rate.sellCents === next.sellCents;
+    if (!rateBookable(next)) return;
+    const same = Boolean(rate) && rate?.offerId === next.offerId && rate?.hold === next.hold && rate?.title === next.title && rate?.sellCents === next.sellCents;
     setRate(next);
     setAckNonRefundable(false);
     if (!same) {
@@ -755,7 +763,78 @@ export function HotelJourney({
     event.currentTarget.querySelector<HTMLButtonElement>(`[data-hotel-pay-choice="${next}"]`)?.focus();
   }
 
+  async function bookExpedia() {
+    if (!rate?.hold || sending) return;
+    const full = principalAt(0).replace(/\s+/g, " ").trim();
+    const parts = full.split(" ");
+    const prenom = parts.length > 1 ? parts.slice(0, -1).join(" ") : parts[0] || "";
+    const nom = parts.length > 1 ? parts[parts.length - 1] : "";
+    if (prenom.length < 2 || nom.length < 2) {
+      setNote("Indiquez le prénom et le nom du voyageur.");
+      return;
+    }
+    setSending(true);
+    setFareBlock(null);
+    setNote("");
+    try {
+      const response = await fetch("/api/client/hotels/expedia", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({
+          action: "reserver",
+          hold: rate.hold,
+          prenom,
+          nom,
+          email: travellerEmail,
+          telephone: travellerPhone,
+        }),
+      });
+      const payload = await response.json().catch(() => null);
+      if (!response.ok || !payload?.itineraryId) {
+        setFareBlock(typeof payload?.error === "string" ? payload.error : "La réservation n’a pas abouti.");
+        return;
+      }
+      setExpediaRef(String(payload.itineraryId));
+      setExpediaCancel(typeof payload.annuler === "string" ? payload.annuler : null);
+      setDone(
+        payload.emailSent
+          ? `E-mail envoyé à ${payload.email}.`
+          : "L’e-mail n’est pas parti. Sur ce Preview, il part quand RESEND_PREVIEW_API_KEY est posée."
+      );
+      onStep("confirm");
+      scrollerRef.current?.scrollTo({ top: 0 });
+    } finally {
+      setSending(false);
+    }
+  }
+
+  async function cancelExpedia() {
+    if (!expediaCancel || sending) return;
+    setSending(true);
+    setNote("");
+    try {
+      const response = await fetch("/api/client/hotels/expedia", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ action: "annuler", hold: expediaCancel }),
+      });
+      const payload = await response.json().catch(() => null);
+      if (!response.ok) {
+        setNote(typeof payload?.error === "string" ? payload.error : "L’annulation n’a pas abouti.");
+        return;
+      }
+      setExpediaCancel(null);
+      setDone("Annulée.");
+    } finally {
+      setSending(false);
+    }
+  }
+
   async function confirmPay() {
+    if (rate?.hold) {
+      await bookExpedia();
+      return;
+    }
     if (!rate?.offerId || !selectedPay || sending || authorizing) return;
     if (selectedPay === "card" && widget) {
       if (cardFrame !== "saved") return;
@@ -811,7 +890,8 @@ export function HotelJourney({
     sending: sending || authorizing,
     cardOpen: selectedPay === "card" && (Boolean(widget) || Boolean(cardSecret)),
     cardComplete: Boolean(widget) ? cardFrame === "saved" : Boolean(cardSecret) && stripeReady,
-    offerReady: Boolean(rate?.offerId),
+    offerReady: rateBookable(rate),
+    hold: Boolean(rate?.hold),
     nonRefundableAck: !nonRefundable || ackNonRefundable,
   });
 
@@ -1056,6 +1136,7 @@ export function HotelJourney({
                   const selected =
                     Boolean(rate) &&
                     rate.offerId === item.offerId &&
+                    (rate.hold || "") === (item.hold || "") &&
                     rate.title === item.title &&
                     rate.sellCents === item.sellCents &&
                     rate.cancellation === item.cancellation;
@@ -1068,12 +1149,12 @@ export function HotelJourney({
                   const board = rateBoardLine(line.board, programme.lines);
                   return (
                     <button
-                      key={`${item.offerId || ""}-${line.title}-${line.cancellation}-${item.sellCents}`}
+                      key={`${item.offerId || ""}-${item.hold || ""}-${line.title}-${line.cancellation}-${item.sellCents}`}
                       type="button"
                       role="radio"
                       aria-checked={selected}
                       data-hotel-rate-choice={selected ? "on" : "off"}
-                      disabled={!item.offerId}
+                      disabled={!rateBookable(item)}
                       onClick={() => chooseRate(item)}
                       className={`h-recap h-press flex w-full items-start gap-3 text-left border-2 disabled:opacity-40 ${selected ? "border-[#C5A880] bg-[#f4efe6]" : "border-[#e7e1d6]"}`}
                     >
@@ -1176,6 +1257,21 @@ export function HotelJourney({
                 onRemove={(at) => setMore((current) => current.map((list, roomIndex) => (roomIndex === index ? list.filter((_, place) => place !== at) : list)))}
               />
             ))}
+            {rate?.hold ? (
+              <label className="block space-y-1 text-sm h-ink">
+                <span>Téléphone</span>
+                <input
+                  value={travellerPhone}
+                  onChange={(event) => setTravellerPhone(event.target.value)}
+                  inputMode="tel"
+                  autoComplete="tel"
+                  data-expedia-phone="1"
+                  placeholder="06 12 34 56 78"
+                  className="h-11 w-full rounded-xl border border-[#e5e3dc] bg-white px-3"
+                />
+                <span className="block h-muted">Le fournisseur peut le demander. Vous pouvez continuer sans.</span>
+              </label>
+            ) : null}
             {note ? <p className="text-sm h-gold">{note}</p> : null}
           </div>
         ) : null}
@@ -1215,6 +1311,7 @@ export function HotelJourney({
           <div data-hotel-confirm="1" data-hotel-done="1" className="h-paper space-y-4 px-4 py-6">
             <article className="h-recap space-y-3 text-[15px]">
               <p className="h-ink" data-hotel-status="1">{done}</p>
+              {expediaRef ? <p className="h-ink" data-expedia-itinerary="1">Itinerary ID {expediaRef}</p> : null}
               <p className="h-serif text-[1.2rem] font-semibold leading-tight h-ink">{file?.name || hotel.name}</p>
               <p className="h-muted">{[file?.city || hotel.city, datesLabel, party].filter(Boolean).join(" · ")}</p>
               <p className="h-ink">{rate.room}</p>
@@ -1222,7 +1319,12 @@ export function HotelJourney({
               <p className="pt-2 text-2xl font-semibold h-ink">{euros(rate.sellCents, rate.currency)}</p>
               {stayConditions ? <p className="h-muted">{stayConditions}</p> : null}
             </article>
-            {stayCancel === "cancel" ? (
+            {expediaCancel ? (
+              <button type="button" className="h-btn h-12 w-full text-sm font-semibold" disabled={sending} data-expedia-cancel="1" onClick={() => void cancelExpedia()}>
+                Annuler
+              </button>
+            ) : null}
+            {stayCancel === "cancel" && !expediaRef ? (
               <button type="button" className="h-btn h-12 w-full text-sm font-semibold" disabled={sending} onClick={() => void actStay("cancel")}>
                 Annuler
               </button>
@@ -1270,6 +1372,20 @@ export function HotelJourney({
                 {fareBlock !== BOOKING_FAILED ? <p className="text-sm leading-relaxed h-muted">{fareBlock}</p> : null}
               </div>
             ) : null}
+            {rate.hold ? (
+              <label className="block space-y-1 px-1 text-sm h-ink">
+                <span>E-mail du voyageur</span>
+                <input
+                  type="email"
+                  required
+                  value={travellerEmail}
+                  onChange={(event) => setTravellerEmail(event.target.value)}
+                  data-expedia-email="1"
+                  autoComplete="email"
+                  className="mt-1 h-11 w-full rounded-2xl border border-[#e5e3dc] bg-white px-3"
+                />
+              </label>
+            ) : (
             <div
               className="space-y-2"
               role="radiogroup"
@@ -1307,6 +1423,7 @@ export function HotelJourney({
                 );
               })}
             </div>
+            )}
             <div className="space-y-2">
               <label className="block px-1 text-sm h-muted">
                 Heure d’arrivée
@@ -1364,10 +1481,10 @@ export function HotelJourney({
           price={`${euros(rate.sellCents, rate.currency)} TTC`}
           onPrevious={() => onStep("hotel")}
           onNext={() => {
-            if (rate.offerId) onStep("guests");
+            if (rateBookable(rate)) onStep("guests");
           }}
           nextLabel="Suivant"
-          nextDisabled={!rate.offerId}
+          nextDisabled={!rateBookable(rate)}
           marker
         />
       ) : null}

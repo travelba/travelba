@@ -1,6 +1,6 @@
 import { foldHotelLabel } from "./hotel-catalog";
 import { readStayRate } from "./hotel-fr";
-import { clientBenefits, HOTEL_PERK_WEIGHTS, type ClientHotel, type HotelPerks } from "./hotel-search";
+import { clientBenefits, HOTEL_PERK_WEIGHTS, type ClientCompareRate, type ClientHotel, type HotelPerks } from "./hotel-search";
 
 export type HotelSort = "prix" | "avantages";
 
@@ -21,6 +21,8 @@ export type ClientRate = {
   terms?: string;
   /** Limite d’annulation déjà en heure de Paris, si Little Emperors l’a donnée. */
   deadlineLabel?: string | null;
+  /** Jeton de réservation Expedia de test. L’URL fournisseur n’y est pas lisible. */
+  hold?: string | null;
 };
 
 export type ClientRoom = {
@@ -156,6 +158,8 @@ export function payStepAction(input: {
   cardOpen: boolean;
   cardComplete: boolean;
   offerReady: boolean;
+  /** Tarif Expedia : la carte est déjà celle du test, aucun mode de règlement à choisir. */
+  hold?: boolean;
   /** Faux tant que le client n’a pas coché un tarif non remboursable. Omis : rien à cocher. */
   nonRefundableAck?: boolean;
 }) {
@@ -163,15 +167,20 @@ export function payStepAction(input: {
     ? "Vérification…"
     : input.failed
       ? "Réessayer"
-      : input.method
-        ? payActionLabel({ method: input.method, trial: input.trial })
-        : input.trial
-          ? "Valider la réservation"
-          : "Valider";
+      : input.hold
+        ? "Confirmer la réservation"
+        : input.method
+          ? payActionLabel({ method: input.method, trial: input.trial })
+          : input.trial
+            ? "Valider la réservation"
+            : "Valider";
   const waitingForCard = input.method === "card" && input.cardOpen && !input.cardComplete;
+  const blocked = input.hold
+    ? input.nonRefundableAck === false
+    : !input.offerReady || !input.method || waitingForCard || input.nonRefundableAck === false;
   return {
     label,
-    disabled: input.sending || !input.offerReady || !input.method || waitingForCard || input.nonRefundableAck === false,
+    disabled: input.sending || blocked,
   };
 }
 
@@ -224,15 +233,60 @@ export function presentRates(rates: ClientRate[]): ClientRate[] {
       (rate.currency || "EUR").toUpperCase(),
     ].join("|");
     const previous = kept.get(key);
-    if (!previous || (!previous.offerId && rate.offerId)) kept.set(key, rate);
+    if (!previous || (!rateBookable(previous) && rateBookable(rate))) kept.set(key, rate);
   }
   return [...kept.values()];
+}
+
+/** Une offre Little Emperors a un identifiant. Un tarif Expedia a un jeton. */
+export function rateBookable(rate: Pick<ClientRate, "offerId" | "hold"> | null | undefined) {
+  return Boolean(rate?.offerId || rate?.hold);
 }
 
 /** Le premier tarif réservable, ou le premier s’il n’y en a qu’un. */
 export function initialRate(rates: ClientRate[]) {
   const shown = presentRates(rates);
-  return shown.find((rate) => rate.offerId) || shown[0] || null;
+  return shown.find((rate) => rateBookable(rate)) || shown[0] || null;
+}
+
+const EMPTY_PERKS: HotelPerks = {
+  breakfast: false,
+  freeCancellation: false,
+  upgrade: false,
+  credit: false,
+  earlyCheckIn: false,
+  lateCheckOut: false,
+};
+
+/** Ajoute les tarifs Expedia déjà signés sur la recherche, dans chaque chambre. */
+export function withHoldRates(rooms: ClientRoom[], compares?: ClientCompareRate[]): ClientRoom[] {
+  const extra: ClientRate[] = [];
+  for (const item of compares || []) {
+    if (!item.hold) continue;
+    extra.push({
+      offerId: null,
+      hold: item.hold,
+      room: "Séjour",
+      title: item.label || "Expedia",
+      detail: "",
+      cancellation: item.cancellation || "",
+      benefits: [],
+      footnotes: [],
+      perks: { ...EMPTY_PERKS, freeCancellation: item.refundable },
+      sellCents: item.sellCents,
+      perNightCents: item.perNightCents,
+      currency: item.currency || "EUR",
+      images: [],
+      terms: item.legalLines.filter(Boolean).join(" "),
+    });
+  }
+  if (!extra.length) return rooms;
+  if (!rooms.length) return [{ name: "Séjour", detail: "", images: [], rates: extra }];
+  return rooms.map((room) => {
+    const known = new Set(room.rates.map((rate) => rate.hold).filter(Boolean));
+    const added = extra.filter((rate) => rate.hold && !known.has(rate.hold));
+    return added.length ? { ...room, rates: [...room.rates, ...added] } : room;
+  });
 }
 
 const JOURNEY_QUERY = {

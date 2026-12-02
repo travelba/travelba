@@ -406,6 +406,7 @@ export async function bookFromPriceCheck(input: {
   givenName: string;
   familyName: string;
   email: string;
+  phone?: { country_code: string; number: string } | null;
 }) {
   const priceCheck = absoluteExpediaTestHref(input.priceCheck);
   if (!priceCheck) {
@@ -421,6 +422,7 @@ export async function bookFromPriceCheck(input: {
   const payload = bookBody(input.profile);
   payload.email = input.email;
   payload.rooms = [{ given_name: input.givenName, family_name: input.familyName, smoking: false }];
+  if (input.phone) payload.phone = { country_code: input.phone.country_code, area_code: "", number: input.phone.number };
   const testHeader = input.profile.paymentType === "customer_card" ? "complete_payment_session" : "standard";
   const booked = await callExpedia({
     method: "POST",

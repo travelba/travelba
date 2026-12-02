@@ -17,6 +17,15 @@ function customerIp(request: Request) {
   return forwarded.split(",")[0]?.trim() || "203.0.113.10";
 }
 
+/** Téléphone saisi à l’étape Voyageurs. Vide : le numéro d’agence du test reste. */
+function guestPhone(raw: string): { country_code: string; number: string } | null {
+  const digits = raw.replace(/\D/g, "");
+  if (digits.length < 8 || digits.length > 15) return null;
+  if (digits.startsWith("33") && digits.length > 9) return { country_code: "33", number: digits.slice(2) };
+  if (digits.startsWith("0")) return { country_code: "33", number: digits.slice(1) };
+  return { country_code: "33", number: digits };
+}
+
 /** Réservation Expedia de test pour le voyageur. Carte d’essai côté serveur, jamais saisie. */
 export async function POST(request: Request) {
   const auth = await requireCustomer();
@@ -48,6 +57,7 @@ export async function POST(request: Request) {
   const typed = body && typeof body === "object" ? String((body as { email?: string }).email || "") : "";
   const email = expediaConfirmationRecipient(typed, auth.user.email || "");
   if (!email) return jsonError("Indiquez l’e-mail du voyageur.", 400);
+  const telephone = body && typeof body === "object" ? String((body as { telephone?: string }).telephone || "") : "";
   const booked = await bookFromPriceCheck({
     priceCheck: hold.priceCheck,
     profile,
@@ -55,6 +65,7 @@ export async function POST(request: Request) {
     givenName: given.slice(0, 40),
     familyName: family.slice(0, 40),
     email,
+    phone: guestPhone(telephone),
   });
   if (!booked.ok || !booked.itineraryId) return jsonError(booked.reason || "La réservation n’a pas abouti.", 502);
   const cancel = booked.cancelHref
