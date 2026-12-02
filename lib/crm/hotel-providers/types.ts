@@ -1,3 +1,4 @@
+import type { ExpediaProfileId } from "@/lib/crm/expedia/profiles";
 import type { BookOutcome, CancelOutcome } from "@/lib/crm/hotel-supplier";
 import type { HotelRoomOccupancy } from "@/lib/crm/hotel-search";
 
@@ -68,11 +69,49 @@ export type NormalizedCancellation = {
   text: string;
 };
 
+/** Pension. RO chambre seule, BB petit-déjeuner, HB demi-pension, FB complète, AI tout compris. */
+export type BoardCode = "RO" | "BB" | "HB" | "FB" | "AI";
+
+export type BoardPlan = {
+  code: BoardCode;
+  label: string;
+};
+
+export type PaymentMode = "client_card_frame" | "agency_vcc" | "property_collect" | "supplier_collect" | "deposit";
+
+/**
+ * Commission fournisseur. `null` : non communiquée.
+ * Expedia Rapid : toujours `null`.
+ */
+export type RateCommission = {
+  amountCents: number | null;
+  percent: number | null;
+};
+
 export type NormalizedRate = {
   provider: ProviderId;
+  /** Fiche canonique. Null tant que le rapprochement n’a pas écrit. */
+  canonicalId: string | null;
   providerHotelId: string;
   /** Jeton opaque. Serveur seulement : jamais recopié vers le client. */
   providerRateToken: unknown;
+  roomName: string;
+  board: BoardPlan;
+  cancellation: NormalizedCancellation;
+  /** Prix net, en centimes. C’est le seul montant de comparaison. */
+  netCents: number;
+  currency: string;
+  taxesIncludedCents: number | null;
+  taxesExcludedCents: number | null;
+  /** Montant dû à l’hôtel, en centimes. Null si le fournisseur ne le détaille pas. */
+  dueAtPropertyCents: number | null;
+  /** Commission. Null si le fournisseur ne la communique pas. */
+  commission: RateCommission | null;
+  paymentMode: PaymentMode;
+  /** Un des cinq profils Rapid. Null hors Expedia, ou si l’appel ne l’a pas fixé. */
+  rapidProfile: ExpediaProfileId | null;
+  /** member, package, deposit… Null si le fournisseur ne le dit pas. */
+  rateType: string | null;
   hotel: {
     name: string;
     city: string;
@@ -82,10 +121,9 @@ export type NormalizedRate = {
     address?: string | null;
   };
   room: { label: string; images?: string[] };
-  currency: string;
   price: NormalizedMoney;
   /**
-   * Commission fournisseur seulement. Pas de majoration, pas de gain.
+   * Commission fournisseur seulement. Pas de majoration, pas de gain, pas de prix de vente.
    * Les deux champs sont null quand le fournisseur ne la communique pas.
    * Expedia Rapid : toujours null (« non communiquée »).
    */
@@ -93,7 +131,6 @@ export type NormalizedRate = {
     commissionPct: number | null;
     commissionCents: number | null;
   };
-  cancellation: NormalizedCancellation;
   payment: {
     collect: "supplier" | "property" | "agency_deposit";
     merchantOfRecord: "supplier" | "property" | "unknown";
@@ -105,7 +142,7 @@ export type NormalizedRate = {
 };
 
 export type PriceCheckResult =
-  | { ok: true; sellCents: number; currency: string }
+  | { ok: true; netCents: number; currency: string }
   | { ok: false; reason: "expired" | "unavailable" | "price_changed" | "not_contracted" | "not_open" };
 
 export type BookInput = {
@@ -113,7 +150,8 @@ export type BookInput = {
   hotelName: string;
   checkIn: string;
   checkOut: string;
-  sellCents: number;
+  /** Montant fournisseur à confirmer. Le port Little Emperors le reçoit tel quel, sans majoration. */
+  netCents: number;
   currency: string;
   expiresAt: string;
   partnerRate: boolean;

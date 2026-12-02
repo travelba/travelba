@@ -1,5 +1,7 @@
 import { formatDateTimeFr } from "@/lib/crm/dates";
 import type { HotelRoomOccupancy } from "@/lib/crm/hotel-search";
+import { rateFromExpediaNormalized } from "@/lib/crm/hotel-providers/rates";
+import type { ExpediaProfileId } from "./profiles";
 import { EXPEDIA_TAX_LEGAL_FR } from "./legal";
 import { decimalStringToCents, sumCents } from "./money";
 import type { ExpediaPropertyContent } from "./content-parse";
@@ -184,6 +186,18 @@ function priceCheckHref(rate: Record<string, unknown>): string | null {
   return null;
 }
 
+function amenityText(rate: Record<string, unknown>) {
+  const amenities = rate.amenities;
+  if (!amenities || typeof amenities !== "object") return "";
+  return Object.values(amenities as Record<string, unknown>)
+    .map((item) => {
+      if (item && typeof item === "object" && "name" in item) return String((item as { name?: unknown }).name || "");
+      return typeof item === "string" ? item : "";
+    })
+    .filter(Boolean)
+    .join(" ");
+}
+
 function merchantOf(rate: Record<string, unknown>): "supplier" | "property" | "unknown" {
   const value = typeof rate.merchant_of_record === "string" ? rate.merchant_of_record : "";
   if (value === "expedia") return "supplier";
@@ -224,6 +238,8 @@ export function normalizeExpediaProperty(input: {
   content: ExpediaPropertyContent | null;
   rooms: HotelRoomOccupancy[];
   now?: Date;
+  profileId?: ExpediaProfileId | null;
+  rateType?: string | null;
 }): NormalizedRate | null {
   const property = record(input.property);
   const propertyId = typeof property?.property_id === "string" ? property.property_id : "";
@@ -239,10 +255,23 @@ export function normalizeExpediaProperty(input: {
   const payLater = merchant === "property" ? picked.price.cents + (due || 0) : due || 0;
   const rateId = typeof picked.rate.id === "string" ? picked.rate.id : "";
   const priceCheck = priceCheckHref(picked.rate);
-  return {
+  const draft: NormalizedRate = {
     provider: "expedia",
+    canonicalId: null,
     providerHotelId: propertyId,
     providerRateToken: { propertyId, rateId, priceCheck },
+    roomName: picked.roomName,
+    board: { code: "RO", label: "Sans repas" },
+    cancellation: picked.cancellation,
+    netCents: picked.price.cents,
+    currency: picked.price.currency,
+    taxesIncludedCents: picked.price.taxCents,
+    taxesExcludedCents: due,
+    dueAtPropertyCents: due,
+    commission: null,
+    paymentMode: merchant === "property" ? "property_collect" : "supplier_collect",
+    rapidProfile: input.profileId ?? null,
+    rateType: input.rateType ?? null,
     hotel: {
       name,
       city: content?.city || "",
@@ -252,7 +281,6 @@ export function normalizeExpediaProperty(input: {
       address: content?.address || null,
     },
     room: { label: picked.roomName, images: content?.image ? [content.image] : [] },
-    currency: picked.price.currency,
     price: {
       totalInclusiveCents: picked.price.cents,
       totalInclusive: picked.price.text || undefined,
@@ -268,7 +296,6 @@ export function normalizeExpediaProperty(input: {
       commissionPct: null,
       commissionCents: null,
     },
-    cancellation: picked.cancellation,
     payment: {
       collect: merchant === "property" ? "property" : "supplier",
       merchantOfRecord: merchant,
@@ -278,4 +305,9 @@ export function normalizeExpediaProperty(input: {
     legalLines: content?.checkInText ? [EXPEDIA_TAX_LEGAL_FR, content.checkInText] : [EXPEDIA_TAX_LEGAL_FR],
     expiresAt: new Date(Date.now() + 15 * 60 * 1000).toISOString(),
   };
+  return rateFromExpediaNormalized(draft, {
+    profileId: input.profileId,
+    boardText: amenityText(picked.rate),
+    rateType: input.rateType,
+  });
 }
