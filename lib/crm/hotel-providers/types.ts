@@ -73,7 +73,9 @@ export type NormalizedRate = {
     coords?: LatLng | null;
     address?: string | null;
   };
-  room: { label: string; images?: string[] };
+  room: { label: string; images?: string[]; bed?: string };
+  /** Tarif package : un seul prix, le détail de l’hôtel n’est pas séparé. */
+  packaged?: boolean;
   currency: string;
   price: NormalizedMoney;
   agency: {

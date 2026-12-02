@@ -3,6 +3,7 @@ import { jsonError, requireStaff } from "@/lib/crm/auth";
 import { bookFromPriceCheck, cancelExpediaHref, cancelItineraryByEmail } from "@/lib/crm/expedia/cert";
 import { loadExpediaConfig } from "@/lib/crm/expedia/config";
 import { deliverExpediaConfirmation, expediaConfirmationRecipient, planExpediaConfirmation } from "@/lib/crm/expedia/confirmation-mail";
+import { confirmationHtml, expediaGuestPhone, stayFacts } from "@/lib/crm/expedia/facts";
 import { expediaTestRecipient, readExpediaHold, signExpediaHold } from "@/lib/crm/expedia/hold";
 import { expediaProfile, type ExpediaProfileId } from "@/lib/crm/expedia/profiles";
 
@@ -14,6 +15,12 @@ const PROFILES = new Set<ExpediaProfileId>(["616818", "616819", "616820", "61682
 function customerIp(request: Request) {
   const forwarded = request.headers.get("x-forwarded-for") || request.headers.get("x-real-ip") || "";
   return forwarded.split(",")[0]?.trim() || "203.0.113.10";
+}
+
+function centsOf(value: string | undefined) {
+  if (!value) return null;
+  const amount = Number(value);
+  return Number.isFinite(amount) ? Math.round(amount * 100) : null;
 }
 
 function voucherHtml(input: { hotel: string; itineraryId: string; total: string; currency: string; cancellation: string; checkIn: string; checkOut: string }) {
@@ -64,6 +71,13 @@ export async function POST(request: Request) {
   const typed = body && typeof body === "object" ? String((body as { email?: string }).email || "") : "";
   const email = expediaConfirmationRecipient(typed, auth.user.email || "");
   if (!email) return jsonError("Indiquez l’e-mail du voyageur.", 400);
+  const row = body && typeof body === "object" ? (body as { telephone?: string; pays?: string; codePostal?: string }) : {};
+  const pays = /^[A-Za-z]{2}$/.test(row.pays || "") ? String(row.pays).toUpperCase() : "";
+  const codePostal = String(row.codePostal || "").trim();
+  const phone = expediaGuestPhone(String(row.telephone || ""), pays || "FR");
+  if (!phone) return jsonError("Indiquez le téléphone du voyageur.", 400);
+  if (!pays) return jsonError("Indiquez le pays du voyageur.", 400);
+  if (codePostal.length < 4 || codePostal.length > 12) return jsonError("Indiquez le code postal du payeur.", 400);
   const booked = await bookFromPriceCheck({
     priceCheck: hold.priceCheck,
     profile,
@@ -71,6 +85,9 @@ export async function POST(request: Request) {
     givenName: given.slice(0, 40),
     familyName: family.slice(0, 40),
     email,
+    phone,
+    country: pays,
+    postal: codePostal,
   });
   if (!booked.ok || !booked.itineraryId) return jsonError(booked.reason || "La réservation n’a pas abouti.", 502);
   const cancel = booked.cancelHref
@@ -91,14 +108,24 @@ export async function POST(request: Request) {
         config.sharedSecret
       )
     : null;
-  const html = voucherHtml({
+  const html = confirmationHtml({
+    ...stayFacts({
+      total: hold.total,
+      currency: hold.currency,
+      baseCents: centsOf(hold.base),
+      taxesCents: centsOf(hold.taxes),
+      dueCents: centsOf(hold.due),
+      bed: hold.bed,
+      checkIn: hold.arrival,
+      packaged: hold.packaged,
+      merchant: hold.merchant || (profileId === "616820" ? "supplier" : "property"),
+      cancellation: booked.cancellation || hold.cancellation,
+    }),
     hotel: hold.hotel,
-    itineraryId: booked.itineraryId,
-    total: hold.total,
-    currency: hold.currency,
-    cancellation: booked.cancellation || hold.cancellation,
-    checkIn: hold.checkIn,
+    room: hold.room,
+    checkInDate: hold.checkIn,
     checkOut: hold.checkOut,
+    itineraryId: booked.itineraryId,
   });
   const mail = await deliverExpediaConfirmation({
     plan: planExpediaConfirmation({ travellerEmail: email, accountEmail: auth.user.email || "" }),

@@ -23,6 +23,13 @@ export type ClientRate = {
   deadlineLabel?: string | null;
   /** Jeton de réservation Expedia de test. L’URL fournisseur n’y est pas lisible. */
   hold?: string | null;
+  bed?: string;
+  checkIn?: string;
+  baseCents?: number | null;
+  taxesCents?: number | null;
+  dueCents?: number | null;
+  packaged?: boolean;
+  merchant?: "property" | "supplier" | "unknown";
 };
 
 export type ClientRoom = {
@@ -289,6 +296,13 @@ export function withHoldRates(rooms: ClientRoom[], compares?: ClientCompareRate[
       currency: item.currency || "EUR",
       images: [],
       terms: item.legalLines.filter(Boolean).join(" "),
+      bed: item.bed,
+      checkIn: item.checkIn,
+      baseCents: item.baseCents,
+      taxesCents: item.taxesCents,
+      dueCents: item.dueAtPropertyCents,
+      packaged: item.packaged,
+      merchant: item.merchant,
     });
   }
   if (!extra.length) return rooms;

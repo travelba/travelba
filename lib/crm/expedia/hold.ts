@@ -14,6 +14,13 @@ export type ExpediaHold = {
   checkOut: string;
   cancellation: string;
   itineraryId?: string;
+  bed?: string;
+  arrival?: string;
+  taxes?: string;
+  due?: string;
+  base?: string;
+  packaged?: boolean;
+  merchant?: "property" | "supplier" | "unknown";
   exp: number;
 };
 

@@ -108,6 +108,12 @@ export type ClientCompareRate = {
   /** Jeton signé de réservation de test. L’URL fournisseur n’y est pas lisible. */
   bookable?: boolean;
   hold?: string;
+  bed?: string;
+  checkIn?: string;
+  baseCents?: number | null;
+  packaged?: boolean;
+  /** property : l’hôtel encaisse. supplier : Expedia encaisse. */
+  merchant?: "property" | "supplier" | "unknown";
 };
 
 export type PricedStay = {

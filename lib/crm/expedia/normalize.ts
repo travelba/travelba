@@ -184,6 +184,22 @@ function priceCheckHref(rate: Record<string, unknown>): string | null {
   return null;
 }
 
+function bedOf(rate: Record<string, unknown>) {
+  const groups = rate.bed_groups;
+  const list = Array.isArray(groups) ? groups : groups && typeof groups === "object" ? Object.values(groups) : [];
+  for (const group of list) {
+    const row = record(group);
+    const description = typeof row?.description === "string" ? row.description.replace(/\s+/g, " ").trim() : "";
+    if (description) return description.slice(0, 80);
+  }
+  return "";
+}
+
+function packagedOf(rate: Record<string, unknown>) {
+  const scenario = record(rate.sale_scenario);
+  return scenario?.package === true;
+}
+
 function merchantOf(rate: Record<string, unknown>): "supplier" | "property" | "unknown" {
   const value = typeof rate.merchant_of_record === "string" ? rate.merchant_of_record : "";
   if (value === "expedia") return "supplier";
@@ -251,7 +267,8 @@ export function normalizeExpediaProperty(input: {
       coords: content?.lat != null && content?.lng != null ? { lat: content.lat, lng: content.lng } : null,
       address: content?.address || null,
     },
-    room: { label: picked.roomName, images: content?.image ? [content.image] : [] },
+    room: { label: picked.roomName, bed: bedOf(picked.rate), images: content?.image ? [content.image] : [] },
+    packaged: packagedOf(picked.rate),
     currency: picked.price.currency,
     price: {
       totalInclusiveCents: picked.price.cents,

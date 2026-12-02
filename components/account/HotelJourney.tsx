@@ -13,6 +13,8 @@ import { Icon } from "@/components/crm/icons";
 import { postHotelActivity } from "@/lib/crm/hotel-activity-client";
 import { clientRateTitle, frenchClientProse, readStayRate } from "@/lib/crm/hotel-fr";
 import { HotelCardHold } from "@/components/account/HotelCardHold";
+import { ExpediaFacts } from "@/components/hotel/ExpediaFacts";
+import { stayFacts } from "@/lib/crm/expedia/facts";
 import { LE_PAY_COPY, PAY_COPY } from "@/lib/crm/hotel-direct";
 import { lePrimaryGuest, leWidgetSignal, safeCardWidgetUrl } from "@/lib/crm/le-self-book";
 import {
@@ -443,6 +445,8 @@ export function HotelJourney({
   const [done, setDone] = useState("");
   const [travellerEmail, setTravellerEmail] = useState(accountEmail);
   const [travellerPhone, setTravellerPhone] = useState("");
+  const [travellerCountry, setTravellerCountry] = useState("FR");
+  const [travellerPostal, setTravellerPostal] = useState("92300");
   const [expediaRef, setExpediaRef] = useState("");
   const [expediaCancel, setExpediaCancel] = useState<string | null>(null);
   const [payMethod, setPayMethod] = useState<PayMethod | "">("");
@@ -796,6 +800,14 @@ export function HotelJourney({
       setNote("Indiquez le prénom et le nom du voyageur.");
       return;
     }
+    if (travellerPhone.replace(/\D/g, "").length < 8) {
+      setNote("Indiquez le téléphone du voyageur.");
+      return;
+    }
+    if (!/^[A-Za-z]{2}$/.test(travellerCountry) || travellerPostal.trim().length < 4) {
+      setNote("Indiquez le pays et le code postal du payeur.");
+      return;
+    }
     setSending(true);
     setFareBlock(null);
     setNote("");
@@ -810,6 +822,8 @@ export function HotelJourney({
           nom,
           email: travellerEmail,
           telephone: travellerPhone,
+          pays: travellerCountry,
+          codePostal: travellerPostal,
         }),
       });
       const payload = await response.json().catch(() => null);
@@ -1215,6 +1229,22 @@ export function HotelJourney({
                   D’autres offres de cet hôtel ne se réservent pas d’ici.
                 </p>
               ) : null}
+              {rate?.hold ? (
+                <ExpediaFacts
+                  facts={stayFacts({
+                    total: euros(rate.sellCents, rate.currency),
+                    currency: "",
+                    baseCents: rate.baseCents,
+                    taxesCents: rate.taxesCents,
+                    dueCents: rate.dueCents,
+                    bed: rate.bed,
+                    checkIn: rate.checkIn,
+                    packaged: rate.packaged,
+                    merchant: rate.merchant || "property",
+                    cancellation: rate.cancellation,
+                  })}
+                />
+              ) : null}
               <div>
                 {rate?.footnotes.length ? (
                   <details className="h-fold">
@@ -1301,8 +1331,20 @@ export function HotelJourney({
                   placeholder="06 12 34 56 78"
                   className="h-11 w-full rounded-xl border border-[#e5e3dc] bg-white px-3"
                 />
-                <span className="block h-muted">Le fournisseur peut le demander. Vous pouvez continuer sans.</span>
+                <span className="block h-muted">Obligatoire pour la réservation.</span>
               </label>
+            ) : null}
+            {rate?.hold ? (
+              <div className="grid grid-cols-2 gap-3">
+                <label className="block space-y-1 text-sm h-ink">
+                  <span>Pays</span>
+                  <input value={travellerCountry} onChange={(event) => setTravellerCountry(event.target.value.toUpperCase().slice(0, 2))} data-expedia-country="1" className="h-11 w-full rounded-xl border border-[#e5e3dc] bg-white px-3" />
+                </label>
+                <label className="block space-y-1 text-sm h-ink">
+                  <span>Code postal</span>
+                  <input value={travellerPostal} onChange={(event) => setTravellerPostal(event.target.value)} data-expedia-postal="1" className="h-11 w-full rounded-xl border border-[#e5e3dc] bg-white px-3" />
+                </label>
+              </div>
             ) : null}
             {note ? <p className="text-sm h-gold">{note}</p> : null}
           </div>
@@ -1331,10 +1373,29 @@ export function HotelJourney({
                     {roomPeople(index).map((name) => (
                       <span key={name} className="block">{name}</span>
                     ))}
+                    {(stayRooms[index]?.children || []).map((child) => (
+                      <span key={`${index}-${child.age}`} className="block" data-hotel-child-age="1">Enfant, {child.age} ans</span>
+                    ))}
                   </li>
                 ))}
               </ul>
               <p className="pt-2 text-2xl font-semibold h-ink">{euros(rate.sellCents, rate.currency)} TTC</p>
+              {rate.hold ? (
+                <ExpediaFacts
+                  facts={stayFacts({
+                    total: euros(rate.sellCents, rate.currency),
+                    currency: "",
+                    baseCents: rate.baseCents,
+                    taxesCents: rate.taxesCents,
+                    dueCents: rate.dueCents,
+                    bed: rate.bed,
+                    checkIn: rate.checkIn,
+                    packaged: rate.packaged,
+                    merchant: rate.merchant || "property",
+                    cancellation: rate.cancellation,
+                  })}
+                />
+              ) : null}
             </article>
           </div>
         ) : null}
@@ -1344,7 +1405,23 @@ export function HotelJourney({
             <article className="h-recap space-y-3 text-[15px]">
               <p className="h-ink" data-hotel-status="1">{done}</p>
               {expediaRef ? <p className="h-ink" data-expedia-itinerary="1">Itinerary ID {expediaRef}</p> : null}
-              {expediaRef ? <p className="h-ink">Le paiement sera pris par l’hôtel.</p> : null}
+              {expediaRef ? <p className="h-ink">Pour annuler, utilisez le bouton ou écrivez à reservations@travelba.fr.</p> : null}
+              {rate.hold ? (
+                <ExpediaFacts
+                  facts={stayFacts({
+                    total: euros(rate.sellCents, rate.currency),
+                    currency: "",
+                    baseCents: rate.baseCents,
+                    taxesCents: rate.taxesCents,
+                    dueCents: rate.dueCents,
+                    bed: rate.bed,
+                    checkIn: rate.checkIn,
+                    packaged: rate.packaged,
+                    merchant: rate.merchant || "property",
+                    cancellation: rate.cancellation,
+                  })}
+                />
+              ) : null}
               <p className="h-serif text-[1.2rem] font-semibold leading-tight h-ink">{file?.name || hotel.name}</p>
               <p className="h-muted">{[file?.city || hotel.city, datesLabel, party].filter(Boolean).join(" · ")}</p>
               <p className="h-ink">{rate.room}</p>
@@ -1546,7 +1623,7 @@ export function HotelJourney({
           onPrevious={goPrevious}
           onNext={() => void confirmPay()}
           nextLabel={payAction.label}
-          nextDisabled={payAction.disabled}
+          nextDisabled={payAction.disabled || (Boolean(rate?.hold) && travellerPhone.replace(/\D/g, "").length < 8)}
         />
       ) : null}
     </div>

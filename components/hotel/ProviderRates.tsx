@@ -1,3 +1,5 @@
+import { ExpediaFacts } from "@/components/hotel/ExpediaFacts";
+import { stayFacts } from "@/lib/crm/expedia/facts";
 import { formatMoney } from "@/lib/crm/money";
 import type { ClientCompareRate } from "@/lib/crm/hotel-search";
 
@@ -61,6 +63,24 @@ export function ProviderRates({
             >
               Réserver
             </button>
+          ) : null}
+          {rate.label === "Expedia" ? (
+            <div className="mt-2">
+              <ExpediaFacts
+                facts={stayFacts({
+                  total: money(rate.sellCents, rate.currency),
+                  currency: rate.currency,
+                  baseCents: rate.baseCents,
+                  taxesCents: rate.taxesCents,
+                  dueCents: rate.dueAtPropertyCents,
+                  bed: rate.bed,
+                  checkIn: rate.checkIn,
+                  packaged: rate.packaged,
+                  merchant: rate.merchant,
+                  cancellation: rate.cancellation,
+                })}
+              />
+            </div>
           ) : null}
           {rate.legalLines.map((line) => (
             <p key={line} className="mt-2 text-[11px] leading-snug text-[#6d6458]">

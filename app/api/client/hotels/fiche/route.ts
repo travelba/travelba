@@ -94,6 +94,13 @@ async function expediaFicheRates(input: {
           checkIn: input.query.checkIn,
           checkOut: input.query.checkOut,
           cancellation: item.cancellation.text || "",
+          bed: item.room.bed,
+          arrival: item.legalLines.find((line) => /arrivée|instruction|consigne/i.test(line)) || "",
+          taxes: item.price.taxesAndServiceFeesCents != null ? (item.price.taxesAndServiceFeesCents / 100).toFixed(2) : "",
+          due: item.price.dueAtPropertyCents ? (item.price.dueAtPropertyCents / 100).toFixed(2) : "",
+          base: item.price.baseRateCents != null ? (item.price.baseRateCents / 100).toFixed(2) : "",
+          packaged: item.packaged,
+          merchant: item.payment.merchantOfRecord === "property" ? "property" : item.payment.merchantOfRecord === "supplier" ? "supplier" : "unknown",
         },
         config.sharedSecret
       );
@@ -120,6 +127,13 @@ async function expediaFicheRates(input: {
         currency: item.currency || "EUR",
         images: item.room.images || [],
         terms: item.legalLines.filter(Boolean).join(" "),
+        bed: item.room.bed,
+        checkIn: item.legalLines.find((line) => /arrivée|instruction|consigne/i.test(line)) || "",
+        baseCents: item.price.baseRateCents,
+        taxesCents: item.price.taxesAndServiceFeesCents,
+        dueCents: item.price.dueAtPropertyCents,
+        packaged: item.packaged,
+        merchant: item.payment.merchantOfRecord === "property" ? "property" : item.payment.merchantOfRecord === "supplier" ? "supplier" : "unknown",
       });
     }
     return rates;

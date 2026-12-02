@@ -87,11 +87,13 @@ export async function POST(request: Request) {
   if (action === "book") {
     const id = body && typeof body === "object" ? String((body as { profile?: string }).profile || "") : "";
     if (!IDS.includes(id as ExpediaProfileId)) return jsonError("Profil inconnu.", 400);
+    const typed = body && typeof body === "object" ? String((body as { email?: string }).email || "") : "";
     const cycle = await runProfileBookCycle({
       profileId: id as ExpediaProfileId,
       customerIp: ip,
       checkIn: "2027-01-15",
       checkOut: "2027-01-17",
+      email: typed.includes("@") ? typed : "benjamin@travelba.fr",
     });
     if (cycle.itineraryId) {
       await auth.supabase.from("crm_expedia_itineraries").insert({

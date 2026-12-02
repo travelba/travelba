@@ -245,7 +245,7 @@ function billing() {
   };
 }
 
-export async function runProfileBookCycle(input: { profileId: ExpediaProfileId; customerIp: string; checkIn: string; checkOut: string }) {
+export async function runProfileBookCycle(input: { profileId: ExpediaProfileId; customerIp: string; checkIn: string; checkOut: string; email?: string }) {
   const profile = EXPEDIA_PROFILES[input.profileId];
   const exchanges: CertExchange[] = [];
   const shop = await shopProfilePrice({ profile, checkIn: input.checkIn, checkOut: input.checkOut, customerIp: input.customerIp });
@@ -274,6 +274,7 @@ export async function runProfileBookCycle(input: { profileId: ExpediaProfileId; 
     return { profileId: profile.id, ok: false, reason: "pas de lien book", exchanges, itineraryId: null, affiliate: null };
   }
   const payload = bookBody(profile);
+  if (input.email) payload.email = input.email;
   const testHeader = profile.paymentType === "customer_card" ? "complete_payment_session" : "standard";
   const booked = await callExpedia({
     method: "POST",
@@ -407,6 +408,8 @@ export async function bookFromPriceCheck(input: {
   familyName: string;
   email: string;
   phone?: { country_code: string; number: string } | null;
+  country?: string;
+  postal?: string;
 }) {
   const priceCheck = absoluteExpediaTestHref(input.priceCheck);
   if (!priceCheck) {
@@ -422,7 +425,21 @@ export async function bookFromPriceCheck(input: {
   const payload = bookBody(input.profile);
   payload.email = input.email;
   payload.rooms = [{ given_name: input.givenName, family_name: input.familyName, smoking: false }];
+  const iso = /^[A-Za-z]{2}$/.test(input.country || "") ? (input.country || "FR").toUpperCase() : "FR";
   if (input.phone) payload.phone = { country_code: input.phone.country_code, area_code: "", number: input.phone.number };
+  payload.payments = payload.payments.map((row) => ({
+    ...row,
+    billing_contact: {
+      given_name: input.givenName,
+      family_name: input.familyName,
+      address: {
+        line_1: "9 rue Greffulhe",
+        city: "Levallois-Perret",
+        postal_code: (input.postal || "92300").slice(0, 12),
+        country_code: iso,
+      },
+    },
+  }));
   const testHeader = input.profile.paymentType === "customer_card" ? "complete_payment_session" : "standard";
   const booked = await callExpedia({
     method: "POST",

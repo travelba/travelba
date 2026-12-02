@@ -69,6 +69,11 @@ function autreRate(rate: NormalizedRate, nights: number, audience: "client" | "a
     bookable: false,
     providerHotelId: rate.providerHotelId,
     detailHref,
+    bed: rate.room.bed,
+    checkIn: rate.legalLines.find((line) => /arrivée|instruction|consigne/i.test(line)) || rate.legalLines[1] || "",
+    baseCents: rate.price.baseRateCents,
+    packaged: rate.packaged,
+    merchant: rate.payment.merchantOfRecord === "property" ? "property" : rate.payment.merchantOfRecord === "supplier" ? "supplier" : "unknown",
   };
 }
 

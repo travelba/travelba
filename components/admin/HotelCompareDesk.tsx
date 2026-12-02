@@ -5,6 +5,8 @@ import { ProviderRates } from "@/components/hotel/ProviderRates";
 import { HotelBenefits } from "@/components/crm/HotelBenefits";
 import { addIsoDays, parisTodayIso } from "@/lib/crm/dates";
 import type { ClientCompareRate } from "@/lib/crm/hotel-search";
+import { ExpediaFacts } from "@/components/hotel/ExpediaFacts";
+import { stayFacts } from "@/lib/crm/expedia/facts";
 import { EXPEDIA_AGENT_TERMS_URL } from "@/lib/crm/expedia/legal";
 import { formatMoney } from "@/lib/crm/money";
 
@@ -32,6 +34,8 @@ export function HotelCompareDesk({ expediaEnabled }: { expediaEnabled: boolean }
   const [checkIn, setCheckIn] = useState(() => addIsoDays(today, 21));
   const [checkOut, setCheckOut] = useState(() => addIsoDays(today, 24));
   const [adults, setAdults] = useState(2);
+  const [roomsCount, setRoomsCount] = useState(1);
+  const [childAge, setChildAge] = useState("");
   const [busy, setBusy] = useState(false);
   const [note, setNote] = useState("");
   const [hotels, setHotels] = useState<DeskHotel[]>([]);
@@ -41,6 +45,11 @@ export function HotelCompareDesk({ expediaEnabled }: { expediaEnabled: boolean }
   const [prenom, setPrenom] = useState("");
   const [nom, setNom] = useState("");
   const [emailVoyageur, setEmailVoyageur] = useState("");
+  const [telephone, setTelephone] = useState("");
+  const [pays, setPays] = useState("FR");
+  const [codePostal, setCodePostal] = useState("92300");
+  const [agentTerms, setAgentTerms] = useState(false);
+  const [packageAck, setPackageAck] = useState(false);
   const [booking, setBooking] = useState(false);
   const [confirmation, setConfirmation] = useState<{
     itineraryId: string;
@@ -68,7 +77,10 @@ export function HotelCompareDesk({ expediaEnabled }: { expediaEnabled: boolean }
           city: destination,
           checkIn,
           checkOut,
-          rooms: [{ adults, children: [] }],
+          rooms: Array.from({ length: Math.min(4, Math.max(1, roomsCount)) }, () => ({
+            adults,
+            children: childAge === "" ? [] : [{ age: Number(childAge) }],
+          })),
           screen: window.matchMedia("(max-width: 767px)").matches ? "mobile" : "desktop",
         }),
       });
@@ -102,7 +114,16 @@ export function HotelCompareDesk({ expediaEnabled }: { expediaEnabled: boolean }
       const response = await fetch("/api/admin/hotels/expedia", {
         method: "POST",
         headers: { "content-type": "application/json" },
-        body: JSON.stringify({ action: "reserver", hold: hold.hold, prenom, nom, email: emailVoyageur }),
+        body: JSON.stringify({
+          action: "reserver",
+          hold: hold.hold,
+          prenom,
+          nom,
+          email: emailVoyageur,
+          telephone,
+          pays,
+          codePostal,
+        }),
       });
       const payload = (await response.json().catch(() => null)) as {
         error?: string;
@@ -190,6 +211,14 @@ export function HotelCompareDesk({ expediaEnabled }: { expediaEnabled: boolean }
             className="h-11 w-full rounded-xl border border-[#e5e3dc] px-3"
           />
         </label>
+        <label className="block text-sm">
+          <span className="mb-1 block text-[11px] font-semibold uppercase tracking-[0.08em] text-[#8c7352]">Chambres</span>
+          <input type="number" min={1} max={4} value={roomsCount} onChange={(event) => setRoomsCount(Number(event.target.value))} className="h-11 w-full rounded-xl border border-[#e5e3dc] px-3" data-expedia-rooms="1" />
+        </label>
+        <label className="block text-sm">
+          <span className="mb-1 block text-[11px] font-semibold uppercase tracking-[0.08em] text-[#8c7352]">Âge enfant</span>
+          <input value={childAge} onChange={(event) => setChildAge(event.target.value.replace(/\D/g, "").slice(0, 2))} placeholder="vide si aucun" className="h-11 w-full rounded-xl border border-[#e5e3dc] px-3" data-expedia-child="1" />
+        </label>
         <div className="sm:col-span-2 lg:col-span-5">
           <button
             type="submit"
@@ -204,7 +233,7 @@ export function HotelCompareDesk({ expediaEnabled }: { expediaEnabled: boolean }
             Une barre pour Little Emperors, RateHawk et Expedia. Le total affiché est celui du fournisseur. Un tarif package est un seul prix : l’hôtel n’y est pas détaillé.
           </p>
           <label className="mt-3 flex items-start gap-2 text-sm text-[#0B192C]">
-            <input type="checkbox" name="package-transport" className="mt-1" />
+            <input type="checkbox" name="package-transport" checked={packageAck} onChange={(event) => setPackageAck(event.target.checked)} className="mt-1" data-expedia-package-ack="1" />
             <span>
               Tarif package : je confirme qu’un transport approuvé est vendu avec l’hôtel.
             </span>
@@ -266,7 +295,51 @@ export function HotelCompareDesk({ expediaEnabled }: { expediaEnabled: boolean }
               <input type="email" value={emailVoyageur} onChange={(event) => setEmailVoyageur(event.target.value)} required className="mt-1 h-11 w-full rounded-xl border border-[#e5e3dc] px-3" />
             </label>
           </div>
-          <button type="submit" disabled={booking} className="mt-3 h-11 rounded-full bg-[#0B192C] px-5 text-sm font-semibold text-[#C5A880] disabled:opacity-60">
+          <ExpediaFacts
+            facts={stayFacts({
+              total: (hold.sellCents / 100).toFixed(2),
+              currency: hold.currency,
+              baseCents: hold.baseCents,
+              taxesCents: hold.taxesCents,
+              dueCents: hold.dueAtPropertyCents,
+              bed: hold.bed,
+              checkIn: hold.checkIn,
+              packaged: hold.packaged,
+              merchant: hold.merchant,
+              cancellation: hold.cancellation,
+            })}
+          />
+          <label className="mt-3 flex items-start gap-2 text-sm text-[#0B192C]">
+            <input type="checkbox" checked={agentTerms} onChange={(event) => setAgentTerms(event.target.checked)} className="mt-1" data-expedia-agent-terms="1" required />
+            <span>
+              J’accepte les{" "}
+              <a className="underline" href={EXPEDIA_AGENT_TERMS_URL} target="_blank" rel="noreferrer">
+                conditions agents Expedia
+              </a>
+              .
+            </span>
+          </label>
+          {hold.packaged ? (
+            <label className="mt-2 flex items-start gap-2 text-sm text-[#0B192C]">
+              <input type="checkbox" checked={packageAck} onChange={(event) => setPackageAck(event.target.checked)} required className="mt-1" />
+              <span>Tarif package : un transport approuvé est vendu avec l’hôtel.</span>
+            </label>
+          ) : null}
+          <div className="mt-3 grid gap-3 sm:grid-cols-3">
+            <label className="text-sm">
+              Téléphone
+              <input value={telephone} onChange={(event) => setTelephone(event.target.value)} required className="mt-1 h-11 w-full rounded-xl border border-[#e5e3dc] px-3" data-expedia-phone="1" />
+            </label>
+            <label className="text-sm">
+              Pays
+              <input value={pays} onChange={(event) => setPays(event.target.value.toUpperCase().slice(0, 2))} required maxLength={2} className="mt-1 h-11 w-full rounded-xl border border-[#e5e3dc] px-3" data-expedia-country="1" />
+            </label>
+            <label className="text-sm">
+              Code postal
+              <input value={codePostal} onChange={(event) => setCodePostal(event.target.value)} required className="mt-1 h-11 w-full rounded-xl border border-[#e5e3dc] px-3" data-expedia-postal="1" />
+            </label>
+          </div>
+          <button type="submit" disabled={booking || !agentTerms || (Boolean(hold.packaged) && !packageAck)} className="mt-3 h-11 rounded-full bg-[#0B192C] px-5 text-sm font-semibold text-[#C5A880] disabled:opacity-60">
             {booking ? "Réservation…" : "Confirmer la réservation"}
           </button>
         </form>
@@ -278,6 +351,25 @@ export function HotelCompareDesk({ expediaEnabled }: { expediaEnabled: boolean }
           <p className="text-sm text-[#0B192C]">Itinerary ID {confirmation.itineraryId}</p>
           <p className="text-sm text-[#0B192C]">{confirmation.total} {confirmation.currency}</p>
           <p className="mt-1 text-sm text-[#3d3428]">{confirmation.cancellation}</p>
+          <p className="mt-1 text-sm text-[#0B192C]">Pour annuler, utilisez le bouton ou écrivez à reservations@travelba.fr.</p>
+          {hold ? (
+            <div className="mt-2">
+              <ExpediaFacts
+                facts={stayFacts({
+                  total: confirmation.total,
+                  currency: confirmation.currency,
+                  baseCents: hold.baseCents,
+                  taxesCents: hold.taxesCents,
+                  dueCents: hold.dueAtPropertyCents,
+                  bed: hold.bed,
+                  checkIn: hold.checkIn,
+                  packaged: hold.packaged,
+                  merchant: hold.merchant,
+                  cancellation: confirmation.cancellation,
+                })}
+              />
+            </div>
+          ) : null}
           <p className="mt-1 text-sm text-[#5c5348]">
             {confirmation.emailSent
               ? `E-mail envoyé à ${confirmation.email}.`
