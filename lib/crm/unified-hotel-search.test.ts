@@ -1,0 +1,356 @@
+import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
+import test from "node:test";
+import type { CanonicalMemory, CanonicalRecord, SupplierLinkRecord } from "./hotel-providers/canonical";
+import { rateFromExpediaNormalized, rateFromShownRate, type ShownRateLike } from "./hotel-providers/rates";
+import {
+  groupRatesByCanonical,
+  parseUnifiedHotelSearch,
+  searchUnifiedHotels,
+  supplierLinkCanBeStored,
+  unifiedHotelSearchEnabled,
+  type UnifiedProviderRunner,
+} from "./hotel-providers/unified-search";
+import type { NormalizedRate, ProviderId } from "./hotel-providers/types";
+
+const root = process.cwd();
+const CANON = "11111111-1111-4111-8111-111111111111";
+
+const stay = {
+  destination: "Paris",
+  checkIn: "2027-06-10",
+  checkOut: "2027-06-12",
+  rooms: [{ adults: 2, children: [{ age: 4 }] }],
+};
+
+function shown(net: string): ShownRateLike {
+  return {
+    book_hash: `h-${net}`,
+    room_name: "Chambre supérieure",
+    meal_code: "breakfast",
+    meal_label: "Petit-déjeuner",
+    payment_type: "deposit",
+    net_amount: net,
+    net_currency_code: "EUR",
+    amount: net,
+    currency_code: "EUR",
+    free_cancellation_before: "2027-06-01T18:00:00Z",
+    commission_info: { charge: { amount_gross: net, amount_commission: "10.00" } },
+  };
+}
+
+function rate(input: {
+  provider: ProviderId;
+  id: string;
+  name: string;
+  city?: string;
+  net: string;
+  lat?: number;
+  lng?: number;
+  commission?: boolean;
+}): NormalizedRate {
+  const built = rateFromShownRate(shown(input.net), {
+    hotelId: input.id,
+    name: input.name,
+    city: input.city || "Paris",
+    coords: input.lat == null || input.lng == null ? null : { lat: input.lat, lng: input.lng },
+  });
+  assert.ok(built);
+  const next: NormalizedRate = {
+    ...built,
+    provider: input.provider,
+    providerHotelId: input.id,
+  };
+  if (input.provider === "expedia" || input.commission === false) {
+    return rateFromExpediaNormalized({ ...next, provider: "expedia" });
+  }
+  return next;
+}
+
+function canonical(partial: Partial<CanonicalRecord> = {}): CanonicalRecord {
+  return {
+    id: CANON,
+    name: "Hôtel de Crillon",
+    nameKey: "hotel de crillon",
+    city: "Paris",
+    cityKey: "paris",
+    countryCode: "FR",
+    address: "10 place de la Concorde",
+    latitude: 48.868,
+    longitude: 2.3214,
+    stars: 5,
+    ...partial,
+  };
+}
+
+function link(partial: Partial<SupplierLinkRecord> & Pick<SupplierLinkRecord, "provider" | "providerHotelId" | "status">): SupplierLinkRecord {
+  return {
+    canonicalId: CANON,
+    providerName: "Hôtel de Crillon",
+    confidence: 1,
+    method: "geo_name",
+    ...partial,
+  };
+}
+
+function memory(partial: Partial<CanonicalMemory> = {}): CanonicalMemory {
+  return { canonicals: [], links: [], hotels: [], ...partial };
+}
+
+function runner(id: ProviderId, search: UnifiedProviderRunner["search"], enabled = true): UnifiedProviderRunner {
+  return { id, enabled: () => enabled, search };
+}
+
+test("l’indicateur de recherche unifiée est fermé par défaut", () => {
+  assert.equal(unifiedHotelSearchEnabled({}), false);
+  assert.equal(unifiedHotelSearchEnabled({ UNIFIED_HOTEL_SEARCH_ENABLED: "0" }), false);
+  assert.equal(unifiedHotelSearchEnabled({ UNIFIED_HOTEL_SEARCH_ENABLED: "1" }), true);
+});
+
+test("trois fournisseurs confirmés tiennent sur une seule fiche, triés par net", () => {
+  const grouped = groupRatesByCanonical(
+    [
+      rate({ provider: "expedia", id: "e1", name: "Hôtel de Crillon", net: "300.00", lat: 48.868, lng: 2.3214, commission: false }),
+      rate({ provider: "little_emperors", id: "10", name: "Hôtel de Crillon", net: "100.00", lat: 48.86805, lng: 2.32145 }),
+      rate({ provider: "ratehawk", id: "900", name: "Hôtel de Crillon", net: "200.00", lat: 48.8681, lng: 2.3215 }),
+    ],
+    memory()
+  );
+  assert.equal(grouped.hotels.length, 1);
+  const hotel = grouped.hotels[0];
+  assert.deepEqual(hotel?.providers, ["little_emperors", "ratehawk", "expedia"]);
+  assert.deepEqual(
+    hotel?.rates.map((row) => row.netCents),
+    [10000, 20000, 30000]
+  );
+  assert.equal(hotel?.lien, "confirme");
+  assert.equal(grouped.proposedLinks.length, 0);
+});
+
+test("des liens confirmés regroupent des noms différents", () => {
+  const grouped = groupRatesByCanonical(
+    [
+      rate({ provider: "little_emperors", id: "10", name: "Alpha", net: "80.00" }),
+      rate({ provider: "expedia", id: "e9", name: "Beta", net: "90.00", commission: false }),
+    ],
+    memory({
+      canonicals: [canonical({ name: "Crillon" })],
+      links: [
+        link({ provider: "little_emperors", providerHotelId: "10", status: "confirmed" }),
+        link({ provider: "expedia", providerHotelId: "e9", status: "confirmed" }),
+      ],
+    })
+  );
+  assert.equal(grouped.hotels.length, 1);
+  assert.equal(grouped.hotels[0]?.canonical.id, CANON);
+  assert.deepEqual(grouped.hotels[0]?.providers, ["little_emperors", "expedia"]);
+});
+
+test("un hôtel présent chez un seul fournisseur reste affiché", () => {
+  const grouped = groupRatesByCanonical([rate({ provider: "ratehawk", id: "1", name: "Maison Souquet", net: "150.00" })]);
+  assert.equal(grouped.hotels.length, 1);
+  assert.deepEqual(grouped.hotels[0]?.providers, ["ratehawk"]);
+  assert.equal(grouped.hotels[0]?.rates[0]?.netCents, 15000);
+  assert.equal(grouped.hotels[0]?.lien, "confirme");
+});
+
+test("les hôtels sont triés par leur meilleur prix net", () => {
+  const grouped = groupRatesByCanonical([
+    rate({ provider: "little_emperors", id: "1", name: "Cher", net: "400.00", lat: 48.86, lng: 2.35 }),
+    rate({ provider: "ratehawk", id: "2", name: "Moins cher", net: "90.00", lat: 41.9, lng: 12.5 }),
+    rate({ provider: "little_emperors", id: "1", name: "Cher", net: "250.00", lat: 48.86, lng: 2.35 }),
+  ]);
+  assert.deepEqual(
+    grouped.hotels.map((hotel) => hotel.canonical.name),
+    ["Moins cher", "Cher"]
+  );
+  assert.deepEqual(
+    grouped.hotels[1]?.rates.map((row) => row.netCents),
+    [25000, 40000]
+  );
+});
+
+test("un score douteux consigne un lien proposed et n’fusionne pas", async () => {
+  const stored: SupplierLinkRecord[] = [];
+  const crillon = canonical();
+  const result = await searchUnifiedHotels(stay, {
+    enabled: () => true,
+    memory: memory({
+      canonicals: [crillon],
+      links: [link({ provider: "little_emperors", providerHotelId: "10", status: "confirmed" })],
+    }),
+    persist: async (links) => {
+      stored.push(...links);
+    },
+    providers: [
+      runner("little_emperors", async () => ({
+        rates: [rate({ provider: "little_emperors", id: "10", name: "Hôtel de Crillon", net: "100.00", lat: 48.868, lng: 2.3214 })],
+      })),
+      runner("ratehawk", async () => ({ rates: [] })),
+      runner("expedia", async () => ({
+        rates: [
+          rate({
+            provider: "expedia",
+            id: "palace",
+            name: "Crillon Palace",
+            net: "220.00",
+            lat: 48.86802,
+            lng: 2.32142,
+            commission: false,
+          }),
+        ],
+      })),
+    ],
+  });
+  assert.equal(result.hotels.length, 2);
+  const names = result.hotels.map((hotel) => hotel.canonical.name).sort();
+  assert.deepEqual(names, ["Crillon Palace", "Hôtel de Crillon"]);
+  const palace = result.hotels.find((hotel) => hotel.canonical.name === "Crillon Palace");
+  assert.equal(palace?.lien, "propose");
+  assert.equal(palace?.canonical.id.startsWith("seul:"), true);
+  assert.equal(result.proposedLinks.length, 1);
+  assert.equal(result.proposedLinks[0]?.status, "proposed");
+  assert.equal(result.proposedLinks[0]?.canonicalId, CANON);
+  assert.equal(result.proposedLinks[0]?.provider, "expedia");
+  assert.equal(stored.length, 1);
+  assert.equal(stored[0]?.status, "proposed");
+  assert.equal(supplierLinkCanBeStored(result.proposedLinks[0]!), true);
+  assert.equal(supplierLinkCanBeStored({ ...result.proposedLinks[0]!, canonicalId: "canon:crillon|paris" }), false);
+});
+
+test("un lien rejeté n’est pas reproposé", () => {
+  const grouped = groupRatesByCanonical(
+    [
+      rate({ provider: "little_emperors", id: "10", name: "Hôtel de Crillon", net: "100.00", lat: 48.868, lng: 2.3214 }),
+      rate({ provider: "expedia", id: "palace", name: "Hôtel de Crillon", net: "110.00", lat: 48.868, lng: 2.3214, commission: false }),
+    ],
+    memory({
+      canonicals: [canonical()],
+      links: [
+        link({ provider: "little_emperors", providerHotelId: "10", status: "confirmed" }),
+        link({ provider: "expedia", providerHotelId: "palace", status: "rejected" }),
+      ],
+    })
+  );
+  assert.equal(grouped.hotels.length, 2);
+  assert.equal(grouped.proposedLinks.length, 0);
+  assert.equal(grouped.confirmedLinks.length, 0);
+  assert.equal(grouped.hotels.find((hotel) => hotel.providers.includes("expedia"))?.lien, "aucun");
+});
+
+test("l’échec d’un fournisseur laisse les autres tarifs", async () => {
+  let called = false;
+  const result = await searchUnifiedHotels(stay, {
+    enabled: () => true,
+    memory: memory(),
+    providers: [
+      runner("little_emperors", async () => {
+        throw new Error("boom secret");
+      }),
+      runner("ratehawk", async () => ({
+        rates: [rate({ provider: "ratehawk", id: "7", name: "Ritz", net: "180.00" })],
+      })),
+      runner("expedia", async () => {
+        called = true;
+        return { rates: [], disabled: true };
+      }, false),
+    ],
+  });
+  assert.equal(called, false);
+  assert.equal(result.hotels.length, 1);
+  assert.equal(result.hotels[0]?.rates[0]?.source, "ratehawk");
+  const little = result.providers.find((row) => row.provider === "little_emperors");
+  assert.equal(little?.status, "erreur");
+  assert.equal(little?.message, "La recherche a échoué.");
+  assert.equal(JSON.stringify(result).includes("boom secret"), false);
+  assert.equal(result.providers.find((row) => row.provider === "expedia")?.status, "desactive");
+  assert.equal(result.providers.find((row) => row.provider === "ratehawk")?.status, "ok");
+});
+
+test("un fournisseur trop lent n’empêche pas les autres", async () => {
+  const result = await searchUnifiedHotels(stay, {
+    enabled: () => true,
+    timeoutMs: 30,
+    providers: [
+      runner("little_emperors", () => new Promise(() => {})),
+      runner("ratehawk", async () => ({
+        rates: [rate({ provider: "ratehawk", id: "7", name: "Ritz", net: "180.00" })],
+      })),
+      runner("expedia", async () => ({ rates: [] }), false),
+    ],
+  });
+  assert.equal(result.providers.find((row) => row.provider === "little_emperors")?.status, "delai");
+  assert.equal(result.hotels.length, 1);
+  assert.equal(result.hotels[0]?.providers[0], "ratehawk");
+});
+
+test("la commission Expedia reste nulle et se lit « non communiquée »", () => {
+  const grouped = groupRatesByCanonical([
+    rate({ provider: "expedia", id: "4242", name: "Ritz", net: "240.00", commission: false }),
+  ]);
+  const row = grouped.hotels[0]?.rates[0];
+  assert.equal(row?.source, "expedia");
+  assert.equal(row?.commission, null);
+  assert.equal(row?.commissionLabel, "non communiquée");
+  assert.equal(row?.roomName, "Chambre supérieure");
+  assert.equal(row?.board.code, "BB");
+  assert.equal(row?.cancellation.refundable, true);
+  const payload = JSON.stringify(grouped);
+  assert.equal(payload.includes("providerRateToken"), false);
+  assert.equal(payload.includes("bookHash"), false);
+  assert.equal(payload.includes("marge"), false);
+  assert.equal(payload.includes("prixVente"), false);
+});
+
+test("l’indicateur fermé n’interroge aucun fournisseur", async () => {
+  let called = false;
+  const result = await searchUnifiedHotels(stay, {
+    enabled: () => false,
+    providers: [
+      runner("little_emperors", async () => {
+        called = true;
+        return { rates: [] };
+      }),
+      runner("ratehawk", async () => ({ rates: [] })),
+      runner("expedia", async () => ({ rates: [] })),
+    ],
+  });
+  assert.equal(called, false);
+  assert.equal(result.enabled, false);
+  assert.equal(result.hotels.length, 0);
+  assert.equal(result.providers.every((row) => row.status === "desactive"), true);
+});
+
+test("la saisie demande une destination ou un hôtel, des dates et une occupation", () => {
+  assert.equal(parseUnifiedHotelSearch({}).ok, false);
+  const parsed = parseUnifiedHotelSearch({
+    hotel: "Ritz",
+    checkIn: "2027-06-10",
+    checkOut: "2027-06-12",
+    rooms: [{ adults: 2, children: [] }],
+  });
+  assert.equal(parsed.ok, true);
+  if (parsed.ok) assert.equal(parsed.query.hotelName, "Ritz");
+});
+
+test("la route agence est coupée par défaut et le parcours client ne la lit pas", () => {
+  const route = readFileSync(join(root, "app/api/admin/hotels/recherche/route.ts"), "utf8");
+  assert.match(route, /requireStaff/);
+  assert.match(route, /unifiedHotelSearchEnabled/);
+  assert.equal(route.includes("hotel-search"), false);
+  const registry = readFileSync(join(root, "lib/crm/hotel-providers/registry.ts"), "utf8");
+  assert.match(registry, /littleEmperorsRateProvider/);
+  assert.match(registry, /searchRatehawkRates/);
+  assert.match(registry, /searchExpediaCatalog/);
+  for (const file of [
+    "app/api/client/hotels/search/route.ts",
+    "lib/crm/hotel-search.ts",
+    "lib/crm/little-emperors.ts",
+    "components/account/HotelSearch.tsx",
+  ]) {
+    const src = readFileSync(join(root, file), "utf8");
+    assert.equal(src.includes("unified-search"), false, file);
+    assert.equal(src.includes("UNIFIED_HOTEL_SEARCH_ENABLED"), false, file);
+  }
+});
