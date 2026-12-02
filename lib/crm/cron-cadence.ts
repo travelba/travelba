@@ -129,9 +129,15 @@ export const CRON_CADENCE: CronCadence[] = [
   },
   {
     path: "/api/cron/le-hotel-coords",
-    schedule: "46 * * * *",
+    schedule: "*/5 * * * *",
     reason:
-      "55 fiches Little Emperors sans point, une fois par heure à la minute 46, une seconde entre chaque lecture. Les 5 923 fiches tiennent en quatre jours et demi. Un 429 arrête le passage. Rien ne reste : le cron s’arrête.",
+      "Rattrapage accéléré des points Little Emperors : 250 fiches toutes les 5 minutes, 2 lectures par seconde au plus. Un 429 arrête le passage. Plus aucun hôtel sans point : le passage ne fait rien.",
+  },
+  {
+    path: "/api/cron/ratehawk-gps",
+    schedule: "2,7,12,17,22,27,32,37,42,47,52,57 * * * *",
+    reason:
+      "Rattrapage accéléré des points Ratehawk : relit les hôtels sans point par lots de 100, un appel toutes les 500 ms, pendant 225 secondes. Une erreur ETG arrête le passage. Plus rien à lire : le passage ne fait rien. Une PR de nettoyage retire ce cron une fois le stock rempli.",
   },
   {
     path: "/api/cron/club-new-year",
