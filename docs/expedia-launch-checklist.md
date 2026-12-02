@@ -86,6 +86,51 @@ La carte du book test est l’exemple public de la doc Rapid (Visa de test, 12/2
 | TR1 | `affiliate_reference_id` | Fait, préfixe `tb` | journaux |
 | TR6 | Multi-chambres | Fait sur test.ean.com : deux chambres, un DELETE par lien. Pas d’acompte dans cette réponse | `book-two-rooms.json` |
 
+## Revue des exigences, 2 décembre 2026
+
+Statut lu dans le code et sur le staging. Rien n’est inventé. Les journaux de création déjà déposés restent ceux de `docs/expedia-cert-logs/` (616818–616822, y compris le PUT vide et les deux chambres). Un nouveau cycle complet n’a pas été rejoué dans cette passe.
+
+| Code | Statut | Où |
+|---|---|---|
+| GR2 | Fait. Lien fournisseur `en_us` (pas de `fr_fr` au tableau Rapid) | `/legal` et l’écran de réservation |
+| GR3 | Partiel. Case et lien sur `/admin/hotels`. La case n’est pas exigée pour cliquer Réserver | barre Hôtels |
+| GR4 | Partiel. Texte 3DS / DSP2 sur la barre. Pas de règles carte distinctes quand Expedia est marchand (616820) | barre Hôtels |
+| GR5 | Note, pas une preuve. Le book de test envoie la carte d’exemple de la doc Rapid, côté serveur, jamais enregistrée. Le CRM ne stocke pas de PAN : les cartes client sont des références Stripe. Aucun AOC PCI n’est dans le dépôt | cette note |
+| GR6 | Partiel. Annuler sur la confirmation de test (DELETE). Le parcours d’annulation client hors test n’est pas celui d’Expedia | confirmation |
+| GR10 | Fait. `rate_option=member`, recherche après connexion | profils et login |
+| AP1 | Partiel. Phrase « non garanti » sur la barre. Le type de lit du tarif n’est pas sur la carte | barre Hôtels |
+| AP3 | Partiel. Instructions seulement si le contenu Expedia les envoie (`legalLines`) | fiche |
+| AP4 | Partiel. Case package sur la barre. Pas d’étiquette unique sur la chambre | barre Hôtels |
+| BP1 | Fait. `https://travelba-git-staging-travelba.vercel.app` | staging |
+| BP2 | Partiel. Même limite qu’AP3 | fiche |
+| BP3 | Fait sur la carte : badge non remboursable et phrase d’annulation | étape chambre |
+| BP4 | Fait sur la carte de résultat quand le fournisseur envoie un montant | « À régler à l’hôtel » |
+| BP5 | Partiel. Le total TTC est celui de l’API. Taxes, frais partenaire et acomptes ne sont pas tous repris sur l’étape chambre | carte de résultat |
+| BP7 | Partiel. L’âge de chaque enfant est demandé et envoyé dans l’occupancy. Il n’est pas répété sur le récapitulatif | voyageurs |
+| BP8 | Partiel. Le texte dit que la carte du voyageur passe par 3DS. L’heure du débit n’est pas écrite | barre et paiement |
+| BP9 | Partiel. PUT `complete_payment_session` vide, 200, sans iframe navigateur | journaux 616821 et 616822 |
+| BP10 | Partiel. La confirmation voyageur dit « Le paiement sera pris par l’hôtel » pour le profil B2C. 616820 (Expedia marchand) n’a pas de phrase distincte | confirmation |
+| BP11 | Partiel. Même case que GR3, non bloquante | barre Hôtels |
+| CP1 | Partiel. Confirmation : hôtel, dates, chambre, total, itinerary, e-mail. Pas le détail taxes / sales tax / frais / acomptes / package | étape confirmation |
+| ER1–ER8 | Partiel. L’e-mail de test porte l’itinéraire, l’hôtel, les dates, la chambre, le total, l’annulation, `reservations@travelba.fr` et, pour le voyageur, « Le paiement sera pris par l’hôtel ». Il ne détaille pas le lit, les instructions, les taxes ni les acomptes | envoi Preview |
+| TR1 | Fait. `affiliate_reference_id` préfixe `tb` | journaux |
+| TR2 | Partiel. `country_code` FR sur le shop. Le pays du voyageur n’est pas saisi | shop |
+| TR3 | Partiel. Facturation de test : agence, France, 92300. Pas le nom du payeur réel | `bookBody` |
+| TR4 | Fait sur le Preview : e-mail saisi du voyageur | confirmation |
+| TR5 | Partiel. Prénom et nom sont demandés. Le téléphone est facultatif à l’étape Voyageurs | parcours |
+| TR6 | Fait sur test.ean.com, deux chambres, un DELETE par lien | `book-two-rooms.json` |
+| TR7 | Partiel. Un refus Rapid remonte un message. Le journal de certification garde le type et les champs, pas le PAN | journaux |
+
+## Étape chambre, 2 décembre 2026
+
+Benoît ouvrait un hôtel par son nom (`37 lodge la defense courbevoie|paris paris city centre`), pas par un numéro Little Emperors. La fiche ne chargeait alors pas Expedia. Le tarif de la carte (« Séjour ») était coché alors qu’il n’avait ni identifiant ni jeton : radio et « Suivant » restaient gris. Le bandeau téléphone n’y est pour rien. Une page déjà ouverte avant ce correctif garde l’ancien JavaScript jusqu’au rechargement.
+
+Désormais, un hôtel sans numéro charge le tarif Expedia de test par son nom. Seule une offre réservable est cochée. S’il n’y en a pas, la chambre dit « Aucune offre ne se réserve d’ici pour ces dates » et « Suivant » reste éteint, sans pastille cochée. Un compte démo propose d’abord le jeton Expedia. Les autres offres sont nommées, elles ne sont pas un radio gris. La page hôtels et la fiche portent `no-store`.
+
+Vérifié sur le staging, compte voyageur, Paris, 3–4 décembre 2026 : La Maison Favart (`hotel=15208`), tarif Expedia coché, 555,45 €, « Suivant » actif, mention « D’autres offres de cet hôtel ne se réservent pas d’ici. » Capture : `b2c-room-step`. 37 Lodge n’est pas dans les 116 hôtels de cette recherche, ni dans celle du 8–9 janvier, et la fiche par nom à La Défense ne renvoie pas de tarif. Le même correctif s’applique dès que la recherche le renvoie.
+
+L’agent n’a pas cette étape chambre : il réserve depuis la carte, et « Réserver » n’apparaît qu’avec un jeton.
+
 ## Questions pour Expedia
 
 Clara a répondu le 1er décembre 2026 (ticket 2267726) :

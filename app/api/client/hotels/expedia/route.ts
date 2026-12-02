@@ -89,7 +89,7 @@ export async function POST(request: Request) {
   const mail = await deliverExpediaConfirmation({
     plan: planExpediaConfirmation({ travellerEmail: email, accountEmail: auth.user.email || "" }),
     subject: `Confirmation de test — ${hold.hotel} — ${booked.itineraryId}`,
-    html: `<p>Votre réservation de test est confirmée.</p><p><strong>${hold.hotel}</strong><br>${hold.checkIn} → ${hold.checkOut}</p><p>Itinerary ID ${booked.itineraryId}<br>${hold.total} ${hold.currency}</p><p>${booked.cancellation || hold.cancellation}</p>`,
+    html: `<p>Votre réservation de test est confirmée.</p><p><strong>${hold.hotel}</strong><br>${hold.room || ""}<br>${hold.checkIn} → ${hold.checkOut}</p><p>Itinerary ID ${booked.itineraryId}<br>${hold.total} ${hold.currency}</p><p>${booked.cancellation || hold.cancellation}</p><p>Le paiement sera pris par l’hôtel.</p><p>Réservations : <a href="mailto:reservations@travelba.fr">reservations@travelba.fr</a></p>`,
   });
   return NextResponse.json({
     ok: true,

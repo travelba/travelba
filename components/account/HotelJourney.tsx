@@ -1344,6 +1344,7 @@ export function HotelJourney({
             <article className="h-recap space-y-3 text-[15px]">
               <p className="h-ink" data-hotel-status="1">{done}</p>
               {expediaRef ? <p className="h-ink" data-expedia-itinerary="1">Itinerary ID {expediaRef}</p> : null}
+              {expediaRef ? <p className="h-ink">Le paiement sera pris par l’hôtel.</p> : null}
               <p className="h-serif text-[1.2rem] font-semibold leading-tight h-ink">{file?.name || hotel.name}</p>
               <p className="h-muted">{[file?.city || hotel.city, datesLabel, party].filter(Boolean).join(" · ")}</p>
               <p className="h-ink">{rate.room}</p>
