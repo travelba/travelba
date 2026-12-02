@@ -205,14 +205,38 @@ function merchantOf(rate: Record<string, unknown>): "supplier" | "property" | "u
   return "unknown";
 }
 
-function bestRate(property: Record<string, unknown>, rooms: HotelRoomOccupancy[], now: Date) {
+type PricedRate = {
+  cents: number;
+  refundable: boolean;
+  rate: Record<string, unknown>;
+  roomId: string;
+  roomName: string;
+  price: PricedOccupancy;
+  cancellation: NormalizedRate["cancellation"];
+};
+
+/**
+ * Type de tarif Rapid. Absent si `sale_scenario` n’est pas dans la réponse.
+ * Plusieurs drapeaux restent distincts : `mobile+member` n’est pas `member`.
+ */
+export function expediaRateKind(rate: Record<string, unknown>): string | null {
+  const scenario = record(rate.sale_scenario);
+  if (!scenario) return null;
+  const flags: string[] = [];
+  if (scenario.mobile_promotion === true) flags.push("mobile");
+  if (scenario.package === true) flags.push("package");
+  if (scenario.member === true) flags.push("member");
+  return flags.length ? flags.join("+") : "standard";
+}
+
+function listPricedRates(property: Record<string, unknown>, rooms: HotelRoomOccupancy[], now: Date): PricedRate[] {
   const roomRows = Array.isArray(property.rooms) ? property.rooms : [];
-  let best: { cents: number; refundable: boolean; rate: Record<string, unknown>; roomName: string; price: PricedOccupancy } | null =
-    null;
+  const listed: PricedRate[] = [];
   for (const roomRow of roomRows) {
     const room = record(roomRow);
     if (!room) continue;
-    const roomName = typeof room.room_name === "string" ? room.room_name : "";
+    const roomName = typeof room.room_name === "string" && room.room_name.trim() ? room.room_name.trim() : "Chambre";
+    const roomId = typeof room.id === "string" ? room.id : "";
     const rates = Array.isArray(room.rates) ? room.rates : [];
     for (const rateRow of rates) {
       const rate = record(rateRow);
@@ -221,45 +245,57 @@ function bestRate(property: Record<string, unknown>, rooms: HotelRoomOccupancy[]
       if (!pricing) continue;
       const price = sumOccupancies(pricing, rooms);
       if (!price) continue;
-      const refundable = rate.refundable === true;
-      const better =
-        !best ||
-        price.cents < best.cents ||
-        (price.cents === best.cents && refundable && !best.refundable);
-      if (better) best = { cents: price.cents, refundable, rate, roomName, price };
+      listed.push({
+        cents: price.cents,
+        refundable: rate.refundable === true,
+        rate,
+        roomId,
+        roomName,
+        price,
+        cancellation: cancellationOf(rate, now),
+      });
     }
   }
-  if (!best) return null;
-  return { ...best, cancellation: cancellationOf(best.rate, now) };
+  return listed;
 }
 
-export function normalizeExpediaProperty(input: {
-  property: unknown;
-  content: ExpediaPropertyContent | null;
-  rooms: HotelRoomOccupancy[];
-  now?: Date;
+function bestPriced(listed: PricedRate[]): PricedRate | null {
+  let best: PricedRate | null = null;
+  for (const row of listed) {
+    const better = !best || row.cents < best.cents || (row.cents === best.cents && row.refundable && !best.refundable);
+    if (better) best = row;
+  }
+  return best;
+}
+
+function rateFromPriced(input: {
+  propertyId: string;
+  content: ExpediaPropertyContent;
+  picked: PricedRate;
   profileId?: ExpediaProfileId | null;
   rateType?: string | null;
-}): NormalizedRate | null {
-  const property = record(input.property);
-  const propertyId = typeof property?.property_id === "string" ? property.property_id : "";
-  if (!property || !propertyId) return null;
-  const picked = bestRate(property, input.rooms, input.now || new Date());
-  if (!picked) return null;
+}): NormalizedRate {
   const content = input.content;
-  const name = (content?.name || "").replace(/\s+/g, " ").trim();
-  if (!name) return null;
+  const picked = input.picked;
   const merchant = merchantOf(picked.rate);
   const due = picked.price.dueCents;
   const payNow = merchant === "property" ? 0 : picked.price.cents;
   const payLater = merchant === "property" ? picked.price.cents + (due || 0) : due || 0;
   const rateId = typeof picked.rate.id === "string" ? picked.rate.id : "";
   const priceCheck = priceCheckHref(picked.rate);
+  const kind = expediaRateKind(picked.rate);
+  const rateType = kind ?? input.rateType ?? null;
   const draft: NormalizedRate = {
     provider: "expedia",
     canonicalId: null,
-    providerHotelId: propertyId,
-    providerRateToken: { propertyId, rateId, priceCheck },
+    providerHotelId: input.propertyId,
+    providerRateToken: {
+      propertyId: input.propertyId,
+      roomId: picked.roomId,
+      rateId,
+      profileId: input.profileId ?? null,
+      priceCheck,
+    },
     roomName: picked.roomName,
     board: { code: "RO", label: "Sans repas" },
     cancellation: picked.cancellation,
@@ -271,16 +307,16 @@ export function normalizeExpediaProperty(input: {
     commission: null,
     paymentMode: merchant === "property" ? "property_collect" : "supplier_collect",
     rapidProfile: input.profileId ?? null,
-    rateType: input.rateType ?? null,
+    rateType,
     hotel: {
-      name,
-      city: content?.city || "",
-      country: content?.countryCode || undefined,
-      stars: content?.stars ?? null,
-      coords: content?.lat != null && content?.lng != null ? { lat: content.lat, lng: content.lng } : null,
-      address: content?.address || null,
+      name: content.name,
+      city: content.city || "",
+      country: content.countryCode || undefined,
+      stars: content.stars ?? null,
+      coords: content.lat != null && content.lng != null ? { lat: content.lat, lng: content.lng } : null,
+      address: content.address || null,
     },
-    room: { label: picked.roomName, images: content?.image ? [content.image] : [] },
+    room: { label: picked.roomName, images: content.image ? [content.image] : [] },
     price: {
       totalInclusiveCents: picked.price.cents,
       totalInclusive: picked.price.text || undefined,
@@ -302,12 +338,91 @@ export function normalizeExpediaProperty(input: {
       needsCard: true,
     },
     perks: [],
-    legalLines: content?.checkInText ? [EXPEDIA_TAX_LEGAL_FR, content.checkInText] : [EXPEDIA_TAX_LEGAL_FR],
+    legalLines: content.checkInText ? [EXPEDIA_TAX_LEGAL_FR, content.checkInText] : [EXPEDIA_TAX_LEGAL_FR],
     expiresAt: new Date(Date.now() + 15 * 60 * 1000).toISOString(),
   };
   return rateFromExpediaNormalized(draft, {
     profileId: input.profileId,
     boardText: amenityText(picked.rate),
+    rateType,
+  });
+}
+
+/** Toutes les chambres et tous les tarifs disponibles. La commission Rapid n’est pas reprise. */
+export function normalizeExpediaRates(input: {
+  property: unknown;
+  content: ExpediaPropertyContent | null;
+  rooms: HotelRoomOccupancy[];
+  now?: Date;
+  profileId?: ExpediaProfileId | null;
+  rateType?: string | null;
+}): NormalizedRate[] {
+  const property = record(input.property);
+  const propertyId = typeof property?.property_id === "string" ? property.property_id : "";
+  const name = (input.content?.name || "").replace(/\s+/g, " ").trim();
+  if (!property || !propertyId || !input.content || !name) return [];
+  const content = { ...input.content, name };
+  return listPricedRates(property, input.rooms, input.now || new Date()).map((picked) =>
+    rateFromPriced({ propertyId, content, picked, profileId: input.profileId, rateType: input.rateType })
+  );
+}
+
+export function normalizeExpediaProperty(input: {
+  property: unknown;
+  content: ExpediaPropertyContent | null;
+  rooms: HotelRoomOccupancy[];
+  now?: Date;
+  profileId?: ExpediaProfileId | null;
+  rateType?: string | null;
+}): NormalizedRate | null {
+  const property = record(input.property);
+  const propertyId = typeof property?.property_id === "string" ? property.property_id : "";
+  const name = (input.content?.name || "").replace(/\s+/g, " ").trim();
+  if (!property || !propertyId || !input.content || !name) return null;
+  const picked = bestPriced(listPricedRates(property, input.rooms, input.now || new Date()));
+  if (!picked) return null;
+  return rateFromPriced({
+    propertyId,
+    content: { ...input.content, name },
+    picked,
+    profileId: input.profileId,
     rateType: input.rateType,
   });
+}
+
+/** Identité commerciale. Le profil et le jeton n’en font pas partie. */
+export function expediaRateKey(rate: NormalizedRate) {
+  return JSON.stringify({
+    property: rate.providerHotelId,
+    room: rate.roomName,
+    board: rate.board.code,
+    refundable: rate.cancellation.refundable,
+    freeUntil: rate.cancellation.freeUntil,
+    penalties: rate.cancellation.penalties,
+    net: rate.netCents,
+    currency: rate.currency,
+    taxesIn: rate.taxesIncludedCents,
+    taxesOut: rate.taxesExcludedCents,
+    due: rate.dueAtPropertyCents,
+    payment: rate.paymentMode,
+    kind: rate.rateType,
+  });
+}
+
+/**
+ * Un tarif déjà gardé sous un autre profil est retiré s’il est strictement le même.
+ * Deux tarifs du même profil restent, même s’ils se ressemblent.
+ */
+export function dedupeExpediaProfileRates(rates: NormalizedRate[]): NormalizedRate[] {
+  const owner = new Map<string, string>();
+  const kept: NormalizedRate[] = [];
+  for (const rate of rates) {
+    const key = expediaRateKey(rate);
+    const profile = rate.rapidProfile || "";
+    const first = owner.get(key);
+    if (first !== undefined && first !== profile) continue;
+    if (first === undefined) owner.set(key, profile);
+    kept.push(rate);
+  }
+  return kept;
 }

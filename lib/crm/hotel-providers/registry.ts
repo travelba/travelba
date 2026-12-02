@@ -2,6 +2,7 @@ import "server-only";
 
 import { littleEmperorsConfigured } from "@/lib/crm/little-emperors";
 import { expediaSearchEnabled, safeExpediaConfig } from "@/lib/crm/expedia/config";
+import { searchExpediaCatalog } from "./expedia-search";
 import {
   expediaNotOpenBook,
   expediaNotOpenCancel,
@@ -52,12 +53,16 @@ export function littleEmperorsHotelProvider(): HotelProvider {
   };
 }
 
-/** Lecture seule. Réserver, vérifier le prix et annuler restent fermés. */
-export function expediaHotelProvider(): HotelProvider {
+/**
+ * Lecture seule. Les cinq profils Rapid sont lus par `search`.
+ * Réserver, vérifier le prix et annuler restent fermés.
+ */
+export function expediaHotelProvider(): HotelProvider & { search: typeof searchExpediaCatalog } {
   return {
     id: "expedia",
     capabilities: EXPEDIA_CAPABILITIES,
     configured: () => expediaSearchEnabled() && Boolean(safeExpediaConfig()?.apiKey),
+    search: searchExpediaCatalog,
     priceCheck() {
       return expediaNotOpenPriceCheck();
     },
