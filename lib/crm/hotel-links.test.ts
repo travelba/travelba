@@ -10,6 +10,8 @@ import {
   planLinkWrites,
   proposeHotelLinks,
   reviewLinkStatus,
+  hotelLinkSearchNeedle,
+  hotelLinkSearchVariants,
   type HotelLinkCandidate,
 } from "./hotel-links";
 
@@ -141,4 +143,20 @@ test("la migration est générique et ne touche pas aux chambres ni à l’ongle
   assert.equal(job.includes("room_groups"), false);
   assert.equal(job.includes("--ecrire"), true);
   assert.match(job, /\.gt\("hid"/);
+});
+
+test("la recherche staff déplie les accents et refuse les jokers", () => {
+  assert.deepEqual(hotelLinkSearchVariants("Hôtel de Sers"), ["Hôtel de Sers", "Hotel de Sers"]);
+  assert.deepEqual(hotelLinkSearchNeedle("  Sers%_*  "), "Sers");
+  assert.deepEqual(hotelLinkSearchVariants("x"), []);
+});
+
+test("l’écran staff lit les liens auto, l’onglet client ne les voit pas", () => {
+  const page = readFileSync(join(root, "app/admin/reglages/liens-hotels/page.tsx"), "utf8");
+  assert.match(page, /status", "auto"/);
+  assert.match(page, /hotelLinkSearchVariants/);
+  assert.doesNotMatch(page, /mon-compte/);
+  const search = readFileSync(join(root, "app/api/client/hotels/search/route.ts"), "utf8");
+  assert.equal(search.includes("crm_hotel_links"), false);
+  assert.equal(search.includes("hotel-links"), false);
 });
