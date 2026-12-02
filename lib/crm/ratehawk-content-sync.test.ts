@@ -168,6 +168,7 @@ test("le rattrapage copie le JSON et ne relit que les fiches sans point", async 
   );
   assert.equal(result.copied, 1);
   assert.equal(result.read, 1);
+  assert.equal(result.absent, 0);
   assert.deepEqual(calls, [[2]]);
   assert.equal(updates.find((row) => row.hid === 1)?.patch.latitude, 48.86);
   assert.equal(updates.some((row) => row.hid === 3), false);
