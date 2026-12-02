@@ -1,8 +1,13 @@
-import { NextResponse } from "next/server";
 import type { EmailOtpType } from "@supabase/supabase-js";
 import { cookies } from "next/headers";
 import { stampClientSession } from "@/lib/crm/client-session-cookie";
-import { createClient } from "@/lib/supabase/server";
+import {
+  authCallbackErrorPath,
+  authCallbackOrigin,
+  authCallbackRedirect,
+  createAuthCallbackClient,
+  type AuthCallbackCookie,
+} from "@/lib/supabase/auth-callback";
 import { createServiceClient } from "@/lib/supabase/admin";
 import { ensureCustomerForUser, ensureStaff } from "@/lib/crm/auth";
 import { recordAgencyJournal } from "@/lib/crm/agency-log";
@@ -32,20 +37,30 @@ function asOtpType(value: string | null): EmailOtpType | null {
 
 export async function GET(request: Request) {
   const url = new URL(request.url);
+  const origin = authCallbackOrigin(request);
   const code = url.searchParams.get("code");
   const tokenHash = url.searchParams.get("token_hash");
   const type = asOtpType(url.searchParams.get("type"));
   const next = url.searchParams.get("next") || "/mon-compte";
   const exchanged = Boolean(code || tokenHash);
-  const supabase = await createClient();
+  const writes: AuthCallbackCookie[] = [];
+  const supabase = await createAuthCallbackClient(writes);
 
   if (code) {
-    await supabase.auth.exchangeCodeForSession(code);
+    const { error } = await supabase.auth.exchangeCodeForSession(code);
+    if (error) {
+      console.error("[auth/callback] échange de session impossible");
+      return authCallbackRedirect(origin, authCallbackErrorPath(next), writes);
+    }
   } else if (tokenHash) {
-    await supabase.auth.verifyOtp({
+    const { error } = await supabase.auth.verifyOtp({
       token_hash: tokenHash,
       type: type || "invite",
     });
+    if (error) {
+      console.error("[auth/callback] vérification du jeton impossible");
+      return authCallbackRedirect(origin, authCallbackErrorPath(next), writes);
+    }
   }
 
   const {
@@ -53,7 +68,7 @@ export async function GET(request: Request) {
   } = await supabase.auth.getUser();
 
   if (!user) {
-    return NextResponse.redirect(new URL(next.startsWith("/admin") ? "/admin/login?error=auth" : "/connexion?error=auth", url.origin));
+    return authCallbackRedirect(origin, authCallbackErrorPath(next), writes);
   }
 
   // Entrée Google de l’équipe : domaine travelba.fr et collègue invité, vérifiés côté serveur.
@@ -62,7 +77,7 @@ export async function GET(request: Request) {
     if (!decision.ok) {
       await supabase.auth.signOut();
       await rejectGoogleStaffLogin(user, decision.reason);
-      return NextResponse.redirect(new URL(`/admin/login?error=google-${decision.reason}`, url.origin));
+      return authCallbackRedirect(origin, `/admin/login?error=google-${decision.reason}`, writes);
     }
     await recordAgencyJournal({
       staffId: decision.staffId,
@@ -86,14 +101,14 @@ export async function GET(request: Request) {
 
   if (forcePassword) {
     await stampMustSetPassword(user.id);
-    const response = NextResponse.redirect(new URL(SET_PASSWORD_PATH, url.origin));
+    const response = authCallbackRedirect(origin, SET_PASSWORD_PATH, writes);
     response.cookies.set(PASSWORD_SETUP_COOKIE, "1", passwordSetupCookieOptions(true));
     return response;
   }
 
   const safeNext = safeInternalPath(next, "/mon-compte");
   const dest = safeNext.startsWith("/admin") && !staff ? "/mon-compte" : safeNext;
-  const response = NextResponse.redirect(new URL(dest, url.origin));
+  const response = authCallbackRedirect(origin, dest, writes);
   response.cookies.set(PASSWORD_SETUP_COOKIE, "", passwordSetupCookieOptions(false));
   if (!staff) {
     stampClientSession(response, (await cookies()).getAll(), process.env.NODE_ENV === "production");
