@@ -129,9 +129,15 @@ export const CRON_CADENCE: CronCadence[] = [
   },
   {
     path: "/api/cron/le-hotel-coords",
-    schedule: "46 * * * *",
+    schedule: "*/5 * * * *",
     reason:
-      "55 fiches Little Emperors sans point, une fois par heure à la minute 46, une seconde entre chaque lecture. Les 5 923 fiches tiennent en quatre jours et demi. Un 429 arrête le passage. Rien ne reste : le cron s’arrête.",
+      "Nuit du 2/12/2026, jusqu’à 9 h Paris : 250 fiches Little Emperors sans point toutes les 5 minutes, 2 lectures par seconde au plus. Après 9 h la route ne fait plus qu’un passage de 55 fiches à la minute 45. Un 429 arrête le passage. Rien ne reste : le cron s’arrête.",
+  },
+  {
+    path: "/api/cron/ratehawk-gps",
+    schedule: "2,7,12,17,22,27,32,37,42,47,52,57 * * * *",
+    reason:
+      "Nuit du 2/12/2026, jusqu’à 9 h Paris : relit les hôtels Ratehawk sans point par lots de 100, un appel par seconde, pendant 225 secondes. Après 9 h la route ne fait plus rien. Le retrait de ce cron est préparé dans une PR de retour.",
   },
   {
     path: "/api/cron/club-new-year",
