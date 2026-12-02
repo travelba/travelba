@@ -45,7 +45,7 @@ function membreRate(stay: PricedStay, nights: number, audience: "client" | "agen
 
 function supplierLabel(rate: NormalizedRate, audience: "client" | "agent") {
   if (rate.provider === "ratehawk") return audience === "agent" ? "RateHawk" : "Tarif partenaire";
-  return audience === "agent" ? "Expedia" : "Autre tarif";
+  return "Expedia";
 }
 
 function autreRate(rate: NormalizedRate, nights: number, audience: "client" | "agent"): AgentCompareRate {

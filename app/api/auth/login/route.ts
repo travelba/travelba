@@ -10,7 +10,7 @@ import { LOGIN_FAILURE_MESSAGE } from "@/lib/crm/login-message";
 import { PASSWORD_SETUP_COOKIE, needsClientOnboarding, withoutMustSetPassword } from "@/lib/crm/session";
 import { createServiceClient } from "@/lib/supabase/admin";
 import { AUTH_COOKIE_MAX_AGE, AUTH_COOKIE_OPTIONS, clientAuthCookieOptions } from "@/lib/supabase/cookie-options";
-import { publicSupabaseEnv } from "@/lib/supabase/env";
+import { clearReviewSecondFactor } from "@/lib/crm/review-factor";
 
 export const runtime = "nodejs";
 
@@ -97,6 +97,13 @@ export async function POST(request: Request) {
   }
 
   await recordCustomerLogin(user.id, "password");
+  try {
+    const admin = createServiceClient({ allowPreview: true });
+    const removed = await clearReviewSecondFactor(admin, user.id, user.email || email);
+    if (removed > 0) await supabase.auth.signInWithPassword({ email, password });
+  } catch {
+    /* Le mot de passe a déjà ouvert la session. */
+  }
 
   const response = NextResponse.json({
     ok: true,

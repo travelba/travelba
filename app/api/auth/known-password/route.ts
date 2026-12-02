@@ -10,6 +10,7 @@ import { PASSWORD_SETUP_COOKIE, needsClientOnboarding, withoutMustSetPassword } 
 import { createClient } from "@/lib/supabase/server";
 import { createServiceClient } from "@/lib/supabase/admin";
 import { readVerifiedUser } from "@/lib/crm/verified-user";
+import { clearReviewSecondFactor } from "@/lib/crm/review-factor";
 
 export const runtime = "nodejs";
 
@@ -82,6 +83,15 @@ export async function POST() {
   }
 
   await recordCustomerLogin(user.id, "password");
+  if (user.email) {
+    try {
+      const admin = createServiceClient({ allowPreview: true });
+      const removed = await clearReviewSecondFactor(admin, user.id, user.email);
+      if (removed > 0) await supabase.auth.refreshSession();
+    } catch {
+      /* Le mot de passe a déjà ouvert la session. */
+    }
+  }
 
   return sessionResponse(jar.getAll(), {
     staff: Boolean(staff),

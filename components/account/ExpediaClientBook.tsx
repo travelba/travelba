@@ -13,7 +13,7 @@ type Booked = {
   annuler: string | null;
 };
 
-/** Réservation de test du tarif « Autre tarif ». Le mot du fournisseur reste dans les mentions légales. */
+/** Réservation Expedia de test. Le nom du fournisseur est sur le tarif. */
 export function ExpediaClientBook({
   rate,
   firstName,
@@ -106,7 +106,7 @@ export function ExpediaClientBook({
 
   return (
     <form onSubmit={(event) => void reserve(event)} className="rounded-2xl border border-[#e5e3dc] bg-white p-4" data-expedia-client="form">
-      <h2 className="text-sm font-semibold text-[#0B192C]">Réserver — Autre tarif</h2>
+      <h2 className="text-sm font-semibold text-[#0B192C]">Réserver — Expedia</h2>
       <p className="mt-1 text-sm text-[#5c5348]">
         Paiement de test. Aucun numéro de carte n’est saisi ici. En confirmant, vous acceptez les{" "}
         <a className="underline" href={EXPEDIA_AGENT_TERMS_URL} target="_blank" rel="noreferrer">

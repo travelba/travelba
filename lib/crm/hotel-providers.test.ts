@@ -202,10 +202,10 @@ test("fusion : deux offres confirmées côte à côte, un nom éloigné reste un
   assert.equal(folded.updates[0]?.hotelKey, le.hotelKey);
   assert.equal(folded.updates[0]?.compares.length, 2);
   assert.equal(folded.updates[0]?.compares[0]?.label, "Offre membre");
-  assert.equal(folded.updates[0]?.compares[1]?.label, "Autre tarif");
+  assert.equal(folded.updates[0]?.compares[1]?.label, "Expedia");
   assert.equal(folded.updates[0]?.compares[1]?.sellCents, 24000);
   assert.equal(folded.updates[0]?.compares[1]?.taxesCents, 2500);
-  assert.equal(JSON.stringify(folded.updates).includes("Expedia"), false);
+  assert.equal(JSON.stringify(folded.updates).includes("Autre tarif"), false);
   const georgeUpdate = folded.updates.find((item) => item.hotelKey === george.hotelKey);
   assert.equal(georgeUpdate?.compares.length, 2);
   assert.equal(folded.reviews.length, 0);

@@ -45,6 +45,8 @@ Comptes de démonstration, base de staging seulement :
 
 - Agence : `revue.agence@travelba.fr` / `RevueAgence2026!`
 - Client hôtels : `revue-hotels@travelba.fr` / `RevueHotels2026!`
+- Revue Expedia, agent : `expedia.review@travelba.fr` / `ExpediaReview2026!`
+- Revue Expedia, voyageur : `expedia.voyageur@travelba.fr` / `ExpediaVoyageur2026!`
 
 ## Branche Git et adresse
 

@@ -63,7 +63,7 @@ La carte du book test est l’exemple public de la doc Rapid (Visa de test, 12/2
 
 | Id | Où | État | Capture |
 |---|---|---|---|
-| GR1 | Client : « Autre tarif », pas le mot Expedia | Fait | `staging-client-paris-both.png` |
+| GR1 | Client : le tarif Expedia porte le nom Expedia | Fait | — |
 | GR2 | Lien conditions du fournisseur dans les mentions et sur l’écran de réservation | Fait. Le tableau Rapid n’a pas de lien fr_fr : le lien posé est en_us | `/legal` |
 | GR3 | Lien conditions agents sur Hôtels | Fait | `staging-admin-hotels-bar.png` |
 | GR6 | `reservations@travelba.fr` sur la page et la confirmation | Fait à l’écran, à confirmer par Expedia | les deux captures agence |
