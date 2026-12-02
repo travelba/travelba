@@ -78,6 +78,8 @@ Accès pour Expedia : l’authentification Vercel actuelle exige un compte de l�
 | `HOTEL_LE_BOOKING` | `0` |
 | `LITTLE_EMPERORS_API_BASE` | vide, ou `https://api-staging.littleemperors.com` |
 | `LITTLE_EMPERORS_API_KEY` | clé de test, jamais la clé de production du 15 octobre 2026 |
+| `RESEND_PREVIEW_API_KEY` | clé Resend dédiée au Preview, `re_…`, droit d’envoi limité à `travelba.fr`. Ne pas y mettre `RESEND_API_KEY` de production. |
+| `RESEND_PREVIEW_FROM` | facultatif. Adresse expéditeur vérifiée chez Resend, par exemple `reservations@travelba.fr`. Sans elle, l’envoi utilise `CONTACT_FROM_EMAIL`, sinon `reservations@travelba.fr`. |
 
 `VERCEL_ENV` reste `preview` sur cette branche. Le code coupe déjà la réservation Little Emperors dans ce cas. `HOTEL_LE_BOOKING=0` garde la même coupure si le déploiement n’est plus un Preview.
 

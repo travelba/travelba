@@ -55,6 +55,8 @@ Deux chambres, profil 616819, The Grand, 15–17 janvier 2027 : itinéraire `727
 
 Côté voyageur, `/mon-compte/hotels`, compte `revue-hotels@travelba.fr`, profil 616822 : La Maison Favart, 15–17 janvier, Itinerary ID `7491349338396`, 728,13 EUR, puis Annuler. Journal : `book-client-616822.json`.
 
+La confirmation part sur le Preview seulement si `RESEND_PREVIEW_API_KEY` est posée (jamais la clé Resend de production). Elle va à l’adresse saisie pour le voyageur. Le journal dit `[expedia] confirmation envoyée` ou `non envoyée`.
+
 Les dossiers sont dans `crm_expedia_itineraries` sur la branche Supabase `lnygnjbvuzgarseqfjlm`. La production n’a pas cette table.
 
 La carte du book test est l’exemple public de la doc Rapid (Visa de test, 12/2028, code 123). Ce n’est pas une carte Pliant.

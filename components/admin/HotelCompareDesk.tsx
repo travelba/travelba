@@ -40,6 +40,7 @@ export function HotelCompareDesk({ expediaEnabled }: { expediaEnabled: boolean }
   const [hold, setHold] = useState<DeskRate | null>(null);
   const [prenom, setPrenom] = useState("");
   const [nom, setNom] = useState("");
+  const [emailVoyageur, setEmailVoyageur] = useState("");
   const [booking, setBooking] = useState(false);
   const [confirmation, setConfirmation] = useState<{
     itineraryId: string;
@@ -101,7 +102,7 @@ export function HotelCompareDesk({ expediaEnabled }: { expediaEnabled: boolean }
       const response = await fetch("/api/admin/hotels/expedia", {
         method: "POST",
         headers: { "content-type": "application/json" },
-        body: JSON.stringify({ action: "reserver", hold: hold.hold, prenom, nom }),
+        body: JSON.stringify({ action: "reserver", hold: hold.hold, prenom, nom, email: emailVoyageur }),
       });
       const payload = (await response.json().catch(() => null)) as {
         error?: string;
@@ -245,7 +246,7 @@ export function HotelCompareDesk({ expediaEnabled }: { expediaEnabled: boolean }
         <form onSubmit={reserve} className="rounded-2xl border border-[#e5e3dc] bg-white p-4">
           <h2 className="text-sm font-semibold text-[#0B192C]">Réserver chez Expedia — {hold.label}</h2>
           <p className="mt-1 text-sm text-[#5c5348]">
-            Carte de test, test.ean.com. L’e-mail part seulement vers @travelba.fr.{" "}
+            Carte de test, test.ean.com. La confirmation part à l’adresse du voyageur.{" "}
             <a className="underline" href={EXPEDIA_AGENT_TERMS_URL} target="_blank" rel="noreferrer">
               Conditions Expedia
             </a>
@@ -259,6 +260,10 @@ export function HotelCompareDesk({ expediaEnabled }: { expediaEnabled: boolean }
             <label className="text-sm">
               Nom
               <input value={nom} onChange={(event) => setNom(event.target.value)} required className="mt-1 h-11 w-full rounded-xl border border-[#e5e3dc] px-3" />
+            </label>
+            <label className="text-sm sm:col-span-2">
+              E-mail du voyageur
+              <input type="email" value={emailVoyageur} onChange={(event) => setEmailVoyageur(event.target.value)} required className="mt-1 h-11 w-full rounded-xl border border-[#e5e3dc] px-3" />
             </label>
           </div>
           <button type="submit" disabled={booking} className="mt-3 h-11 rounded-full bg-[#0B192C] px-5 text-sm font-semibold text-[#C5A880] disabled:opacity-60">
@@ -274,7 +279,9 @@ export function HotelCompareDesk({ expediaEnabled }: { expediaEnabled: boolean }
           <p className="text-sm text-[#0B192C]">{confirmation.total} {confirmation.currency}</p>
           <p className="mt-1 text-sm text-[#3d3428]">{confirmation.cancellation}</p>
           <p className="mt-1 text-sm text-[#5c5348]">
-            {confirmation.emailSent ? `E-mail envoyé à ${confirmation.email}.` : "L’e-mail de test n’est pas parti."}
+            {confirmation.emailSent
+              ? `E-mail envoyé à ${confirmation.email}.`
+              : "L’e-mail n’est pas parti. Sur ce Preview, il part quand RESEND_PREVIEW_API_KEY est posée."}
           </p>
           {confirmation.annuler ? (
             <button type="button" onClick={() => void cancelStay()} disabled={booking} className="mt-3 h-10 rounded-full border border-[#0B192C] px-4 text-sm font-semibold text-[#0B192C]">

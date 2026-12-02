@@ -11,6 +11,7 @@ import { PASSWORD_SETUP_COOKIE, needsClientOnboarding, withoutMustSetPassword } 
 import { createServiceClient } from "@/lib/supabase/admin";
 import { AUTH_COOKIE_MAX_AGE, AUTH_COOKIE_OPTIONS, clientAuthCookieOptions } from "@/lib/supabase/cookie-options";
 import { clearReviewSecondFactor } from "@/lib/crm/review-factor";
+import { publicSupabaseEnv } from "@/lib/supabase/env";
 
 export const runtime = "nodejs";
 

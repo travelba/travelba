@@ -36,6 +36,7 @@ export default async function HotelsPage() {
         customerId={customer.id}
         firstName={customer.first_name}
         lastName={customer.last_name}
+        accountEmail={customer.email}
         highlights={await loadFeaturedHotels()}
       />
     </Suspense>

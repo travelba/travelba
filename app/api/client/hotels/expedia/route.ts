@@ -2,7 +2,8 @@ import { NextResponse } from "next/server";
 import { jsonError, requireCustomer } from "@/lib/crm/auth";
 import { bookFromPriceCheck, cancelExpediaHref } from "@/lib/crm/expedia/cert";
 import { loadExpediaConfig } from "@/lib/crm/expedia/config";
-import { expediaTestRecipient, readExpediaHold, signExpediaHold } from "@/lib/crm/expedia/hold";
+import { deliverExpediaConfirmation, expediaConfirmationRecipient, planExpediaConfirmation } from "@/lib/crm/expedia/confirmation-mail";
+import { readExpediaHold, signExpediaHold } from "@/lib/crm/expedia/hold";
 import { expediaProfile, type ExpediaProfileId } from "@/lib/crm/expedia/profiles";
 import { hotelBookingEnabled } from "@/lib/crm/hotel-access";
 
@@ -44,7 +45,9 @@ export async function POST(request: Request) {
   const family = body && typeof body === "object" ? String((body as { nom?: string }).nom || "").trim() : "";
   if (given.length < 2 || family.length < 2) return jsonError("Indiquez le prénom et le nom du voyageur.", 400);
   const profile = expediaProfile(hold.profileId);
-  const email = expediaTestRecipient(auth.user.email || "") || "reservations@travelba.fr";
+  const typed = body && typeof body === "object" ? String((body as { email?: string }).email || "") : "";
+  const email = expediaConfirmationRecipient(typed, auth.user.email || "");
+  if (!email) return jsonError("Indiquez l’e-mail du voyageur.", 400);
   const booked = await bookFromPriceCheck({
     priceCheck: hold.priceCheck,
     profile,
@@ -72,6 +75,11 @@ export async function POST(request: Request) {
         config.sharedSecret
       )
     : null;
+  const mail = await deliverExpediaConfirmation({
+    plan: planExpediaConfirmation({ travellerEmail: email, accountEmail: auth.user.email || "" }),
+    subject: `Confirmation de test — ${hold.hotel} — ${booked.itineraryId}`,
+    html: `<p>Votre réservation de test est confirmée.</p><p><strong>${hold.hotel}</strong><br>${hold.checkIn} → ${hold.checkOut}</p><p>Itinerary ID ${booked.itineraryId}<br>${hold.total} ${hold.currency}</p><p>${booked.cancellation || hold.cancellation}</p>`,
+  });
   return NextResponse.json({
     ok: true,
     itineraryId: booked.itineraryId,
@@ -81,7 +89,9 @@ export async function POST(request: Request) {
     cancellation: booked.cancellation || hold.cancellation,
     checkIn: hold.checkIn,
     checkOut: hold.checkOut,
-    email,
+    email: mail.email,
+    emailSent: mail.emailSent,
+    emailMotif: mail.motif,
     annuler: cancel,
   });
 }

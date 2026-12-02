@@ -2,9 +2,9 @@ import { NextResponse } from "next/server";
 import { jsonError, requireStaff } from "@/lib/crm/auth";
 import { bookFromPriceCheck, cancelExpediaHref, cancelItineraryByEmail } from "@/lib/crm/expedia/cert";
 import { loadExpediaConfig } from "@/lib/crm/expedia/config";
+import { deliverExpediaConfirmation, expediaConfirmationRecipient, planExpediaConfirmation } from "@/lib/crm/expedia/confirmation-mail";
 import { expediaTestRecipient, readExpediaHold, signExpediaHold } from "@/lib/crm/expedia/hold";
 import { expediaProfile, type ExpediaProfileId } from "@/lib/crm/expedia/profiles";
-import { Resend } from "resend";
 
 export const runtime = "nodejs";
 export const maxDuration = 60;
@@ -61,8 +61,9 @@ export async function POST(request: Request) {
   if (given.length < 2 || family.length < 2) return jsonError("Indiquez le prénom et le nom du voyageur.", 400);
   const profileId = (PROFILES.has(hold.profileId) ? hold.profileId : "616819") as ExpediaProfileId;
   const profile = expediaProfile(profileId);
-  const staffMail = expediaTestRecipient(auth.user.email || "");
-  const email = staffMail || "reservations@travelba.fr";
+  const typed = body && typeof body === "object" ? String((body as { email?: string }).email || "") : "";
+  const email = expediaConfirmationRecipient(typed, auth.user.email || "");
+  if (!email) return jsonError("Indiquez l’e-mail du voyageur.", 400);
   const booked = await bookFromPriceCheck({
     priceCheck: hold.priceCheck,
     profile,
@@ -99,23 +100,11 @@ export async function POST(request: Request) {
     checkIn: hold.checkIn,
     checkOut: hold.checkOut,
   });
-  let emailSent = false;
-  const apiKey = (process.env.RESEND_API_KEY || "").trim();
-  const from = (process.env.CONTACT_FROM_EMAIL || "reservations@travelba.fr").trim();
-  if (apiKey && expediaTestRecipient(email)) {
-    try {
-      const resend = new Resend(apiKey);
-      const sent = await resend.emails.send({
-        from: `Travel BA <${from}>`,
-        to: [email],
-        subject: `Confirmation de test — ${hold.hotel} — ${booked.itineraryId}`,
-        html,
-      });
-      emailSent = !sent.error;
-    } catch {
-      emailSent = false;
-    }
-  }
+  const mail = await deliverExpediaConfirmation({
+    plan: planExpediaConfirmation({ travellerEmail: email, accountEmail: auth.user.email || "" }),
+    subject: `Confirmation de test — ${hold.hotel} — ${booked.itineraryId}`,
+    html,
+  });
   return NextResponse.json({
     ok: true,
     itineraryId: booked.itineraryId,
@@ -125,8 +114,9 @@ export async function POST(request: Request) {
     cancellation: booked.cancellation || hold.cancellation,
     checkIn: hold.checkIn,
     checkOut: hold.checkOut,
-    email,
-    emailSent,
+    email: mail.email,
+    emailSent: mail.emailSent,
+    emailMotif: mail.motif,
     annuler: cancel,
     voucherHtml: html,
   });

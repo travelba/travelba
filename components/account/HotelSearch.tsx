@@ -336,6 +336,7 @@ export function HotelSearch({
   customerId = "",
   firstName = "",
   lastName = "",
+  accountEmail = "",
   highlights = [],
 }: {
   trial?: boolean;
@@ -344,6 +345,7 @@ export function HotelSearch({
   customerId?: string;
   firstName?: string;
   lastName?: string;
+  accountEmail?: string;
   /** Hôtels déjà réservés, avec photo. Vide : la section reste cachée. */
   highlights?: FeaturedHotel[];
 }) {
@@ -976,7 +978,7 @@ export function HotelSearch({
         ) : null}
         {searched && hotels.length > 0 && layout === "carte" && canMap ? <HotelMap hotels={shown} onOpen={openHotel} /> : null}
         {bookRate?.hold ? (
-          <ExpediaClientBook rate={bookRate} firstName={firstName} lastName={lastName} onClose={() => setBookRate(null)} />
+          <ExpediaClientBook rate={bookRate} firstName={firstName} lastName={lastName} accountEmail={accountEmail} onClose={() => setBookRate(null)} />
         ) : null}
         {layout === "liste" || !canMap
           ? visible.map((hotel, index) => (

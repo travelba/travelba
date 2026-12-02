@@ -11,6 +11,8 @@ type Booked = {
   currency: string;
   cancellation: string;
   annuler: string | null;
+  email: string;
+  emailSent: boolean;
 };
 
 /** Réservation Expedia de test. Le nom du fournisseur est sur le tarif. */
@@ -18,15 +20,18 @@ export function ExpediaClientBook({
   rate,
   firstName,
   lastName,
+  accountEmail = "",
   onClose,
 }: {
   rate: ClientCompareRate & { hold?: string };
   firstName: string;
   lastName: string;
+  accountEmail?: string;
   onClose: () => void;
 }) {
   const [prenom, setPrenom] = useState(firstName);
   const [nom, setNom] = useState(lastName);
+  const [emailVoyageur, setEmailVoyageur] = useState(accountEmail);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const [booked, setBooked] = useState<Booked | null>(null);
@@ -40,7 +45,7 @@ export function ExpediaClientBook({
       const response = await fetch("/api/client/hotels/expedia", {
         method: "POST",
         headers: { "content-type": "application/json" },
-        body: JSON.stringify({ action: "reserver", hold: rate.hold, prenom, nom }),
+        body: JSON.stringify({ action: "reserver", hold: rate.hold, prenom, nom, email: emailVoyageur }),
       });
       const payload = await response.json().catch(() => null);
       if (!response.ok || !payload?.itineraryId) {
@@ -54,6 +59,8 @@ export function ExpediaClientBook({
         currency: payload.currency || rate.currency,
         cancellation: payload.cancellation || rate.cancellation,
         annuler: payload.annuler || null,
+        email: payload.email || emailVoyageur,
+        emailSent: Boolean(payload.emailSent),
       });
     } finally {
       setBusy(false);
@@ -91,6 +98,11 @@ export function ExpediaClientBook({
           {booked.total} {booked.currency}
         </p>
         <p className="mt-1 text-sm text-[#3d3428]">{booked.cancellation}</p>
+        <p className="mt-1 text-sm text-[#5c5348]">
+          {booked.emailSent
+            ? `E-mail envoyé à ${booked.email}.`
+            : "L’e-mail n’est pas parti. Sur ce Preview, il part quand RESEND_PREVIEW_API_KEY est posée."}
+        </p>
         {booked.annuler ? (
           <button type="button" onClick={() => void cancelStay()} disabled={busy} className="mt-3 h-10 rounded-full border border-[#0B192C] px-4 text-sm font-semibold text-[#0B192C]">
             Annuler
@@ -122,6 +134,10 @@ export function ExpediaClientBook({
         <label className="text-sm">
           Nom
           <input value={nom} onChange={(event) => setNom(event.target.value)} required className="mt-1 h-11 w-full rounded-xl border border-[#e5e3dc] px-3" />
+        </label>
+        <label className="text-sm sm:col-span-2">
+          E-mail du voyageur
+          <input type="email" value={emailVoyageur} onChange={(event) => setEmailVoyageur(event.target.value)} required className="mt-1 h-11 w-full rounded-xl border border-[#e5e3dc] px-3" />
         </label>
       </div>
       {error ? <p className="mt-2 text-sm text-[#0B192C]">{error}</p> : null}
