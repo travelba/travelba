@@ -45,8 +45,8 @@ Comptes de démonstration, base de staging seulement :
 
 - Agence : `revue.agence@travelba.fr` / `RevueAgence2026!`
 - Client hôtels : `revue-hotels@travelba.fr` / `RevueHotels2026!`
-- Revue Expedia, agent : `expedia.review@travelba.fr` / `ExpediaReview2026!`
-- Revue Expedia, voyageur : `expedia.voyageur@travelba.fr` / `ExpediaVoyageur2026!`
+- Revue Expedia, agent : `expedia.review@travelba.fr` — mot de passe déjà envoyé aux relecteurs, pas recopié ici.
+- Revue Expedia, voyageur : `expedia.voyageur@travelba.fr` — mot de passe déjà envoyé aux relecteurs, pas recopié ici.
 
 ## Branche Git et adresse
 
