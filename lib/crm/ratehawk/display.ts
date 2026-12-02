@@ -156,6 +156,13 @@ export type Policy = {
   currency?: string;
 };
 
+/** Politique d’annulation reprise telle quelle. `percent` et `nights` sont rares. */
+export type CancellationPolicy = Policy & {
+  currency_code?: string | null;
+  percent?: string | number | null;
+  nights?: string | number | null;
+};
+
 function penaltyMoney(policy: Policy, showCurrency: string, chargeCurrency: string) {
   const show = `${policy.amount_show || policy.amount_charge || "0"} ${showCurrency}`.trim();
   const charge = policy.amount_charge;

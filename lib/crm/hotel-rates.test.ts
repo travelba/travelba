@@ -60,6 +60,23 @@ test("RateHawk : net, pension, commission, sans le prix majoré", () => {
   assert.equal(silent?.commission, null);
   assert.equal(silent?.board.code, "RO");
   assert.equal(silent?.board.label, "Sans repas");
+  const fromShow = rateFromShownRate(
+    shown({
+      commission_info: { show: { amount_gross: "100.00", amount_commission: "5.00" } },
+      cancellation_policies: [
+        { start_at: "2026-11-01T18:00:00Z", end_at: null, amount_charge: "40.00", currency_code: "EUR" },
+        { start_at: "2026-11-02T00:00:00Z", end_at: null, nights: 2 },
+      ],
+    }),
+    { hotelId: "1", name: "Ritz", city: "Paris" }
+  );
+  assert.equal(fromShow?.commission?.amountCents, 500);
+  assert.equal(fromShow?.cancellation.penalties[0]?.kind, "amount");
+  assert.equal(fromShow?.cancellation.penalties[0]?.value, "40.00");
+  assert.equal(fromShow?.cancellation.penalties[0]?.currency, "EUR");
+  assert.equal(fromShow?.cancellation.penalties[0]?.start, "2026-11-01T18:00:00Z");
+  assert.equal(fromShow?.cancellation.penalties[1]?.kind, "nights");
+  assert.equal(fromShow?.cancellation.penalties[1]?.value, "2");
 });
 
 test("Expedia Rapid : commission toujours vide, profil et pension lus", () => {

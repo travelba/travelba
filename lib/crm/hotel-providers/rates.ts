@@ -1,6 +1,7 @@
 import { EXPEDIA_PROFILES, type ExpediaProfileId } from "@/lib/crm/expedia/profiles";
 import { foldHotelLabel } from "@/lib/crm/hotel-catalog";
 import type { HotelOffer } from "@/lib/crm/hotel-search";
+import type { CancellationPolicy } from "@/lib/crm/ratehawk/display";
 import type { BoardCode, BoardPlan, NormalizedRate, PaymentMode, RateCommission } from "./types";
 
 const BOARD_LABEL: Record<BoardCode, string> = {
@@ -89,6 +90,7 @@ export type ShownRateLike = {
   taxes?: { amount: string; included: boolean; currency_code?: string }[];
   free_cancellation_before: string | null;
   penalties?: { text: string }[];
+  cancellation_policies?: CancellationPolicy[];
   needs_card?: boolean;
   room_images?: string[];
 };
@@ -107,15 +109,40 @@ export type RatePlace = {
   checkOut?: string;
 };
 
-function commissionOf(
-  info: ShownRateLike["commission_info"]
-): RateCommission | null {
-  const charge = info?.charge;
+function commissionOf(info: ShownRateLike["commission_info"]): RateCommission | null {
+  const charge =
+    info?.charge?.amount_commission != null && info.charge.amount_commission !== "" ? info.charge : info?.show;
   const amount = decimalToCents(charge?.amount_commission);
   if (amount == null) return null;
   const gross = decimalToCents(charge?.amount_gross);
   const percent = gross && gross > 0 ? Math.round((amount / gross) * 10000) / 100 : null;
   return { amountCents: amount, percent };
+}
+
+function penaltyText(value: unknown) {
+  if (typeof value === "number" && Number.isFinite(value)) return String(value);
+  if (typeof value === "string" && value.trim()) return value.trim();
+  return "";
+}
+
+function penaltiesOf(rate: ShownRateLike): NormalizedRate["cancellation"]["penalties"] {
+  const penalties: NormalizedRate["cancellation"]["penalties"] = [];
+  for (const policy of rate.cancellation_policies || []) {
+    const nights = penaltyText(policy.nights);
+    const percent = penaltyText(policy.percent);
+    const amount = penaltyText(policy.amount_charge) || penaltyText(policy.amount_show);
+    const kind = nights ? "nights" : percent ? "percent" : "amount";
+    const value = kind === "nights" ? nights : kind === "percent" ? percent : amount;
+    if (!value) continue;
+    penalties.push({
+      start: policy.start_at || "",
+      end: policy.end_at || "",
+      kind,
+      value,
+      ...(policy.currency_code ? { currency: policy.currency_code } : {}),
+    });
+  }
+  return penalties;
 }
 
 function agencyOf(commission: RateCommission | null): NormalizedRate["agency"] {
@@ -154,7 +181,7 @@ export function rateFromShownRate(rate: ShownRateLike, place: RatePlace): Normal
     cancellation: {
       refundable,
       freeUntil: rate.free_cancellation_before,
-      penalties: [],
+      penalties: penaltiesOf(rate),
       text: refundable
         ? `Annulation gratuite jusqu’au ${rate.free_cancellation_before}.`
         : rate.penalties?.map((row) => row.text).filter(Boolean).join(" ") || "Non remboursable.",

@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import type { RatehawkConfig } from "./ratehawk/config";
 import { parseRatehawkLookup, RatehawkLookupError, runRatehawkLookup } from "./ratehawk/lookup";
-import { normalizeHotels, pickCompletion, presentHotels, withStoredFacts, type HotelCard } from "./ratehawk/search";
+import { normalizeHotels, pickCompletion, presentHotels, RATEHAWK_SERP_RATE_LIMIT, withStoredFacts, type HotelCard } from "./ratehawk/search";
 
 const today = new Date("2026-11-11T12:00:00Z");
 
@@ -323,6 +323,37 @@ test("une recherche incomplète ou une fiche sans hid ne part pas", async () => 
   });
   assert.equal(partial.hotels[0].tarifs[0].hash, "h-12");
   assert.equal(partial.hotels[0].tarifs[0].paiement, "deposit");
+});
+
+test("la liste garde deux tarifs, une limite plus haute les garde tous", () => {
+  assert.equal(RATEHAWK_SERP_RATE_LIMIT, 2);
+  const rates = [101, 202, 303].map((amount, index) => ({
+    book_hash: `h-${index}`,
+    room_name: "Double",
+    meal: "nomeal",
+    payment_options: {
+      payment_types: [
+        {
+          type: "deposit",
+          amount: `${amount}.00`,
+          show_amount: `${amount}.00`,
+          currency_code: "EUR",
+          show_currency_code: "EUR",
+        },
+      ],
+    },
+  }));
+  const data = { hotels: [{ hid: 1, name: "Crillon", rates }] };
+  const capped = normalizeHotels(data, { paymentType: "deposit", marginPercent: 0 });
+  assert.deepEqual(
+    capped[0].rates.map((rate) => rate.book_hash),
+    ["h-0", "h-1"]
+  );
+  const all = normalizeHotels(data, { paymentType: "deposit", marginPercent: 0 }, [], Number.POSITIVE_INFINITY);
+  assert.deepEqual(
+    all[0].rates.map((rate) => rate.book_hash),
+    ["h-0", "h-1", "h-2"]
+  );
 });
 
 test("le slug et le hid ne deviennent pas le nom, le paiement hôtel est écarté", () => {
