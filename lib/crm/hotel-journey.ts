@@ -243,10 +243,21 @@ export function rateBookable(rate: Pick<ClientRate, "offerId" | "hold"> | null |
   return Boolean(rate?.offerId || rate?.hold);
 }
 
-/** Le premier tarif réservable, ou le premier s’il n’y en a qu’un. */
-export function initialRate(rates: ClientRate[]) {
+/**
+ * Tarifs que l’on peut cocher. Une offre sans identifiant et sans jeton n’y entre pas.
+ * Compte démo : le jeton Expedia passe devant, et seul ce jeton est proposé s’il existe.
+ */
+export function ratesForStay(rates: ClientRate[], options?: { demo?: boolean }): ClientRate[] {
   const shown = presentRates(rates);
-  return shown.find((rate) => rateBookable(rate)) || shown[0] || null;
+  const holds = shown.filter((rate) => Boolean(rate.hold));
+  const others = shown.filter((rate) => Boolean(rate.offerId) && !rate.hold);
+  if (options?.demo && holds.length) return holds;
+  return [...holds, ...others];
+}
+
+/** Le premier tarif réservable. Rien n’est coché s’il n’y en a pas. */
+export function initialRate(rates: ClientRate[], options?: { demo?: boolean }) {
+  return ratesForStay(rates, options)[0] || null;
 }
 
 const EMPTY_PERKS: HotelPerks = {

@@ -8,6 +8,8 @@ import { readHotelButtonVisibility, readPendingAccess } from "@/lib/crm/hotel-ac
 import { clientPathSummary, recordCustomerActivity } from "@/lib/crm/customer-activity";
 import { loadFeaturedHotels } from "@/lib/crm/hotel-search-home-run";
 
+export const dynamic = "force-dynamic";
+
 export default async function HotelsPage() {
   const { user } = await getSessionUser();
   if (!user) redirect("/connexion");

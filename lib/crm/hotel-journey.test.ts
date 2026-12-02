@@ -8,6 +8,7 @@ import {
   discreetSearchPerk,
   initialRate,
   rateBookable,
+  ratesForStay,
   withHoldRates,
   hotelJourneySearch,
   hotelJourneyStep,
@@ -220,6 +221,9 @@ test("un tarif Expedia sans offre reste sélectionnable", () => {
   assert.equal(rateBookable(locked), false);
   assert.equal(rateBookable(expedia), true);
   assert.equal(initialRate([locked, expedia])?.hold, "jeton");
+  assert.equal(initialRate([locked]), null);
+  assert.equal(ratesForStay([locked, expedia], { demo: true }).length, 1);
+  assert.equal(ratesForStay([sampleRate({ offerId: "le" }), expedia], { demo: true })[0]?.hold, "jeton");
   const rooms = withHoldRates(
     [{ name: "Chambre", detail: "", images: [], rates: [locked] }],
     [{

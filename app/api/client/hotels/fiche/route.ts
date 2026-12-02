@@ -28,6 +28,7 @@ import { loadExpediaConfig } from "@/lib/crm/expedia/config";
 import { signExpediaHold } from "@/lib/crm/expedia/hold";
 import { profileForSearch } from "@/lib/crm/expedia/profiles";
 import { searchExpediaRates } from "@/lib/crm/expedia/search";
+import { coordsForPlace } from "@/lib/crm/expedia/places";
 import type { HotelSearchQuery } from "@/lib/crm/hotel-search";
 
 export const runtime = "nodejs";
@@ -40,6 +41,8 @@ function clock(value: string) {
 function line(value: string) {
   return frenchHotelLine(frenchLeBenefitLine(publicHotelText(value)));
 }
+
+const NO_STORE = { "cache-control": "no-store" };
 
 function customerIp(request: Request) {
   const forwarded = request.headers.get("x-forwarded-for") || request.headers.get("x-real-ip") || "";
@@ -61,7 +64,7 @@ async function expediaFicheRates(input: {
     if (config.environment !== "test" || !config.baseUrl.includes("test.ean.com") || !config.sharedSecret) return [];
     const profile = profileForSearch({ audience: "client", mobile: false });
     const controller = new AbortController();
-    const timer = setTimeout(() => controller.abort(), 18_000);
+    const timer = setTimeout(() => controller.abort(), 28_000);
     const found = await searchExpediaRates({
       destination: input.name,
       city: input.city,
@@ -136,16 +139,50 @@ export async function POST(request: Request) {
     ? (body as { destination: string }).destination
     : "";
   const mode = hotelActivityMode(auth.customer);
+  const parsedEarly = parseHotelSearchQuery(body, parisTodayIso());
   if (!Number.isInteger(hotelId) || hotelId < 1) {
-    await recordHotelClientActivity({
-      customerId: auth.customer.id,
-      authUserId: auth.user.id,
-      mode,
-      gesture: { kind: "error", where: "fiche", message: "Cet hôtel n’est pas disponible.", place: hinted },
+    if (!parsedEarly.ok) return jsonError(parsedEarly.message, 400);
+    const name = hinted || parsedEarly.query.destination;
+    const city = parsedEarly.query.city || frenchCity(name);
+    const rawCoords = body && typeof body === "object" ? (body as { coords?: { lat?: unknown; lng?: unknown } }).coords : null;
+    const coords =
+      rawCoords && typeof rawCoords.lat === "number" && typeof rawCoords.lng === "number"
+        ? { lat: rawCoords.lat, lng: rawCoords.lng }
+        : coordsForPlace(city, city);
+    const rates = await expediaFicheRates({
+      request,
+      name,
+      city,
+      coords,
+      query: parsedEarly.query,
+      nights: parsedEarly.nights,
     });
-    return jsonError("Cet hôtel n’est pas disponible.", 400);
+    const rooms = rates.length
+      ? collapseRooms([{ name: rates[0].room || "Séjour", detail: "", images: rates[0].images, rates }])
+      : [];
+    return NextResponse.json(
+      {
+        file: {
+          name,
+          city,
+          address: "",
+          description: "",
+          funFact: "",
+          images: rooms.flatMap((room) => room.images).slice(0, 12),
+          amenities: [],
+          sections: [],
+          benefits: [],
+          footnotes: [],
+          checkInTime: "",
+          checkOutTime: "",
+          coords,
+          rooms,
+        },
+      },
+      { headers: NO_STORE }
+    );
   }
-  const parsed = parseHotelSearchQuery(body, parisTodayIso());
+  const parsed = parsedEarly;
   if (!parsed.ok) {
     await recordHotelClientActivity({
       customerId: auth.customer.id,
@@ -275,5 +312,5 @@ export async function POST(request: Request) {
     mode,
     gesture: { kind: "view", hotel: name, city },
   });
-  return NextResponse.json({ file });
+  return NextResponse.json({ file }, { headers: NO_STORE });
 }

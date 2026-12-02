@@ -20,6 +20,7 @@ import {
   collapseRooms,
   guestNameOk,
   initialRate,
+  ratesForStay,
   offeredPayMethods,
   payStepAction,
   presentRates,
@@ -240,7 +241,7 @@ function fileFromCard(hotel: ClientHotel): ClientHotelFile {
     currency: hotel.currency,
     images,
   };
-  return {
+  const base: ClientHotelFile = {
     name: hotel.name,
     city: hotel.city,
     address: "",
@@ -256,6 +257,7 @@ function fileFromCard(hotel: ClientHotel): ClientHotelFile {
     coords: hotel.coords,
     rooms: [{ name: rate.room, detail: "", images, rates: [rate] }],
   };
+  return { ...base, rooms: collapseRooms(withHoldRates(base.rooms, hotel.compares)) };
 }
 
 function sameName(left: string, right: string) {
@@ -408,16 +410,16 @@ export function HotelJourney({
   leApi?: boolean;
   accountEmail?: string;
 }) {
-  const requestKey = hotel.hotelId
-    ? `${hotel.hotelId}|${query.destination}|${query.checkIn}|${query.checkOut}|${query.rooms.length}`
-    : "";
+  const requestKey = `${hotel.hotelId || hotel.hotelKey}|${query.checkIn}|${query.checkOut}|${query.rooms.length}`;
+  const opening = fileFromCard(hotel);
+  const openingBookable = opening.rooms.some((item) => item.rates.some((rate) => rateBookable(rate)));
   const [seenKey, setSeenKey] = useState(requestKey);
-  const [file, setFile] = useState<ClientHotelFile | null>(hotel.hotelId ? null : fileFromCard(hotel));
-  const [ratesState, setRatesState] = useState<"loading" | "ready" | "error">(hotel.hotelId ? "loading" : "ready");
+  const [file, setFile] = useState<ClientHotelFile | null>(hotel.hotelId ? null : opening);
+  const [ratesState, setRatesState] = useState<"loading" | "ready" | "error">(hotel.hotelId || !openingBookable ? "loading" : "ready");
   if (seenKey !== requestKey) {
     setSeenKey(requestKey);
-    setFile(hotel.hotelId ? null : fileFromCard(hotel));
-    setRatesState(hotel.hotelId ? "loading" : "ready");
+    setFile(hotel.hotelId ? null : opening);
+    setRatesState(hotel.hotelId || !openingBookable ? "loading" : "ready");
   }
   const [note, setNote] = useState("");
   const [room, setRoom] = useState<ClientRoom | null>(null);
@@ -505,12 +507,29 @@ export function HotelJourney({
   }, [step]);
 
   useEffect(() => {
-    if (!hotel.hotelId) return;
+    if (!file) return;
+    setRoom((current) => {
+      if (!current) return current;
+      const next = file.rooms.find((item) => item.name === current.name) || file.rooms[0] || null;
+      return next && next !== current ? next : current;
+    });
+  }, [file]);
+
+  useEffect(() => {
+    if (!room) return;
+    setRate((current) => (current && rateBookable(current) ? current : initialRate(room.rates, { demo: trial })));
+  }, [room, trial]);
+
+  useEffect(() => {
     const controller = new AbortController();
+    const payload = hotel.hotelId
+      ? { ...query, hotelId: hotel.hotelId, destination: hotel.name || query.destination }
+      : { ...query, destination: hotel.name || query.destination, city: hotel.city || query.city, coords: hotel.coords };
     void fetch("/api/client/hotels/fiche", {
       method: "POST",
       headers: { "content-type": "application/json" },
-      body: JSON.stringify({ ...query, hotelId: hotel.hotelId, destination: hotel.name || query.destination }),
+      body: JSON.stringify(payload),
+      cache: "no-store",
       signal: controller.signal,
     })
       .then((response) => (response.ok ? response.json() : null))
@@ -518,13 +537,18 @@ export function HotelJourney({
         if (json?.file) {
           setFile({ ...json.file, rooms: collapseRooms(withHoldRates(json.file.rooms, hotel.compares)) });
           setRatesState("ready");
-        } else setRatesState("error");
+          return;
+        }
+        if (!hotel.hotelId && openingBookable) setRatesState("ready");
+        else setRatesState("error");
       })
       .catch(() => {
-        if (!controller.signal.aborted) setRatesState("error");
+        if (controller.signal.aborted) return;
+        if (!hotel.hotelId && openingBookable) setRatesState("ready");
+        else setRatesState("error");
       });
     return () => controller.abort();
-  }, [hotel, query]);
+  }, [hotel, query, openingBookable]);
 
   const images = file?.images.length ? file.images : hotel.photo ? [hotel.photo] : [];
   const whatsapp = `https://wa.me/${siteConfig.whatsappNumber}`;
@@ -555,9 +579,8 @@ export function HotelJourney({
 
   function chooseRoom(next: ClientRoom) {
     const picked = collapseRooms([next])[0] || next;
-    const rates = presentRates(picked.rates);
-    setRoom({ ...picked, rates });
-    setRate(initialRate(rates));
+    setRoom({ ...picked, rates: picked.rates });
+    setRate(initialRate(picked.rates, { demo: trial }));
     postHotelActivity({
       kind: "room",
       hotel: file?.name || hotel.name,
@@ -1113,7 +1136,7 @@ export function HotelJourney({
           </div>
         ) : null}
 
-        {view === "room" && room && rate ? (
+        {view === "room" && room ? (
           <div data-hotel-rate="1" className="h-paper pb-8">
             <Gallery images={room.images.length ? room.images : images} alt={room.name} />
             <div className="space-y-5 px-4 pb-8 pt-4">
@@ -1131,15 +1154,14 @@ export function HotelJourney({
                 </div>
               ) : null}
               <div className="space-y-3" role="radiogroup" aria-label="Tarifs" data-hotel-rates="1">
-                {presentRates(room.rates).map((item) => {
+                {ratesForStay(room.rates, { demo: trial }).map((item) => {
                   const line = readStayRate({ ...item, freeCancellation: item.perks.freeCancellation });
                   const selected =
-                    Boolean(rate) &&
-                    rate.offerId === item.offerId &&
-                    (rate.hold || "") === (item.hold || "") &&
-                    rate.title === item.title &&
-                    rate.sellCents === item.sellCents &&
-                    rate.cancellation === item.cancellation;
+                    rate?.offerId === item.offerId &&
+                    (rate?.hold || "") === (item.hold || "") &&
+                    rate?.title === item.title &&
+                    rate?.sellCents === item.sellCents &&
+                    rate?.cancellation === item.cancellation;
                   const chips = rateChips({ breakfast: item.perks.breakfast, freeCancellation: false, benefits: programme.lines });
                   const badge = rateCancelBadge({
                     free: item.perks.freeCancellation,
@@ -1183,8 +1205,18 @@ export function HotelJourney({
                   );
                 })}
               </div>
+              {ratesForStay(room.rates, { demo: trial }).length ? null : (
+                <p className="text-sm leading-relaxed h-ink" data-hotel-unavailable="1">
+                  Aucune offre ne se réserve d’ici pour ces dates.
+                </p>
+              )}
+              {ratesForStay(room.rates, { demo: trial }).length && presentRates(room.rates).some((item) => !rateBookable(item)) ? (
+                <p className="text-sm h-muted" data-hotel-unavailable="autres">
+                  D’autres offres de cet hôtel ne se réservent pas d’ici.
+                </p>
+              ) : null}
               <div>
-                {rate.footnotes.length ? (
+                {rate?.footnotes.length ? (
                   <details className="h-fold">
                     <summary className="text-sm h-ink">Conditions</summary>
                     <div className="space-y-2 pb-1">
@@ -1475,10 +1507,10 @@ export function HotelJourney({
           onAction={() => roomsRef.current?.scrollIntoView({ behavior: smoothScroll() ? "smooth" : "auto", block: "start" })}
         />
       ) : null}
-      {view === "room" && rate ? (
+      {view === "room" && room ? (
         <StepNav
           priceLabel="Séjour"
-          price={`${euros(rate.sellCents, rate.currency)} TTC`}
+          price={rate ? `${euros(rate.sellCents, rate.currency)} TTC` : "—"}
           onPrevious={() => onStep("hotel")}
           onNext={() => {
             if (rateBookable(rate)) onStep("guests");
