@@ -2,6 +2,7 @@ import "server-only";
 
 import { littleEmperorsConfigured } from "@/lib/crm/little-emperors";
 import { expediaSearchEnabled, safeExpediaConfig } from "@/lib/crm/expedia/config";
+import { ratehawkSearchEnabled } from "@/lib/crm/ratehawk/config";
 import {
   expediaNotOpenBook,
   expediaNotOpenCancel,
@@ -11,6 +12,7 @@ import {
   littleEmperorsPriceCheck,
 } from "./outcomes";
 import { littleEmperorsRateProvider, type HotelRateProvider } from "./little-emperors-provider";
+import { searchRatehawkRates } from "./ratehawk-search";
 import type { HotelProvider } from "./types";
 
 const LE_CAPABILITIES: HotelProvider["capabilities"] = {
@@ -35,6 +37,17 @@ const EXPEDIA_CAPABILITIES: HotelProvider["capabilities"] = {
   paymentModes: ["supplier_collect", "property_collect"],
 };
 
+const RATEHAWK_CAPABILITIES: HotelProvider["capabilities"] = {
+  suggest: false,
+  searchByHotel: true,
+  searchByCity: true,
+  priceCheck: false,
+  bookApi: false,
+  cancelApi: false,
+  content: true,
+  paymentModes: ["deposit"],
+};
+
 /** Recherche et réservation Little Emperors. Réserver renvoie les mêmes issues que le port actuel. */
 export function littleEmperorsHotelProvider(): HotelProvider {
   return {
@@ -50,6 +63,28 @@ export function littleEmperorsHotelProvider(): HotelProvider {
     cancel(input) {
       return littleEmperorsCancel(littleEmperorsConfigured(), input);
     },
+  };
+}
+
+/**
+ * Lecture seule. Tous les tarifs d’une recherche, tant que RATEHAWK_SEARCH_ENABLED vaut 1.
+ * Réserver, vérifier le prix et annuler restent fermés : pas de pré-réservation.
+ */
+export function ratehawkHotelProvider(): HotelProvider & { search: typeof searchRatehawkRates } {
+  return {
+    id: "ratehawk",
+    capabilities: RATEHAWK_CAPABILITIES,
+    configured: () => ratehawkSearchEnabled(),
+    priceCheck() {
+      return expediaNotOpenPriceCheck();
+    },
+    book() {
+      return expediaNotOpenBook();
+    },
+    cancel() {
+      return expediaNotOpenCancel();
+    },
+    search: searchRatehawkRates,
   };
 }
 
@@ -77,6 +112,8 @@ export function activeHotelProviders(): HotelProvider[] {
   if (little.configured()) providers.push(little);
   const expedia = expediaHotelProvider();
   if (expedia.configured()) providers.push(expedia);
+  const ratehawk = ratehawkHotelProvider();
+  if (ratehawk.configured()) providers.push(ratehawk);
   return providers;
 }
 
