@@ -11,6 +11,7 @@ import {
   preferHotelImages,
   publicHotelName,
   shownPrice,
+  type CancellationPolicy,
   type PaymentType,
   type RgExt,
   type RoomGroupStatic,
@@ -46,6 +47,7 @@ export type ShownRate = {
   excluded_taxes: { name: string; label: string; amount: string; currency_code: string }[];
   taxes: { name: string; label: string; amount: string; currency_code: string; included: boolean }[];
   penalties: { text: string }[];
+  cancellation_policies?: CancellationPolicy[];
   free_cancellation_before: string | null;
   rg_ext: RgExt | null;
   room_images: string[];
@@ -152,6 +154,10 @@ export function normalizeRate(
       showCurrency || chargeCurrency,
       chargeCurrency
     ),
+    cancellation_policies: policies.map((policy) => {
+      const row = policy as CancellationPolicy;
+      return { ...row, currency_code: row.currency_code || showCurrency || chargeCurrency };
+    }),
     free_cancellation_before: payment.cancellation_penalties?.free_cancellation_before || null,
     rg_ext: rg,
     room_images: collectImageUrls([group?.images, group?.images_ext], 4),
@@ -159,15 +165,20 @@ export function normalizeRate(
   };
 }
 
+/** Deux tarifs les moins chers à l’écran et pour la certification. L’adaptateur passe une limite plus haute. */
+export const RATEHAWK_SERP_RATE_LIMIT = 2;
+
 function lowest(rates: ShownRate[], count: number) {
-  return [...rates].sort((a, b) => Number(a.show_amount) - Number(b.show_amount)).slice(0, count);
+  const sorted = [...rates].sort((a, b) => Number(a.show_amount) - Number(b.show_amount));
+  if (!Number.isFinite(count)) return sorted;
+  return sorted.slice(0, count);
 }
 
 export function normalizeHotels(
   data: unknown,
   config: Pick<RatehawkConfig, "paymentType" | "marginPercent">,
   roomGroups: RoomGroupStatic[] = [],
-  rateLimit = 2,
+  rateLimit = RATEHAWK_SERP_RATE_LIMIT,
   requireHash = false
 ): HotelCard[] {
   const root = asRecord(data);
@@ -201,19 +212,35 @@ export function normalizeHotels(
   return cards;
 }
 
-export async function searchRegion(input: SearchInput, regionId: number, config: RatehawkConfig) {
-  const call = await etgPost(
+type SearchPost = typeof etgPost;
+
+export async function searchRegion(
+  input: SearchInput,
+  regionId: number,
+  config: RatehawkConfig,
+  rateLimit = RATEHAWK_SERP_RATE_LIMIT,
+  post: SearchPost = etgPost
+) {
+  const call = await post(
     "/api/b2b/v3/search/serp/region/",
     searchBody(input, { region_id: regionId }, config.language),
     (input.timeout + 5) * 1000,
     null,
     config
   );
-  return { call, hotels: normalizeHotels(call.data, config, [], 2) };
+  return { call, hotels: normalizeHotels(call.data, config, [], rateLimit) };
 }
 
-export async function searchGeo(input: SearchInput, latitude: number, longitude: number, radius: number, config: RatehawkConfig, rateLimit = 2) {
-  const call = await etgPost(
+export async function searchGeo(
+  input: SearchInput,
+  latitude: number,
+  longitude: number,
+  radius: number,
+  config: RatehawkConfig,
+  rateLimit = RATEHAWK_SERP_RATE_LIMIT,
+  post: SearchPost = etgPost
+) {
+  const call = await post(
     "/api/b2b/v3/search/serp/geo/",
     searchBody(input, { latitude, longitude, radius }, config.language),
     (input.timeout + 5) * 1000,
@@ -223,8 +250,14 @@ export async function searchGeo(input: SearchInput, latitude: number, longitude:
   return { call, hotels: normalizeHotels(call.data, config, [], rateLimit) };
 }
 
-export async function searchHids(input: SearchInput, hids: number[], config: RatehawkConfig, rateLimit = 2) {
-  const call = await etgPost(
+export async function searchHids(
+  input: SearchInput,
+  hids: number[],
+  config: RatehawkConfig,
+  rateLimit = RATEHAWK_SERP_RATE_LIMIT,
+  post: SearchPost = etgPost
+) {
+  const call = await post(
     "/api/b2b/v3/search/serp/hotels/",
     searchBody(input, { hids }, config.language),
     (input.timeout + 5) * 1000,
