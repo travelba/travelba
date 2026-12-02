@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import test from "node:test";
 import { etgValidationDetail, newPartnerOrderId } from "./ratehawk/client";
-import { loadRatehawkConfig, RatehawkConfigError } from "./ratehawk/config";
+import { loadRatehawkConfig, RatehawkConfigError, ratehawkSearchEnabled } from "./ratehawk/config";
 import { collectImageUrls, formatApiDeadline, mealLabel, metapolicyLines, partitionTaxes, penaltyLines, preferHotelImages, publicHotelName, PURCHASE_PRICE_LABEL, rgExtEqual, staffRatePriceLine, taxLabel } from "./ratehawk/display";
 import { assembleFinishGuests, bookingUser, bookingUserIp, guestsPayload, validateBookingGuests, validateStay, validateUserPhone, validPersonName } from "./ratehawk/limits";
 import {
@@ -339,6 +339,11 @@ test("l’identifiant de scénario survit à une régénération, les environnem
   );
   const priced = loadRatehawkConfig({ RATEHAWK_MARGIN_PERCENT: "12", RATEHAWK_PRICE_INCREASE_PERCENT: "10" });
   assert.equal(priced.marginPercent, 0);
+  assert.equal(ratehawkSearchEnabled({ RATEHAWK_KEY_ID: "key", RATEHAWK_API_KEY: "secret" }), false);
+  assert.equal(
+    ratehawkSearchEnabled({ RATEHAWK_SEARCH_ENABLED: "1", RATEHAWK_KEY_ID: "key", RATEHAWK_API_KEY: "secret" }),
+    true
+  );
   assert.equal(priced.priceIncreasePercent, 10);
   const desk = readFileSync(new URL("../../components/admin/RatehawkDesk.tsx", import.meta.url), "utf8");
   assert.match(desk, /staffRatePriceLine/);
