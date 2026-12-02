@@ -18,6 +18,8 @@ import { postJson } from "@/lib/crm/client-fetch";
 import type { FundingKind } from "@/lib/crm/funding-wallet";
 import type { PayerKind } from "@/lib/crm/payer";
 import { STAY_PAY_LABELS, type StayPayMethod } from "@/lib/crm/stripe-pay";
+import { withoutApplePay } from "@/lib/crm/apple-pay-app";
+import { useIosNativeApp } from "@/lib/native/use-ios-app";
 
 const stripeCache = new Map<string, ReturnType<typeof loadStripe>>();
 
@@ -205,10 +207,14 @@ export function StayPayment({
     setClientSecret(null);
   }
 
+  const iosApp = useIosNativeApp();
+  const payHint = (text: string) => (iosApp ? withoutApplePay(text) : text);
+
   return (
     <div className="space-y-3">
       {parts.map((part) => {
         const company = part.kind === "company";
+        const methods = iosApp ? part.methods.filter((item) => item !== "apple_pay") : part.methods;
         const open = openId === partKey(part);
         const society = part.companyName?.trim() || "votre société";
         return (
@@ -233,11 +239,13 @@ export function StayPayment({
                   ) : null}
                 </div>
                 <p className="text-xs leading-snug text-[#3d4654]">
-                  {part.hint
-                    ? part.hint
-                    : company
-                      ? "Carte, Apple Pay, prélèvement ou virement."
-                      : "À régler par carte, Apple Pay ou virement."}
+                  {payHint(
+                    part.hint
+                      ? part.hint
+                      : company
+                        ? "Carte, Apple Pay, prélèvement ou virement."
+                        : "À régler par carte, Apple Pay ou virement."
+                  )}
                 </p>
               </div>
             ) : (
@@ -255,13 +263,13 @@ export function StayPayment({
               <p className="text-sm text-muted">Le règlement se fait par {society}.</p>
             ) : null}
 
-            {part.canPay && part.payable && !part.methods.length ? (
+            {part.canPay && part.payable && !methods.length ? (
               <p className="text-sm text-muted">Le prélèvement et le virement sont ouverts en euros.</p>
             ) : null}
 
-            {part.canPay && part.payable && part.methods.length ? (
+            {part.canPay && part.payable && methods.length ? (
               <div className="flex flex-wrap gap-1.5" role="radiogroup" aria-label={part.mention}>
-                {part.methods.map((item) => {
+                {methods.map((item) => {
                   const selected = open && method === item;
                   return (
                     <button
@@ -282,10 +290,10 @@ export function StayPayment({
                 })}
               </div>
             ) : null}
-            {part.methods.includes("sepa_debit") && shownLast4(ibanLast4) ? (
+            {methods.includes("sepa_debit") && shownLast4(ibanLast4) ? (
               <p className="text-xs text-[#3d4654]">Prélèvement sur le compte ····{shownLast4(ibanLast4)}.</p>
             ) : null}
-            {part.methods.includes("sepa_debit") && ibanLast4 === null ? (
+            {methods.includes("sepa_debit") && ibanLast4 === null ? (
               <p className="text-xs text-[#3d4654]">
                 Pour le prélèvement, enregistrez d’abord l’IBAN dans{" "}
                 <a href={billingHref} className="font-semibold underline">
@@ -482,7 +490,7 @@ function ApplePayForm({ onPaid }: { onPaid: (message: string) => void }) {
         }}
       />
       {ready === false ? (
-        <p className="text-sm text-muted">Apple Pay s’ouvre sur iPhone, iPad, Safari et dans l’application TBA. La carte reste disponible.</p>
+        <p className="text-sm text-muted">Apple Pay s’ouvre dans Safari sur iPhone, iPad et Mac. La carte reste disponible.</p>
       ) : (
         <p className="text-xs text-muted">Le séjour se règle par Apple Pay, comme sur le site.</p>
       )}

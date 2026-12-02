@@ -16,3 +16,14 @@ export function applePayAssociationBody(raw: string | null | undefined) {
   if (/PRIVATE KEY|BEGIN /.test(text)) return null;
   return text;
 }
+
+/**
+ * Retire « Apple Pay » d’une phrase de moyens de paiement. L’application iOS
+ * ne propose pas Apple Pay : sa webview ne l’ouvre pas, seul Safari le fait.
+ */
+export function withoutApplePay(text: string) {
+  return text
+    .replace(/,\s*Apple Pay/g, "")
+    .replace(/\s+ou\s+Apple Pay/g, "")
+    .replace(/Apple Pay\s+ou\s+/g, "");
+}
