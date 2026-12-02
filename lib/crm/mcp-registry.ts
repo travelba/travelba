@@ -33,6 +33,7 @@ import {
   updateBookingExpense,
   updateClient,
 } from "@/lib/crm/mcp-write";
+import { deciderRapprochementHotel, rechercheHotelsUnifiee } from "@/lib/crm/hotel-providers/desk-mcp";
 import { notifyBoardingPass } from "@/lib/crm/mcp-boarding-pass";
 import { addTravelPiece, notifyTravelPiece, requalifyPiece } from "@/lib/crm/mcp-piece";
 import {
@@ -173,7 +174,7 @@ import { societeDepense } from "@/lib/crm/mcp-expense-company";
 import { attachPostedCredit, payerKindFromInput } from "@/lib/crm/attach-credit";
 
 /** Plafond = nombre d’outils. Le relever dans le même changement qu’un outil nouveau. */
-export const MCP_TOOL_CAP = 172;
+export const MCP_TOOL_CAP = 174;
 
 async function attachCreditFromRegistry(args: Record<string, unknown>) {
   const id = [args.id, args.mouvement_id].find((value) => typeof value === "string" && value.trim());
@@ -3474,6 +3475,46 @@ export const MCP_TOOLS: ToolDef[] = [
           : [],
         dry_run: args.dry_run === false ? false : true,
       }),
+  },
+  {
+    name: "recherche_hotels_unifiee",
+    write: true,
+    description:
+      "Recherche hôtels de l’agence : destination ou hôtel, dates, chambres (adultes et âges). Chaque hôtel une fois, tarifs triés par prix net, commission (Expedia : non communiquée), statut de chaque fournisseur. Aucun prix de vente, aucune réservation. Coupé si UNIFIED_HOTEL_SEARCH_ENABLED est fermé. Sans confirmer, aucun lien n’est écrit. confirmer true consigne un lien proposed ou confirmé déjà en base.",
+    input: {
+      destination: z.string().trim().max(80).optional().describe("Ville ou lieu"),
+      hotel: z.string().trim().max(80).optional().describe("Nom d’hôtel"),
+      checkIn: z.string().trim().max(10).describe("Arrivée, aaaa-mm-jj"),
+      checkOut: z.string().trim().max(10).describe("Départ, aaaa-mm-jj"),
+      rooms: z
+        .array(
+          z.object({
+            adults: z.number().int().min(1).max(8),
+            children: z.array(z.object({ age: z.number().int().min(0).max(17) })).max(6).optional(),
+          })
+        )
+        .min(1)
+        .max(8),
+      coords: z.object({ lat: z.number(), lng: z.number() }).optional().describe("GPS. Vide : ville du catalogue photo si elle est connue"),
+      confirmer: z.boolean().optional().describe("true pour consigner un lien. Sans true : recherche seule"),
+    },
+    run: (args) => rechercheHotelsUnifiee(args, args.confirmer === true),
+  },
+  {
+    name: "decider_rapprochement_hotel",
+    write: true,
+    description:
+      "Confirme ou rejette un rapprochement d’hôtel au statut proposed. id du lien. decision confirmer ou rejeter. Sans confirmer, les deux fiches (nom, adresse, GPS, distance, score), rien n’est écrit. confirmer true met à jour le statut. Coupé si UNIFIED_HOTEL_SEARCH_ENABLED est fermé.",
+    input: {
+      id: z.string().trim().max(80).describe("Identifiant du lien"),
+      decision: z.enum(["confirmer", "rejeter", "confirm", "reject"]).describe("Confirmer relie. Rejeter laisse les fiches séparées"),
+      confirmer: confirmOpt,
+    },
+    run: (args) =>
+      deciderRapprochementHotel(
+        { id: args.id, decision: args.decision, confirmer: args.confirmer },
+        currentMcpAccess().staff?.id ?? null
+      ),
   },
 ];
 

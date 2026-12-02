@@ -72,6 +72,7 @@ export function AdminNav({
   staffRole = "",
   allows = null,
   showExample = false,
+  unifiedHotelSearch = false,
   children,
 }: {
   /** Les compteurs du menu (`adminBadges`). */
@@ -86,6 +87,8 @@ export function AdminNav({
   staffRole?: StaffRole | "";
   allows?: Partial<Record<Permission, boolean>> | null;
   showExample?: boolean;
+  /** Entrées Recherche hôtels et Rapprochements. Le drapeau est lu côté serveur. */
+  unifiedHotelSearch?: boolean;
   children?: React.ReactNode;
 }) {
   const pathname = usePathname();
@@ -93,8 +96,8 @@ export function AdminNav({
   const router = useRouter();
   const counts = countsInput;
   const groups = useMemo(
-    () => adminNavGroups({ role: staffRole, showExample, allows }),
-    [staffRole, showExample, allows]
+    () => adminNavGroups({ role: staffRole, showExample, allows, unifiedHotelSearch }),
+    [staffRole, showExample, allows, unifiedHotelSearch]
   );
   const partner = staffRole === "partner";
   const ratehawkCert = staffRole === "ratehawk_cert";

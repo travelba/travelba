@@ -1,0 +1,138 @@
+import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
+import test from "node:test";
+import { ADMIN_MOBILE_TABS, adminNavGroups, adminPageTitle, mobileTabActive } from "./admin-nav";
+import { classifyAgencyRoute } from "./agency-routes";
+import {
+  commissionText,
+  distanceLabel,
+  formatNet,
+  parseReviewDecision,
+  reviewBadge,
+  scoreLabel,
+  searchRequestFromForm,
+} from "./hotel-providers/desk-view";
+import { fillSearchCoords } from "./hotel-providers/unified-search";
+
+const root = process.cwd();
+
+test("le menu agence montre la recherche unifiée seulement si le drapeau est ouvert", () => {
+  const closed = adminNavGroups({ role: "admin", unifiedHotelSearch: false });
+  const open = adminNavGroups({ role: "agent", unifiedHotelSearch: true });
+  const hrefs = (groups: ReturnType<typeof adminNavGroups>) => groups.flatMap((group) => group.items.map((item) => item.href));
+  assert.equal(hrefs(closed).includes("/admin/hotels/recherche"), false);
+  assert.equal(hrefs(closed).includes("/admin/hotels/rapprochements"), false);
+  assert.ok(hrefs(open).includes("/admin/hotels/recherche"));
+  assert.ok(hrefs(open).includes("/admin/hotels/rapprochements"));
+  const partner = adminNavGroups({ role: "partner", unifiedHotelSearch: true });
+  assert.equal(hrefs(partner).includes("/admin/hotels/recherche"), false);
+  assert.equal(adminPageTitle(open, "/admin/hotels/recherche"), "Recherche hôtels");
+  assert.equal(adminPageTitle(open, "/admin/hotels/rapprochements"), "Rapprochements");
+  const dossiers = ADMIN_MOBILE_TABS.find((tab) => tab.id === "dossiers")!;
+  assert.equal(mobileTabActive(dossiers, "/admin/hotels/recherche"), true);
+});
+
+test("la saisie du formulaire et les coordonnées du catalogue", () => {
+  const missing = searchRequestFromForm({
+    destination: "P",
+    hotel: "",
+    checkIn: "2027-06-10",
+    checkOut: "2027-06-12",
+    rooms: [{ adults: 2, ages: [] }],
+    lat: "",
+    lng: "",
+  });
+  assert.equal(missing.ok, false);
+  const body = searchRequestFromForm({
+    destination: "Paris",
+    hotel: "Hôtel de Sers",
+    checkIn: "2027-06-10",
+    checkOut: "2027-06-12",
+    rooms: [{ adults: 2, ages: [8, 4] }],
+    lat: "48,86",
+    lng: "2,30",
+  });
+  assert.equal(body.ok, true);
+  if (!body.ok) return;
+  const coords = body.body.coords as { lat: number; lng: number };
+  assert.equal(coords.lat, 48.86);
+  assert.equal((body.body.rooms as { children: { age: number }[] }[])[0].children[1].age, 4);
+  const filled = fillSearchCoords({
+    destination: "Paris",
+    checkIn: "2027-06-10",
+    checkOut: "2027-06-12",
+    rooms: [{ adults: 2, children: [] }],
+    coords: null,
+  });
+  assert.equal(filled.source, "catalogue");
+  assert.ok(filled.query.coords);
+  const typed = fillSearchCoords({
+    destination: "Paris",
+    checkIn: "2027-06-10",
+    checkOut: "2027-06-12",
+    rooms: [{ adults: 2, children: [] }],
+    coords: { lat: 1, lng: 2 },
+  });
+  assert.equal(typed.source, "saisies");
+  assert.equal(typed.query.coords?.lat, 1);
+  const unknown = fillSearchCoords({
+    destination: "Zzzvilleqq",
+    checkIn: "2027-06-10",
+    checkOut: "2027-06-12",
+    rooms: [{ adults: 2, children: [] }],
+    coords: null,
+  });
+  assert.equal(unknown.source, "absentes");
+});
+
+test("l’écran montre le net, la commission, le badge, et la distance", () => {
+  assert.match(formatNet(12345, "EUR"), /123,45/);
+  assert.equal(commissionText({ commission: null, commissionLabel: "non communiquée", currency: "EUR" }), "non communiquée");
+  assert.equal(
+    commissionText({ commission: { amountCents: 500, percent: null }, commissionLabel: null, currency: "EUR" }),
+    formatNet(500, "EUR")
+  );
+  assert.equal(reviewBadge("propose"), "Rapprochement à valider");
+  assert.equal(reviewBadge("confirme"), null);
+  assert.match(scoreLabel(0.72), /72/);
+  assert.match(distanceLabel(120), /120/);
+  assert.equal(distanceLabel(null), "Distance inconnue");
+  assert.equal(parseReviewDecision("confirm"), "confirmed");
+  assert.equal(parseReviewDecision("rejeter"), "rejected");
+  assert.equal(parseReviewDecision("autre"), null);
+});
+
+test("les pages agence sont coupées par défaut et le parcours client ne les lit pas", () => {
+  for (const file of ["app/admin/hotels/recherche/page.tsx", "app/admin/hotels/rapprochements/page.tsx"]) {
+    const src = readFileSync(join(root, file), "utf8");
+    assert.match(src, /notFound/);
+    assert.match(src, /unifiedHotelSearchEnabled/);
+    assert.match(src, /requireStaffPage/);
+  }
+  const search = readFileSync(join(root, "components/admin/UnifiedHotelSearch.tsx"), "utf8");
+  const review = readFileSync(join(root, "components/admin/HotelSupplierReview.tsx"), "utf8");
+  for (const src of [search, review]) {
+    assert.equal(src.includes("Réserver"), false);
+    assert.equal(src.toLowerCase().includes("marge"), false);
+    assert.equal(src.includes("prix de vente"), false);
+  }
+  assert.match(search, /Meilleur prix net/);
+  assert.match(review, /Confirmer/);
+  assert.match(review, /Rejeter/);
+  for (const file of [
+    "app/api/client/hotels/search/route.ts",
+    "app/mon-compte/hotels/page.tsx",
+    "lib/crm/hotel-search.ts",
+    "components/account/HotelSearch.tsx",
+  ]) {
+    const src = readFileSync(join(root, file), "utf8");
+    assert.equal(src.includes("hotels/recherche"), false, file);
+    assert.equal(src.includes("hotels/rapprochements"), false, file);
+  }
+  const recherche = classifyAgencyRoute("POST", "/api/admin/hotels/recherche");
+  const decision = classifyAgencyRoute("POST", "/api/admin/hotels/rapprochements");
+  assert.equal(recherche?.permission, "edit_dossiers");
+  assert.equal(recherche?.journal, true);
+  assert.equal(decision?.summary, "Rapprochement d’hôtel confirmé ou rejeté.");
+});

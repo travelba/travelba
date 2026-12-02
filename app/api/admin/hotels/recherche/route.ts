@@ -2,6 +2,7 @@ import { NextResponse } from "next/server";
 import { jsonError, requireStaff } from "@/lib/crm/auth";
 import {
   emptyCanonicalMemory,
+  fillSearchCoords,
   parseUnifiedHotelSearch,
   searchUnifiedHotels,
   unifiedHotelSearchEnabled,
@@ -33,12 +34,18 @@ export async function POST(request: Request) {
     catalogue = { ok: false, message: "Le référentiel hôtel n’est pas lisible. Les hôtels restent séparés." };
   }
 
+  const filled = fillSearchCoords(parsed.query);
   try {
-    const result = await searchUnifiedHotels(parsed.query, {
+    const result = await searchUnifiedHotels(filled.query, {
       memory,
       persist: persistSupplierLinks,
     });
-    return NextResponse.json({ ...result, catalogue });
+    return NextResponse.json({
+      ...result,
+      catalogue,
+      coords: filled.query.coords ?? null,
+      coordsSource: filled.source,
+    });
   } catch (err) {
     console.error("[hotels] recherche unifiée", err instanceof Error ? err.message : "erreur");
     return jsonError("La recherche unifiée a échoué.", 500);
