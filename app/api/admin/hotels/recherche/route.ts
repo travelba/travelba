@@ -1,0 +1,46 @@
+import { NextResponse } from "next/server";
+import { jsonError, requireStaff } from "@/lib/crm/auth";
+import {
+  emptyCanonicalMemory,
+  parseUnifiedHotelSearch,
+  searchUnifiedHotels,
+  unifiedHotelSearchEnabled,
+} from "@/lib/crm/hotel-providers/unified-search";
+import { loadCanonicalMemory, persistSupplierLinks } from "@/lib/crm/hotel-providers/unified-search-store";
+
+export const runtime = "nodejs";
+export const maxDuration = 60;
+
+/**
+ * Recherche agence. Coupée tant que UNIFIED_HOTEL_SEARCH_ENABLED n’est pas ouvert,
+ * et chaque fournisseur garde son propre indicateur.
+ * Le parcours client ne lit pas cette route.
+ */
+export async function POST(request: Request) {
+  const auth = await requireStaff();
+  if (auth instanceof NextResponse) return auth;
+  if (!unifiedHotelSearchEnabled()) return jsonError("Introuvable", 404);
+
+  const parsed = parseUnifiedHotelSearch(await request.json().catch(() => null));
+  if (!parsed.ok) return jsonError(parsed.message, 400);
+
+  let memory = emptyCanonicalMemory();
+  let catalogue: { ok: true } | { ok: false; message: string } = { ok: true };
+  try {
+    memory = await loadCanonicalMemory();
+  } catch (err) {
+    console.error("[hotels] catalogue", err instanceof Error ? err.message : "erreur");
+    catalogue = { ok: false, message: "Le référentiel hôtel n’est pas lisible. Les hôtels restent séparés." };
+  }
+
+  try {
+    const result = await searchUnifiedHotels(parsed.query, {
+      memory,
+      persist: persistSupplierLinks,
+    });
+    return NextResponse.json({ ...result, catalogue });
+  } catch (err) {
+    console.error("[hotels] recherche unifiée", err instanceof Error ? err.message : "erreur");
+    return jsonError("La recherche unifiée a échoué.", 500);
+  }
+}

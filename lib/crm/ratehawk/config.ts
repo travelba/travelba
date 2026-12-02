@@ -125,6 +125,18 @@ export function ratehawkConfigured(config = safeConfig()): boolean {
   return Boolean(config?.keyId && config?.apiKey);
 }
 
+/**
+ * Délai de l’adaptateur multi-fournisseurs, en secondes.
+ * `loadRatehawkConfig` reste à 30 s : l’écran et la certification ne lisent pas cette variable.
+ */
+export function ratehawkSearchTimeoutSeconds(env: Record<string, string | undefined> = process.env) {
+  const raw = (env.RATEHAWK_SEARCH_TIMEOUT_SECONDS || "").trim();
+  if (!raw) return SEARCH_TIMEOUT_SECONDS;
+  const value = Number(raw);
+  if (!Number.isFinite(value)) return SEARCH_TIMEOUT_SECONDS;
+  return Math.min(100, Math.max(1, Math.trunc(value)));
+}
+
 /** Recherche multi-fournisseurs. Coupé tant que RATEHAWK_SEARCH_ENABLED n’est pas 1. La certification ne lit pas ce drapeau. */
 export function ratehawkSearchEnabled(env: Record<string, string | undefined> = process.env) {
   const flag = (env.RATEHAWK_SEARCH_ENABLED || "").trim().toLowerCase();
