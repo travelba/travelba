@@ -17,11 +17,6 @@ export type LeCoordPass = {
 
 type Point = { latitude: number; longitude: number };
 
-/** Rattrapage accéléré : 2 lectures par seconde au plus, 250 fiches, arrêt avant la fin de la fonction. */
-export const LE_COORD_BOOST_PER_RUN = 250;
-export const LE_COORD_BOOST_GAP_MS = 500;
-export const LE_COORD_BOOST_BUDGET_MS = 230_000;
-
 export type LeCoordDeps = {
   limit?: number;
   gapMs?: number;

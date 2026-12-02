@@ -71,25 +71,3 @@ test("une fiche introuvable est marquée, et une liste vide termine le rattrapag
   assert.equal(done.done, true);
   assert.equal(done.written, 0);
 });
-
-test("le rattrapage accéléré : 250 fiches, 2 lectures par seconde, arrêt avant la fin de la fonction", async () => {
-  const { LE_COORD_BOOST_BUDGET_MS, LE_COORD_BOOST_GAP_MS, LE_COORD_BOOST_PER_RUN } = await import("./le-hotel-coords");
-  assert.equal(LE_COORD_BOOST_PER_RUN, 250);
-  assert.equal(LE_COORD_BOOST_GAP_MS, 500);
-  assert.ok(LE_COORD_BOOST_BUDGET_MS < 300_000);
-  const reads: number[] = [];
-  const result = await fillMissingLeCoordinates({
-    gapMs: 0,
-    budgetMs: 0,
-    listIds: async () => [1, 2, 3],
-    read: async (id) => {
-      reads.push(id);
-      return { latitude: 1, longitude: 2 };
-    },
-    write: async () => undefined,
-    markAbsent: async () => undefined,
-  });
-  assert.deepEqual(reads, []);
-  assert.equal(result.stopped, null);
-  assert.equal(result.done, false);
-});
