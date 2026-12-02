@@ -130,7 +130,7 @@ test("le rattrapage copie le JSON et ne relit que les fiches sans point", async 
           return {
             is() {
               return {
-                or() {
+                eq() {
                   return {
                     order() {
                       return { limit: async () => ({ data: rows, error: null }) };
@@ -145,6 +145,10 @@ test("le rattrapage copie le JSON et ne relit que les fiches sans point", async 
           return {
             eq: async (_column: string, hid: number) => {
               updates.push({ hid, patch });
+              return { error: null };
+            },
+            in: async (_column: string, ids: number[]) => {
+              for (const hid of ids) updates.push({ hid, patch });
               return { error: null };
             },
           };
@@ -172,6 +176,54 @@ test("le rattrapage copie le JSON et ne relit que les fiches sans point", async 
   assert.deepEqual(calls, [[2]]);
   assert.equal(updates.find((row) => row.hid === 1)?.patch.latitude, 48.86);
   assert.equal(updates.some((row) => row.hid === 3), false);
+});
+
+test("une fiche sans point chez ETG est marquée et n’est pas relue", async () => {
+  const updates: { hid: number; patch: Record<string, unknown> }[] = [];
+  const db = {
+    from() {
+      return {
+        select() {
+          return {
+            is() {
+              return {
+                eq() {
+                  return {
+                    order() {
+                      return { limit: async () => ({ data: [{ hid: 8, raw: { name: "Sans point" } }], error: null }) };
+                    },
+                  };
+                },
+              };
+            },
+          };
+        },
+        update(patch: Record<string, unknown>) {
+          return {
+            eq: async (_column: string, hid: number) => {
+              updates.push({ hid, patch });
+              return { error: null };
+            },
+            in: async (_column: string, ids: number[]) => {
+              for (const hid of ids) updates.push({ hid, patch });
+              return { error: null };
+            },
+          };
+        },
+        upsert: async () => ({ error: null }),
+      };
+    },
+  };
+  const result = await fillMissingCoordinates(
+    db as never,
+    async () => call({ hotels: [{ hid: 8, name: "Sans point" }] }),
+    production,
+    5_000
+  );
+  assert.equal(result.read, 0);
+  assert.equal(result.absent, 1);
+  assert.equal(updates.find((row) => row.hid === 8)?.patch.coord_absent, true);
+  assert.equal("raw" in (updates.find((row) => row.hid === 8)?.patch || {}), false);
 });
 
 test("la fiche stockée garde le point GPS quand ETG l’envoie", () => {

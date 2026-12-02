@@ -219,7 +219,7 @@ type MissingDb = {
   from(table: string): {
     select(columns: string): {
       is(column: string, value: null): {
-        or(filters: string): {
+        eq(column: string, value: boolean): {
           order(column: string): {
             limit(count: number): Promise<{ data: MissingRow[] | null; error: { message: string } | null }>;
           };
@@ -228,6 +228,7 @@ type MissingDb = {
     };
     update(patch: Record<string, unknown>): {
       eq(column: string, value: number): Promise<{ error: { message: string } | null }>;
+      in(column: string, values: number[]): Promise<{ error: { message: string } | null }>;
     };
   };
 };
@@ -243,9 +244,9 @@ export async function fillMissingCoordinates(
   const db = supabase as unknown as MissingDb;
   const { data, error } = await db
     .from("crm_ratehawk_hotels")
-    .select("hid, raw")
+    .select("hid")
     .is("latitude", null)
-    .or("raw->>coord_absent.is.null,raw->>coord_absent.eq.false")
+    .eq("coord_absent", false)
     .order("hid")
     .limit(options.limit ?? COORD_BACKFILL_LIMIT);
   if (error) throw new Error(error.message);
@@ -260,16 +261,15 @@ export async function fillMissingCoordinates(
     if (updateError) throw new Error(updateError.message);
     copied += 1;
   }
-  const rawByHid = new Map(rows.map((row) => [Number(row.hid), row.raw]));
   const started = Date.now();
   let read = 0;
   let absent = 0;
   const batch = config.environment === "sandbox" ? CONTENT_CHUNK : SYNC_CHUNK;
-  const markAbsent = async (hid: number) => {
-    const previous = rawByHid.get(hid);
-    const raw = previous && typeof previous === "object" ? { ...(previous as Record<string, unknown>), coord_absent: true } : { coord_absent: true };
-    const { error: updateError } = await db.from("crm_ratehawk_hotels").update({ raw }).eq("hid", hid);
+  const markAbsent = async (hids: number[]) => {
+    if (!hids.length) return;
+    const { error: updateError } = await db.from("crm_ratehawk_hotels").update({ coord_absent: true }).in("hid", hids);
     if (updateError) throw new Error(updateError.message);
+    absent += hids.length;
   };
   for (let offset = 0; offset < plan.read.length && Date.now() - started < budgetMs; offset += batch) {
     if (offset > 0 && options.gapMs) await (options.sleep ?? ((ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms))))(options.gapMs);
@@ -288,12 +288,7 @@ export async function fillMissingCoordinates(
     const foundIds = new Set(found.map((row) => row.hid));
     const withPoint = found.filter((row) => typeof row.latitude === "number");
     if (withPoint.length) await upsertContent(supabase, withPoint);
-    for (const hid of hids) {
-      if (!foundIds.has(hid) || typeof found.find((item) => item.hid === hid)?.latitude !== "number") {
-        await markAbsent(hid);
-        absent += 1;
-      }
-    }
+    await markAbsent(hids.filter((hid) => !foundIds.has(hid) || typeof found.find((item) => item.hid === hid)?.latitude !== "number"));
     read += withPoint.length;
   }
   return { copied, read, absent, queued: plan.read.length };
