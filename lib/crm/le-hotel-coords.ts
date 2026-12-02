@@ -17,9 +17,16 @@ export type LeCoordPass = {
 
 type Point = { latitude: number; longitude: number };
 
+/** Nuit du rattrapage accéléré : 2 lectures par seconde au plus, 250 fiches, arrêt avant la fin de la fonction. */
+export const LE_COORD_BOOST_PER_RUN = 250;
+export const LE_COORD_BOOST_GAP_MS = 500;
+export const LE_COORD_BOOST_BUDGET_MS = 230_000;
+
 export type LeCoordDeps = {
   limit?: number;
   gapMs?: number;
+  /** Arrête le passage après ce temps, sans marquer la fiche en cours. */
+  budgetMs?: number;
   sleep?: (ms: number) => Promise<void>;
   listIds?: () => Promise<number[]>;
   read?: (id: number) => Promise<unknown>;
@@ -45,9 +52,13 @@ export async function fillMissingLeCoordinates(deps: LeCoordDeps = {}): Promise<
   const read = deps.read ?? readHotel;
   const write = deps.write ?? writePoint;
   const markAbsent = deps.markAbsent ?? markHotelAbsent;
+  const started = Date.now();
   let written = 0;
   let absent = 0;
   for (let index = 0; index < ids.length; index += 1) {
+    if (deps.budgetMs != null && Date.now() - started >= deps.budgetMs) {
+      return { written, absent, stopped: null, done: false };
+    }
     if (index > 0 && gapMs > 0) await wait(gapMs);
     const id = ids[index];
     try {
