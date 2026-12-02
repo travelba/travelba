@@ -3,6 +3,8 @@
  * jamais dans l’écran client. Aucun numéro de carte.
  */
 
+import { withGrossPaymentLinkPs } from "./hotel-arrival";
+
 export const HOTEL_DIRECT_FROM = "reservations@travelba.fr";
 
 export function outboundHotelRecipient(input: { live: boolean; hotelEmail: string | null; testInbox: string | null }) {
@@ -38,7 +40,7 @@ export function hotelRequestLetter(input: {
     ? "Le voyageur est membre Little Emperors. Merci de confirmer ce tarif et ces avantages, ou de nous indiquer le tarif que vous pouvez honorer, avant tout débit.\nThe guest is a Little Emperors member. Please confirm this rate and these benefits, or tell us the rate you can honour, before any charge.\n"
     : "";
   const ask = {
-    request: "Nous vous prions de bien vouloir confirmer la réservation et de nous adresser un lien de paiement.\nKindly confirm the reservation and send us a payment link.",
+    request: "Nous vous prions de bien vouloir confirmer la réservation et de nous adresser un lien de paiement brut.\nKindly confirm the reservation and send us a gross payment link.",
     chase: "Nous nous permettons de relancer notre demande, restée sans réponse.\nWe are following up on our request, which is still awaiting your reply.",
     cancel: "Nous vous prions d’annuler cette réservation.\nPlease cancel this reservation.",
     refund: "Nous vous prions d’annuler la réservation et de rembourser le montant sur la carte qui a réglé le lien.\nPlease cancel the reservation and refund the amount to the card that paid the link.",
@@ -79,7 +81,8 @@ export function hotelRequestLetter(input: {
   ]
     .filter((line) => line !== "")
     .join("\n");
-  return { subject: `${prefix}${subjectCore}`.slice(0, 180), text };
+  const letter = input.kind === "request" ? withGrossPaymentLinkPs(text) : text;
+  return { subject: `${prefix}${subjectCore}`.slice(0, 180), text: letter };
 }
 
 export function clientConfirmationDraft(input: { firstName: string; hotel: string; confirmation: string; dates: string; amount?: string }) {

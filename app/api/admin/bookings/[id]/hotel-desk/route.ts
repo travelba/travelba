@@ -255,6 +255,7 @@ export async function POST(request: Request, ctx: Ctx) {
       subject: body?.subject || "",
       body: body?.body || "",
       recipients: Array.isArray(body?.recipients) ? body.recipients : [],
+      cc: Array.isArray(body?.cc) ? body.cc.filter((value): value is string => typeof value === "string") : [],
       cardChoice,
       identityDocumentIds: body?.identityDocumentIds ? identityDocumentIds : undefined,
       clientCard: body?.clientCard || null,

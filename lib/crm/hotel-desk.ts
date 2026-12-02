@@ -1104,8 +1104,8 @@ function houseLetter(input: {
     lines.push(
       "",
       lang === "fr"
-        ? `Si la maison pouvait prendre en charge les notes (restaurant, spa), à hauteur de 500 € par nuit${total}, nous vous en serions très reconnaissants. Un lien de paiement ou une pré-autorisation à ce plafond nous irait parfaitement. Il ne serait pas nécessaire d'encaisser la chambre une seconde fois.`
-        : `If the house could look after the charges for dining and the spa, at 500 EUR per night${total}, we would be most grateful. A payment link or a pre-authorisation for this amount would suit us very well. There would be no need to charge the room a second time.`
+        ? `Si la maison pouvait prendre en charge les notes (restaurant, spa), à hauteur de 500 € par nuit${total}, nous vous en serions très reconnaissants. Un lien de paiement brut ou une pré-autorisation à ce plafond nous irait parfaitement. Il ne serait pas nécessaire d'encaisser la chambre une seconde fois.`
+        : `If the house could look after the charges for dining and the spa, at 500 EUR per night${total}, we would be most grateful. A gross payment link or a pre-authorisation for this amount would suit us very well. There would be no need to charge the room a second time.`
     );
   } else if (input.kind === "transfer") {
     lines.push(

@@ -37,6 +37,43 @@ export function replyAddresses(input: { from: string; originals: string[] }): Re
   return { to: [sender], cc: originals.filter((email) => email !== sender) };
 }
 
+/** Copies Little Emperors proposées sur chaque réponse, et cochées pour un lien de paiement MyLER. */
+export const MYLER_COPY_ADDRESSES = [
+  "myler.bookings@littleemperors.com",
+  "myler.reservations@littleemperors.com",
+] as const;
+
+export function isMylerCopyAddress(email: string) {
+  return (MYLER_COPY_ADDRESSES as readonly string[]).includes(email.trim().toLowerCase());
+}
+
+export function mylerRoster() {
+  return [
+    { email: MYLER_COPY_ADDRESSES[0], firstName: "MyLER", lastName: "Bookings", role: "Little Emperors" },
+    { email: MYLER_COPY_ADDRESSES[1], firstName: "MyLER", lastName: "Reservations", role: "Little Emperors" },
+  ];
+}
+
+export function withMylerRoster<T extends { email: string }>(people: T[]) {
+  const next = [...people];
+  for (const person of mylerRoster()) {
+    if (!next.some((row) => row.email.trim().toLowerCase() === person.email)) next.push(person as unknown as T);
+  }
+  return next;
+}
+
+/** Adresses MyLER déjà présentes dans le fil : elles sont cochées, les autres restent libres. */
+export function mylerAlreadyInThread(parties: ThreadParty[]) {
+  const seen = new Set<string>();
+  for (const party of parties) {
+    for (const raw of [party.from, ...(party.to || []), ...(party.cc || [])]) {
+      const clean = cleanRecipients([raw || ""])[0] || "";
+      if (isMylerCopyAddress(clean)) seen.add(clean);
+    }
+  }
+  return MYLER_COPY_ADDRESSES.filter((email) => seen.has(email));
+}
+
 const SUPPLIER_SKIP = /little-?emperors|expedia|taap/i;
 const AUTO_LOCAL = /^(mailer-daemon|postmaster|mail-daemon|noreply|no-reply|donotreply|notifications?)$/i;
 
@@ -67,6 +104,21 @@ export function supplierAddress(email: string, exclude: string[] = []) {
   const skipped = new Set(cleanRecipients(exclude));
   if (skipped.has(clean)) return "";
   return clean;
+}
+
+/**
+ * Adresse qui part vraiment. Une copie MyLER cochée par l’agence reste,
+ * même si Little Emperors n’est pas un contact d’hôtel.
+ */
+export function deliverableAddress(email: string, exclude: string[] = [], posted?: ReadonlySet<string>) {
+  const clean = cleanRecipients([email])[0] || "";
+  if (!clean) return "";
+  if (posted?.has(clean) && isMylerCopyAddress(clean)) {
+    const skipped = new Set(cleanRecipients(exclude));
+    if (skipped.has(clean) || agencyAddress(clean)) return "";
+    return clean;
+  }
+  return supplierAddress(clean, exclude);
 }
 
 export function partiesFromThreadRows(rows: StoredThreadParty[]): ThreadParty[] {
@@ -261,6 +313,40 @@ export function threadingHeaders(input: { messageId: string; references?: string
     chain.push(item);
   }
   return { "In-Reply-To": id, References: chain.join(" ") };
+}
+
+/** Les en-têtes lus chez Gmail, sinon ceux déjà enregistrés. Rien si les deux manquent. */
+export function chooseThreadingHeaders(input: {
+  fetched?: { messageId?: string | null; references?: string | null; inReplyTo?: string | null } | null;
+  stored?: { messageId?: string | null; references?: string | null; inReplyTo?: string | null } | null;
+}): ThreadingHeaders | null {
+  const fetched = input.fetched?.messageId
+    ? threadingHeaders({
+        messageId: input.fetched.messageId,
+        references: input.fetched.references || "",
+        inReplyTo: input.fetched.inReplyTo || "",
+      })
+    : null;
+  if (fetched) return fetched;
+  if (!input.stored?.messageId) return null;
+  return threadingHeaders({
+    messageId: input.stored.messageId,
+    references: input.stored.references || "",
+    inReplyTo: input.stored.inReplyTo || "",
+  });
+}
+
+/** Recherches pour retrouver le message quand l’identifiant Gmail n’est pas dans cette boîte. */
+export function threadingSearchQueries(input: { messageId?: string | null; subject?: string | null; from?: string | null }) {
+  const queries: string[] = [];
+  const raw = (input.messageId || "").trim();
+  const rfc = raw.includes("@") ? raw.replace(/^<|>$/g, "") : "";
+  if (rfc && !/[\s"]/.test(rfc)) queries.push(`rfc822msgid:${rfc}`);
+  const subject = (input.subject || "").replace(/["\\]/g, "").trim().slice(0, 180);
+  const from = cleanRecipients([input.from || ""])[0] || "";
+  if (subject && from) queries.push(`subject:"${subject}" from:${from}`);
+  else if (subject) queries.push(`subject:"${subject}"`);
+  return queries;
 }
 
 /** Lien vers le bureau de l’hôtel, le brouillon de réponse déjà ouvert. */

@@ -489,3 +489,26 @@ export function decodeGmailPushBody(
     return null;
   }
 }
+
+/** Boîtes où un fil hôtel peut vivre. Les identifiants Gmail ne se partagent pas d’une boîte à l’autre. */
+export const AGENCY_GMAIL_MAILBOXES = [
+  "contact@travelba.fr",
+  "reservations@travelba.fr",
+  "support@travelba.fr",
+  "benjamin@travelba.fr",
+] as const;
+
+/** La boîte impersonnée d’abord, puis les autres, sans doublon. */
+export function mailboxSubjects(primary: string, extras: readonly string[] = AGENCY_GMAIL_MAILBOXES) {
+  const seen = new Set<string>();
+  const out: string[] = [];
+  const add = (value: string) => {
+    const email = value.trim().toLowerCase();
+    if (!email.includes("@") || seen.has(email)) return;
+    seen.add(email);
+    out.push(email);
+  };
+  add(primary);
+  for (const extra of extras) add(extra);
+  return out;
+}

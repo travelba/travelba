@@ -5,6 +5,7 @@ import { useRouter } from "next/navigation";
 import { HotelMailTo } from "@/components/admin/HotelMailTo";
 import { ConfirmAction } from "@/components/crm/ConfirmAction";
 import type { DeskRosterPerson } from "@/lib/crm/hotel-desk";
+import { withMylerRoster } from "@/lib/crm/mail-reply";
 
 const fieldClass =
   "w-full rounded-xl border border-[#d9d1c3] bg-[#faf9f6] px-3 py-2.5 text-sm text-[#0B192C] outline-none transition placeholder:text-[#3d4654] focus:border-[#0B192C] focus:bg-white";
@@ -45,11 +46,9 @@ export function HotelFollowUp({
   const [body, setBody] = useState(initialBody);
   const [selected, setSelected] = useState(recipients);
   const [copied, setCopied] = useState(ccRecipients);
-  const [error, setError] = useState<string | null>(null);
-  const showCopy = ccRecipients.length > 0 || (reply && people.length > 1);
+  const offered = withMylerRoster(people);
 
   async function send() {
-    setError(null);
     const res = await fetch(`/api/admin/bookings/${bookingId}/hotel-desk`, {
       method: "POST",
       headers: { "content-type": "application/json" },
@@ -80,11 +79,7 @@ export function HotelFollowUp({
       ),
     });
     const json = (await res.json().catch(() => null)) as { error?: string } | null;
-    if (!res.ok) {
-      const message = json?.error || (reply ? "La réponse n’a pas pu partir." : "La relance n’a pas pu partir.");
-      setError(message);
-      return message;
-    }
+    if (!res.ok) return json?.error || (reply ? "La réponse n’a pas pu partir." : "La relance n’a pas pu partir.");
     onClose();
     router.refresh();
   }
@@ -102,23 +97,21 @@ export function HotelFollowUp({
           : "Même fil. Les personnes apparues dans le fil sont en copie. Rien ne part avant la confirmation."}
       </p>
       <HotelMailTo
-        people={people}
+        people={offered}
         selected={selected}
         onChange={setSelected}
         fieldClassName={fieldClass}
         legend={reply ? "À" : "Destinataires"}
         hint={reply ? "La réponse part à ces adresses." : "Le message part seulement vers les adresses cochées."}
       />
-      {showCopy ? (
-        <HotelMailTo
-          people={people}
-          selected={copied}
-          onChange={setCopied}
-          fieldClassName={fieldClass}
-          legend="Copie"
-          hint="Ces adresses reçoivent la copie. Une personne du fil reste dans le message."
-        />
-      ) : null}
+      <HotelMailTo
+        people={offered}
+        selected={copied}
+        onChange={setCopied}
+        fieldClassName={fieldClass}
+        legend="Copie"
+        hint="Ces adresses reçoivent la copie. Little Emperors n’est coché que s’il est déjà dans le fil."
+      />
       <label className="block text-xs font-semibold text-[#0B192C]">
         Objet
         <input className={`${fieldClass} mt-1`} value={subject} onChange={(event) => setSubject(event.target.value)} />
@@ -127,11 +120,6 @@ export function HotelFollowUp({
         Message
         <textarea className={`${fieldClass} mt-1 min-h-40`} value={body} onChange={(event) => setBody(event.target.value)} />
       </label>
-      {error ? (
-        <p role="alert" className="text-sm text-red-700">
-          {error}
-        </p>
-      ) : null}
       <div className="flex flex-wrap items-center gap-2">
         <ConfirmAction
           label={reply ? "Envoyer la réponse" : "Envoyer la relance"}

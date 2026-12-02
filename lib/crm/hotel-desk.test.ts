@@ -109,12 +109,14 @@ test("le lien de paiement cite le brut Little Emperors, pas le prix de vente", (
   });
   assert.match(link.body, /215,78 EUR/);
   assert.match(link.body, /montant brut de la réservation, tel qu'indiqué sur la confirmation, est de 215,78 EUR/);
-  assert.match(link.body, /lien de paiement pour ce montant brut de 215,78 EUR/);
+  assert.match(link.body, /lien de paiement brut pour ce montant brut de 215,78 EUR/);
+  assert.match(link.body, /please send us the gross payment link for this booking$/);
   assert.doesNotMatch(link.body, /315/);
   const quiet = hotelDeskDraft({ ...base, kind: "payment_link", item });
   assert.doesNotMatch(quiet.body, /montant/);
   assert.doesNotMatch(quiet.body, /315/);
-  assert.match(quiet.body, /lien de paiement de cette réservation/);
+  assert.match(quiet.body, /lien de paiement brut de cette réservation/);
+  assert.match(quiet.body, /please send us the gross payment link for this booking$/);
 });
 
 test("brouillon français : lien, full credit sans numéro, tous les contacts", () => {
@@ -895,8 +897,10 @@ test("répondre réutilise l’envoi et relie ce message", () => {
   const fn = src.slice(start, end);
   assert.ok(start >= 0 && end > start);
   assert.match(fn, /deliverHotelMail/);
-  assert.match(fn, /threadingHeaders/);
-  assert.match(fn, /gmailHeaderValues/);
+  assert.match(fn, /replyThreadingHeaders/);
+  assert.match(fn, /readMessageThreading/);
+  assert.match(src, /chooseThreadingHeaders/);
+  assert.match(src, /gmailMailboxSubjects/);
   assert.match(fn, /addressWithAppearedContacts/);
   assert.doesNotMatch(fn, /follow_up_count/);
   const form = readFileSync(join(process.cwd(), "components/admin/HotelFollowUp.tsx"), "utf8");
@@ -1455,6 +1459,13 @@ test("Autre demande suit Concierge et coche le destinataire prévu", async () =>
   }
 });
 
+function checkedNear(html: string, email: string, which: "first" | "last" = "first") {
+  const at = which === "last" ? html.lastIndexOf(email) : html.indexOf(email);
+  const start = html.lastIndexOf("<input", at);
+  const end = html.indexOf(">", start);
+  return html.slice(start, end).includes("checked");
+}
+
 test("la relance montre en copie une personne apparue dans le fil", async () => {
   const nodeRequire = createRequire(import.meta.url);
   const Module = nodeRequire("module") as { _load: (...args: unknown[]) => unknown };
@@ -1485,7 +1496,12 @@ test("la relance montre en copie une personne apparue dans le fil", async () => 
     assert.match(html, /Les personnes apparues dans le fil sont en copie/);
     assert.match(html, /Copie/);
     assert.match(html, /achraf@sofitel\.test/);
+    assert.match(html, /myler\.bookings@littleemperors\.com/);
+    assert.match(html, /myler\.reservations@littleemperors\.com/);
     assert.match(html, /checked/);
+    assert.equal(checkedNear(html, "myler.bookings@littleemperors.com"), false);
+    assert.equal(checkedNear(html, "myler.reservations@littleemperors.com", "last"), false);
+    assert.equal(checkedNear(html, "achraf@sofitel.test", "last"), true);
     assert.equal(html.includes("Envoyer la relance"), true);
   } finally {
     Module._load = load;

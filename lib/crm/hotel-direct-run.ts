@@ -19,6 +19,7 @@ import {
   type StayEvent,
 } from "@/lib/crm/hotel-direct";
 import { clientConfirmationDraft, hotelRequestLetter, outboundHotelRecipient, HOTEL_DIRECT_FROM } from "@/lib/crm/hotel-direct-mail";
+import { MYLER_COPY_ADDRESSES } from "@/lib/crm/mail-reply";
 import { autonomousArrivalChannel, type HotelAutoNoticeFacts, type HotelAutoNoticeKind } from "@/lib/crm/hotel-auto";
 import { queueHotelAutoNotice } from "@/lib/crm/hotel-auto-run";
 import { siteConfig } from "@/lib/site";
@@ -152,12 +153,19 @@ async function hotelEmail(admin: Admin, hotelName: string) {
   return (reservation || any)?.email?.trim().toLowerCase() || null;
 }
 
-async function sendMail(input: { to: string; subject: string; text: string }) {
+async function sendMail(input: { to: string; subject: string; text: string; cc?: string[] }) {
   const key = process.env.RESEND_API_KEY?.trim();
   if (!key) return false;
   const from = process.env.CONTACT_FROM_EMAIL?.trim() || HOTEL_DIRECT_FROM;
   const { Resend } = await import("resend");
-  const result = await new Resend(key).emails.send({ from, to: input.to, subject: input.subject, text: input.text });
+  const copy = (input.cc || []).filter((email) => email.includes("@") && email !== input.to);
+  const result = await new Resend(key).emails.send({
+    from,
+    to: input.to,
+    cc: copy.length ? copy : undefined,
+    subject: input.subject,
+    text: input.text,
+  });
   return !result.error;
 }
 
@@ -422,7 +430,7 @@ async function runEffects(input: {
   lastName: string;
   bookingId: string | null;
   clientEmail?: string | null;
-  sendMail?: (input: { to: string; subject: string; text: string }) => Promise<boolean>;
+  sendMail?: (input: { to: string; subject: string; text: string; cc?: string[] }) => Promise<boolean>;
 }) {
   for (const effect of input.effects) {
     if (effect.type === "mail") {
@@ -450,7 +458,11 @@ async function runEffects(input: {
         await remember(input.admin, input.stayId, "system", "e-mail", "Aucun envoi", effect.key);
         continue;
       }
-      const sent = await sendMail({ to: routed.to, subject: letter.subject, text: letter.text }).catch(() => false);
+      const cc =
+        effect.kind === "request" && input.stay.partnerRate && input.live && !routed.redirected
+          ? [...MYLER_COPY_ADDRESSES]
+          : undefined;
+      const sent = await sendMail({ to: routed.to, subject: letter.subject, text: letter.text, cc }).catch(() => false);
       if (!sent) input.stay.keys = input.stay.keys.filter((key) => key !== effect.key);
       await remember(
         input.admin,
@@ -686,7 +698,7 @@ async function placeLeStay(input: {
   companions: string[][];
   now: string;
   fetchImpl?: typeof fetch;
-  sendMail?: (input: { to: string; subject: string; text: string }) => Promise<boolean>;
+  sendMail?: (input: { to: string; subject: string; text: string; cc?: string[] }) => Promise<boolean>;
   secretsSleep?: (ms: number) => Promise<void>;
   onPhase?: (phase: "hotel" | "stay") => void;
 }): Promise<
@@ -1319,7 +1331,7 @@ export async function openDirectStay(input: {
   deps?: {
     admin?: Admin;
     fetchImpl?: typeof fetch;
-    sendMail?: (input: { to: string; subject: string; text: string }) => Promise<boolean>;
+    sendMail?: (input: { to: string; subject: string; text: string; cc?: string[] }) => Promise<boolean>;
     secretsSleep?: (ms: number) => Promise<void>;
   };
   onPhase?: (phase: "hotel" | "stay") => void;

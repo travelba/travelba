@@ -790,16 +790,25 @@ export function welcomeRequest(lang: "fr" | "en") {
     : "If the house could have the room prepared, with a welcome note, we would be most grateful for the attention. An upgrade, should it be possible on arrival, would mean a great deal to our client.";
 }
 
+export const GROSS_PAYMENT_LINK_PS =
+  "PS: We are a myLER, the booking was made through Little Emperors platform (in copy), please send us the gross payment link for this booking";
+
+/** Le PS exact, une seule fois, en dernière ligne. */
+export function withGrossPaymentLinkPs(text: string) {
+  if (text.includes(GROSS_PAYMENT_LINK_PS)) return text.trim();
+  return `${text.replace(/\s+$/, "")}\n\n${GROSS_PAYMENT_LINK_PS}`;
+}
+
 export function paymentLinkAsk(lang: "fr" | "en", amount?: string | null) {
   const shown = (amount || "").trim();
   if (lang === "fr") {
     return shown
-      ? `Pourriez-vous nous adresser le lien de paiement pour ce montant brut de ${shown} ? Nous vous en serions très reconnaissants.`
-      : "Si vous pouviez nous adresser le lien de paiement de cette réservation, nous vous en serions très reconnaissants.";
+      ? `Pourriez-vous nous adresser le lien de paiement brut pour ce montant brut de ${shown} ? Nous vous en serions très reconnaissants.`
+      : "Si vous pouviez nous adresser le lien de paiement brut de cette réservation, nous vous en serions très reconnaissants.";
   }
   return shown
-    ? `Could you please send us the payment link for this gross amount of ${shown}? We would be most grateful.`
-    : "If you could send us the payment link for this reservation, we would be most grateful.";
+    ? `Could you please send us the gross payment link for this gross amount of ${shown}? We would be most grateful.`
+    : "If you could send us the gross payment link for this reservation, we would be most grateful.";
 }
 
 export function paymentLinkCharge(lang: "fr" | "en", amount?: string | null) {
@@ -826,7 +835,9 @@ function isPaymentAsk(line: string) {
     value.startsWith("Si vous pouviez nous adresser le lien de paiement") ||
     value.startsWith("Pourriez-vous nous adresser le lien de paiement") ||
     value.startsWith("If you could send us the payment link") ||
-    value.startsWith("Could you please send us the payment link")
+    value.startsWith("If you could send us the gross payment link") ||
+    value.startsWith("Could you please send us the payment link") ||
+    value.startsWith("Could you please send us the gross payment link")
   );
 }
 
@@ -926,7 +937,7 @@ export function linkRequestMail(input: {
   const lines = [...frame.open, "", stay];
   if (input.amount) lines.push(grossAmountLine(input.lang, input.amount));
   lines.push("", request, "", ...frame.close);
-  return { subject, text: lines.join("\n") };
+  return { subject, text: withGrossPaymentLinkPs(lines.join("\n")) };
 }
 
 function showGuestName(guest: string | null | undefined) {

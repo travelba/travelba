@@ -4,15 +4,20 @@ import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { InboundReplies } from "../../components/admin/InboundReplies";
 import {
+  chooseThreadingHeaders,
+  deliverableAddress,
   hotelContactsToAdd,
   includeAppearedContacts,
+  mylerAlreadyInThread,
   replyAddresses,
   replyDraftBody,
   replyHref,
   replyQuote,
   threadPartyAddresses,
   threadingHeaders,
+  threadingSearchQueries,
 } from "./mail-reply";
+import { mailboxSubjects } from "./gmail-parse";
 
 test("la réponse part à l’expéditeur et copie les autres destinataires", () => {
   assert.deepEqual(
@@ -101,6 +106,43 @@ test("la citation reprend le message, sans carte", () => {
   assert.equal(body.includes("Carte"), false);
   assert.match(body, /Bien à vous,\n\nTravel Business Agency$/);
   assert.equal(replyQuote(""), "");
+});
+
+test("une copie MyLER cochée part, une adresse Little Emperors non cochée non", () => {
+  const posted = new Set(["myler.bookings@littleemperors.com"]);
+  assert.equal(deliverableAddress("myler.bookings@littleemperors.com", [], posted), "myler.bookings@littleemperors.com");
+  assert.equal(deliverableAddress("myler.reservations@littleemperors.com", [], posted), "");
+  assert.equal(deliverableAddress("bookings@littleemperors.com", [], posted), "");
+  assert.equal(deliverableAddress("desk@hotel.test", ["guest@client.test"]), "desk@hotel.test");
+  assert.deepEqual(
+    mylerAlreadyInThread([{ cc: ["Myler.Reservations@littleemperors.com"], to: ["desk@hotel.test"] }]),
+    ["myler.reservations@littleemperors.com"]
+  );
+});
+
+test("le fil se relie par les en-têtes lus, sinon par ceux déjà enregistrés", () => {
+  assert.deepEqual(
+    chooseThreadingHeaders({
+      fetched: { messageId: "hotel@edition.test" },
+      stored: { messageId: "ancien@travelba.fr" },
+    }),
+    { "In-Reply-To": "<hotel@edition.test>", References: "<hotel@edition.test>" }
+  );
+  assert.deepEqual(chooseThreadingHeaders({ stored: { messageId: "<ancien@travelba.fr>" } }), {
+    "In-Reply-To": "<ancien@travelba.fr>",
+    References: "<ancien@travelba.fr>",
+  });
+  assert.equal(chooseThreadingHeaders({}), null);
+  assert.deepEqual(threadingSearchQueries({ messageId: "<abc@hotel.test>", subject: 'Re: "Lien"', from: "Stay <stay@hotel.test>" }), [
+    "rfc822msgid:abc@hotel.test",
+    'subject:"Re: Lien" from:stay@hotel.test',
+  ]);
+  assert.deepEqual(mailboxSubjects("Benjamin@travelba.fr"), [
+    "benjamin@travelba.fr",
+    "contact@travelba.fr",
+    "reservations@travelba.fr",
+    "support@travelba.fr",
+  ]);
 });
 
 test("In-Reply-To vise ce message et References garde la chaîne", () => {

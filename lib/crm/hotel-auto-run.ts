@@ -25,6 +25,7 @@ import {
 } from "./hotel-auto";
 import { hotelSendTooSoon } from "./hotel-desk";
 import { formatArrivalAmount, hotelLanguage, linkRequestMail } from "./hotel-arrival";
+import { MYLER_COPY_ADDRESSES } from "./mail-reply";
 import { productionOnlySecret } from "./preview-secrets";
 import { siteConfig } from "../site";
 
@@ -188,14 +189,16 @@ export function agencyNoticeInbox() {
   return (process.env.CONTACT_TO_EMAIL || siteConfig.contactEmail || "").trim();
 }
 
-export async function deliverAgencyNotice(input: { to: string; subject: string; text: string }) {
+export async function deliverAgencyNotice(input: { to: string; subject: string; text: string; cc?: string[] }) {
   const apiKey = productionOnlySecret(process.env.RESEND_API_KEY);
   if (!apiKey || !input.to.includes("@")) return false;
   if (PAN_RUN.test(`${input.subject}\n${input.text}`)) return false;
   const { Resend } = await import("resend");
+  const copy = (input.cc || []).map((email) => email.trim()).filter((email) => email.includes("@") && email !== input.to);
   const result = await new Resend(apiKey).emails.send({
     from: `${siteConfig.name} <${process.env.CONTACT_FROM_EMAIL || "onboarding@resend.dev"}>`,
     to: [input.to],
+    cc: copy.length ? copy : undefined,
     subject: input.subject,
     text: input.text,
   });
@@ -224,7 +227,8 @@ export async function sendAutonomousPayRequest(
     lastRelanceAt: string | null;
     relanceCount: number;
     now: Date;
-    deliver?: (mail: { to: string; subject: string; text: string }) => Promise<boolean>;
+    littleEmperors?: boolean;
+    deliver?: (mail: { to: string; subject: string; text: string; cc?: string[] }) => Promise<boolean>;
   }
 ) {
   if (
@@ -269,7 +273,8 @@ export async function sendAutonomousPayRequest(
   }
   const claimed = await claimArrivalRequest(admin, input);
   if (!claimed) return { sent: false, note: "Cette demande vient d’être envoyée." };
-  const sent = await input.deliver({ to: target.to, subject: letter.subject, text: letter.text }).catch(() => false);
+  const cc = input.littleEmperors && live && !target.redirected ? [...MYLER_COPY_ADDRESSES] : undefined;
+  const sent = await input.deliver({ to: target.to, subject: letter.subject, text: letter.text, cc }).catch(() => false);
   if (!sent) {
     await releaseArrivalRequest(admin, input);
     return { sent: false, note: "L’envoi n’a pas abouti." };

@@ -11,11 +11,11 @@ import { PrecheckPack } from "@/components/admin/PrecheckPack";
 import { hotelDisplayName } from "@/lib/crm/carnet";
 import { shownPersonName } from "@/lib/crm/identity";
 import { classificationStillHolds } from "@/lib/crm/hotel-courrier-board";
-import { applyHotelSalutation, bookingToken, ensureHotelMailIdentity, followUpSubject, hotelMailSubjectKey, hotelSendDefaults, hotelSendPeople, hotelStayChecklist, hotelThread, signHotelLetter, type DeskRosterPerson, type HotelMailPiece, type HotelThreadTurn } from "@/lib/crm/hotel-desk";
+import { applyHotelSalutation, bookingToken, ensureHotelMailIdentity, followUpSubject, hotelDeskChannel, hotelMailSubjectKey, hotelSendDefaults, hotelSendPeople, hotelStayChecklist, hotelThread, signHotelLetter, type DeskRosterPerson, type HotelMailPiece, type HotelThreadTurn } from "@/lib/crm/hotel-desk";
 import { applyPaymentLinkChoice, formatArrivalAmount, hotelLanguage, principalGuest } from "@/lib/crm/hotel-arrival";
 import { hotelContact } from "@/lib/crm/hotel-contact";
 import { followUpBody } from "@/lib/crm/mail-followup";
-import { partiesFromThreadRows, replyAddresses, replyDraftBody, threadPartyAddresses } from "@/lib/crm/mail-reply";
+import { isMylerCopyAddress, mylerAlreadyInThread, mylerRoster, partiesFromThreadRows, replyAddresses, replyDraftBody, threadPartyAddresses, type ThreadParty } from "@/lib/crm/mail-reply";
 import { precheckParty } from "@/lib/crm/hotel-precheck";
 import { HOTEL_DESK_KINDS, type CrmBookingItem, type CrmBookingTraveler, type CrmHotelMessage, type CrmHotelRequest, type CrmHotelThreadMessage, type CrmTravelDocument, type HotelDeskKind } from "@/lib/crm/types";
 
@@ -429,12 +429,19 @@ function HotelDeskEditor({
   const people = hotelSendPeople(item, row ? [row] : []);
   const letterLang = hotelLanguage(hotelContact(item).country);
   const initialRecipients = row ? hotelSendDefaults(item, [row]) : [];
+  const littleEmperors = Boolean(row && row.kind === "payment_link" && hotelDeskChannel(item) === "little_emperors");
+  const storedCopy = initialRecipients.filter((email) => isMylerCopyAddress(email));
+  const storedTo = initialRecipients.filter((email) => !isMylerCopyAddress(email));
   const [subject, setSubject] = useState(row?.subject || "");
   const [body, setBody] = useState(() =>
     signHotelLetter(applyHotelSalutation(row?.body || "", letterLang, people, initialRecipients), signatory)
   );
   const [picked, setPicked] = useState<string[] | null>(null);
-  const recipients = picked ?? initialRecipients;
+  const recipients = picked ?? storedTo;
+  const [copied, setCopied] = useState<string[] | null>(null);
+  const copy =
+    copied ??
+    (littleEmperors && !row?.edited ? mylerRoster().map((person) => person.email) : storedCopy);
   const [chargeCard, setChargeCard] = useState(row?.card_choice === "pliant");
   const paymentAmount =
     printedAmount && printedAmount.cents > 0
@@ -456,6 +463,7 @@ function HotelDeskEditor({
       subject,
       body,
       recipients: next,
+      cc: row!.kind === "payment_link" ? copy : [],
       cardChoice,
       identityDocumentIds: row!.kind === "precheckin" ? pieces : undefined,
     });
@@ -536,6 +544,16 @@ function HotelDeskEditor({
         }}
         fieldClassName={letterFieldClass}
       />
+      {row.kind === "payment_link" ? (
+        <HotelMailTo
+          people={mylerRoster()}
+          selected={copy}
+          onChange={setCopied}
+          fieldClassName={letterFieldClass}
+          legend="Copie"
+          hint="Little Emperors, en copie. Coché pour une réservation Little Emperors, tant que le brouillon n’a pas été enregistré."
+        />
+      ) : null}
       <label className="block text-xs font-semibold text-[#0B192C]">
         Objet
         <input className={`${letterFieldClass} mt-1`} value={subject} onChange={(event) => setSubject(event.target.value)} />
@@ -604,14 +622,16 @@ function replyPartiesFor(
   const reply = turn.reply;
   const from = reply ? replySender(reply, thread, requests, messages, attached) : "";
   const originals = replyOriginals(item, requests, messages, reply);
+  const parties = partiesForSubject(item.id, turn.subject, thread);
   const addresses = threadPartyAddresses({
     mode: "reply",
     from,
     originals,
-    parties: partiesForSubject(item.id, turn.subject, thread),
+    parties,
   });
   const base = addresses.to.length ? addresses : replyAddresses({ from, originals });
-  return { ...base, people: withPartyPeople(hotelSendPeople(item, requests, messages), [...base.to, ...base.cc]) };
+  const cc = mergeMylerCopy(base.cc, base.to, parties);
+  return { to: base.to, cc, people: withPartyPeople(hotelSendPeople(item, requests, messages), [...base.to, ...cc]) };
 }
 
 function relancePartiesFor(
@@ -623,13 +643,20 @@ function relancePartiesFor(
 ) {
   const relance = turn.relance;
   const originals = relance ? relanceRecipients(item, requests, messages, relance) : [];
+  const parties = partiesForSubject(item.id, turn.subject, thread);
   const addresses = threadPartyAddresses({
     mode: "followup",
     originals,
-    parties: partiesForSubject(item.id, turn.subject, thread),
+    parties,
   });
   const to = addresses.to.length ? addresses.to : originals;
-  return { to, cc: addresses.cc, people: withPartyPeople(hotelSendPeople(item, requests, messages), [...to, ...addresses.cc]) };
+  const cc = mergeMylerCopy(addresses.cc, to, parties);
+  return { to, cc, people: withPartyPeople(hotelSendPeople(item, requests, messages), [...to, ...cc]) };
+}
+
+function mergeMylerCopy(cc: string[], to: string[], parties: ThreadParty[]) {
+  const seen = new Set([...to, ...cc].map((email) => email.toLowerCase()));
+  return [...cc, ...mylerAlreadyInThread(parties).filter((email) => !seen.has(email))];
 }
 
 function replySender(
@@ -678,6 +705,7 @@ async function post(
     subject: string;
     body: string;
     recipients: string[];
+    cc?: string[];
     cardChoice: "pliant" | "client" | null;
     identityDocumentIds?: string[];
     clientCard?: File | null;
@@ -690,6 +718,7 @@ async function post(
     subject: extra?.subject ?? row.subject,
     body: extra?.body ?? row.body,
     recipients: extra?.recipients ?? row.recipients,
+    cc: extra?.cc ?? [],
     cardChoice: extra?.cardChoice ?? row.card_choice,
     identityDocumentIds: extra?.identityDocumentIds,
   };
@@ -704,6 +733,7 @@ async function post(
           form.set("subject", fields.subject);
           form.set("body", fields.body);
           form.set("recipients", JSON.stringify(fields.recipients));
+          form.set("cc", JSON.stringify(fields.cc));
           form.set("cardChoice", fields.cardChoice || "");
           form.set("identityDocumentIds", JSON.stringify(fields.identityDocumentIds || []));
           form.set("clientCard", extra.clientCard as File);
