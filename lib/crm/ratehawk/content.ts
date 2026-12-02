@@ -237,8 +237,7 @@ export async function fillMissingCoordinates(
   supabase: SupabaseClient,
   post: typeof etgPost,
   config: RatehawkConfig,
-  budgetMs = COORD_BACKFILL_BUDGET_MS,
-  options: { limit?: number; gapMs?: number; sleep?: (ms: number) => Promise<void> } = {}
+  budgetMs = COORD_BACKFILL_BUDGET_MS
 ) {
   const db = supabase as unknown as MissingDb;
   const { data, error } = await db
@@ -247,7 +246,7 @@ export async function fillMissingCoordinates(
     .is("latitude", null)
     .or("raw->>coord_absent.is.null,raw->>coord_absent.eq.false")
     .order("hid")
-    .limit(options.limit ?? COORD_BACKFILL_LIMIT);
+    .limit(COORD_BACKFILL_LIMIT);
   if (error) throw new Error(error.message);
   const rows = data || [];
   const plan = planCoordinateBackfill(rows);
@@ -263,7 +262,6 @@ export async function fillMissingCoordinates(
   const rawByHid = new Map(rows.map((row) => [Number(row.hid), row.raw]));
   const started = Date.now();
   let read = 0;
-  let absent = 0;
   const batch = config.environment === "sandbox" ? CONTENT_CHUNK : SYNC_CHUNK;
   const markAbsent = async (hid: number) => {
     const previous = rawByHid.get(hid);
@@ -272,7 +270,6 @@ export async function fillMissingCoordinates(
     if (updateError) throw new Error(updateError.message);
   };
   for (let offset = 0; offset < plan.read.length && Date.now() - started < budgetMs; offset += batch) {
-    if (offset > 0 && options.gapMs) await (options.sleep ?? ((ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms))))(options.gapMs);
     const hids = plan.read.slice(offset, offset + batch);
     const call = await post(
       "/api/content/v1/hotel_content_by_ids/",
@@ -289,14 +286,11 @@ export async function fillMissingCoordinates(
     const withPoint = found.filter((row) => typeof row.latitude === "number");
     if (withPoint.length) await upsertContent(supabase, withPoint);
     for (const hid of hids) {
-      if (!foundIds.has(hid) || typeof found.find((item) => item.hid === hid)?.latitude !== "number") {
-        await markAbsent(hid);
-        absent += 1;
-      }
+      if (!foundIds.has(hid) || typeof found.find((item) => item.hid === hid)?.latitude !== "number") await markAbsent(hid);
     }
     read += withPoint.length;
   }
-  return { copied, read, absent, queued: plan.read.length };
+  return { copied, read };
 }
 
 async function upsertContent(supabase: SupabaseClient, rows: Record<string, unknown>[]) {

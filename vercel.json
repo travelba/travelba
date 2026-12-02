@@ -84,11 +84,7 @@
     },
     {
       "path": "/api/cron/le-hotel-coords",
-      "schedule": "*/5 * * * *"
-    },
-    {
-      "path": "/api/cron/ratehawk-gps",
-      "schedule": "2,7,12,17,22,27,32,37,42,47,52,57 * * * *"
+      "schedule": "46 * * * *"
     },
     {
       "path": "/api/cron/club-new-year",
