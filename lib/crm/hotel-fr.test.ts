@@ -93,6 +93,7 @@ test("la chambre et le tarif se lisent sans programme fournisseur", () => {
   assert.match(facts.outlook, /balcon/);
   assert.equal(roomFacts({ name: "Chambre", description: "Calme." }).area, "");
   assert.equal(roomFacts({ bed: "2 Doubles" }).bed, "lits doubles");
+  assert.equal(clientRateTitle("Expedia"), "Expedia");
   assert.equal(clientRateTitle("Marriott Luminous"), "Meilleur tarif disponible");
   assert.equal(clientRateTitle("Best Available Rate"), "Meilleur tarif disponible");
   assert.equal(clientRateTitle("Public"), "Meilleur tarif disponible");

@@ -607,6 +607,7 @@ export function roomFacts(input: { name?: string; description?: string; size?: s
 /** Le nom du tarif, en français, sans programme qui désigne un fournisseur. */
 export function clientRateTitle(value: string) {
   const raw = value.replace(/\s+/g, " ").trim();
+  if (/^expedia$/i.test(raw)) return "Expedia";
   if (/\bsaver\b/i.test(raw)) return "Tarif économique";
   if (!raw || PROGRAM.test(raw) || /^public$/i.test(raw)) return /préférentiel|preferential|member/i.test(raw) ? "Tarif préférentiel" : "Meilleur tarif disponible";
   const french = frenchHotelLine(raw);
