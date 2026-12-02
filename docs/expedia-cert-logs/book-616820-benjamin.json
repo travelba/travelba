@@ -1,0 +1,136 @@
+{
+  "profileId": "616820",
+  "ok": true,
+  "reason": "",
+  "exchanges": [
+    {
+      "profileId": "616820",
+      "step": "shop",
+      "method": "GET",
+      "path": "/v3/properties/availability",
+      "status": 200,
+      "request": {
+        "query": "checkin=2027-01-15&checkout=2027-01-17&currency=EUR&country_code=FR&language=fr-FR&occupancy=2&property_id=1585328&rate_plan_count=8&partner_point_of_sale=B2B_VCC_SA_PKG_MOD_CORP&payment_terms=PREPAY_VCC&sales_channel=agent_tool&rate_option=member&sales_environment=hotel_package&travel_purpose=leisure&filter=expedia_collect",
+        "profile": "616820",
+        "channel": "agent_tool",
+        "environment": "hotel_package"
+      },
+      "response": {
+        "total": "477.46",
+        "currency": "EUR",
+        "member": false,
+        "mobile": false,
+        "package": true,
+        "refundable": false,
+        "due": null,
+        "status": 200,
+        "priceCheck": true
+      }
+    },
+    {
+      "profileId": "616820",
+      "step": "price_check",
+      "method": "GET",
+      "path": "/price_check",
+      "status": 200,
+      "request": {
+        "test": null
+      },
+      "response": {
+        "status": "available",
+        "http": 200
+      }
+    },
+    {
+      "profileId": "616820",
+      "step": "book",
+      "method": "POST",
+      "path": "/itineraries",
+      "status": 201,
+      "request": {
+        "affiliate_reference_id": "tb4994ab1fac2847bebbdb",
+        "hold": false,
+        "email": "benjamin@travelba.fr",
+        "phone": {
+          "country_code": "33",
+          "area_code": "1",
+          "number": "****"
+        },
+        "rooms": [
+          {
+            "given_name": "Test",
+            "family_name": "Booking",
+            "smoking": false
+          }
+        ],
+        "payments": [
+          {
+            "type": "virtual_card",
+            "number": "****",
+            "security_code": "***",
+            "expiration_month": "12",
+            "expiration_year": "2028",
+            "billing_contact": {
+              "given_name": "Travel",
+              "family_name": "Business Agency",
+              "address": {
+                "line_1": "9 rue Greffulhe",
+                "city": "Levallois-Perret",
+                "postal_code": "92300",
+                "country_code": "FR"
+              }
+            }
+          }
+        ],
+        "query": []
+      },
+      "response": {
+        "http": 201,
+        "itinerary_id": "7165914209338",
+        "type": null,
+        "message": null,
+        "keys": [
+          "links",
+          "itinerary_id"
+        ],
+        "links": [
+          "retrieve"
+        ],
+        "errors": []
+      }
+    },
+    {
+      "profileId": "616820",
+      "step": "retrieve",
+      "method": "GET",
+      "path": "/itineraries",
+      "status": 200,
+      "request": {
+        "test": "standard"
+      },
+      "response": {
+        "http": 200,
+        "cancel": true
+      }
+    },
+    {
+      "profileId": "616820",
+      "step": "cancel",
+      "method": "DELETE",
+      "path": "/itineraries",
+      "status": 204,
+      "request": {
+        "test": "standard"
+      },
+      "response": {
+        "http": 204
+      }
+    }
+  ],
+  "itineraryId": "7165914209338",
+  "affiliate": "tb4994ab1fac2847bebbdb",
+  "retrieved": true,
+  "cancelled": true,
+  "total": "477.46",
+  "currency": "EUR"
+}

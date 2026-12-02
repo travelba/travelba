@@ -90,36 +90,38 @@ La carte du book test est l’exemple public de la doc Rapid (Visa de test, 12/2
 
 Statut lu dans le code et sur le staging. Rien n’est inventé. Les journaux de création déjà déposés restent ceux de `docs/expedia-cert-logs/` (616818–616822, y compris le PUT vide et les deux chambres). Un nouveau cycle complet n’a pas été rejoué dans cette passe.
 
-| Code | Statut | Où |
-|---|---|---|
-| GR2 | Fait. Lien fournisseur `en_us` (pas de `fr_fr` au tableau Rapid) | `/legal` et l’écran de réservation |
-| GR3 | Partiel. Case et lien sur `/admin/hotels`. La case n’est pas exigée pour cliquer Réserver | barre Hôtels |
-| GR4 | Partiel. Texte 3DS / DSP2 sur la barre. Pas de règles carte distinctes quand Expedia est marchand (616820) | barre Hôtels |
-| GR5 | Note, pas une preuve. Le book de test envoie la carte d’exemple de la doc Rapid, côté serveur, jamais enregistrée. Le CRM ne stocke pas de PAN : les cartes client sont des références Stripe. Aucun AOC PCI n’est dans le dépôt | cette note |
-| GR6 | Partiel. Annuler sur la confirmation de test (DELETE). Le parcours d’annulation client hors test n’est pas celui d’Expedia | confirmation |
-| GR10 | Fait. `rate_option=member`, recherche après connexion | profils et login |
-| AP1 | Partiel. Phrase « non garanti » sur la barre. Le type de lit du tarif n’est pas sur la carte | barre Hôtels |
-| AP3 | Partiel. Instructions seulement si le contenu Expedia les envoie (`legalLines`) | fiche |
-| AP4 | Partiel. Case package sur la barre. Pas d’étiquette unique sur la chambre | barre Hôtels |
-| BP1 | Fait. `https://travelba-git-staging-travelba.vercel.app` | staging |
-| BP2 | Partiel. Même limite qu’AP3 | fiche |
-| BP3 | Fait sur la carte : badge non remboursable et phrase d’annulation | étape chambre |
-| BP4 | Fait sur la carte de résultat quand le fournisseur envoie un montant | « À régler à l’hôtel » |
-| BP5 | Partiel. Le total TTC est celui de l’API. Taxes, frais partenaire et acomptes ne sont pas tous repris sur l’étape chambre | carte de résultat |
-| BP7 | Partiel. L’âge de chaque enfant est demandé et envoyé dans l’occupancy. Il n’est pas répété sur le récapitulatif | voyageurs |
-| BP8 | Partiel. Le texte dit que la carte du voyageur passe par 3DS. L’heure du débit n’est pas écrite | barre et paiement |
-| BP9 | Partiel. PUT `complete_payment_session` vide, 200, sans iframe navigateur | journaux 616821 et 616822 |
-| BP10 | Partiel. La confirmation voyageur dit « Le paiement sera pris par l’hôtel » pour le profil B2C. 616820 (Expedia marchand) n’a pas de phrase distincte | confirmation |
-| BP11 | Partiel. Même case que GR3, non bloquante | barre Hôtels |
-| CP1 | Partiel. Confirmation : hôtel, dates, chambre, total, itinerary, e-mail. Pas le détail taxes / sales tax / frais / acomptes / package | étape confirmation |
-| ER1–ER8 | Partiel. L’e-mail de test porte l’itinéraire, l’hôtel, les dates, la chambre, le total, l’annulation, `reservations@travelba.fr` et, pour le voyageur, « Le paiement sera pris par l’hôtel ». Il ne détaille pas le lit, les instructions, les taxes ni les acomptes | envoi Preview |
-| TR1 | Fait. `affiliate_reference_id` préfixe `tb` | journaux |
-| TR2 | Partiel. `country_code` FR sur le shop. Le pays du voyageur n’est pas saisi | shop |
-| TR3 | Partiel. Facturation de test : agence, France, 92300. Pas le nom du payeur réel | `bookBody` |
-| TR4 | Fait sur le Preview : e-mail saisi du voyageur | confirmation |
-| TR5 | Partiel. Prénom et nom sont demandés. Le téléphone est facultatif à l’étape Voyageurs | parcours |
-| TR6 | Fait sur test.ean.com, deux chambres, un DELETE par lien | `book-two-rooms.json` |
-| TR7 | Partiel. Un refus Rapid remonte un message. Le journal de certification garde le type et les champs, pas le PAN | journaux |
+| Code | Statut | Où | Capture |
+|---|---|---|---|
+| GR2 | Fait. Lien `en_us`, pas de `fr_fr` au tableau Rapid | `/legal` et la carte | — |
+| GR3 | Fait. La confirmation agent est éteinte tant que la case des conditions agents n’est pas cochée | formulaire Réserver | `GR3-b2b` |
+| GR4 | Fait. Phrase marchand hôtel ou Expedia, et 3DS / DSP2 | carte Expedia | `GR4-b2b` |
+| GR5 | Note. Carte d’exemple Rapid côté serveur, jamais enregistrée. Cartes client = références Stripe. Pas d’AOC dans le dépôt | cette note | — |
+| GR6 | Fait sur le test. Annuler sur la confirmation, sinon `reservations@travelba.fr`. Les cinq cycles et les deux chambres sont annulés | confirmation et journaux | journaux `book-6168*` |
+| GR10 | Fait. `rate_option=member`, après connexion | profils | journaux |
+| AP1 | Fait. Type de lit du tarif, plus « non garanti » si le fournisseur ne le donne pas | carte | `AP1-b2b` |
+| AP3 | Fait quand le contenu l’envoie. Sinon la phrase de repli, sans heure inventée | carte | `AP3-b2b` |
+| AP4 | Fait. L’étiquette « Tarif package » n’apparaît que si `sale_scenario.package` est vrai. Ce séjour hôtel collect ne l’affiche pas | carte | `BP5-b2b` |
+| BP1 | Fait | staging HTTPS | — |
+| BP2 | Fait. Même texte d’arrivée que AP3 | carte et e-mail | `AP3-b2b` |
+| BP3 | Fait. Badge et phrase d’annulation | carte | `BP5-b2b` |
+| BP4 | Fait. « À régler sur place » avec le montant, ou la phrase s’il n’y en a pas | carte | `BP4-b2b` |
+| BP5 | Fait. Total, base, taxes et frais, taxe de vente (comprise dans les taxes), frais partenaire, acompte. Package : le détail hôtel est remplacé par « compris dans le prix package » | carte | `BP5-b2b` |
+| BP7 | Fait. L’âge est demandé et répété au récapitulatif (`data-hotel-child-age`). Un enfant n’ouvre qu’une chambre | récapitulatif | — |
+| BP8 | Fait. « Le paiement sera pris par l’hôtel… » ou « prélevé à la confirmation » si Expedia encaisse | carte | `BP8-b2b` |
+| BP9 | Fait pour le test. PUT vide, 200, pas d’iframe : la session de test n’a pas de défi à afficher | journaux 616821 et 616822 | `book-616821-benjamin.json` |
+| BP10 | Fait. Hôtel collect : traité par l’hôtel. 616820 : traité par Expedia | carte et e-mail | `BP10-b2b` |
+| BP11 | Fait. La case package bloque la confirmation d’un tarif package | barre et formulaire | `BP11-b2b` |
+| CP1 | Fait. Les mêmes lignes sont sur la confirmation | confirmation | `CP1` via le bloc de la carte, repris à la confirmation |
+| ER1–ER8 | Fait. L’e-mail reprend l’itinéraire, le support, les conditions, le lit, l’arrivée, les frais, le total, les taxes, l’acompte et qui encaisse | `confirmationHtml` | journaux, e-mail `benjamin@travelba.fr` |
+| TR1 | Fait | journaux | — |
+| TR2 | Fait. Pays ISO du payeur, défaut FR, sur l’adresse de facturation | formulaire | `TR5-b2b` |
+| TR3 | Fait. Nom du voyageur, pays, code postal. L’adresse postale reste celle de l’agence | book | journaux |
+| TR4 | Fait | `benjamin@travelba.fr` | journaux |
+| TR5 | Fait. Téléphone obligatoire | formulaire | `TR5-b2b` |
+| TR6 | Fait. Deux chambres, deux DELETE 204. Itinerary `7848865559676` | `book-two-rooms-replay.json` | — |
+| TR7 | Fait. Le message Rapid s’affiche, rien n’est confirmé, le PAN n’est pas journalisé | formulaire et journaux | — |
+
+Cycles rejoués le 2 décembre, e-mail `benjamin@travelba.fr`, puis annulés : 616818 `7587313335307`, 616819 `7456587939643`, 616820 `7165914209338` (477,46 EUR, package), 616821 `7369108704790`, 616822 `7616211731935`.
 
 ## Étape chambre, 2 décembre 2026
 

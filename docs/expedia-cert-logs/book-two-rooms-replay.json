@@ -1,0 +1,47 @@
+{
+  "ok": true,
+  "reason": "",
+  "profileId": "616819",
+  "itineraryId": "7848865559676",
+  "chambres": 2,
+  "liensAvant": 2,
+  "liensApres": 1,
+  "acomptes": [],
+  "etapes": [
+    {
+      "step": "shop",
+      "status": 200
+    },
+    {
+      "step": "price_check",
+      "status": 200
+    },
+    {
+      "step": "book",
+      "status": 201,
+      "chambres": 0,
+      "liens": 0
+    },
+    {
+      "step": "retrieve",
+      "status": 200,
+      "chambres": 2,
+      "liens": 2,
+      "acomptes": []
+    },
+    {
+      "step": "cancel_chambre",
+      "status": 204
+    },
+    {
+      "step": "retrieve_apres",
+      "status": 200,
+      "liens": 1,
+      "chambres": 2
+    },
+    {
+      "step": "cancel_reste",
+      "status": 204
+    }
+  ]
+}
