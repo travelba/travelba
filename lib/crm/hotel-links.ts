@@ -303,3 +303,16 @@ export function reviewLinkStatus(decision: unknown): "confirmed" | "rejected" | 
   if (decision === "reject") return "rejected";
   return null;
 }
+
+/** Terme de recherche staff, sans jokers PostgREST. */
+export function hotelLinkSearchNeedle(raw: string) {
+  return raw.replace(/[%_*,()\\]/g, " ").replace(/\s+/g, " ").trim().slice(0, 80);
+}
+
+/** Variantes accentuée et sans accent, pour retrouver « Hôtel de Sers » et « Hotel De Sers ». */
+export function hotelLinkSearchVariants(raw: string) {
+  const needle = hotelLinkSearchNeedle(raw);
+  if (needle.length < 2) return [] as string[];
+  const folded = needle.normalize("NFD").replace(/\p{M}/gu, "");
+  return [...new Set([needle, folded].filter((value) => value.length >= 2))];
+}
