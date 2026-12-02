@@ -5,6 +5,8 @@ import {
   buildGmailHistorySearchParams,
   collectHistoryMessageIds,
   collectHistoryThreadMessages,
+  headerValue,
+  mailboxSubjects,
   matchGmailLabelIds,
   mergeGmailLabelNames,
   parseGmailMessage,
@@ -60,10 +62,13 @@ function loadServiceAccount(): ServiceAccount {
   return { client_email: clientEmail, private_key: privateKey };
 }
 
-let cachedToken: { token: string; exp: number } | null = null;
+const tokenCache = new Map<string, { token: string; exp: number }>();
 
-async function accessToken(): Promise<string> {
+async function accessToken(mailbox?: string): Promise<string> {
+  const sub = (mailbox || impersonateEmail() || "").trim();
+  if (!sub) throw new Error("Gmail impersonation manquante");
   const now = Math.floor(Date.now() / 1000);
+  const cachedToken = tokenCache.get(sub.toLowerCase());
   if (cachedToken && cachedToken.exp - 60 > now) return cachedToken.token;
   const sa = loadServiceAccount();
   const header = Buffer.from(
@@ -76,7 +81,7 @@ async function accessToken(): Promise<string> {
       aud: TOKEN_URL,
       iat: now,
       exp: now + 3600,
-      sub: impersonateEmail(),
+      sub,
     })
   ).toString("base64url");
   const data = `${header}.${claim}`;
@@ -100,12 +105,18 @@ async function accessToken(): Promise<string> {
   }
   const json = (await res.json()) as { access_token?: string; expires_in?: number };
   if (!json.access_token) throw new Error("Gmail auth : access_token manquant");
-  cachedToken = { token: json.access_token, exp: now + (json.expires_in || 3600) };
-  return cachedToken.token;
+  const token = json.access_token;
+  tokenCache.set(sub.toLowerCase(), { token, exp: now + (json.expires_in || 3600) });
+  return token;
 }
 
-async function gmailApi(path: string, init?: RequestInit): Promise<Response> {
-  const token = await accessToken();
+/** Boîte lue en premier, puis les alias et la boîte personnelle de l’agence. */
+export function gmailMailboxSubjects() {
+  return mailboxSubjects(impersonateEmail() || "");
+}
+
+async function gmailApi(path: string, init?: RequestInit, mailbox?: string): Promise<Response> {
+  const token = await accessToken(mailbox);
   const res = await fetch(`${GMAIL_API}${path}`, {
     ...init,
     headers: {
@@ -240,12 +251,12 @@ export async function listMessagesByLabel(
 }
 
 /** Identifiants d’une recherche Gmail, du plus récent. */
-export async function listMessageIdsByQuery(query: string, max = 30): Promise<string[]> {
+export async function listMessageIdsByQuery(query: string, max = 30, mailbox?: string): Promise<string[]> {
   const params = new URLSearchParams({
     q: query,
     maxResults: String(Math.min(Math.max(max, 1), 50)),
   });
-  const res = await gmailApi(`/messages?${params.toString()}`);
+  const res = await gmailApi(`/messages?${params.toString()}`, undefined, mailbox);
   const json = (await res.json()) as { messages?: { id?: string }[] };
   return (json.messages || []).map((row) => row.id).filter((id): id is string => Boolean(id));
 }
@@ -264,23 +275,105 @@ export async function searchInbox(query: string, max = 8): Promise<ParsedGmailMe
   return messages;
 }
 
-export async function getMessage(id: string): Promise<ParsedGmailMessage> {
-  const res = await gmailApi(`/messages/${id}?format=full`);
+export async function getMessage(id: string, mailbox?: string): Promise<ParsedGmailMessage> {
+  const res = await gmailApi(`/messages/${encodeURIComponent(id)}?format=full`, undefined, mailbox);
   return parseGmailMessage(await res.json());
 }
 
 /** En-têtes de fil seulement. Sert à répondre à ce message précis. */
-export async function gmailHeaderValues(id: string): Promise<GmailHeader[]> {
+export async function gmailHeaderValues(id: string, mailbox?: string): Promise<GmailHeader[]> {
   const params = new URLSearchParams({ format: "metadata" });
   for (const name of ["Message-ID", "References", "In-Reply-To"]) params.append("metadataHeaders", name);
-  const res = await gmailApi(`/messages/${encodeURIComponent(id)}?${params.toString()}`);
+  const res = await gmailApi(`/messages/${encodeURIComponent(id)}?${params.toString()}`, undefined, mailbox);
   const json = (await res.json()) as { payload?: { headers?: GmailHeader[] } };
   return json.payload?.headers || [];
 }
 
+export type GmailThreading = {
+  messageId: string;
+  references: string;
+  inReplyTo: string;
+  threadId: string;
+};
+
+function threadingOf(message: ParsedGmailMessage): GmailThreading | null {
+  const messageId = (message.messageId || "").trim();
+  if (!messageId) return null;
+  return {
+    messageId,
+    references: message.references || "",
+    inReplyTo: message.inReplyTo || "",
+    threadId: message.threadId || "",
+  };
+}
+
+/**
+ * En-têtes de réponse. D’abord les métadonnées, puis le message complet
+ * si ce format est refusé ou si Message-ID n’y est pas.
+ */
+export async function readMessageThreading(messageId: string, mailbox?: string): Promise<GmailThreading | null> {
+  const id = messageId.trim();
+  if (!id) return null;
+  try {
+    const headers = await gmailHeaderValues(id, mailbox);
+    const messageIdHeader = headerValue(headers, "Message-ID");
+    if (messageIdHeader) {
+      return {
+        messageId: messageIdHeader,
+        references: headerValue(headers, "References"),
+        inReplyTo: headerValue(headers, "In-Reply-To"),
+        threadId: "",
+      };
+    }
+  } catch {
+    // 404 d’une autre boîte, ou format metadata refusé.
+  }
+  try {
+    return threadingOf(await getMessage(id, mailbox));
+  } catch {
+    return null;
+  }
+}
+
+/** Le message visé dans le fil, sinon le dernier qui a un Message-ID. */
+export async function readThreadThreading(
+  threadId: string,
+  messageId: string | null,
+  mailbox?: string
+): Promise<GmailThreading | null> {
+  const id = threadId.trim();
+  if (!id) return null;
+  try {
+    const messages = await getThread(id, mailbox);
+    const wanted = (messageId || "").trim();
+    const match =
+      (wanted && messages.find((row) => row.id === wanted)) ||
+      [...messages].reverse().find((row) => (row.messageId || "").trim());
+    return match ? threadingOf(match) : null;
+  } catch {
+    return null;
+  }
+}
+
+/** Premier résultat d’une recherche qui porte un Message-ID. */
+export async function searchThreading(query: string, mailbox?: string): Promise<GmailThreading | null> {
+  const q = query.trim();
+  if (!q) return null;
+  try {
+    const ids = await listMessageIdsByQuery(q, 3, mailbox);
+    for (const id of ids) {
+      const found = await readMessageThreading(id, mailbox);
+      if (found) return found;
+    }
+  } catch {
+    return null;
+  }
+  return null;
+}
+
 /** Tous les messages d'un fil Gmail, pas seulement le premier résultat de recherche. */
-export async function getThread(threadId: string): Promise<ParsedGmailMessage[]> {
-  const res = await gmailApi(`/threads/${encodeURIComponent(threadId)}?format=full`);
+export async function getThread(threadId: string, mailbox?: string): Promise<ParsedGmailMessage[]> {
+  const res = await gmailApi(`/threads/${encodeURIComponent(threadId)}?format=full`, undefined, mailbox);
   const json = (await res.json()) as { messages?: Parameters<typeof parseGmailMessage>[0][] };
   return (json.messages || []).map((message) => parseGmailMessage(message));
 }

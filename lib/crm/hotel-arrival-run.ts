@@ -71,7 +71,7 @@ export type ArrivalDeps = {
   setLimit?: (cardId: string, limit: { value: number; currency: string }, count: number | null) => Promise<void>;
   findReplies?: (emails: string[], sinceMs: number) => Promise<Reply[]>;
   auto?: HotelAutoSettings;
-  deliverPayRequest?: (mail: { to: string; subject: string; text: string }) => Promise<boolean>;
+  deliverPayRequest?: (mail: { to: string; subject: string; text: string; cc?: string[] }) => Promise<boolean>;
 };
 
 type CardAttempt = {
@@ -914,6 +914,7 @@ async function stepArrival(input: {
         lastRelanceAt: row.last_relance_at,
         relanceCount: row.relance_count || 0,
         now: input.now,
+        littleEmperors: channel === "little_emperors",
         deliver: input.deps.deliverPayRequest,
       });
       if (!result.sent) {

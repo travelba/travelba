@@ -4,8 +4,17 @@ import { Resend } from "resend";
 import { pliantCardCaption, pliantCardNomination } from "./eta-il-fee";
 import { downloadCrmFile, removeCrmFiles, uploadCrmFile } from "./files";
 import { agencyCardObjectPath, agencyCardSiblingPaths, clientCardMime, isAgencyCardPath, isSafeCrmPath } from "./files-access";
-import { getAttachmentBytes, getThread, gmailConfigured, gmailHeaderValues, searchInbox } from "./gmail";
-import { headerDisplayName, headerValue, type ParsedGmailMessage } from "./gmail-parse";
+import {
+  getAttachmentBytes,
+  getThread,
+  gmailConfigured,
+  gmailMailboxSubjects,
+  readMessageThreading,
+  readThreadThreading,
+  searchInbox,
+  searchThreading,
+} from "./gmail";
+import { headerDisplayName, type ParsedGmailMessage } from "./gmail-parse";
 import { isNestedMailFile } from "./nested-mail";
 import {
   firstOutboundAt,
@@ -30,6 +39,7 @@ import {
   parisIsoDate,
   printedStayAmount,
   principalGuest,
+  withGrossPaymentLinkPs,
 } from "./hotel-arrival";
 import {
   HOTEL_DESK_KINDS,
@@ -69,12 +79,14 @@ import { issuePliantCard, pliantConfigured, readPliantCardSecrets } from "./plia
 import { PLIANT_SINGLE_USE } from "./pliant-controls";
 import { followUpRefused, supplierAnsweredLatest, type FollowUpTurn } from "./mail-followup";
 import {
+  chooseThreadingHeaders,
+  deliverableAddress,
   hotelContactsToAdd,
   includeAppearedContacts,
+  isMylerCopyAddress,
   partiesFromThreadRows,
-  supplierAddress,
   threadContactCandidates,
-  threadingHeaders,
+  threadingSearchQueries,
   type ThreadParty,
 } from "./mail-reply";
 import { rememberSentMail } from "./sent-mail";
@@ -986,6 +998,7 @@ export async function saveHotelRequest(
     subject: string;
     body: string;
     recipients: string[];
+    cc?: string[];
     cardChoice: "pliant" | "client" | null;
     contacts?: DeskRosterPerson[];
     identityDocumentIds?: string[];
@@ -995,7 +1008,7 @@ export async function saveHotelRequest(
     throw new Error("Le brouillon ne peut pas contenir un numéro de carte.");
   }
   const row = await loadRequest(admin, input.bookingId, input.itemId, input.kind);
-  const recipients = cleanRecipients(input.recipients);
+  const recipients = cleanRecipients([...(input.recipients || []), ...(input.cc || [])]);
   if (input.contacts?.length) {
     const { data: item } = await admin.from("crm_booking_items").select("id, details").eq("id", input.itemId).maybeSingle();
     if (item?.id) {
@@ -1041,6 +1054,7 @@ export async function sendHotelRequest(
     subject: string;
     body: string;
     recipients: string[];
+    cc?: string[];
     cardChoice: "pliant" | "client" | null;
     identityDocumentIds?: string[];
     clientCard?: { filename: string; content: Buffer; mime?: string } | null;
@@ -1053,8 +1067,12 @@ export async function sendHotelRequest(
   if (containsCardNumber(input.body) || containsCardNumber(input.subject)) {
     throw new Error("Le brouillon ne peut pas contenir un numéro de carte.");
   }
-  const recipients = cleanRecipients(input.recipients);
-  if (!recipients.length) throw new Error("Choisissez au moins un destinataire.");
+  const posted = cleanRecipients([...(input.recipients || []), ...(input.cc || [])]);
+  const cc = posted.filter((email) => isMylerCopyAddress(email));
+  const recipients = posted.filter((email) => !isMylerCopyAddress(email));
+  const to = recipients.length ? recipients : cc;
+  const copy = recipients.length ? cc.filter((email) => !to.includes(email)) : [];
+  if (!to.length) throw new Error("Choisissez au moins un destinataire.");
   const row = await loadRequest(admin, input.bookingId, input.itemId, input.kind);
   if (hotelSendTooSoon({ sentAt: row.sent_at, lastFollowUpAt: row.last_follow_up_at, status: row.status, nowMs: Date.now() })) {
     throw new Error("Cette demande vient d’être envoyée.");
@@ -1095,11 +1113,13 @@ export async function sendHotelRequest(
   const followUp = row.status === "follow_up";
   const subject = (followUp ? input.subject.trim() : ensureHotelMailSubject(input.subject, identity)).slice(0, 300);
   const stampedBody = signHotelLetter(ensureHotelMailIdentity(input.body, identity), await staffFullName(admin, input.staffId));
-  const text = outboundHotelLetter(stampedBody, note);
+  const letter = outboundHotelLetter(stampedBody, note);
+  const text = input.kind === "payment_link" ? withGrossPaymentLinkPs(letter) : letter;
   if (!(await claimHotelSend(admin, row))) throw new Error("Cette demande vient d’être envoyée.");
   try {
     await deliverHotelMail({
-      to: recipients,
+      to,
+      cc: copy,
       subject,
       text,
       attachments,
@@ -1117,7 +1137,7 @@ export async function sendHotelRequest(
     .update({
       subject,
       body: stampedBody,
-      recipients,
+      recipients: [...to, ...copy],
       sent_subjects: appendSentSubject(row.sent_subjects, subject),
       card_choice: storedCardChoice(input.kind, input.cardChoice || row.card_choice),
       ...(input.kind === "precheckin" && input.identityDocumentIds
@@ -1139,6 +1159,8 @@ export async function sendHotelRequest(
     // Copie du dossier : le lien carte n’y reste pas (un agent ouvre la carte depuis le suivi, journalisé).
     body: redactCardLinks(text),
     sentAt: now,
+    toEmails: to,
+    ccEmails: copy,
   });
 }
 
@@ -1437,7 +1459,7 @@ export async function sendHotelReply(
     postedCc,
   });
   if (!addressed.to.length) throw new Error("Choisissez au moins un destinataire.");
-  const headers = await replyThreadingHeaders(target.gmailMessageId);
+  const headers = await replyThreadingHeaders(admin, target);
   await deliverHotelMail({
     to: addressed.to,
     cc: addressed.cc,
@@ -1498,6 +1520,8 @@ export async function sendHotelReply(
 
 type ReplyTarget = {
   gmailMessageId: string | null;
+  gmailThreadId: string | null;
+  subject: string;
   scope: "request" | "message" | null;
   ownerId: string;
   sentSubjects: string[];
@@ -1513,7 +1537,7 @@ async function loadReplyTarget(
   if (threadId) {
     const { data } = await admin
       .from("crm_hotel_thread_messages")
-      .select("id, direction, gmail_message_id, request_id, message_id, from_email")
+      .select("id, direction, gmail_message_id, gmail_thread_id, subject, request_id, message_id, from_email")
       .eq("id", threadId)
       .eq("booking_id", input.bookingId)
       .eq("booking_item_id", input.itemId)
@@ -1521,6 +1545,8 @@ async function loadReplyTarget(
     const row = data as {
       direction: string;
       gmail_message_id: string | null;
+      gmail_thread_id: string | null;
+      subject: string | null;
       request_id: string | null;
       message_id: string | null;
       from_email: string | null;
@@ -1529,6 +1555,8 @@ async function loadReplyTarget(
     const linked = await linkedSubjects(admin, input.bookingId, input.itemId, row.request_id, row.message_id);
     return {
       gmailMessageId: row.gmail_message_id,
+      gmailThreadId: row.gmail_thread_id,
+      subject: row.subject || "",
       from: row.from_email || "",
       scope: linked.scope,
       ownerId: linked.ownerId,
@@ -1556,14 +1584,16 @@ async function loadReplyTarget(
       reply_body: string | null;
     } | null;
     if (!row || (!row.replied_at && !(row.reply_body || "").trim())) throw new Error("Ce courrier n’a pas de réponse à reprendre.");
-    return {
+    return enrichReplyTarget(admin, {
       gmailMessageId: row.reply_message_id,
+      gmailThreadId: null,
+      subject: "",
       from: row.reply_from || "",
       scope: "request",
       ownerId: row.id,
       sentSubjects: row.sent_subjects || [],
       originals: row.recipients || [],
-    };
+    });
   }
 
   const messageId = (input.messageId || "").trim();
@@ -1585,28 +1615,46 @@ async function loadReplyTarget(
       reply_body: string | null;
     } | null;
     if (!row || (!row.replied_at && !(row.reply_body || "").trim())) throw new Error("Ce message n’a pas de réponse à reprendre.");
-    return {
+    return enrichReplyTarget(admin, {
       gmailMessageId: row.reply_message_id,
+      gmailThreadId: null,
+      subject: "",
       from: row.reply_from || "",
       scope: "message",
       ownerId: row.id,
       sentSubjects: row.sent_subjects || [],
       originals: row.recipients || [],
-    };
+    });
   }
 
   const pieceId = (input.pieceId || "").trim();
   if (pieceId) {
     const { data } = await admin
       .from("crm_email_ingest")
-      .select("id, gmail_message_id, from_email, created_booking_id, status")
+      .select("id, gmail_message_id, gmail_thread_id, subject, from_email, created_booking_id, status")
       .eq("id", pieceId)
       .maybeSingle();
-    const row = data as { gmail_message_id: string | null; from_email: string | null; created_booking_id: string | null; status: string | null } | null;
+    const row = data as {
+      gmail_message_id: string | null;
+      gmail_thread_id: string | null;
+      subject: string | null;
+      from_email: string | null;
+      created_booking_id: string | null;
+      status: string | null;
+    } | null;
     if (!row || row.status !== "attached" || row.created_booking_id !== input.bookingId) {
       throw new Error("Ce message ne se répond pas.");
     }
-    return { gmailMessageId: row.gmail_message_id, from: row.from_email || "", scope: null, ownerId: "", sentSubjects: [], originals: [] };
+    return {
+      gmailMessageId: row.gmail_message_id,
+      gmailThreadId: row.gmail_thread_id,
+      subject: row.subject || "",
+      from: row.from_email || "",
+      scope: null,
+      ownerId: "",
+      sentSubjects: [],
+      originals: [],
+    };
   }
 
   throw new Error("Choisissez le message auquel répondre.");
@@ -1644,23 +1692,73 @@ async function linkedSubjects(
   return { scope: null, ownerId: "", sentSubjects: [], originals: [] };
 }
 
-async function replyThreadingHeaders(gmailMessageId: string | null) {
-  const id = (gmailMessageId || "").trim();
-  if (!id || id.startsWith("crm:") || id.startsWith("sim-")) return null;
-  if (!gmailConfigured()) throw new Error("La boîte Gmail n’est pas reliée. Réessayez plus tard.");
-  let headers: { name?: string; value?: string }[];
-  try {
-    headers = await gmailHeaderValues(id);
-  } catch {
-    throw new Error("Le message d’origine n’a pas pu être relié. Réessayez.");
+async function enrichReplyTarget(admin: Admin, target: ReplyTarget): Promise<ReplyTarget> {
+  const id = (target.gmailMessageId || "").trim();
+  if (!id || id.startsWith("crm:") || id.startsWith("sim-") || (target.gmailThreadId && target.subject)) return target;
+  const { data } = await admin
+    .from("crm_hotel_thread_messages")
+    .select("gmail_thread_id, subject")
+    .eq("gmail_message_id", id)
+    .maybeSingle();
+  const row = data as { gmail_thread_id?: string | null; subject?: string | null } | null;
+  if (!row) return target;
+  return {
+    ...target,
+    gmailThreadId: target.gmailThreadId || row.gmail_thread_id || null,
+    subject: target.subject || row.subject || "",
+  };
+}
+
+/**
+ * Relie la réponse au message d’origine. L’identifiant Gmail est propre à une boîte :
+ * on le lit, puis le fil, puis les autres boîtes de l’agence, puis Message-ID / objet.
+ * Si rien n’est retrouvé, on envoie avec les en-têtes déjà enregistrés, sans bloquer.
+ */
+async function replyThreadingHeaders(admin: Admin, target: ReplyTarget) {
+  const id = (target.gmailMessageId || "").trim();
+  const threadId = (target.gmailThreadId || "").trim();
+  const skipId = !id || id.startsWith("crm:") || id.startsWith("sim-");
+  const stored = () => storedThreadingHeaders(admin, target.subject);
+  if (!gmailConfigured()) return stored();
+  const boxes = gmailMailboxSubjects();
+  for (const box of boxes) {
+    if (!skipId) {
+      const found = await readMessageThreading(id, box);
+      const headers = chooseThreadingHeaders({ fetched: found });
+      if (headers) return headers;
+    }
+    if (threadId) {
+      const found = await readThreadThreading(threadId, skipId ? null : id, box);
+      const headers = chooseThreadingHeaders({ fetched: found });
+      if (headers) return headers;
+    }
   }
-  const threaded = threadingHeaders({
-    messageId: headerValue(headers, "Message-ID"),
-    references: headerValue(headers, "References"),
-    inReplyTo: headerValue(headers, "In-Reply-To"),
+  for (const query of threadingSearchQueries({ messageId: skipId ? "" : id, subject: target.subject, from: target.from })) {
+    for (const box of boxes) {
+      const found = await searchThreading(query, box);
+      const headers = chooseThreadingHeaders({ fetched: found });
+      if (headers) return headers;
+    }
+  }
+  return stored();
+}
+
+async function storedThreadingHeaders(admin: Admin, subject: string) {
+  const key = hotelMailSubjectKey(subject);
+  if (!key) return null;
+  const { data, error } = await admin
+    .from("crm_sent_mail")
+    .select("rfc_message_id")
+    .eq("subject_key", key)
+    .not("rfc_message_id", "is", null)
+    .limit(8);
+  if (error || !data?.length) return null;
+  const ids = (data as { rfc_message_id?: string | null }[]).map((row) => (row.rfc_message_id || "").trim()).filter(Boolean);
+  const messageId = ids.at(-1) || "";
+  if (!messageId) return null;
+  return chooseThreadingHeaders({
+    stored: { messageId, references: ids.slice(0, -1).join(" ") },
   });
-  if (!threaded) throw new Error("Ce message n’a pas d’identifiant de fil. Réessayez.");
-  return threaded;
 }
 
 /** Garde le premier envoi dans le fil avant qu’une relance n’en ajoute un second. */
@@ -1921,9 +2019,10 @@ async function addressWithAppearedContacts(
     postedCc: input.postedCc,
     exclude,
   });
-  const to = addressed.to.filter((email) => supplierAddress(email, exclude));
+  const posted = new Set([...input.postedTo, ...(input.postedCc || [])]);
+  const to = addressed.to.filter((email) => deliverableAddress(email, exclude, posted));
   const seen = new Set(to);
-  const cc = addressed.cc.filter((email) => supplierAddress(email, exclude) && !seen.has(email));
+  const cc = addressed.cc.filter((email) => deliverableAddress(email, exclude, posted) && !seen.has(email));
   await rememberThreadHotelContacts(admin, input.bookingId);
   return { to, cc };
 }

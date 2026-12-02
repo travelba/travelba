@@ -142,8 +142,9 @@ test("tarif partenaire : le numéro n’encaisse pas avant le prix de l’hôtel
     kind: "request",
   });
   assert.match(letter.text, /Little Emperors/);
-  assert.match(letter.text, /lien de paiement/);
-  assert.match(letter.text, /payment link/);
+  assert.match(letter.text, /lien de paiement brut/);
+  assert.match(letter.text, /gross payment link/);
+  assert.match(letter.text, /please send us the gross payment link for this booking$/);
   assert.doesNotMatch(letter.text, /\b\d{13,19}\b/);
   const plain = hotelRequestLetter({ ...{
     guestNames: ["Camille Morel"],
@@ -160,7 +161,8 @@ test("tarif partenaire : le numéro n’encaisse pas avant le prix de l’hôtel
     partnerRate: false,
     kind: "request",
   } });
-  assert.doesNotMatch(plain.text, /Little Emperors/);
+  assert.doesNotMatch(plain.text, /est membre Little Emperors/);
+  assert.match(plain.text, /please send us the gross payment link for this booking$/);
 });
 
 test("annulation avant paiement, après paiement, hors délai, remboursement immédiat", () => {

@@ -273,7 +273,8 @@ test("mails : lien avec montant et référence, VIP avec attentions, carte seule
   assert.match(link.text, /HB-9/);
   assert.match(link.text, /4 novembre 2026/);
   assert.match(link.text, /montant brut de la réservation/);
-  assert.match(link.text, /lien de paiement pour ce montant brut de 2400,00 EUR/);
+  assert.match(link.text, /lien de paiement brut pour ce montant brut de 2400,00 EUR/);
+  assert.match(link.text, /please send us the gross payment link for this booking$/);
   const charge = linkRequestMail({ ...{
     lang: "fr" as const,
     hotel: "Le Bristol",
@@ -308,7 +309,8 @@ test("mails : lien avec montant et référence, VIP avec attentions, carte seule
     amount: "215,78 EUR",
   });
   assert.match(english.text, /The gross amount of the reservation, as shown on the confirmation, is 215,78 EUR/);
-  assert.match(english.text, /payment link for this gross amount of 215,78 EUR/);
+  assert.match(english.text, /gross payment link for this gross amount of 215,78 EUR/);
+  assert.match(english.text, /please send us the gross payment link for this booking$/);
   const quiet = linkRequestMail({
     lang: "fr",
     hotel: "Le Bristol",
@@ -318,7 +320,8 @@ test("mails : lien avec montant et référence, VIP avec attentions, carte seule
     amount: null,
   });
   assert.doesNotMatch(quiet.text, /montant/);
-  assert.match(quiet.text, /lien de paiement de cette réservation/);
+  assert.match(quiet.text, /lien de paiement brut de cette réservation/);
+  assert.match(quiet.text, /please send us the gross payment link for this booking$/);
   const vip = vipMail({
     lang: "en",
     hotel: "The Leela",
