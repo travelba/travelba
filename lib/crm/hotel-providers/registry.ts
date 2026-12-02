@@ -11,6 +11,7 @@ import {
   littleEmperorsCancel,
   littleEmperorsPriceCheck,
 } from "./outcomes";
+import { searchExpediaCatalog } from "./expedia-search";
 import { littleEmperorsRateProvider, type HotelRateProvider } from "./little-emperors-provider";
 import { searchRatehawkRates } from "./ratehawk-search";
 import type { HotelProvider } from "./types";
@@ -88,12 +89,16 @@ export function ratehawkHotelProvider(): HotelProvider & { search: typeof search
   };
 }
 
-/** Lecture seule. Réserver, vérifier le prix et annuler restent fermés. */
-export function expediaHotelProvider(): HotelProvider {
+/**
+ * Lecture seule. Les cinq profils Rapid sont lus par `search`.
+ * Réserver, vérifier le prix et annuler restent fermés.
+ */
+export function expediaHotelProvider(): HotelProvider & { search: typeof searchExpediaCatalog } {
   return {
     id: "expedia",
     capabilities: EXPEDIA_CAPABILITIES,
     configured: () => expediaSearchEnabled() && Boolean(safeExpediaConfig()?.apiKey),
+    search: searchExpediaCatalog,
     priceCheck() {
       return expediaNotOpenPriceCheck();
     },
@@ -106,6 +111,7 @@ export function expediaHotelProvider(): HotelProvider {
   };
 }
 
+/** Les trois adaptateurs, chacun seulement si son indicateur est ouvert. */
 export function activeHotelProviders(): HotelProvider[] {
   const providers: HotelProvider[] = [];
   const little = littleEmperorsHotelProvider();
@@ -117,7 +123,7 @@ export function activeHotelProviders(): HotelProvider[] {
   return providers;
 }
 
-/** Recherche de tous les tarifs. Little Emperors n’y entre que si l’indicateur est ouvert. */
+/** Recherche de tous les tarifs Little Emperors. L’indicateur HOTEL_PROVIDER_LE_ENABLED la coupe. */
 export function activeHotelRateProviders(): HotelRateProvider[] {
   const little = littleEmperorsRateProvider();
   return little.enabled() ? [little] : [];

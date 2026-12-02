@@ -91,7 +91,14 @@ async function writeLog(config: ExpediaConfig, row: { endpoint: string; httpStat
 export async function eanGet(
   path: string,
   query: URLSearchParams,
-  options: { timeoutMs?: number; signal?: AbortSignal; customerIp?: string | null; fetchImpl?: typeof fetch } = {},
+  options: {
+    timeoutMs?: number;
+    signal?: AbortSignal;
+    customerIp?: string | null;
+    fetchImpl?: typeof fetch;
+    /** Faux pour un fetch injecté : rien n’est écrit dans le journal. */
+    journal?: boolean;
+  } = {},
   config = loadExpediaConfig()
 ) {
   if (!config.apiKey || !config.sharedSecret) throw new ExpediaError("not_configured", 0);
@@ -145,7 +152,7 @@ export async function eanGet(
   }
   const durationMs = Date.now() - started;
   if (error) console.error("[expedia]", endpoint, httpStatus, durationMs, error);
-  await writeLog(config, { endpoint, httpStatus, durationMs, error });
+  if (options.journal !== false) await writeLog(config, { endpoint, httpStatus, durationMs, error });
   if (error) throw new ExpediaError(error, httpStatus);
   return { data: parsed, transactionId: randomUUID() };
 }
