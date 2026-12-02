@@ -2,6 +2,7 @@
 
 import { useSyncExternalStore } from "react";
 import { isAppleWalletDevice } from "@/lib/crm/apple-device";
+import { isIosNativeApp } from "@/lib/native/detect";
 
 /** Fichier officiel Apple, locale FR, non modifié. */
 const BADGE_SRC = "/badges/FR_Add_to_Apple_Wallet_RGB_102921.svg";
@@ -11,6 +12,8 @@ function subscribe() {
 }
 
 function appleNow() {
+  // L’application iOS n’embarque pas PassKit : le badge reste sur le site, dans Safari.
+  if (isIosNativeApp()) return false;
   return isAppleWalletDevice(navigator.userAgent, {
     platform: navigator.platform,
     maxTouchPoints: navigator.maxTouchPoints,

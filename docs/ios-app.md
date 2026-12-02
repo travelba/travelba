@@ -268,7 +268,11 @@ Cron `GET /api/cron/travel-notices`, toutes les heures à la minute 8. Même env
 
 Rien ne part entre 22 h et 8 h, heure de Paris, sauf un retard ou une porte dont le vol part dans les 12 heures. Une même clé ne part pas deux fois. Les cases sont dans Mon compte : enregistrement, retard et porte, départ la veille, reste à payer. « Vols et départs » ferme les rappels de vol. Tant que la migration n’est pas jouée, ces cases nouvelles restent cachées et les trois cases déjà là continuent.
 
-### Apple Pay dans l’application
+### Apple Pay et Apple Wallet : sur le site seulement (depuis le build 8)
+
+Après la question d’App Review sur PassKit / Apple Pay (1.5, novembre 2026), le binaire n’a plus l’entitlement `com.apple.developer.in-app-payments` et ne lie pas PassKit. La webview Capacitor injecte ses scripts : WebKit n’y ouvre pas Apple Pay, et un `.pkpass` n’y passe pas dans Cartes. Dans l’application, le règlement se fait par carte (Stripe), prélèvement ou virement ; le badge « Ajouter à Cartes Apple » est masqué (`AddToAppleWallet`, `useIosNativeApp`). Safari garde Apple Pay et Wallet. Pour les remettre dans l’application, il faudra un vrai pont natif (PassKit, `PKAddPassesViewController`, ou des domaines App-Bound) et le redire à App Review.
+
+### Apple Pay dans l’application (historique, avant le build 8)
 
 Le règlement du solde est celui de Transactions : PaymentIntent Stripe, carte (`PaymentElement`) et Apple Pay (`ExpressCheckoutElement`, Payment Request). Ce sont des prestations de voyage consommées hors de l’application. Pas d’achat intégré (guidelines 3.1.3(e) et 3.1.5).
 
