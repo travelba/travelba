@@ -36,11 +36,19 @@ export async function GET(request: Request) {
       total.read += pass.read;
       total.absent += pass.absent;
       total.passes += 1;
-      if (pass.queued === 0 && pass.copied === 0) return NextResponse.json({ ok: true, done: true, ...total });
+      if (pass.queued === 0 && pass.copied === 0) {
+        const body = { ok: true, done: true, ...total, ms: Date.now() - started };
+        console.log(JSON.stringify({ cron: "ratehawk-gps", ...body }));
+        return NextResponse.json(body);
+      }
     }
-    return NextResponse.json({ ok: true, done: false, ...total });
+    const body = { ok: true, done: false, ...total, ms: Date.now() - started };
+    console.log(JSON.stringify({ cron: "ratehawk-gps", ...body }));
+    return NextResponse.json(body);
   } catch (err) {
     const message = err instanceof Error ? err.message : "points";
-    return NextResponse.json({ ok: false, error: message, ...total }, { status: 502 });
+    const body = { ok: false, error: message, ...total, ms: Date.now() - started };
+    console.log(JSON.stringify({ cron: "ratehawk-gps", ...body }));
+    return NextResponse.json(body, { status: 502 });
   }
 }
