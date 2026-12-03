@@ -71,7 +71,7 @@ test("la barre du dossier n’a qu’un geste, le menu tient le reste", () => {
   const route = readFileSync(join(root, "app/api/admin/bookings/[id]/route.ts"), "utf8");
   assert.match(route, /includeKeptHidden: revealKeptHiddenOnShow\(justShown, announced\)/);
   assert.match(route, /revealDocuments: justShown/);
-  assert.match(editor, /← Dossiers/);
+  assert.match(editor, /<DossierBackLink/);
   assert.equal(editor.includes("← Réservations"), false);
 });
 
