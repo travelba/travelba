@@ -1,5 +1,5 @@
 import { createClient, type SupabaseClient } from "@supabase/supabase-js";
-import { productionOnlySecret } from "@/lib/crm/preview-secrets";
+import { serviceRoleOnPreview } from "@/lib/crm/preview-secrets";
 
 /**
  * Service-role client — webhooks / jobs / bootstrap (bypass RLS).
@@ -10,7 +10,7 @@ import { productionOnlySecret } from "@/lib/crm/preview-secrets";
 export function createServiceClient(opts?: { allowPreview?: boolean }): SupabaseClient {
   const url = (process.env.NEXT_PUBLIC_SUPABASE_URL || "").trim();
   const raw = (process.env.SUPABASE_SERVICE_ROLE_KEY || "").trim();
-  const key = opts?.allowPreview ? raw : productionOnlySecret(raw);
+  const key = opts?.allowPreview ? raw : serviceRoleOnPreview(raw, url);
   if (!url || !key) {
     throw new Error("SUPABASE_SERVICE_ROLE_KEY manquant.");
   }
