@@ -9,6 +9,8 @@ import {
   supplierIsPrivateRental,
 } from "@/lib/crm/hotel-catalog";
 import {
+  acceptHotelEmail,
+  acceptHotelPhone,
   acceptHotelWebsite,
   emptyHotelWebFacts,
   factsFromCatalogueContacts,
@@ -38,11 +40,13 @@ import {
   mergeHotelProfile,
   publicHotelProfile,
   readHotelProfile,
+  readHotelProfileById,
   saveHotelProfile,
   splitHotelKey,
   storeHotelPhotos,
   verifyHotelProfile,
   type HotelProfile,
+  type HotelProfileContact,
   type HotelProfilePublic,
 } from "@/lib/crm/hotel-profile";
 
@@ -737,31 +741,221 @@ export async function lireFicheHotel(admin: SupabaseClient, input: Record<string
   };
 }
 
-/** Passe la fiche en vérifiée. Ne change pas la visibilité de la carte et n’envoie rien. */
-export async function validerFicheHotel(admin: SupabaseClient, itemId: string) {
-  const item = await loadItem(admin, itemId);
-  if (!item || item.kind !== "hotel") return { ok: false, message: "Carte hôtel introuvable." };
-  const identity = hotelSearchIdentity(item);
-  const parts = splitHotelKey(identity.key);
-  if (!parts) return { ok: false, message: "Indiquez la ville de l’hôtel." };
-  const profile = await readHotelProfile(admin, parts.name_key, parts.city_key);
-  if (!profile) return { ok: false, message: "Pas de fiche à valider." };
-  const next = verifyHotelProfile(profile);
-  await saveHotelProfile(admin, next);
+const HOTEL_CONTACT_ROLES = ["reception", "reservations", "concierge"] as const;
+type HotelContactRole = (typeof HOTEL_CONTACT_ROLES)[number];
+const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+function inputText(value: unknown) {
+  return typeof value === "string" ? value.trim() : "";
+}
+
+function contactRole(value: string): HotelContactRole | null {
+  const key = value.normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase().trim();
+  if (key === "reception" || key === "front" || key === "front desk") return "reception";
+  if (key.startsWith("reserv")) return "reservations";
+  if (key === "concierge") return "concierge";
+  return null;
+}
+
+/** Même écriture que le bouton Valider : statut vérifié, visibilité de la carte inchangée. */
+async function stampVerifiedHotelCard(
+  admin: SupabaseClient,
+  item: ItemRow,
+  profileKey: string
+) {
   const details: Record<string, unknown> = {
     ...(item.details || {}),
-    hotel_profile_key: identity.key,
+    hotel_profile_key: profileKey,
     hotel_profile_status: "verified",
   };
   if (details.review_reason === HOTEL_WEB_REVIEW_REASON) {
     delete details.needs_review;
     delete details.review_reason;
   }
-  await admin.from("crm_booking_items").update({ details }).eq("id", itemId);
+  await admin.from("crm_booking_items").update({ details }).eq("id", item.id);
+}
+
+/** Passe la fiche en vérifiée. Ne change pas la visibilité de la carte et n’envoie rien. */
+export async function validerFicheHotel(admin: SupabaseClient, itemId: string) {
+  const item = await loadItem(admin, itemId);
+  if (!item || item.kind !== "hotel") return { ok: false as const, message: "Carte hôtel introuvable." };
+  const identity = hotelSearchIdentity(item);
+  const parts = splitHotelKey(identity.key);
+  if (!parts) return { ok: false as const, message: "Indiquez la ville de l’hôtel." };
+  const profile = await readHotelProfile(admin, parts.name_key, parts.city_key);
+  if (!profile) return { ok: false as const, message: "Pas de fiche à valider." };
+  const next = verifyHotelProfile(profile);
+  await saveHotelProfile(admin, next);
+  await stampVerifiedHotelCard(admin, item, identity.key);
   return {
-    ok: true,
+    ok: true as const,
     fiche: publicHotelProfile(next),
     message: "Fiche validée. Aucun message n’est envoyé. La visibilité de la carte ne change pas.",
+  };
+}
+
+type ContactPatch = { email?: string; phone?: string };
+
+function contactPatches(input: Record<string, unknown>): { error: string } | Partial<Record<HotelContactRole, ContactPatch>> {
+  const raw = input.contacts;
+  if (raw == null) return {};
+  const entries: { role: string; email?: unknown; telephone?: unknown; phone?: unknown }[] = [];
+  if (Array.isArray(raw)) {
+    for (const row of raw) {
+      if (!row || typeof row !== "object") return { error: "Contact illisible." };
+      const record = row as { role?: unknown; email?: unknown; telephone?: unknown; phone?: unknown };
+      entries.push({
+        role: inputText(record.role),
+        email: record.email,
+        telephone: record.telephone,
+        phone: record.phone,
+      });
+    }
+  } else if (typeof raw === "object") {
+    for (const [role, value] of Object.entries(raw as Record<string, unknown>)) {
+      if (!value || typeof value !== "object") return { error: "Contact illisible." };
+      const record = value as { email?: unknown; telephone?: unknown; phone?: unknown };
+      entries.push({ role, email: record.email, telephone: record.telephone, phone: record.phone });
+    }
+  } else {
+    return { error: "Contacts illisibles." };
+  }
+  const patches: Partial<Record<HotelContactRole, ContactPatch>> = {};
+  for (const entry of entries) {
+    const role = contactRole(entry.role);
+    if (!role) return { error: "Rôle inconnu. Réception, réservations ou concierge." };
+    const patch: ContactPatch = { ...patches[role] };
+    if (entry.email != null && inputText(entry.email)) {
+      const email = acceptHotelEmail(entry.email);
+      if (!email) return { error: "E-mail invalide." };
+      patch.email = email;
+    }
+    const phoneRaw = entry.telephone ?? entry.phone;
+    if (phoneRaw != null && inputText(phoneRaw)) {
+      const phone = acceptHotelPhone(phoneRaw);
+      if (!phone) return { error: "Téléphone invalide." };
+      patch.phone = phone;
+    }
+    if (patch.email || patch.phone) patches[role] = patch;
+  }
+  return patches;
+}
+
+function applyContact(current: HotelProfileContact, patch: ContactPatch): HotelProfileContact {
+  const email = patch.email ?? current.email;
+  const phone = patch.phone ?? current.phone;
+  const emailChanged = patch.email != null && patch.email !== current.email;
+  return {
+    email,
+    phone,
+    email_status: email ? (emailChanged ? "a_verifier" : current.email_status || "a_verifier") : null,
+  };
+}
+
+async function resolveBookingId(admin: SupabaseClient, input: Record<string, unknown>) {
+  const dossier = inputText(input.dossier_id);
+  const reference = inputText(input.reference);
+  if (dossier && UUID.test(dossier)) return { id: dossier, error: "" };
+  const value = reference || dossier;
+  if (!value) return { id: "", error: "" };
+  const column = reference ? "reference" : "id";
+  const { data, error } = await admin.from("crm_bookings").select("id").eq(column, value).limit(2);
+  if (error) return { id: "", error: "Dossier introuvable." };
+  const rows = (data || []) as { id?: string }[];
+  if (rows.length > 1) return { id: "", error: "Plusieurs dossiers portent cette référence. Indiquez l’identifiant." };
+  if (!rows.length || !rows[0]?.id) return { id: "", error: "Dossier introuvable." };
+  return { id: rows[0].id, error: "" };
+}
+
+/**
+ * Corrige les contacts de la fiche réutilisable, par rôle, et peut la passer en vérifiée.
+ * Mêmes contrôles que le bouton Valider : la visibilité de la carte ne change pas, rien n’est envoyé.
+ */
+export async function corrigerFicheHotel(admin: SupabaseClient, input: Record<string, unknown>) {
+  const valider = input.valider === true;
+  if (input.valider != null && input.valider !== true && input.valider !== false) {
+    return { ok: false as const, message: "valider est vrai ou faux." };
+  }
+  const patches = contactPatches(input);
+  if ("error" in patches) return { ok: false as const, message: patches.error };
+  const hasContact = HOTEL_CONTACT_ROLES.some((role) => patches[role]);
+  if (!hasContact && !valider) return { ok: false as const, message: "Rien à modifier." };
+
+  const ficheId = inputText(input.fiche_id);
+  const carteId = inputText(input.carte_id);
+  const booking = await resolveBookingId(admin, input);
+  if (booking.error) return { ok: false as const, message: booking.error };
+
+  let item: ItemRow | null = null;
+  if (carteId) {
+    item = await loadItem(admin, carteId);
+    if (!item || item.kind !== "hotel") return { ok: false as const, message: "Carte hôtel introuvable." };
+    if (booking.id && item.booking_id && item.booking_id !== booking.id) {
+      return { ok: false as const, message: "Cet hôtel n’est pas sur le dossier." };
+    }
+  } else if (!ficheId && booking.id) {
+    const hotelName = inputText(input.hotel).toLocaleLowerCase("fr");
+    const { data, error } = await admin
+      .from("crm_booking_items")
+      .select("id, booking_id, kind, title, supplier, lifecycle, details")
+      .eq("booking_id", booking.id)
+      .eq("kind", "hotel")
+      .limit(20);
+    if (error) return { ok: false as const, message: "Carte hôtel introuvable." };
+    let hotels = ((data || []) as ItemRow[]).filter((row) => row.kind === "hotel");
+    if (hotelName) {
+      hotels = hotels.filter((row) => hotelSearchIdentity(row).name.toLocaleLowerCase("fr").includes(hotelName));
+    }
+    if (!hotels.length) return { ok: false as const, message: "Cet hôtel n’est pas sur le dossier." };
+    if (hotels.length > 1) return { ok: false as const, message: "Plusieurs hôtels. Indiquez la carte." };
+    item = hotels[0];
+  }
+
+  let profile: HotelProfile | null = null;
+  let profileKey = "";
+  if (ficheId) {
+    profile = await readHotelProfileById(admin, ficheId);
+    if (!profile) return { ok: false as const, message: valider ? "Pas de fiche à valider." : "Pas de fiche pour cet hôtel." };
+    profileKey = `${profile.name_key}|${profile.city_key}`;
+  }
+  if (item) {
+    const identity = hotelSearchIdentity(item);
+    const parts = splitHotelKey(identity.key);
+    if (!parts) return { ok: false as const, message: "Indiquez la ville de l’hôtel." };
+    const fromCard = await readHotelProfile(admin, parts.name_key, parts.city_key);
+    if (profile && (profile.name_key !== parts.name_key || profile.city_key !== parts.city_key)) {
+      return { ok: false as const, message: "Cette carte ne correspond pas à cette fiche." };
+    }
+    profile = fromCard || profile;
+    profileKey = identity.key;
+  }
+  if (!profile) return { ok: false as const, message: valider ? "Pas de fiche à valider." : "Pas de fiche pour cet hôtel." };
+
+  const contacts = {
+    reception: { ...profile.contacts.reception },
+    reservations: { ...profile.contacts.reservations },
+    concierge: { ...profile.contacts.concierge },
+  };
+  let emailChanged = false;
+  for (const role of HOTEL_CONTACT_ROLES) {
+    const patch = patches[role];
+    if (!patch) continue;
+    const before = contacts[role].email;
+    contacts[role] = applyContact(contacts[role], patch);
+    if (contacts[role].email !== before) emailChanged = true;
+  }
+  let next: HotelProfile = { ...profile, contacts };
+  if (emailChanged && profile.status === "verified" && !valider) next = { ...next, status: "auto" };
+  if (valider) next = verifyHotelProfile(next);
+  await saveHotelProfile(admin, next);
+  if (valider && item && profileKey) await stampVerifiedHotelCard(admin, item, profileKey);
+  return {
+    ok: true as const,
+    fiche: publicHotelProfile(next),
+    validee: next.status === "verified",
+    message: valider
+      ? "Fiche validée. Aucun message n’est envoyé. La visibilité de la carte ne change pas."
+      : "Contacts enregistrés. Aucun message n’est envoyé. La visibilité ne change pas.",
   };
 }
 

@@ -742,9 +742,13 @@ async function inboundCorpus(files: PreparedIngestFile[]) {
 }
 
 /** Traite une ligne `received` : télécharge le mail, extrait, rapproche. Ne crée pas de dossier et ne touche pas aux cartes. */
-export async function processEmailIngestRow(row: CrmEmailIngest) {
+export async function processEmailIngestRow(
+  row: CrmEmailIngest,
+  opts?: { mailbox?: string; autoSettle?: boolean; keep?: boolean }
+) {
   const admin = createServiceClient();
-  const message = await getMessage(row.gmail_message_id);
+  const mailbox = opts?.mailbox;
+  const message = await getMessage(row.gmail_message_id, mailbox);
   const bodyPreview = (message.text || "").trim();
   const sent = await loadSentMailIndex(admin);
   if (isAgencySender(message.from) || isAgencySender(message.fromEmail)) {
@@ -781,7 +785,7 @@ export async function processEmailIngestRow(row: CrmEmailIngest) {
     body_html: clipEmailBody(message.html),
   };
   await admin.from("crm_email_ingest").update({ crm_reply: crmReply }).eq("id", row.id);
-  if (skip) {
+  if (skip && !opts?.keep) {
     await admin
       .from("crm_email_ingest")
       .update({ ...headerPatch, status: "ignored", ignore_reason: skip.reason, error: null })
@@ -847,7 +851,7 @@ export async function processEmailIngestRow(row: CrmEmailIngest) {
     const nested = isNestedMailFile(att.mimeType, att.filename);
     if (!nested && !isAllowedIngestType(att.mimeType, att.filename)) continue;
     if (att.size && att.size > MAX_INGEST_BYTES) continue;
-    const bytes = await getAttachmentBytes(row.gmail_message_id, att.attachmentId);
+    const bytes = await getAttachmentBytes(row.gmail_message_id, att.attachmentId, mailbox);
     if (!bytes.byteLength) continue;
     if (!keepForModel(att.filename, att.mimeType, bytes.byteLength)) continue;
     const saved = await storeAttachment(row.id, att.filename, att.mimeType, bytes);
@@ -937,6 +941,7 @@ export async function processEmailIngestRow(row: CrmEmailIngest) {
     });
     if (proposalError) console.error("[import] proposition non enregistrée");
   }
+  if (opts?.autoSettle === false) return;
   const { decideStayAutoAttach, decideStayAutoCreate, hasUsableHotel } = await import("@/lib/crm/email-stay-open");
   const { autoCreateStayFromMail, autoSettleStay } = await import("@/lib/crm/email-stay-open-run");
   const receivedAt = message.receivedAt || row.received_at;

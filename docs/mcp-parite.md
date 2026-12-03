@@ -53,7 +53,8 @@ Légende : **couvert** = le geste admin a déjà un outil. **ajouté** = outil d
 | Voyageurs du dossier | `ajouter_voyageur`, `modifier_voyageur`, `retirer_voyageur`, `fusionner_compagnon` — couvert |
 | Changer le client du dossier | `changer_client_dossier` — ajouté. Sans `confirmer`, aperçu. Crée la fiche si besoin, sans invitation. Voyageurs qui sont l’ancien client, grand livre, paiements et payeur de ce dossier suivent. Aucun message. |
 | Vol, hôtel, accueil VIP | `ajouter_vol`, `modifier_vol`, `ajouter_hotel`, `modifier_hotel`, `ajouter_accueil_vip` — couvert |
-| Rechercher les infos d’une carte hôtel | `enrichir_hotel` (`carte_id`) — ajouté. Fiche réutilisable, seulement les champs vides. À vérifier. La visibilité ne change pas. Aucun message. `fiche_hotel` lit cette fiche |
+| Rechercher les infos d’une carte hôtel | `enrichir_hotel` (`carte_id`) — ajouté. Fiche réutilisable, seulement les champs vides. À vérifier. La visibilité ne change pas. Aucun message. `fiche_hotel` lit cette fiche. `corriger_fiche_hotel` corrige l’e-mail et le téléphone par rôle et, avec `valider` true, passe la fiche en Vérifiée comme le bouton Valider |
+| Déposer un mail Gmail hors file | `rattacher_message` (`message_id`, dossier) — ajouté. Boîtes benjamin@travelba.fr et contact@travelba.fr, même sans label reservations-tba. Sans `confirmer`, aperçu. `confirmer` true réutilise l’ingest : pièce masquée, `visible_to_client` inchangé, aucun envoi |
 | Classer un courrier hôtel sans écrire | `classer_courrier_hotel` — ajouté. `rouvrir` true rouvre. Aucun e-mail. Un message entrant plus récent rouvre le fil |
 | Déplacer un courrier hôtel vers une autre carte du même dossier | `deplacer_courrier_hotel` — ajouté. Sans `confirmer`, aperçu. Aucun e-mail. `visible_to_client` inchangé. Le bouton Déplacer du fil hôtel fait le même geste. |
 | Train, transfert, activité, frais, dépense, autres types | `ajouter_carte`, `modifier_carte` — ajouté |

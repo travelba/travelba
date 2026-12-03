@@ -265,6 +265,7 @@ export async function sendAutonomousPayRequest(
     guest: input.guest,
     relance: input.relance,
     charge: false,
+    littleEmperors: input.littleEmperors === true,
   });
   if (PAN_RUN.test(`${letter.subject}\n${letter.text}`)) return { sent: false, note: "Le courrier a été refusé." };
   if (!input.deliver) return { sent: false, note: "Aucun envoi n’est branché." };

@@ -38,7 +38,9 @@ import {
   leStayAmount,
   parisIsoDate,
   printedStayAmount,
+  bookedViaLittleEmperors,
   principalGuest,
+  stripGrossPaymentLinkPs,
   withGrossPaymentLinkPs,
 } from "./hotel-arrival";
 import {
@@ -1114,7 +1116,12 @@ export async function sendHotelRequest(
   const subject = (followUp ? input.subject.trim() : ensureHotelMailSubject(input.subject, identity)).slice(0, 300);
   const stampedBody = signHotelLetter(ensureHotelMailIdentity(input.body, identity), await staffFullName(admin, input.staffId));
   const letter = outboundHotelLetter(stampedBody, note);
-  const text = input.kind === "payment_link" ? withGrossPaymentLinkPs(letter) : letter;
+  const text =
+    input.kind === "payment_link"
+      ? bookedViaLittleEmperors(item)
+        ? withGrossPaymentLinkPs(letter)
+        : stripGrossPaymentLinkPs(letter)
+      : letter;
   if (!(await claimHotelSend(admin, row))) throw new Error("Cette demande vient d’être envoyée.");
   try {
     await deliverHotelMail({

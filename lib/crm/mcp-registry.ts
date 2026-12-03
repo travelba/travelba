@@ -50,7 +50,7 @@ import {
   updateVol,
   validerLecture,
 } from "@/lib/crm/mcp-trip";
-import { lireFicheHotel } from "@/lib/crm/hotel-enrich";
+import { corrigerFicheHotel, lireFicheHotel } from "@/lib/crm/hotel-enrich";
 import { enrichirHotel } from "@/lib/crm/hotel-web-run";
 import { inviteClientAccess, setCompanyRole, updateCompanionIdentity, updateHolderProfile } from "@/lib/crm/mcp-account";
 import { creerSocietePartagee, gererSocietePartagee } from "@/lib/crm/shared-company-mcp";
@@ -173,7 +173,7 @@ import { societeDepense } from "@/lib/crm/mcp-expense-company";
 import { attachPostedCredit, payerKindFromInput } from "@/lib/crm/attach-credit";
 
 /** Plafond = nombre d’outils. Le relever dans le même changement qu’un outil nouveau. */
-export const MCP_TOOL_CAP = 172;
+export const MCP_TOOL_CAP = 174;
 
 async function attachCreditFromRegistry(args: Record<string, unknown>) {
   const id = [args.id, args.mouvement_id].find((value) => typeof value === "string" && value.trim());
@@ -1106,6 +1106,29 @@ export const MCP_TOOLS: ToolDef[] = [
     run: (args) => settleEmail(args),
   },
   {
+    name: "rattacher_message",
+    write: true,
+    openWorld: true,
+    description:
+      "Rattache à un dossier un e-mail Gmail donné par son identifiant de message, boîte benjamin@travelba.fr ou contact@travelba.fr, même sans le label reservations-tba et même s’il n’est pas dans emails_en_attente. Réutilise la chaîne d’ingest : la pièce est masquée au client, visible_to_client du séjour n’est pas modifié, aucun message n’est envoyé. Sans confirmer, aperçu seulement. confirmer true dépose. cartes false ne dépose que les fichiers. repartir true redépose un mail déjà traité sur un autre dossier. forcer true rejoue le même dossier sans recopier les pièces.",
+    input: {
+      message_id: z.string().trim().max(80).describe("Identifiant du message Gmail"),
+      dossier_id: z.string().trim().max(80).optional().describe("Identifiant du dossier"),
+      reference: z.string().trim().max(80).optional().describe("Référence du dossier"),
+      cartes: z
+        .boolean()
+        .optional()
+        .describe("omis ou true crée ou complète les cartes du mail, cachées. false ne dépose que les fichiers"),
+      repartir: z.boolean().optional().describe("true redépose un mail déjà traité sur un autre dossier"),
+      forcer: z.boolean().optional().describe("true rejoue le même dossier sans recopier les pièces"),
+      confirmer: z.boolean().optional().describe("true pour déposer. Sans true : aperçu"),
+    },
+    run: async (args) => {
+      const { rattacherMessageGmail } = await import("@/lib/crm/mcp-gmail-attach");
+      return rattacherMessageGmail(args);
+    },
+  },
+  {
     name: "creer_client",
     write: true,
     description:
@@ -1747,6 +1770,45 @@ export const MCP_TOOLS: ToolDef[] = [
     run: async (args) => {
       const result = await enrichirHotel(args);
       if (result.statut === "introuvable" || result.statut === "pas_hotel") throw new McpWriteError(result.message);
+      return result;
+    },
+  },
+  {
+    name: "corriger_fiche_hotel",
+    write: true,
+    description:
+      "Corrige les contacts de la fiche hôtel réutilisable, par rôle (réception, réservations, concierge : e-mail et téléphone), et peut la passer en Vérifiée. fiche_id, ou dossier_id (ou reference) avec carte_id. valider true est le bouton Valider : mêmes contrôles, la visibilité de la carte ne change pas, aucun message. Un e-mail ou un téléphone invalide n’écrit rien. Sans valider, un e-mail modifié repasse à vérifier.",
+    input: {
+      fiche_id: z.string().trim().max(80).optional().describe("Identifiant de la fiche hôtel"),
+      dossier_id: z.string().trim().max(80).optional().describe("Identifiant du dossier"),
+      reference: z.string().trim().max(80).optional().describe("Référence du dossier"),
+      carte_id: z.string().trim().max(80).optional().describe("Identifiant de la carte hôtel"),
+      hotel: z.string().trim().max(160).optional().describe("Nom de l’hôtel, s’il y en a plusieurs"),
+      contacts: z
+        .union([
+          z
+            .array(
+              z.object({
+                role: z.string().trim().max(40).describe("réception, réservations ou concierge"),
+                email: z.string().trim().max(180).optional().describe("E-mail de ce rôle"),
+                telephone: z.string().trim().max(40).optional().describe("Téléphone international, ex. +33 1 73 95 60 00"),
+              })
+            )
+            .max(3),
+          z.object({
+            reception: z.object({ email: z.string().trim().max(180).optional(), telephone: z.string().trim().max(40).optional() }).optional(),
+            reservations: z.object({ email: z.string().trim().max(180).optional(), telephone: z.string().trim().max(40).optional() }).optional(),
+            concierge: z.object({ email: z.string().trim().max(180).optional(), telephone: z.string().trim().max(40).optional() }).optional(),
+          }),
+        ])
+        .optional()
+        .describe("Contacts à corriger. Les rôles omis ne changent pas"),
+      valider: z.boolean().optional().describe("true : passe la fiche en Vérifiée, comme le bouton Valider"),
+    },
+    run: async (args) => {
+      const { createServiceClient } = await import("@/lib/supabase/admin");
+      const result = await corrigerFicheHotel(createServiceClient(), args);
+      if (!result.ok) throw new McpWriteError(result.message);
       return result;
     },
   },
