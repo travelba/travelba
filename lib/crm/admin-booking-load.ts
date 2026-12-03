@@ -439,7 +439,9 @@ export async function loadAdminBookingCritical(input: {
     customerActivity: [],
     ficheBillingCompanies: (first.ficheCompanyRows.data || []) as CrmBillingCompany[],
     mb3mFiche: {
-      blocker: customer ? mb3mFicheBlocker(customer) : "Ajoutez l’adresse avant d’envoyer la fiche.",
+      blocker: customer
+        ? mb3mFicheBlocker(customer, (first.ficheCompanyRows.data || []) as CrmBillingCompany[])
+        : "Ajoutez l’adresse avant d’envoyer la fiche.",
       sent: mb3mLinks.some((row) => !row.billing_company_id),
       sentCompanyIds: mb3mLinks.map((row) => row.billing_company_id).filter((value): value is string => Boolean(value)),
     },

@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
-import { mb3mCompanyButtons, mb3mCompanyError } from "./mb3m-companies";
-import { mb3mCompanyDraft, mb3mFicheBlocker, mb3mHandCompanies, mb3mPersonDraft } from "./mb3m-party";
+import { mb3mCompanyButtons, mb3mCompanyError, mb3mCompanyIsNamed } from "./mb3m-companies";
+import { mb3mCompanyDraft, mb3mFicheBlocker, mb3mHandCompanies, mb3mPersonDraft, mb3mPersonSubject } from "./mb3m-party";
 
 const customerId = "11111111-2222-4333-8444-555555555555";
 
@@ -181,6 +181,77 @@ describe("fiche MB3M", () => {
     assert.equal(mb3mCompanyError("BEELYNQ LLC", "MB3M refuse l’adresse sans code postal."), "BEELYNQ LLC : MB3M refuse l’adresse sans code postal.");
   });
 
+  it("une adresse sans raison sociale n’est pas une société, même hors de France", () => {
+    const emptyAddress = {
+      billing_email: null,
+      billing_address_line: null,
+      billing_postal_code: null,
+      billing_city: null,
+      billing_country: null,
+      address_line: null,
+      postal_code: null,
+      city: null,
+      country: null,
+    };
+    const israel = mb3mPersonDraft({
+      id: customerId,
+      first_name: "Noa",
+      last_name: "Levi",
+      email: "noa@example.invalid",
+      ...emptyAddress,
+      billing_address_line: "22 Mendeli Mokher Sfarim",
+      billing_postal_code: "46140",
+      billing_city: "Herzliya",
+      billing_country: "IL",
+    });
+    assert.equal(israel?.address.line1, "22 Mendeli Mokher Sfarim");
+    assert.equal(israel?.address.postalCode, "46140");
+    assert.equal(israel?.address.city, "Herzliya");
+    assert.equal(israel?.address.countryCode, "IL");
+
+    const nameless = {
+      id: "cccccccc-bbbb-4ccc-8ddd-eeeeeeeeeeee",
+      company_name: null,
+      billing_address_line: "22 Mendeli Mokher Sfarim",
+      billing_postal_code: "46140",
+      billing_city: "Herzliya",
+      billing_country: "IL",
+    };
+    assert.equal(mb3mCompanyIsNamed(nameless), false);
+    assert.equal(mb3mCompanyDraft({ ...nameless, billing_email: null }), null);
+    assert.equal(mb3mCompanyButtons([nameless]).length, 0);
+
+    const fromRow = mb3mPersonDraft(
+      mb3mPersonSubject(
+        {
+          id: customerId,
+          first_name: "Noa",
+          last_name: "Levi",
+          email: null,
+          ...emptyAddress,
+        },
+        [nameless]
+      )
+    );
+    assert.equal(fromRow?.address.countryCode, "IL");
+    assert.equal(fromRow?.address.postalCode, "46140");
+    assert.equal(fromRow?.address.city, "Herzliya");
+
+    const buttons = mb3mCompanyButtons([
+      nameless,
+      {
+        id: "aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee",
+        company_name: "OZB",
+        billing_address_line: "2 rue de la Paix",
+        billing_postal_code: "75002",
+        billing_city: "Paris",
+      },
+    ]);
+    assert.equal(buttons.length, 1);
+    assert.equal(buttons[0]?.name, "OZB");
+    assert.equal(buttons[0]?.ready, true);
+  });
+
   it("éteint le bouton tant que l’adresse manque", () => {
     const previous = {
       user: process.env.MB3M_API_USER,
@@ -215,6 +286,18 @@ describe("fiche MB3M", () => {
           city: "Paris",
           country: "France",
         }),
+        null
+      );
+      assert.equal(
+        mb3mFicheBlocker(empty, [
+          {
+            company_name: null,
+            billing_address_line: "22 Mendeli Mokher Sfarim",
+            billing_postal_code: "46140",
+            billing_city: "Herzliya",
+            billing_country: "IL",
+          },
+        ]),
         null
       );
     } finally {

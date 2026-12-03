@@ -24,6 +24,11 @@ function blank(value: string | null | undefined) {
   return text || null;
 }
 
+/** Une adresse de facturation sans raison sociale n’est pas une société. */
+export function mb3mCompanyIsNamed(company: { company_name?: string | null }) {
+  return Boolean((company.company_name || "").trim());
+}
+
 /** Raison de ne pas appeler MB3M. Le code postal vide fait échouer l’insertion ContactAddress. */
 export function mb3mCompanyRefusal(company: Mb3mCompanyInput) {
   const line = (company.billing_address_line || "").trim();
@@ -39,7 +44,7 @@ export function mb3mCompanyName(company: { company_name: string | null }) {
 }
 
 export function mb3mCompanyButtons(companies: Mb3mCompanyInput[]): Mb3mCompanyButton[] {
-  return companies.map((company) => {
+  return companies.filter(mb3mCompanyIsNamed).map((company) => {
     const reason = mb3mCompanyRefusal(company);
     return {
       id: company.id,

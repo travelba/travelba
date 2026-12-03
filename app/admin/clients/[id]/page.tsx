@@ -385,7 +385,7 @@ export default async function AdminClientDetailPage({ params }: Props) {
       />
       <Mb3mFicheAction
         customerId={c.id}
-        blocker={mb3mFicheBlocker(c)}
+        blocker={mb3mFicheBlocker(c, (billingCompanies || []) as CrmBillingCompany[])}
         sent={mb3mSent}
         companies={(billingCompanies || []) as CrmBillingCompany[]}
         sentCompanyIds={mb3mCompanyIds}
