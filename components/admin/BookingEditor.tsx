@@ -136,6 +136,7 @@ import type { FrenchPassportTrip } from "@/lib/crm/visa-trip";
 import { travelersMissingPassport, travelersPassportExpiresBeforeReturn, travelersPassportUncertain } from "@/lib/crm/trip-documents";
 import type { ShareCompanion } from "@/lib/crm/trip-share-types";
 import { ChangeBookingClient } from "@/components/admin/ChangeBookingClient";
+import { DossierBackLink } from "@/components/admin/DossierBackLink";
 import { CustomerPickField } from "@/components/admin/CustomerPickField";
 import {
   customerBillingPickLabel,
@@ -1733,9 +1734,10 @@ export function BookingEditor({
         <div ref={sentinelRef} aria-hidden className="absolute left-0 top-0 h-px w-px" />
         <div className="relative z-20 flex flex-col gap-3 lg:flex-row lg:items-start lg:justify-between">
           <div className="flex min-w-0 flex-1 flex-col gap-2 lg:flex-row lg:items-start lg:gap-3">
-            <Link href="/admin/reservations" className="admin-tap inline-flex shrink-0 items-center text-sm font-semibold text-[var(--admin-navy)] lg:pt-5">
-              ← Dossiers
-            </Link>
+            <DossierBackLink
+              customerId={booking.customer_id}
+              name={customer ? shownPersonName(customer) : null}
+            />
             <div className="min-w-0 flex-1">
               <label className="block min-w-0">
                 <span className="px-1.5 font-label text-[10px] font-bold uppercase tracking-[0.18em] text-[var(--admin-gold-dark)]">
