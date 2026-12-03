@@ -28,7 +28,7 @@ Légende : **couvert** = le geste admin a déjà un outil. **ajouté** = outil d
 | Annoncer l’accès Hôtels | `annoncer_option_hotel` (`confirmer: true`) — ajouté. Même lien, vers la rubrique Hôtels. Réservé aux administrateurs. L’option doit déjà être activée |
 | Accès Hôtels, mode réel, réservation directe par l’API, accepter ou refuser une demande | `regler_acces_hotels` — ajouté |
 | Relevé WhatsApp | `envoyer_releve` — couvert |
-| Créer la fiche dans MB3M | `creer_fiche_mb3m` — ajouté. Un bouton par société : `societe_id` n’envoie que celle-là. Sans code postal, la société est nommée et rien n’est envoyé |
+| Créer la fiche dans MB3M | `creer_fiche_mb3m` — ajouté. Un bouton par société : `societe_id` n’envoie que celle-là. Une adresse sans raison sociale n’est pas une société : seule la fiche personne part. Sans code postal, la société nommée est citée et rien n’est envoyé |
 | Ouvrir l’espace à la place du client | hors API |
 | Lien d’accès magique 24 h (mot de passe déjà posé) | hors API — le bouton « Envoyer un lien d’accès » reste à l’écran |
 | Fidélité et lien sur la fiche, sans dossier | `modifier_titulaire` — `fidelite` (`programme` + `numero`, un objet ou une liste) ajoute ou remplace un programme du titulaire, ou de l’accompagnateur si `compagnon_id`. Les autres programmes restent. `lien` (compagnon seulement) : conjoint, enfant, parent, famille, ami, autre. Colonnes `crm_customers.loyalty` et `flying_blue`, `crm_travel_companions.loyalty` et `relationship`. Aucun message. `fiche_client` renvoie `fidelite`, et `lien` + `fidelite` sur chaque compagnon |
@@ -103,7 +103,7 @@ Légende : **couvert** = le geste admin a déjà un outil. **ajouté** = outil d
 | Avoir et nouvelle facture (marge périmée) | `reprendre_facture_mb3m` — seulement si `MB3M_ALLOW_CREDIT_NOTE` vaut `true` (non définie en production). Sinon refus. Avec le drapeau : sans `confirmer`, aperçu, aucun avoir |
 | Créditer un virement, Revolut ou Stripe | `crediter_virement`, `crediter_revolut`, `crediter_stripe` — sans `confirmer`, aperçu, rien n’est écrit |
 | Créer une carte Pliant | `creer_carte_pliant` — sans `confirmer`, aperçu, la carte n’est pas créée |
-| Créer la fiche client dans MB3M | `creer_fiche_mb3m` — ajouté. `societe_id` crée une seule société |
+| Créer la fiche client dans MB3M | `creer_fiche_mb3m` — ajouté. `societe_id` crée une seule société. Une adresse sans raison sociale n’est pas une société |
 | Refuser un encaissement Revolut ou Stripe | `refuser_encaissement` — ajouté |
 | Détacher, déplacer, refuser, hors voyage, nouvelle dépense, changer de ligne | `comptabilite_sortie` — ajouté. `detacher` accepte `cout_id`, ou `sortie_id` seul (et `dossier_id`) quand un seul coût est lié |
 | Compte de facturation sur un crédit | partiel |

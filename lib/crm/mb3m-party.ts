@@ -1,7 +1,7 @@
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { resolveNationality } from "@/lib/crm/countries";
 import { queryWithOptionalColumn } from "@/lib/crm/optional-column";
-import { mb3mCompanyError, mb3mCompanyName, mb3mCompanyRefusal } from "@/lib/crm/mb3m-companies";
+import { mb3mCompanyError, mb3mCompanyIsNamed, mb3mCompanyName, mb3mCompanyRefusal } from "@/lib/crm/mb3m-companies";
 import {
   Mb3mError,
   mb3mCivilityFromSex,
@@ -64,6 +64,33 @@ export type Mb3mHandCompany = {
 function blank(value: string | null | undefined) {
   const text = (value || "").trim();
   return text || null;
+}
+
+type AddressCarrier = Pick<
+  CompanyRow,
+  "company_name" | "billing_address_line" | "billing_postal_code" | "billing_city" | "billing_country"
+>;
+
+/**
+ * Adresse de la fiche personne. Si le client n’en a pas, une adresse de facturation
+ * sans raison sociale sert : ce n’est pas une société.
+ */
+export function mb3mPersonSubject(customer: PersonRow, companies: AddressCarrier[] = []): PersonRow {
+  if (mb3mPersonDraft(customer)) return customer;
+  const address = companies.find(
+    (row) =>
+      !mb3mCompanyIsNamed(row) &&
+      (row.billing_address_line || "").trim() &&
+      (row.billing_city || "").trim()
+  );
+  if (!address) return customer;
+  return {
+    ...customer,
+    billing_address_line: address.billing_address_line,
+    billing_postal_code: address.billing_postal_code,
+    billing_city: address.billing_city,
+    billing_country: address.billing_country,
+  };
 }
 
 export function mb3mPersonDraft(customer: PersonRow) {
@@ -185,28 +212,29 @@ export async function pushMb3mCompany(customerId: string, companyId: string) {
   const companies = await loadCompanies(customerId);
   const company = companies.find((row) => row.id === companyId);
   if (!company) throw new Mb3mError("Société introuvable.", 0);
+  if (!mb3mCompanyIsNamed(company)) throw new Mb3mError("Cette adresse n’est pas une société.", 0);
   const updated = await companyPartyExists(customerId, companyId);
   const result = await saveOneCompany(customerId, company, customer as PersonRow);
   if (!result.ok) throw new Mb3mError(result.error || "La fiche MB3M n’a pas abouti.", -701);
   return { updated, company: result };
 }
 
-/** Envoie la fiche personne, puis chaque société. `companies: false` n’envoie que la personne. Une société refusée est nommée. */
+/** Envoie la fiche personne, puis chaque société qui a une raison sociale. `companies: false` n’envoie que la personne. Une société refusée est nommée. */
 export async function pushMb3mCustomer(customerId: string, options?: { companies?: boolean }) {
   if (!mb3mConfigured()) throw new Mb3mError("L’accès MB3M n’est pas configuré.", 0);
   const admin = createServiceClient();
   const { data: customer, error } = await admin.from("crm_customers").select(CUSTOMER_SELECT).eq("id", customerId).maybeSingle();
   if (error) throw new Mb3mError(error.message, -1);
   if (!customer) throw new Mb3mError("Client introuvable.", 0);
-  const person = mb3mPersonDraft(customer as PersonRow);
+  const companies = await loadCompanies(customerId);
+  const person = mb3mPersonDraft(mb3mPersonSubject(customer as PersonRow, companies));
   if (!person) throw new Mb3mError("Ajoutez l’adresse avant d’envoyer la fiche.", 0);
   const updated = await partyExists(customerId);
   const saved = await mb3mSavePerson(person);
   await remember(customerId, null, saved.uid, saved.partnerId);
   if (options?.companies === false) return { updated, companies: [] as Mb3mCompanyPush[] };
-  const companies = await loadCompanies(customerId);
   const sent: Mb3mCompanyPush[] = [];
-  for (const company of companies) {
+  for (const company of companies.filter(mb3mCompanyIsNamed)) {
     sent.push(await saveOneCompany(customerId, company, customer as PersonRow));
   }
   const failed = sent.filter((row) => !row.ok);
@@ -214,9 +242,9 @@ export async function pushMb3mCustomer(customerId: string, options?: { companies
   return { updated, companies: sent };
 }
 
-export function mb3mFicheBlocker(customer: PersonRow) {
+export function mb3mFicheBlocker(customer: PersonRow, companies: AddressCarrier[] = []) {
   if (!mb3mConfigured()) return "L’accès MB3M n’est pas configuré.";
-  if (!mb3mPersonDraft(customer)) return "Ajoutez l’adresse avant d’envoyer la fiche.";
+  if (!mb3mPersonDraft(mb3mPersonSubject(customer, companies))) return "Ajoutez l’adresse avant d’envoyer la fiche.";
   return null;
 }
 
