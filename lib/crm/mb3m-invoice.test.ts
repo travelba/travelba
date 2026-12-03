@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { afterEach, describe, it } from "node:test";
-import { mb3mLineSignature } from "./mb3m-account";
+import { mb3mLineSignature, mb3mPieceTransactionIds, mb3mUnbilledLines } from "./mb3m-account";
 import { mb3mSoapLines } from "./mb3m-conform";
 import { Mb3mError, MB3M_CREDIT_NOTE_REFUSAL, linesXml, mb3mAddInvoice, mb3mCancelInvoice, mb3mFindPiece, mb3mReadLettrage } from "./mb3m";
 import {
@@ -9,6 +9,7 @@ import {
   mb3mInvoiceLine,
   mb3mLettrageWarning,
   mb3mReplacementHold,
+  mb3mStoreErrorMessage,
   reissueMb3mInvoice,
   runMb3mInvoice,
   storeMb3mPdf,
@@ -1127,6 +1128,74 @@ describe("facture MB3M", () => {
     assert.deepEqual(payments, ["2300"]);
     assert.equal(cancelled, 0);
     assert.equal(removed, 0);
+  });
+
+  it("envoie la remise négative et n’écrit pas son identifiant dans les uuid", async () => {
+    const hotel = "6bf6dead-a7aa-4cbc-9ca1-2633e0af87cb";
+    const discount = "discount:ca3332b9-8190-48ac-9610-5b72b18ed95f";
+    const lines = [
+      { transactionId: hotel, label: "Vol YM6NIK", amount: 1000, activityId: 22, margin: 999.99 },
+      {
+        transactionId: discount,
+        label: "Ajustement de la commission d'agence",
+        amount: -12.5,
+        activityId: null,
+        customCode: "4" as const,
+      },
+    ];
+    const open = blankPiece({
+      customerUid: "customer-uid",
+      folderId: "01-0002027",
+      folderUid: "folder-uid",
+      pieceNumber: "2291",
+      amount: 2339.59,
+    });
+    let storedIds: string[] | null = null;
+    let sent: { label: string; netPriceTotal: number; type?: string }[] = [];
+    await runMb3mInvoice(context({ lines, amount: 987.5 }), {
+      now: () => Date.now(),
+      claim: async () => ({ piece: { ...open }, created: false, owned: true }),
+      save: async (_id, patch) => {
+        if (patch.transactionIds) storedIds = patch.transactionIds;
+      },
+      remove: async () => undefined,
+      savePerson: async () => ({ uid: "customer-uid", partnerId: "11111111222243" }),
+      saveCompany: async () => {
+        throw new Error("fiche société");
+      },
+      saveFolder: async () => ({ id: "01-0002027", uid: "folder-uid" }),
+      addInvoice: async (input) => {
+        sent = input.lines.map((line) => ({
+          label: line.label,
+          netPriceTotal: line.netPriceTotal,
+          type: line.type,
+        }));
+        return { number: "2301", uid: "nouvelle" };
+      },
+      findPiece: async () => "missing",
+      cancelInvoice: async () => {
+        throw new Error("ne pas annuler");
+      },
+      renderPiece: async () => ({ bytes: Buffer.from("%PDF-1.4") }),
+      putPdf: async () => "doc-1",
+      recordPayments: async () => [],
+    });
+    assert.deepEqual(storedIds, [hotel]);
+    assert.equal(mb3mPieceTransactionIds([hotel, discount, "remise-commerciale"]).join(","), hotel);
+    assert.equal(sent.some((line) => line.type === "Custom" && line.netPriceTotal === -12.5), true);
+    assert.equal(sent.some((line) => line.label === "Vol YM6NIK" && line.netPriceTotal === 0.01), true);
+    const stillThere = mb3mUnbilledLines(lines, {
+      transactionIds: [hotel],
+      lines: sent.map((line) => ({ type: line.type, netPriceTotal: line.netPriceTotal })),
+    });
+    assert.equal(stillThere.length, 0);
+    assert.match(
+      mb3mStoreErrorMessage(
+        { message: 'invalid input syntax for type uuid: "discount:ca3332b9-8190-48ac-9610-5b72b18ed95f"' },
+        "La facture n’a pas pu être enregistrée."
+      ),
+      /invalid input syntax for type uuid/
+    );
   });
 
   it("facture imprimée sans nouvelle ligne : n’échoue pas et envoie les règlements en attente", async () => {

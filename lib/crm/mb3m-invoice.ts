@@ -30,6 +30,8 @@ type PayerCustomer = Pick<
 import {
   mb3mDossierLines,
   mb3mFactureHref,
+  mb3mPieceTransactionIds,
+  mb3mUnbilledLines,
   withCommercialDiscountLine,
   withCommercialDiscountLines,
   mb3mLedgerMention,
@@ -908,8 +910,7 @@ export async function runMb3mInvoice(ctx: Mb3mInvoiceContext, deps: Mb3mInvoiceD
           documentId = await attachPdf(ctx, deps, piece, piece.pieceNumber);
           await deps.save(piece.id, { printedAt: new Date().toISOString(), documentId });
         }
-        const covered = new Set(piece.transactionIds);
-        const fresh = ctx.lines.filter((line) => !covered.has(line.transactionId));
+        const fresh = mb3mUnbilledLines(ctx.lines, piece);
         if (!fresh.length) {
           return withNotice(ctx, await attachReglements(
             ctx,
@@ -1077,7 +1078,7 @@ export async function runMb3mInvoice(ctx: Mb3mInvoiceContext, deps: Mb3mInvoiceD
       pieceUid: invoice.uid || null,
       amount: invoiceAmount,
       signature,
-      transactionIds: sendable.map((line) => line.transactionId),
+      transactionIds: mb3mPieceTransactionIds(sendable.map((line) => line.transactionId)),
       lines: soapLines,
       customerUid: savedPiece.customerUid,
       folderId: savedPiece.folderId,
@@ -1261,9 +1262,16 @@ async function agencyFor(deps: Mb3mInvoiceDeps) {
   }
 }
 
+export function mb3mStoreErrorMessage(error: { message?: string }, fallback: string) {
+  const detail = (error.message || "").replace(/\s+/g, " ").trim().slice(0, 240);
+  if (!detail || fallback.includes(detail)) return fallback;
+  return `${fallback} ${detail}`;
+}
+
 function dbFail(error: { code?: string; message?: string }, fallback: string): never {
+  const message = mb3mStoreErrorMessage(error, fallback);
   console.error("[crm] mb3m:", error.code ?? "?", error.message ?? "");
-  throw new Mb3mError(fallback, -1);
+  throw new Mb3mError(message, -1);
 }
 
 function mapPiece(row: Record<string, unknown>): Mb3mStoredPiece {
@@ -1566,7 +1574,7 @@ export async function reissueMb3mInvoice(supabase: SupabaseClient, bookingId: st
       amount: piece.amount,
       currency: "EUR",
       line_signature: piece.signature,
-      transaction_ids: piece.transactionIds,
+      transaction_ids: mb3mPieceTransactionIds(piece.transactionIds),
       lines,
       replaces_piece_id: piece.id,
     });

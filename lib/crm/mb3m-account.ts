@@ -125,8 +125,40 @@ function discountAccountId(id: string) {
   return id === COMMERCIAL_DISCOUNT_LINE_ID ? id : `discount:${id}`;
 }
 
+const LEDGER_UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+/** Identifiants de lignes du grand livre. `discount:…` et `remise-commerciale` n’y entrent pas : la colonne est un tableau d’uuid. */
+export function mb3mPieceTransactionIds(ids: string[]) {
+  const seen = new Set<string>();
+  const kept: string[] = [];
+  for (const raw of ids) {
+    const id = raw.trim();
+    if (!LEDGER_UUID.test(id) || seen.has(id)) continue;
+    seen.add(id);
+    kept.push(id);
+  }
+  return kept;
+}
+
 function isDiscountAccountLine(line: Mb3mAccountLine) {
   return line.transactionId === COMMERCIAL_DISCOUNT_LINE_ID || line.transactionId.startsWith("discount:");
+}
+
+export function mb3mUnbilledLines(
+  lines: Mb3mAccountLine[],
+  piece: { transactionIds: string[]; lines: { type?: string | null; netPriceTotal?: number | null }[] }
+) {
+  const covered = new Set(mb3mPieceTransactionIds(piece.transactionIds));
+  const discountNets = new Set(
+    piece.lines
+      .filter((line) => line.type === "Custom" && typeof line.netPriceTotal === "number" && line.netPriceTotal < 0)
+      .map((line) => line.netPriceTotal)
+  );
+  return lines.filter((line) => {
+    if (covered.has(line.transactionId)) return false;
+    if (isDiscountAccountLine(line) && discountNets.has(line.amount)) return false;
+    return true;
+  });
 }
 
 /** Ligne Custom code 4, montant négatif. Les actions SOAP restent celles déjà autorisées. */
