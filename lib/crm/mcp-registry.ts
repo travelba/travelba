@@ -43,6 +43,7 @@ import {
   createDossier,
   mergeCompagnon,
   removeCarte,
+  retablirCarte,
   removeVoyageur,
   setCarteVisibilite,
   prepareCarnetMessage,
@@ -173,7 +174,7 @@ import { societeDepense } from "@/lib/crm/mcp-expense-company";
 import { attachPostedCredit, payerKindFromInput } from "@/lib/crm/attach-credit";
 
 /** Plafond = nombre d’outils. Le relever dans le même changement qu’un outil nouveau. */
-export const MCP_TOOL_CAP = 174;
+export const MCP_TOOL_CAP = 175;
 
 async function attachCreditFromRegistry(args: Record<string, unknown>) {
   const id = [args.id, args.mouvement_id].find((value) => typeof value === "string" && value.trim());
@@ -452,7 +453,7 @@ export const MCP_TOOLS: ToolDef[] = [
   {
     name: "fiche_dossier",
     description:
-      "Un dossier : cartes (carte_id, villes puis code aéroport), voyageurs (voyageur_id et nom), ville_domicile du client, statut non_visible, visible ou annule (statut_libelle : Non visible, Visible, Annulé). Un dossier archivé a etat Archivée. Société facturée (societe, paye_par), commission d’agence (commission_agence, commission_source, commission_appliquee), remises (id, libellé, type, quantité, prix ou pourcentage, montant en euros). qui s’en occupe (en_charge, null = à prendre ; cree_par ; intervenants). Chaque vol porte terminal, porte et enregistrement (statut, ouverture, par, alerte). carte_id sert à modifier_vol, à modifier_hotel et à enregistrement_en_ligne. voyageur_id sert à modifier_voyageur, modifier_vol, ajouter_voyageur et retirer_voyageur. id ou reference. Pas les contacts d’hôtel. Pas de passeport ni de MRZ.",
+      "Un dossier : cartes (carte_id, villes puis code aéroport), voyageurs (voyageur_id et nom), ville_domicile du client, statut non_visible, visible ou annule (statut_libelle : Non visible, Visible, Annulé). Un dossier archivé a etat Archivée. Les cartes remplacées sont listées, avec lifecycle (active ou superseded), statut (Active ou Remplacée) et prix. Société facturée (societe, paye_par), commission d’agence (commission_agence, commission_source, commission_appliquee), remises (id, libellé, type, quantité, prix ou pourcentage, montant en euros). qui s’en occupe (en_charge, null = à prendre ; cree_par ; intervenants). Chaque vol porte terminal, porte et enregistrement (statut, ouverture, par, alerte). carte_id sert à modifier_vol, à modifier_hotel et à enregistrement_en_ligne. voyageur_id sert à modifier_voyageur, modifier_vol, ajouter_voyageur et retirer_voyageur. id ou reference. Pas les contacts d’hôtel. Pas de passeport ni de MRZ.",
     input: {
       id,
       reference: z.string().trim().max(80).optional().describe("Référence du dossier"),
@@ -1668,6 +1669,20 @@ export const MCP_TOOLS: ToolDef[] = [
       carte_id: z.string().trim().describe("Identifiant de la carte"),
     },
     run: (args) => removeCarte(args),
+  },
+  {
+    name: "retablir_carte",
+    write: true,
+    selfJournal: true,
+    description:
+      "Rétablit une carte marquée Remplacée (lifecycle superseded) : elle redevient active et superseded_by redevient vide. dossier_id ou reference, carte_id. Sans confirmer, aperçu. confirmer true écrit. visible_to_client ne change pas. Aucun message. Pas de débit tant que la carte est cachée. Une carte qui n’est pas remplacée est refusée.",
+    input: {
+      dossier_id: z.string().trim().max(80).optional().describe("Identifiant du dossier"),
+      reference: z.string().trim().max(80).optional().describe("Référence du dossier"),
+      carte_id: z.string().trim().describe("Identifiant de la carte remplacée"),
+      confirmer: z.boolean().optional().describe("true pour écrire. Sans cela, aperçu seulement"),
+    },
+    run: (args) => retablirCarte(args),
   },
   {
     name: "definir_visibilite_carte",

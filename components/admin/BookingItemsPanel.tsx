@@ -904,6 +904,26 @@ export function BookingItemsPanel({
     router.refresh();
   }
 
+  async function restoreCard(item: CrmBookingItem) {
+    setBusy(true);
+    setError(null);
+    setNotice(null);
+    const res = await fetch(`/api/admin/bookings/${bookingId}/items/${item.id}/retablir`, { method: "POST" });
+    const json = (await res.json().catch(() => ({}))) as { error?: string; visible_to_client?: boolean };
+    setBusy(false);
+    if (!res.ok) {
+      setError(json.error || "La carte n’a pas été rétablie.");
+      return;
+    }
+    const next = rowsRef.current.map((row) =>
+      row.id === item.id ? { ...row, lifecycle: "active" as const, superseded_by: null } : row
+    );
+    baselineRef.current = stayCards(next);
+    remember(next);
+    setNotice(json.visible_to_client ? "Carte rétablie." : "Carte rétablie. Elle reste cachée au client.");
+    router.refresh();
+  }
+
   async function removeItem(id: string) {
     const ids = new Set([id]);
     if (editingId && ids.has(editingId)) setEditingId(null);
@@ -1003,10 +1023,10 @@ export function BookingItemsPanel({
           const concealed = cardHiddenFromClient(item, stayVisible);
           const priceMode = readCardPriceMode(item);
           const price =
-            stayPriceMode === "forfait" || retired || priceMode === "sans" || !flightCountsInStay(item, rows)
+            stayPriceMode === "forfait" || cancelled || priceMode === "sans" || !flightCountsInStay(item, rows)
               ? null
               : itemPriceLabel(item, currency);
-          const sansPrix = !retired && stayPriceMode !== "forfait" && priceMode === "sans";
+          const sansPrix = !cancelled && stayPriceMode !== "forfait" && priceMode === "sans";
           const printed = readDocumentAmount(item.details);
           const stepAmount = item.amount == null ? null : Number(item.amount);
           const priceDiffers =
@@ -1198,6 +1218,11 @@ export function BookingItemsPanel({
                     <button type="button" className={flatBtn} onClick={() => startEdit(item)}>
                       Modifier
                     </button>
+                    {item.lifecycle === "superseded" && !isDraftStepId(item.id) ? (
+                      <button type="button" className={flatBtn} disabled={busy} onClick={() => void restoreCard(item)}>
+                        Rétablir la carte
+                      </button>
+                    ) : null}
                     {!retired ? (
                       <button type="button" className={flatBtn} disabled={busy} onClick={() => setCardVisible(item, concealed)}>
                         {concealed ? "Montrer" : "Cacher"}

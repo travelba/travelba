@@ -21,7 +21,11 @@ import {
 } from "@/lib/crm/bookings";
 import { toAuditRow } from "@/lib/crm/audit-events";
 import { noteCarnetAdditions } from "@/lib/crm/carnet-addition";
+import { recordAgencyJournal } from "@/lib/crm/agency-log";
 import { cardVisibilityUpdate, keptHiddenFromClient } from "@/lib/crm/carnet";
+import { restoreSupersededCard } from "@/lib/crm/item-succession";
+import { mcpActingStaff } from "@/lib/crm/mcp-auth";
+import { holdUnlessConfirmed } from "@/lib/crm/mcp-preview";
 import { resolveBillingCustomerId } from "@/lib/crm/company-role";
 import { customerEmailError, normalizeCustomerEmail } from "@/lib/crm/customer-email";
 import { addIsoDays } from "@/lib/crm/dates";
@@ -2192,6 +2196,73 @@ export async function prepareCarnetMessage(input: Record<string, unknown>, admin
     message: draft.message,
     suivi_id: draft.suivi_id,
     prestations: draft.prestations,
+  };
+}
+
+/**
+ * Remet une carte Remplacée en active. La visibilité ne change pas.
+ * Aucun message. Pas de débit tant que la carte est cachée.
+ */
+export async function retablirCarte(input: Record<string, unknown>, admin?: Admin) {
+  const db = client(admin);
+  const booking = await loadBooking(db, dossierTarget(input));
+  const carteId = uuid(input.carte_id, "Carte");
+  const { data, error } = await db
+    .from("crm_booking_items")
+    .select("id, kind, title, amount, details, lifecycle, visible_to_client")
+    .eq("id", carteId)
+    .eq("booking_id", booking.id)
+    .maybeSingle();
+  if (error || !data) throw new McpWriteError("Carte introuvable sur ce dossier.");
+  const item = data as {
+    id: string;
+    kind: string | null;
+    title: string | null;
+    amount: number | string | null;
+    details: Record<string, unknown> | null;
+    lifecycle: string | null;
+    visible_to_client: boolean | null;
+  };
+  if (item.lifecycle !== "superseded") throw new McpWriteError("Cette carte n’est pas remplacée.");
+  const raw = item.amount == null || item.amount === "" ? null : Number(item.amount);
+  const prix = itemSellingAmount({
+    kind: item.kind,
+    amount: raw != null && Number.isFinite(raw) ? raw : null,
+    details: item.details,
+  });
+  const apercu = {
+    carte_id: carteId,
+    dossier_id: booking.id,
+    reference: booking.reference,
+    titre: (item.title || "").trim() || "Carte",
+    lifecycle: "active",
+    superseded_by: null,
+    visible_to_client: item.visible_to_client === true,
+    prix,
+    notifie: false,
+    debite: false,
+  };
+  const held = holdUnlessConfirmed(input, apercu);
+  if (held) return held;
+  const restored = await restoreSupersededCard(db, { bookingId: booking.id, itemId: carteId });
+  if (!restored.ok) throw new McpWriteError(restored.message);
+  await recordAgencyJournal({
+    staffId: mcpActingStaff()?.id ?? null,
+    action: "update",
+    entityType: "dossier",
+    entityId: booking.id,
+    summary: `Carte rétablie : ${restored.titre}`.slice(0, 500),
+    path: "/api/mcp",
+  });
+  return {
+    ...apercu,
+    visible_to_client: restored.visible_to_client,
+    prix: restored.prix,
+    debite: restored.debite,
+    ...(restored.avertissement ? { avertissement: restored.avertissement } : {}),
+    ecrit: true,
+    apercu: false,
+    envoye: false,
   };
 }
 

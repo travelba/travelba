@@ -20,6 +20,7 @@ import { loadAutonomousDesk } from "@/lib/crm/hotel-auto-run";
 import { clientCreditLines } from "@/lib/crm/unmatch-credit";
 import { sharedCompaniesOf } from "@/lib/crm/shared-company-mcp";
 import { dossierFlightStamp } from "@/lib/crm/airport-time";
+import { itemSellingAmount } from "@/lib/crm/bookings";
 import { flightCities, flightIata, hotelDisplayName } from "@/lib/crm/carnet";
 import { ticketTravelerNames } from "@/lib/crm/document-passengers";
 import { mb3mActivityChoiceLabel, readMb3mActivityOverride } from "@/lib/crm/mb3m-activity";
@@ -284,7 +285,21 @@ async function bookingCards(admin: SupabaseClient, bookingId: string) {
     logRead("cartes", error);
     throw new McpReadError("Lecture des cartes impossible.");
   }
-  return ((data || []) as CrmBookingItem[]).filter((item) => isActiveItem(item));
+  return ((data || []) as CrmBookingItem[]).filter((item) => isActiveItem(item) || item.lifecycle === "superseded");
+}
+
+function cardLife(item: Pick<CrmBookingItem, "kind" | "amount" | "details" | "lifecycle">) {
+  const replaced = item.lifecycle === "superseded";
+  const raw = item.amount == null ? null : Number(item.amount);
+  return {
+    lifecycle: replaced ? "superseded" : "active",
+    statut: replaced ? "Remplacée" : "Active",
+    prix: itemSellingAmount({
+      kind: item.kind,
+      amount: raw != null && Number.isFinite(raw) ? raw : null,
+      details: item.details,
+    }),
+  };
 }
 
 function pliantStatusLabel(status: string | null | undefined) {
@@ -827,7 +842,10 @@ export async function readChercherDossiers(
 }
 
 function cardLine(
-  item: Pick<CrmBookingItem, "id" | "kind" | "title" | "supplier" | "confirmation_ref" | "start_at" | "end_at" | "details" | "visible_to_client">,
+  item: Pick<
+    CrmBookingItem,
+    "id" | "kind" | "title" | "supplier" | "confirmation_ref" | "start_at" | "end_at" | "amount" | "details" | "lifecycle" | "visible_to_client"
+  >,
   checkin?: FlightCheckinView | null
 ) {
   const full = item as CrmBookingItem;
@@ -863,6 +881,7 @@ function cardLine(
             fait: line.fait,
           }
         : null,
+      ...cardLife(item),
     };
   }
   if (item.kind === "accueil_vip") {
@@ -875,6 +894,7 @@ function cardLine(
       fin: item.end_at,
       reference: item.confirmation_ref,
       montre: item.visible_to_client,
+      ...cardLife(item),
     };
   }
   if (item.kind === "hotel") {
@@ -887,6 +907,7 @@ function cardLine(
       fin: item.end_at,
       reference: item.confirmation_ref,
       montre: item.visible_to_client,
+      ...cardLife(item),
     };
   }
   if (isLedgerExpenseKind(item.kind)) {
@@ -906,6 +927,7 @@ function cardLine(
         ? { commercant: origin.merchant, date: origin.date, montant_pliant: origin.amount, montant_modifie: origin.edited }
         : null,
       modifier: "mettre_a_jour_dossier.depense",
+      ...cardLife(item),
     };
   }
   return {
@@ -917,6 +939,7 @@ function cardLine(
     fin: item.end_at,
     reference: item.confirmation_ref,
     montre: item.visible_to_client,
+    ...cardLife(item),
   };
 }
 

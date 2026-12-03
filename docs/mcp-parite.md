@@ -61,6 +61,7 @@ Légende : **couvert** = le geste admin a déjà un outil. **ajouté** = outil d
 | Marquer une carte vérifiée (lecture douteuse) | `valider_lecture`, et `effacer_avertissement` sur `modifier_vol`, `modifier_hotel`, `modifier_carte` — ajouté. Ne change pas la visibilité, n’envoie rien. |
 | Visibilité d’une carte, inclusion au grand livre | `definir_visibilite_carte` — couvert |
 | Retirer une carte | `retirer_carte` — couvert |
+| Rétablir une carte Remplacée | `retablir_carte` — ajouté. `dossier_id` ou `reference`, `carte_id`. Sans `confirmer`, aperçu. `confirmer` true remet `lifecycle` à `active` et `superseded_by` à vide. `visible_to_client` inchangé. Aucun message. Pas de débit tant que la carte est cachée. |
 | Réordonner les étapes | `reordonner_cartes` — ajouté |
 | Confirmer chauffeur, VIP, enregistrement | `confirmer_service` — couvert |
 | Statut d’enregistrement des vols | `enregistrement_en_ligne` — couvert |

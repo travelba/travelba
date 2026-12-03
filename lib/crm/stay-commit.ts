@@ -1,5 +1,6 @@
 import type { SupabaseClient } from "@supabase/supabase-js";
 import type { DbErrorLike } from "@/lib/crm/db-error";
+import { predecessorsOf, revivePredecessors } from "@/lib/crm/item-succession";
 import { missingDbColumn } from "@/lib/crm/optional-column";
 import {
   planDocumentRelease,
@@ -104,18 +105,27 @@ async function applyRelinks(supabase: SupabaseClient, payload: StayCommitPayload
 export async function applyStayCommit(supabase: SupabaseClient, payload: StayCommitPayload): Promise<StayCommitResult> {
   const relinked = await applyRelinks(supabase, payload);
   if (relinked) return relinked;
+  const predecessors = await predecessorsOf(supabase, payload.deleted);
+  if (!predecessors.ok) return { ok: false, error: predecessors.error };
   const { data, error } = await supabase.rpc("crm_commit_stay_steps", rpcArgs(payload));
+  let ids: Record<string, string> = {};
   if (!error) {
-    const ids =
+    ids =
       data && typeof data === "object" && "ids" in data && data.ids && typeof data.ids === "object"
         ? (data.ids as Record<string, string>)
         : {};
-    const aligned = await alignPriceModeColumn(supabase, payload, ids);
-    if (aligned) return { ok: false, error: aligned };
-    return { ok: true, ids };
+  } else if (!missingCommitFunction(error)) {
+    return { ok: false, error };
+  } else {
+    const direct = await applyStayCommitDirect(supabase, payload);
+    if (!direct.ok) return direct;
+    ids = direct.ids;
   }
-  if (!missingCommitFunction(error)) return { ok: false, error };
-  return applyStayCommitDirect(supabase, payload);
+  const revived = await revivePredecessors(supabase, predecessors.ids);
+  if (!revived.ok) return revived;
+  const aligned = await alignPriceModeColumn(supabase, payload, ids);
+  if (aligned) return { ok: false, error: aligned };
+  return { ok: true, ids };
 }
 
 const DOCUMENT_COLUMNS =
