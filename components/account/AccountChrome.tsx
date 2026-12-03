@@ -67,6 +67,7 @@ export function AccountChrome({
   preview = false,
   desk = false,
   hotels = false,
+  notice = null,
   children,
 }: {
   customerName: string;
@@ -80,6 +81,8 @@ export function AccountChrome({
   preview?: boolean;
   /** Barre noire et onglet Hôtels. Réservé au compte autorisé, tant que la barre n’est pas validée. */
   hotels?: boolean;
+  /** Bandeau au-dessus de l’en-tête. L’aperçu agence s’en sert, sans changer la session. */
+  notice?: React.ReactNode;
   children: React.ReactNode;
 }) {
   const pathname = usePathname();
@@ -144,6 +147,7 @@ export function AccountChrome({
   return (
     <div className="account-app admin-af min-h-screen">
       <div className="sticky top-0 z-40 border-b border-[#e5e3dc] bg-[rgba(250,249,246,0.9)] shadow-[0_1px_8px_rgba(11,25,44,0.04)] backdrop-blur-md">
+        {notice}
         <header style={{ viewTransitionName: "account-header" }}>
           <div className="mx-auto flex h-16 max-w-[480px] items-center justify-between gap-3 px-4 sm:px-5">
             <AccountBrand href={basePath} subtitle={title} compact />
