@@ -270,7 +270,7 @@ test("ouvrir /connexion affiche le formulaire tant que le mot de passe n’est p
   );
 });
 
-test("la page de définition n’est là que pendant le lien, pas avec un mot de passe déjà choisi", () => {
+test("la page de mot de passe reste ouverte pour une récupération, même si un mot de passe existe déjà", () => {
   assert.equal(hasChosenPassword({ app_metadata: { password_set_at: "2026-01-01T00:00:00.000Z" } }), true);
   assert.equal(hasChosenPassword({ app_metadata: { must_set_password: true } }), false);
   assert.equal(
@@ -298,7 +298,25 @@ test("la page de définition n’est là que pendant le lien, pas avec un mot de
       staff: false,
       setupCookie: true,
     }),
-    false
+    true
+  );
+  assert.equal(
+    mayShowPasswordSetup({
+      mustSetPassword: true,
+      hasPassword: true,
+      staff: true,
+      setupCookie: true,
+    }),
+    true
+  );
+  assert.equal(
+    mayShowPasswordSetup({
+      mustSetPassword: false,
+      hasPassword: true,
+      staff: true,
+      setupCookie: true,
+    }),
+    true
   );
   assert.equal(
     mayShowPasswordSetup({

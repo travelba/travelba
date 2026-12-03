@@ -98,8 +98,10 @@ export function destinationForConnexionVisit(opts: {
 }
 
 /**
- * Ouverte pendant le lien d’invitation (cookie), y compris pour un partenaire MyLER,
- * tant que le mot de passe n’est pas choisi. `staff` reste dans l’appel : le cookie décide.
+ * Ouverte pendant le lien (cookie), invitation ou récupération, y compris pour un partenaire MyLER.
+ * Le cookie est posé avant que le JWT ne porte `must_set_password`, et un mot de passe déjà choisi
+ * ne la ferme pas : le lien de récupération doit pouvoir le remplacer.
+ * Sans le cookie, un drapeau resté à tort n’ouvre pas la page.
  */
 export function mayShowPasswordSetup(opts: {
   mustSetPassword: boolean;
@@ -108,7 +110,8 @@ export function mayShowPasswordSetup(opts: {
   setupCookie: boolean;
 }) {
   void opts.staff;
-  if (opts.hasPassword || !opts.mustSetPassword) return false;
+  void opts.hasPassword;
+  void opts.mustSetPassword;
   return opts.setupCookie;
 }
 

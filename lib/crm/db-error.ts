@@ -1,8 +1,18 @@
+import { disabledAccountMessage, isUserBannedError } from "./password-access";
+
 export type DbErrorLike = { code?: string | null; message?: string | null } | null | undefined;
 
-/** Message pour une erreur Supabase Auth lors d’un changement de mot de passe. */
-export function passwordErrorMessage(error: DbErrorLike, lang: "fr" | "en" = "fr") {
+/**
+ * Message pour une erreur Supabase Auth lors d’un changement de mot de passe.
+ * `recovery` : lien d’invitation ou de récupération. « Déjà défini » n’y a pas sa place.
+ */
+export function passwordErrorMessage(
+  error: DbErrorLike,
+  lang: "fr" | "en" = "fr",
+  opts?: { recovery?: boolean }
+) {
   const english = lang === "en";
+  if (isUserBannedError(error)) return disabledAccountMessage(lang);
   switch (error?.code ?? "") {
     case "same_password":
       return english
@@ -21,6 +31,11 @@ export function passwordErrorMessage(error: DbErrorLike, lang: "fr" | "en" = "fr
     case "over_request_rate_limit":
       return english ? "Too many attempts. Try again in a few minutes." : "Trop de tentatives. Réessayez dans quelques minutes.";
     case "current_password_required":
+      if (opts?.recovery) {
+        return english
+          ? "This link cannot set a password. Ask for a new one."
+          : "Ce lien ne permet pas de choisir le mot de passe. Demandez-en un nouveau.";
+      }
       return english
         ? "A password is already set. Sign in with it."
         : "Un mot de passe est déjà défini. Connectez-vous avec.";

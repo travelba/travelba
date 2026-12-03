@@ -174,6 +174,28 @@ export function storedEntryEmail(value: string | null | undefined) {
   return email;
 }
 
+/** Récupération : la page dit « Nouveau mot de passe ». L’invitation garde la première définition. */
+export function passwordSetupDestination(otpType: string | null | undefined) {
+  return safeOtpType(otpType) === "recovery" ? `${SET_PASSWORD_PATH}?nouveau=1` : SET_PASSWORD_PATH;
+}
+
+/**
+ * Une session déjà ouverte passe sans consommer le jeton.
+ * Une récupération non : il faut une session `recovery`, sinon le nouveau mot de passe est refusé.
+ */
+export function entryKeepsCurrentSession(
+  otpType: string | null | undefined,
+  gate: "session" | "open" | "refuse" | "regenerate"
+) {
+  if (safeOtpType(otpType) === "recovery") return false;
+  return gate === "session";
+}
+
+/** Jeton déjà consommé : une récupération est régénérée en récupération, le reste en lien magique. */
+export function entryReplacementOtpType(otpType: string | null | undefined): "recovery" | "magiclink" {
+  return safeOtpType(otpType) === "recovery" ? "recovery" : "magiclink";
+}
+
 /** Après la session. Jamais /connexion : le lien court ouvre l’espace ou le mot de passe. */
 export function entryDestination(input: {
   nextPath: string | null | undefined;
@@ -182,14 +204,15 @@ export function entryDestination(input: {
   mustSetPassword: boolean;
 }) {
   const next = safeNextPath(input.nextPath);
+  const type = safeOtpType(input.otpType);
   if (
     shouldForcePasswordSetup({
       flagged: input.mustSetPassword,
-      type: safeOtpType(input.otpType),
+      type,
       next,
     })
   ) {
-    return SET_PASSWORD_PATH;
+    return passwordSetupDestination(type);
   }
   if (next.startsWith("/admin") && input.staff) return next;
   if (next.split("?")[0] === "/connexion") return "/mon-compte";
