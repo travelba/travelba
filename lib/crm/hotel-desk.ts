@@ -924,7 +924,7 @@ export function hotelDeskDraft(input: HotelDeskDraftInput) {
     recipients: hotelDeskRecipients(contact, input.kind),
     dueOn: due,
     status: (hotelDeskSuggested(input.kind, channel) ? "waiting" : "skipped") as HotelDeskStatus,
-    cardChoice: input.kind === "precheckin" ? ("pliant" as const) : null,
+    cardChoice: null,
     attachPassports: input.kind === "precheckin",
     lang,
   };
@@ -1338,6 +1338,42 @@ export function replyMatchesHotel(input: {
   if (!(input.receivedAtMs >= input.sentAtMs)) return false;
   const from = emailAddress(input.from);
   return input.hotelEmails.map((email) => emailAddress(email)).includes(from);
+}
+
+/**
+ * Pré-check-in : la carte en garantie ne part que si on le demande.
+ * `carte_garantie` false l’emporte. Sans le booléen, `carte` pliant ou client l’active encore.
+ * Rien des deux : pas de lien.
+ */
+export function precheckCardChoice(input: {
+  carteGarantie?: boolean | null;
+  carte?: "pliant" | "client" | null;
+}): "pliant" | null {
+  if (input.carteGarantie === false) return null;
+  if (input.carteGarantie === true) return "pliant";
+  if (input.carte === "pliant" || input.carte === "client") return "pliant";
+  return null;
+}
+
+/** Détail de la carte hôtel. Absent : la case reste décochée, même si un ancien courrier forçait la carte. */
+export const PRECHECK_GUARANTEE_KEY = "precheck_carte_garantie";
+
+export function precheckGuaranteeStored(details: unknown) {
+  if (!details || typeof details !== "object" || Array.isArray(details)) return false;
+  return (details as Record<string, unknown>)[PRECHECK_GUARANTEE_KEY] === true;
+}
+
+const CARD_LINK_PARAGRAPH =
+  /lien s[eé]curis[eé]|secure link|carte d[’']enregistrement|check-in card|the guest[’']s card|num[eé]ro de carte n[’']est jamais|card numbers are never/i;
+
+/** Retire le paragraphe du lien carte. Les passeports et le reste du courrier restent. */
+export function withoutCardLinkParagraph(body: string) {
+  return body
+    .replace(/\r\n/g, "\n")
+    .split(/\n{2,}/)
+    .filter((block) => block.trim() && !CARD_LINK_PARAGRAPH.test(block))
+    .join("\n\n")
+    .trim();
 }
 
 export function outboundHotelLetter(body: string, note: string) {

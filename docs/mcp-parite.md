@@ -119,7 +119,7 @@ Légende : **couvert** = le geste admin a déjà un outil. **ajouté** = outil d
 | File fournisseurs, lire un mail | `emails_en_attente`, `lire_email` — couvert |
 | Déposer les pièces, refuser, créer un dossier | `traiter_email` — couvert. `rattacher` dépose les pièces et ne touche pas aux étapes |
 | Mettre à jour les étapes depuis un mail | `traiter_email` `mettre_a_jour` — ajouté. Sans `confirmer`, aperçu. `confirmer` true écrit. Une étape vide est remplie. Le prix de vente ne vient pas du mail |
-| Courrier type à l’hôtel, relance, réponse, Pas besoin / Remettre | `courrier_hotel`, `relancer_hotel`, `repondre_hotel`, `demande_hotel` — ajouté. Sans `confirmer`, aperçu (destinataires, objet, corps). `confirmer` true envoie, ou enregistre Pas besoin / Remettre sans e-mail |
+| Courrier type à l’hôtel, relance, réponse, Pas besoin / Remettre | `courrier_hotel`, `relancer_hotel`, `repondre_hotel`, `demande_hotel` — ajouté. Sans `confirmer`, aperçu (destinataires, objet, corps, `carte_incluse`). `confirmer` true envoie, ou enregistre Pas besoin / Remettre sans e-mail. Pré-check-in : `carte_garantie` false par défaut (passeports seulement, aucun lien, le corps ne cite pas la carte). true joint le lien sécurisé, 3 ouvertures, jusqu’à 3 jours après le départ |
 | Détacher un mail du mauvais séjour | `detacher_email` — ajouté. Sans `confirmer`, aperçu (cartes, pièces, voyageurs, dossier retiré). `confirmer` true retire et remet le mail en file. Un mail bloqué n’est pas retiré |
 | Billet déposé transformé en carte vol | `deposer_billet` — ajouté. Sans `confirmer`, aperçu (PNR, prix, création ou mise à jour). `confirmer` true écrit la carte et dépose le fichier. Sans PNR et sans carte, refus |
 | Classer (ignorer), doublon, remettre un mail | hors API |

@@ -8,7 +8,9 @@ import {
   containsCardNumber,
   followUpSubject,
   hotelDeskDraft,
+  precheckCardChoice,
   signHotelLetter,
+  withoutCardLinkParagraph,
   type HotelDeskDraftInput,
 } from "@/lib/crm/hotel-desk";
 import { bookedViaLittleEmperors, documentMoney, principalGuest, stripGrossPaymentLinkPs, withGrossPaymentLinkPs } from "@/lib/crm/hotel-arrival";
@@ -72,6 +74,7 @@ export async function runHotelMail(input: Record<string, unknown>, mode: HotelMa
   if (containsCardNumber(draft.objet) || containsCardNumber(draft.corps)) {
     throw new McpWriteError("Le message ne peut pas contenir un numéro de carte.");
   }
+  const carteIncluse = mode === "envoyer" && draft.kind === "precheckin" && draft.cardChoice != null;
   const preview = {
     envoye: false,
     ecrit: false,
@@ -86,6 +89,7 @@ export async function runHotelMail(input: Record<string, unknown>, mode: HotelMa
     copie: draft.copie,
     objet: draft.objet,
     corps: draft.corps,
+    carte_incluse: carteIncluse,
   };
   if (!confirmed(input)) return preview;
   if ((mode === "envoyer" || mode === "relancer" || mode === "repondre") && !draft.destinataires.length) {
@@ -105,17 +109,34 @@ function missing(action: string): () => Promise<void> {
   };
 }
 
+function guaranteeAsked(value: unknown): boolean | null {
+  if (value === true) return true;
+  if (value === false) return false;
+  return null;
+}
+
 function applyOverrides(draft: HotelMailDraft, input: Record<string, unknown>): HotelMailDraft {
   const destinataires = emails(input.destinataires);
   const copie = emails(input.copie);
   const objet = text(input.objet);
   const corps = text(input.corps);
+  let cardChoice = draft.cardChoice;
+  let nextCorps = corps || draft.corps;
+  if (draft.kind === "precheckin") {
+    const carte = text(input.carte);
+    cardChoice = precheckCardChoice({
+      carteGarantie: guaranteeAsked(input.carte_garantie),
+      carte: carte === "pliant" || carte === "client" ? carte : null,
+    });
+    if (!cardChoice) nextCorps = withoutCardLinkParagraph(nextCorps);
+  }
   return {
     ...draft,
     destinataires: destinataires ?? draft.destinataires,
     copie: copie ?? draft.copie,
     objet: objet || draft.objet,
-    corps: corps || draft.corps,
+    corps: nextCorps,
+    cardChoice,
   };
 }
 
@@ -293,7 +314,11 @@ export async function loadHotelLetter(admin: SupabaseClient, input: Record<strin
     if (!text(input.destinataires) && latest.from_email) destinataires = cleanRecipients([latest.from_email, ...destinataires]);
   }
   const choice = text(input.carte);
-  const cardChoice: HotelMailDraft["cardChoice"] = choice === "pliant" || choice === "client" ? choice : row?.card_choice === "client" || row?.card_choice === "pliant" ? row.card_choice : composed.cardChoice;
+  const explicit = choice === "pliant" || choice === "client" ? choice : null;
+  const cardChoice: HotelMailDraft["cardChoice"] =
+    kind === "precheckin"
+      ? precheckCardChoice({ carteGarantie: guaranteeAsked(input.carte_garantie), carte: explicit })
+      : explicit || (row?.card_choice === "client" || row?.card_choice === "pliant" ? row.card_choice : composed.cardChoice);
   return {
     dossier_id: booking.id,
     reference: booking.reference,

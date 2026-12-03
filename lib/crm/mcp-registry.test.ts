@@ -641,3 +641,13 @@ test("une table de restaurant ne renvoie pas un numéro de carte", () => {
   assert.match(MCP_TOOLS.find((tool) => tool.name === "tables_restaurant")?.description || "", /quatre derniers chiffres/i);
   assert.match(MCP_TOOLS.find((tool) => tool.name === "choix_restaurant")?.description || "", /16 h/);
 });
+
+test("courrier_hotel documente la carte en garantie, décochée par défaut", () => {
+  const tool = MCP_TOOLS.find((row) => row.name === "courrier_hotel");
+  assert.match(tool?.description || "", /carte_garantie/);
+  assert.match(tool?.description || "", /false par défaut/);
+  assert.match(tool?.description || "", /carte_incluse/);
+  assert.match(tool?.description || "", /3 ouvertures/);
+  const input = tool && "input" in tool ? tool.input : undefined;
+  assert.equal(Boolean(input && "carte_garantie" in input && input.carte_garantie), true);
+});

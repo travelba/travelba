@@ -18,7 +18,9 @@ export function PrecheckPack({
   hotel = "",
   disabled,
   generating,
+  guarantee,
   onToggle,
+  onGuarantee,
   onGenerate,
 }: {
   bookingId: string;
@@ -30,7 +32,10 @@ export function PrecheckPack({
   hotel?: string;
   disabled: boolean;
   generating: boolean;
+  /** Décochée : passeports seulement, pas de lien carte. */
+  guarantee: boolean;
   onToggle: (id: string) => void;
+  onGuarantee: (next: boolean) => void;
   onGenerate: () => void;
 }) {
   const chosen = new Set(selectedIds);
@@ -64,20 +69,35 @@ export function PrecheckPack({
           <span className="text-[#9e7e51]">Aucun voyageur</span>
         )}
       </div>
-      {last4 ? null : (
-        <button type="button" className="text-[#9e7e51] underline disabled:opacity-50" disabled={disabled} onClick={onGenerate}>
-          {generating ? "…" : "Générer la carte"}
-        </button>
-      )}
-      <p className="text-[11px] text-[#9e7e51]">
-        La carte de l’hôtel part par lien sécurisé, jamais en pièce jointe : 3 ouvertures, jusqu’à 3 jours après le départ.
-      </p>
-      {last4 ? (
-        <StayCard
-          personal
-          revealUrl={`/api/admin/bookings/${bookingId}/hotel-arrival`}
-          face={stayCardFace({ itemId, hotel, holder, last4, closed: false })}
+      <label className="inline-flex items-center gap-1">
+        <input
+          type="checkbox"
+          className="accent-[#0B192C]"
+          checked={guarantee}
+          disabled={disabled}
+          aria-label="Mettre une carte de crédit en garantie"
+          onChange={(event) => onGuarantee(event.target.checked)}
         />
+        <span className="font-medium">Mettre une carte de crédit en garantie</span>
+      </label>
+      {guarantee ? (
+        <>
+          {last4 ? null : (
+            <button type="button" className="text-[#9e7e51] underline disabled:opacity-50" disabled={disabled} onClick={onGenerate}>
+              {generating ? "…" : "Générer la carte"}
+            </button>
+          )}
+          <p className="text-[11px] text-[#9e7e51]">
+            La carte de l’hôtel part par lien sécurisé, jamais en pièce jointe : 3 ouvertures, jusqu’à 3 jours après le départ.
+          </p>
+          {last4 ? (
+            <StayCard
+              personal
+              revealUrl={`/api/admin/bookings/${bookingId}/hotel-arrival`}
+              face={stayCardFace({ itemId, hotel, holder, last4, closed: false })}
+            />
+          ) : null}
+        </>
       ) : null}
     </div>
   );
