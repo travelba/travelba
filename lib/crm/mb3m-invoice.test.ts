@@ -1151,7 +1151,7 @@ describe("facture MB3M", () => {
       amount: 2339.59,
     });
     let storedIds: string[] | null = null;
-    let sent: { label: string; netPriceTotal: number; type: string }[] = [];
+    let sent: { label: string; netPriceTotal: number; type?: string }[] = [];
     await runMb3mInvoice(context({ lines, amount: 987.5 }), {
       now: () => Date.now(),
       claim: async () => ({ piece: { ...open }, created: false, owned: true }),
