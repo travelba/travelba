@@ -1080,6 +1080,55 @@ describe("facture MB3M", () => {
     assert.equal(cancelled, 0);
   });
 
+  it("une pro forma barrée est absente : nouvelle pièce, sans annuler ni effacer l’ancienne", async () => {
+    const lines = context().lines;
+    const barred = blankPiece({
+      customerUid: "customer-uid",
+      folderId: "01-0002027",
+      folderUid: "folder-uid",
+      pieceNumber: "2291",
+      amount: 2339.59,
+      signature: mb3mLineSignature(lines),
+      transactionIds: lines.map((line) => line.transactionId),
+    });
+    let removed = 0;
+    let cancelled = 0;
+    const payments: string[] = [];
+    const saved: string[] = [];
+    const result = await runMb3mInvoice(context(), {
+      now: () => Date.now(),
+      claim: async () => ({ piece: { ...barred }, created: false, owned: true }),
+      save: async (_id, patch) => {
+        if (patch.pieceNumber) saved.push(patch.pieceNumber);
+      },
+      remove: async () => {
+        removed += 1;
+      },
+      savePerson: async () => ({ uid: "customer-uid", partnerId: "11111111222243" }),
+      saveCompany: async () => {
+        throw new Error("fiche société");
+      },
+      saveFolder: async () => ({ id: "01-0002027", uid: "folder-uid" }),
+      addInvoice: async () => ({ number: "2300", uid: "nouvelle" }),
+      findPiece: async () => "missing",
+      cancelInvoice: async () => {
+        cancelled += 1;
+      },
+      renderPiece: async () => ({ bytes: Buffer.from("%PDF-1.4") }),
+      putPdf: async () => "doc-1",
+      recordPayments: async (input) => {
+        payments.push(input.invoiceNumber);
+        return [];
+      },
+    });
+    assert.equal(result.number, "2300");
+    assert.equal(result.created, false);
+    assert.deepEqual(saved, ["2300"]);
+    assert.deepEqual(payments, ["2300"]);
+    assert.equal(cancelled, 0);
+    assert.equal(removed, 0);
+  });
+
   it("facture imprimée sans nouvelle ligne : n’échoue pas et envoie les règlements en attente", async () => {
     const printed = blankPiece({
       customerUid: "customer-uid",

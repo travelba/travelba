@@ -1014,9 +1014,33 @@ export async function mb3mSavePayment(
 }
 
 /**
+ * Pièce de règlement, lue par son numéro (FindAllPieces). Rien n’est écrit.
+ * Sert quand la liste du client ne ramène pas un règlement déjà connu :
+ * le solde (`Balance`) est le reste non lettré.
+ */
+export async function mb3mReadPayment(number: string, fetchImpl?: FetchImpl): Promise<Mb3mRemotePayment | null> {
+  const wanted = number.trim();
+  if (!/^[1-9]\d*$/.test(wanted)) return null;
+  const xml = await mb3mSoap(
+    "FolderService",
+    "IFolderService",
+    "FindAllPieces",
+    mb3mLettragePieceQuery(wanted),
+    fetchImpl
+  );
+  assertOperation(xml);
+  for (const block of paymentBlocks(mb3mLocalNames(xml))) {
+    const payment = paymentFromBlock(block);
+    if (payment?.number === wanted) return payment;
+  }
+  return null;
+}
+
+/**
  * Lettrage du règlement sur la facture, pour le montant qui reste dû.
  * WriteMatching est une opération de PieceService (PieceMatchingRequest), pas de FolderService
- * (ContractFilter). Source : le règlement. Cible : la facture. Les deux sont des PieceIdentity.
+ * (ContractFilter). Source : le règlement. Cible : la facture en cours, jamais une pièce barrée.
+ * Les deux sont des PieceIdentity.
  */
 export async function mb3mWriteMatching(
   input: { paymentNumber: string; invoiceNumber: string; amount: number },
@@ -1038,6 +1062,8 @@ export type Mb3mRemotePayment = {
   invoiceNumber: string | null;
   /** Reste à lettrer. 0 : déjà entièrement lettré. */
   unmatched: number;
+  /** Pièce barrée ou annulée dans MB3M. On ne la réutilise pas. */
+  cancelled?: boolean;
 };
 
 /**
@@ -1147,6 +1173,7 @@ function paymentFromBlock(block: string): Mb3mRemotePayment | null {
     folderId: paymentFolderId(block),
     invoiceNumber,
     unmatched: paymentUnmatched(block, amount),
+    ...(blockCancelled(block) ? { cancelled: true } : {}),
   };
 }
 
@@ -1462,7 +1489,12 @@ function blockAmount(block: string) {
 }
 
 function blockCancelled(block: string) {
-  return /<(?:Cancelled|IsCancelled)>\s*true\s*</i.test(block);
+  if (/<(?:Cancelled|IsCancelled|Canceled|IsCanceled)>\s*true\s*</i.test(block)) return true;
+  const status = ["Status", "State", "PieceStatus", "DocumentStatus"]
+    .map((name) => mb3mXmlText(block, name))
+    .filter(Boolean)
+    .join(" ");
+  return /^(?:cancelled|canceled|annul[eé]e?|barr[eé]e?)$/i.test(status.trim());
 }
 
 function blockPrinted(block: string) {
@@ -1684,11 +1716,21 @@ export async function mb3mRenderPiece(input: { number: string }, fetchImpl?: Fet
   return mb3mPdfBytes(xml);
 }
 
-/** Une pièce filtrée par numéro. DatePrint ou PrintedDate veut dire qu’elle est émise. */
-export function mb3mPieceState(xml: string): "printed" | "open" | "missing" {
+/**
+ * Une pièce filtrée par numéro. DatePrint ou PrintedDate veut dire qu’elle est émise.
+ * Une pièce barrée ou annulée est absente : on n’écrit plus dessus.
+ */
+export function mb3mPieceState(xml: string, number?: string): "printed" | "open" | "missing" {
   if (mb3mXmlText(xml, "TotalCount") === "0") return "missing";
-  if (/<(?:DatePrint|PrintedDate)(?:\s[^>]*)?>\s*[^<\s][^<]*</.test(xml)) return "printed";
-  if (mb3mXmlText(xml, "Number")) return "open";
+  const local = mb3mLocalNames(xml);
+  const blocks = pieceBlocks(local).filter((block) => mb3mXmlText(block, "Number"));
+  const wanted = (number || "").trim();
+  const mine = wanted ? blocks.filter((block) => mb3mXmlText(block, "Number") === wanted) : blocks;
+  if (mine.length && mine.every(blockCancelled)) return "missing";
+  const alive = mine.filter((block) => !blockCancelled(block));
+  const body = (alive.length ? alive : mine).join("") || local;
+  if (blockPrinted(body)) return "printed";
+  if (mb3mXmlText(body, "Number") || mb3mXmlText(local, "Number")) return "open";
   return "missing";
 }
 
@@ -1699,7 +1741,7 @@ export async function mb3mFindPiece(number: string, fetchImpl?: FetchImpl) {
   const xml = await mb3mSoap("FolderService", "IFolderService", "FindAllPieces", inner, fetchImpl);
   const fault = mb3mXmlText(xml, "faultstring");
   if (fault) throw new Mb3mError(fault, -1);
-  return mb3mPieceState(xml);
+  return mb3mPieceState(xml, pieceNumber);
 }
 
 /**

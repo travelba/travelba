@@ -4,6 +4,7 @@ import {
   mb3mFindCustomerPayments,
   mb3mPaymentAccount,
   mb3mPaymentReference,
+  mb3mReadPayment,
   mb3mRealm,
   mb3mSavePayment,
   mb3mWriteMatching,
@@ -185,14 +186,19 @@ export function matchMb3mRemotePayment(input: {
   dossierFolderId: string | null;
 }): { payment: Mb3mRemotePayment; identified: boolean } | null {
   const knownNumber = input.known?.paymentNumber?.trim();
+  const active = (payment: Mb3mRemotePayment) => !payment.cancelled;
   if (knownNumber) {
     const linked = input.remote.find((payment) => payment.number === knownNumber);
-    return linked ? { payment: linked, identified: true } : null;
+    if (linked && active(linked)) return { payment: linked, identified: true };
+    if (!linked?.cancelled) return null;
   }
-  const byReference = input.remote.find((payment) => payment.reference.trim() === input.reference);
+  const barred = knownNumber || "";
+  const byReference = input.remote.find(
+    (payment) => active(payment) && payment.number !== barred && payment.reference.trim() === input.reference
+  );
   if (byReference) return { payment: byReference, identified: true };
   const sameAmount = input.remote.filter(
-    (payment) => !input.taken.has(payment.number) && sameMoney(payment.amount, input.credit.amount)
+    (payment) => active(payment) && payment.number !== barred && !input.taken.has(payment.number) && sameMoney(payment.amount, input.credit.amount)
   );
   const open = sameAmount.filter((payment) => payment.unmatched > CENT);
   const pool = open.length
@@ -208,6 +214,43 @@ export function matchMb3mRemotePayment(input: {
 
 export const MB3M_PAYMENT_LOOKUP_HOLD =
   "Les règlements déjà saisis chez MB3M n’ont pas pu être lus. Aucun envoi.";
+
+/** Numéros déjà connus du CRM et absents de la liste lue chez le client. */
+export function mb3mMissingPaymentNumbers(
+  remote: Pick<Mb3mRemotePayment, "number">[],
+  links: Pick<Mb3mPaymentLink, "paymentNumber">[]
+) {
+  const seen = new Set(remote.map((payment) => payment.number.trim()).filter(Boolean));
+  const missing: string[] = [];
+  for (const link of links) {
+    const number = (link.paymentNumber || "").trim();
+    if (!number || seen.has(number) || missing.includes(number)) continue;
+    missing.push(number);
+  }
+  return missing;
+}
+
+/**
+ * Complète la liste du client avec les règlements déjà envoyés qu’elle ne contient pas.
+ * Chaque numéro est relu seul (solde non lettré). Une lecture en échec ne crée pas
+ * de second règlement : le plan le dira.
+ */
+export async function mb3mPaymentsForPlan(
+  remote: Mb3mRemotePayment[],
+  links: Pick<Mb3mPaymentLink, "paymentNumber">[],
+  read: (number: string) => Promise<Mb3mRemotePayment | null> = mb3mReadPayment
+) {
+  const extra: Mb3mRemotePayment[] = [];
+  for (const number of mb3mMissingPaymentNumbers(remote, links)) {
+    try {
+      const payment = await read(number);
+      if (payment?.number === number) extra.push(payment);
+    } catch (err) {
+      console.error(`[mb3m] règlement ${number}`, err instanceof Error ? err.message : "lecture");
+    }
+  }
+  return extra.length ? [...remote, ...extra] : remote;
+}
 
 function cents(value: number) {
   return Math.round(value * 100) / 100;
@@ -246,6 +289,9 @@ function creditNamedForFolder(credit: Mb3mCredit, invoiceNumber: string, input: 
  * ou si son libellé cite cette facture, ou à défaut la société facturée.
  * Le lettrage ne dépasse pas le reste à payer. Le booking_id n’est posé
  * que si le crédit entier tient dans ce reste.
+ * Un numéro déjà dans `crm_mb3m_payments` est réutilisé : on ne crée pas
+ * un second règlement. S’il reste un solde non lettré dans MB3M, il est
+ * lettré sur la pièce en cours (jamais sur l’ancienne, même barrée).
  */
 export function planMb3mPayments(input: {
   bookingId: string;
@@ -315,18 +361,25 @@ export function planMb3mPayments(input: {
       reference,
       notice: account.warning,
     };
+    const knownRemote = known?.paymentNumber
+      ? input.remote.find((payment) => payment.number === known.paymentNumber)
+      : undefined;
+    const knownVoid = Boolean(knownRemote?.cancelled);
     const hit = input.remoteReady
       ? matchMb3mRemotePayment({
           credit,
           remote: input.remote,
-          known,
+          known: knownVoid ? undefined : known,
           taken,
           reference,
           dossierFolderId: input.folderId || null,
         })
       : null;
-    if (known?.paymentNumber && input.remoteReady && !hit) {
-      if (!(known.invoiceNumber || known.matchedAmount > CENT)) {
+    if (!knownVoid && known?.paymentNumber && input.remoteReady && !hit) {
+      const onThisInvoice = (known.invoiceNumber || "").trim() === invoiceNumber;
+      // L’ancien numéro de facture (pièce remplacée, barrée) ne dispense pas
+      // du lettrage. Sans la pièce dans MB3M, on ne crée pas un second règlement.
+      if (!onThisInvoice) {
         plans.push({
           ...base,
           matched: 0,
@@ -336,7 +389,10 @@ export function planMb3mPayments(input: {
           lockedInvoice: null,
           hold: null,
           targetInvoice: null,
-          notice: [account.warning, `Le règlement MB3M n° ${known.paymentNumber} identifié pour ce crédit n’a pas été retrouvé.`]
+          notice: [
+            account.warning,
+            `Le règlement MB3M n° ${known.paymentNumber} identifié pour ce crédit n’a pas été retrouvé. Aucun second règlement.`,
+          ]
             .filter(Boolean)
             .join(" "),
         });
@@ -352,7 +408,7 @@ export function planMb3mPayments(input: {
       .filter((link) => link.transactionId === credit.id && link.invoiceNumber?.trim() === invoiceNumber)
       .reduce((sum, link) => sum + link.matchedAmount, 0);
     if (remoteLeft && remote && coveredHere + CENT >= Math.min(remote.unmatched, remaining)) continue;
-    if (!remoteLeft && (known?.invoiceNumber || (known && known.matchedAmount > CENT))) {
+    if (!knownVoid && !remoteLeft && (known?.invoiceNumber || (known && known.matchedAmount > CENT))) {
       rememberLetteredElsewhere(
         input.letteredElsewhere,
         credit.amount,
@@ -431,7 +487,7 @@ export function planMb3mPayments(input: {
       ...base,
       matched,
       attributeBooking: attributeWallet && !credit.bookingId && credit.amount <= remaining + CENT,
-      existingNumber: known?.paymentNumber || null,
+      existingNumber: knownVoid ? null : known?.paymentNumber || null,
       alreadyMatched: false,
       lockedInvoice: null,
       hold: null,
@@ -463,6 +519,16 @@ export async function applyMb3mPaymentPlans(
     const base = { date: plan.credit.date, montant: plan.matched };
     if (plan.hold) {
       reglements.push({ ...base, numero_mb3m: null, statut: "erreur", erreur: plan.hold });
+      continue;
+    }
+    if (plan.alreadyMatched && plan.matched <= CENT && !plan.lockedInvoice && plan.notice) {
+      reglements.push({
+        ...base,
+        montant: 0,
+        numero_mb3m: plan.existingNumber,
+        statut: "deja_dans_mb3m",
+        avertissement: plan.notice,
+      });
       continue;
     }
     try {
@@ -861,6 +927,13 @@ export async function recordMb3mInvoicePayments(
     ),
   ];
   const letteredElsewhere: { amount: number; invoice: string }[] = [];
+  const creditIds = new Set(unique.map((credit) => credit.id));
+  if (remoteReady) {
+    remote = await mb3mPaymentsForPlan(
+      remote,
+      linkRows.filter((link) => creditIds.has(link.transactionId))
+    );
+  }
   const plans = planMb3mPayments({
     bookingId: stay.id,
     bookingIds,
