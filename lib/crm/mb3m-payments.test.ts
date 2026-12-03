@@ -9,6 +9,8 @@ import {
   mb3mIsPaymentGap,
   mb3mPaymentGapMessage,
   mb3mCreditCustomerIds,
+  mb3mMissingPaymentNumbers,
+  mb3mPaymentsForPlan,
   mb3mWalletCreditRows,
   planMb3mGdsMatchings,
   planMb3mPayments,
@@ -127,6 +129,149 @@ describe("plan des règlements MB3M", () => {
     });
     assert.deepEqual(rows.map((row) => row.credit.id), ["autre"]);
     assert.equal(rows[0]?.matched, 100);
+  });
+
+  it("relettre sur la nouvelle pro forma le solde d’un règlement déjà envoyé", () => {
+    const big = "6bf6dead-a7aa-4cbc-9ca1-2633e0af87cb";
+    const small = "fa470272-d84a-4b0c-9d23-290f641be435";
+    const rows = plan({
+      bookingId: BOOKING,
+      invoiceNumber: "2291",
+      invoiceAmount: 2339.59,
+      credits: [
+        credit({ id: big, amount: 1886.67, date: "2026-10-06", source: "stripe", bookingId: null }),
+        credit({ id: small, amount: 440.42, date: "2026-10-07", source: "stripe", bookingId: BOOKING }),
+      ],
+      links: [
+        { transactionId: big, paymentNumber: "2289", invoiceNumber: "2288", matchedAmount: 337.69 },
+        { transactionId: small, paymentNumber: "2292", invoiceNumber: "2291", matchedAmount: 440.42 },
+      ],
+      remote: [
+        {
+          number: "2289",
+          reference: `CRM ${big}`,
+          amount: 1886.67,
+          date: "2026-10-06",
+          invoiceNumber: "2288",
+          unmatched: 1886.67,
+        },
+        {
+          number: "2292",
+          reference: `CRM ${small}`,
+          amount: 440.42,
+          date: "2026-10-07",
+          invoiceNumber: "2291",
+          unmatched: 0,
+        },
+      ],
+    });
+    const first = rows.find((row) => row.credit.id === big);
+    assert.equal(first?.existingNumber, "2289");
+    assert.equal(first?.matched, 1886.67);
+    assert.equal(first?.alreadyMatched, false);
+    assert.equal(first?.targetInvoice, null);
+    assert.equal(rows.some((row) => row.credit.id === small), false);
+    assert.equal(Math.round((2339.59 - 1886.67 - 440.42) * 100) / 100, 12.5);
+  });
+
+  it("ne recrée pas un règlement connu qui manque à la liste, et le dit", () => {
+    const rows = plan({
+      bookingId: BOOKING,
+      invoiceNumber: "2291",
+      invoiceAmount: 2339.59,
+      credits: [credit({ amount: 1886.67, date: "2026-10-06", bookingId: BOOKING })],
+      links: [{ transactionId: CREDIT_ID, paymentNumber: "2289", invoiceNumber: "2288", matchedAmount: 337.69 }],
+    });
+    assert.equal(rows.length, 1);
+    assert.equal(rows[0]?.existingNumber, "2289");
+    assert.equal(rows[0]?.matched, 0);
+    assert.equal(rows[0]?.alreadyMatched, true);
+    assert.equal(rows[0]?.targetInvoice, null);
+    assert.match(rows[0]?.notice || "", /2289/);
+    assert.match(rows[0]?.notice || "", /Aucun second règlement/);
+  });
+
+  it("relit par son numéro un règlement absent de la liste du client", async () => {
+    const calls: string[] = [];
+    const remote = await mb3mPaymentsForPlan(
+      [],
+      [
+        { paymentNumber: "2289" },
+        { paymentNumber: "2289" },
+        { paymentNumber: "2292" },
+      ],
+      async (number) => {
+        calls.push(number);
+        if (number !== "2289") return null;
+        return {
+          number: "2289",
+          reference: "CRM",
+          amount: 1886.67,
+          date: "2026-10-06",
+          invoiceNumber: "2288",
+          unmatched: 1886.67,
+        };
+      }
+    );
+    assert.deepEqual(calls, ["2289", "2292"]);
+    assert.deepEqual(mb3mMissingPaymentNumbers(remote, [{ paymentNumber: "2289" }]), []);
+    const rows = plan({
+      bookingId: BOOKING,
+      invoiceNumber: "2291",
+      invoiceAmount: 2339.59,
+      credits: [credit({ amount: 1886.67, date: "2026-10-06", bookingId: BOOKING })],
+      links: [{ transactionId: CREDIT_ID, paymentNumber: "2289", invoiceNumber: "2288", matchedAmount: 337.69 }],
+      remote,
+    });
+    assert.equal(rows[0]?.existingNumber, "2289");
+    assert.equal(rows[0]?.matched, 1886.67);
+    assert.equal(rows[0]?.alreadyMatched, false);
+    assert.equal(rows[0]?.targetInvoice, null);
+  });
+
+  it("recrée les règlements quand les pièces connues sont barrées, sans doubler un règlement actif", () => {
+    const big = "6bf6dead-a7aa-4cbc-9ca1-2633e0af87cb";
+    const small = "fa470272-d84a-4b0c-9d23-290f641be435";
+    const credits = [
+      credit({ id: big, amount: 1886.67, date: "2026-10-06", source: "stripe", bookingId: BOOKING }),
+      credit({ id: small, amount: 440.42, date: "2026-10-07", source: "stripe", bookingId: BOOKING }),
+    ];
+    const links = [
+      { transactionId: big, paymentNumber: "2289", invoiceNumber: "2291", matchedAmount: 1886.67 },
+      { transactionId: small, paymentNumber: "2292", invoiceNumber: "2291", matchedAmount: 440.42 },
+    ];
+    const barred = plan({
+      bookingId: BOOKING,
+      invoiceNumber: "2300",
+      invoiceAmount: 2339.59,
+      credits,
+      links,
+      remote: [
+        { number: "2289", reference: `CRM ${big}`, amount: 1886.67, date: "2026-10-06", invoiceNumber: "2291", unmatched: 0, cancelled: true },
+        { number: "2292", reference: `CRM ${small}`, amount: 440.42, date: "2026-10-07", invoiceNumber: "2291", unmatched: 0, cancelled: true },
+      ],
+    });
+    assert.deepEqual(
+      barred.map((row) => [row.credit.id, row.existingNumber, row.matched, row.alreadyMatched]),
+      [
+        [big, null, 1886.67, false],
+        [small, null, 440.42, false],
+      ]
+    );
+    const kept = plan({
+      bookingId: BOOKING,
+      invoiceNumber: "2300",
+      invoiceAmount: 2339.59,
+      credits: [credits[0]],
+      links: [links[0]],
+      remote: [
+        { number: "2289", reference: "ancien", amount: 1886.67, date: "2026-10-06", invoiceNumber: "2291", unmatched: 0, cancelled: true },
+        { number: "2400", reference: `CRM ${big}`, amount: 1886.67, date: "2026-10-06", invoiceNumber: null, unmatched: 1886.67 },
+      ],
+    });
+    assert.equal(kept[0]?.existingNumber, "2400");
+    assert.equal(kept[0]?.matched, 1886.67);
+    assert.equal(kept[0]?.alreadyMatched, false);
   });
 
   it("reconnaît un règlement déjà saisi, par référence ou par jour et montant", () => {
@@ -727,6 +872,49 @@ describe("envoi des règlements", () => {
     assert.equal(matched, 0);
     assert.equal(rows[0]?.statut, "deja_dans_mb3m");
     assert.equal(rows[0]?.numero_mb3m, "2153");
+  });
+
+  it("ne réécrit pas le lien d’un règlement connu qui n’a pas été relu", async () => {
+    let saved = 0;
+    let matched = 0;
+    let remembered = 0;
+    const rows = await applyMb3mPaymentPlans(
+      {
+        folderId: "01-0002027",
+        invoiceNumber: "2291",
+        plans: [
+          planned({
+            matched: 0,
+            existingNumber: "2289",
+            alreadyMatched: true,
+            attributeBooking: false,
+            notice: "Le règlement MB3M n° 2289 identifié pour ce crédit n’a pas été retrouvé. Aucun second règlement.",
+            credit: credit({ amount: 1886.67, date: "2026-10-06" }),
+          }),
+        ],
+      },
+      {
+        savePayment: async () => {
+          saved += 1;
+          return { number: "x" };
+        },
+        writeMatching: async () => {
+          matched += 1;
+          return { id: "x" };
+        },
+        remember: async () => {
+          remembered += 1;
+        },
+        attributeBooking: async () => undefined,
+      }
+    );
+    assert.equal(saved, 0);
+    assert.equal(matched, 0);
+    assert.equal(remembered, 0);
+    assert.equal(rows[0]?.statut, "deja_dans_mb3m");
+    assert.equal(rows[0]?.numero_mb3m, "2289");
+    assert.equal(rows[0]?.montant, 0);
+    assert.match(rows[0]?.avertissement || "", /2289/);
   });
 
   it("lettre le reste d’un règlement déjà saisi sans le recréer", async () => {
