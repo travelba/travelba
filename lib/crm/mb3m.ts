@@ -921,7 +921,7 @@ export function mb3mPaymentAccount(
     if (customId) return { mode: "Custom", bank, customModeId: customId, warning: null };
     return { mode: "PaymentCard", bank, customModeId: null, warning: null };
   }
-  if (source === "stripe" || text.includes("stripe") || text.includes("paiement en ligne") || text.includes("en ligne")) {
+  if (source === "stripe" || text.includes("stripe") || text.includes("apple pay") || text.includes("paiement en ligne") || text.includes("en ligne")) {
     // OnlinePaymentCard (« Carte bancaire (paiement en ligne) ») est refusé par MB3M pour un acompte
     // client, donc sur une pro forma non imprimée. PaymentCard (carte simple) est le mode sûr.
     return { mode: "PaymentCard", bank, customModeId: null, warning: null };

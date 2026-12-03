@@ -193,7 +193,7 @@ describe("plan des règlements MB3M", () => {
 
   it("relit par son numéro un règlement absent de la liste du client", async () => {
     const calls: string[] = [];
-    const remote = await mb3mPaymentsForPlan(
+    const completed = await mb3mPaymentsForPlan(
       [],
       [
         { paymentNumber: "2289" },
@@ -214,14 +214,15 @@ describe("plan des règlements MB3M", () => {
       }
     );
     assert.deepEqual(calls, ["2289", "2292"]);
-    assert.deepEqual(mb3mMissingPaymentNumbers(remote, [{ paymentNumber: "2289" }]), []);
+    assert.deepEqual(completed.absent, ["2292"]);
+    assert.deepEqual(mb3mMissingPaymentNumbers(completed.remote, [{ paymentNumber: "2289" }]), []);
     const rows = plan({
       bookingId: BOOKING,
       invoiceNumber: "2291",
       invoiceAmount: 2339.59,
       credits: [credit({ amount: 1886.67, date: "2026-10-06", bookingId: BOOKING })],
       links: [{ transactionId: CREDIT_ID, paymentNumber: "2289", invoiceNumber: "2288", matchedAmount: 337.69 }],
-      remote,
+      remote: completed.remote,
     });
     assert.equal(rows[0]?.existingNumber, "2289");
     assert.equal(rows[0]?.matched, 1886.67);
@@ -272,6 +273,57 @@ describe("plan des règlements MB3M", () => {
     assert.equal(kept[0]?.existingNumber, "2400");
     assert.equal(kept[0]?.matched, 1886.67);
     assert.equal(kept[0]?.alreadyMatched, false);
+  });
+
+  it("crée les règlements Stripe quand les numéros gardés ne sont pas des règlements", () => {
+    const big = "6bf6dead-a7aa-4cbc-9ca1-2633e0af87cb";
+    const small = "fa470272-d84a-4b0c-9d23-290f641be435";
+    const adjustment = "9895233f-585e-4835-9491-1bd2934120a4";
+    const rows = plan({
+      bookingId: BOOKING,
+      invoiceNumber: "2297",
+      invoiceAmount: 2327.09,
+      credits: [
+        credit({
+          id: big,
+          amount: 1886.67,
+          date: "2026-10-06",
+          source: "stripe",
+          label: "Règlement Particulier · Apple Pay",
+          bookingId: null,
+        }),
+        credit({
+          id: small,
+          amount: 440.42,
+          date: "2026-10-07",
+          source: "stripe",
+          label: "Règlement Particulier · Apple Pay",
+          bookingId: BOOKING,
+        }),
+        credit({
+          id: adjustment,
+          amount: 12.5,
+          date: "2026-12-03",
+          source: "manual",
+          label: "Ajustement de la commission d’agence",
+          bookingId: BOOKING,
+        }),
+      ],
+      links: [
+        { transactionId: big, paymentNumber: "2289", invoiceNumber: "2288", matchedAmount: 337.69 },
+        { transactionId: small, paymentNumber: "2292", invoiceNumber: "2291", matchedAmount: 440.42 },
+      ],
+      absentPaymentNumbers: ["2289", "2292"],
+    });
+    assert.deepEqual(
+      rows.map((row) => [row.credit.id, row.existingNumber, row.matched, row.mode, row.alreadyMatched]),
+      [
+        [big, null, 1886.67, "PaymentCard", false],
+        [small, null, 440.42, "PaymentCard", false],
+      ]
+    );
+    assert.equal(rows.some((row) => row.credit.id === adjustment), false);
+    assert.equal(Math.round((2327.09 - 1886.67 - 440.42) * 100) / 100, 0);
   });
 
   it("reconnaît un règlement déjà saisi, par référence ou par jour et montant", () => {
