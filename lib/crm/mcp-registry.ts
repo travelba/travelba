@@ -2924,7 +2924,7 @@ export const MCP_TOOLS: ToolDef[] = [
   hotelMailTool(
     "courrier_hotel",
     "envoyer",
-    "Prépare un courrier type à l’hôtel du dossier : Lien de paiement, Upgrade et accueil, Pré-check-in, Note de la maison, Transfert, Concierge ou Autre demande. Sans confirmer, aperçu seulement : destinataires, objet, corps. confirmer true envoie. Aucun numéro de carte dans le texte."
+    "Prépare un courrier type à l’hôtel du dossier : Lien de paiement, Upgrade et accueil, Pré-check-in, Note de la maison, Transfert, Concierge ou Autre demande. Pour le pré-check-in, carte_garantie est false par défaut : le mail part avec les passeports seulement, aucun lien sécurisé n’est créé, le corps ne mentionne pas la carte. carte_garantie true joint le lien (3 ouvertures, jusqu’à 3 jours après le départ). Sans confirmer, aperçu seulement : destinataires, objet, corps, carte_incluse. confirmer true envoie. Aucun numéro de carte dans le texte."
   ),
   hotelMailTool(
     "relancer_hotel",
@@ -3555,7 +3555,11 @@ function hotelMailTool(name: string, mode: "envoyer" | "relancer" | "repondre" |
       copie: z.array(z.string().trim().max(180)).max(12).optional(),
       objet: z.string().trim().max(300).optional().describe("Objet. Absent : le modèle"),
       corps: z.string().trim().max(8000).optional().describe("Texte. Absent : le modèle"),
-      carte: z.enum(["pliant", "client"]).optional().describe("Carte du lien de paiement ou du pré-check-in"),
+      carte: z.enum(["pliant", "client"]).optional().describe("Lien de paiement : pliant pour prélever. Pré-check-in : active la carte en garantie, sauf si carte_garantie est false"),
+      carte_garantie: z
+        .boolean()
+        .optional()
+        .describe("Pré-check-in. true joint le lien sécurisé de la carte en garantie : 3 ouvertures, jusqu’à 3 jours après le départ. false par défaut : passeports seulement, aucun lien, le corps ne cite pas la carte. L’aperçu dit carte_incluse."),
       action: z.enum(["pas_besoin", "remettre"]).optional().describe("Pour demande_hotel seulement"),
       confirmer: z.boolean().optional().describe("true pour envoyer ou enregistrer. Sans true : aperçu"),
     },

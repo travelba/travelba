@@ -1,4 +1,5 @@
 import { NextResponse } from "next/server";
+import { precheckCardChoice } from "@/lib/crm/hotel-desk";
 import { appOrigin } from "@/lib/crm/invite";
 import { jsonError, requireStaff } from "@/lib/crm/auth";
 import { setHotelCourrierClass } from "@/lib/crm/hotel-courrier-classify";
@@ -28,6 +29,12 @@ function textList(value: unknown) {
   } catch {
     return [];
   }
+}
+
+function guaranteeFlag(value: unknown): boolean | null {
+  if (value === true || value === "true") return true;
+  if (value === false || value === "false") return false;
+  return null;
 }
 
 function documentIds(value: unknown) {
@@ -98,6 +105,7 @@ async function readPayload(request: Request) {
     body: String(form.get("body") || ""),
     recipients: textList(form.get("recipients")),
     cardChoice: String(form.get("cardChoice") || ""),
+    carte_garantie: form.get("carte_garantie"),
     contacts: contactRows(form.get("contacts")),
     identityDocumentIds: documentIds(form.get("identityDocumentIds")),
     note: String(form.get("note") || ""),
@@ -232,7 +240,14 @@ export async function POST(request: Request, ctx: Ctx) {
   }
   if (!kind) return jsonError("Action incomplète", 400);
   const rawChoice = body?.cardChoice;
-  const cardChoice: "pliant" | "client" | null = rawChoice === "client" || rawChoice === "pliant" ? rawChoice : null;
+  const postedChoice: "pliant" | "client" | null = rawChoice === "client" || rawChoice === "pliant" ? rawChoice : null;
+  const cardChoice: "pliant" | "client" | null =
+    kind === "precheckin"
+      ? precheckCardChoice({
+          carteGarantie: guaranteeFlag(body?.carte_garantie) ?? guaranteeFlag((body as { carteGarantie?: unknown }).carteGarantie),
+          carte: postedChoice,
+        })
+      : postedChoice;
   const identityDocumentIds = documentIds(body?.identityDocumentIds);
   try {
     if (action === "skip") {

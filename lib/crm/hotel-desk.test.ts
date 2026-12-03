@@ -4,6 +4,7 @@ import { createRequire } from "node:module";
 import { join } from "node:path";
 import test from "node:test";
 import { HotelThread } from "../../components/admin/HotelThread";
+import { PrecheckPack } from "../../components/admin/PrecheckPack";
 import { cardLinkNote } from "./card-link";
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
@@ -49,6 +50,9 @@ import {
   nextDeskMark,
   nextLetterStatus,
   outboundHotelLetter,
+  precheckCardChoice,
+  precheckGuaranteeStored,
+  withoutCardLinkParagraph,
   replyMatchesHotel,
   replyMatchesRequest,
   subjectsToFollow,
@@ -617,6 +621,95 @@ test("la carte n'entre pas dans le brouillon : un lien remplace la pièce jointe
   assert.match(cardLinkNote({ choice: "client", lang: "fr", url, expiresAt: new Date() }), /pas encaisser/);
   assert.equal(note.includes("4242"), false);
 });
+
+test("le pré-check-in n’ajoute la carte que si la garantie est demandée", () => {
+  assert.equal(precheckCardChoice({}), null);
+  assert.equal(precheckCardChoice({ carteGarantie: false, carte: "pliant" }), null);
+  assert.equal(precheckCardChoice({ carteGarantie: true }), "pliant");
+  assert.equal(precheckCardChoice({ carte: "pliant" }), "pliant");
+  assert.equal(precheckGuaranteeStored(null), false);
+  assert.equal(precheckGuaranteeStored({ card_choice: "pliant" }), false);
+  assert.equal(precheckGuaranteeStored({ precheck_carte_garantie: true }), true);
+
+  const item = hotel({ details: { hotel_name: "Le Bristol", country: "France", email: "reservations@bristol.test" } });
+  const letter = hotelDeskDraft({
+    kind: "precheckin",
+    item,
+    items: [],
+    reference: "TB-2026-0100",
+    guest: "David Berda",
+    currency: "EUR",
+    holidays: [],
+  });
+  assert.equal(letter.cardChoice, null);
+  assert.equal(/carte/i.test(letter.body), false);
+  assert.match(letter.body, /pièce jointe/);
+
+  const withNote = outboundHotelLetter(letter.body, cardLinkNote({ choice: "pliant", lang: "fr", url: "https://travelba.fr/k/ABCDEFGH2345", expiresAt: new Date("2026-10-12T22:00:00Z") }));
+  assert.match(withNote, /lien sécurisé/);
+  const stripped = withoutCardLinkParagraph(withNote);
+  assert.equal(/lien sécurisé|carte/i.test(stripped), false);
+  assert.match(stripped, /pièce jointe/);
+});
+
+test("la case de garantie est décochée et masque la carte", () => {
+  const party = [
+    {
+      id: "t1",
+      name: "David Berda",
+      pieces: [{ id: "p1", label: "Passeport" as const, path: "customers/x/p.pdf", fileName: "passeport.pdf" }],
+    },
+  ];
+  const off = renderToStaticMarkup(
+    createElement(PrecheckPack, {
+      bookingId: "b1",
+      itemId: "item-hotel",
+      party,
+      selectedIds: ["p1"],
+      last4: "4242",
+      holder: "David Berda",
+      hotel: "Le Bristol",
+      disabled: false,
+      generating: false,
+      guarantee: false,
+      onToggle: () => {},
+      onGuarantee: () => {},
+      onGenerate: () => {},
+    })
+  );
+  assert.match(off, /David Berda/);
+  assert.match(off, /Mettre une carte de crédit en garantie/);
+  assert.equal(off.includes("lien sécurisé"), false);
+  assert.equal(off.includes(">Voir<"), false);
+  assert.equal(guaranteeBox(off).includes("checked"), false);
+
+  const on = renderToStaticMarkup(
+    createElement(PrecheckPack, {
+      bookingId: "b1",
+      itemId: "item-hotel",
+      party,
+      selectedIds: ["p1"],
+      last4: "4242",
+      holder: "David Berda",
+      hotel: "Le Bristol",
+      disabled: false,
+      generating: false,
+      guarantee: true,
+      onToggle: () => {},
+      onGuarantee: () => {},
+      onGenerate: () => {},
+    })
+  );
+  assert.match(on, /lien sécurisé/);
+  assert.match(on, /3 ouvertures/);
+  assert.match(on, />Voir</);
+  assert.match(guaranteeBox(on), /checked/);
+});
+
+function guaranteeBox(html: string) {
+  const at = html.indexOf('aria-label="Mettre une carte de crédit en garantie"');
+  return html.slice(html.lastIndexOf("<input", at), html.indexOf(">", at));
+}
 
 test("une réponse d'hôtel qui cite le courrier perd le lien carte", () => {
   const reply = "Bien reçu, merci.\nhttps://travelba.fr/k/ABCDEFGH2345\nCordialement";
