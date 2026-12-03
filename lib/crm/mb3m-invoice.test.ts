@@ -1081,6 +1081,51 @@ describe("facture MB3M", () => {
     assert.equal(cancelled, 0);
   });
 
+  it("relance le lettrage sur la pro forma 2297 sans en créer une autre", async () => {
+    const lines = context().lines;
+    const open = blankPiece({
+      customerUid: "customer-uid",
+      folderId: "01-0002027",
+      folderUid: "folder-uid",
+      pieceNumber: "2297",
+      amount: 2327.09,
+      signature: mb3mLineSignature(lines),
+      transactionIds: lines.map((line) => line.transactionId),
+    });
+    let added = 0;
+    const payments: string[] = [];
+    const result = await runMb3mInvoice(context(), {
+      now: () => Date.now(),
+      claim: async () => ({ piece: { ...open }, created: false, owned: true }),
+      save: async () => undefined,
+      remove: async () => undefined,
+      savePerson: async () => ({ uid: "customer-uid", partnerId: "11111111222243" }),
+      saveCompany: async () => {
+        throw new Error("fiche société");
+      },
+      saveFolder: async () => ({ id: "01-0002027", uid: "folder-uid" }),
+      addInvoice: async () => {
+        added += 1;
+        return { number: "2298", uid: "autre" };
+      },
+      findPiece: async () => "open",
+      cancelInvoice: async () => {
+        throw new Error("ne pas annuler");
+      },
+      renderPiece: async () => ({ bytes: Buffer.from("%PDF-1.4") }),
+      putPdf: async () => "doc-1",
+      recordPayments: async (input) => {
+        payments.push(input.invoiceNumber);
+        return [];
+      },
+    });
+    assert.equal(result.number, "2297");
+    assert.equal(result.created, false);
+    assert.equal(result.replaced, false);
+    assert.equal(added, 0);
+    assert.deepEqual(payments, ["2297"]);
+  });
+
   it("une pro forma barrée est absente : nouvelle pièce, sans annuler ni effacer l’ancienne", async () => {
     const lines = context().lines;
     const barred = blankPiece({

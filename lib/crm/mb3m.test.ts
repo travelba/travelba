@@ -1099,6 +1099,8 @@ describe("règlements MB3M", () => {
     assert.equal(emitted[1]?.mode, "BankTransfer");
     assert.equal(emitted[1]?.bank, "QONTO");
     assert.equal(emitted[2]?.mode, "PaymentCard");
+    assert.equal(mb3mPaymentAccount("stripe", "Règlement Particulier · Apple Pay").mode, "PaymentCard");
+    assert.equal(mb3mPaymentAccount("stripe", "Apple Pay").bank, "STRIPE");
     assert.equal(emitted[3]?.mode, "PaymentCard");
     assert.equal(emitted[4]?.mode, "Check");
     assert.equal(emitted[5]?.mode, "Cash");

@@ -232,24 +232,26 @@ export function mb3mMissingPaymentNumbers(
 
 /**
  * Complète la liste du client avec les règlements déjà envoyés qu’elle ne contient pas.
- * Chaque numéro est relu seul (solde non lettré). Une lecture en échec ne crée pas
- * de second règlement : le plan le dira.
+ * Un numéro relu qui n’est pas un règlement (pièce barrée, facture) est absent :
+ * on pourra en créer un nouveau. Une lecture en erreur ne l’est pas : pas de doublon.
  */
 export async function mb3mPaymentsForPlan(
   remote: Mb3mRemotePayment[],
   links: Pick<Mb3mPaymentLink, "paymentNumber">[],
   read: (number: string) => Promise<Mb3mRemotePayment | null> = mb3mReadPayment
-) {
+): Promise<{ remote: Mb3mRemotePayment[]; absent: string[] }> {
   const extra: Mb3mRemotePayment[] = [];
+  const absent: string[] = [];
   for (const number of mb3mMissingPaymentNumbers(remote, links)) {
     try {
       const payment = await read(number);
-      if (payment?.number === number) extra.push(payment);
+      if (payment?.number === number && !payment.cancelled) extra.push(payment);
+      else absent.push(number);
     } catch (err) {
       console.error(`[mb3m] règlement ${number}`, err instanceof Error ? err.message : "lecture");
     }
   }
-  return extra.length ? [...remote, ...extra] : remote;
+  return { remote: extra.length ? [...remote, ...extra] : remote, absent };
 }
 
 function cents(value: number) {
@@ -289,9 +291,9 @@ function creditNamedForFolder(credit: Mb3mCredit, invoiceNumber: string, input: 
  * ou si son libellé cite cette facture, ou à défaut la société facturée.
  * Le lettrage ne dépasse pas le reste à payer. Le booking_id n’est posé
  * que si le crédit entier tient dans ce reste.
- * Un numéro déjà dans `crm_mb3m_payments` est réutilisé : on ne crée pas
- * un second règlement. S’il reste un solde non lettré dans MB3M, il est
- * lettré sur la pièce en cours (jamais sur l’ancienne, même barrée).
+ * Un numéro déjà dans `crm_mb3m_payments` est réutilisé s’il est encore un règlement.
+ * S’il est barré, ou si ce n’est pas un règlement, on en crée un nouveau.
+ * S’il reste un solde non lettré, il est lettré sur la pièce en cours.
  */
 export function planMb3mPayments(input: {
   bookingId: string;
@@ -310,6 +312,8 @@ export function planMb3mPayments(input: {
   remote: Mb3mRemotePayment[];
   /** Faux : FindPayments a échoué. On ne crée aucun règlement. */
   remoteReady: boolean;
+  /** Numéros relus qui ne sont pas un règlement encore actif. On en crée un nouveau. */
+  absentPaymentNumbers?: string[];
   /** Dossier de la facture. Les règlements de ce dossier passent avant les autres. */
   folderId?: string | null;
   /**
@@ -364,7 +368,8 @@ export function planMb3mPayments(input: {
     const knownRemote = known?.paymentNumber
       ? input.remote.find((payment) => payment.number === known.paymentNumber)
       : undefined;
-    const knownVoid = Boolean(knownRemote?.cancelled);
+    const knownAbsent = Boolean(known?.paymentNumber && (input.absentPaymentNumbers || []).includes(known.paymentNumber));
+    const knownVoid = Boolean(knownRemote?.cancelled) || knownAbsent;
     const hit = input.remoteReady
       ? matchMb3mRemotePayment({
           credit,
@@ -928,11 +933,14 @@ export async function recordMb3mInvoicePayments(
   ];
   const letteredElsewhere: { amount: number; invoice: string }[] = [];
   const creditIds = new Set(unique.map((credit) => credit.id));
+  let absentPaymentNumbers: string[] = [];
   if (remoteReady) {
-    remote = await mb3mPaymentsForPlan(
+    const completed = await mb3mPaymentsForPlan(
       remote,
       linkRows.filter((link) => creditIds.has(link.transactionId))
     );
+    remote = completed.remote;
+    absentPaymentNumbers = completed.absent;
   }
   const plans = planMb3mPayments({
     bookingId: stay.id,
@@ -946,6 +954,7 @@ export async function recordMb3mInvoicePayments(
     otherOpenBookings: peerRows.length,
     links: linkRows,
     remote,
+    absentPaymentNumbers,
     remoteReady,
     folderId: input.folderId,
     folderCompanyId: stay.billing_company_id,
