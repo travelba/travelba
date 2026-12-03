@@ -56,6 +56,8 @@ export function adminNavGroups(input: {
   role?: StaffRole | "";
   showExample?: boolean;
   allows?: Partial<Record<Permission, boolean>> | null;
+  /** Recherche unifiée. Fermé : les deux entrées n’apparaissent pas. */
+  unifiedHotelSearch?: boolean;
 }): AdminNavGroup[] {
   if (input.role === "partner") {
     return [
@@ -95,6 +97,12 @@ export function adminNavGroups(input: {
         { href: `${ADMIN_ROUTES.dossiers}?vue=formalites`, label: "Formalités", icon: "shield_check" },
         { href: `${ADMIN_ROUTES.dossiers}?vue=services`, label: "Services à confirmer", icon: "headset" },
         { href: "/admin/ratehawk", label: "Ratehawk", icon: "hotel" },
+        ...(input.unifiedHotelSearch
+          ? [
+              { href: "/admin/hotels/recherche", label: "Recherche hôtels", icon: "search" } satisfies AdminNavItem,
+              { href: "/admin/hotels/rapprochements", label: "Rapprochements", icon: "verified" } satisfies AdminNavItem,
+            ]
+          : []),
       ],
     },
     {
@@ -255,7 +263,7 @@ export const ADMIN_MOBILE_TABS: AdminMobileTab[] = [
     label: "Dossiers",
     icon: "luggage",
     href: ADMIN_ROUTES.dossiers,
-    paths: ["/admin/reservations", "/admin/restaurants", "/admin/formalites", "/admin/services", "/admin/ratehawk"],
+    paths: ["/admin/reservations", "/admin/restaurants", "/admin/formalites", "/admin/services", "/admin/ratehawk", "/admin/hotels"],
     badges: [],
   },
   { id: "clients", label: "Clients", icon: "group", href: ADMIN_ROUTES.clients, paths: ["/admin/clients", "/admin/inscriptions"], badges: [] },
@@ -296,6 +304,8 @@ export function adminPageTitle(groups: AdminNavGroup[], pathname: string, search
   if (pathname === "/admin/restaurants/catalogue") return "Catalogue";
   if (pathname === "/admin/restaurants/aujourdhui" || pathname === "/admin/restaurants") return "Restaurants";
   if (pathname === "/admin/recherche") return "Recherche";
+  if (pathname === "/admin/hotels/recherche") return "Recherche hôtels";
+  if (pathname === "/admin/hotels/rapprochements") return "Rapprochements";
   if (pathname === "/admin/reglages" || pathname.startsWith("/admin/reglages/")) return "Réglages";
   if (pathname === "/admin/journal") return "Journal";
   if (/^\/admin\/equipe\/[^/]+/.test(pathname)) return "Collègue";

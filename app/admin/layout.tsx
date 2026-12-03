@@ -4,6 +4,7 @@ import { navAllows } from "@/lib/crm/agency-guard";
 import { getSessionUser, getStaffForUser } from "@/lib/crm/auth";
 import { cachedAdminBadges, EMPTY_ADMIN_BADGES } from "@/lib/crm/admin-badges";
 import { exampleSessionEnabled } from "@/lib/crm/example-session";
+import { unifiedHotelSearchEnabled } from "@/lib/crm/hotel-providers/unified-search";
 import { cachedDockSnapshot, emptyDockSnapshot } from "@/lib/crm/whatsapp-dock-load";
 
 export const metadata = {
@@ -36,6 +37,7 @@ export default async function AdminLayout({
         staffRole={staff?.role}
         allows={allows}
         showExample={exampleSessionEnabled()}
+        unifiedHotelSearch={unifiedHotelSearchEnabled()}
       >
         {children}
       </AdminNav>

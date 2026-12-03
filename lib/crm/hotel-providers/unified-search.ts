@@ -2,6 +2,7 @@ import "server-only";
 
 import { isValidIsoDate } from "@/lib/crm/dates";
 import { expediaSearchEnabled } from "@/lib/crm/expedia/config";
+import { searchPlace } from "@/lib/crm/expedia/places";
 import type { HotelRoomOccupancy } from "@/lib/crm/hotel-search";
 import { littleEmperorsConfigured } from "@/lib/crm/little-emperors";
 import { ratehawkSearchEnabled, loadRatehawkConfig } from "@/lib/crm/ratehawk/config";
@@ -211,6 +212,24 @@ export function parseUnifiedHotelSearch(input: unknown): { ok: true; query: Unif
       city,
       coords,
     },
+  };
+}
+
+/**
+ * Coordonnées saisies, sinon une ville du catalogue photo.
+ * Expedia en a besoin. Little Emperors et RateHawk cherchent aussi par le texte.
+ */
+export function fillSearchCoords(query: UnifiedHotelSearchInput): {
+  query: UnifiedHotelSearchInput;
+  source: "saisies" | "catalogue" | "absentes";
+} {
+  if (query.coords) return { query, source: "saisies" };
+  const typed = searchPlace(query.destination || query.city || "", query.city || "");
+  const place = typed.coords ? typed : searchPlace(query.hotelName || "", "");
+  if (!place.coords) return { query, source: "absentes" };
+  return {
+    query: { ...query, coords: place.coords, city: query.city || place.city },
+    source: "catalogue",
   };
 }
 
