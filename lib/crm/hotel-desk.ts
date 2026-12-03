@@ -2,6 +2,7 @@ import { redactCardLinks } from "./card-link-text";
 import { detailList, hotelCityLine, hotelDisplayName, hotelRooms, itemClock, nightsBetween } from "./carnet";
 import { hotelContact, leHotelIdFromItem, type HotelContact } from "./hotel-contact";
 import {
+  bookedViaLittleEmperors,
   businessDaysBefore,
   emailAddress,
   formatArrivalAmount,
@@ -39,6 +40,8 @@ export const HOTEL_DESK_LABELS: Record<HotelDeskKind, string> = {
 
 const FOUR_HOURS_MS = 4 * 60 * 60 * 1000;
 const FULL_CREDIT_NIGHT_CENTS = 50_000;
+
+export { bookedViaLittleEmperors };
 
 export function hotelDeskChannel(item: CrmBookingItem) {
   const explicit = item.details?.arrival_channel;
@@ -956,6 +959,7 @@ function letterFor(input: {
       relance: input.relance,
       addressee: input.addressee,
       signatory: input.signatory,
+      littleEmperors: bookedViaLittleEmperors(input.item),
     });
   }
   return houseLetter(input);

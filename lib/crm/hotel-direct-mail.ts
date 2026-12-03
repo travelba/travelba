@@ -81,7 +81,7 @@ export function hotelRequestLetter(input: {
   ]
     .filter((line) => line !== "")
     .join("\n");
-  const letter = input.kind === "request" ? withGrossPaymentLinkPs(text) : text;
+  const letter = input.kind === "request" && input.partnerRate ? withGrossPaymentLinkPs(text) : text;
   return { subject: `${prefix}${subjectCore}`.slice(0, 180), text: letter };
 }
 

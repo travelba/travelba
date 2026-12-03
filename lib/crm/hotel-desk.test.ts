@@ -27,6 +27,7 @@ import {
   companionNames,
   hotelSignatoryName,
   signHotelLetter,
+  bookedViaLittleEmperors,
   hotelDeskDraft,
   ensureHotelMailIdentity,
   ensureHotelMailSubject,
@@ -117,6 +118,45 @@ test("le lien de paiement cite le brut Little Emperors, pas le prix de vente", (
   assert.doesNotMatch(quiet.body, /315/);
   assert.match(quiet.body, /lien de paiement brut de cette réservation/);
   assert.match(quiet.body, /please send us the gross payment link for this booking$/);
+});
+
+test("une réservation directe ne cite pas myLER, une référence Little Emperors si", () => {
+  const synxis = hotel({
+    confirmation_ref: "8472910",
+    supplier: "SynXis",
+    details: {
+      hotel_name: "Dolce by Wyndham Versailles",
+      city: "Versailles",
+      country: "France",
+      email: "reservations@dolcehotelversailles.com",
+      le_hotel_id: 4401,
+    },
+  });
+  const direct = hotelDeskDraft({ ...base, kind: "payment_link", item: synxis });
+  assert.match(direct.body, /lien de paiement brut/);
+  assert.doesNotMatch(direct.body, /myLER/);
+  assert.doesNotMatch(direct.body, /Little Emperors/);
+  assert.equal(bookedViaLittleEmperors(synxis), false);
+  assert.equal(
+    bookedViaLittleEmperors({
+      supplier: "Little Emperors",
+      details: { source_family: "little_emperors", arrival_channel: "direct", le_hotel_id: 15 },
+    }),
+    false
+  );
+  const le = hotel({
+    confirmation_ref: "64570SH046795",
+    supplier: "SynXis",
+    details: { hotel_name: "Dolce by Wyndham Versailles", country: "France", le_hotel_id: 4401 },
+  });
+  const via = hotelDeskDraft({ ...base, kind: "payment_link", item: le });
+  assert.match(via.body, /please send us the gross payment link for this booking$/);
+  assert.equal(bookedViaLittleEmperors(le), true);
+  const family = hotel({
+    supplier: "Little Emperors",
+    details: { hotel_name: "Le Bristol", country: "France", source_family: "little_emperors" },
+  });
+  assert.equal(bookedViaLittleEmperors(family), true);
 });
 
 test("brouillon français : lien, full credit sans numéro, tous les contacts", () => {

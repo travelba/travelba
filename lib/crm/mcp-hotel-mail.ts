@@ -11,7 +11,8 @@ import {
   signHotelLetter,
   type HotelDeskDraftInput,
 } from "@/lib/crm/hotel-desk";
-import { documentMoney, principalGuest } from "@/lib/crm/hotel-arrival";
+import { bookedViaLittleEmperors, documentMoney, principalGuest, stripGrossPaymentLinkPs, withGrossPaymentLinkPs } from "@/lib/crm/hotel-arrival";
+import { isMylerCopyAddress, MYLER_COPY_ADDRESSES } from "@/lib/crm/mail-reply";
 import { hotelDisplayName } from "@/lib/crm/carnet";
 import { currentMcpAccess } from "@/lib/crm/mcp-auth";
 import { McpWriteError } from "@/lib/crm/mcp-write";
@@ -144,6 +145,7 @@ async function liveSend(mode: "envoyer" | "relancer" | "repondre", draft: HotelM
       subject: draft.objet,
       body: draft.corps,
       recipients: draft.destinataires,
+      cc: draft.copie,
       cardChoice: draft.cardChoice,
       origin,
       staffId: staff?.id || null,
@@ -253,6 +255,7 @@ export async function loadHotelLetter(admin: SupabaseClient, input: Record<strin
   const row = requests[0] || null;
   const people = await guestOf(admin, booking.id, booking.customer_id);
   const money = documentMoney((item.details || {}) as Record<string, unknown>);
+  const viaLe = kind === "payment_link" && bookedViaLittleEmperors(item);
   const composed = hotelDeskDraft({
     kind,
     item,
@@ -268,7 +271,13 @@ export async function loadHotelLetter(admin: SupabaseClient, input: Record<strin
   } satisfies HotelDeskDraftInput);
   let objet = (row?.subject || "").trim() || composed.subject;
   let corps = (row?.body || "").trim() || composed.body;
-  let destinataires = cleanRecipients(row?.recipients || composed.recipients);
+  const stored = cleanRecipients(row?.recipients || []);
+  const storedTo = stored.filter((email) => !isMylerCopyAddress(email));
+  const storedCopy = stored.filter((email) => isMylerCopyAddress(email));
+  let destinataires = storedTo.length ? storedTo : composed.recipients;
+  if (kind === "payment_link") {
+    corps = viaLe ? (row?.edited ? corps : withGrossPaymentLinkPs(corps)) : stripGrossPaymentLinkPs(corps);
+  }
   let threadId: string | null = null;
   if (mode === "relancer") {
     if (!text(input.objet)) objet = followUpSubject(objet);
@@ -293,7 +302,7 @@ export async function loadHotelLetter(admin: SupabaseClient, input: Record<strin
     demande: HOTEL_DESK_LABELS[kind],
     kind,
     destinataires,
-    copie: [],
+    copie: viaLe ? (row?.edited ? storedCopy : [...MYLER_COPY_ADDRESSES]) : [],
     objet: signSubject(objet),
     corps: signHotelLetter(corps, currentMcpAccess().staff?.name || ""),
     requestId: row?.id || null,
@@ -330,6 +339,7 @@ type RequestRow = {
   recipients: string[] | null;
   sent_at: string | null;
   card_choice: string | null;
+  edited?: boolean | null;
 };
 
 type ThreadRow = {

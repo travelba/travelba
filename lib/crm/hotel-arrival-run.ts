@@ -12,6 +12,7 @@ import {
   emailAddress,
   hotelCardOriginNote,
   hotelCardWindow,
+  bookedViaLittleEmperors,
   hotelChannel,
   isoDate,
   leStayAmount,
@@ -914,7 +915,7 @@ async function stepArrival(input: {
         lastRelanceAt: row.last_relance_at,
         relanceCount: row.relance_count || 0,
         now: input.now,
-        littleEmperors: channel === "little_emperors",
+        littleEmperors: bookedViaLittleEmperors(input.item),
         deliver: input.deps.deliverPayRequest,
       });
       if (!result.sent) {

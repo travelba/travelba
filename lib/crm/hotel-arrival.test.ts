@@ -267,6 +267,7 @@ test("mails : lien avec montant et référence, VIP avec attentions, carte seule
     checkIn: "2026-11-04",
     checkOut: "2026-11-08",
     amount: "2400,00 EUR",
+    littleEmperors: true,
   });
   assert.match(link.subject, /HB-9/);
   assert.match(link.text, /2400,00 EUR/);
@@ -307,6 +308,7 @@ test("mails : lien avec montant et référence, VIP avec attentions, carte seule
     checkIn: "2026-11-04",
     checkOut: "2026-11-08",
     amount: "215,78 EUR",
+    littleEmperors: true,
   });
   assert.match(english.text, /The gross amount of the reservation, as shown on the confirmation, is 215,78 EUR/);
   assert.match(english.text, /gross payment link for this gross amount of 215,78 EUR/);
@@ -318,10 +320,22 @@ test("mails : lien avec montant et référence, VIP avec attentions, carte seule
     checkIn: "2026-11-04",
     checkOut: "2026-11-08",
     amount: null,
+    littleEmperors: true,
   });
   assert.doesNotMatch(quiet.text, /montant/);
   assert.match(quiet.text, /lien de paiement brut de cette réservation/);
   assert.match(quiet.text, /please send us the gross payment link for this booking$/);
+  const direct = linkRequestMail({
+    lang: "en",
+    hotel: "Dolce by Wyndham Versailles",
+    reference: "8472910",
+    checkIn: "2026-11-04",
+    checkOut: "2026-11-08",
+    amount: "215,78 EUR",
+  });
+  assert.match(direct.text, /gross payment link for this gross amount of 215,78 EUR/);
+  assert.doesNotMatch(direct.text, /myLER/);
+  assert.doesNotMatch(direct.text, /Little Emperors/);
   const vip = vipMail({
     lang: "en",
     hotel: "The Leela",

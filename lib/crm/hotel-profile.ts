@@ -415,6 +415,18 @@ export async function readHotelProfile(admin: SupabaseClient, nameKey: string, c
   return hotelProfileFromRow(data as Record<string, unknown> | null);
 }
 
+export async function readHotelProfileById(admin: SupabaseClient, id: string) {
+  const key = id.trim();
+  if (!key) return null;
+  const { data, error } = await admin.from("crm_hotel_profiles").select("*").eq("id", key).maybeSingle();
+  if (error) {
+    if (error.code === "42P01" || error.code === "PGRST205") return null;
+    console.warn("[hotel-profile] lecture");
+    return null;
+  }
+  return hotelProfileFromRow(data as Record<string, unknown> | null);
+}
+
 export async function saveHotelProfile(admin: SupabaseClient, profile: HotelProfile, now = new Date().toISOString()) {
   const photos = profile.photos.length ? profile.photos : [];
   return writeProfileRow(admin, profileToRow({ ...profile, photos }, now));

@@ -1,9 +1,9 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import type { SupabaseClient } from "@supabase/supabase-js";
-import { hotelBackfillLine, planHotelBackfill, runHotelEnrichment, validerFicheHotel } from "./hotel-enrich";
-import { mergeHotelProfile, sniffHotelImage, verifyHotelProfile, type HotelProfile } from "./hotel-profile";
-import { emptyHotelWebFacts } from "./hotel-web";
+import { corrigerFicheHotel, hotelBackfillLine, planHotelBackfill, runHotelEnrichment, validerFicheHotel } from "./hotel-enrich";
+import { mergeHotelProfile, sniffHotelImage, splitHotelKey, verifyHotelProfile, type HotelProfile } from "./hotel-profile";
+import { emptyHotelWebFacts, hotelCacheKey } from "./hotel-web";
 
 const DESCRIPTION =
   "Palace au cœur de Paris, face à la place Vendôme, avec un salon et un jardin intérieur.";
@@ -644,4 +644,80 @@ test("une carte sans ville est cherchée par le nom seul", async () => {
   assert.match(prompt, /Kyriad Blois Nord/);
   assert.match(prompt, /inconnue/);
   assert.match(prompt, /nom seul/);
+});
+
+test("corrige les réservations et valide la fiche sans montrer la carte", async () => {
+  const parts = splitHotelKey(hotelCacheKey("Dolce by Wyndham Versailles", "Versailles"));
+  assert.ok(parts);
+  const admin = memoryAdmin({
+    crm_booking_items: [
+      card(
+        {
+          hotel_name: "Dolce by Wyndham Versailles",
+          city: "Versailles",
+          country: "France",
+          visible_to_client: true,
+          needs_review: true,
+          review_reason: "Infos hôtel trouvées par recherche web",
+        },
+        { id: "carte-dolce", booking_id: "11111111-1111-4111-8111-111111111111" }
+      ),
+    ],
+    crm_hotel_profiles: [
+      {
+        ...fullProfile,
+        id: "fiche-dolce",
+        name_key: parts.name_key,
+        city_key: parts.city_key,
+        hotel_name: "Dolce by Wyndham Versailles",
+        city: "Versailles",
+      },
+    ],
+  });
+  const refused = await corrigerFicheHotel(admin as unknown as SupabaseClient, {
+    dossier_id: "11111111-1111-4111-8111-111111111111",
+    carte_id: "carte-dolce",
+    contacts: [{ role: "réservations", email: "pas-un-email", telephone: "+33 1 73 95 60 00" }],
+    valider: true,
+  });
+  assert.equal(refused.ok, false);
+  assert.equal(admin.tables.crm_hotel_profiles[0]?.status, "auto");
+
+  const result = await corrigerFicheHotel(admin as unknown as SupabaseClient, {
+    dossier_id: "11111111-1111-4111-8111-111111111111",
+    carte_id: "carte-dolce",
+    contacts: [
+      { role: "réservations", email: "reservations@dolcehotelversailles.com", telephone: "+33 1 73 95 60 00" },
+    ],
+    valider: true,
+  });
+  assert.equal(result.ok, true);
+  assert.match(result.message, /Aucun message/);
+  assert.match(result.message, /visibilité/);
+  assert.equal(result.fiche?.statut, "verified");
+  assert.equal(result.fiche?.contacts.reservations.email, "reservations@dolcehotelversailles.com");
+  assert.equal(result.fiche?.contacts.reservations.phone, "+33173956000");
+  assert.equal(result.fiche?.contacts.reservations.email_status, "verifie");
+  assert.equal(result.fiche?.contacts.reception.email, "desk@ritzparis.com");
+  const saved = admin.tables.crm_booking_items[0];
+  const details = saved?.details as Record<string, unknown>;
+  assert.equal(details.visible_to_client, true);
+  assert.equal(details.hotel_profile_status, "verified");
+  assert.equal("needs_review" in details, false);
+  assert.equal(admin.updates.every((update) => update.values.visible_to_client === undefined), true);
+
+  const elsewhere = await corrigerFicheHotel(admin as unknown as SupabaseClient, {
+    dossier_id: "22222222-2222-4222-8222-222222222222",
+    carte_id: "carte-dolce",
+    valider: true,
+  });
+  assert.equal(elsewhere.ok, false);
+
+  const byId = await corrigerFicheHotel(admin as unknown as SupabaseClient, {
+    fiche_id: "fiche-dolce",
+    contacts: { reception: { telephone: "+33 1 73 95 60 00" } },
+  });
+  assert.equal(byId.ok, true);
+  assert.equal(byId.fiche?.contacts.reception.phone, "+33173956000");
+  assert.equal(byId.validee, true);
 });

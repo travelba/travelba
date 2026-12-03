@@ -49,6 +49,7 @@ Produit FR pour agence de voyage : back-office `/admin` (clients, réservations,
 - Stocker un PAN / CVC — références Stripe uniquement
 - `npm run seed:demo` en production — ne pas vider `crm_staff`
 - Inventer horaires / inclus / nets PDF. Little Emperors : tout le bloc Benefits, pas seulement le petit-déjeuner
+- Ajouter le PS myLER ou les copies myler.bookings@ / myler.reservations@littleemperors.com à une demande de lien de paiement sans réservation Little Emperors (référence `…SH…`, `source_family` ou fournisseur). Un hôtel du catalogue réservé en direct (SynXis) ne demande que le lien brut. `corriger_fiche_hotel` corrige les contacts par rôle et passe la fiche en Vérifiée comme Valider. `rattacher_message` dépose un mail Gmail hors label : pièce masquée, `visible_to_client` inchangé, aucun envoi
 - Titre, destination, couverture et textes client (concierge, WhatsApp, carnet) : seulement les villes où l’on séjourne. Jamais la ville de départ, ni une escale. La phrase dit « à Tel Aviv et aux Seychelles ». Skill `travelba-carnet`
 - Une escale aérienne (arrivée et départ en avion en moins de 24 h, sans hôtel ni autre service sur place) n’est pas une destination ni une ville du titre. Francfort avec une nuit d’hôtel reste. Skill `travelba-carnet`
 - Envoyer le WhatsApp d’un séjour montré avant que la photo du lieu existe et que le modèle illustré soit chez Twilio. La file attend, le cron reprend. Skill `travelba-carnet`
