@@ -10,6 +10,13 @@ test("auth password errors are explained in French", () => {
   assert.match(passwordErrorMessage({ code: "weak_password" }), /trop simple/);
   assert.match(passwordErrorMessage({ code: "session_expired" }), /nouveau lien/);
   assert.match(passwordErrorMessage({ code: "current_password_required" }, "en"), /already set/);
+  assert.equal(
+    passwordErrorMessage({ code: "current_password_required" }, "fr", { recovery: true }).includes("déjà défini"),
+    false
+  );
+  assert.match(passwordErrorMessage({ code: "user_banned" }), /désactivé/);
+  assert.match(passwordErrorMessage({ code: "user_banned" }, "en"), /disabled/i);
+  assert.match(passwordErrorMessage({ message: "User is banned" }), /administrateur/);
   const out = passwordErrorMessage({ code: "unexpected_failure", message: "pg: boom" });
   assert.equal(out.includes("boom"), false);
 });

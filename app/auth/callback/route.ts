@@ -86,7 +86,8 @@ export async function GET(request: Request) {
 
   if (forcePassword) {
     await stampMustSetPassword(user.id);
-    const response = NextResponse.redirect(new URL(SET_PASSWORD_PATH, url.origin));
+    const passwordTarget = type === "recovery" ? `${SET_PASSWORD_PATH}?nouveau=1` : SET_PASSWORD_PATH;
+    const response = NextResponse.redirect(new URL(passwordTarget, url.origin));
     response.cookies.set(PASSWORD_SETUP_COOKIE, "1", passwordSetupCookieOptions(true));
     return response;
   }

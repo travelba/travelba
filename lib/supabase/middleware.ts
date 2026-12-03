@@ -144,6 +144,12 @@ export async function updateSession(request: NextRequest) {
   }
 
   if (isAdmin) {
+    if (user && showPasswordSetup) {
+      const url = request.nextUrl.clone();
+      url.pathname = SET_PASSWORD_PATH;
+      url.search = "";
+      return seal(NextResponse.redirect(url));
+    }
     if (user && partner) {
       const dest = partnerAdminDestination(pathname);
       if (dest) {

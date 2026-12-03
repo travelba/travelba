@@ -8,14 +8,17 @@ import { AUTH_COOKIE_OPTIONS, clientAuthCookieOptions } from "@/lib/supabase/coo
 import { publicSupabaseEnv } from "@/lib/supabase/env";
 import { ensureCustomerForUser, getStaffForUser } from "@/lib/crm/auth";
 import { recordCustomerLogin } from "@/lib/crm/customer-login";
-import { PASSWORD_SETUP_COOKIE, mustSetPassword } from "@/lib/crm/session";
+import { PASSWORD_SETUP_COOKIE, SET_PASSWORD_PATH, mustSetPassword } from "@/lib/crm/session";
 import { deskOpenDecision, deskSetCookie } from "@/lib/crm/desk-mode";
 import { isStaffAccount } from "@/lib/crm/desk-open";
+import { accountDisabledPageHtml, isUserBannedError } from "@/lib/crm/password-access";
 import { clientStayFace, shownStayDestination } from "./client-stay-face";
 import { stayHasPublishedCover, stayPlaceName } from "./concierge-notices";
 import {
   entryDestination,
   entryDoorForPath,
+  entryKeepsCurrentSession,
+  entryReplacementOtpType,
   entryInstantHtml,
   inAppHandoffDecision,
   inAppHandoffHtml,
@@ -184,8 +187,10 @@ export async function entryPreviewResponse(origin: string, code: string, enter =
 
 /**
  * Le GET nu ne vient pas ici. Un appui ou le POST vérifie le jeton, pose la session, ouvre next.
- * Une session déjà ouverte passe sans consommer le jeton. Un lien révoqué, expiré ou ouvert
+ * Une session déjà ouverte passe sans consommer le jeton, sauf une récupération : elle vérifie
+ * toujours le jeton, pour obtenir une session recovery. Un lien révoqué, expiré ou ouvert
  * cinq fois n’ouvre rien. Dans son délai, un jeton consommé (aperçu, scanner d’e-mail) est régénéré.
+ * Une récupération régénérée reste une récupération. Un compte désactivé n’ouvre pas de session.
  */
 export async function openEntry(origin: string, code: string) {
   const safe = isEntryCode(code) ? code : "";
@@ -212,20 +217,28 @@ export async function openEntry(origin: string, code: string) {
   if (gate === "refuse") return entryPreviewResponse(origin, safe, false);
 
   const otpType = safeOtpType(link.otp_type);
-  let user: User | null = gate === "session" ? existing : null;
+  const keepSession = entryKeepsCurrentSession(otpType, gate);
+  let user: User | null = keepSession ? existing : null;
   if (!user) {
-    user = await verifyOn(supabase, link.token_hash, otpType);
+    const first = await verifyEntryOtp(supabase, link.token_hash, otpType);
+    user = first.user;
+    if (!user && first.banned) return accountDisabledResponse();
     if (!user && entryReopenDecision({ ...base, tokenValid: false }) === "regenerate") {
       const email = storedEntryEmail(link.email);
-      const fresh = email ? await freshMagicHash(email) : null;
-      if (fresh) user = await verifyOn(supabase, fresh, "magiclink");
+      const replacement = entryReplacementOtpType(otpType);
+      const fresh = email ? await freshOtpHash(email, replacement) : null;
+      if (fresh) {
+        const second = await verifyEntryOtp(supabase, fresh, replacement);
+        user = second.user;
+        if (!user && second.banned) return accountDisabledResponse();
+      }
     }
     if (!user) return entryPreviewResponse(origin, safe, false);
   }
 
   const [, staff] = await Promise.all([ensureCustomerForUser(user), getStaffForUser(user.id)]);
   finishEntrySessionCookies(response, Boolean(staff));
-  if (gate !== "session") {
+  if (!keepSession) {
     const userId = user.id;
     const staffMember = Boolean(staff);
     const channel = link.channel;
@@ -246,7 +259,7 @@ export async function openEntry(origin: string, code: string) {
     mustSetPassword: mustSetPassword(user),
   });
   response.headers.set("Location", new URL(dest, origin).toString());
-  if (dest === "/connexion/mot-de-passe") {
+  if (dest.split("?")[0] === SET_PASSWORD_PATH) {
     await stampMustSetPassword(user.id);
     response.cookies.set(PASSWORD_SETUP_COOKIE, "1", {
       path: "/",
@@ -379,15 +392,20 @@ async function currentUser(supabase: SupabaseClient) {
 }
 
 async function verifyOn(supabase: SupabaseClient, tokenHash: string, type: string) {
+  const verified = await verifyEntryOtp(supabase, tokenHash, type);
+  return verified.user;
+}
+
+async function verifyEntryOtp(supabase: SupabaseClient, tokenHash: string, type: string) {
   const verified = await supabase.auth.verifyOtp({
     token_hash: tokenHash,
     type: safeOtpType(type) as EmailOtpType,
   });
-  if (verified.error) return null;
-  if (verified.data.user) return verified.data.user;
-  if (!verified.data.session) return null;
+  if (verified.error) return { user: null, banned: isUserBannedError(verified.error) };
+  if (verified.data.user) return { user: verified.data.user, banned: false };
+  if (!verified.data.session) return { user: null, banned: false };
   const { readVerifiedUser } = await import("@/lib/crm/verified-user");
-  return readVerifiedUser(supabase);
+  return { user: await readVerifiedUser(supabase), banned: false };
 }
 
 /** Une ouverture de plus, et la première date. Sans la migration, les colonnes manquent : on continue. */
@@ -427,14 +445,24 @@ async function stampWhatsappOptIn(userId: string, now: Date) {
   }
 }
 
-async function freshMagicHash(email: string) {
+async function freshOtpHash(email: string, type: "magiclink" | "recovery") {
   try {
     const admin = entryAdmin();
-    const generated = await admin.auth.admin.generateLink({ type: "magiclink", email });
+    const generated = await admin.auth.admin.generateLink({ type, email });
     return generated.data?.properties?.hashed_token || null;
   } catch {
     return null;
   }
+}
+
+function accountDisabledResponse() {
+  return new NextResponse(accountDisabledPageHtml(), {
+    status: 403,
+    headers: {
+      "Content-Type": "text/html; charset=utf-8",
+      "Cache-Control": "private, no-store",
+    },
+  });
 }
 
 async function stampMustSetPassword(userId: string) {

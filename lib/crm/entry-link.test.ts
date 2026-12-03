@@ -20,6 +20,8 @@ import {
   shouldOpenFromGet,
   entryDestination,
   entryDoorForPath,
+  entryKeepsCurrentSession,
+  entryReplacementOtpType,
   entryPreviewHtml,
   entryRequestOrigin,
   ENTRY_DOOR_PARTNER,
@@ -311,6 +313,31 @@ test("l’e-mail du lien est celui du titulaire, et l’entrée n’ouvre pas la
     }),
     "/connexion/mot-de-passe"
   );
+  assert.equal(
+    entryDestination({
+      nextPath: "/connexion/mot-de-passe",
+      otpType: "recovery",
+      staff: true,
+      mustSetPassword: false,
+    }),
+    "/connexion/mot-de-passe?nouveau=1"
+  );
+  assert.equal(
+    entryDestination({
+      nextPath: "/mon-compte",
+      otpType: "recovery",
+      staff: false,
+      mustSetPassword: false,
+    }),
+    "/connexion/mot-de-passe?nouveau=1"
+  );
+  assert.equal(entryKeepsCurrentSession("magiclink", "session"), true);
+  assert.equal(entryKeepsCurrentSession("invite", "session"), true);
+  assert.equal(entryKeepsCurrentSession("recovery", "session"), false);
+  assert.equal(entryKeepsCurrentSession("recovery", "open"), false);
+  assert.equal(entryReplacementOtpType("recovery"), "recovery");
+  assert.equal(entryReplacementOtpType("invite"), "magiclink");
+  assert.equal(entryReplacementOtpType("magiclink"), "magiclink");
   const held = entryPreviewHtml("https://travelba.fr", "K7MQ2PX4", null, false);
   assert.equal(held.includes("<script"), false);
   assert.equal(held.includes("Ouvrir mon espace"), false);

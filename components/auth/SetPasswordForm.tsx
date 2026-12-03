@@ -12,7 +12,17 @@ import { postJson } from "@/lib/crm/client-fetch";
 const fieldClass =
   "w-full rounded-xl border border-[var(--border)] bg-[var(--surface-2)] px-3.5 py-3 text-[var(--admin-navy)] outline-none focus:border-[var(--admin-gold)] focus:bg-white focus:ring-2 focus:ring-[var(--admin-gold)]/30";
 
-export function SetPasswordForm({ desk = "client" }: { desk?: "client" | "agence" | "partner" }) {
+export function SetPasswordForm({
+  desk = "client",
+  intent = "definir",
+  blocked = null,
+}: {
+  desk?: "client" | "agence" | "partner";
+  /** `nouveau` : lien de récupération. `definir` : première invitation. */
+  intent?: "definir" | "nouveau";
+  /** Compte désactivé : pas de formulaire. */
+  blocked?: string | null;
+}) {
   const router = useRouter();
   const [password, setPassword] = useState("");
   const [confirm, setConfirm] = useState("");
@@ -21,6 +31,7 @@ export function SetPasswordForm({ desk = "client" }: { desk?: "client" | "agence
   const [loading, setLoading] = useState(false);
   const agence = desk === "agence" || desk === "partner";
   const partner = desk === "partner";
+  const renew = intent === "nouveau";
 
   async function onSubmit(event: FormEvent) {
     event.preventDefault();
@@ -70,21 +81,42 @@ export function SetPasswordForm({ desk = "client" }: { desk?: "client" | "agence
         </div>
         <div className="aura-card rounded-2xl border-t-[2px] border-t-[var(--admin-gold)] bg-white p-8 sm:p-10">
           <span className="inline-flex rounded-full border border-[var(--admin-gold)]/40 bg-[var(--admin-peach)] px-3 py-1 text-[11px] font-semibold text-[#533e1c]">
-            {partner ? "First sign-in" : "Première connexion"}
+            {blocked ? (partner ? "Account" : "Compte") : partner ? (renew ? "Password" : "First sign-in") : renew ? "Mot de passe oublié" : "Première connexion"}
           </span>
           <h1 className="mt-4 font-display text-3xl font-extrabold tracking-tight text-[var(--admin-navy)]">
-            {partner ? "Set your password" : "Définir votre mot de passe"}
+            {blocked
+              ? partner
+                ? "Account disabled"
+                : "Compte désactivé"
+              : partner
+                ? renew
+                  ? "New password"
+                  : "Set your password"
+                : renew
+                  ? "Nouveau mot de passe"
+                  : "Définir votre mot de passe"}
           </h1>
           <p className="mt-2 text-sm text-muted">
-            {partner
-              ? `Choose a password of at least ${MIN_PASSWORD_LENGTH} characters. You will then open Little Emperors. SSO POST /v1/login is not used.`
-              : `Choisissez un mot de passe d’au moins ${MIN_PASSWORD_LENGTH} caractères. ${
-                  agence
-                    ? "Vous arriverez ensuite dans l’espace agence."
-                    : "Vous resterez ensuite connecté sur cet appareil."
-                }`}
+            {blocked
+              ? blocked
+              : partner
+                ? renew
+                  ? `Choose a new password of at least ${MIN_PASSWORD_LENGTH} characters. You will then open Little Emperors.`
+                  : `Choose a password of at least ${MIN_PASSWORD_LENGTH} characters. You will then open Little Emperors. SSO POST /v1/login is not used.`
+                : renew
+                  ? `Choisissez un nouveau mot de passe d’au moins ${MIN_PASSWORD_LENGTH} caractères. ${
+                      agence
+                        ? "Vous arriverez ensuite dans l’espace agence."
+                        : "Vous resterez ensuite connecté sur cet appareil."
+                    }`
+                  : `Choisissez un mot de passe d’au moins ${MIN_PASSWORD_LENGTH} caractères. ${
+                      agence
+                        ? "Vous arriverez ensuite dans l’espace agence."
+                        : "Vous resterez ensuite connecté sur cet appareil."
+                    }`}
           </p>
           <div className="mt-4 h-1 w-12 rounded-full bg-[var(--admin-gold)]" />
+          {blocked ? null : (
           <form onSubmit={onSubmit} className="mt-6 space-y-5">
             <label className="block space-y-1.5 text-sm">
               <span className="text-xs font-semibold uppercase tracking-wider text-muted">
@@ -132,6 +164,7 @@ export function SetPasswordForm({ desk = "client" }: { desk?: "client" | "agence
             </Link>
           ) : null}
           </form>
+          )}
         </div>
         <p className="mt-6 text-center text-xs text-muted">
           {partner ? "Need help?" : "Besoin d'aide ?"} {siteConfig.phoneDisplay} · {siteConfig.contactEmail}
