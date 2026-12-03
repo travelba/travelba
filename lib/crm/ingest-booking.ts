@@ -22,6 +22,7 @@ import { dossierTitleFromImport } from "@/lib/crm/ingest-title";
 import { routeMailExtract, type ImportTask } from "@/lib/crm/import-routing";
 import { importTitleGuard, TITLE_REVIEW_MARK } from "@/lib/crm/import-title";
 import { bookingCurrencyFromReview } from "@/lib/crm/stay-currency";
+import { supersedeUpdate } from "@/lib/crm/item-succession";
 import { parseMoney } from "@/lib/crm/money";
 import { extractBookingFromFiles } from "@/lib/crm/ingest-file";
 import {
@@ -553,12 +554,12 @@ async function upsertItemsAndTravelers(
               console.warn("[hotel-web]", scheduleError instanceof Error ? scheduleError.message : "planification");
             }
           }
-          if (replacing) {
+          const succession = supersedeUpdate(String(inserted.id), replacing?.itemId);
+          if (replacing && succession) {
             const { error: retireError } = await supabase
               .from("crm_booking_items")
               .update({
-                lifecycle: "superseded",
-                superseded_by: inserted.id,
+                ...succession,
                 ...(freeze ? {} : { visible_to_client: false }),
                 include_in_ledger: false,
               })

@@ -145,12 +145,9 @@ export async function detachAttachedEmail(row: CrmEmailIngest, opts?: { dry?: bo
       if (plan.storagePaths.length) await removeCrmFiles(plan.storagePaths);
     }
     if (plan.itemIds.length) {
-      const { error } = await admin
-        .from("crm_booking_items")
-        .delete()
-        .in("id", plan.itemIds)
-        .eq("booking_id", bookingId);
-      if (error) throw new Error("Carte non retirée");
+      const { deleteItemsKeepingPredecessors } = await import("@/lib/crm/item-succession");
+      const removed = await deleteItemsKeepingPredecessors(admin, plan.itemIds, bookingId);
+      if (!removed.ok) throw new Error("Carte non retirée");
     }
     await refreshBookingLedger(admin, bookingId);
   }

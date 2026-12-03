@@ -76,6 +76,7 @@ export const MCP_TOOL_GATES: Record<string, McpToolGate> = {
   ajouter_vol: "edit_dossiers",
   modifier_vol: "edit_dossiers",
   retirer_carte: "edit_dossiers",
+  retablir_carte: "edit_dossiers",
   definir_visibilite_carte: "edit_dossiers",
   preparer_message_carnet: "message_client",
   ajouter_hotel: "edit_dossiers",

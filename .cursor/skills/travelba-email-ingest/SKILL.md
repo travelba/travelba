@@ -248,7 +248,9 @@ pour un autre geste) :
 - train : même code, autre jour = une carte nouvelle. On ne réécrit pas le trajet déjà là. Deux billets du même train le même jour restent une carte ;
 - réservation Little Emperors : deux numéros `…SH…` distincts sont deux cartes, même hôtel et mêmes dates. Le préfixe avant `SH` est le code hôtel, pas la réservation. Un numéro court ne complète une carte que s’il n’y a qu’un seul candidat aux mêmes dates. Le numéro Little Emperors et la confirmation hôtel de la même chambre, dans le même mail, restent une carte. Un hôtel dans une autre ville ouvre un dossier à part, titre = la destination, Non visible ;
 - autre référence, même hôtel ou mêmes nuits : l’ancienne carte passe
-  `lifecycle=superseded`, la nouvelle reprend ce prix vendu et reste cachée.
+  `lifecycle=superseded` seulement si la nouvelle carte existe (`superseded_by`).
+  La nouvelle reprend ce prix vendu et reste cachée. Retirer cette nouvelle
+  carte rend l’ancienne active : une carte n’est jamais Remplacée sans remplaçante.
   Le jour de départ ne compte pas : un Crowne Plaza jusqu’au 19 et un Fairmont
   à partir du 19 s’ajoutent. Le choix d’une carte n’apparaît que pour **une**
   carte d’hôtel nouvelle face à plusieurs hôtels du même séjour. Un vol ou un

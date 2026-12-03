@@ -102,6 +102,7 @@ const PHRASES: Record<string, string> = {
   ajouter_vol: "Vol ajouté",
   modifier_vol: "Vol modifié",
   retirer_carte: "Carte retirée",
+  retablir_carte: "Carte rétablie",
   definir_visibilite_carte: "Visibilité de carte modifiée",
   preparer_message_carnet: "Message de carnet préparé",
   ajouter_hotel: "Hôtel ajouté",

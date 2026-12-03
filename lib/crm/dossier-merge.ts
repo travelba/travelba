@@ -2,6 +2,7 @@ import type { SupabaseClient } from "@supabase/supabase-js";
 import { journalCanonical } from "@/lib/crm/agency-journal";
 import { toAuditRow } from "@/lib/crm/audit-events";
 import { syncBookingTitleFromSteps } from "@/lib/crm/bookings";
+import { deleteItemsKeepingPredecessors } from "@/lib/crm/item-succession";
 import { itemMatchKey } from "@/lib/crm/item-match";
 import { namesReferToSamePerson } from "@/lib/crm/person-match";
 
@@ -231,7 +232,8 @@ export async function mergeDossierInto(admin: SupabaseClient, keepId: string, dr
     }
     const key = itemMatchKey(matchable(item));
     if (key && keptKeys.has(key)) {
-      await admin.from("crm_booking_items").delete().eq("id", item.id);
+      const removed = await deleteItemsKeepingPredecessors(admin, [item.id], dropId);
+      if (!removed.ok) return { ok: false as const, message: "Les cartes n’ont pas pu être réunies." };
       trace.skippedCards.push(cardLabel(item));
       continue;
     }

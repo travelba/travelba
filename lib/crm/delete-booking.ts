@@ -4,6 +4,7 @@ import { listCrmFiles, removeCrmFiles } from "@/lib/crm/files";
 import { bookingFilePrefixes, exclusiveStoragePaths, isUuid } from "@/lib/crm/ids";
 import { pliantIdFromStayState } from "@/lib/crm/le-stay-card";
 import { recordBookingSuppression } from "@/lib/crm/booking-suppression";
+import { predecessorsOf, revivePredecessors } from "@/lib/crm/item-succession";
 
 export class BookingDeleteError extends Error {
   status: number;
@@ -70,7 +71,7 @@ export async function deleteMistakenBooking(bookingId: string, admin = createSer
   if (!booking) throw new BookingDeleteError("Réservation introuvable", 404);
 
   const [{ data: itemRefs }, { data: leRows }] = await Promise.all([
-    admin.from("crm_booking_items").select("confirmation_ref").eq("booking_id", bookingId),
+    admin.from("crm_booking_items").select("id, confirmation_ref").eq("booking_id", bookingId),
     admin.from("crm_le_bookings").select("confirmation_number, le_booking_id").eq("crm_booking_id", bookingId),
   ]);
   const confirmationRefs = [
@@ -166,8 +167,19 @@ export async function deleteBookingById(bookingId: string) {
     throw new BookingDeleteError(err instanceof Error ? err.message : "Écritures non retirées");
   }
 
+  const { data: itemRows, error: itemError } = await admin
+    .from("crm_booking_items")
+    .select("id")
+    .eq("booking_id", bookingId);
+  if (itemError) throw new BookingDeleteError(itemError.message, 500);
+  const itemIds = ((itemRows || []) as { id?: string | null }[]).map((row) => row.id || "").filter(Boolean);
+  const predecessors = await predecessorsOf(admin, itemIds);
+  if (!predecessors.ok) throw new BookingDeleteError(predecessors.error?.message || "Cartes non relues");
+
   const { error: delError } = await admin.from("crm_bookings").delete().eq("id", bookingId);
   if (delError) throw new BookingDeleteError(delError.message);
+  const revived = await revivePredecessors(admin, predecessors.ids);
+  if (!revived.ok) throw new BookingDeleteError(revived.error?.message || "Carte remplacée non rétablie");
 
   let tripExclusive: string[] = [];
   if (tripPaths.length) {
