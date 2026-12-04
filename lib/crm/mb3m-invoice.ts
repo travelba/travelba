@@ -259,7 +259,7 @@ type PiecePatch = {
  *
  * MB3M refuse une ligne à net 0 (-504 « Une erreur s'est produite durant l'enregistrement de la
  * facture »), et ses types Fees / Note ne conviennent pas (non supporté / ligne absente du PDF).
- * Une ligne de marge pure (frais, prestation sans coût pointé) part donc avec un net plancher
+ * Une ligne sans coût pointé ni prix d’achat part donc avec un net plancher
  * d’un centime et la marge qui complète : la pièce imprime le bon montant, la marge varie de 0,01 €.
  * Un frais d’agence (10 %, 7,5 % ou 5 %) part en ligne Custom « Frais agence », sans marge.
  * Une dépense de dossier part en Standard, activité 22. Un vol garde son activité (2, 1001 ou 27).

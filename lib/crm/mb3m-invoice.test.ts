@@ -1,7 +1,8 @@
 import assert from "node:assert/strict";
 import { afterEach, describe, it } from "node:test";
-import { mb3mLineSignature, mb3mPieceTransactionIds, mb3mUnbilledLines } from "./mb3m-account";
+import { mb3mInvoiceAction, mb3mLineSignature, mb3mPieceTransactionIds, mb3mUnbilledLines } from "./mb3m-account";
 import { mb3mSoapLines } from "./mb3m-conform";
+import type { TripCost } from "./trip-costs";
 import { Mb3mError, MB3M_CREDIT_NOTE_REFUSAL, linesXml, mb3mAddInvoice, mb3mCancelInvoice, mb3mFindPiece, mb3mReadLettrage } from "./mb3m";
 import {
   buildMb3mInvoiceContext,
@@ -214,6 +215,227 @@ function blankPiece(patch: Partial<Mb3mStoredPiece> = {}): Mb3mStoredPiece {
     ...patch,
   };
 }
+
+const hotelItemId = "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb";
+
+function pliantCost(amountEur: number, patch: Partial<TripCost> = {}): TripCost {
+  return {
+    id: "cost-1",
+    bookingId,
+    bookingItemId: hotelItemId,
+    source: "pliant",
+    sourceId: "pliant-1",
+    amountEur,
+    originalAmount: amountEur,
+    originalCurrency: "EUR",
+    supplier: "Sporthotel Victoria",
+    occurredOn: "2026-12-01",
+    instrument: "pliant_card",
+    instrumentDetail: "4242",
+    ...patch,
+  };
+}
+
+function gstaadContext(input: { sale?: number; details?: Record<string, unknown>; costs?: TripCost[] }) {
+  const sale = input.sale ?? 4320;
+  return buildMb3mInvoiceContext({
+    booking: booking({ reference: "TB-2026-0280", destination: "Gstaad", title: "Gstaad" }),
+    items: [
+      {
+        id: hotelItemId,
+        kind: "hotel",
+        title: "Sporthotel Victoria Gstaad",
+        amount: sale,
+        lifecycle: "active",
+        supplier: "Sporthotel Victoria",
+        details: input.details ?? {},
+      },
+    ],
+    travelers: [{ first_name: "Ada", last_name: "Lovelace" }],
+    payer: payer(),
+    companies: [],
+    costs: input.costs,
+    charges: [
+      {
+        id: "hotel-debit",
+        direction: "debit",
+        status: "posted",
+        currency: "EUR",
+        amount: sale,
+        label: "Sporthotel Victoria Gstaad",
+        external_id: `booking:${bookingId}:item:${hotelItemId}`,
+        booking_id: bookingId,
+      },
+    ],
+  });
+}
+
+function sentHotel(ctx: Mb3mInvoiceContext) {
+  const line = ctx.lines.find((row) => row.transactionId === "hotel-debit");
+  if (!line) throw new Error("ligne hôtel absente");
+  const soap = mb3mSoapLines(ctx.lines, 0.01).find((row) => row.label.includes("Sporthotel"));
+  if (!soap) throw new Error("ligne hôtel non envoyée");
+  return { account: line, soap };
+}
+
+describe("net provisoire MB3M", () => {
+  it("sans débit pointé, le prix d’achat saisi fait le net : 4 006,11 et marge 313,89", () => {
+    arm();
+    const { account, soap } = sentHotel(
+      gstaadContext({
+        details: { supplier_net: 3639.6, supplier_currency: "CHF", supplier_net_eur: 4006.11 },
+      })
+    );
+    assert.equal(account.activityId, 7);
+    assert.equal(account.customCode ?? null, null);
+    assert.equal(account.margin, 313.89);
+    assert.equal(soap.netPriceUnit, 4006.11);
+    assert.equal(soap.netPriceTotal, 4006.11);
+    assert.equal(soap.marginUnit, 313.89);
+    assert.equal(Math.round(((soap.netPriceUnit || 0) + (soap.marginUnit || 0)) * 100) / 100, 4320);
+    assert.equal(soap.note ?? null, null);
+  });
+
+  it("un débit pointé plus haut que le prix d’achat l’emporte", () => {
+    arm();
+    const { soap } = sentHotel(
+      gstaadContext({
+        details: { supplier_net_eur: 4006.11 },
+        costs: [pliantCost(1800, { id: "cost-a", sourceId: "pliant-a" }), pliantCost(2400, { id: "cost-b", sourceId: "pliant-b" })],
+      })
+    );
+    assert.equal(soap.netPriceUnit, 4200);
+    assert.equal(soap.marginUnit, 120);
+  });
+
+  it("un débit pointé plus bas que le prix d’achat laisse le prix d’achat", () => {
+    arm();
+    const { soap } = sentHotel(
+      gstaadContext({
+        details: { supplier_net_eur: 4006.11 },
+        costs: [pliantCost(1800, { id: "cost-a", sourceId: "pliant-a" }), pliantCost(1800, { id: "cost-b", sourceId: "pliant-b" })],
+      })
+    );
+    assert.equal(soap.netPriceUnit, 4006.11);
+    assert.equal(soap.marginUnit, 313.89);
+  });
+
+  it("ni débit ni prix d’achat : plancher 0,01", () => {
+    arm();
+    const { account, soap } = sentHotel(gstaadContext({ details: { supplier_net: 3639.6, supplier_currency: "CHF" } }));
+    assert.equal(account.margin, 4320);
+    assert.equal(soap.netPriceUnit, 0.01);
+    assert.equal(soap.marginUnit, 4319.99);
+    assert.equal(Math.round(((soap.netPriceUnit || 0) + (soap.marginUnit || 0)) * 100) / 100, 4320);
+  });
+
+  it("vol, train et transfert lisent le prix d’achat en euros déjà saisi", () => {
+    arm();
+    const ctx = buildMb3mInvoiceContext({
+      booking: booking({ reference: "TB-2026-0280" }),
+      items: [
+        {
+          id: "flight-1",
+          kind: "flight",
+          title: "Paris → Genève",
+          amount: 400,
+          lifecycle: "active",
+          supplier: "Air France",
+          details: { airline: "Air France", airline_iata: "AF", flight_number: "AF 123", document_amount: 198, document_currency: "EUR" },
+        },
+        {
+          id: "rail-1",
+          kind: "rail",
+          title: "Paris → Gstaad",
+          amount: 120,
+          lifecycle: "active",
+          supplier: "SNCF",
+          details: { supplier_net: 80, supplier_currency: "EUR" },
+        },
+        {
+          id: "transfer-1",
+          kind: "transfer",
+          title: "Transfert gare",
+          amount: 90,
+          lifecycle: "active",
+          supplier: "Transfert",
+          details: { document_amount: "70" },
+        },
+      ],
+      travelers: [{ first_name: "Ada", last_name: "Lovelace" }],
+      payer: payer(),
+      companies: [],
+      charges: [
+        {
+          id: "flight-debit",
+          direction: "debit",
+          status: "posted",
+          currency: "EUR",
+          amount: 400,
+          label: "Vol Air France",
+          external_id: `booking:${bookingId}:item:flight-1`,
+          booking_id: bookingId,
+        },
+        {
+          id: "rail-debit",
+          direction: "debit",
+          status: "posted",
+          currency: "EUR",
+          amount: 120,
+          label: "Train SNCF",
+          external_id: `booking:${bookingId}:item:rail-1`,
+          booking_id: bookingId,
+        },
+        {
+          id: "transfer-debit",
+          direction: "debit",
+          status: "posted",
+          currency: "EUR",
+          amount: 90,
+          label: "Transfert gare",
+          external_id: `booking:${bookingId}:item:transfer-1`,
+          booking_id: bookingId,
+        },
+      ],
+    });
+    const netOf = (id: string) => {
+      const line = ctx.lines.find((row) => row.transactionId === id);
+      if (!line) throw new Error(id);
+      return mb3mInvoiceLine(line);
+    };
+    assert.equal(netOf("flight-debit").netPriceUnit, 198);
+    assert.equal(netOf("flight-debit").marginUnit, 202);
+    assert.equal(netOf("rail-debit").netPriceUnit, 80);
+    assert.equal(netOf("rail-debit").marginUnit, 40);
+    assert.equal(netOf("transfer-debit").netPriceUnit, 70);
+    assert.equal(netOf("transfer-debit").marginUnit, 20);
+  });
+
+  it("une autorisation en attente ne remplace pas le prix d’achat", () => {
+    arm();
+    const { soap } = sentHotel(
+      gstaadContext({
+        details: { supplier_net_eur: 4006.11 },
+        costs: [pliantCost(5000, { state: "pending" })],
+      })
+    );
+    assert.equal(soap.netPriceUnit, 4006.11);
+    assert.equal(soap.marginUnit, 313.89);
+  });
+
+  it("un débit pointé plus haut que le net provisoire change la signature et remplace la pro forma ouverte", () => {
+    arm();
+    const provisional = gstaadContext({ details: { supplier_net_eur: 4006.11 } });
+    const higher = gstaadContext({ details: { supplier_net_eur: 4006.11 }, costs: [pliantCost(4200)] });
+    const lower = gstaadContext({ details: { supplier_net_eur: 4006.11 }, costs: [pliantCost(3500)] });
+    const same = gstaadContext({ details: { supplier_net_eur: 4006.11 }, costs: [pliantCost(4006.11)] });
+    assert.equal(mb3mInvoiceAction(provisional.lines, higher.lines), "replace");
+    assert.notEqual(mb3mLineSignature(provisional.lines), mb3mLineSignature(higher.lines));
+    assert.equal(mb3mInvoiceAction(provisional.lines, lower.lines), "keep");
+    assert.equal(mb3mLineSignature(provisional.lines), mb3mLineSignature(lower.lines));
+    assert.equal(mb3mInvoiceAction(provisional.lines, same.lines), "keep");
+  });
+});
 
 describe("facture MB3M", () => {
   it("prépare une ligne par dépense déjà au grand livre", () => {

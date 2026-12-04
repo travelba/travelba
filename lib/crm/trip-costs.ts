@@ -334,8 +334,8 @@ export type AccountedLine = SaleLine & {
   margin: number;
   costs: TripCost[];
   /**
-   * Coût net de la carte, en euros. Sert au tableau de rentabilité seulement :
-   * `cost` et la marge envoyée à MB3M restent la somme des débits réels.
+   * Coût net de la carte, en euros, pour le tableau de rentabilité.
+   * Le net MB3M est calculé à part : le plus élevé entre les débits pointés et ce prix d’achat.
    */
   cardCost?: number | null;
 };
