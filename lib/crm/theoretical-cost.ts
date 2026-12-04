@@ -5,7 +5,7 @@ import { parseMoney } from "./money";
  * Le débit réel rattaché remplace le coût de la carte.
  * Sans débit, le coût net saisi sur la carte sert.
  * Ni l’un ni l’autre : coût 0. Une remise n’a pas de coût.
- * Rien n’est écrit : la marge MB3M reste celle des débits pointés.
+ * Rien n’est écrit. Le net de la pro forma MB3M est décidé à part (le plus élevé des deux).
  */
 
 export type ProfitabilitySource = "real" | "theoretical" | "none";
