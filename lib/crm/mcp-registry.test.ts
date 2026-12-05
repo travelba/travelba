@@ -148,6 +148,7 @@ const EXPECTED = [
   "societe_depense",
   "partager_sejour",
   "file_whatsapp",
+  "messages_whatsapp",
   "proposition_concierge",
   "envoyer_restaurants",
   "deposer_modeles_train_whatsapp",
