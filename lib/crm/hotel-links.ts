@@ -1,5 +1,7 @@
-import { CITY_ALIASES } from "./city-names";
 import { foldHotelLabel } from "./hotel-catalog";
+import { cityMatchKey, distanceKm } from "./hotel-providers/matching";
+
+export { matchHotels, type HotelMatch } from "./hotel-providers/matching";
 
 /** Deux points à cette distance, ou moins, peuvent être le même établissement. */
 export const GPS_MATCH_METERS = 150;
@@ -63,8 +65,7 @@ export type StoredHotelLink = {
 };
 
 export function cityLinkKey(city: string) {
-  const folded = foldHotelLabel(city);
-  return CITY_ALIASES[folded] || folded;
+  return cityMatchKey(city);
 }
 
 /** Nom plié, sans la ville ni les mots « hôtel », « the », « le ». */
@@ -80,13 +81,8 @@ export function hotelLinkName(name: string, city: string) {
 }
 
 export function haversineMeters(latA: number, lngA: number, latB: number, lngB: number) {
-  const toRad = (value: number) => (value * Math.PI) / 180;
-  const dLat = toRad(latB - latA);
-  const dLng = toRad(lngB - lngA);
-  const lat1 = toRad(latA);
-  const lat2 = toRad(latB);
-  const h = Math.sin(dLat / 2) ** 2 + Math.cos(lat1) * Math.cos(lat2) * Math.sin(dLng / 2) ** 2;
-  return 2 * 6_371_000 * Math.asin(Math.min(1, Math.sqrt(h)));
+  const km = distanceKm({ lat: latA, lng: lngA }, { lat: latB, lng: lngB });
+  return km == null ? Number.POSITIVE_INFINITY : km * 1000;
 }
 
 export function hotelCoordinates(row: { latitude?: unknown; longitude?: unknown; raw?: unknown }) {

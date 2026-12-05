@@ -6,14 +6,8 @@ import { loadRatehawkConfig, ratehawkSearchEnabled } from "@/lib/crm/ratehawk/co
 import { loadHotelFacts } from "@/lib/crm/ratehawk/content";
 import { publicHotelName } from "@/lib/crm/ratehawk/display";
 import { searchGeo, searchHids, callFailed, completeQuery } from "@/lib/crm/ratehawk/search";
+import { rateFromShownRate } from "./rates";
 import type { NormalizedRate } from "./types";
-
-function cents(amount: string | null | undefined) {
-  if (!amount) return null;
-  const value = Number(amount);
-  if (!Number.isFinite(value)) return null;
-  return Math.round(value * 100);
-}
 
 /** Branche RateHawk sur la même barre. Aucun appel si le drapeau ou les clés manquent. */
 export async function searchRatehawkRates(input: {
@@ -84,60 +78,24 @@ export async function searchRatehawkRates(input: {
       hotel.hid
     );
     if (!rate || name === "Hôtel") continue;
-    const net = rate.net_amount || rate.amount;
-    const total = cents(net);
-    if (total == null || total <= 0) continue;
-    const retail = cents(rate.show_amount);
-    const due = rate.excluded_taxes.reduce((sum, tax) => sum + (cents(tax.amount) || 0), 0);
-    const charge = rate.commission_info?.charge;
-    const commission = cents(typeof charge?.amount_commission === "number" ? charge.amount_commission.toFixed(2) : charge?.amount_commission);
-    const gross = cents(typeof charge?.amount_gross === "number" ? charge.amount_gross.toFixed(2) : charge?.amount_gross);
-    const commissionPct = commission != null && gross ? Math.round((commission / gross) * 10000) / 100 : null;
+    const mapped = rateFromShownRate(rate, {
+      hotelId: String(hotel.hid),
+      name,
+      city: input.city,
+      stars: fact?.stars ?? hotel.star_rating,
+      address: fact?.address || hotel.address,
+      images: fact?.image ? [fact.image] : hotel.images.slice(0, 1),
+      checkIn: input.checkIn,
+      checkOut: input.checkOut,
+    });
+    if (!mapped) continue;
+    const token = mapped.providerRateToken;
     rates.push({
-      provider: "ratehawk",
-      providerHotelId: String(hotel.hid),
-        providerRateToken: {
-          bookHash: rate.book_hash,
-          checkIn: input.checkIn,
-          checkOut: input.checkOut,
-          tarifs: hotel.rates.map((row) => ({ chambre: row.room_name, net: row.net_amount })),
-        },
-      hotel: {
-        name,
-        city: input.city,
-        stars: fact?.stars ?? hotel.star_rating,
-        address: fact?.address || hotel.address,
-        coords: null,
+      ...mapped,
+      providerRateToken: {
+        ...(token && typeof token === "object" ? token : {}),
+        tarifs: hotel.rates.map((row) => ({ chambre: row.room_name, net: row.net_amount })),
       },
-      room: { label: rate.room_name, images: fact?.image ? [fact.image] : hotel.images.slice(0, 1) },
-      currency: rate.net_currency_code || rate.currency_code || "EUR",
-      price: {
-        totalInclusiveCents: total,
-        totalInclusive: net,
-        retailCents: retail,
-        retail: rate.show_amount || undefined,
-        currency: rate.net_currency_code || rate.currency_code || "EUR",
-        baseRateCents: null,
-        taxesAndServiceFeesCents: null,
-        dueAtPropertyCents: due || null,
-        strikethroughCents: null,
-        payNowCents: total,
-        payLaterCents: due,
-      },
-      agency: {
-        commissionPct,
-        commissionCents: commission,
-      },
-      cancellation: {
-        refundable: Boolean(rate.free_cancellation_before),
-        freeUntil: rate.free_cancellation_before,
-        penalties: [],
-        text: rate.free_cancellation_before ? `Annulation gratuite jusqu’au ${rate.free_cancellation_before}.` : "Non remboursable.",
-      },
-      payment: { collect: "supplier", merchantOfRecord: "unknown", needsCard: true },
-      perks: [],
-      legalLines: [],
-      expiresAt: new Date(Date.now() + 15 * 60 * 1000).toISOString(),
     });
   }
   return rates;

@@ -283,6 +283,8 @@ export async function searchExpediaRates(input: {
       property,
       content: content.get(id) || null,
       rooms: input.rooms,
+      profileId: profile.id,
+      rateType: profile.rateOption,
     });
     if (rate) rates.push(rate);
   }

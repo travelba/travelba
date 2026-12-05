@@ -7,7 +7,7 @@ function quoteOf(input: BookInput): BookQuote {
     hotelName: input.hotelName,
     checkIn: input.checkIn,
     checkOut: input.checkOut,
-    sellCents: input.sellCents,
+    sellCents: input.netCents,
     currency: input.currency,
     expiresAt: input.expiresAt,
     partnerRate: input.partnerRate,
@@ -16,7 +16,9 @@ function quoteOf(input: BookInput): BookQuote {
 
 /** Mêmes issues que `littleEmperorsPort`. L’orchestrateur de réservation n’est pas déplacé. */
 export function littleEmperorsPriceCheck(endpointConfigured: boolean, input: BookInput, nowIso: string): PriceCheckResult {
-  return littleEmperorsPort(endpointConfigured).recheck(quoteOf(input), nowIso);
+  const result = littleEmperorsPort(endpointConfigured).recheck(quoteOf(input), nowIso);
+  if (!result.ok) return result;
+  return { ok: true, netCents: result.sellCents, currency: result.currency };
 }
 
 export function littleEmperorsBook(endpointConfigured: boolean, input: BookInput): BookResult {

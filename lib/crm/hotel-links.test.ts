@@ -7,6 +7,7 @@ import {
   cityLinkKey,
   hotelCoordinates,
   hotelLinkName,
+  matchHotels,
   planLinkWrites,
   proposeHotelLinks,
   reviewLinkStatus,
@@ -50,6 +51,12 @@ test("le même nom sans point GPS reste deux hôtels", () => {
     hotel({ supplier: "ratehawk", id: "900", name: "Hotel de Crillon" }),
   ]);
   assert.equal(links.length, 0);
+  const match = matchHotels(
+    { name: "Hôtel de Crillon", city: "Paris" },
+    { name: "Hotel de Crillon", city: "Paris" }
+  );
+  assert.equal(match.status, "proposed");
+  assert.ok(match.score > 0 && match.score <= 1);
 });
 
 test("un point à plus de 150 m laisse les hôtels séparés", () => {
