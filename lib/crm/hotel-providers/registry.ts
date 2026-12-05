@@ -10,6 +10,7 @@ import {
   littleEmperorsCancel,
   littleEmperorsPriceCheck,
 } from "./outcomes";
+import { littleEmperorsRateProvider, type HotelRateProvider } from "./little-emperors-provider";
 import type { HotelProvider } from "./types";
 
 const LE_CAPABILITIES: HotelProvider["capabilities"] = {
@@ -77,4 +78,10 @@ export function activeHotelProviders(): HotelProvider[] {
   const expedia = expediaHotelProvider();
   if (expedia.configured()) providers.push(expedia);
   return providers;
+}
+
+/** Recherche de tous les tarifs. Little Emperors n’y entre que si l’indicateur est ouvert. */
+export function activeHotelRateProviders(): HotelRateProvider[] {
+  const little = littleEmperorsRateProvider();
+  return little.enabled() ? [little] : [];
 }
