@@ -160,6 +160,7 @@ export const MCP_TOOL_GATES: Record<string, McpToolGate> = {
   societe_depense: "edit_dossiers",
   partager_sejour: "message_client",
   file_whatsapp: "message_client",
+  messages_whatsapp: "message_client",
   proposition_concierge: "message_client",
   envoyer_restaurants: "message_client",
   deposer_modeles_train_whatsapp: "change_settings",

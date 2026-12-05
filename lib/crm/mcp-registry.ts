@@ -155,6 +155,7 @@ import { moveHotelCourrier } from "@/lib/crm/hotel-courrier-move";
 import { runHotelMail } from "@/lib/crm/mcp-hotel-mail";
 import { deposerBillet, detacherEmail, importerPieces } from "@/lib/crm/mcp-pieces-mail";
 import { envoyerRestaurants, fileWhatsapp, partagerSejour, propositionConcierge } from "@/lib/crm/mcp-messages";
+import { messagesWhatsapp } from "@/lib/crm/mcp-whatsapp-messages";
 import { deposerModelesTrainWhatsapp, statutModelesTrainWhatsapp } from "@/lib/crm/mcp-train-templates";
 import {
   annulerDemandeTrain,
@@ -175,7 +176,7 @@ import { societeDepense } from "@/lib/crm/mcp-expense-company";
 import { attachPostedCredit, payerKindFromInput } from "@/lib/crm/attach-credit";
 
 /** Plafond = nombre d’outils. Le relever dans le même changement qu’un outil nouveau. */
-export const MCP_TOOL_CAP = 176;
+export const MCP_TOOL_CAP = 177;
 
 async function attachCreditFromRegistry(args: Record<string, unknown>) {
   const id = [args.id, args.mouvement_id].find((value) => typeof value === "string" && value.trim());
@@ -3090,6 +3091,29 @@ export const MCP_TOOLS: ToolDef[] = [
       confirmer: confirmOpt,
     },
     run: (args: ToolArgs) => fileWhatsapp(args),
+  },
+  {
+    name: "messages_whatsapp",
+    description:
+      "Lit les messages WhatsApp de la boîte (/admin/boite?onglet=whatsapp), entrants et sortants. Sans client_id, dossier_id, reference ni telephone : la file des fils, à traiter d’abord, puis les plus récents. Chaque fil : client_id, client, téléphone masqué (quatre derniers chiffres), aperçu, date, non_lus, a_traiter, tient (Concierge ou agence). Avec client_id, dossier_id, reference ou telephone : le fil complet, du plus ancien au plus récent. Chaque message : sens (entrant ou sortant), date ISO, texte, auteur (client, Concierge, agence ou modèle), statut Twilio (envoyé, livré, lu, échec) s’il est connu, pièces (type et nom, sans URL). depuis (date ISO), page et limite (100 au plus) paginent comme les autres listes. N’envoie rien, ne marque rien comme lu, ne change pas qui tient le fil. Aucun numéro de passeport ni de carte. Même droit que file_whatsapp.",
+    input: {
+      client_id: z.string().trim().max(80).optional().describe("Identifiant du client"),
+      dossier_id: z.string().trim().max(80).optional().describe("Identifiant du dossier"),
+      reference: z.string().trim().max(40).optional().describe("Référence TB-…"),
+      telephone: z.string().trim().max(40).optional().describe("Téléphone du fil. La réponse le masque"),
+      depuis: z.string().trim().max(40).optional().describe("Date ISO : messages à partir de ce moment"),
+      page: listPage,
+      limite: listLimit,
+    },
+    run: (args: ToolArgs) =>
+      messagesWhatsapp({
+        client_id: str(args, "client_id"),
+        dossier_id: str(args, "dossier_id"),
+        reference: str(args, "reference"),
+        telephone: str(args, "telephone"),
+        depuis: str(args, "depuis"),
+        ...pageOf(args),
+      }),
   },
   {
     name: "proposition_concierge",
