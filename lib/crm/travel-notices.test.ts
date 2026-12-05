@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
+import { balanceNoticeKey } from "./balance-notice";
 import { flightNoticeKey } from "./push-copy";
 import { inQuietHours, planTravelNotices, type TravelFlight } from "./travel-notices";
 
@@ -73,6 +74,9 @@ test("la journée prépare l’enregistrement, la porte, le retard, le départ e
   const delay = plan.notices.find((notice) => notice.title === "Vol retardé");
   assert.equal(delay?.idempotencyKey, flightNoticeKey("flight-2", "retard", "2026-06-16T10:00:00"));
   assert.equal(plan.notices.some((notice) => /passeport|12AB34567/i.test(notice.body)), false);
+  const balance = plan.notices.find((notice) => notice.title === "Reste à régler");
+  assert.equal(balance?.idempotencyKey, balanceNoticeKey(CUSTOMER, BOOKING));
+  assert.equal(balance?.idempotencyKey?.includes(":24000"), false);
 });
 
 test("la nuit retient le départ et le solde, pas un vol qui part dans l’heure", () => {
@@ -123,6 +127,34 @@ test("la nuit retient le départ et le solde, pas un vol qui part dans l’heure
     ],
   });
   assert.equal(later.notices.length, 0);
+});
+
+test("un solde qui change garde la même clé, un compte réglé n’a pas de rappel", () => {
+  const owed = (amount: number) =>
+    planTravelNotices({
+      now: day,
+      prefs: null,
+      flights: [],
+      transfers: [],
+      balances: [
+        {
+          customerId: CUSTOMER,
+          bookingId: BOOKING,
+          reference: "TB-2026-0042",
+          departsOn: "2026-06-20",
+          owed: amount,
+          currency: "EUR",
+        },
+      ],
+    });
+  const first = owed(13315.89).notices.find((notice) => notice.title === "Reste à régler");
+  const second = owed(11215.89).notices.find((notice) => notice.title === "Reste à régler");
+  assert.equal(first?.idempotencyKey, balanceNoticeKey(CUSTOMER, BOOKING));
+  assert.equal(second?.idempotencyKey, first?.idempotencyKey);
+  assert.match(second?.body || "", /11/);
+  assert.equal(second?.body?.includes("13"), false);
+  assert.equal(owed(0).notices.some((notice) => notice.title === "Reste à régler"), false);
+  assert.equal(owed(-40).notices.some((notice) => notice.title === "Reste à régler"), false);
 });
 
 test("une première porte est retenue sans message, un vol sans numéro non plus", () => {
