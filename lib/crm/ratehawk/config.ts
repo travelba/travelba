@@ -125,6 +125,18 @@ export function ratehawkConfigured(config = safeConfig()): boolean {
   return Boolean(config?.keyId && config?.apiKey);
 }
 
+/** Recherche multi-fournisseurs. Coupé tant que RATEHAWK_SEARCH_ENABLED n’est pas 1. La certification ne lit pas ce drapeau. */
+export function ratehawkSearchEnabled(env: Record<string, string | undefined> = process.env) {
+  const flag = (env.RATEHAWK_SEARCH_ENABLED || "").trim().toLowerCase();
+  if (flag !== "1" && flag !== "true" && flag !== "on") return false;
+  try {
+    const config = loadRatehawkConfig(env);
+    return Boolean(config.keyId && config.apiKey);
+  } catch {
+    return false;
+  }
+}
+
 export function safeConfig(): RatehawkConfig | null {
   try {
     return loadRatehawkConfig();

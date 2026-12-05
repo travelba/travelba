@@ -6,6 +6,7 @@ import {
   mealLabel,
   partitionTaxes,
   penaltyLines,
+  agentNetAmount,
   pickPaymentType,
   preferHotelImages,
   publicHotelName,
@@ -37,6 +38,10 @@ export type ShownRate = {
   show_amount: string;
   show_currency_code: string;
   sell_amount: string | null;
+  /** Net agent, quand la recherche l’a lu. Le tri de la certification reste sur `show_amount`. */
+  net_amount?: string;
+  net_currency_code?: string;
+  commission_info?: PaymentType["commission_info"];
   needs_card: boolean;
   excluded_taxes: { name: string; label: string; amount: string; currency_code: string }[];
   taxes: { name: string; label: string; amount: string; currency_code: string; included: boolean }[];
@@ -83,11 +88,14 @@ function paymentOf(rate: Record<string, unknown>, preferred: string): PaymentTyp
   const types = Array.isArray(options?.payment_types) ? (options.payment_types as PaymentType[]) : [];
   const chosen = pickPaymentType(types, preferred);
   if (!chosen) return null;
+  const fromRate = asRecord(rate.commission_info);
+  const withCommission =
+    fromRate && !chosen.commission_info ? { ...chosen, commission_info: fromRate as PaymentType["commission_info"] } : chosen;
   const penalties = asRecord(rate.cancellation_penalties);
-  if (!penalties) return chosen;
+  if (!penalties) return withCommission;
   const policies = Array.isArray(penalties.policies) ? penalties.policies : [];
   return {
-    ...chosen,
+    ...withCommission,
     cancellation_penalties: {
       policies: policies as NonNullable<PaymentType["cancellation_penalties"]>["policies"],
       free_cancellation_before: typeof penalties.free_cancellation_before === "string" ? penalties.free_cancellation_before : null,
@@ -105,6 +113,7 @@ export function normalizeRate(
   if (requireHash && !hash.startsWith("h-") && !hash.startsWith("p-")) return null;
   const payment = paymentOf(rate, config.paymentType);
   if (!payment?.amount || !payment.currency_code) return null;
+  const net = agentNetAmount(payment);
   const meal = mealLabel(typeof rate.meal_data === "object" && rate.meal_data && "value" in rate.meal_data ? String((rate.meal_data as { value?: string }).value || "") : String(rate.meal || ""));
   const taxes = partitionTaxes(asRecord(payment.tax_data)?.taxes);
   const price = shownPrice(payment, config.marginPercent);
@@ -131,6 +140,9 @@ export function normalizeRate(
     show_amount: String(payment.show_amount || ""),
     show_currency_code: showCurrency || chargeCurrency,
     sell_amount: price.sell == null ? null : price.sell.toFixed(2),
+    net_amount: net?.amount || String(payment.amount),
+    net_currency_code: net?.currency || chargeCurrency,
+    commission_info: payment.commission_info,
     needs_card: Boolean(payment.is_need_credit_card_data || payment.is_need_cvc),
     excluded_taxes: taxes.excluded.map((tax) => ({ name: tax.name, label: tax.label, amount: tax.amount, currency_code: tax.currency_code })),
     taxes: [...taxes.included.map((tax) => taxLine(tax, true)), ...taxes.excluded.map((tax) => taxLine(tax, false))],
@@ -200,7 +212,7 @@ export async function searchRegion(input: SearchInput, regionId: number, config:
   return { call, hotels: normalizeHotels(call.data, config, [], 2) };
 }
 
-export async function searchGeo(input: SearchInput, latitude: number, longitude: number, radius: number, config: RatehawkConfig) {
+export async function searchGeo(input: SearchInput, latitude: number, longitude: number, radius: number, config: RatehawkConfig, rateLimit = 2) {
   const call = await etgPost(
     "/api/b2b/v3/search/serp/geo/",
     searchBody(input, { latitude, longitude, radius }, config.language),
@@ -208,10 +220,10 @@ export async function searchGeo(input: SearchInput, latitude: number, longitude:
     null,
     config
   );
-  return { call, hotels: normalizeHotels(call.data, config, [], 2) };
+  return { call, hotels: normalizeHotels(call.data, config, [], rateLimit) };
 }
 
-export async function searchHids(input: SearchInput, hids: number[], config: RatehawkConfig) {
+export async function searchHids(input: SearchInput, hids: number[], config: RatehawkConfig, rateLimit = 2) {
   const call = await etgPost(
     "/api/b2b/v3/search/serp/hotels/",
     searchBody(input, { hids }, config.language),
@@ -219,7 +231,7 @@ export async function searchHids(input: SearchInput, hids: number[], config: Rat
     null,
     config
   );
-  return { call, hotels: normalizeHotels(call.data, config, [], 2) };
+  return { call, hotels: normalizeHotels(call.data, config, [], rateLimit) };
 }
 
 export async function hotelPage(input: SearchInput, hid: number, config: RatehawkConfig, roomGroups: RoomGroupStatic[] = []) {
