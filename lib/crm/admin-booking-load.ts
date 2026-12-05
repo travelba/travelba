@@ -7,7 +7,8 @@ import { DEFAULT_EXPENSE_PRESETS } from "@/lib/crm/expense-presets";
 import { loadExpensePresets, presetsForDossier } from "@/lib/crm/expense-presets-db";
 import { aiGatewayConfigured } from "@/lib/crm/ingest-types";
 import { frenchPassportTrip } from "@/lib/crm/visa-trip";
-import { readEstaAnswers, type ClientVisaStep, type EstaAnswers } from "@/lib/crm/visa-flow";
+import { formalitiesReadyToFile, readEstaAnswers, type ClientVisaStep, type EstaAnswers } from "@/lib/crm/visa-flow";
+import { fileReadyFormalities } from "@/lib/crm/formality-ready";
 import { pliantConfigured } from "@/lib/crm/pliant";
 import { pliantCardForBooking, pliantSpendsForCards, withPliantSpendBookings } from "@/lib/crm/pliant-card-run";
 import { piecesActives } from "@/lib/crm/dossier-piece";
@@ -30,7 +31,7 @@ import {
 import { createServiceClient } from "@/lib/supabase/admin";
 import { siteConfig } from "@/lib/site";
 import { serviceRefusalFromRow, type ServiceRefusal } from "@/lib/crm/extras";
-import { formatDateFr, formatMoney } from "@/lib/crm/money";
+import { formatDateFr, formatMoney, todayIsoDate } from "@/lib/crm/money";
 import { revolutDebitLine } from "@/lib/crm/revolut-inbox";
 import { isLedgerExpenseKind, visibleServiceCopy, type CrmBillingCompany } from "@/lib/crm/types";
 import type { ClientLedgerView } from "@/lib/crm/client-ledger";
@@ -236,6 +237,48 @@ async function loadDossierCostFace(booking: CrmBooking, items: CrmBookingItem[])
   return { accounting, revolutExpenses, ...pliant };
 }
 
+async function filedVisaRequests(
+  supabase: Parameters<typeof fileReadyFormalities>[0],
+  bookingId: string,
+  rows: {
+    id?: string;
+    country: string;
+    step?: ClientVisaStep;
+    status?: string;
+    answers?: unknown;
+    accepted_at?: string | null;
+    launched_by_name?: string | null;
+    traveler_ids?: string[] | null;
+  }[],
+  documents: CrmTravelDocument[]
+) {
+  const ready = new Set(
+    formalitiesReadyToFile({
+      requests: rows.filter((row): row is typeof row & { id: string } => Boolean(row.id)),
+      documents,
+      bookingId,
+      on: todayIsoDate(),
+    })
+  );
+  if (ready.size) {
+    try {
+      await fileReadyFormalities(supabase, bookingId, [...ready]);
+    } catch {
+      ready.clear();
+    }
+  }
+  return rows.map((row) => ({
+    id: row.id,
+    country: row.country,
+    step: ready.has(row.id || "") ? ("piece" as const) : row.step,
+    status: ready.has(row.id || "") ? "piece" : row.status,
+    traveler_ids: row.traveler_ids || [],
+    accepted_at: row.accepted_at,
+    launched_by_name: row.launched_by_name,
+    answers: readEstaAnswers(row.answers) as Partial<EstaAnswers>,
+  }));
+}
+
 export async function loadAdminBookingCritical(input: {
   supabase: SupabaseClient;
   staff: CrmStaff;
@@ -263,7 +306,7 @@ export async function loadAdminBookingCritical(input: {
     declined: supabase.from("crm_declined_services").select("kind, service_leg, place, moment").eq("booking_id", id),
     visaRows: supabase
       .from("crm_visa_requests")
-      .select("country, step, status, answers, accepted_at, launched_by_name")
+      .select("id, country, step, status, answers, accepted_at, launched_by_name, traveler_ids")
       .eq("booking_id", id),
     leRows: supabase
       .from("crm_le_bookings")
@@ -379,21 +422,21 @@ export async function loadAdminBookingCritical(input: {
     aiConfigured: aiGatewayConfigured(),
     formalities: frenchPassportTrip(bookingItems, bookingTravelers.length),
     refusals,
-    visaRequests: ((first.visaRows.data || []) as {
-      country: string;
-      step?: ClientVisaStep;
-      status?: string;
-      answers?: unknown;
-      accepted_at?: string | null;
-      launched_by_name?: string | null;
-    }[]).map((row) => ({
-      country: row.country,
-      step: row.step,
-      status: row.status,
-      accepted_at: row.accepted_at,
-      launched_by_name: row.launched_by_name,
-      answers: readEstaAnswers(row.answers) as Partial<EstaAnswers>,
-    })),
+    visaRequests: await filedVisaRequests(
+      supabase,
+      id,
+      (first.visaRows.data || []) as {
+        id?: string;
+        country: string;
+        step?: ClientVisaStep;
+        status?: string;
+        answers?: unknown;
+        accepted_at?: string | null;
+        launched_by_name?: string | null;
+        traveler_ids?: string[] | null;
+      }[],
+      allIdentity
+    ),
     pliantReady: pliantConfigured(),
     shareUrl,
     shareCompanions: companionsForShare(bookingTravelers, (first.companions.data || []) as CrmCompanion[]),

@@ -176,6 +176,7 @@ export const MCP_TOOL_GATES: Record<string, McpToolGate> = {
   piloter_demande_train: "message_client",
   sejour_hotel: "admin",
   reprendre_formalite: "edit_dossiers",
+  marquer_formalite_prete: "edit_dossiers",
   ratehawk: "edit_dossiers",
   carte_arrivee: "edit_dossiers",
   facture_groupee: "edit_finances",

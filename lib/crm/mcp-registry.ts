@@ -149,6 +149,7 @@ import { mcpWriteJournalDraft } from "@/lib/crm/mcp-journal";
 import { mcpStaffDenial } from "@/lib/crm/mcp-role";
 import { lireRecherchesHotels } from "@/lib/crm/hotel-activity-run";
 import { lancerFormalite, statutFormalite } from "@/lib/crm/visa-launch";
+import { marquerFormalitePrete } from "@/lib/crm/formality-ready";
 import { setHotelCourrierClass } from "@/lib/crm/hotel-courrier-classify";
 import { moveHotelCourrier } from "@/lib/crm/hotel-courrier-move";
 import { runHotelMail } from "@/lib/crm/mcp-hotel-mail";
@@ -174,7 +175,7 @@ import { societeDepense } from "@/lib/crm/mcp-expense-company";
 import { attachPostedCredit, payerKindFromInput } from "@/lib/crm/attach-credit";
 
 /** Plafond = nombre d’outils. Le relever dans le même changement qu’un outil nouveau. */
-export const MCP_TOOL_CAP = 175;
+export const MCP_TOOL_CAP = 176;
 
 async function attachCreditFromRegistry(args: Record<string, unknown>) {
   const id = [args.id, args.mouvement_id].find((value) => typeof value === "string" && value.trim());
@@ -1365,8 +1366,9 @@ export const MCP_TOOLS: ToolDef[] = [
     name: "notifier_piece",
     write: true,
     openWorld: true,
+    selfJournal: true,
     description:
-      "Renvoie le document du visa ou de l’ETA déjà déposé, joint au WhatsApp. document_id. destinataires : tous (défaut), client ou voyageur. Le modèle est autorisation_validee_document_v2 ou autorisation_validee_image_v2 dès approbation, sinon la v1. Le texte nomme l’autorisation (ESTA, ETA, ETA-IL, eTA Canada, e-Visa…). Sans modèle approuvé, rien ne part. Déjà envoyé compte un envoi v1 ou v2 de ce fichier : une ancienne carte sans pièce jointe ne bloque pas. Deux pièces du même client partent chacune avec son fichier. forcer true renvoie même si le nouveau modèle est déjà parti. Ne redépose pas le fichier. Sans confirmer, aperçu seulement : rien ne part.",
+      "Renvoie le document du visa ou de l’ETA déjà déposé, joint au WhatsApp. document_id. destinataires : tous (défaut), client ou voyageur. Le modèle est autorisation_validee_document_v2 ou autorisation_validee_image_v2 dès approbation, sinon la v1. Le texte nomme l’autorisation (ESTA, ETA, ETA-IL, eTA Canada, e-Visa…). Sans modèle approuvé, rien ne part. Déjà envoyé compte un envoi v1 ou v2 de ce fichier : une ancienne carte sans pièce jointe ne bloque pas. Deux pièces du même client partent chacune avec son fichier. forcer true renvoie même si le nouveau modèle est déjà parti. Ne redépose pas le fichier. L’envoi, y compris l’échec, est au journal d’agence. La réponse donne statut (envoye ou echec) et resume, sans numéro de téléphone. Sans confirmer, aperçu seulement : rien ne part.",
     input: {
       document_id: z.string().trim().max(80).describe("Identifiant de la pièce déjà dans l’espace"),
       destinataires: z
@@ -2760,7 +2762,7 @@ export const MCP_TOOLS: ToolDef[] = [
     write: true,
     selfJournal: true,
     description:
-      "Lance une formalité à la place du client (ETA-IL, ESTA, ETA Royaume-Uni), comme le bouton du dossier. dossier_id ou reference, pays, voyageurs (voyageur_id, tous si omis), reponses (adresse, emploi, pays_visites, refus — les mêmes champs que le client ; Israël n’en a pas). Sans confirmer, renvoie le prix, les frais d’État et ce qui manque : rien n’est lancé. confirmer true active le visa si besoin et démarre le même parcours que la confirmation du client. Le client voit le suivi. L’auteur est le membre, ou le jeton. Le remplissage du portail et le paiement restent à l’écran. Aucun message.",
+      "Lance une formalité à la place du client (ETA-IL, ESTA, ETA Royaume-Uni), comme le bouton du dossier. dossier_id ou reference, pays, voyageurs (voyageur_id, tous si omis), reponses (adresse, emploi, pays_visites, refus — les mêmes champs que le client ; Israël n’en a pas). Sans confirmer, renvoie le prix, les frais d’État et ce qui manque : rien n’est lancé. confirmer true active le visa si besoin et démarre le même parcours que la confirmation du client. Si la demande de ce pays est déjà lancée et que voyageurs contient des personnes qu’elle ne couvre pas, elles sont ajoutées : l’étape, les réponses, le paiement et les pièces des voyageurs déjà traités ne changent pas. Aucun message. Les voyageurs déjà couverts restent refusés (« Le parcours est déjà lancé »). Le client voit le suivi. L’auteur est le membre, ou le jeton. Le remplissage du portail et le paiement restent à l’écran.",
     input: {
       dossier_id: z.string().trim().max(80).optional().describe("Identifiant du dossier"),
       reference: z.string().trim().max(80).optional().describe("Référence du dossier"),
@@ -3287,6 +3289,23 @@ export const MCP_TOOLS: ToolDef[] = [
       confirmer: confirmOpt,
     },
     run: (args: ToolArgs) => reprendreFormalite(args),
+  },
+  {
+    name: "marquer_formalite_prete",
+    write: true,
+    selfJournal: true,
+    description:
+      "Passe une demande de formalité déjà lancée à l’état Pièce (prête), comme quand l’autorisation est au coffre. demande_id : identifiant de la demande, complet ou préfixe (166a5abd). voyageurs : voyageur_id concernés ; omis, ceux déjà sur la demande. Sans confirmer, aperçu. confirmer true écrit l’étape Pièce et le statut piece. Les réponses, le paiement et l’auteur restent. Ce n’est pas reprendre_formalite : le parcours n’est pas effacé. Aucun WhatsApp, aucun e-mail.",
+    input: {
+      demande_id: z.string().trim().max(80).describe("Identifiant de la demande, ou son préfixe"),
+      voyageurs: z
+        .array(z.string().trim().max(80))
+        .max(20)
+        .optional()
+        .describe("voyageur_id couverts. Omis : ceux déjà enregistrés"),
+      confirmer: confirmOpt,
+    },
+    run: (args: ToolArgs) => marquerFormalitePrete(args),
   },
   {
     name: "ratehawk",

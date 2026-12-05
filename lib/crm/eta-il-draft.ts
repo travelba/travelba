@@ -107,6 +107,56 @@ export function isMinorOn(birthDate: string, onDate: string) {
   return on < adult;
 }
 
+function hasValidIlAuthorization(documents: CrmTravelDocument[], travelerId: string, onDate: string) {
+  return documents.some((doc) => {
+    if (doc.doc_type !== "eta" && doc.doc_type !== "visa") return false;
+    if ((doc.issuing_country || "").toUpperCase() !== "IL") return false;
+    if (doc.traveler_id !== travelerId) return false;
+    if (!doc.storage_path) return false;
+    if (doc.expires_on && doc.expires_on < onDate) return false;
+    return true;
+  });
+}
+
+/** Adulte du dossier sans ETA : il est demandeur, pas seulement « Someone else ». */
+export function adultApplicantsForMinors(input: {
+  travelers: CrmBookingTraveler[];
+  documents: CrmTravelDocument[];
+  holder?: PersonName | null;
+  onDate: string;
+  already: ReadonlySet<string>;
+  email: string;
+}): EtaIlApplicant[] {
+  const added: EtaIlApplicant[] = [];
+  for (const traveler of input.travelers) {
+    if (input.already.has(traveler.id)) continue;
+    if (hasValidIlAuthorization(input.documents, traveler.id, input.onDate)) continue;
+    const passport = passportFor(input.documents, traveler, input.holder || null);
+    const firstName = text(passport?.first_name) || text(traveler.first_name);
+    const lastName = text(passport?.last_name) || text(traveler.last_name);
+    const number = text(passport?.number);
+    const birthDate = text(passport?.birth_date);
+    const sex = sexOf(passport?.sex);
+    const expiresOn = text(passport?.expires_on);
+    const nationality = iso2(passport?.nationality) || iso2(passport?.issuing_country);
+    if (!birthDate || isMinorOn(birthDate, input.onDate)) continue;
+    if (!firstName || !lastName || !number || !sex || !expiresOn || nationality !== "FR" || !input.email) continue;
+    added.push({
+      travelerId: traveler.id,
+      firstName,
+      lastName,
+      number,
+      birthDate,
+      sex,
+      expiresOn,
+      nationality: "FR",
+      email: input.email,
+      minor: false,
+    });
+  }
+  return added;
+}
+
 export function guardianForMinors(input: {
   travelers: CrmBookingTraveler[];
   documents: CrmTravelDocument[];
@@ -245,6 +295,28 @@ export function buildEtaIlDraft(input: {
       applicants: [],
       guardian: null,
     };
+  }
+  if (startDate && email && applicants.some((row) => row.minor)) {
+    for (const adult of adultApplicantsForMinors({
+      travelers: input.travelers,
+      documents: input.documents,
+      holder: input.holder,
+      onDate: startDate,
+      already: new Set(applicants.map((row) => row.travelerId)),
+      email,
+    })) {
+      applicants.push(adult);
+      const view = travelers.find((row) => row.travelerId === adult.travelerId);
+      if (!view) {
+        travelers.push({
+          travelerId: adult.travelerId,
+          name: `${adult.firstName} ${adult.lastName}`.trim(),
+          ready: true,
+          missing: [],
+          blockedReason: null,
+        });
+      }
+    }
   }
   const guardian =
     startDate && applicants.some((row) => row.minor)

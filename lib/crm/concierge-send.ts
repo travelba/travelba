@@ -29,6 +29,7 @@ import {
 } from "./visa-grant-whatsapp";
 import { pieceEstRetiree } from "./dossier-piece";
 import { isTravelAuthorization, type CrmBooking, type CrmBookingItem, type CrmBookingTraveler, type CrmTravelDocument } from "./types";
+import { whatsappAcceptedStatus } from "./whatsapp";
 import type { TripStep } from "./layover";
 import {
   conciergeContentVariables,
@@ -248,12 +249,17 @@ async function livePieceStamps(admin: Admin, bookingId: string, stamps: PieceSta
   return kept;
 }
 
+function storedHandset(value: string | null | undefined) {
+  return handset(value);
+}
+
 async function markResult(
   admin: Admin,
   id: string,
   result: WhatsappSendResult,
-  sent?: { dedupeKey?: string; templateKey?: string }
+  sent?: { dedupeKey?: string; templateKey?: string; phone?: string | null }
 ) {
+  const phone = storedHandset(sent?.phone);
   if (result.ok) {
     await admin
       .from("crm_whatsapp_messages")
@@ -261,17 +267,24 @@ async function markResult(
         status: "sent",
         twilio_sid: result.sid,
         error: null,
+        ...(phone ? { phone } : {}),
         ...(sent?.dedupeKey ? { dedupe_key: sent.dedupeKey } : {}),
         ...(sent?.templateKey ? { template_key: sent.templateKey } : {}),
       })
       .eq("id", id);
     return;
   }
-  if (result.reason === "not_configured" || result.reason === "no_phone") return;
-  if (result.reason === "rejected" && !result.detail) return;
+  if (result.reason === "not_configured" || result.reason === "no_phone") {
+    if (phone) await admin.from("crm_whatsapp_messages").update({ phone }).eq("id", id);
+    return;
+  }
+  if (result.reason === "rejected" && !result.detail) {
+    if (phone) await admin.from("crm_whatsapp_messages").update({ phone }).eq("id", id);
+    return;
+  }
   await admin
     .from("crm_whatsapp_messages")
-    .update({ status: "failed", error: result.detail || result.reason })
+    .update({ status: "failed", error: result.detail || result.reason, ...(phone ? { phone } : {}) })
     .eq("id", id);
 }
 
@@ -349,6 +362,7 @@ async function deliverTemplate(admin: Admin, input: {
       await markResult(admin, input.row.id, photoResult, {
         dedupeKey: input.sentDedupe,
         templateKey: photoTemplate,
+        phone: input.customer.phone,
       });
       return "done";
     }
@@ -380,6 +394,7 @@ async function deliverTemplate(admin: Admin, input: {
       await markResult(admin, input.row.id, cardResult, {
         dedupeKey: input.sentDedupe,
         templateKey: input.card,
+        phone: input.customer.phone,
       });
       return "done";
     }
@@ -408,12 +423,10 @@ async function deliverTemplate(admin: Admin, input: {
     contentSid,
     variables,
   });
-  await markResult(
-    admin,
-    input.row.id,
-    result,
-    result.ok ? { dedupeKey: input.sentDedupe, templateKey: template } : undefined
-  );
+  await markResult(admin, input.row.id, result, {
+    ...(result.ok ? { dedupeKey: input.sentDedupe, templateKey: template } : {}),
+    phone: input.customer.phone,
+  });
   return "done";
 }
 
@@ -540,14 +553,25 @@ async function deliverGrant(admin: Admin, row: QueueRow, booking: CrmBooking, ph
     country: file.issuing_country || null,
     docType: file.doc_type || null,
   });
+  const recipient = handset(phone);
   if (sent.ok) {
     await admin
       .from("crm_whatsapp_messages")
-      .update({ status: "sent", twilio_sid: sent.sid, error: null, template_key: sent.template, body: sent.body })
+      .update({
+        status: "sent",
+        twilio_sid: sent.sid,
+        error: null,
+        template_key: sent.template,
+        body: sent.body,
+        ...(recipient ? { phone: recipient } : {}),
+      })
       .eq("id", row.id);
     return null;
   }
-  await admin.from("crm_whatsapp_messages").update({ status: "failed", error: sent.error }).eq("id", row.id);
+  await admin
+    .from("crm_whatsapp_messages")
+    .update({ status: "failed", error: sent.error, ...(recipient ? { phone: recipient } : {}) })
+    .eq("id", row.id);
   return sent.error;
 }
 
@@ -749,6 +773,10 @@ async function deliverRow(admin: Admin, row: QueueRow, now: Date) {
       await deliverTravellerPlain(admin, row, booking);
       return;
     }
+    if (customer.phone) {
+      const recipient = handset(customer.phone);
+      if (recipient) await admin.from("crm_whatsapp_messages").update({ phone: recipient }).eq("id", row.id);
+    }
     if (!customer.email || !customer.phone || !proactiveWhatsappAllowed(customer)) return;
     await deliverGrant(admin, row, booking, customer.phone, customer.first_name || "");
     await copySpouses(admin, booking, "formalite", row.body);
@@ -766,7 +794,7 @@ async function missingPlans(admin: Admin, booking: CrmBooking, now: Date) {
         .from("crm_whatsapp_messages")
         .select("dedupe_key, status")
         .eq("booking_id", booking.id)
-        .in("status", ["sent", "failed"]),
+        .in("status", ["sent", "delivered", "read", "failed"]),
       admin
         .from("crm_customers")
         .select("first_name, last_name, usage_name, birth_date")
@@ -1018,7 +1046,8 @@ export type FormalityNotifyOptions = {
 };
 
 function grantAlreadySent(row: { status?: string | null; template_key?: string | null } | null) {
-  return row?.status === "sent" && isVisaGrantTemplate(row.template_key);
+  if (!row) return false;
+  return whatsappAcceptedStatus(row.status) && isVisaGrantTemplate(row.template_key);
 }
 
 function forcedGrantKey(base: string, previous: { status?: string | null; template_key?: string | null } | null, forcer: boolean) {

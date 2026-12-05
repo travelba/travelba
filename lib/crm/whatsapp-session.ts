@@ -1,4 +1,4 @@
-import { twilioAcceptedSend, whatsappAddress } from "./whatsapp";
+import { twilioAcceptedSend, twilioStatusCallbackUrl, whatsappAddress } from "./whatsapp";
 
 export function whatsappSessionConfigured() {
   return Boolean(
@@ -38,6 +38,8 @@ export async function sendWhatsappSession(input: {
     Body: input.body,
   });
   if (input.mediaUrl?.startsWith("https://")) params.set("MediaUrl", input.mediaUrl);
+  const callback = twilioStatusCallbackUrl();
+  if (callback) params.set("StatusCallback", callback);
 
   const fetchImpl = input.fetchImpl ?? fetch;
   let response: Response;

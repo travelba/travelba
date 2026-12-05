@@ -14,6 +14,7 @@ type VisaRequest = {
   accepted_at?: string | null;
   answers?: Partial<EstaAnswers> | null;
   launched_by_name?: string | null;
+  traveler_ids?: string[] | null;
 };
 
 export function VisaSection({

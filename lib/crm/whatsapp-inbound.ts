@@ -1464,6 +1464,16 @@ export function createWhatsappSupabaseStore(admin: SupabaseClient): WhatsappStor
     async updateStatus(sid, status, failure) {
       const mapped = status === "undelivered" ? "failed" : status;
       if (!["queued", "sent", "delivered", "read", "failed", "received"].includes(mapped)) return;
+      const prior = await admin
+        .from("crm_whatsapp_messages")
+        .select("id, status, booking_id")
+        .eq("twilio_sid", sid)
+        .maybeSingle();
+      const row = prior.data as { id: string; status: string | null; booking_id: string | null } | null;
+      const previous = row?.status || "";
+      if ((mapped === "queued" || mapped === "sent") && (previous === "delivered" || previous === "read" || previous === "failed")) {
+        return;
+      }
       const patch: { status: string; error?: string | null } = { status: mapped };
       if (mapped === "failed") patch.error = (failure || "WhatsApp n’a pas remis le message.").slice(0, 300);
       if (mapped === "delivered" || mapped === "read") patch.error = null;
@@ -1471,6 +1481,17 @@ export function createWhatsappSupabaseStore(admin: SupabaseClient): WhatsappStor
       if (mapped === "queued" || mapped === "sent") query = query.neq("status", "failed");
       const { error } = await query;
       if (error) console.error("[whatsapp-concierge] statut", error.code || "error");
+      if (error || mapped !== "failed" || !row || previous === "failed") return;
+      const detail = (failure || "").replace(/\+?\d{8,}/g, "").replace(/\s+/g, " ").trim().slice(0, 180);
+      const { recordAgencyJournal } = await import("./agency-log");
+      await recordAgencyJournal({
+        staffId: null,
+        action: "send",
+        entityType: row.booking_id ? "dossier" : "message",
+        entityId: row.booking_id || row.id,
+        summary: detail ? `WhatsApp non remis. ${detail}` : "WhatsApp non remis.",
+        path: "/api/webhooks/twilio/whatsapp",
+      });
     },
     takePiecePath() {
       const path = lastPiecePath;
