@@ -6,7 +6,7 @@ import { CLIENT_PREVIEW_NOTE, useClientPreview } from "@/components/account/clie
 import { FileOpenLink } from "@/components/crm/FileOpen";
 import { BusyBar } from "@/components/crm/BusyBar";
 import { FoldedRow } from "@/components/crm/FoldedRow";
-import { travelerDisplayName, tripDocumentsForTraveler } from "@/lib/crm/trip-documents";
+import { receivedVisasShouldOpen, travelerDisplayName, tripDocumentsForTraveler } from "@/lib/crm/trip-documents";
 import { isTravelAuthorization, type CrmBookingTraveler, type CrmTravelDocument } from "@/lib/crm/types";
 
 const MAX_BYTES = 15 * 1024 * 1024;
@@ -122,6 +122,8 @@ export function TripVisaUploads({
                               ) : null
                             )}
                           </span>
+                        ) : variant === "admin" ? (
+                          <span className="font-semibold text-[var(--admin-navy)]">À fournir</span>
                         ) : (
                           <span className="text-muted">En attente</span>
                         )}
@@ -163,7 +165,16 @@ export function ReceivedVisasFold(
   const { folded, ...uploads } = props;
   const hasVisa = uploads.documents.some((doc) => isTravelAuthorization(doc.doc_type));
   if (!uploads.entries.length && !hasVisa) return null;
-  const body = <TripVisaUploads {...uploads} hideTitle={Boolean(folded)} />;
+  const open = receivedVisasShouldOpen(uploads.documents);
+  const body = <TripVisaUploads {...uploads} hideTitle={Boolean(folded) || open} />;
+  if (open) {
+    return (
+      <div className="rounded-[1.35rem] bg-white p-4 ring-2 ring-[var(--admin-gold)]">
+        <p className="text-[10px] font-bold uppercase tracking-[0.14em] text-[var(--admin-gold)]">Visas reçus</p>
+        {body}
+      </div>
+    );
+  }
   if (!props.folded) {
     return <div className="rounded-[1.35rem] bg-white p-4">{body}</div>;
   }

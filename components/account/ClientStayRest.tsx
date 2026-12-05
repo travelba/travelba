@@ -24,7 +24,7 @@ import { ClientTripBody } from "@/components/account/ClientTripBody";
 import { missingPassportCount } from "@/lib/crm/trip-documents";
 import { siteConfig } from "@/lib/site";
 import { ReservationFiles } from "@/components/crm/ReservationFiles";
-import { attachmentPreviews, passportPreviewsForStay } from "@/lib/crm/preview-files";
+import { attachmentPreviews, authorizationAttachmentPreviews, passportPreviewsForStay } from "@/lib/crm/preview-files";
 import { loadHotelContacts } from "@/lib/crm/hotel-contact-load";
 import { withoutHotelRosterItems } from "@/lib/crm/hotel-contact";
 import { loadSepaScheduleViews } from "@/lib/crm/sepa-schedule";
@@ -67,7 +67,14 @@ import { VosTables } from "@/components/account/VosTables";
 import { stripClientMoneyItem, withoutClientInvoices } from "@/lib/crm/client-price-privacy";
 import { walletSigningReady } from "@/lib/crm/wallet-sign";
 
-type VisaRow = { country: string; step?: ClientVisaStep; status?: string; accepted_at?: string | null };
+type VisaRow = {
+  id?: string;
+  country: string;
+  step?: ClientVisaStep;
+  status?: string;
+  accepted_at?: string | null;
+  traveler_ids?: string[] | null;
+};
 
 function stayGuestLabel(travelers: CrmBookingTraveler[], customer: CrmCustomer) {
   const people = travelers
@@ -231,6 +238,7 @@ export async function ClientStayRest({
   const looseDocs = unlinkedDocuments(hidePrices ? withoutClientInvoices(visibleDocs) : visibleDocs, visibleItems).filter(
     (doc) => !isBoardingPassDocument(doc)
   );
+  const authorizationFiles = authorizationAttachmentPreviews(identity, party, b.id, b.reference);
 
   return (
     <ClientTripBody
@@ -372,13 +380,13 @@ export async function ClientStayRest({
         <>
           <ReservationFiles
             showPassports={false}
-            attachments={attachmentPreviews(looseDocs, visibleItems, b.reference)}
+            attachments={[...attachmentPreviews(looseDocs, visibleItems, b.reference), ...authorizationFiles]}
             leading={
               <Suspense fallback={<div className="h-16 animate-pulse rounded-2xl bg-[#0B192C]/10" aria-hidden />}>
                 <StayBoardingAttachments
                   bookingId={b.id}
                   reference={b.reference}
-                  showEmpty={!looseDocs.length}
+                  showEmpty={!looseDocs.length && !authorizationFiles.length}
                   visiblePasses={visibleDocs.filter((doc) => isBoardingPassDocument(doc))}
                 />
               </Suspense>

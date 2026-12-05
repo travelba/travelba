@@ -11,6 +11,8 @@ import {
   tripDocCoverage,
   tripDocumentsForTraveler,
   reviewIdentityPieces,
+  clientVaultDocuments,
+  receivedVisasShouldOpen,
   vaultDocumentsForPerson,
   vaultDocumentsForTraveler,
 } from "./trip-documents";
@@ -70,6 +72,34 @@ test("vault vs trip documents stay separate", () => {
   assert.deepEqual(tripDocCoverage([holder], trip), { ready: 1, total: 1 });
   assert.deepEqual(tripDocCoverage([holder], vault), { ready: 0, total: 1 });
   assert.deepEqual(tripDocCoverage([holder], []), { ready: 0, total: 1 });
+});
+
+test("le coffre client liste l’ETA d’un séjour montré, pas celle d’un séjour caché", () => {
+  const passport = doc({ id: "passport" });
+  const shown = doc({
+    id: "eta-shown",
+    doc_type: "eta",
+    booking_id: "stay",
+    traveler_id: "child",
+    issuing_country: "IL",
+    storage_path: "customers/a/eta.pdf",
+    file_name: "eta-il.pdf",
+  });
+  const hidden = doc({
+    id: "eta-hidden",
+    doc_type: "eta",
+    booking_id: "other",
+    traveler_id: "child",
+    issuing_country: "IL",
+    storage_path: "customers/a/other.pdf",
+  });
+  const tripPassport = doc({ id: "trip-passport", booking_id: "stay", traveler_id: "t1" });
+  const listed = clientVaultDocuments([passport, shown, hidden, tripPassport], new Set(["stay"]));
+  assert.deepEqual(listed.map((item) => item.id), ["passport", "eta-shown"]);
+  assert.equal(clientVaultDocuments([hidden], new Set()).length, 0);
+  assert.equal(receivedVisasShouldOpen([shown]), true);
+  assert.equal(receivedVisasShouldOpen([passport]), false);
+  assert.equal(receivedVisasShouldOpen([doc({ id: "bare", doc_type: "eta", booking_id: "stay", storage_path: null })]), false);
 });
 
 test("companion docs never attach to the account holder", () => {

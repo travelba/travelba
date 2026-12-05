@@ -10,6 +10,7 @@ import { travelerDisplayName } from "@/lib/crm/trip-documents";
 import type { CrmBooking, CrmBookingItem, CrmBookingTraveler, CrmCompanion, CrmCustomer, CrmTravelDocument } from "@/lib/crm/types";
 import { openAcceptedVisa } from "@/lib/crm/visa-accept";
 import {
+  formalityName,
   clientVisaStepLabel,
   decideVisaLaunch,
   estaAnswersFrom,
@@ -79,7 +80,7 @@ export async function launchVisaForAgency(
       supabase.from("crm_travel_documents").select("doc_type, issuing_country, number").eq("customer_id", b.customer_id),
       supabase
         .from("crm_visa_requests")
-        .select("step, status, answers, accepted_at")
+        .select("step, status, answers, accepted_at, traveler_ids")
         .eq("booking_id", b.id)
         .eq("country", input.country)
         .maybeSingle(),
@@ -108,6 +109,7 @@ export async function launchVisaForAgency(
     requestedTravelerIds: input.travelerIds,
     party: party.map((row) => ({ id: row.id, nom: travelerDisplayName(row) })),
     alreadyAccepted: Boolean(priorRow?.accepted_at),
+    coveredTravelerIds: priorRow?.traveler_ids || [],
     frenchPassports: frenchPassportCount(documents as Pick<CrmTravelDocument, "doc_type" | "issuing_country" | "number">[]),
     answers,
     offerVisa: b.offer_visa === true,
@@ -117,6 +119,34 @@ export async function launchVisaForAgency(
   });
   if (decision.kind === "refuse") return { ok: false as const, error: decision.error };
   if (decision.kind === "preview") return { ok: true as const, launched: false as const, preview: decision.preview };
+
+  if (decision.kind === "complement") {
+    const { error } = await supabase
+      .from("crm_visa_requests")
+      .update({ traveler_ids: decision.travelerIds })
+      .eq("booking_id", b.id)
+      .eq("country", input.country);
+    if (error) return { ok: false as const, error: "Les voyageurs n’ont pas pu être ajoutés." };
+    const authorName = input.author.name.trim() || "l’agence";
+    await recordAgencyJournal({
+      staffId: input.author.staffId,
+      action: "update",
+      entityType: "dossier",
+      entityId: b.id,
+      summary: `${formalityName(input.country)} : voyageurs ajoutés. Le parcours déjà lancé n’est pas réinitialisé.`.slice(0, 500),
+      path: input.path,
+    });
+    return {
+      ok: true as const,
+      launched: true as const,
+      complement: true as const,
+      country: input.country,
+      step: decision.step,
+      fillIsrael: false as const,
+      author: authorName,
+      preview: decision.preview,
+    };
+  }
 
   try {
     const stay = await openStayForVisa(supabase, b);
@@ -152,6 +182,7 @@ export async function launchVisaForAgency(
     return {
       ok: true as const,
       launched: true as const,
+      complement: false as const,
       country: input.country,
       step: decision.step,
       fillIsrael: decision.fillIsrael,
@@ -268,8 +299,14 @@ export async function lancerFormalite(args: Record<string, unknown>) {
     prix_eur: result.preview.prix_eur,
     par_passager_eur: result.preview.par_passager_eur,
     frais_etat: result.preview.frais_etat,
-    message: "La demande est lancée. Le client voit le suivi dans son espace.",
-    suite: "Le remplissage du portail et le paiement restent à l’écran.",
+    message: result.complement
+      ? "Les voyageurs manquants sont ajoutés. Le parcours et les pièces déjà traités ne changent pas. Aucun message."
+      : "La demande est lancée. Le client voit le suivi dans son espace.",
+    suite: result.complement
+      ? "Le remplissage des nouveaux voyageurs reste à l’écran."
+      : "Le remplissage du portail et le paiement restent à l’écran.",
+    complement: result.complement === true,
+    ajoutes: result.preview.ajoutes || [],
   };
 }
 

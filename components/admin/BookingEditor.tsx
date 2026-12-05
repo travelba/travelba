@@ -426,6 +426,7 @@ export function BookingEditor({
     accepted_at?: string | null;
     answers?: Partial<EstaAnswers> | null;
     launched_by_name?: string | null;
+    traveler_ids?: string[] | null;
   }[];
   pliantReady?: boolean;
   /** Disponible du compte Pliant de l’agence. Null : lecture impossible, le solde reste affiché. */

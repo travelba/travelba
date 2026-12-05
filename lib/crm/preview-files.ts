@@ -11,7 +11,7 @@ import { clientBoardingHref, type BoardingFileLink, type ClientBoardingCard } fr
 import { isBoardingPassDocument } from "./online-checkin";
 import { isPlaceholderTraveler, type PersonName } from "./person-match";
 import { documentMatchesTraveler, travelerDisplayName } from "./trip-documents";
-import type { CrmBookingDocument, CrmBookingItem, CrmBookingTraveler, CrmTravelDocument } from "./types";
+import { DOC_TYPE_LABELS, isTravelAuthorization, type CrmBookingDocument, type CrmBookingItem, type CrmBookingTraveler, type CrmTravelDocument } from "./types";
 
 export type FilePreviewModel = {
   id: string;
@@ -94,6 +94,30 @@ export function passportPreviewsForStay(
     });
   }
   return out;
+}
+
+/** ETA et visas du séjour, dans les pièces du carnet. Le séjour caché n’arrive pas jusqu’ici. */
+export function authorizationAttachmentPreviews(
+  docs: CrmTravelDocument[],
+  travelers: CrmBookingTraveler[],
+  bookingId: string,
+  reference?: string | null
+): FilePreviewModel[] {
+  const names = new Map(travelers.map((traveler) => [traveler.id, travelerDisplayName(traveler)]));
+  return docs
+    .filter((doc) => doc.booking_id === bookingId && isTravelAuthorization(doc.doc_type) && Boolean(doc.storage_path))
+    .map((doc) => {
+      const who = (doc.traveler_id && names.get(doc.traveler_id)) || DOC_TYPE_LABELS[doc.doc_type];
+      const country = (doc.issuing_country || "").trim();
+      return {
+        id: doc.id,
+        path: doc.storage_path || "",
+        fileName: doc.file_name || "autorisation.pdf",
+        mimeType: doc.mime_type,
+        label: [who, country].filter(Boolean).join(" · "),
+        shareText: reference ? `Autorisation du dossier ${reference}.` : "Autorisation de voyage.",
+      };
+    });
 }
 
 export function attachmentPreviews(

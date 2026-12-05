@@ -33,7 +33,7 @@ import { readCommercialDiscount, type DiscountLine } from "@/lib/crm/commercial-
 import { clientStayExpenseLines, clientStayPriceLabel } from "@/lib/crm/ledger-display";
 import { formatDateFr, todayIsoDate } from "@/lib/crm/money";
 import { shownClientNote } from "@/lib/crm/public-booking";
-import { attachmentPreviews, passportPreviewsForStay } from "@/lib/crm/preview-files";
+import { attachmentPreviews, authorizationAttachmentPreviews, passportPreviewsForStay } from "@/lib/crm/preview-files";
 import { stripePublishableKey } from "@/lib/crm/stripe-publishable";
 import {
   CLIENT_MONEY_NOTICE,
@@ -549,7 +549,10 @@ function ClientScreen({
               <>
                 <ReservationFiles
                   showPassports={false}
-                  attachments={attachmentPreviews(docs, items, booking.reference)}
+                  attachments={[
+                    ...attachmentPreviews(docs, items, booking.reference),
+                    ...authorizationAttachmentPreviews(identityDocs, travelers, booking.id, booking.reference),
+                  ]}
                 />
                 {customer.phone ? (
                   <a

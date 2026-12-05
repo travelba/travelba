@@ -15,7 +15,7 @@ import {
 import { PASSPORT_VAULT_NOTICE, documentExpiryStatus, documentExpiryWarning, maskDocumentNumber, shownPersonName } from "@/lib/crm/identity";
 import { formatDateFr } from "@/lib/crm/money";
 import { appendPassportImportForm, listedIdentities } from "@/lib/crm/passport-extract";
-import { isVaultDocument } from "@/lib/crm/trip-documents";
+import { clientVaultDocuments } from "@/lib/crm/trip-documents";
 import { StatusChip } from "@/components/crm/ui";
 import {
   BirthDateField,
@@ -36,10 +36,13 @@ export function DocumentsManager({
   documents,
   companions,
   holder,
+  visibleBookingIds = [],
 }: {
   documents: CrmTravelDocument[];
   companions: CrmCompanion[];
   holder: { first_name: string | null; last_name: string | null };
+  /** Séjours déjà montrés. Une ETA liée à un séjour caché reste hors du coffre. */
+  visibleBookingIds?: string[];
 }) {
   const router = useRouter();
   const [error, setError] = useState<string | null>(null);
@@ -207,7 +210,7 @@ export function DocumentsManager({
     return { ok: true };
   }
 
-  const vault = documents.filter(isVaultDocument);
+  const vault = clientVaultDocuments(documents, new Set(visibleBookingIds));
   const expiryWarn = documentExpiryWarning(docExpiry);
 
   return (

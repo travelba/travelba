@@ -38,7 +38,9 @@ L’agence confirme avant l’envoi, depuis le header du dossier. Le paiement s�
 2. Remplir le portail — GPT-6 Astra, uniquement `gpt-6-astra`, hôte officiel. Le navigateur est Chromium empaqueté (`@sparticuz/chromium`) sur Vercel, ou Chrome local. Pas de repli vers un autre modèle. Si le navigateur ne s’ouvre pas, le dire et le réparer. Ne pas laisser « Navigateur indisponible ». Le code à 6 chiffres envoyé à `contact@travelba.fr` est lu dans la boîte Gmail déjà branchée et saisi. Pas de hold pour le demander à l’agent. Le chiffre n’est pas journalisé.
 3. Confirmer — l’agent, avant l’envoi.
 4. Paiement — s’arrête si Pliant n’est pas branché. Aucun débit avant un paiement enregistré.
-5. Pièce — le PDF va dans Pièces.
+5. Pièce — le PDF va dans Pièces, dans le carnet, et le bloc Visas reçus s’ouvre.
+
+Une ETA ou un visa lié au séjour montré apparaît dans Pièces et dans le carnet. Le séjour caché les garde masqués : `visible_to_client` ne change pas tout seul. Quand chaque voyageur couvert par la demande a une pièce encore valable, la demande passe à Pièce et la carte ne dit plus « Nous réunissons les pièces ». Un voyageur du dossier sans pièce est « À fournir » pour l’agence. `marquer_formalite_prete` fait le même passage à la main (`demande_id`, voyageurs, `confirmer`) sans effacer le parcours et sans message. `lancer_formalite` avec `voyageurs` ajoute à une demande déjà lancée les personnes qu’elle ne couvre pas : l’étape, les réponses et les pièces des voyageurs déjà traités restent. Un adulte du dossier sans ETA-IL est demandeur, pas seulement « Someone else ». Une carte Pliant qui n’a plus assez de paiements est remplacée ; une carte qui en a encore est gardée.
 
 Le client voit ces cinq étapes sur son séjour : Préparation, Remplissage, Validation, Paiement, Pièce.
 

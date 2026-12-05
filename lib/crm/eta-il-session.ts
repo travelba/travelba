@@ -132,7 +132,7 @@ const PORTAL_INSTRUCTIONS = [
   "Quand les champs de la demande sont remplis, appelle portal_step avec action hold.",
   "Le résumé hold nomme uniquement les voyageurs de demandes, et les dates, sans numéro de passeport.",
   "demandes est la liste exhaustive. N’ouvre aucune demande pour une autre personne.",
-  "Si un demandeur est mineur, saisis guardian seulement dans Your information, après Someone else. Ce n’est pas une demande ETA.",
+  "Si un demandeur est mineur, le représentant adulte du dossier qui n’a pas encore d’ETA est aussi une demande : ouvre son ETA, puis indique-le comme guardian. Someone else, sans demande à son nom, seulement s’il a déjà son ETA.",
   "Le pays de délivrance est une liste. Clique son libellé pour l’ouvrir, puis type le nom du pays (France) ou clique l’option exacte, par exemple FRA (France).",
   "Ne hold pas pour signaler une information déjà présente dans la demande.",
   "Si une image de caractères est jointe, lis ces caractères et saisis-les. Ne hold pas pour ça.",
@@ -191,7 +191,12 @@ export function buildEtaIlRequest(draft: EtaIlDraft) {
           ...(draft.guardian
             ? {
                 guardian: draft.guardian,
-                guardianUsage: "Your information seulement, après Someone else. Aucune demande ETA à ce nom.",
+                guardianUsage: draft.applicants.some(
+                  (row) =>
+                    row.firstName === draft.guardian?.firstName && row.lastName === draft.guardian?.lastName
+                )
+                  ? "Demandeur ETA, puis guardian dans Your information. Pas seulement Someone else."
+                  : "Your information seulement, après Someone else. Il a déjà son ETA : aucune nouvelle demande à ce nom.",
               }
             : {}),
         }),

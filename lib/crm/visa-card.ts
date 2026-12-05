@@ -5,6 +5,20 @@ import type { Db } from "../supabase/db";
 
 type CardRow = { pliant_card_id?: string | null; ceiling_cents?: number | null };
 
+/**
+ * Une carte qui n’a plus assez de paiements pour cette demande est remplacée.
+ * Sans lecture du nombre utilisé, la carte déjà ouverte reste (on ne devine pas).
+ */
+export function ilCardHasRoom(input: {
+  maxTransactions: number | null;
+  usedTransactions: number | null;
+  needed: number;
+}) {
+  if (input.maxTransactions == null || input.usedTransactions == null) return true;
+  const remaining = input.maxTransactions - Math.max(0, input.usedTransactions);
+  return remaining >= Math.max(1, Math.floor(input.needed) || 1);
+}
+
 export type VisaCardDb = Db;
 
 export type IlPliantCardResult = {
@@ -32,6 +46,9 @@ export async function ensureIlPliantCard(opts: {
   configured?: boolean;
   organizationId?: string;
   cardholderId?: string;
+  /** Paiements déjà faits sur la carte du dossier. Null : usage inconnu, la carte est gardée. */
+  usedTransactions?: number | null;
+  maxTransactions?: number | null;
   issue?: (cardholderId: string, body: unknown) => Promise<{ cardId: string | null }>;
   raise?: (cardId: string, limit: { value: number; currency: "EUR" }, count: number) => Promise<void>;
   preserveLimit?: boolean;
@@ -65,9 +82,16 @@ export async function ensureIlPliantCard(opts: {
     .maybeSingle();
   const existing = data as CardRow | null;
   const limit = { value: spec.body.limit.value, currency: "EUR" as const };
-  const journal = `Carte Pliant ${spec.body.label}. Plafond ${spec.ceilingEur} € pour ${feeIls} ILS.`;
-
-  if (existing?.pliant_card_id) {
+  const room = ilCardHasRoom({
+    maxTransactions: opts.maxTransactions ?? null,
+    usedTransactions: opts.usedTransactions ?? null,
+    needed: count,
+  });
+  const journal =
+    existing?.pliant_card_id && !room
+      ? `Nouvelle carte Pliant ${spec.body.label}. La précédente n’a plus assez de paiements. Plafond ${spec.ceilingEur} € pour ${feeIls} ILS.`
+      : `Carte Pliant ${spec.body.label}. Plafond ${spec.ceilingEur} € pour ${feeIls} ILS.`;
+  if (existing?.pliant_card_id && room) {
     if (opts.preserveLimit) {
       return {
         issued: true,

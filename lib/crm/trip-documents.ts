@@ -9,7 +9,7 @@ import {
   type PersonIdentity,
   type PersonName,
 } from "./person-match";
-import type { CrmBookingTraveler, CrmTravelDocument } from "./types";
+import { isTravelAuthorization, type CrmBookingTraveler, type CrmTravelDocument } from "./types";
 
 export type PassportCompanion = PersonName & { id: string; birth_date?: string | null };
 
@@ -19,6 +19,23 @@ export function travelerDisplayName(traveler: CrmBookingTraveler) {
 
 export function isVaultDocument(doc: CrmTravelDocument) {
   return !doc.booking_id;
+}
+
+/**
+ * Coffre client. Les passeports liés à un séjour restent hors du coffre.
+ * Une ETA ou un visa du séjour y entre seulement si ce séjour est montré au client.
+ */
+export function clientVaultDocuments(docs: CrmTravelDocument[], visibleBookingIds: ReadonlySet<string>) {
+  return docs.filter((doc) => {
+    if (isVaultDocument(doc)) return true;
+    if (!isTravelAuthorization(doc.doc_type) || !doc.booking_id) return false;
+    return visibleBookingIds.has(doc.booking_id);
+  });
+}
+
+/** Le bloc Visas reçus s’ouvre dès qu’une autorisation a un fichier. */
+export function receivedVisasShouldOpen(documents: { doc_type?: string | null; storage_path?: string | null }[]) {
+  return documents.some((doc) => isTravelAuthorization(doc.doc_type) && Boolean(doc.storage_path));
 }
 
 export function samePerson(doc: CrmTravelDocument, traveler: CrmBookingTraveler) {

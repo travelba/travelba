@@ -130,6 +130,8 @@ describe("envoi Twilio", { concurrency: false }, () => {
     process.env.TWILIO_WHATSAPP_FROM = "+33756841315";
     process.env.TWILIO_CONTENT_CONNEXION = "HXconnexion";
     try {
+      delete process.env.NEXT_PUBLIC_SITE_URL;
+      delete process.env.TWILIO_WHATSAPP_WEBHOOK_URL;
       let raw = "";
       const result = await sendConnexionWhatsapp({
         phone: "+33601020304",
@@ -146,11 +148,13 @@ describe("envoi Twilio", { concurrency: false }, () => {
       assert.equal(params.get("ContentSid"), "HXconnexion");
       assert.equal(params.get("From"), "whatsapp:+33756841315");
       assert.equal(params.get("To"), "whatsapp:+33601020304");
+      assert.equal(params.get("StatusCallback"), "https://travelba.fr/api/webhooks/twilio/whatsapp");
       assert.deepEqual(JSON.parse(params.get("ContentVariables") || "{}"), {
         "1": "Simon",
         "2": "c/K7MQ2PX4",
       });
-      assert.equal(raw.includes("http"), false);
+      assert.equal((params.get("ContentVariables") || "").includes("http"), false);
+      assert.equal(params.get("To")?.includes("http"), false);
       assert.equal(raw.includes("token"), false);
     } finally {
       restore(previous);

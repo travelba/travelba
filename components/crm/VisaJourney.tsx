@@ -16,8 +16,9 @@ import {
   astraFillsCountry,
   canReturnToOffer,
   clientVisaProgress,
-  clientVisaStepNote,
+  clientFormalityCopy,
   clientVisaTrack,
+  derivedFormalityStep,
   confirmBlockMessage,
   frenchPassportCount,
   journeyStarted,
@@ -37,6 +38,7 @@ type VisaRequest = {
   status?: string | null;
   accepted_at?: string | null;
   launched_by_name?: string | null;
+  traveler_ids?: string[] | null;
 };
 
 const EMPTY: EstaAnswers = {
@@ -242,13 +244,37 @@ export function VisaJourney({
         const offerCard = variant !== "admin" && proposed && !started && !alreadyValid;
         const agencyLaunch = variant === "admin" && !started && !alreadyValid;
         if (!started && !offerCard && !agencyLaunch) return null;
-        const step = (
+        const stored = (
           started && !canReturnToOffer(request)
             ? request?.step || (request?.status === "piece" ? "piece" : "preparation")
             : null
         ) as ClientVisaStep | null;
-        const paid = request?.status === "paye" || request?.status === "piece";
-        const paymentHeld = step === "paiement" && !paid && !pliantReady;
+        const today = todayIsoDate();
+        const step = stored
+          ? derivedFormalityStep({
+              step: stored,
+              travelerIds: request?.traveler_ids || [],
+              country,
+              bookingId,
+              documents,
+              on: today,
+            })
+          : null;
+        const paid = request?.status === "paye" || request?.status === "piece" || step === "piece";
+        const paymentHeld = stored === "paiement" && step !== "piece" && !paid && !pliantReady;
+        const headline = stored
+          ? clientFormalityCopy({
+              step: stored,
+              travelerIds: request?.traveler_ids || [],
+              country,
+              bookingId,
+              documents,
+              on: today,
+              paid,
+              paymentHeld: !pliantReady,
+              authorization: authorizationDisplayName({ country }),
+            })
+          : "";
         const pieces = piecePaths(documents, country);
         const current = fields(country);
         const ready = agencyLaunchReady(country, current);
@@ -307,11 +333,10 @@ export function VisaJourney({
                 <>
                   <JourneyBody
                     step={step}
-                    paid={paid}
+                    headline={headline}
                     paymentHeld={paymentHeld}
                     pieces={pieces}
                     pliantReady={pliantReady}
-                    authorization={authorizationDisplayName({ country })}
                   />
                   {variant === "admin" && request?.launched_by_name ? (
                     <p className="mt-3 text-xs text-[#C5A880]">Lancée pour le client par {request.launched_by_name}.</p>
@@ -614,21 +639,18 @@ function AdminField({
 
 function JourneyBody({
   step,
-  paid,
+  headline,
   paymentHeld,
   pieces,
   pliantReady,
-  authorization,
 }: {
   step: ClientVisaStep;
-  paid: boolean;
+  headline: string;
   paymentHeld: boolean;
   pieces: CrmTravelDocument[];
   pliantReady: boolean;
-  authorization: string;
 }) {
   const percent = clientVisaProgress(step);
-  const headline = clientVisaStepNote(step, { paid, paymentHeld: !pliantReady, authorization });
   const held = paymentHeld && !pliantReady;
   return (
     <div className="mt-3">
