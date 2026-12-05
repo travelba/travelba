@@ -581,9 +581,9 @@ export const CLIENT_SPACE_ACTIONS: ClientSpaceAction[] = [
     page: "/mon-compte",
     route: "/api/client/notices",
     method: "GET",
-    client: "Lit les rappels de vol, de départ et de règlement déjà préparés.",
+    client: "Lit les rappels de vol, de départ et de règlement. Un seul reste à régler, au solde du moment.",
     concierge: "lire_messages_voyage",
-    rule: "Le concierge ne lit pas ces messages pour un autre client.",
+    rule: "Un seul « Reste à régler », au solde du moment. Rien si le compte est à jour ou créditeur. Le concierge ne lit pas ces messages pour un autre client.",
   },
 ];
 
