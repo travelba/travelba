@@ -78,7 +78,7 @@ test("un drapeau sans indice le dit", () => {
   );
 });
 
-test("un mail sans champ douteux dit que la carte entière vient de l’e-mail", () => {
+test("un mail sans PNR ni passager dit ce qui manque, pas la phrase générique", () => {
   const flight = {
     kind: "flight",
     title: "Tel Aviv → Addis Abeba",
@@ -93,14 +93,11 @@ test("un mail sans champ douteux dit que la carte entière vient de l’e-mail",
     },
   };
   const [row] = explainReview(flight);
-  assert.equal(row?.code, "mail");
-  assert.match(row?.reason || "", /e-mail/);
-  assert.equal(row?.fields.length, 0);
+  assert.equal(row?.code, "manque");
+  assert.match(row?.reason || "", /PNR/);
+  assert.match(row?.reason || "", /passager/);
+  assert.doesNotMatch(row?.reason || "", /e-mail reste à vérifier/);
   assert.equal(row?.source?.file, "recu.pdf");
-  assert.match(row?.action || "", /recu\.pdf/);
-  assert.equal(reviewDoubts(flight)[0], "À vérifier avant de montrer au client.");
-  const snapped = snapshotReview(flight);
-  assert.equal(explainReview(snapped)[0]?.code, "mail");
 });
 
 test("un hôtel web n’affiche que les valeurs enregistrées par la recherche", () => {

@@ -83,7 +83,7 @@ import {
   attachTravelerToHousehold,
   householdMembers,
 } from "@/lib/crm/household";
-import { MAIL_REVIEW_REASON } from "@/lib/crm/ingest-samples";
+import { detailsAfterMailReview } from "@/lib/crm/confirmed-reading";
 import { snapshotReview } from "@/lib/crm/review-doubt";
 import { isPlaceholderTraveler } from "@/lib/crm/person-match";
 import { reconcileCustomerParty } from "@/lib/crm/reconcile-party";
@@ -479,17 +479,15 @@ async function upsertItemsAndTravelers(
       details,
     }) : null;
     const fromMail = Boolean(emailIngestId) && !match;
-    const mailDetails = fromMail
-      ? {
-          ...serviceDetails,
-          needs_review: true,
-          review_reason:
-            typeof serviceDetails.review_reason === "string" && serviceDetails.review_reason.trim()
-              ? serviceDetails.review_reason
-              : MAIL_REVIEW_REASON,
-          client_hidden: true,
-        }
-      : serviceDetails;
+    const mailCard = {
+      kind,
+      title,
+      confirmation_ref: emptyToNull(item.confirmation_ref),
+      start_at: emptyToNull(item.start_at),
+      end_at: emptyToNull(item.end_at),
+      details: serviceDetails,
+    };
+    const mailDetails = fromMail ? detailsAfterMailReview(mailCard) : serviceDetails;
     const freeze = Boolean(opts?.freezeClientVisibility);
     const visible = freeze ? (match ? null : false) : fromMail ? false : cardStaysShown(match, Boolean(opts?.keepSellingPrice));
     const payload = {

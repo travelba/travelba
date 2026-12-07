@@ -1,3 +1,4 @@
+import { clearConfirmedReview, confirmedHotel, isGenericReviewReason, missingDocumentReason } from "./confirmed-reading";
 import { shortStayDay, shortStayRange } from "./staff-stay";
 import { fold, foldLetters } from "./text";
 
@@ -65,6 +66,10 @@ function normPhrase(value: string) {
   return fold(value)
     .replace(/[^a-z0-9]+/g, " ")
     .trim();
+}
+
+function foldedReason(value: string) {
+  return fold(value).replace(/[^a-z0-9]+/g, " ").trim();
 }
 
 function samePhrase(value: string, expected: string) {
@@ -565,7 +570,22 @@ function inferFindings(item: ReviewStep): ReviewFinding[] {
 export function explainReview(item: ReviewStep): ReviewFinding[] {
   const details = item.details || {};
   if (details.needs_review !== true) return [];
+  if (clearConfirmedReview(item).cleared) return [];
   const stored = parseReviewFindings(details.review_findings);
+  const storedReason = storedReviewReason(details);
+  const mailOnly = Boolean(storedReason && isGenericReviewReason(storedReason) && !foldedReason(storedReason).includes("recherche web"));
+  if (!stored.length && mailOnly) {
+    const gap = missingDocumentReason(item);
+    const row = gap
+      ? finding({
+          code: "manque",
+          reason: gap,
+          source: fileSource(details),
+          action: actionInFile("Vérifier le billet ou la confirmation", details),
+        })
+      : null;
+    if (row) return [row];
+  }
   if (stored.length) return stored;
   return inferFindings(item);
 }
@@ -574,7 +594,12 @@ export function explainReview(item: ReviewStep): ReviewFinding[] {
 export function reviewDoubts(item: ReviewStep): string[] {
   const details = item.details || {};
   if (details.needs_review !== true) return [];
+  if (clearConfirmedReview(item).cleared) return [];
   const stored = storedReviewReason(details);
+  if (stored && isGenericReviewReason(stored) && !foldedReason(stored).includes("recherche web")) {
+    const gap = missingDocumentReason(item);
+    if (gap) return [gap.endsWith(".") ? gap : `${gap}.`];
+  }
   if (stored) return [stored];
   const lines: string[] = [];
   const file = fileName(details);
@@ -650,7 +675,8 @@ export function upsertReviewFinding(current: unknown, row: ReviewFinding) {
 export function rememberHotelWebReview(
   details: Record<string, unknown>,
   filled: { key: string; value: string }[],
-  urls: string[]
+  urls: string[],
+  card?: { confirmation_ref?: string | null; start_at?: string | null; title?: string | null }
 ) {
   const fields = filled
     .map((row) =>
@@ -668,6 +694,24 @@ export function rememberHotelWebReview(
     action: labels.length ? `Vérifier ${labels.join(", ")}${where}` : "Vérifier les informations ajoutées par la recherche web",
   });
   if (!built) return details;
+  if (
+    confirmedHotel({
+      kind: "hotel",
+      title: card?.title || text(details.hotel_name),
+      confirmation_ref: card?.confirmation_ref || text(details.confirmation_ref),
+      start_at: card?.start_at,
+      details,
+    })
+  ) {
+    const cleared = clearConfirmedReview({
+      kind: "hotel",
+      title: card?.title || text(details.hotel_name),
+      confirmation_ref: card?.confirmation_ref || text(details.confirmation_ref),
+      start_at: card?.start_at,
+      details,
+    });
+    return cleared.cleared ? cleared.item.details || details : details;
+  }
   if (!openReadableReview(details, text(details.review_reason) || HOTEL_WEB_PHRASE)) return details;
   details.review_findings = upsertReviewFinding(details.review_findings, built);
   return details;
