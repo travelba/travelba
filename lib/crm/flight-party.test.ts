@@ -2,9 +2,11 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { ticketTravelerFaces } from "./document-passengers";
 import {
+  flightPartyShortfall,
   flightPartySourcesFromExtract,
   flightPassengerDetails,
   missingFlightTicketNames,
+  planFlightPartyRepair,
   withFlightPartyPassengers,
 } from "./flight-party";
 import type { MatchableItem } from "./item-match";
@@ -70,20 +72,27 @@ test("un passager du dossier sans billet pour ce vol n’est pas affiché comme 
   ]);
 });
 
-test("le retour et un autre PNR ne prennent pas les passagers de l’aller", () => {
-  const sources = flightPartySourcesFromExtract(mail("Victoria"));
+test("le retour ne prend pas l’aller, le même vol le même jour si, même avec un autre PNR", () => {
+  const sources = flightPartySourcesFromExtract({
+    travelers: [{ first_name: "Victoria", last_name: "Boukris" }],
+    items: [
+      {
+        kind: "flight",
+        confirmation_ref: "AUTREP",
+        start_at: "2026-12-15T13:10:00",
+        details: { flight_number: "AF650", from: "CDG", to: "CUN", pnr: "AUTREP", cabin: "Economy" },
+      },
+    ],
+  });
   const retour: MatchableItem = {
     ...outbound,
     start_at: "2026-12-28T21:00:00",
     details: { ...outbound.details, flight_number: "AF651", from: "CUN", to: "CDG", passengers: [{ first_name: "Eden", last_name: "Boukris" }] },
   };
-  const other: MatchableItem = {
-    ...outbound,
-    confirmation_ref: "ZZZZZZ",
-    details: { ...outbound.details, pnr: "ZZZZZZ", passengers: [{ first_name: "Eden", last_name: "Boukris" }] },
-  };
+  const sameDay = ticketTravelerFaces(flightPassengerDetails(outbound, sources)).map((person) => person.name);
+  assert.equal(sameDay.includes("Victoria Boukris"), true);
+  assert.equal(sameDay.filter((name) => name === "Victoria Boukris").length, 1);
   assert.equal(ticketTravelerFaces(flightPassengerDetails(retour, sources)).some((person) => person.name.startsWith("Victoria")), false);
-  assert.equal(ticketTravelerFaces(flightPassengerDetails(other, sources)).some((person) => person.name.startsWith("Victoria")), false);
   const returnMail = flightPartySourcesFromExtract(mail("Victoria", "651", "CUN", "CDG", "2026-12-28T21:00:00"));
   const back = ticketTravelerFaces(flightPassengerDetails(retour, returnMail));
   assert.equal(back.some((person) => person.name.startsWith("Victoria")), true);
@@ -106,6 +115,66 @@ test("le siège et le numéro de billet restent sur la personne qui les a", () =
   const faces = ticketTravelerFaces(shown?.details);
   assert.equal(faces.find((person) => person.name.startsWith("Eden"))?.detail, "Economy");
   assert.equal(faces.find((person) => person.name.startsWith("Victoria"))?.detail, "14A · Economy · 0572123456789");
+});
+
+test("l’ordre des mails ne change pas la liste et ne crée pas de doublon", () => {
+  const victoria = flightPartySourcesFromExtract(mail("Victoria"));
+  const benjamin = flightPartySourcesFromExtract(mail("Benjamin"));
+  const eliott = flightPartySourcesFromExtract(mail("Eliott"));
+  const names = (sources: ReturnType<typeof flightPartySourcesFromExtract>) =>
+    ticketTravelerFaces(flightPassengerDetails(outbound, sources)).map((person) => person.name);
+  const forward = names([...victoria, ...benjamin, ...eliott, ...victoria]).sort();
+  const backward = names([...eliott, ...benjamin, ...victoria]).sort();
+  assert.deepEqual(forward, backward);
+  assert.equal(forward.filter((name) => name === "Benjamin Boukris").length, 1);
+  const repair = planFlightPartyRepair([{ ...outbound, id: "vol-1" }], [...eliott, ...victoria, ...benjamin]);
+  assert.equal(repair.length, 1);
+  assert.equal(repair[0]?.added, 3);
+  assert.equal(repair[0]?.details.ticket_count, 1);
+  assert.equal(repair[0]?.details.passengers && Array.isArray(repair[0].details.passengers) && repair[0].details.passengers.length, 4);
+  const again = planFlightPartyRepair(
+    [{ ...outbound, id: "vol-1", details: repair[0]?.details }],
+    [...eliott, ...victoria, ...benjamin]
+  );
+  assert.equal(again.length, 0);
+  assert.equal(planFlightPartyRepair([{ ...outbound, id: "annule", lifecycle: "cancelled" }], [...eliott]).length, 0);
+});
+
+test("une alerte dit que la carte a moins de passagers que de billets du dossier", () => {
+  const sources = ["Eden", "Victoria", "Eliott", "Benjamin"].flatMap((first) => flightPartySourcesFromExtract(mail(first)));
+  const gap = flightPartyShortfall(outbound, sources, travelers);
+  assert.equal(gap?.stored, 1);
+  assert.equal(gap?.ticketed, 4);
+  assert.match(gap?.reason || "", /La carte liste 1 passager/);
+  assert.match(gap?.reason || "", /4 voyageurs du dossier ont un billet/);
+  assert.match(gap?.reason || "", /Victoria Boukris/);
+  assert.equal((gap?.reason || "").includes("057"), false);
+  const filled = flightPassengerDetails(outbound, sources);
+  assert.equal(flightPartyShortfall({ ...outbound, details: filled }, sources, travelers), null);
+});
+
+test("un code compagnie, un titre ou un mot de mail n’est pas ajouté", () => {
+  const sources = flightPartySourcesFromExtract({
+    travelers: [
+      { first_name: "Eden", last_name: "Boukris" },
+      { first_name: "Zlfjin", last_name: "Af" },
+      { first_name: "Flt", last_name: "End" },
+      { first_name: "Cancellation", last_name: "Reroute" },
+      { first_name: "Monsieur", last_name: "Boukris" },
+      { first_name: "Benjaminmr", last_name: "Boukris" },
+      { first_name: "Victoria", last_name: "" },
+    ],
+    items: [
+      {
+        kind: "flight",
+        confirmation_ref: "X453NW",
+        start_at: "2026-12-15T13:10:00",
+        details: { flight_number: "AF650", from: "CDG", to: "CUN", pnr: "X453NW", cabin: "Economy" },
+      },
+    ],
+  });
+  const names = ticketTravelerFaces(flightPassengerDetails(outbound, sources)).map((person) => person.name);
+  assert.deepEqual(names, ["Eden Boukris"]);
 });
 
 test("une liste de passagers déjà révisée n’est pas rouverte par un ancien mail", () => {

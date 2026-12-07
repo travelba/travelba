@@ -15,7 +15,7 @@ import {
 import type { BookingExtract } from "@/lib/crm/ingest-types";
 import { readDocumentAmount } from "@/lib/crm/booking-issues";
 import { ticketTravelerFaces } from "@/lib/crm/document-passengers";
-import { flightPassengerDetails, missingFlightTicketNames, type FlightPartySource } from "@/lib/crm/flight-party";
+import { flightPassengerDetails, flightPartyShortfall, missingFlightTicketNames, type FlightPartySource } from "@/lib/crm/flight-party";
 import { TravelerChips } from "@/components/crm/TravelerChips";
 import {
   cardHiddenFromClient,
@@ -1024,6 +1024,7 @@ export function BookingItemsPanel({
             item.kind === "flight" && flightSources
               ? missingFlightTicketNames(travelers, (flightDetails?.passengers as { first_name?: string; last_name?: string }[]) || [])
               : [];
+          const shortfall = item.kind === "flight" && flightSources ? flightPartyShortfall(item, flightSources, travelers) : null;
           const checkin = checkinByItem.get(item.id);
           const when =
             item.kind === "hotel" ? shortStayRange(item.start_at, item.end_at) : shortStayDay(item.start_at);
@@ -1193,6 +1194,11 @@ export function BookingItemsPanel({
                     className={`mt-0.5 h-4 w-4 shrink-0 text-muted transition ${openStep === item.id ? "rotate-180" : ""}`}
                   />
                 </button>
+                {shortfall ? (
+                  <p className="mt-1 text-xs font-semibold text-accent" data-alerte-billets="">
+                    {shortfall.reason}
+                  </p>
+                ) : null}
                 {missingTickets.length ? (
                   <p className="mt-1 text-xs font-semibold text-accent" data-billet-manquant="">
                     {missingTickets.map((name) => `billet manquant pour ${name}`).join(" · ")}

@@ -1,8 +1,8 @@
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { shownPersonName } from "./identity";
-import { flightNumbersAlign, type MatchableItem } from "./item-match";
+import { flightNumberParts, flightNumbersAlign, type MatchableItem } from "./item-match";
 import { isPlaceholderTraveler, namesReferToSamePerson, type PersonName } from "./person-match";
-import { ticketNumberDigits } from "./ticket-party";
+import { passengerIsInvented, ticketNumberDigits } from "./ticket-party";
 
 /**
  * Un e-ticket Air France (et d’autres) nomme le passager sur l’e-mail,
@@ -39,6 +39,25 @@ type StoredPerson = {
 };
 
 const PNR_TOKEN = /^[A-Z0-9]{5,8}$/;
+const NOT_A_PERSON = new Set([
+  "flt",
+  "end",
+  "cancellation",
+  "reroute",
+  "cancel",
+  "refund",
+  "tarif",
+  "class",
+  "classe",
+  "economy",
+  "economique",
+  "monsieur",
+  "madame",
+  "mme",
+  "mr",
+  "mrs",
+  "miss",
+]);
 
 function text(value: unknown) {
   return typeof value === "string" ? value.trim() : "";
@@ -96,18 +115,22 @@ function cardSeat(details: Record<string, unknown>) {
   return text(details.seat) || text(details.siege) || text(details.place);
 }
 
-/** Le billet couvre ce vol : même jour, même numéro ou même trajet, et le même PNR quand les deux l’ont. */
+/**
+ * Le billet couvre ce vol : même date, et même numéro de vol.
+ * Sans numéro, le même trajet et le même PNR quand les deux l’ont.
+ * L’ordre d’arrivée des mails ne change rien : deux PNR du même vol le même jour se rejoignent.
+ */
 export function flightPartyCovers(flight: MatchableItem, source: FlightPartySource) {
   const details = flight.details || {};
   const flightDay = dayOf(flight.start_at);
-  if (source.day && flightDay && source.day !== flightDay) return false;
-  const numberHit = flightNumbersAlign(text(details.flight_number), source.flightNumber);
+  if (!source.day || !flightDay || source.day !== flightDay) return false;
+  if (flightNumbersAlign(text(details.flight_number), source.flightNumber)) return true;
   const from = foldCode(text(details.from));
   const to = foldCode(text(details.to));
   const routeHit = Boolean(
     source.from && source.to && from && to && foldCode(source.from) === from && foldCode(source.to) === to
   );
-  if (!numberHit && !routeHit) return false;
+  if (!routeHit) return false;
   const flightPnrs = pnrTokens(`${flight.confirmation_ref || ""} ${text(details.pnr)}`);
   const sourcePnrs = pnrTokens(source.pnr || "");
   if (flightPnrs.size && sourcePnrs.size) {
@@ -129,6 +152,30 @@ function fillBlank(current: StoredPerson, incoming: StoredPerson) {
     current.first_name = incoming.first_name;
     current.last_name = incoming.last_name;
   }
+}
+
+function personToken(value: string) {
+  return value
+    .normalize("NFD")
+    .replace(/[\u0300-\u036f]/g, "")
+    .toLowerCase()
+    .replace(/[^a-z]/g, "");
+}
+
+/** Un code compagnie, un titre ou un mot de mail n’est pas un passager à ajouter. */
+function rejectIncomingPassenger(person: FlightPartyPerson, source: FlightPartySource) {
+  const first = text(person.first_name);
+  const last = text(person.last_name);
+  if (!first || !last) return true;
+  const firstToken = personToken(first);
+  const lastToken = personToken(last);
+  if (!firstToken || !lastToken) return true;
+  if (NOT_A_PERSON.has(firstToken) || NOT_A_PERSON.has(lastToken)) return true;
+  if (/(mr|mme|mrs)$/.test(firstToken) && firstToken.length > 3) return true;
+  const airlines = new Set<string>();
+  const prefix = flightNumberParts(source.flightNumber)?.prefix || "";
+  if (prefix.length === 2) airlines.add(prefix);
+  return passengerIsInvented({ first_name: first, last_name: last }, pnrTokens(source.pnr || ""), airlines);
 }
 
 function addPerson(rows: StoredPerson[], person: FlightPartyPerson, cabin: string, seat: string, ticket: string, alone: boolean) {
@@ -170,8 +217,9 @@ export function flightPassengerRows(flight: MatchableItem, sources: FlightPartyS
   if (partyRevised(details)) return rows;
   for (const source of sources) {
     if (!source.passengers.length || !flightPartyCovers(flight, source)) continue;
-    const alone = source.passengers.length === 1;
+    const alone = source.passengers.filter((person) => !rejectIncomingPassenger(person, source)).length === 1;
     for (const person of source.passengers) {
+      if (rejectIncomingPassenger(person, source)) continue;
       addPerson(rows, person, text(source.cabin), text(source.seat), text(source.ticketNumber), alone);
     }
   }
@@ -256,6 +304,98 @@ export function flightPartySourcesFromExtracts(extracts: unknown[]) {
   return extracts.flatMap((extract) => flightPartySourcesFromExtract(extract));
 }
 
+export type FlightPartyRepair = {
+  id: string;
+  details: Record<string, unknown>;
+  added: number;
+};
+
+/**
+ * Passagers à écrire sur les cartes. Seulement les personnes qui manquent.
+ * Le prix, le nombre de billets vendus et la visibilité ne sont pas dans ce plan.
+ * Une liste déjà révisée par une confirmation n’est pas rouverte.
+ */
+export function planFlightPartyRepair(
+  flights: (MatchableItem & { id?: string | null; lifecycle?: string | null })[],
+  sources: FlightPartySource[]
+): FlightPartyRepair[] {
+  const plan: FlightPartyRepair[] = [];
+  for (const flight of flights) {
+    if ((flight.kind || "") !== "flight" || !flight.id) continue;
+    if (flight.lifecycle === "cancelled" || flight.lifecycle === "superseded") continue;
+    const before = readPeople(flight.details?.passengers);
+    const after = flightPassengerRows(flight, sources);
+    const added = after.filter((person) => !before.some((row) => namesReferToSamePerson(row, person))).length;
+    if (!added) continue;
+    plan.push({ id: flight.id, details: flightPassengerDetails(flight, sources), added });
+  }
+  return plan;
+}
+
+export type FlightPartyShortfall = {
+  stored: number;
+  ticketed: number;
+  missing: string[];
+  reason: string;
+};
+
+/**
+ * La carte a moins de passagers que de voyageurs du dossier qui ont un billet pour ce vol.
+ * La raison nomme l’écart. Elle ne contient pas de numéro de billet.
+ */
+export function flightPartyShortfall(
+  flight: MatchableItem,
+  sources: FlightPartySource[],
+  travelers: { first_name?: string | null; last_name?: string | null }[]
+): FlightPartyShortfall | null {
+  const covering = sources.filter((source) => source.passengers.length && flightPartyCovers(flight, source));
+  const ticketed: string[] = [];
+  for (const traveler of travelers) {
+    const person = { first_name: text(traveler.first_name) || null, last_name: text(traveler.last_name) || null };
+    if (!person.first_name && !person.last_name) continue;
+    if (isPlaceholderTraveler(person.first_name, person.last_name)) continue;
+    const onTicket = covering.some((source) =>
+      source.passengers.some((row) => namesReferToSamePerson(person, asPerson(row)))
+    );
+    if (!onTicket) continue;
+    const name = shownPersonName(person);
+    if (name && !ticketed.includes(name)) ticketed.push(name);
+  }
+  if (!ticketed.length) return null;
+  const stored = readPeople(flight.details?.passengers);
+  const missing = ticketed.filter(
+    (name) => !stored.some((row) => namesReferToSamePerson(row, { first_name: name.split(" ")[0] || null, last_name: name.split(" ").slice(1).join(" ") || null }) || shownPersonName(row) === name)
+  );
+  const present = ticketed.length - missing.length;
+  if (present >= ticketed.length) return null;
+  const cardCount = stored.length;
+  const reason = `La carte liste ${cardCount} passager${cardCount > 1 ? "s" : ""}, mais ${ticketed.length} voyageur${ticketed.length > 1 ? "s" : ""} du dossier ${ticketed.length > 1 ? "ont" : "a"} un billet pour ce vol${missing.length ? ` : ${missing.join(", ")}` : ""}.`;
+  return { stored: cardCount, ticketed: ticketed.length, missing, reason };
+}
+
+/**
+ * Recopie sur chaque vol les passagers des mails déjà rattachés.
+ * Même vol, même date. Aucun doublon. Le prix et la visibilité ne bougent pas.
+ */
+export async function syncAttachedFlightParty(db: SupabaseClient, bookingId: string) {
+  const [{ data, error }, sources] = await Promise.all([
+    db
+      .from("crm_booking_items")
+      .select("id, kind, confirmation_ref, start_at, details, lifecycle")
+      .eq("booking_id", bookingId),
+    loadFlightPartySources(db, bookingId),
+  ]);
+  if (error || !sources) return { updated: 0, added: 0 };
+  const plan = planFlightPartyRepair((data || []) as (MatchableItem & { id: string; lifecycle?: string | null })[], sources);
+  let added = 0;
+  for (const row of plan) {
+    const { error: writeError } = await db.from("crm_booking_items").update({ details: row.details }).eq("id", row.id);
+    if (writeError) throw new Error("Passagers du vol non enregistrés.");
+    added += row.added;
+  }
+  return { updated: plan.length, added };
+}
+
 /** Extraits des mails déjà déposés sur le dossier. Null si la lecture échoue : on n’invente pas un billet manquant. */
 export async function loadFlightPartySources(db: SupabaseClient, bookingId: string): Promise<FlightPartySource[] | null> {
   const { data, error } = await db
@@ -263,7 +403,7 @@ export async function loadFlightPartySources(db: SupabaseClient, bookingId: stri
     .select("extract")
     .eq("created_booking_id", bookingId)
     .eq("status", "attached")
-    .limit(80);
+    .limit(400);
   if (error) return null;
   return flightPartySourcesFromExtracts((data || []).map((row) => (row as { extract?: unknown }).extract));
 }
