@@ -7,8 +7,9 @@ import { siteConfig } from "@/lib/site";
 import { agencyEmailHtml, escapeHtml } from "@/lib/crm/email-html";
 import { createEntryLink } from "@/lib/crm/entry-link";
 import type { CrmStaff } from "@/lib/crm/types";
-import { hasGoogleIdentity } from "@/lib/crm/agency-auth-policy";
+import { agencyGoogleMode, hasGoogleIdentity } from "@/lib/crm/agency-auth-policy";
 import {
+  agencyPasswordInviteBlock,
   colleagueUsesGoogle,
   googleColleagueCopy,
   colleagueAccessCopy,
@@ -245,6 +246,8 @@ export async function addColleague(
   if (earlyBlock) throw new StaffTeamError(earlyBlock, 409);
 
   if (colleagueUsesGoogle(role, email)) return addGoogleColleague(admin, { fullName, email, role }, origin);
+  const passwordBlock = agencyPasswordInviteBlock(role, email, agencyGoogleMode() === "enforce");
+  if (passwordBlock) throw new StaffTeamError(passwordBlock, 422);
 
   let linkType: "invite" | "recovery" = "invite";
   let generated = await admin.auth.admin.generateLink({
@@ -510,6 +513,8 @@ export async function resendColleagueAccess(staffId: string, origin: string) {
     const sent = await sendGoogleColleagueEmail(email, fullName, origin);
     return { delivered: sent.delivered, link: sent.link, google: true as const };
   }
+  const passwordBlock = agencyPasswordInviteBlock(role, email, agencyGoogleMode() === "enforce");
+  if (passwordBlock) throw new StaffTeamError(passwordBlock, 422);
 
   let generated = await admin.auth.admin.generateLink({ type: "recovery", email });
   if (generated.error) {

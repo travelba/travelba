@@ -36,6 +36,7 @@ import { isNativeAppUserAgent } from "@/lib/crm/native-portal";
 import { publicSupabaseEnv } from "@/lib/supabase/env";
 import { readVerifiedSession } from "@/lib/crm/verified-user";
 import { checkAgencySession } from "@/lib/crm/agency-session-guard";
+import { agencyLoginErrorCode } from "@/lib/crm/agency-auth-policy";
 
 export async function updateSession(request: NextRequest) {
   let supabaseResponse = NextResponse.next({ request });
@@ -145,16 +146,26 @@ export async function updateSession(request: NextRequest) {
   }
 
   if (isAdmin) {
-    // TB-04 : une session de rôle agence ouverte sans Google est journalisée (mode `log`, par défaut).
+    // TB-04 : une session de rôle agence ouverte sans Google est journalisée (mode `log`, par défaut)
+    // et refusée en mode `AGENCY_GOOGLE_ONLY=enforce`, comme une session Google de plus de 12 h.
     // `deskAccess.staff` ne vaut vrai que pour admin, manager, agent, comptable, lecture.
-    if (user && deskAccess.staff && !isAdminLogin && !prefetch) {
-      await checkAgencySession({
+    if (user && deskAccess.staff) {
+      const decision = await checkAgencySession({
         role: "agent",
         claims,
         appMetadata: user.app_metadata,
         userId: user.id,
         path: pathname,
       });
+      if (decision.verdict === "block") {
+        // La page de connexion s’affiche : elle ferme la session et explique pourquoi.
+        if (isAdminLogin) return seal(supabaseResponse);
+        const url = request.nextUrl.clone();
+        url.pathname = "/admin/login";
+        url.search = "";
+        url.searchParams.set("error", agencyLoginErrorCode(decision.reason));
+        return seal(NextResponse.redirect(url));
+      }
     }
     if (user && showPasswordSetup) {
       const url = request.nextUrl.clone();

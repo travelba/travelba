@@ -47,9 +47,9 @@ async function handle(request: Request, email: string) {
     });
     const userId = !error && data?.user?.id ? data.user.id : null;
     const { data: staff } = userId
-      ? await supabase.from("crm_staff").select("id").eq("auth_user_id", userId).maybeSingle()
+      ? await supabase.from("crm_staff").select("id, role").eq("auth_user_id", userId).maybeSingle()
       : { data: null };
-    if (staffResetDecision({ userId, staffId: staff?.id || null }) !== "send") {
+    if (staffResetDecision({ userId, staffId: staff?.id || null, role: staff?.role ?? null }) !== "send") {
       return NextResponse.json({ ok: true });
     }
     if (!data?.properties?.hashed_token) return NextResponse.json({ ok: true });

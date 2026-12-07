@@ -32,6 +32,16 @@ export function googleColleagueCopy() {
   };
 }
 
+/**
+ * TB-04 : en mode `enforce`, un collègue de l’agence n’est invité (ou relancé) que par Google :
+ * une adresse hors travelba.fr est refusée, plus de lien d’invitation ou de récupération.
+ */
+export function agencyPasswordInviteBlock(role: StaffRole, email: string | null | undefined, enforce: boolean) {
+  if (!enforce || role === "partner" || role === "ratehawk_cert") return null;
+  if (colleagueUsesGoogle(role, email)) return null;
+  return "L’équipe se connecte avec Google : indiquez l’adresse travelba.fr du collègue (bouton « Relier à Google »).";
+}
+
 /** TB-04 : rôle de l’agence avec une adresse du Workspace : il entre par Google, sans lien de mot de passe. */
 export function colleagueUsesGoogle(role: StaffRole, email: string | null | undefined) {
   if (role === "partner" || role === "ratehawk_cert") return false;

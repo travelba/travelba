@@ -11,6 +11,7 @@ import { PASSWORD_SETUP_COOKIE, needsClientOnboarding, withoutMustSetPassword } 
 import { createServiceClient } from "@/lib/supabase/admin";
 import { AGENCY_AUTH_COOKIE_MAX_AGE, AUTH_COOKIE_MAX_AGE, AUTH_COOKIE_OPTIONS, clientAuthCookieOptions } from "@/lib/supabase/cookie-options";
 import { publicSupabaseEnv } from "@/lib/supabase/env";
+import { AGENCY_GOOGLE_REQUIRED_MESSAGE, agencyGoogleMode, roleNeedsGoogle } from "@/lib/crm/agency-auth-policy";
 
 export const runtime = "nodejs";
 
@@ -61,6 +62,18 @@ export async function POST(request: Request) {
 
   const staff = await readActiveStaff(user.id);
   if (staff && staff.active === false) return jsonError("Cet accès est désactivé.", 403);
+  // TB-04 : en mode `enforce`, l’équipe n’entre plus par mot de passe. Partner et ratehawk_cert, si.
+  if (staff && agencyGoogleMode() === "enforce" && roleNeedsGoogle(staff.role)) {
+    await supabase.auth.signOut({ scope: "local" });
+    await recordAgencyJournal({
+      staffId: staff.id,
+      action: "login_failed",
+      entityType: "session",
+      summary: "Mot de passe refusé pour l’espace agence : Google obligatoire.",
+      path: "/api/auth/login",
+    });
+    return jsonError(AGENCY_GOOGLE_REQUIRED_MESSAGE, 403);
+  }
   if (staff) {
     const sessionId = sessionIdFromAccessToken(signed.data.session?.access_token);
     if (sessionId) {
@@ -141,17 +154,18 @@ function writeOptions(cookie: PendingCookie, secure: boolean, staff: boolean) {
   return clientAuthCookieOptions(secure);
 }
 
-async function readActiveStaff(userId: string): Promise<{ id: string; active: boolean } | null> {
+async function readActiveStaff(userId: string): Promise<{ id: string; active: boolean; role: string | null } | null> {
   try {
     const admin = createServiceClient({ allowPreview: true });
-    const first = await admin.from("crm_staff").select("id, active").eq("auth_user_id", userId).maybeSingle();
+    const first = await admin.from("crm_staff").select("id, active, role").eq("auth_user_id", userId).maybeSingle();
     if (!first.error && first.data) {
-      const row = first.data as { id: string; active?: boolean };
-      return { id: row.id, active: row.active !== false };
+      const row = first.data as { id: string; active?: boolean; role?: string | null };
+      return { id: row.id, active: row.active !== false, role: row.role ?? null };
     }
-    const second = await admin.from("crm_staff").select("id").eq("auth_user_id", userId).maybeSingle();
+    const second = await admin.from("crm_staff").select("id, role").eq("auth_user_id", userId).maybeSingle();
     if (second.error || !second.data) return null;
-    return { id: (second.data as { id: string }).id, active: true };
+    const row = second.data as { id: string; role?: string | null };
+    return { id: row.id, active: true, role: row.role ?? null };
   } catch {
     return null;
   }
