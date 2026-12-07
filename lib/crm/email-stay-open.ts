@@ -10,6 +10,12 @@ import {
 } from "@/lib/crm/email-flight-deposit";
 import { clientIsMailTraveler, hotelStayConflicts, stayDatesCompatible } from "@/lib/crm/email-match";
 import { isCancellationExtract, type BookingExtract } from "@/lib/crm/ingest-types";
+import {
+  openingForMail,
+  planReservationOpens,
+  sureClientId,
+  type ReservationMail,
+} from "@/lib/crm/reservation-open";
 
 type StayExtract = BookingExtract;
 
@@ -113,15 +119,7 @@ function flightStandIn(extract: StayExtract | null | undefined): StayExtract["it
 }
 
 function knownClientId(candidates: FlightAutoCandidate[]) {
-  const rows = candidates.filter((row) => {
-    if (!row.customer_id || row.booking_id) return false;
-    const reason = row.reason || "";
-    const score = row.score || 0;
-    if (score >= 100 && /e-mail du client/i.test(reason)) return true;
-    return score >= 92 && /nom et prénom|prénom et nom invers|accompagnant de/i.test(reason);
-  });
-  const ids = [...new Set(rows.map((row) => row.customer_id as string))];
-  return ids.length === 1 ? ids[0] : null;
+  return sureClientId(candidates);
 }
 
 const DATE_BOUND_REASON =
@@ -135,29 +133,71 @@ function compatibleOpenDossier(row: FlightAutoCandidate, extract: StayExtract) {
   return DATE_BOUND_REASON.test(reason);
 }
 
+export type StayAutoCreate =
+  | { customerId: string }
+  | {
+      provisional: {
+        firstName: string;
+        lastName: string;
+        verify: true;
+        travelers: { first_name: string; last_name: string }[];
+        suggestion: { customerId: string; label: string; score: number } | null;
+        refs: string[];
+      };
+    };
+
 /**
- * Un seul client connu, aucun dossier compatible : ouvrir un séjour caché.
- * Compatible : référence, PNR, ou dates qui se croisent ou sont proches.
- * Un client inconnu, un homonyme, ou plusieurs fiches identiques : rien.
+ * Client sûr, aucun dossier compatible : ouvrir un séjour caché sur sa fiche.
+ * Client inconnu ou incertain : ouvrir quand même, sur une fiche « client à vérifier ».
+ * Une fiche approchante (80–91) est suggérée, jamais choisie.
+ * Annulation, devis, identité, exemple ou vol déjà passé : rien.
  */
 export function decideStayAutoCreate(
   extract: StayExtract | null | undefined,
   candidates: FlightAutoCandidate[] | null | undefined,
-  context?: { receivedAt?: string | null; customer?: { first_name?: string | null; last_name?: string | null; usage_name?: string | null; email?: string | null } | null }
-): { customerId: string } | null {
+  context?: {
+    receivedAt?: string | null;
+    mailId?: string | null;
+    siblings?: ReservationMail[] | null;
+    customer?: { first_name?: string | null; last_name?: string | null; usage_name?: string | null; email?: string | null } | null;
+  }
+): StayAutoCreate | null {
   if (!extract || blockedStay(extract, context?.receivedAt)) return null;
   if (decideStayAutoAttach(extract, candidates, context)) return null;
   const rows = candidates || [];
   if (rows.some((row) => row.booking_id && (row.score || 0) >= 88)) return null;
   const customerId = knownClientId(rows);
-  if (!customerId) return null;
-  if (context?.customer && !clientIsMailTraveler(context.customer, extract)) return null;
-  if (
-    rows.some(
-      (row) => row.booking_id && row.customer_id === customerId && compatibleOpenDossier(row, extract)
-    )
-  ) {
-    return null;
+  if (customerId) {
+    if (context?.customer && !clientIsMailTraveler(context.customer, extract)) return null;
+    if (
+      rows.some(
+        (row) => row.booking_id && row.customer_id === customerId && compatibleOpenDossier(row, extract)
+      )
+    ) {
+      return null;
+    }
+    return { customerId };
   }
-  return { customerId };
+  const mailId = context?.mailId || "courant";
+  const current: ReservationMail = {
+    id: mailId,
+    receivedAt: context?.receivedAt,
+    extract,
+    candidates: rows,
+  };
+  const siblings = (context?.siblings || []).filter((mail) => mail.id !== mailId);
+  const opening = openingForMail(planReservationOpens([current, ...siblings]), mailId);
+  if (!opening || opening.action === "attach") return null;
+  if (opening.action === "open_known" && opening.customerId) return { customerId: opening.customerId };
+  if (opening.action !== "open_provisional") return null;
+  return {
+    provisional: {
+      firstName: opening.holder.first_name,
+      lastName: opening.holder.last_name,
+      verify: true,
+      travelers: opening.travelers,
+      suggestion: opening.suggestion,
+      refs: opening.refs,
+    },
+  };
 }

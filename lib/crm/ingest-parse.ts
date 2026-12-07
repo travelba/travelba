@@ -435,7 +435,7 @@ function parseTitledPassengers(text: string, out: TicketPassenger[], seen: Set<s
 /** « MARTIN/LEA MRS », « MARTIN/LEAMRS », ou « Passager : MARTIN/LEA ». */
 function parseSlashPassengers(text: string, out: TicketPassenger[], seen: Set<string>) {
   const re =
-    /\b([A-Z]{2,40})\/([A-Z]{2,40})(?![A-Z0-9])(?:\s+(MISS|MSTR|MME|MLLE|MRS|CHD|INF|MR|MS))?(?:\s+(\d{3})[-\s]?(\d{10}))?/g;
+    /\b([A-Z]{2,}(?:[ '\-][A-Z]{2,}){0,3})\/([A-Z]{2,}(?:[ '\-][A-Z]{2,}){0,3})(?![A-Z0-9])(?:\s+(MISS|MSTR|MME|MLLE|MRS|CHD|INF|MR|MS))?(?:\s+(\d{3})[-\s]?(\d{10}))?/g;
   for (const match of text.matchAll(re)) {
     if (isAirlinePnrPair(match[1] || "", match[2] || "")) continue;
     const ticket = match[4] && match[5] ? `${match[4]}${match[5]}` : ticketNumber(match[0]);

@@ -595,11 +595,11 @@ export async function refreshStaleFlightExtract(row: CrmEmailIngest) {
   return { extract: applyFreshFlightParse(current, fresh), reparsed: true };
 }
 
-/** Relance les suggestions, relit le parseur si besoin, et rattache un billet certain. */
-export async function rematchEmailIngestRow(row: CrmEmailIngest) {
+/** Relance les suggestions, relit le parseur si besoin, et ouvre ou rattache le séjour. */
+export async function rematchEmailIngestRow(row: CrmEmailIngest, siblings?: import("@/lib/crm/reservation-open").ReservationMail[]) {
   if (!row.extract) throw new Error("Extract introuvable");
   const refreshed = await refreshStaleFlightExtract(row);
-  const extract = reopenFalseSupplierCancellation(refreshed.extract, row.subject || "");
+  let extract = reopenFalseSupplierCancellation(refreshed.extract, row.subject || "");
   if (
     extract.document_status !== "identity" &&
     (isBookingCancellationLabel(row.label) ||
@@ -610,6 +610,15 @@ export async function rematchEmailIngestRow(row: CrmEmailIngest) {
     extract.document_status = "cancelled";
   }
   const admin = createServiceClient();
+  const { loadOpenReservationMails, openProvisionalStayFromMail, closeUnopenableReread } = await import(
+    "@/lib/crm/reservation-open-run"
+  );
+  const { repairExtractNames } = await import("@/lib/crm/reservation-open");
+  const context = siblings || (await loadOpenReservationMails(admin));
+  extract = repairExtractNames(
+    extract,
+    context.filter((mail) => mail.id !== row.id).map((mail) => mail.extract)
+  );
   const suggestions = await matchAndStoreExtract(admin, row.id, extract, row.warnings || [], row.attachments || []);
   let attached = false;
   if (!receivedTooOldForAutoAttach(row.received_at)) {
@@ -621,10 +630,24 @@ export async function rematchEmailIngestRow(row: CrmEmailIngest) {
         const result = await autoSettleStay(admin, { ...row, extract }, decision);
         attached = result.wrote;
       } else {
-        const create = decideStayAutoCreate(extract, suggestions.candidates, { receivedAt: row.received_at });
-        if (create) {
+        const create = decideStayAutoCreate(extract, suggestions.candidates, {
+          receivedAt: row.received_at,
+          mailId: row.id,
+          siblings: context,
+        });
+        if (create && "customerId" in create) {
           const result = await autoCreateStayFromMail(admin, { ...row, extract }, create.customerId);
           attached = result.wrote;
+        } else if (create) {
+          const result = await openProvisionalStayFromMail(admin, { ...row, extract }, create.provisional);
+          attached = result.wrote;
+        } else {
+          const { planReservationOpens, rereadShouldClose } = await import("@/lib/crm/reservation-open");
+          const plan = planReservationOpens([
+            { id: row.id, receivedAt: row.received_at, extract, candidates: suggestions.candidates },
+            ...context.filter((mail) => mail.id !== row.id),
+          ]);
+          if (rereadShouldClose(plan, row.id, extract, row.received_at)) await closeUnopenableReread(admin, row);
         }
       }
     } catch (err) {
@@ -693,10 +716,12 @@ export async function rematchStoredEmailIngest(limit = 8) {
     let attached = 0;
     let reparsed = 0;
     let failed = 0;
+    const { loadOpenReservationMails } = await import("@/lib/crm/reservation-open-run");
+    const siblings = await loadOpenReservationMails(admin);
     for (const row of rows) {
       if (stamp) await stampRematchAttempt(admin, row);
       try {
-        const result = await rematchEmailIngestRow(row);
+        const result = await rematchEmailIngestRow(row, siblings);
         rematched += 1;
         if (result.attached) attached += 1;
         if (result.reparsed) reparsed += 1;
@@ -909,7 +934,7 @@ export async function processEmailIngestRow(
     imageOnly: corpus.imageOnly,
   });
   warnings.push(...screened.warnings);
-  const extract = screened.extract;
+  let extract = screened.extract;
   if (
     extract.document_status !== "identity" &&
     (isBookingCancellationLabel(row.label) ||
@@ -917,6 +942,15 @@ export async function processEmailIngestRow(
   ) {
     extract.document_status = "cancelled";
   }
+  const { loadOpenReservationMails, openProvisionalStayFromMail, closeUnopenableReread } = await import(
+    "@/lib/crm/reservation-open-run"
+  );
+  const { repairExtractNames } = await import("@/lib/crm/reservation-open");
+  const siblings = await loadOpenReservationMails(admin);
+  extract = repairExtractNames(
+    extract,
+    siblings.filter((mail) => mail.id !== row.id).map((mail) => mail.extract)
+  );
   await admin.from("crm_email_ingest").update(basePatch).eq("id", row.id);
   const suggestions = await matchAndStoreExtract(admin, row.id, extract, warnings, stored);
   await copySuggestionOntoGrouped(admin, row.id, suggestions);
@@ -955,14 +989,28 @@ export async function processEmailIngestRow(
       console.error("[import] rattachement automatique non fait", err instanceof Error ? err.message : "");
     }
   } else {
-    const create = decideStayAutoCreate(extract, suggestions.candidates, { receivedAt });
-    if (create) {
-      try {
+    const create = decideStayAutoCreate(extract, suggestions.candidates, {
+      receivedAt,
+      mailId: row.id,
+      siblings,
+    });
+    try {
+      if (create && "customerId" in create) {
         const result = await autoCreateStayFromMail(admin, { ...row, extract, attachments: stored }, create.customerId);
         settled = result.wrote;
-      } catch (err) {
-        console.error("[import] création automatique non faite", err instanceof Error ? err.message : "");
+      } else if (create) {
+        const result = await openProvisionalStayFromMail(admin, { ...row, extract, attachments: stored }, create.provisional);
+        settled = result.wrote;
+      } else {
+        const { planReservationOpens, rereadShouldClose } = await import("@/lib/crm/reservation-open");
+        const plan = planReservationOpens([
+          { id: row.id, receivedAt, extract, candidates: suggestions.candidates },
+          ...siblings.filter((mail) => mail.id !== row.id),
+        ]);
+        if (rereadShouldClose(plan, row.id, extract, receivedAt)) await closeUnopenableReread(admin, row);
       }
+    } catch (err) {
+      console.error("[import] création automatique non faite", err instanceof Error ? err.message : "");
     }
   }
   if (!settled && !hasUsableFlight(extract) && !hasUsableHotel(extract)) {

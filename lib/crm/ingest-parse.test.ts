@@ -362,6 +362,15 @@ Distance 3 610,00 km
     const glued = parseTicketPassengers("MARTIN/LEAMRS");
     assert.equal(glued[0]?.first_name, "Lea");
     assert.equal(glued[0]?.last_name, "Martin");
+    const compound = parseTicketPassengers("COHEN ZARDI/BENJAMIN MR 057-2368656588");
+    assert.equal(compound[0]?.first_name, "Benjamin");
+    assert.equal(compound[0]?.last_name, "Cohen Zardi");
+    const eve = parseTicketPassengers("COHEN ZARDI/EVE BOUKOBZA");
+    assert.equal(eve[0]?.first_name, "Eve Boukobza");
+    assert.equal(eve[0]?.last_name, "Cohen Zardi");
+    const hyphen = parseTicketPassengers("COHEN-ZARDI/LOUIS MR");
+    assert.equal(hyphen[0]?.first_name, "Louis");
+    assert.equal(hyphen[0]?.last_name, "Cohen-Zardi");
     assert.equal(parseTicketPassengers("Référence du dossier compagnie AF/ABC123").length, 0);
     assert.equal(parseTicketPassengers("Référence du dossier compagnie AF/ZLFJIN, LY/ZLFJIN").length, 0);
     assert.equal(parseTicketPassengers("Référence du dossier compagnie AF/XETHOS").length, 0);

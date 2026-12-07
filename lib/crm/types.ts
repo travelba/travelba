@@ -202,6 +202,8 @@ export type CrmCustomer = {
   /** Le client a demandé l’arrêt. Les messages proactifs s’arrêtent. */
   whatsapp_opt_out_at?: string | null;
   stripe_customer_id: string | null;
+  /** Note interne. « Client à vérifier » : fiche ouverte depuis un mail sans client sûr. */
+  staff_note?: string | null;
   /** Badge / filtre admin — aucun effet côté espace client. */
   on_hold?: boolean;
   /** Espace client : aucun prix, aucun solde, aucune transaction. Défaut faux. L’agence seule l’écrit. */

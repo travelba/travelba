@@ -162,6 +162,7 @@ import {
 import { useMirror } from "@/lib/crm/use-mirror";
 import { adminAction } from "@/lib/crm/admin-action";
 import { TITLE_REVIEW_MARK } from "@/lib/crm/import-title";
+import { CLIENT_A_VERIFIER } from "@/lib/crm/client-review";
 
 function panelLoading(label: string) {
   return <p className="rounded-3xl bg-[#faf9f6] px-5 py-4 text-sm text-muted">{label}</p>;
@@ -1766,6 +1767,13 @@ export function BookingEditor({
                 <p className="mt-1 px-1.5">
                   <span className="rounded-full bg-[#C5A880]/30 px-2 py-0.5 text-[10px] font-bold uppercase tracking-wide text-[#0B192C]">
                     Titre à vérifier
+                  </span>
+                </p>
+              ) : null}
+              {(booking.notes_internal || "").includes(CLIENT_A_VERIFIER) || notesInternal.includes(CLIENT_A_VERIFIER) ? (
+                <p className="mt-1 px-1.5">
+                  <span className="rounded-full bg-[#C5A880]/30 px-2 py-0.5 text-[10px] font-bold uppercase tracking-wide text-[#0B192C]">
+                    Client à vérifier
                   </span>
                 </p>
               ) : null}
