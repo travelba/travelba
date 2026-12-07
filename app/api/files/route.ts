@@ -1,7 +1,10 @@
 import { NextResponse } from "next/server";
+import { staffAllows } from "@/lib/crm/agency-guard";
+import { recordAgencyJournal } from "@/lib/crm/agency-log";
 import { jsonError, requireCustomer, requireStaff } from "@/lib/crm/auth";
 import { clientDownloadSummary, downloadActivityPath, recordCustomerActivity } from "@/lib/crm/customer-activity";
 import { describeDownload, lookupDownloadPiece, recordStaffDownload } from "@/lib/crm/download-journal";
+import { authorizeStaffFile, classifyStaffFile, staffReadMode } from "@/lib/crm/staff-file-guard";
 import { exampleSessionEnabled } from "@/lib/crm/example-session";
 import { readExampleFile } from "@/lib/crm/example-store";
 import { safeFileName, signedCrmUrl, uploadCrmFile } from "@/lib/crm/files";
@@ -143,8 +146,25 @@ export async function GET(request: Request) {
 
   const staff = await requireStaff();
   if (!(staff instanceof NextResponse)) {
-    const download = url.searchParams.get("download") === "1" && url.searchParams.get("thumb") !== "1";
-    if (download) await recordStaffDownload(staff.staff.id, path, staff.supabase);
+    // Passeport et pièce d’identité : droit `passport_reveal`, aperçu compris. Toute lecture est journalisée.
+    const decision = await authorizeStaffFile(path, staffReadMode(url.searchParams), {
+      classify: (target) => classifyStaffFile(target, createServiceClient()),
+      mayRevealPassport: () => staffAllows(staff.staff, "passport_reveal"),
+      journal: ({ kind, mode }) =>
+        recordAgencyJournal({
+          staffId: staff.staff.id,
+          action: kind === "reveal" ? "reveal" : "view",
+          entityType: "document",
+          summary:
+            kind === "reveal"
+              ? `Lecture d’une pièce d’identité (${mode === "download" ? "téléchargement" : "aperçu"}). Le contenu n’est pas journalisé.`
+              : "Accès refusé à une pièce d’identité : droit passeport absent.",
+          sensitive: kind === "reveal" ? "passport_reveal" : null,
+          path: "/api/files",
+        }),
+      recordRead: () => recordStaffDownload(staff.staff.id, path, staff.supabase),
+    });
+    if (!decision.ok) return jsonError(decision.message, decision.status);
     return sendCrmFile(path, url);
   }
 
