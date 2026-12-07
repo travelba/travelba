@@ -848,7 +848,7 @@ export const MCP_TOOLS: ToolDef[] = [
     write: true,
     openWorld: true,
     description:
-      "Crée une carte Pliant sur le dossier (dossier_id ou reference), au nom indiqué (ex. Hôtel). Plafond total obligatoire, en euros par défaut. transactions : nombre d’achats, 1 par défaut. Par défaut, Visa Travel 3 % sans 3DS (PLIANT_TRAVEL_PURCHASING_VIRTUAL_VISA_300_N3D), pour les hôtels, le GDS et la plupart des commerçants voyage. trois_ds vrai demande le 3DS frictionless (PLIANT_TRAVEL_PURCHASING_VIRTUAL_VISA_300) : le 3DS seulement pour un commerçant qui l’exige, comme Ryanair. Si cette variante manque, la création est refusée. Sinon, si la carte sans 3DS n’est pas émissible, PLIANT_VIRTUAL_TRAVEL, puis une carte à usage unique (1 achat) ou une carte virtuelle. Jamais une config _CC. Le nombre est toujours envoyé sur une carte voyage, plafond total et montant d’un achat égal au plafond. La réponse donne card_config, et avertissement si les cartes voyage ne sont pas activées. Aucune restriction : ni devise, ni pays, ni commerçant, ni catégorie, ni mode d’acceptation. La carte reste rattachée au dossier : chaque débit s’y rapproche. Ne renvoie jamais le numéro ni le CVV. lire_carte_pliant, juste après, donne le numéro au jeton carte (TRAVELBA_MCP_CARD_TOKENS) et à une clé tbk_ qui a le droit Créer une carte Pliant. Le jeton général refuse. Jeton carte, ou clé tbk_ avec le droit Créer une carte Pliant. Sans confirmer, aperçu seulement : la carte n’est pas créée.",
+      "Crée une carte Pliant sur le dossier (dossier_id ou reference), au nom indiqué (ex. Hôtel). Plafond total obligatoire, en euros par défaut. transactions : nombre d’achats, 1 par défaut. Par défaut, Visa Travel 3 % sans 3DS (PLIANT_TRAVEL_PURCHASING_VIRTUAL_VISA_300_N3D), pour les hôtels, le GDS et la plupart des commerçants voyage. trois_ds vrai demande le 3DS frictionless (PLIANT_TRAVEL_PURCHASING_VIRTUAL_VISA_300) : le 3DS seulement pour un commerçant qui l’exige, comme Ryanair. Si cette variante manque, la création est refusée. Sinon, si la carte sans 3DS n’est pas émissible, PLIANT_VIRTUAL_TRAVEL, puis une carte à usage unique (1 achat) ou une carte virtuelle. Jamais une config _CC. Le nombre est toujours envoyé sur une carte voyage, plafond total et montant d’un achat égal au plafond. La réponse donne card_config, et avertissement si les cartes voyage ne sont pas activées. Aucune restriction : ni devise, ni pays, ni commerçant, ni catégorie, ni mode d’acceptation. La carte reste rattachée au dossier : chaque débit s’y rapproche. Ne renvoie jamais le numéro ni le CVV. lire_carte_pliant, juste après, donne le numéro au jeton carte, à une clé tbk_ qui a le droit Créer une carte Pliant, et au jeton général tant que TRAVELBA_MCP_GENERAL_CARDS n’est pas deny. Jeton carte, clé tbk_ avec le droit Créer une carte Pliant, ou jeton général en mode transition. Sans confirmer, aperçu seulement : la carte n’est pas créée.",
     input: {
       dossier_id: z.string().trim().max(80).optional().describe("Identifiant du dossier"),
       reference: z.string().trim().max(80).optional().describe("Référence du dossier, ex. TB-2026-0082"),
@@ -904,7 +904,7 @@ export const MCP_TOOLS: ToolDef[] = [
     openWorld: true,
     cardSecrets: true,
     description:
-      "Numéro, expiration, CVV et titulaire d’une carte Pliant du dossier, et de celle-là seulement. dossier_id ou reference, et carte_id s’il y a plusieurs cartes (celui de creer_carte_pliant). Rien n’est enregistré. Jeton TRAVELBA_MCP_CARD_TOKENS, ou clé tbk_ avec le droit Créer une carte Pliant. Le jeton général refuse. Sans ce droit, la clé refuse. Lecture seule.",
+      "Numéro, expiration, CVV et titulaire d’une carte Pliant du dossier, et de celle-là seulement. dossier_id ou reference, et carte_id s’il y a plusieurs cartes (celui de creer_carte_pliant). Rien n’est enregistré. Jeton TRAVELBA_MCP_CARD_TOKENS, clé tbk_ avec le droit Créer une carte Pliant, ou jeton général en mode transition. Sans ce droit, la clé refuse. Lecture seule.",
     input: {
       dossier_id: z.string().trim().max(80).optional().describe("Identifiant du dossier"),
       reference: z.string().trim().max(80).optional().describe("Référence du dossier"),
@@ -922,7 +922,7 @@ export const MCP_TOOLS: ToolDef[] = [
     write: true,
     openWorld: true,
     description:
-      "Gèle une carte virtuelle Pliant du dossier : elle ne peut plus payer, et le gel se retire. dossier_id ou reference, et carte_id s’il y a plusieurs cartes. debloquer vrai retire le gel (lock Pliant, pas une suppression). Le statut est enregistré sur le dossier. Ne renvoie pas le numéro. Jeton carte, ou clé tbk_ avec le droit Créer une carte Pliant. Le jeton général refuse.",
+      "Gèle une carte virtuelle Pliant du dossier : elle ne peut plus payer, et le gel se retire. dossier_id ou reference, et carte_id s’il y a plusieurs cartes. debloquer vrai retire le gel (lock Pliant, pas une suppression). Le statut est enregistré sur le dossier. Ne renvoie pas le numéro. Jeton carte, clé tbk_ avec le droit Créer une carte Pliant, ou jeton général en mode transition (TRAVELBA_MCP_GENERAL_CARDS différent de deny).",
     input: {
       dossier_id: z.string().trim().max(80).optional().describe("Identifiant du dossier"),
       reference: z.string().trim().max(80).optional().describe("Référence du dossier, ex. TB-2026-0088"),

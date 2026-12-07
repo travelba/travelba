@@ -4,6 +4,42 @@ import { isPersonalApiKey } from "./mcp-api-key";
 import { isVercelPreview, productionOnlySecret } from "./preview-secrets";
 import { secretEquals } from "./secret-equals";
 
+/**
+ * Cartes Pliant et jeton général (TB-03). Transition sans coupure :
+ * - `legacy` (défaut, variable absente ou `legacy`) : le jeton général garde la création, le gel et la lecture
+ *   du numéro, comme avant, avec un avertissement dans les logs à chaque usage ;
+ * - `deny` : le jeton général n’ouvre plus aucune carte. Seuls un jeton de `TRAVELBA_MCP_CARD_TOKENS`
+ *   et une clé `tbk_` qui a « Créer une carte Pliant » les ouvrent.
+ * À passer sur `deny` une fois l’assistant branché sur un jeton carte.
+ */
+export function generalCardsMode(): "legacy" | "deny" {
+  return (process.env.TRAVELBA_MCP_GENERAL_CARDS || "").trim().toLowerCase() === "deny" ? "deny" : "legacy";
+}
+
+/** Vrai pour le jeton général (acteur réservé `mcp`, ni jeton nommé ni clé nominative) qui garde les cartes en mode transition. */
+export function isGeneralTokenCardAccess(access: McpAccess) {
+  return access.actor === "mcp" && !access.staff && access.cards !== true;
+}
+
+const warnedGeneralCards = new Map<string, number>();
+
+/** Pour les tests : relance l’avertissement. */
+export function resetGeneralCardWarnings() {
+  warnedGeneralCards.clear();
+}
+
+/** Trace non secrète : le jeton général sert encore aux cartes. Une ligne par action et par minute et par instance. */
+export function noteGeneralCardAccess(access: McpAccess, action: "creation" | "lecture" | "blocage") {
+  if (!isGeneralTokenCardAccess(access)) return;
+  const now = Date.now();
+  const last = warnedGeneralCards.get(action) ?? 0;
+  if (now - last < 60_000) return;
+  warnedGeneralCards.set(action, now);
+  console.warn(
+    `[mcp] carte (${action}) avec le jeton général, mode transition. Brancher l’assistant sur un jeton de TRAVELBA_MCP_CARD_TOKENS puis fixer TRAVELBA_MCP_GENERAL_CARDS=deny.`
+  );
+}
+
 /** Jeton du MCP Grok Bot. Vide sur une preview, même si la variable est encore là. */
 export function mcpSecret() {
   return productionOnlySecret(process.env.TRAVELBA_MCP_TOKEN);
@@ -30,13 +66,12 @@ export type McpAccess = {
   /** Jeton cité dans `TRAVELBA_MCP_CARD_TOKENS`. Ce n’est pas le droit de lecture à lui seul. */
   cards?: boolean;
   /**
-   * Créer ou geler une carte. Vrai pour un jeton carte (`TRAVELBA_MCP_CARD_TOKENS`)
-   * et une clé `tbk_` dont le membre a `create_pliant_card`. Jamais pour le jeton général.
+   * Créer ou geler une carte. Vrai pour un jeton carte, une clé `tbk_` dont le membre a `create_pliant_card`,
+   * et le jeton général seulement en mode transition (`TRAVELBA_MCP_GENERAL_CARDS` différent de `deny`).
    */
   cards_create?: boolean;
   /**
-   * Lire le numéro, l’expiration et le CVV. Vrai pour un jeton carte (`TRAVELBA_MCP_CARD_TOKENS`)
-   * et une clé `tbk_` dont le membre a `create_pliant_card`. Jamais pour le jeton général.
+   * Lire le numéro, l’expiration et le CVV. Mêmes règles que `cards_create`.
    */
   cards_read?: boolean;
   /** Présent seulement pour une clé nominative. Les jetons d’environnement n’ont pas de collègue. */
@@ -98,7 +133,8 @@ function matchingGrant(authorizationHeader: string | null | undefined, grants: N
 }
 
 /**
- * Jeton général : CRM, sans aucun accès aux cartes Pliant (ni création, ni gel, ni numéro).
+ * Jeton général : CRM, plus création, gel et lecture du numéro tant que `TRAVELBA_MCP_GENERAL_CARDS`
+ * n’est pas `deny` (voir `generalCardsMode`).
  * Un jeton passeport ne lit ni ne crée les cartes. Un jeton carte lit le numéro.
  * Le même secret dans les deux variables ouvre les deux.
  */
@@ -117,7 +153,8 @@ export function mcpAccessFromAuthorization(authorizationHeader: string | null | 
     });
   }
   if (cronAuthorized(authorizationHeader, mcpSecret())) {
-    return Object.freeze({ actor: "mcp", passport: false, cards: false, cards_create: false, cards_read: false });
+    const open = generalCardsMode() === "legacy";
+    return Object.freeze({ actor: "mcp", passport: false, cards: false, cards_create: open, cards_read: open });
   }
   return null;
 }
