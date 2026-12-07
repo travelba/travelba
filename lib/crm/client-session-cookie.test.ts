@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { serialize } from "cookie";
 import { NextResponse } from "next/server";
-import { AUTH_COOKIE_MAX_AGE, AUTH_COOKIE_OPTIONS, clientAuthCookieOptions } from "../supabase/cookie-options";
+import { AGENCY_AUTH_COOKIE_MAX_AGE, AUTH_COOKIE_MAX_AGE, AUTH_COOKIE_OPTIONS, clientAuthCookieOptions } from "../supabase/cookie-options";
 import {
   CLIENT_SESSION_REFRESH_WINDOW_SECONDS,
   accessTimingFromCookies,
@@ -33,9 +33,11 @@ function sessionCookie(name: string, role: string, timing: { iat: number; exp: n
   return { name, value: `base64-${Buffer.from(session).toString("base64url")}` };
 }
 
-test("le cookie agence reste lisible par le navigateur, 400 jours", () => {
-  assert.equal(AUTH_COOKIE_OPTIONS.maxAge, AUTH_COOKIE_MAX_AGE);
-  assert.equal(AUTH_COOKIE_OPTIONS.maxAge, 400 * 24 * 60 * 60);
+test("le cookie agence reste lisible par le navigateur, 12 heures (TB-04)", () => {
+  // TB-04 : la session agence ne vit plus 400 jours. Le client garde 400 jours.
+  assert.equal(AUTH_COOKIE_OPTIONS.maxAge, AGENCY_AUTH_COOKIE_MAX_AGE);
+  assert.equal(AUTH_COOKIE_OPTIONS.maxAge, 12 * 60 * 60);
+  assert.equal(AUTH_COOKIE_MAX_AGE, 400 * 24 * 60 * 60);
   assert.equal(AUTH_COOKIE_OPTIONS.sameSite, "lax");
   assert.equal(AUTH_COOKIE_OPTIONS.path, "/");
   assert.equal("httpOnly" in AUTH_COOKIE_OPTIONS, false);
@@ -134,7 +136,7 @@ test("la déconnexion efface le cookie HttpOnly", () => {
 test("le mot de passe navigateur n’écrit pas de date, le serveur oui", () => {
   const now = Date.parse("2026-11-01T18:00:00.000Z");
   const browser = serialize("sb-ref-auth-token", "session", AUTH_COOKIE_OPTIONS);
-  assert.match(browser, /Max-Age=34560000/);
+  assert.match(browser, /Max-Age=43200/);
   assert.doesNotMatch(browser, /Expires=/i);
   assert.doesNotMatch(browser, /Secure/i);
   assert.doesNotMatch(browser, /HttpOnly/i);
