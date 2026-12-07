@@ -87,6 +87,26 @@ export function googleSignInAt(amr: AuthMethod[]) {
   return latest;
 }
 
+/**
+ * Accès par jeton ou machine : JAMAIS soumis au contrôle Google ni à la durée de session agence.
+ * - `/api/mcp` : serveur MCP du CRM (Grok Bot), jetons MCP d’environnement et clés `tbk_` ;
+ * - `/api/cron` : tâches planifiées (secret cron) ;
+ * - `/api/webhooks`, `/api/whatsapp` : appels signés des fournisseurs.
+ * Le contrôle Google ne vise que les sessions navigateur (cookie Supabase) de l’agence.
+ */
+export const TOKEN_AUTH_PATH_PREFIXES = ["/api/mcp", "/api/cron", "/api/webhooks", "/api/whatsapp"] as const;
+
+export function isTokenAuthPath(pathname: string | null | undefined) {
+  const path = (pathname || "").split("?")[0];
+  return TOKEN_AUTH_PATH_PREFIXES.some((prefix) => path === prefix || path.startsWith(`${prefix}/`));
+}
+
+/** Le contrôle Google s’applique : session navigateur (cookie) sur une route qui n’est pas un accès par jeton. */
+export function googleCheckApplies(input: { path?: string | null; authorization?: string | null }) {
+  if (isTokenAuthPath(input.path)) return false;
+  return true;
+}
+
 export type AgencySessionReason = "non_google" | "expired";
 
 export type AgencySessionDecision =
@@ -105,9 +125,12 @@ export function agencySessionDecision(input: {
   mode?: AgencyGoogleMode;
   nowSeconds?: number;
   maxSeconds?: number;
+  /** Chemin demandé : un accès par jeton (MCP, `tbk_`, cron, webhooks) n’est jamais contrôlé. */
+  path?: string | null;
 }): AgencySessionDecision {
   const mode = input.mode ?? agencyGoogleMode();
   if (mode === "off" || !roleNeedsGoogle(input.role)) return { verdict: "allow", reason: null };
+  if (input.path != null && !googleCheckApplies({ path: input.path })) return { verdict: "allow", reason: null };
   if (!isGoogleSession({ amr: input.amr, appMetadata: input.appMetadata })) {
     return mode === "enforce" ? { verdict: "block", reason: "non_google" } : { verdict: "log", reason: "non_google" };
   }

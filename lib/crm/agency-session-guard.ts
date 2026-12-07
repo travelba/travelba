@@ -34,6 +34,7 @@ export async function checkAgencySession(input: {
     role: input.role,
     amr: authMethodsFromClaims(input.claims),
     appMetadata: input.appMetadata,
+    path: input.path,
   });
   if (decision.reason === "non_google") {
     const sessionId = typeof input.claims?.session_id === "string" ? input.claims.session_id : "none";
