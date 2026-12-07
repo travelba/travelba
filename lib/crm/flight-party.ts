@@ -325,7 +325,7 @@ export function planFlightPartyRepair(
     if (flight.lifecycle === "cancelled" || flight.lifecycle === "superseded") continue;
     const before = readPeople(flight.details?.passengers);
     const after = flightPassengerRows(flight, sources);
-    const added = after.filter((person) => !before.some((row) => namesReferToSamePerson(row, person))).length;
+    const added = after.filter((person) => !before.some((row) => namesReferToSamePerson(asPerson(row), asPerson(person)))).length;
     if (!added) continue;
     plan.push({ id: flight.id, details: flightPassengerDetails(flight, sources), added });
   }
@@ -364,7 +364,7 @@ export function flightPartyShortfall(
   if (!ticketed.length) return null;
   const stored = readPeople(flight.details?.passengers);
   const missing = ticketed.filter(
-    (name) => !stored.some((row) => namesReferToSamePerson(row, { first_name: name.split(" ")[0] || null, last_name: name.split(" ").slice(1).join(" ") || null }) || shownPersonName(row) === name)
+    (name) => !stored.some((row) => namesReferToSamePerson(asPerson(row), { first_name: name.split(" ")[0] || null, last_name: name.split(" ").slice(1).join(" ") || null }) || shownPersonName(asPerson(row)) === name)
   );
   const present = ticketed.length - missing.length;
   if (present >= ticketed.length) return null;
