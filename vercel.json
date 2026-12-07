@@ -92,7 +92,7 @@
     },
     {
       "path": "/api/cron/hotel-fiche-photos",
-      "schedule": "23 6 * * *"
+      "schedule": "20 6 * * *"
     }
   ]
 }
