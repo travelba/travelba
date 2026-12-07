@@ -3,7 +3,7 @@ import test from "node:test";
 import { parisIsoDate } from "./hotel-arrival";
 import { PLIANT_TRAVEL_PURCHASING_VIRTUAL_VISA_300 } from "./pliant-controls";
 import { bookingCardValidity } from "./manual-stay-card";
-import { runWithMcpAccess } from "./mcp-auth";
+import { mcpAccessFromAuthorization, runWithMcpAccess } from "./mcp-auth";
 import { blockPliantCard, createPliantCard, readPliantCard, type CardDeps } from "./mcp-pliant-card";
 import { McpReadError } from "./mcp-passport";
 import { McpWriteError } from "./mcp-write";
@@ -381,7 +381,7 @@ test("un nombre de transactions invalide n’émet pas la carte", async () => {
   assert.equal(state.audits[0]?.outcome, "invalide");
 });
 
-test("le jeton général et une clé tbk_ autorisée lisent la carte ; sans le droit, refus", async () => {
+test("un jeton carte et une clé tbk_ autorisée lisent la carte ; sans le droit, refus", async () => {
   const state = baseState();
   await assert.rejects(
     () =>
@@ -391,7 +391,7 @@ test("le jeton général et une clé tbk_ autorisée lisent la carte ; sans le d
     (err: unknown) => err instanceof McpWriteError && /pas autorisé/.test(err.message)
   );
   const created = await runWithMcpAccess(
-    { actor: "mcp", passport: false, cards: false, cards_create: true, cards_read: true },
+    CARDS,
     () => createPliantCard({ dossier_id: BOOKING, nom: "Visa", plafond: 10 }, fakeAdmin(state), deps(state))
   );
   if (!("cree" in created) || !created.cree) assert.fail("carte non créée");
@@ -403,7 +403,7 @@ test("le jeton général et une clé tbk_ autorisée lisent la carte ; sans le d
   assert.equal(state.issued.length, 1);
   assert.equal(state.audits[0]?.actor, "amadeus");
   assert.equal(state.audits[0]?.outcome, "refuse");
-  assert.equal(state.audits.at(-1)?.actor, "mcp");
+  assert.equal(state.audits.at(-1)?.actor, "cartes");
   assert.equal(state.audits.at(-1)?.outcome, "ok");
   assert.equal(JSON.stringify(state.audits).includes(PAN), false);
 
@@ -427,7 +427,7 @@ test("le jeton général et une clé tbk_ autorisée lisent la carte ; sans le d
   assert.equal(state.issued.length, 1);
 
   const revealed = await runWithMcpAccess(
-    { actor: "mcp", passport: false, cards: false, cards_create: true, cards_read: true },
+    CARDS,
     () => readPliantCard({ dossier_id: BOOKING }, fakeAdmin(state), deps(state))
   );
   if (!("pan" in revealed)) assert.fail("lecture");
@@ -435,7 +435,7 @@ test("le jeton général et une clé tbk_ autorisée lisent la carte ; sans le d
   assert.equal(revealed.expiration, "06/28");
   assert.equal(revealed.cvv, CVV);
   assert.equal(revealed.titulaire, "Camille Martin");
-  assert.equal(state.audits.at(-1)?.actor, "mcp");
+  assert.equal(state.audits.at(-1)?.actor, "cartes");
   assert.equal(state.audits.at(-1)?.kind, "reveal");
   assert.equal(state.audits.at(-1)?.outcome, "ok");
   assert.equal(JSON.stringify(state.audits).includes(PAN), false);
@@ -483,13 +483,13 @@ test("le jeton général et une clé tbk_ autorisée lisent la carte ; sans le d
   assert.equal(JSON.stringify(state.audits).includes(CVV), false);
 
   const blocked = await runWithMcpAccess(
-    { actor: "mcp", passport: false, cards: false, cards_create: true, cards_read: true },
+    CARDS,
     () => blockPliantCard({ dossier_id: BOOKING }, fakeAdmin(state), deps(state))
   );
   if (!("bloquee" in blocked) || !blocked.bloquee) assert.fail("carte non gelée");
   assert.equal("pan" in blocked, false);
   assert.equal("cvv" in blocked, false);
-  assert.equal(state.audits.at(-1)?.actor, "mcp");
+  assert.equal(state.audits.at(-1)?.actor, "cartes");
   assert.equal(state.audits.at(-1)?.kind, "blocage");
 });
 
@@ -846,4 +846,60 @@ test("creer_carte_pliant renvoie le cardConfig réellement émis", async () => {
   assert.equal(value.card_config, "PLIANT_VIRTUAL_TRAVEL");
   assert.match(String(value.avertissement), /3DS possible/);
   assert.equal("pan" in value, false);
+});
+
+test("TB-03 : le jeton général est refusé sur créer, lire et geler une carte ; le jeton carte passe", async () => {
+  const saved = {
+    general: process.env.TRAVELBA_MCP_TOKEN,
+    cards: process.env.TRAVELBA_MCP_CARD_TOKENS,
+    vercel: process.env.VERCEL_ENV,
+  };
+  delete process.env.VERCEL_ENV;
+  process.env.TRAVELBA_MCP_TOKEN = "general-token-value-0123";
+  process.env.TRAVELBA_MCP_CARD_TOKENS = "cartes:card-token-value-0123";
+  try {
+    const general = mcpAccessFromAuthorization("Bearer general-token-value-0123");
+    const cardToken = mcpAccessFromAuthorization("Bearer card-token-value-0123");
+    if (!general || !cardToken) assert.fail("jetons non reconnus");
+
+    const state = baseState();
+    state.cards.push(card());
+    await assert.rejects(
+      () => runWithMcpAccess(general, () => readPliantCard({ dossier_id: BOOKING }, fakeAdmin(state), deps(state))),
+      (err: unknown) => err instanceof McpReadError && /pas autorisé/.test(err.message)
+    );
+    assert.equal(state.order.filter((step) => step === "secrets").length, 0);
+    assert.equal(state.audits.at(-1)?.actor, "mcp");
+    assert.equal(state.audits.at(-1)?.outcome, "refuse");
+    await assert.rejects(
+      () =>
+        runWithMcpAccess(general, () =>
+          createPliantCard({ dossier_id: BOOKING, nom: "Visa", plafond: 10 }, fakeAdmin(state), deps(state))
+        ),
+      (err: unknown) => err instanceof McpWriteError && /pas autorisé/.test(err.message)
+    );
+    await assert.rejects(
+      () => runWithMcpAccess(general, () => blockPliantCard({ dossier_id: BOOKING }, fakeAdmin(state), deps(state))),
+      (err: unknown) => err instanceof McpWriteError && /pas autorisé/.test(err.message)
+    );
+    assert.equal(state.issued.length, 0);
+    assert.equal(JSON.stringify(state.audits).includes(PAN), false);
+
+    const allowed = await runWithMcpAccess(cardToken, () =>
+      readPliantCard({ dossier_id: BOOKING }, fakeAdmin(state), deps(state))
+    );
+    if (!("pan" in allowed)) assert.fail("le jeton carte doit lire");
+    assert.equal(allowed.pan, PAN);
+    assert.equal(state.audits.at(-1)?.actor, "cartes");
+    assert.equal(state.audits.at(-1)?.outcome, "ok");
+  } finally {
+    for (const [key, value] of [
+      ["TRAVELBA_MCP_TOKEN", saved.general],
+      ["TRAVELBA_MCP_CARD_TOKENS", saved.cards],
+      ["VERCEL_ENV", saved.vercel],
+    ] as const) {
+      if (value === undefined) delete process.env[key];
+      else process.env[key] = value;
+    }
+  }
 });

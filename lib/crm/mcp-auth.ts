@@ -30,13 +30,13 @@ export type McpAccess = {
   /** Jeton cité dans `TRAVELBA_MCP_CARD_TOKENS`. Ce n’est pas le droit de lecture à lui seul. */
   cards?: boolean;
   /**
-   * Créer ou geler une carte. Vrai pour le jeton général, un jeton carte,
-   * et une clé `tbk_` dont le membre a `create_pliant_card`.
+   * Créer ou geler une carte. Vrai pour un jeton carte (`TRAVELBA_MCP_CARD_TOKENS`)
+   * et une clé `tbk_` dont le membre a `create_pliant_card`. Jamais pour le jeton général.
    */
   cards_create?: boolean;
   /**
-   * Lire le numéro, l’expiration et le CVV. Vrai pour le jeton général, un jeton carte,
-   * et une clé `tbk_` dont le membre a `create_pliant_card`.
+   * Lire le numéro, l’expiration et le CVV. Vrai pour un jeton carte (`TRAVELBA_MCP_CARD_TOKENS`)
+   * et une clé `tbk_` dont le membre a `create_pliant_card`. Jamais pour le jeton général.
    */
   cards_read?: boolean;
   /** Présent seulement pour une clé nominative. Les jetons d’environnement n’ont pas de collègue. */
@@ -98,7 +98,7 @@ function matchingGrant(authorizationHeader: string | null | undefined, grants: N
 }
 
 /**
- * Jeton général : CRM, création, gel et lecture du numéro.
+ * Jeton général : CRM, sans aucun accès aux cartes Pliant (ni création, ni gel, ni numéro).
  * Un jeton passeport ne lit ni ne crée les cartes. Un jeton carte lit le numéro.
  * Le même secret dans les deux variables ouvre les deux.
  */
@@ -117,7 +117,7 @@ export function mcpAccessFromAuthorization(authorizationHeader: string | null | 
     });
   }
   if (cronAuthorized(authorizationHeader, mcpSecret())) {
-    return Object.freeze({ actor: "mcp", passport: false, cards: false, cards_create: true, cards_read: true });
+    return Object.freeze({ actor: "mcp", passport: false, cards: false, cards_create: false, cards_read: false });
   }
   return null;
 }

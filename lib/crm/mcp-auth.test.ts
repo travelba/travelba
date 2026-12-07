@@ -78,8 +78,8 @@ test("a named passport token is a separate grant", () => {
       actor: "mcp",
       passport: false,
       cards: false,
-      cards_create: true,
-      cards_read: true,
+      cards_create: false,
+      cards_read: false,
     });
     assert.equal(mcpAuthorized("Bearer ticketing-token-ok"), true);
     assert.equal(mcpAccessFromAuthorization("Bearer nope"), null);
@@ -101,8 +101,8 @@ test("passport grants ignore a short secret, the name mcp, and the general token
       actor: "mcp",
       passport: false,
       cards: false,
-      cards_create: true,
-      cards_read: true,
+      cards_create: false,
+      cards_read: false,
     });
   }, "amadeus:short,mcp:ticketing-token-ok,copie:general-token-value");
 });
@@ -165,8 +165,8 @@ test("une clé nominative est acceptée après les jetons d’environnement, et 
       actor: "mcp",
       passport: false,
       cards: false,
-      cards_create: true,
-      cards_read: true,
+      cards_create: false,
+      cards_read: false,
     });
     assert.deepEqual(await resolveMcpAccess(`Bearer ${issued.token}`, async () => staff), staff);
     assert.equal(await resolveMcpAccess(`Bearer ${issued.token}`, async () => null), null);
@@ -195,3 +195,24 @@ function withEnvAsync(
     else process.env.TRAVELBA_MCP_TOKEN = previousToken;
   });
 }
+
+test("TB-03 : le jeton général n’ouvre jamais les cartes, un jeton carte oui", () => {
+  withEnv(
+    undefined,
+    "general-token-value",
+    () => {
+      const general = mcpAccessFromAuthorization("Bearer general-token-value");
+      assert.equal(general?.actor, "mcp");
+      assert.equal(general?.cards, false);
+      assert.equal(general?.cards_create, false);
+      assert.equal(general?.cards_read, false);
+      const card = mcpAccessFromAuthorization("Bearer card-token-value!!");
+      assert.equal(card?.actor, "cartes");
+      assert.equal(card?.cards, true);
+      assert.equal(card?.cards_create, true);
+      assert.equal(card?.cards_read, true);
+    },
+    undefined,
+    "cartes:card-token-value!!"
+  );
+});
