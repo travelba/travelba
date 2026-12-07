@@ -1,4 +1,5 @@
 import { shownPersonName } from "./identity";
+import { ticketNumberDigits } from "./ticket-party";
 import type { BookingExtract } from "./ingest-types";
 import {
   firstNameOnlyMatches,
@@ -68,6 +69,7 @@ type TravelerDraft = {
   seats: Set<string>;
   coaches: Set<string>;
   classes: Set<string>;
+  tickets: Set<string>;
 };
 
 function shortDetail(value: unknown) {
@@ -241,6 +243,7 @@ export function stampRailPassengerSeats(details: Record<string, unknown> | null 
  * La voiture de la carte s’applique à tout le groupe quand le voyageur n’en a pas.
  * Une chaîne `places` (« Prénom [Nom] 320, … ») remplit la place manquante.
  * Une personne seule reprend aussi le siège ou la classe de la carte.
+ * Le numéro de billet (13 chiffres) s’affiche quand il est écrit pour cette personne.
  */
 export function ticketTravelerFaces(details: Record<string, unknown> | null | undefined): TicketTravelerFace[] {
   const rows = details?.passengers;
@@ -257,15 +260,17 @@ export function ticketTravelerFaces(details: Record<string, unknown> | null | un
     if (!name) continue;
     let draft = drafts.find((person) => sameShownName(person.name, name));
     if (!draft) {
-      draft = { name, first, last, seats: new Set(), coaches: new Set(), classes: new Set() };
+      draft = { name, first, last, seats: new Set(), coaches: new Set(), classes: new Set(), tickets: new Set() };
       drafts.push(draft);
     }
     const seat = readShort(record, ["seat", "siege", "place"]);
     const coach = readShort(record, ["voiture", "coach"]);
     const classe = readShort(record, ["cabin", "classe", "travel_class"]);
+    const ticket = ticketNumberDigits(record.ticket_number);
     if (seat) draft.seats.add(seat);
     if (coach) draft.coaches.add(coach);
     if (classe) draft.classes.add(classe);
+    if (ticket) draft.tickets.add(ticket);
   }
   const card = details || {};
   const people = drafts.map((draft) => ({
@@ -275,6 +280,7 @@ export function ticketTravelerFaces(details: Record<string, unknown> | null | un
     seat: onlyValue(draft.seats),
     coach: onlyValue(draft.coaches),
     classe: onlyValue(draft.classes),
+    ticket: onlyValue(draft.tickets),
   }));
   fillSeatsFromPlaces(people, card.places);
   const cardCoach = readShort(card, ["voiture", "coach"]);
@@ -292,7 +298,7 @@ export function ticketTravelerFaces(details: Record<string, unknown> | null | un
     const place = [person.coach ? coachLabel(person.coach) : "", person.seat ? seatLabel(person.seat) : ""]
       .filter(Boolean)
       .join(" · ");
-    const detail = [place, person.classe ? classLabel(person.classe) : ""].filter(Boolean).join(" · ");
+    const detail = [place, person.classe ? classLabel(person.classe) : "", person.ticket || ""].filter(Boolean).join(" · ");
     return { name: person.name, initials: initialsOf(person.name), detail: detail || null };
   });
 }

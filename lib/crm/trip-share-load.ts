@@ -3,6 +3,7 @@ import "server-only";
 import { cache } from "react";
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { piecesActives } from "@/lib/crm/dossier-piece";
+import { loadFlightPartySources, withFlightPartyPassengers } from "@/lib/crm/flight-party";
 import { carnetVisible } from "@/lib/crm/carnet";
 import { createServiceClient } from "@/lib/supabase/admin";
 import type { CrmBooking, CrmBookingDocument, CrmBookingItem } from "@/lib/crm/types";
@@ -48,7 +49,7 @@ export const loadPublishedTripShare = cache(async (code: string): Promise<Publis
         tripShareAllowsPath(doc.storage_path, booking, [doc])
     )
     .filter((doc) => (hidePrices ? !isClientInvoiceDocument(doc) : true));
-  const shared = publicTripItems(items);
+  const shared = withFlightPartyPassengers(publicTripItems(items), await loadFlightPartySources(admin, booking.id));
   return {
     booking,
     items: hidePrices ? shared.map((item) => stripClientMoneyItem(item)) : shared,

@@ -751,6 +751,7 @@ export type FlightPassengerRow = {
   ticket_number?: string;
   seat?: string;
   voiture?: string;
+  cabin?: string;
 };
 
 function passengerTokens(person: { first_name?: string; last_name?: string }) {
@@ -766,6 +767,9 @@ function readPassenger(value: unknown): FlightPassengerRow | null {
     ticket_number?: unknown;
     seat?: unknown;
     voiture?: unknown;
+    cabin?: unknown;
+    classe?: unknown;
+    travel_class?: unknown;
   };
   const first_name = String(record.first_name || "").trim();
   const last_name = String(record.last_name || "").trim();
@@ -774,6 +778,7 @@ function readPassenger(value: unknown): FlightPassengerRow | null {
   const ticket_number = ticket.length === 13 ? ticket : "";
   const seat = String(record.seat || "").trim();
   const voiture = String(record.voiture || "").trim();
+  const cabin = String(record.cabin || record.classe || record.travel_class || "").trim();
   const ticket_last4 = ticket_number ? ticket_number.slice(-4) : String(record.ticket_last4 || "").trim();
   return {
     first_name,
@@ -782,6 +787,7 @@ function readPassenger(value: unknown): FlightPassengerRow | null {
     ...(ticket_last4 ? { ticket_last4 } : {}),
     ...(seat ? { seat } : {}),
     ...(voiture ? { voiture } : {}),
+    ...(cabin ? { cabin } : {}),
   };
 }
 
@@ -797,6 +803,7 @@ function absorbPassenger(current: FlightPassengerRow, incoming: FlightPassengerR
   }
   if (writeTicket && !current.seat && incoming.seat) current.seat = incoming.seat;
   if (!current.voiture && incoming.voiture) current.voiture = incoming.voiture;
+  if (!current.cabin && incoming.cabin) current.cabin = incoming.cabin;
 }
 
 /**

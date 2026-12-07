@@ -18,6 +18,7 @@ import { stayTransitionName } from "@/lib/crm/account-motion";
 import { withoutHotelRosterItems } from "@/lib/crm/hotel-contact";
 import { createServiceClient } from "@/lib/supabase/admin";
 import { loadClientStay, loadClientStayItems } from "@/lib/crm/client-stay-load";
+import { loadFlightPartySources, withFlightPartyPassengers } from "@/lib/crm/flight-party";
 import { ClientStayRest, StayRestSkeleton } from "@/components/account/ClientStayRest";
 import type { ClientVisaStep } from "@/lib/crm/visa-flow";
 import {
@@ -84,9 +85,12 @@ export default async function ReservationDetailPage({ params, searchParams }: Pr
   }
   if (booking.archived_at) return <HiddenStayNotice reference={booking.reference} />;
 
-  const [items, { data: travelers }, { data: docs }, { data: identityDocs }, { data: companions }, { data: declined }, { data: visaRows }] =
+  const [loadedItems, flightSources, { data: travelers }, { data: docs }, { data: identityDocs }, { data: companions }, { data: declined }, { data: visaRows }] =
     await Promise.all([
       loadClientStayItems(booking.id),
+      Promise.resolve()
+        .then(() => loadFlightPartySources(createServiceClient(), booking.id))
+        .catch(() => null),
       supabase.from("crm_booking_travelers").select("*").eq("booking_id", booking.id),
       supabase.from("crm_booking_documents").select("*").eq("booking_id", booking.id).eq("visible_to_client", true),
       supabase.from("crm_travel_documents").select("*").eq("customer_id", customer.id),
@@ -126,7 +130,7 @@ export default async function ReservationDetailPage({ params, searchParams }: Pr
     }
   }
 
-  const allItems = items;
+  const allItems = withFlightPartyPassengers(loadedItems, flightSources);
   const rawItems = clientVisibleItems(allItems);
   if (!carnetVisible(booking, rawItems)) return <HiddenStayNotice reference={booking.reference} />;
 
