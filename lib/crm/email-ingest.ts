@@ -642,12 +642,24 @@ export async function rematchEmailIngestRow(row: CrmEmailIngest, siblings?: impo
           const result = await openProvisionalStayFromMail(admin, { ...row, extract }, create.provisional);
           attached = result.wrote;
         } else {
-          const { planReservationOpens, rereadShouldClose } = await import("@/lib/crm/reservation-open");
-          const plan = planReservationOpens([
-            { id: row.id, receivedAt: row.received_at, extract, candidates: suggestions.candidates },
-            ...context.filter((mail) => mail.id !== row.id),
-          ]);
-          if (rereadShouldClose(plan, row.id, extract, row.received_at)) await closeUnopenableReread(admin, row);
+          const { planReservationOpens, rereadShouldClose, decideReferenceMail } = await import(
+            "@/lib/crm/reservation-open"
+          );
+          const { loadBookingsForRefs, attachReferencedMail, reservationRefsOf } = await import(
+            "@/lib/crm/reservation-open-run"
+          );
+          const refs = reservationRefsOf({ ...row, extract });
+          const referenced = decideReferenceMail(refs, await loadBookingsForRefs(admin, refs));
+          if (referenced.action === "attach") {
+            const result = await attachReferencedMail(admin, { ...row, extract }, referenced);
+            attached = result.wrote;
+          } else {
+            const plan = planReservationOpens([
+              { id: row.id, receivedAt: row.received_at, extract, candidates: suggestions.candidates },
+              ...context.filter((mail) => mail.id !== row.id),
+            ]);
+            if (rereadShouldClose(plan, row.id, extract, row.received_at, refs)) await closeUnopenableReread(admin, row);
+          }
         }
       }
     } catch (err) {
@@ -1002,12 +1014,22 @@ export async function processEmailIngestRow(
         const result = await openProvisionalStayFromMail(admin, { ...row, extract, attachments: stored }, create.provisional);
         settled = result.wrote;
       } else {
-        const { planReservationOpens, rereadShouldClose } = await import("@/lib/crm/reservation-open");
-        const plan = planReservationOpens([
-          { id: row.id, receivedAt, extract, candidates: suggestions.candidates },
-          ...siblings.filter((mail) => mail.id !== row.id),
-        ]);
-        if (rereadShouldClose(plan, row.id, extract, receivedAt)) await closeUnopenableReread(admin, row);
+        const { planReservationOpens, rereadShouldClose, decideReferenceMail } = await import("@/lib/crm/reservation-open");
+        const { loadBookingsForRefs, attachReferencedMail, reservationRefsOf } = await import(
+          "@/lib/crm/reservation-open-run"
+        );
+        const refs = reservationRefsOf({ ...row, extract });
+        const referenced = decideReferenceMail(refs, await loadBookingsForRefs(admin, refs));
+        if (referenced.action === "attach") {
+          const result = await attachReferencedMail(admin, { ...row, extract, attachments: stored }, referenced);
+          settled = result.wrote;
+        } else {
+          const plan = planReservationOpens([
+            { id: row.id, receivedAt, extract, candidates: suggestions.candidates },
+            ...siblings.filter((mail) => mail.id !== row.id),
+          ]);
+          if (rereadShouldClose(plan, row.id, extract, receivedAt, refs)) await closeUnopenableReread(admin, row);
+        }
       }
     } catch (err) {
       console.error("[import] création automatique non faite", err instanceof Error ? err.message : "");

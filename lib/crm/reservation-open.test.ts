@@ -4,7 +4,7 @@ import { describe, it } from "node:test";
 import { alignCompoundSurnames } from "./compound-surname";
 import { decideStayAutoCreate } from "./email-stay-open";
 import { CLIENT_A_VERIFIER } from "./client-review";
-import { planReservationOpens, provisionalStayNote, rereadShouldClose, type ReservationMail } from "./reservation-open";
+import { planReservationOpens, provisionalStayNote, collectReservationRefs, decideReferenceMail, rereadShouldClose, type ReservationMail } from "./reservation-open";
 
 const NEARBY = {
   customer_id: "e883bd1c",
@@ -256,6 +256,54 @@ describe("ouverture d’un mail de réservation", () => {
     cancelled.extract.document_status = "cancelled";
     const closed = planReservationOpens([cancelled]);
     assert.equal(rereadShouldClose(closed, "annule", cancelled.extract, cancelled.receivedAt), true);
+    assert.equal(
+      rereadShouldClose(closed, "annule", cancelled.extract, cancelled.receivedAt, ["xnovps"]),
+      false
+    );
     assert.equal(rereadShouldClose(plan, "hotel-a", first.extract, first.receivedAt), false);
+  });
+
+  it("rattache un mail qui cite un PNR connu, et garde les autres en attente", () => {
+    const bookings = [
+      {
+        bookingId: "b-singapour",
+        customerId: "c-cassandre",
+        reference: "TB-2026-0245",
+        title: "Singapour",
+        refs: ["xkgmy2"],
+      },
+    ];
+    const notice = collectReservationRefs({
+      subject: "PNR information: XNOVPS",
+      body: "XNOVPS is impacted. iata code 20291655 office ID: PARTQ22WX",
+    });
+    assert.deepEqual(notice, ["xnovps"]);
+    assert.equal(decideReferenceMail(notice, bookings).action, "wait");
+    assert.equal(
+      rereadShouldClose({ openings: [], skipped: [], dossiers: 0, fiches: 0 }, "notice", null, null, notice),
+      false
+    );
+    const known = decideReferenceMail(["xkgmy2"], bookings);
+    assert.equal(known.action, "attach");
+    if (known.action === "attach") assert.equal(known.reference, "TB-2026-0245");
+    const again = decideReferenceMail(["XKGMY2"], bookings);
+    assert.deepEqual(again, known);
+    const split = decideReferenceMail(["xkgmy2"], [
+      ...bookings,
+      { bookingId: "b-autre", customerId: "c-2", reference: "TB-2026-0999", title: "Autre", refs: ["xkgmy2"] },
+    ]);
+    assert.equal(split.action, "wait");
+    assert.equal(collectReservationRefs({ subject: "Bonjour", body: "Aucune réservation dans ce message." }).length, 0);
+    assert.deepEqual(
+      collectReservationRefs({ subject: "Confirmation de votre commande du mercredi 25 novembre 2026", body: "référence commande" }),
+      []
+    );
+    const run = readFileSync(new URL("./reservation-open-run.ts", import.meta.url), "utf8");
+    const attach = run.slice(run.indexOf("export async function attachReferencedMail"));
+    assert.equal(attach.includes("visible_to_client: true"), false);
+    assert.equal(attach.includes("crm_booking_documents"), false);
+    assert.match(attach, /depositEmailAttachments/);
+    assert.equal(attach.includes("persistNewBookingFromExtract"), false);
+    assert.equal(attach.includes("createProvisionalCustomer"), false);
   });
 });

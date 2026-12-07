@@ -12,6 +12,7 @@ import {
   extractDay,
   extractPeople,
   extractReferences,
+  isSupplierReference,
 } from "@/lib/crm/email-match";
 import { isCancellationExtract, type BookingExtract } from "@/lib/crm/ingest-types";
 import { foldName, isPlaceholderTraveler } from "@/lib/crm/person-match";
@@ -486,9 +487,104 @@ export function openingForMail(plan: ReservationPlan, mailId: string) {
   return plan.openings.find((row) => row.mailIds.includes(mailId)) || null;
 }
 
-/** Le cron s’arrête : le mail ne peut pas ouvrir un séjour, ou l’agence doit choisir. */
-export function rereadShouldClose(plan: ReservationPlan, mailId: string, extract: BookingExtract | null | undefined, receivedAt?: string | null) {
+/** Le cron s’arrête seulement si le mail n’a aucune référence et ne peut pas ouvrir un séjour. */
+export function rereadShouldClose(
+  plan: ReservationPlan,
+  mailId: string,
+  extract: BookingExtract | null | undefined,
+  receivedAt?: string | null,
+  refs?: string[] | null
+) {
+  if (refs && refs.length) return false;
   if (!stayIsOpenable(extract, receivedAt)) return true;
   const reason = plan.skipped.find((row) => row.id === mailId)?.reason;
   return reason === "plusieurs dossiers" || reason === "plusieurs clients sûrs" || reason === "sans voyageur";
+}
+
+const NOT_A_REFERENCE = new Set([
+  "commande",
+  "commandes",
+  "information",
+  "informations",
+  "impacted",
+  "voyageurs",
+  "passagers",
+  "passager",
+  "passenger",
+  "passengers",
+  "billets",
+  "billet",
+  "tickets",
+  "ticket",
+  "flights",
+  "flight",
+  "bonjour",
+  "merci",
+]);
+const NAMED_REFERENCE =
+  /\b(?:pnr(?:\s+information)?|record\s+locator|booking\s+reference|r[eé]f[eé]rence(?:\s+du\s+dossier)?(?:\s+compagnie)?)\s*[:#]?\s*([A-Z0-9]{5,8})\b/gi;
+const IMPACTED_REFERENCE = /\b([A-Z0-9]{5,8})\s+is impacted\b/gi;
+
+/**
+ * PNR ou confirmation cités par le mail : colonne, cartes, objet, ou la phrase du fournisseur.
+ * Un mot du corps (« information », un code IATA) n’en est pas un.
+ */
+export function collectReservationRefs(input: {
+  subject?: string | null;
+  body?: string | null;
+  confirmationRefs?: string[] | null;
+  extract?: BookingExtract | null;
+}) {
+  const found = new Set<string>();
+  const push = (value: string | null | undefined) => {
+    if (!isSupplierReference(value)) return;
+    const code = String(value)
+      .normalize("NFD")
+      .replace(/[\u0300-\u036f]/g, "")
+      .toLowerCase()
+      .replace(/[^a-z0-9]/g, "");
+    if (!code || NOT_A_REFERENCE.has(code)) return;
+    found.add(code);
+  };
+  for (const ref of input.confirmationRefs || []) push(ref);
+  if (input.extract) {
+    for (const ref of extractReferences(input.extract)) push(ref);
+  }
+  const text = `${input.subject || ""}\n${input.body || ""}`;
+  for (const pattern of [NAMED_REFERENCE, IMPACTED_REFERENCE]) {
+    pattern.lastIndex = 0;
+    for (const match of text.matchAll(pattern)) push(match[1]);
+  }
+  return [...found];
+}
+
+export type ReferenceBooking = {
+  bookingId: string;
+  customerId: string | null;
+  reference: string;
+  title: string | null;
+  refs: string[];
+};
+
+export type ReferenceDecision =
+  | { action: "attach"; bookingId: string; customerId: string | null; reference: string; title: string | null }
+  | { action: "wait"; refs: string[] }
+  | { action: "none" };
+
+/** Un seul dossier pour la référence : on y dépose le mail. Zéro ou plusieurs : on attend, sans exclure. */
+export function decideReferenceMail(refs: string[] | null | undefined, bookings: ReferenceBooking[]): ReferenceDecision {
+  const wanted = new Set((refs || []).map((ref) => ref.toLowerCase()).filter(Boolean));
+  if (!wanted.size) return { action: "none" };
+  const hits = bookings.filter((booking) => booking.refs.some((ref) => wanted.has(ref.toLowerCase().replace(/[^a-z0-9]/g, ""))));
+  const ids = [...new Set(hits.map((booking) => booking.bookingId))];
+  if (ids.length !== 1) return { action: "wait", refs: [...wanted] };
+  const hit = hits.find((booking) => booking.bookingId === ids[0]);
+  if (!hit) return { action: "wait", refs: [...wanted] };
+  return {
+    action: "attach",
+    bookingId: hit.bookingId,
+    customerId: hit.customerId,
+    reference: hit.reference,
+    title: hit.title,
+  };
 }
