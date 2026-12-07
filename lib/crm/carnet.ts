@@ -479,6 +479,8 @@ export function kindIcon(kind: string) {
       return "airplane_ticket";
     case "visa":
       return "description";
+    case "other":
+      return "event";
     default:
       return "event";
   }
