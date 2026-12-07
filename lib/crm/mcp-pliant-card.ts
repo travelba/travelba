@@ -6,7 +6,7 @@ import { createServiceClient } from "@/lib/supabase/admin";
 import { parseMoneyToCents, principalGuest } from "./hotel-arrival";
 import { bookingCardValidity, manualStayCardBody, sameCardNameCount } from "./manual-stay-card";
 import { parsePliantTransactionCount, PLIANT_TRAVEL_PURCHASING_VIRTUAL_VISA_300 } from "./pliant-controls";
-import { currentMcpAccess } from "./mcp-auth";
+import { currentMcpAccess, noteGeneralCardAccess } from "./mcp-auth";
 import { McpReadError, journalReference } from "./mcp-passport";
 import { McpWriteError } from "./mcp-write";
 import { pliantDesignation } from "./eta-il-fee";
@@ -327,6 +327,7 @@ export async function createPliantCard(
     await writeCardAudit(admin, { ...auditBase, outcome: "refuse" });
     throw new McpWriteError("Cet assistant n’est pas autorisé à créer une carte.");
   }
+  noteGeneralCardAccess(access, "creation");
   if (query.kind === "missing") {
     await writeCardAudit(admin, { ...auditBase, outcome: "invalide" });
     return { message: "Indiquez un identifiant de dossier ou une référence." };
@@ -562,6 +563,7 @@ export async function readPliantCard(
     await writeCardAudit(admin, { ...auditBase, outcome: "refuse" });
     throw new McpReadError("Cet assistant n’est pas autorisé à lire une carte.");
   }
+  noteGeneralCardAccess(access, "lecture");
   if (carteId && carteId.length > 80) {
     await writeCardAudit(admin, { ...auditBase, outcome: "invalide" });
     return { message: "Identifiant inconnu." };
@@ -715,6 +717,7 @@ export async function blockPliantCard(
     await writeCardAudit(admin, { ...auditBase, outcome: "refuse" });
     throw new McpWriteError(unlock ? "Cet assistant n’est pas autorisé à débloquer une carte." : "Cet assistant n’est pas autorisé à bloquer une carte.");
   }
+  noteGeneralCardAccess(access, "blocage");
   if (carteId && carteId.length > 80) {
     await writeCardAudit(admin, { ...auditBase, outcome: "invalide" });
     return { message: "Identifiant inconnu." };

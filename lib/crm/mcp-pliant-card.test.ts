@@ -3,7 +3,7 @@ import test from "node:test";
 import { parisIsoDate } from "./hotel-arrival";
 import { PLIANT_TRAVEL_PURCHASING_VIRTUAL_VISA_300 } from "./pliant-controls";
 import { bookingCardValidity } from "./manual-stay-card";
-import { runWithMcpAccess } from "./mcp-auth";
+import { mcpAccessFromAuthorization, resetGeneralCardWarnings, runWithMcpAccess } from "./mcp-auth";
 import { blockPliantCard, createPliantCard, readPliantCard, type CardDeps } from "./mcp-pliant-card";
 import { McpReadError } from "./mcp-passport";
 import { McpWriteError } from "./mcp-write";
@@ -846,4 +846,79 @@ test("creer_carte_pliant renvoie le cardConfig réellement émis", async () => {
   assert.equal(value.card_config, "PLIANT_VIRTUAL_TRAVEL");
   assert.match(String(value.avertissement), /3DS possible/);
   assert.equal("pan" in value, false);
+});
+
+test("TB-03 : TRAVELBA_MCP_GENERAL_CARDS=deny refuse le jeton général sur créer, lire et geler ; legacy et le jeton carte passent", async () => {
+  const saved = {
+    general: process.env.TRAVELBA_MCP_TOKEN,
+    cards: process.env.TRAVELBA_MCP_CARD_TOKENS,
+    mode: process.env.TRAVELBA_MCP_GENERAL_CARDS,
+    vercel: process.env.VERCEL_ENV,
+  };
+  delete process.env.VERCEL_ENV;
+  process.env.TRAVELBA_MCP_TOKEN = "general-token-value-0123";
+  process.env.TRAVELBA_MCP_CARD_TOKENS = "cartes:card-token-value-0123";
+  const warnings: string[] = [];
+  resetGeneralCardWarnings();
+  const originalWarn = console.warn;
+  console.warn = (message?: unknown) => void warnings.push(String(message));
+  try {
+    // Mode transition (défaut) : rien ne casse, un avertissement part, sans secret.
+    delete process.env.TRAVELBA_MCP_GENERAL_CARDS;
+    const legacy = mcpAccessFromAuthorization("Bearer general-token-value-0123");
+    if (!legacy) assert.fail("jeton général non reconnu");
+    const legacyState = baseState();
+    legacyState.cards.push(card());
+    const legacyRead = await runWithMcpAccess(legacy, () =>
+      readPliantCard({ dossier_id: BOOKING }, fakeAdmin(legacyState), deps(legacyState))
+    );
+    assert.equal("pan" in legacyRead, true);
+    assert.equal(warnings.some((line) => /jeton général/.test(line)), true);
+    assert.equal(warnings.join(" ").includes("general-token-value-0123"), false);
+    assert.equal(warnings.join(" ").includes(PAN), false);
+
+    // Fermeture.
+    process.env.TRAVELBA_MCP_GENERAL_CARDS = "deny";
+    const general = mcpAccessFromAuthorization("Bearer general-token-value-0123");
+    const cardToken = mcpAccessFromAuthorization("Bearer card-token-value-0123");
+    if (!general || !cardToken) assert.fail("jetons non reconnus");
+    const state = baseState();
+    state.cards.push(card());
+    await assert.rejects(
+      () => runWithMcpAccess(general, () => readPliantCard({ dossier_id: BOOKING }, fakeAdmin(state), deps(state))),
+      (err: unknown) => err instanceof McpReadError && /pas autorisé/.test(err.message)
+    );
+    assert.equal(state.order.filter((step) => step === "secrets").length, 0);
+    assert.equal(state.audits.at(-1)?.actor, "mcp");
+    assert.equal(state.audits.at(-1)?.outcome, "refuse");
+    await assert.rejects(
+      () =>
+        runWithMcpAccess(general, () =>
+          createPliantCard({ dossier_id: BOOKING, nom: "Visa", plafond: 10 }, fakeAdmin(state), deps(state))
+        ),
+      (err: unknown) => err instanceof McpWriteError && /pas autorisé/.test(err.message)
+    );
+    await assert.rejects(
+      () => runWithMcpAccess(general, () => blockPliantCard({ dossier_id: BOOKING }, fakeAdmin(state), deps(state))),
+      (err: unknown) => err instanceof McpWriteError && /pas autorisé/.test(err.message)
+    );
+    assert.equal(state.issued.length, 0);
+    const allowed = await runWithMcpAccess(cardToken, () =>
+      readPliantCard({ dossier_id: BOOKING }, fakeAdmin(state), deps(state))
+    );
+    if (!("pan" in allowed)) assert.fail("le jeton carte doit lire");
+    assert.equal(allowed.pan, PAN);
+    assert.equal(state.audits.at(-1)?.actor, "cartes");
+  } finally {
+    console.warn = originalWarn;
+    for (const [key, value] of [
+      ["TRAVELBA_MCP_TOKEN", saved.general],
+      ["TRAVELBA_MCP_CARD_TOKENS", saved.cards],
+      ["TRAVELBA_MCP_GENERAL_CARDS", saved.mode],
+      ["VERCEL_ENV", saved.vercel],
+    ] as const) {
+      if (value === undefined) delete process.env[key];
+      else process.env[key] = value;
+    }
+  }
 });
