@@ -88,6 +88,10 @@ test("ne remplit que les champs vides et marque la recherche à vérifier", () =
   assert.equal(merged.details.website, "https://www.ritzparis.com/");
   assert.equal(merged.details.needs_review, true);
   assert.equal(merged.details.review_reason, HOTEL_WEB_REVIEW_REASON);
+  const findings = merged.details.review_findings as { code?: string; fields?: { key?: string }[] }[];
+  assert.equal(findings[0]?.code, "hotel_web");
+  assert.equal(findings[0]?.fields?.some((field) => field.key === "address"), false);
+  assert.equal(findings[0]?.fields?.some((field) => field.key === "description"), true);
   assert.equal(merged.details.visible_to_client, true);
   assert.equal(merged.details.client_hidden, false);
   assert.ok(merged.filled.includes("description"));

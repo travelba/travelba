@@ -20,6 +20,7 @@ export function clearPrintedIataDoubt(details: Record<string, unknown>) {
   if (!isMissingIataReason(reason)) return false;
   delete details.needs_review;
   delete details.review_reason;
+  delete details.review_findings;
   return true;
 }
 

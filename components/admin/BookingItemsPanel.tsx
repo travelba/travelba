@@ -40,7 +40,7 @@ import { shortStayDay, shortStayRange } from "@/lib/crm/staff-stay";
 import { flightCheckinViews, isBoardingPassDocument, type StoredFlightCheckin } from "@/lib/crm/online-checkin";
 import { cardHasOnlineCheckin, removalConfirm, type RemovalSignal } from "@/lib/crm/step-removal-confirm";
 import { OnlineCheckinBadge } from "@/components/admin/OnlineCheckinMark";
-import { hasReviewMark, withoutReviewMark, reviewDoubts } from "@/lib/crm/review-doubt";
+import { hasReviewMark, withoutReviewMark, reviewDoubts, reviewHeadline } from "@/lib/crm/review-doubt";
 import { BrandMark } from "@/components/crm/BrandMark";
 import { brandMarkForItem } from "@/lib/crm/brand-marks";
 import { Icon } from "@/components/crm/icons";
@@ -1226,7 +1226,7 @@ export function BookingItemsPanel({
                   {typeof item.details?.train_request_id === "string" && item.details.service_kind !== "flight" ? (
                     <TrainRequestTrack bookingId={bookingId} requestId={item.details.train_request_id} />
                   ) : null}
-                  {doubts.length ? <p className="text-xs font-semibold text-accent">{doubts.join(" ")}</p> : null}
+                  {doubts.length ? <p className="break-words text-xs font-semibold text-accent">{reviewHeadline(item)}</p> : null}
                   {retiredLabel ? <p className="text-xs font-semibold text-muted">{retiredLabel}</p> : null}
                   {ticketTravelers.length ? <TravelerChips people={ticketTravelers} /> : null}
                   {subtitle ? <p className="text-xs text-muted">{subtitle}</p> : null}

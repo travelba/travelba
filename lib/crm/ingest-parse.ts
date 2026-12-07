@@ -13,7 +13,7 @@ import {
   realTicketList,
 } from "./ticket-party";
 import { tripCityPlan } from "./layover";
-import { TENTATIVE_REVIEW_REASON } from "./review-doubt";
+import { TENTATIVE_REVIEW_REASON, snapshotReview } from "./review-doubt";
 
 export type ParsedAirport = { iata: string; city: string };
 
@@ -1986,7 +1986,7 @@ function flightToItem(flight: ParsedAmadeusFlight): ExtractItem {
 }
 
 function hotelToItem(hotel: ParsedHotel): ExtractItem {
-  return {
+  const item: ExtractItem = {
     kind: "hotel",
     title: hotel.hotel_name || "Hôtel",
     supplier:
@@ -2013,6 +2013,9 @@ function hotelToItem(hotel: ParsedHotel): ExtractItem {
       review_reason: hotel.needs_review ? TENTATIVE_REVIEW_REASON : undefined,
     },
   };
+  if (!hotel.needs_review) return item;
+  const snapped = snapshotReview(item);
+  return { ...item, details: snapped.details as ExtractItem["details"] };
 }
 
 function maevaExtraToItem(extra: ParsedMaevaExtra): ExtractItem {

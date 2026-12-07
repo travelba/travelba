@@ -3,6 +3,7 @@ import { z } from "zod";
 import { CITY_ALIASES } from "./city-names";
 import { foldHotelLabel, matchHotelLabel } from "./hotel-catalog";
 import { catalogNameAgrees, clockStorage } from "./hotel-gallery";
+import { rememberHotelWebReview } from "./review-doubt";
 
 /**
  * sonar-pro : quelques secondes, environ 0,02 USD par hôtel
@@ -463,9 +464,31 @@ export function mergeHotelWebFacts(
 ) {
   const next: Record<string, unknown> = { ...(details || {}) };
   const filled: string[] = [];
+  const filledFacts: { key: string; value: string }[] = [];
   const mark = (key: string) => {
     const label = FILLED_LABEL[key];
     if (label && !filled.includes(label)) filled.push(label);
+    const value =
+      key === "photos"
+        ? facts.photos.length
+          ? `${facts.photos.length} photo${facts.photos.length > 1 ? "s" : ""}`
+          : ""
+        : key === "reception" || key === "reservations" || key === "concierge"
+          ? [facts[key].phone, facts[key].email].filter(Boolean).join(" · ")
+          : text(
+              key === "address"
+                ? facts.address
+                : key === "website"
+                  ? facts.website
+                  : key === "description"
+                    ? facts.description
+                    : key === "check_in_time"
+                      ? facts.check_in_time
+                      : key === "check_out_time"
+                        ? facts.check_out_time
+                        : ""
+            );
+    if (value && !filledFacts.some((row) => row.key === key)) filledFacts.push({ key, value });
   };
   if (!text(next.address) && facts.address) {
     next.address = facts.address;
@@ -540,8 +563,7 @@ export function mergeHotelWebFacts(
     if (opts.model) next.web_model = opts.model;
   }
   if (opts?.markReview && filled.length) {
-    next.needs_review = true;
-    if (!text(next.review_reason)) next.review_reason = HOTEL_WEB_REVIEW_REASON;
+    rememberHotelWebReview(next, filledFacts, facts.sources);
   }
   const changed = JSON.stringify(details || {}) !== JSON.stringify(next);
   return { details: next, filled, changed };

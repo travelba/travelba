@@ -84,6 +84,7 @@ import {
   householdMembers,
 } from "@/lib/crm/household";
 import { MAIL_REVIEW_REASON } from "@/lib/crm/ingest-samples";
+import { snapshotReview } from "@/lib/crm/review-doubt";
 import { isPlaceholderTraveler } from "@/lib/crm/person-match";
 import { reconcileCustomerParty } from "@/lib/crm/reconcile-party";
 import { foldLetters } from "@/lib/crm/text";
@@ -505,7 +506,14 @@ async function upsertItemsAndTravelers(
         ? kept.end_at
         : emptyToNull(item.end_at) || (match && isServiceKind(kind) ? emptyToNull(match.end_at) : null),
       amount,
-      details: kept?.details || flightDetails || mailDetails,
+      details: snapshotReview({
+        kind,
+        title: kept?.title || title,
+        start_at: kept?.start_at || emptyToNull(item.start_at),
+        end_at: kept?.end_at || emptyToNull(item.end_at),
+        confirmation_ref: kept ? kept.confirmation_ref : confirmationRef,
+        details: kept?.details || flightDetails || mailDetails,
+      }).details,
       ...(visible === null ? {} : { visible_to_client: visible }),
       source_document_id: sourceDocId(details, docs),
       ...(replacing
