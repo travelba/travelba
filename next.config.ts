@@ -14,6 +14,12 @@ const nextConfig: NextConfig = {
         protocol: "https",
         hostname: "images.unsplash.com",
       },
+      {
+        protocol: "https",
+        hostname: "**.supabase.co",
+        pathname: "/storage/v1/object/public/hotel-photos/**",
+        search: "",
+      },
     ],
   },
   serverExternalPackages: ["sharp", "unpdf", "@napi-rs/canvas", "puppeteer-core", "@sparticuz/chromium", "ogg-opus-decoder"],

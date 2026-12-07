@@ -1,7 +1,15 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import type { SupabaseClient } from "@supabase/supabase-js";
-import { corrigerFicheHotel, hotelBackfillLine, planHotelBackfill, runHotelEnrichment, validerFicheHotel } from "./hotel-enrich";
+import {
+  corrigerFicheHotel,
+  hotelBackfillLine,
+  planHotelBackfill,
+  planVerifiedHotelPhotoBackfill,
+  runHotelEnrichment,
+  validerFicheHotel,
+  verifiedHotelPhotoBackfillBlocked,
+} from "./hotel-enrich";
 import { mergeHotelProfile, sniffHotelImage, splitHotelKey, verifyHotelProfile, type HotelProfile } from "./hotel-profile";
 import { emptyHotelWebFacts, hotelCacheKey } from "./hotel-web";
 
@@ -284,6 +292,55 @@ test("le fournisseur Little Emperors ne suffit pas, le catalogue oui", async () 
     },
   });
   assert.equal(byId.statut, "ignore");
+});
+
+test("valider une fiche sans photo prend les images du site officiel et ne montre pas la carte", async () => {
+  const html = '<img src="https://www.ritzparis.com/wp-content/uploads/2026/07/facade.png" alt="Façade"><img src="https://www.ritzparis.com/wp-content/uploads/logo.png">';
+  const admin = memoryAdmin({
+    crm_booking_items: [card({ hotel_name: "Ritz", city: "Paris", visible_to_client: false, website: "https://www.ritzparis.com/" })],
+    crm_hotel_profiles: [{ ...fullProfile, photos: [], status: "auto" }],
+    crm_ratehawk_hotels: [],
+  });
+  const result = await validerFicheHotel(admin as unknown as SupabaseClient, "carte-1", {
+    supabaseUrl: "https://proj.supabase.co",
+    fetchImpl: async (input) => {
+      const url = String(input);
+      if (url.includes(".png")) return new Response(jpeg(), { status: 200 });
+      return new Response(html, { status: 200 });
+    },
+  });
+  assert.equal(result.ok, true);
+  assert.equal(result.fiche?.statut, "verified");
+  assert.equal(result.fiche?.raison_photos, "");
+  assert.equal(result.fiche?.photos.length, 1);
+  assert.match(result.fiche?.photos[0]?.url || "", /hotel-photos/);
+  assert.equal(result.fiche?.photos[0]?.source, "site");
+  const saved = savedDetails(admin);
+  assert.equal(saved.visible_to_client, false);
+  assert.equal(saved.hotel_profile_status, "verified");
+  const photos = saved.photos as { url: string }[];
+  assert.equal(photos.length, 1);
+  assert.match(photos[0].url, /hotel-photos/);
+});
+
+test("le rattrapage des fiches vérifiées sans photo n’écrit pas en production", () => {
+  assert.equal(verifiedHotelPhotoBackfillBlocked({ supabaseUrl: "https://fsmfozxgujskluxakeoq.supabase.co" }), "base de production");
+  assert.equal(verifiedHotelPhotoBackfillBlocked({ siteUrl: "https://travelba.fr" }), "site de production");
+  assert.equal(verifiedHotelPhotoBackfillBlocked({ vercelEnv: "production" }), "environnement de production");
+  assert.equal(verifiedHotelPhotoBackfillBlocked({ supabaseUrl: "https://exemple.supabase.co", siteUrl: "http://localhost:3000" }), "");
+  assert.deepEqual(
+    planVerifiedHotelPhotoBackfill([
+      { hotel_name: "AWA Holbox", city: "Isla Holbox", status: "verified", website: "https://www.awaholbox.com/", photos: [] },
+      {
+        hotel_name: "Ritz",
+        city: "Paris",
+        status: "verified",
+        photos: [{ url: "https://proj.supabase.co/storage/v1/object/public/hotel-photos/ritz/a.jpg" }],
+      },
+      { hotel_name: "Vide", city: "Lyon", status: "auto", photos: [] },
+    ]).map((line) => line.nom),
+    ["AWA Holbox"]
+  );
 });
 
 test("valider la fiche ne publie pas la carte et ne prépare aucun envoi", async () => {

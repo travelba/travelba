@@ -1,6 +1,7 @@
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { fetchLePublicHotelJson, hotelCatalogFromLePayload } from "@/lib/crm/hotel-contact";
 import { presentationFromLeHotel } from "@/lib/crm/hotel-gallery";
+import { isStoredHotelPhoto } from "@/lib/crm/hotel-photos";
 import {
   foldHotelLabel,
   hotelMatchToken,
@@ -19,6 +20,7 @@ import {
   hotelNameKey,
   hotelSearchIdentity,
   hotelWebGaps,
+  loadOfficialHotelPhotos,
   loadPerplexityHotel,
   mergeHotelWebFacts,
   HOTEL_WEB_REVIEW_REASON,
@@ -43,6 +45,7 @@ import {
   readHotelProfileById,
   saveHotelProfile,
   splitHotelKey,
+  storeHotelPhotoBytes,
   storeHotelPhotos,
   verifyHotelProfile,
   type HotelProfile,
@@ -294,6 +297,66 @@ async function rememberProfile(
   return saved || next;
 }
 
+function profileHasStoredPhoto(profile: HotelProfile) {
+  return profile.photos.some((photo) => isStoredHotelPhoto(photo.url));
+}
+
+function cardPhotosFromProfile(photos: HotelProfile["photos"]) {
+  return photos
+    .filter((photo) => isStoredHotelPhoto(photo.url))
+    .slice(0, 8)
+    .map((photo) => ({
+      url: photo.url,
+      thumb: photo.url,
+      caption: photo.caption,
+      kind: "hotel" as const,
+    }));
+}
+
+/**
+ * Photos manquantes : catalogue ou fournisseur par identifiant, puis la page du site officiel.
+ * Seules les images déposées dans le bucket restent. Le statut de la fiche ne change pas.
+ */
+async function fillMissingProfilePhotos(
+  admin: SupabaseClient,
+  profile: HotelProfile | null,
+  opts?: {
+    catalogue?: HotelWebFacts | null;
+    fetchImpl?: FetchLike;
+    supabaseUrl?: string;
+  }
+) {
+  if (!profile || profileHasStoredPhoto(profile)) return profile;
+  const fetchImpl = opts?.fetchImpl;
+  const catalogue = (opts?.catalogue?.photos || []).map((photo) => ({
+    url: photo.url,
+    caption: photo.caption,
+    source: photo.source || ("fournisseur" as const),
+  }));
+  let stored = catalogue.length
+    ? await storeHotelPhotos(catalogue, profile.name_key, profile.city_key, {
+        admin,
+        fetchImpl,
+        supabaseUrl: opts?.supabaseUrl,
+      })
+    : [];
+  if (!stored.length && profile.website) {
+    const page = await loadOfficialHotelPhotos(profile.website, fetchImpl || fetch);
+    if (page.length) {
+      stored = await storeHotelPhotos(
+        page.map((photo) => ({ url: photo.url, caption: photo.caption, source: "site" as const })),
+        profile.name_key,
+        profile.city_key,
+        { admin, fetchImpl, supabaseUrl: opts?.supabaseUrl }
+      );
+    }
+  }
+  if (!stored.length) return profile;
+  const next = { ...profile, photos: stored };
+  await saveHotelProfile(admin, next);
+  return (await readHotelProfile(admin, profile.name_key, profile.city_key)) || next;
+}
+
 function unwrapLeHotel(payload: unknown) {
   if (!payload || typeof payload !== "object" || Array.isArray(payload)) return null;
   const row = payload as Record<string, unknown>;
@@ -491,6 +554,13 @@ export async function runHotelEnrichment(
     fromProfile = true;
   }
 
+  profile = await fillMissingProfilePhotos(admin, profile, {
+    catalogue: catalogue.hotel,
+    fetchImpl: opts?.fetchImpl,
+    supabaseUrl: opts?.env?.NEXT_PUBLIC_SUPABASE_URL,
+  });
+  profileFacts = factsFromHotelProfile(profile) || profileFacts;
+
   const fresh = await loadItem(admin, itemId);
   if (!fresh) return result("introuvable");
   let details = { ...(fresh.details || {}) };
@@ -508,7 +578,7 @@ export async function runHotelEnrichment(
     changed = changed || merged.changed;
     for (const label of merged.filled) if (!filled.includes(label)) filled.push(label);
   };
-  apply(catalogue.hotel, {});
+  apply(catalogue.hotel ? { ...catalogue.hotel, photos: [] } : null, {});
   apply(catalogue.contacts, {});
   apply(profileFacts, { review: profile?.status !== "verified", remember: Boolean(webFacts) && !fromCache });
   if (profile) {
@@ -761,13 +831,18 @@ function contactRole(value: string): HotelContactRole | null {
 async function stampVerifiedHotelCard(
   admin: SupabaseClient,
   item: ItemRow,
-  profileKey: string
+  profileKey: string,
+  photos: HotelProfile["photos"] = []
 ) {
   const details: Record<string, unknown> = {
     ...(item.details || {}),
     hotel_profile_key: profileKey,
     hotel_profile_status: "verified",
   };
+  if (!cardHasPhotos(details)) {
+    const copied = cardPhotosFromProfile(photos);
+    if (copied.length) details.photos = copied;
+  }
   if (details.review_reason === HOTEL_WEB_REVIEW_REASON) {
     delete details.needs_review;
     delete details.review_reason;
@@ -776,17 +851,28 @@ async function stampVerifiedHotelCard(
 }
 
 /** Passe la fiche en vérifiée. Ne change pas la visibilité de la carte et n’envoie rien. */
-export async function validerFicheHotel(admin: SupabaseClient, itemId: string) {
+export async function validerFicheHotel(
+  admin: SupabaseClient,
+  itemId: string,
+  opts?: { fetchImpl?: FetchLike; supabaseUrl?: string }
+) {
   const item = await loadItem(admin, itemId);
   if (!item || item.kind !== "hotel") return { ok: false as const, message: "Carte hôtel introuvable." };
   const identity = hotelSearchIdentity(item);
   const parts = splitHotelKey(identity.key);
   if (!parts) return { ok: false as const, message: "Indiquez la ville de l’hôtel." };
-  const profile = await readHotelProfile(admin, parts.name_key, parts.city_key);
+  let profile = await readHotelProfile(admin, parts.name_key, parts.city_key);
   if (!profile) return { ok: false as const, message: "Pas de fiche à valider." };
+  const catalogue = await catalogueFacts(admin, item, identity.name, identity.city || profile.city);
+  profile =
+    (await fillMissingProfilePhotos(admin, profile, {
+      catalogue: catalogue.hotel,
+      fetchImpl: opts?.fetchImpl,
+      supabaseUrl: opts?.supabaseUrl,
+    })) || profile;
   const next = verifyHotelProfile(profile);
   await saveHotelProfile(admin, next);
-  await stampVerifiedHotelCard(admin, item, identity.key);
+  await stampVerifiedHotelCard(admin, item, identity.key, next.photos);
   return {
     ok: true as const,
     fiche: publicHotelProfile(next),
@@ -946,9 +1032,14 @@ export async function corrigerFicheHotel(admin: SupabaseClient, input: Record<st
   }
   let next: HotelProfile = { ...profile, contacts };
   if (emailChanged && profile.status === "verified" && !valider) next = { ...next, status: "auto" };
+  if (valider && item) {
+    const identity = hotelSearchIdentity(item);
+    const catalogue = await catalogueFacts(admin, item, identity.name, identity.city || next.city);
+    next = (await fillMissingProfilePhotos(admin, next, { catalogue: catalogue.hotel })) || next;
+  }
   if (valider) next = verifyHotelProfile(next);
   await saveHotelProfile(admin, next);
-  if (valider && item && profileKey) await stampVerifiedHotelCard(admin, item, profileKey);
+  if (valider && item && profileKey) await stampVerifiedHotelCard(admin, item, profileKey, next.photos);
   return {
     ok: true as const,
     fiche: publicHotelProfile(next),
@@ -957,6 +1048,93 @@ export async function corrigerFicheHotel(admin: SupabaseClient, input: Record<st
       ? "Fiche validée. Aucun message n’est envoyé. La visibilité de la carte ne change pas."
       : "Contacts enregistrés. Aucun message n’est envoyé. La visibilité ne change pas.",
   };
+}
+
+/** Photo déposée par l’agence. Le fichier est sniffé, puis rangé dans le bucket. Aucun message. */
+export async function ajouterPhotoFicheHotel(
+  admin: SupabaseClient,
+  itemId: string,
+  bytes: Uint8Array,
+  opts?: { supabaseUrl?: string }
+) {
+  const item = await loadItem(admin, itemId);
+  if (!item || item.kind !== "hotel") return { ok: false as const, message: "Carte hôtel introuvable." };
+  const identity = hotelSearchIdentity(item);
+  const parts = splitHotelKey(identity.key);
+  if (!parts) return { ok: false as const, message: "Indiquez la ville de l’hôtel." };
+  const profile = await readHotelProfile(admin, parts.name_key, parts.city_key);
+  if (!profile) return { ok: false as const, message: "Pas de fiche pour cet hôtel. La recherche en crée une." };
+  const saved = await storeHotelPhotoBytes(bytes, profile.name_key, profile.city_key, {
+    admin,
+    supabaseUrl: opts?.supabaseUrl,
+    source: "ajout",
+  });
+  if (!saved) return { ok: false as const, message: "Cette image n’a pas pu être enregistrée. JPEG, PNG, WebP ou AVIF, 5 Mo maximum." };
+  const photos = [...profile.photos.filter((photo) => isStoredHotelPhoto(photo.url)), saved].slice(0, 8);
+  const next = { ...profile, photos };
+  await saveHotelProfile(admin, next);
+  if (!cardHasPhotos(item.details || {})) {
+    const details = { ...(item.details || {}), photos: cardPhotosFromProfile(photos) };
+    await admin.from("crm_booking_items").update({ details }).eq("id", item.id);
+  }
+  return {
+    ok: true as const,
+    fiche: publicHotelProfile(next),
+    message: "Photo ajoutée. Aucun message n’est envoyé.",
+  };
+}
+
+/** Dépose les photos manquantes d’une fiche déjà lue. Ne change pas le statut. Aucun message. */
+export async function completerPhotosFiche(
+  admin: SupabaseClient,
+  profile: HotelProfile,
+  opts?: { fetchImpl?: FetchLike; supabaseUrl?: string; item?: ItemRow | null }
+) {
+  const item = opts?.item;
+  const catalogue = item ? (await catalogueFacts(admin, item, profile.hotel_name, profile.city)).hotel : null;
+  const next = await fillMissingProfilePhotos(admin, profile, {
+    catalogue,
+    fetchImpl: opts?.fetchImpl,
+    supabaseUrl: opts?.supabaseUrl,
+  });
+  if (item && next && !cardHasPhotos(item.details || {})) {
+    const copied = cardPhotosFromProfile(next.photos);
+    if (copied.length) {
+      const details = { ...(item.details || {}), photos: copied };
+      await admin.from("crm_booking_items").update({ details }).eq("id", item.id);
+    }
+  }
+  return next;
+}
+
+/** Le rattrapage n’écrit pas sur la production. */
+export function verifiedHotelPhotoBackfillBlocked(env: { siteUrl?: string; vercelEnv?: string; supabaseUrl?: string }) {
+  if ((env.vercelEnv || "") === "production") return "environnement de production";
+  if (/travelba\.fr/i.test(env.siteUrl || "")) return "site de production";
+  if ((env.supabaseUrl || "").includes("fsmfozxgujskluxakeoq")) return "base de production";
+  return "";
+}
+
+/** Fiches déjà vérifiées qui n’ont aucune photo dans le bucket. */
+export function planVerifiedHotelPhotoBackfill(
+  rows: { hotel_name?: string | null; city?: string | null; status?: string | null; website?: string | null; photos?: unknown }[]
+) {
+  const lines: { nom: string; ville: string; site: string }[] = [];
+  for (const row of rows) {
+    if (row.status !== "verified" && row.status !== "prete") continue;
+    const photos = Array.isArray(row.photos) ? row.photos : [];
+    const stored = photos.some((entry) => {
+      if (!entry || typeof entry !== "object") return false;
+      return isStoredHotelPhoto(String((entry as { url?: unknown }).url || ""));
+    });
+    if (stored) continue;
+    lines.push({
+      nom: String(row.hotel_name || "").trim(),
+      ville: String(row.city || "").trim(),
+      site: typeof row.website === "string" ? row.website : "",
+    });
+  }
+  return lines;
 }
 
 export async function enrichirHotelFromInput(
