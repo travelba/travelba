@@ -11,6 +11,7 @@ import {
   mergeHotelWebFacts,
   parseHotelWebPayload,
   readOfficialOgImage,
+  readOfficialPageImages,
   readPerplexityHotelMedia,
   shouldAutoEnrichHotel,
 } from "./hotel-web";
@@ -183,6 +184,27 @@ test("une carte Little Emperors sans identifiant réel est recherchée, un le_ho
   assert.equal(
     readOfficialOgImage('<meta property="og:image" content="https://cdn.ritzparis.com/og.jpg">', "https://www.ritzparis.com/"),
     "https://cdn.ritzparis.com/og.jpg"
+  );
+  const page = readOfficialPageImages(
+    [
+      '<link rel="icon" href="https://www.awaholbox.com/wp-content/uploads/2023/11/awaisoblack.png" sizes="192x192">',
+      '<img src="https://www.awaholbox.com/wp-content/plugins/translatepress-multilingual/assets/images/flags/en_US.png">',
+      '<img src="https://www.awaholbox.com/wp-content/uploads/2023/11/awaisoblack.png">',
+      '<img data-src="https://www.awaholbox.com/wp-content/uploads/2023/11/awa-logoblanco.png">',
+      '<img src="https://www.awaholbox.com/wp-content/uploads/2026/07/awa-3.png">',
+      '<img data-src="https://www.awaholbox.com/wp-content/uploads/2026/07/awa-8.png">',
+      '<img src="https://www.awaholbox.com/wp-content/uploads/2026/07/awa-3-150x150.png">',
+      '<img src="https://www.awaholbox.com/wp-content/uploads/2026/10/MICHELIN_Seleccionado.png">',
+      '<img src="https://images.unsplash.com/photo.jpg">',
+    ].join(""),
+    "https://www.awaholbox.com/"
+  );
+  assert.deepEqual(
+    page.map((photo) => photo.url),
+    [
+      "https://www.awaholbox.com/wp-content/uploads/2026/07/awa-3.png",
+      "https://www.awaholbox.com/wp-content/uploads/2026/07/awa-8.png",
+    ]
   );
   assert.deepEqual(hotelWebGaps({ address: "15 Place Vendôme, Paris", description: DESCRIPTION }), [
     "site",

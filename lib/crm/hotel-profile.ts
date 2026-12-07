@@ -1,5 +1,6 @@
 import { createHash } from "node:crypto";
 import type { SupabaseClient } from "@supabase/supabase-js";
+import { isStoredHotelPhoto } from "@/lib/crm/hotel-photos";
 import {
   acceptHotelPhone,
   acceptHotelWebsite,
@@ -9,6 +10,7 @@ import {
   hotelNameKey,
   hotelWebFactsUseful,
   type HotelDeskSlot,
+  type HotelPhotoOrigin,
   type HotelWebFacts,
 } from "@/lib/crm/hotel-web";
 
@@ -28,6 +30,7 @@ export type HotelProfilePhoto = {
   path: string;
   url: string;
   caption: string;
+  source?: HotelPhotoOrigin;
 };
 
 export type HotelProfileContacts = {
@@ -69,8 +72,9 @@ export type HotelProfilePublic = {
   heure_arrivee: string | null;
   heure_depart: string | null;
   contacts: HotelProfileContacts;
-  photos: { chemin: string; url: string; legende: string }[];
+  photos: { chemin: string; url: string; legende: string; source: string }[];
   sources: string[];
+  raison_photos: string;
   statut: HotelProfileStatus;
   statut_libelle: string;
   derniere_recherche: string | null;
@@ -115,6 +119,22 @@ export function hotelProfileBadge(status: unknown): HotelProfileStatus | null {
 
 export function hotelProfileStatusLabel(status: HotelProfileStatus) {
   return status === "verified" ? "Vérifiée" : "À vérifier";
+}
+
+const PHOTO_ORIGINS = new Set<HotelPhotoOrigin>(["catalogue", "fournisseur", "site", "recherche", "ajout"]);
+
+export function hotelPhotoOrigin(value: unknown): HotelPhotoOrigin | undefined {
+  const key = text(value);
+  return PHOTO_ORIGINS.has(key as HotelPhotoOrigin) ? (key as HotelPhotoOrigin) : undefined;
+}
+
+/** Pourquoi la fiche n’a pas de photo à montrer. Vide dès qu’une photo est dans le bucket. */
+export function hotelPhotoGapReason(profile: { photos: { url: string }[]; website: string | null }) {
+  if (profile.photos.some((photo) => isStoredHotelPhoto(photo.url))) return "";
+  if (profile.website) {
+    return "Aucune photo n’a pu être rattachée. Cet hôtel n’est pas au catalogue, et le site officiel n’en a pas fourni.";
+  }
+  return "Aucune photo n’a pu être rattachée. Cet hôtel n’est pas au catalogue et la fiche n’a pas de site officiel.";
 }
 
 function emailStatus(value: unknown): HotelEmailStatus | null {
@@ -177,6 +197,7 @@ function photosFromUnknown(value: unknown): HotelProfilePhoto[] {
       path: text(row.path || row.chemin).slice(0, 240),
       url,
       caption: text(row.caption || row.legende).slice(0, 120),
+      source: hotelPhotoOrigin(row.source),
     });
   }
   return photos;
@@ -243,7 +264,7 @@ export function factsFromHotelProfile(profile: HotelProfile | null): HotelWebFac
     reception: slot(profile.contacts.reception),
     reservations: slot(profile.contacts.reservations),
     concierge: slot(profile.contacts.concierge),
-    photos: profile.photos.filter((photo) => photo.url).map((photo) => ({ url: photo.url, caption: photo.caption })),
+    photos: profile.photos.filter((photo) => photo.url).map((photo) => ({ url: photo.url, caption: photo.caption, source: photo.source })),
     sources: profile.sources,
   };
   return hotelWebFactsUseful(facts) ? facts : null;
@@ -260,8 +281,11 @@ export function publicHotelProfile(profile: HotelProfile): HotelProfilePublic {
     heure_arrivee: profile.check_in_time,
     heure_depart: profile.check_out_time,
     contacts: profile.contacts,
-    photos: profile.photos.map((photo) => ({ chemin: photo.path, url: photo.url, legende: photo.caption })),
+    photos: profile.photos
+      .filter((photo) => isStoredHotelPhoto(photo.url))
+      .map((photo) => ({ chemin: photo.path, url: photo.url, legende: photo.caption, source: photo.source || "" })),
     sources: profile.sources,
+    raison_photos: hotelPhotoGapReason(profile),
     statut: profile.status,
     statut_libelle: hotelProfileStatusLabel(profile.status),
     derniere_recherche: profile.last_searched_at,
@@ -484,8 +508,33 @@ async function downloadImage(url: string, fetchImpl: FetchLike, hops = 0): Promi
   return bytes;
 }
 
+export async function storeHotelPhotoBytes(
+  bytes: Uint8Array,
+  nameKey: string,
+  cityKey: string,
+  opts: { admin: SupabaseClient; supabaseUrl?: string; caption?: string; source?: HotelPhotoOrigin }
+): Promise<HotelProfilePhoto | null> {
+  const supabaseUrl = (opts.supabaseUrl || process.env.NEXT_PUBLIC_SUPABASE_URL || "").trim();
+  if (!supabaseUrl) return null;
+  const kind = sniffHotelImage(bytes);
+  if (!kind || bytes.byteLength < 32 || bytes.byteLength > HOTEL_PHOTO_MAX_BYTES) return null;
+  const hash = createHash("sha256").update(bytes).digest("hex").slice(0, 12);
+  const path = `${photoSlug(nameKey, cityKey)}/${hash}.${kind.ext}`;
+  const uploaded = await opts.admin.storage.from(HOTEL_PHOTO_BUCKET).upload(path, bytes, {
+    contentType: kind.type,
+    upsert: true,
+  });
+  if (uploaded.error) return null;
+  return {
+    path,
+    url: hotelPhotoPublicUrl(supabaseUrl, path),
+    caption: (opts.caption || "").slice(0, 120),
+    source: opts.source || "ajout",
+  };
+}
+
 export async function storeHotelPhotos(
-  photos: { url: string; caption: string }[],
+  photos: { url: string; caption: string; source?: HotelPhotoOrigin }[],
   nameKey: string,
   cityKey: string,
   opts: {
@@ -500,27 +549,19 @@ export async function storeHotelPhotos(
   const fetchImpl = opts.fetchImpl || fetch;
   const cap = opts.cap ?? 8;
   const stored: HotelProfilePhoto[] = [];
-  const slug = photoSlug(nameKey, cityKey);
   for (const photo of photos) {
     if (stored.length >= cap) break;
     if (!acceptHttpsUrl(photo.url)) continue;
     try {
       const bytes = await downloadImage(photo.url, fetchImpl);
       if (!bytes) continue;
-      const kind = sniffHotelImage(bytes);
-      if (!kind) continue;
-      const hash = createHash("sha256").update(bytes).digest("hex").slice(0, 12);
-      const path = `${slug}/${hash}.${kind.ext}`;
-      const uploaded = await opts.admin.storage.from(HOTEL_PHOTO_BUCKET).upload(path, bytes, {
-        contentType: kind.type,
-        upsert: true,
+      const saved = await storeHotelPhotoBytes(bytes, nameKey, cityKey, {
+        admin: opts.admin,
+        supabaseUrl,
+        caption: photo.caption,
+        source: photo.source || "recherche",
       });
-      if (uploaded.error) continue;
-      stored.push({
-        path,
-        url: hotelPhotoPublicUrl(supabaseUrl, path),
-        caption: photo.caption.slice(0, 120),
-      });
+      if (saved) stored.push(saved);
     } catch {
       continue;
     }

@@ -134,6 +134,12 @@ export const CRON_CADENCE: CronCadence[] = [
       "55 fiches Little Emperors sans point, une fois par heure à la minute 46, une seconde entre chaque lecture. Un 429 arrête le passage. Plus aucun hôtel sans point : le passage ne fait rien.",
   },
   {
+    path: "/api/cron/hotel-fiche-photos",
+    schedule: "20 6 * * *",
+    reason:
+      "Une fois par jour, à 6 h 20 UTC. Lecture seule des fiches hôtel vérifiées qui n’ont aucune photo dans le bucket. Rien n’est écrit et aucun message n’est envoyé.",
+  },
+  {
     path: "/api/cron/club-new-year",
     schedule: "30 23 31 12 *",
     reason:
