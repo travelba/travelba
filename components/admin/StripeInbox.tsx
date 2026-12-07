@@ -81,7 +81,6 @@ export function StripeInbox({
       picked: choice[rowId],
       companyIds: companySuggestionsById[rowId] || [],
       personId: stripeSuggestedCustomerId(suggestions.get(rowId) || []),
-      pending: Boolean(pendingCompanies[rowId]),
     });
   }
 

@@ -34,6 +34,8 @@ import {
   mb3mSaveFolder,
   mb3mChangeFolder,
   mb3mFindCustomerPayments,
+  mb3mInvoiceCustomerUid,
+  mb3mReadInvoiceCustomer,
   mb3mReadPayment,
   mb3mFindCustomerPieces,
   mb3mLettrageFromXml,
@@ -1701,5 +1703,29 @@ describe("règlements MB3M", () => {
       (error: unknown) => error instanceof Mb3mError && error.message === MB3M_CREDIT_NOTE_REFUSAL
     );
     assert.equal(sent, false);
+  });
+
+  it("lit le compte d’une facture sans rien écrire", async () => {
+    arm();
+    const uid = "88c34835-4023-4af7-b18c-7124bffe8144";
+    const xml = `<FindAllPiecesResponse><ResultCode>1</ResultCode><Piece><Customer><Identity><Uid>${uid}</Uid><Number>41</Number></Identity></Customer><Identity><Number>2296</Number><Uid>piece-2296</Uid></Identity><IsPayment>false</IsPayment><Amount>20429</Amount></Piece><Piece><Customer><Uid>autre-compte</Uid></Customer><Identity><Number>2296</Number></Identity><IsPayment>true</IsPayment></Piece></FindAllPiecesResponse>`;
+    assert.equal(mb3mInvoiceCustomerUid(xml, "002296"), uid);
+    assert.equal(
+      mb3mInvoiceCustomerUid(
+        `<FindAllPiecesResponse><Piece><Customer><Uid>${uid}</Uid></Customer><Identity><Number>2296</Number></Identity><Cancelled>true</Cancelled></Piece></FindAllPiecesResponse>`,
+        "2296"
+      ),
+      null
+    );
+    const actions: string[] = [];
+    const found = await mb3mReadInvoiceCustomer("002296", async (_url, init) => {
+      const body = String(init?.body);
+      actions.push(new Headers(init?.headers).get("SOAPAction") || "");
+      assert.match(body, /<Number>2296<\/Number>/);
+      assert.equal(/AddPieces|SavePayment|CancelInvoice|WriteMatching|<CreditNote/.test(body), false);
+      return new Response(xml);
+    });
+    assert.equal(found, uid);
+    assert.deepEqual(actions, ['"http://schemas.mb3m.fr/Partners/IFolderService/FindAllPieces"']);
   });
 });

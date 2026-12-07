@@ -100,13 +100,12 @@ export function RevolutInbox({
     [suggestionsById]
   );
 
-  /** Société d’abord. Une personne n’est présélectionnée que s’il n’y a pas de compte société à créer. */
+  /** Société partagée d’abord. Sinon l’unique personne fiable, même sans compte société. */
   function chosenFor(rowId: string) {
     return initialCreditChoice({
       picked: choice[rowId],
       companyIds: companySuggestionsById[rowId] || [],
       personId: suggestedCustomerId(suggestions.get(rowId) || []),
-      pending: Boolean(pendingCompanies[rowId]),
     });
   }
 
@@ -386,6 +385,17 @@ export function RevolutInbox({
                         <PaymentTargetFields
                           customerId={chosen?.id || ""}
                           sharedCompany={chosenCompany ? { id: chosenCompany.id, legalName: chosenCompany.legalName } : null}
+                          preferredCompanyId={
+                            selected?.kind === "person"
+                              ? candidates.find((candidate) => candidate.customer_id === selected.id)?.billing_company_id || ""
+                              : ""
+                          }
+                          companyHint={
+                            selected?.kind === "person" &&
+                            candidates.find((candidate) => candidate.customer_id === selected.id)?.reason === "piece"
+                              ? "Facture"
+                              : ""
+                          }
                           label={`${sender} ${designation}`}
                           value={linkFor[r.id] || emptyPaymentTarget()}
                           onChange={(next) => setLinkFor((current) => ({ ...current, [r.id]: next }))}

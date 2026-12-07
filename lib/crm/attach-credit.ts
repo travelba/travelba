@@ -1,3 +1,4 @@
+import { collapseLegalForms, matchTokens, stemCompanyToken } from "@/lib/crm/revolut-match";
 import { fold } from "@/lib/crm/text";
 import type { PayerKind } from "@/lib/crm/payer";
 import { payerKindOf } from "@/lib/crm/payer";
@@ -50,6 +51,15 @@ function containsName(label: string, name: string) {
   return new RegExp(`(^|[^a-z0-9])${escaped}([^a-z0-9]|$)`).test(foldedLabel);
 }
 
+function wordRank(label: string, word: string): "exact" | "loose" | null {
+  if (containsName(label, word)) return "exact";
+  const tokens = matchTokens(collapseLegalForms(label));
+  if (tokens.includes(word)) return "exact";
+  const stem = stemCompanyToken(word);
+  if (stem.length >= 3 && tokens.some((token) => stemCompanyToken(token) === stem)) return "loose";
+  return null;
+}
+
 function nameScore(label: string, name: string) {
   const trimmed = (name || "").trim();
   if (trimmed.length < 3) return 0;
@@ -58,8 +68,10 @@ function nameScore(label: string, name: string) {
     .split(/[^a-z0-9]+/)
     .filter((word) => word.length >= 3 && !NAME_STOP.has(word));
   if (!words.length) return 0;
-  if (!words.every((word) => containsName(label, word))) return 0;
-  return Math.max(...words.map((word) => word.length));
+  const ranks = words.map((word) => wordRank(label, word));
+  if (ranks.some((rank) => !rank)) return 0;
+  const base = Math.max(...words.map((word) => word.length));
+  return ranks.some((rank) => rank === "loose") ? base - 0.5 : base;
 }
 
 function payerFromBooking(booking: CreditBookingHint): { payerKind: PayerKind | null; companyId: string | null } {

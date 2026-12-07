@@ -1744,6 +1744,61 @@ export async function mb3mFindPiece(number: string, fetchImpl?: FetchImpl) {
   return mb3mPieceState(xml, pieceNumber);
 }
 
+function invoiceBlockNumber(block: string) {
+  const stripped = block
+    .replace(/<CustomerIdentity(?:\s[^>]*)?>[\s\S]*?<\/CustomerIdentity>/g, "")
+    .replace(/<Customer(?:\s[^>]*)?>[\s\S]*?<\/Customer>/g, "")
+    .replace(/<FolderIdentity(?:\s[^>]*)?>[\s\S]*?<\/FolderIdentity>/g, "")
+    .replace(/<Folder(?:\s[^>]*)?>[\s\S]*?<\/Folder>/g, "");
+  const identity = stripped.match(/<Identity(?:\s[^>]*)?>[\s\S]*?<\/Identity>/)?.[0] || "";
+  return (mb3mXmlText(identity, "Number") || mb3mXmlText(stripped, "Number")).replace(/^0+/, "");
+}
+
+function invoiceCustomerUid(block: string) {
+  const identity = block.match(/<CustomerIdentity(?:\s[^>]*)?>[\s\S]*?<\/CustomerIdentity>/)?.[0] || "";
+  const fromIdentity = mb3mXmlText(identity, "Uid");
+  if (fromIdentity) return fromIdentity;
+  const customer = block.match(/<Customer(?:\s[^>]*)?>[\s\S]*?<\/Customer>/)?.[0] || "";
+  return mb3mXmlText(customer, "Uid");
+}
+
+/** Uid du compte MB3M porté par la facture. Une pièce barrée ou un règlement ne compte pas. */
+export function mb3mInvoiceCustomerUid(xml: string, number: string) {
+  const wanted = number.replace(/^0+/, "");
+  if (!wanted) return null;
+  const local = mb3mLocalNames(xml);
+  const blocks =
+    local.match(
+      /<(?:PieceSummary|InvoiceSummary|Piece|Invoice)(?:\s[^>]*)?>[\s\S]*?<\/(?:PieceSummary|InvoiceSummary|Piece|Invoice)>/g
+    ) || [];
+  for (const block of blocks) {
+    if (/^<InvoiceLine[\s>]/.test(block)) continue;
+    if (invoiceBlockNumber(block) !== wanted) continue;
+    if (/<IsPayment>\s*true\s*</i.test(block)) continue;
+    if (/<(?:Cancelled|IsCancelled)>\s*true\s*</i.test(block)) continue;
+    const uid = invoiceCustomerUid(block);
+    if (uid) return uid;
+  }
+  return null;
+}
+
+/**
+ * Lecture seule de la facture (FindAllPieces). Aucune écriture.
+ * Sans accès MB3M, ou si la pièce n’a pas de compte, renvoie null.
+ */
+export async function mb3mReadInvoiceCustomer(number: string, fetchImpl?: FetchImpl): Promise<string | null> {
+  const pieceNumber = number.trim().replace(/^0+/, "");
+  if (!/^[1-9]\d*$/.test(pieceNumber)) return null;
+  if (!mb3mConfigured()) return null;
+  const inner = `<FolderFindPiecesQuery xmlns="http://schemas.mb3m.fr/Partners"><IncludeInvoices>true</IncludeInvoices><Number>${pieceNumber}</Number><PageIndex>0</PageIndex><PageSize>5</PageSize></FolderFindPiecesQuery>`;
+  try {
+    const xml = await mb3mSoap("FolderService", "IFolderService", "FindAllPieces", inner, fetchImpl);
+    return mb3mInvoiceCustomerUid(xml, pieceNumber);
+  } catch {
+    return null;
+  }
+}
+
 /**
  * Relit la pièce juste avant de l’annuler ou de la remplacer.
  * DatePrint ou PrintedDate : refus, l’appel d’écriture ne part pas.

@@ -34,6 +34,8 @@ export function PaymentTargetFields({
   disabled = false,
   bookingOptional = false,
   sharedCompany = null,
+  preferredCompanyId = "",
+  companyHint = "",
 }: {
   customerId: string;
   label: string;
@@ -44,6 +46,10 @@ export function PaymentTargetFields({
   bookingOptional?: boolean;
   /** Compte société partagé : le payeur est la société, le dossier est facultatif. */
   sharedCompany?: { id: string; legalName: string } | null;
+  /** Société de facturation déjà reconnue (facture ou nom). L’agence confirme. */
+  preferredCompanyId?: string | null;
+  /** Pourquoi cette société est proposée, par exemple Facture. */
+  companyHint?: string | null;
 }) {
   const [bookings, setBookings] = useState<BookingRow[]>([]);
   const [companies, setCompanies] = useState<CompanyRow[]>([]);
@@ -90,6 +96,14 @@ export function PaymentTargetFields({
     () => suggestCreditLink({ label, bookings, companies }),
     [label, bookings, companies]
   );
+  const forcedCompanyId =
+    preferredCompanyId && companies.some((company) => company.id === preferredCompanyId) ? preferredCompanyId : "";
+  const suggestedBooking =
+    !forcedCompanyId || !suggestion.companyId || suggestion.companyId === forcedCompanyId ? suggestion.bookingId || "" : "";
+  const suggestedCompanyId = forcedCompanyId || suggestion.companyId || "";
+  const suggestedPayer: PaymentTargetValue["payerKind"] = suggestedCompanyId
+    ? "company"
+    : suggestion.payerKind || "";
 
   useEffect(() => {
     if (touched) return;
@@ -104,17 +118,17 @@ export function PaymentTargetFields({
       }, 0);
       return () => window.clearTimeout(timer);
     }
-    if (!suggestion.bookingId && !suggestion.payerKind) return;
+    if (!suggestedBooking && !suggestedPayer) return;
     const timer = window.setTimeout(() => {
       onChangeRef.current({
-        bookingId: suggestion.bookingId || "",
-        payerKind: suggestion.payerKind || "",
-        companyId: suggestion.companyId || "",
+        bookingId: suggestedBooking,
+        payerKind: suggestedPayer,
+        companyId: suggestedCompanyId,
         sharedCompanyId: "",
       });
     }, 0);
     return () => window.clearTimeout(timer);
-  }, [suggestion, touched, sharedCompany]);
+  }, [suggestion, touched, sharedCompany, suggestedBooking, suggestedPayer, suggestedCompanyId]);
 
   function edit(next: PaymentTargetValue) {
     setTouched(true);
@@ -131,9 +145,9 @@ export function PaymentTargetFields({
     : touched
       ? value
       : {
-          bookingId: suggestion.bookingId || value.bookingId,
-          payerKind: suggestion.payerKind || value.payerKind,
-          companyId: suggestion.companyId || value.companyId,
+          bookingId: suggestedBooking || value.bookingId,
+          payerKind: suggestedPayer || value.payerKind,
+          companyId: suggestedCompanyId || value.companyId,
           sharedCompanyId: "",
         };
   const field = "rounded-xl border border-border bg-white px-3 py-2.5 text-sm";
@@ -210,8 +224,10 @@ export function PaymentTargetFields({
               ))}
         </select>
       </label>
-      {!touched && suggestion.reason ? (
-        <p className="text-xs text-[#9e7e51] sm:col-span-2">Proposition : {suggestion.reason}. À confirmer avant d’enregistrer.</p>
+      {!touched && (companyHint || suggestion.reason || forcedCompanyId) ? (
+        <p className="text-xs text-[#9e7e51] sm:col-span-2">
+          Proposition : {companyHint || suggestion.reason || "Société"}. À confirmer avant d’enregistrer.
+        </p>
       ) : null}
     </div>
   );

@@ -8,6 +8,7 @@ import {
   matchReasonLabel,
   matchTokens,
   normalizeMatchText,
+  proposeRevolutCredit,
   scoreRevolutMatches,
   suggestedCustomerId,
   suggestionsForCustomer,
@@ -616,5 +617,103 @@ describe("revolut-match", () => {
     assert.equal(withStay.ok, true);
     assert.equal(inserts[1]?.row.booking_id, "dossier-0211");
     assert.equal(inserts[1]?.row.company_id, company);
+  });
+});
+
+describe("virements à encaisser du 7 décembre", () => {
+  const ENERGY = "bfb41b87-3525-5ee5-8611-1ca40a72c921";
+  const ENERGY_CO = "6199c3fe-088a-5ba3-b63f-a344d478ca3c";
+  const SOBRY = "01096596-9e9e-4687-849c-28a5524283b9";
+  const SANIA = "477a3ff6-697c-4ef7-8eea-ca4eac89bea5";
+  const AMATERASU = "37469e40-4e2e-4837-94ba-445c6736f004";
+  const NASSER = "94246133-dc73-4eb9-b2e4-3383854ea746";
+  const NAS = "e4fd7fc7-ad62-5376-85d7-0b98ffafea47";
+  const customers: RevolutMatchCustomer[] = [
+    {
+      id: ENERGY,
+      first_name: "Contact",
+      last_name: "Energy Ouest",
+      company_name: "Energy Ouest",
+      billing_companies: [{ id: ENERGY_CO, company_name: "Energy Ouest" }],
+    },
+    {
+      id: SOBRY,
+      first_name: "Contact",
+      last_name: "SOBRY ENERGY",
+      company_name: "SOBRY ENERGY",
+      billing_companies: [{ id: "sobry-co", company_name: "SOBRY ENERGY" }],
+    },
+    {
+      id: SANIA,
+      first_name: "Sania",
+      last_name: "Ramadane",
+      company_name: "AMATERASU PROD",
+      billing_companies: [{ id: AMATERASU, company_name: "AMATERASU PROD" }],
+    },
+    {
+      id: NASSER,
+      first_name: "Nasser",
+      last_name: "Goulamhoussen",
+      company_name: null,
+      billing_companies: [{ id: NAS, company_name: "NAS PRODUCTION" }],
+    },
+  ];
+
+  it("Energies Ouest et la facture 2296 proposent Energy Ouest, sans crédit", () => {
+    const byName = proposeRevolutCredit(
+      { counterparty_name: "S.a.s. Energies Ouest", reference: "ACOMPTE FAC 002296" },
+      customers
+    );
+    assert.equal(byName.autoCustomerId, null);
+    assert.equal(byName.selectedCustomerId, ENERGY);
+    assert.equal(byName.billingCompanyId, ENERGY_CO);
+    assert.equal(byName.candidates[0]?.reason, "company_name");
+    assert.ok((byName.candidates[0]?.score || 0) >= 90);
+    assert.ok((byName.candidates[0]?.score || 0) < 95);
+    assert.equal(byName.candidates.some((item) => item.customer_id === SOBRY), false);
+
+    const byInvoice = proposeRevolutCredit(
+      { counterparty_name: "S.a.s. Energies Ouest", reference: "ACOMPTE FAC 002296" },
+      customers,
+      { customerId: ENERGY, billingCompanyId: ENERGY_CO }
+    );
+    assert.equal(byInvoice.autoCustomerId, null);
+    assert.equal(byInvoice.selectedCustomerId, ENERGY);
+    assert.equal(byInvoice.billingCompanyId, ENERGY_CO);
+    assert.equal(byInvoice.candidates[0]?.reason, "piece");
+    assert.equal(byInvoice.candidates[0]?.score, 98);
+    assert.match(byInvoice.candidates[0]?.label || "", /Energy Ouest/);
+  });
+
+  it("S.a.s. Amaterasu Prod présélectionne Sania même sans compte société", () => {
+    const result = proposeRevolutCredit({ counterparty_name: "S.a.s. Amaterasu Prod", reference: null }, customers);
+    assert.equal(result.autoCustomerId, null);
+    assert.equal(result.selectedCustomerId, SANIA);
+    assert.equal(result.billingCompanyId, AMATERASU);
+    assert.equal(result.candidates[0]?.reason, "company_name");
+    assert.equal(result.candidates[0]?.score, 95);
+  });
+
+  it("Nas Production retrouve la société de facturation, pas le nom vide de la fiche", () => {
+    const result = proposeRevolutCredit(
+      { counterparty_name: "Nas Production", reference: "VIR DE NAS PRODUCTION" },
+      customers
+    );
+    assert.equal(result.autoCustomerId, null);
+    assert.equal(result.selectedCustomerId, NASSER);
+    assert.equal(result.billingCompanyId, NAS);
+    assert.match(result.candidates[0]?.label || "", /NAS PRODUCTION/);
+    assert.equal(result.candidates[0]?.score, 95);
+  });
+
+  it("Sas Paf Lease ne propose personne", () => {
+    const result = proposeRevolutCredit(
+      { counterparty_name: "Sas   Paf Lease", reference: "mipim 2027" },
+      customers
+    );
+    assert.equal(result.autoCustomerId, null);
+    assert.equal(result.candidates.length, 0);
+    assert.equal(result.selectedCustomerId, "");
+    assert.equal(result.billingCompanyId, null);
   });
 });

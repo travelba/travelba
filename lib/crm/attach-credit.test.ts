@@ -69,6 +69,17 @@ test("le libellé propose le dossier ou la société, sans écrire", () => {
   assert.equal(byCompany.bookingId, bookings[1].id);
   assert.equal(byCompany.reason, "Nom de la société");
 
+  const energies = suggestCreditLink({
+    label: "S.a.s. Energies Ouest ACOMPTE FAC 002296",
+    bookings: [],
+    companies: [
+      { id: "energy", company_name: "Energy Ouest" },
+      { id: "sobry", company_name: "SOBRY ENERGY" },
+    ],
+  });
+  assert.equal(energies.companyId, "energy");
+  assert.equal(energies.payerKind, "company");
+
   const ambiguous = suggestCreditLink({
     label: "Virement reçu",
     bookings,
