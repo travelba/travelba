@@ -604,10 +604,35 @@ export function withoutReviewMark(details: Record<string, unknown> | null | unde
   return next;
 }
 
-/** Écrit le doute structuré s’il n’est pas déjà là. Ne remplace pas une raison plus précise. */
+/**
+ * Pose l’alerte seulement si `reason` est une phrase lisible (au moins 8 caractères, une lettre).
+ * Une raison vide ou trop courte ne crée rien.
+ */
+export function openReadableReview(details: Record<string, unknown>, reason: string) {
+  const trimmed = reason.trim();
+  if (!storedReviewReason({ review_reason: trimmed })) return false;
+  details.needs_review = true;
+  if (!storedReviewReason(details)) details.review_reason = trimmed;
+  return true;
+}
+
+/** Vrai quand l’alerte a une phrase lisible, sur la carte ou dans un doute déjà structuré. */
+export function reviewAlertHasReason(details: Record<string, unknown> | null | undefined) {
+  if (!details || details.needs_review !== true) return false;
+  if (storedReviewReason(details)) return true;
+  return parseReviewFindings(details.review_findings).some((row) => storedReviewReason({ review_reason: row.reason }));
+}
+
+/** Écrit le doute structuré s’il n’est pas déjà là. Sans phrase lisible, l’alerte n’est pas créée. */
 export function snapshotReview<T extends ReviewStep>(item: T): T {
   const details = { ...(item.details || {}) };
   if (details.needs_review !== true) return item;
+  if (!reviewAlertHasReason(details)) {
+    delete details.needs_review;
+    delete details.review_reason;
+    delete details.review_findings;
+    return { ...item, details };
+  }
   if (parseReviewFindings(details.review_findings).length) return item;
   const findings = inferFindings({ ...item, details });
   if (!findings.length) return item;
@@ -643,8 +668,7 @@ export function rememberHotelWebReview(
     action: labels.length ? `Vérifier ${labels.join(", ")}${where}` : "Vérifier les informations ajoutées par la recherche web",
   });
   if (!built) return details;
-  details.needs_review = true;
-  if (!text(details.review_reason)) details.review_reason = HOTEL_WEB_PHRASE;
+  if (!openReadableReview(details, text(details.review_reason) || HOTEL_WEB_PHRASE)) return details;
   details.review_findings = upsertReviewFinding(details.review_findings, built);
   return details;
 }

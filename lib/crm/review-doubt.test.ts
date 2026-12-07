@@ -1,6 +1,8 @@
 import assert from "node:assert/strict";
+import { readdirSync, readFileSync, statSync } from "node:fs";
+import { join, relative } from "node:path";
 import test from "node:test";
-import { explainReview, hasReviewMark, reviewDoubts, reviewHeadline, reviewStepLabel, snapshotReview, storedReviewReason, verifiedJournalSummary, withoutReviewMark } from "./review-doubt";
+import { explainReview, hasReviewMark, openReadableReview, reviewAlertHasReason, reviewDoubts, reviewHeadline, reviewStepLabel, snapshotReview, storedReviewReason, verifiedJournalSummary, withoutReviewMark } from "./review-doubt";
 
 test("une carte sans drapeau ne dit rien", () => {
   assert.deepEqual(
@@ -163,6 +165,61 @@ test("un doute déjà structuré n’est pas réécrit", () => {
   assert.equal(row?.source?.page, 2);
   assert.equal(row?.source?.excerpt, "Terminal 2");
   assert.doesNotMatch(row?.reason || "", /e-mail/);
+});
+
+test("une alerte sans raison lisible n’est pas créée", () => {
+  const empty: Record<string, unknown> = { flight_number: "ET 405" };
+  assert.equal(openReadableReview(empty, ""), false);
+  assert.equal(openReadableReview(empty, "court"), false);
+  assert.equal(openReadableReview(empty, "......"), false);
+  assert.notEqual(empty.needs_review, true);
+  assert.equal(reviewAlertHasReason(empty), false);
+
+  const kept = snapshotReview({
+    kind: "flight",
+    title: "Tel Aviv → Addis Abeba",
+    details: { needs_review: true, flight_number: "ET 405" },
+  });
+  assert.notEqual(kept.details?.needs_review, true);
+  assert.equal(explainReview(kept).length, 0);
+
+  const details: Record<string, unknown> = {};
+  assert.equal(openReadableReview(details, "Le terminal n’est pas lisible"), true);
+  assert.equal(details.needs_review, true);
+  assert.equal(reviewAlertHasReason(details), true);
+  assert.match(storedReviewReason(details), /terminal/);
+});
+
+test("le code ne pose pas needs_review sans une raison à côté", () => {
+  const root = new URL("../..", import.meta.url);
+  const files: string[] = [];
+  const walk = (dir: string) => {
+    for (const name of readdirSync(dir)) {
+      if (name === "node_modules" || name === ".next") continue;
+      const path = join(dir, name);
+      if (statSync(path).isDirectory()) {
+        walk(path);
+        continue;
+      }
+      if (!name.endsWith(".ts") && !name.endsWith(".tsx")) continue;
+      if (name.endsWith(".test.ts") || name.endsWith(".test.tsx")) continue;
+      files.push(path);
+    }
+  };
+  walk(join(root.pathname, "lib"));
+  walk(join(root.pathname, "components"));
+  walk(join(root.pathname, "app"));
+  const bare: string[] = [];
+  for (const path of files) {
+    const lines = readFileSync(path, "utf8").split("\n");
+    lines.forEach((line, index) => {
+      if (!/needs_review\s*[:=]\s*true\b/.test(line)) return;
+      const window = lines.slice(index, index + 8).join("\n");
+      if (/review_reason|openReadableReview/.test(window)) return;
+      bare.push(`${relative(root.pathname, path)}:${index + 1}`);
+    });
+  }
+  assert.deepEqual(bare, []);
 });
 
 test("vérifier retire le marqueur et garde le reste", () => {
