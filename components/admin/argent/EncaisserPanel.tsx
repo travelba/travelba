@@ -10,10 +10,13 @@ import { reclassifyPendingRevolutCredits, revolutClientId, revolutConfigured, re
 import { splitPendingStripePayouts } from "@/lib/crm/stripe-payout-sync";
 import {
   REVOLUT_MATCH_SELECT,
+  applyInvoiceHint,
+  revolutMatchText,
   scoreRevolutMatches,
   type RevolutMatchCandidate,
   type RevolutMatchCustomer,
 } from "@/lib/crm/revolut-match";
+import { invoiceNumbersIn, loadInvoiceHints } from "@/lib/crm/revolut-invoice";
 import { repairRevolutDebitQueue } from "@/lib/crm/revolut-debit";
 import { stripeConfigured } from "@/lib/crm/stripe";
 import { pieceDigits, type PayerHistory, type PayerPiece } from "@/lib/crm/stripe-payer";
@@ -88,12 +91,12 @@ export async function EncaisserPanel({
   const richCompanies = customerIds.length
     ? await admin
         .from("crm_billing_companies")
-        .select("customer_id, company_name, siret, shared_company_id")
+        .select("id, customer_id, company_name, siret, shared_company_id")
         .in("customer_id", customerIds)
     : { data: [], error: null };
   const companyRows = richCompanies.error
     ? (
-        await admin.from("crm_billing_companies").select("customer_id, company_name").in("customer_id", customerIds)
+        await admin.from("crm_billing_companies").select("id, customer_id, company_name").in("customer_id", customerIds)
       ).data
     : richCompanies.data;
   let creditCompanies: CreditCompany[] = [];
@@ -112,12 +115,25 @@ export async function EncaisserPanel({
     creditCompanies = [];
   }
   const companyOptions = creditCompanies.map(toCreditCompanyOption);
-  const billingHints: BillingNameHint[] = ((companyRows || []) as {
+  const billingRows = (companyRows || []) as {
+    id?: string;
     customer_id: string;
     company_name: string | null;
     siret?: string | null;
     shared_company_id?: string | null;
-  }[]).map((row) => ({
+  }[];
+  const billingByCustomer = new Map<string, { id: string; company_name: string | null }[]>();
+  for (const row of billingRows) {
+    if (!row.id || !row.customer_id) continue;
+    const list = billingByCustomer.get(row.customer_id) || [];
+    list.push({ id: row.id, company_name: row.company_name });
+    billingByCustomer.set(row.customer_id, list);
+  }
+  const matchIndex: RevolutMatchCustomer[] = index.map((person) => ({
+    ...person,
+    billing_companies: billingByCustomer.get(person.id) || [],
+  }));
+  const billingHints: BillingNameHint[] = billingRows.map((row) => ({
     customerId: row.customer_id,
     legalName: row.company_name || "",
     siret: row.siret || null,
@@ -161,6 +177,23 @@ export async function EncaisserPanel({
     hints = { history: [], pieces: [] };
   }
   const inboxByIntent = new Map(stripeRows.map((row) => [row.stripe_payment_intent_id, row]));
+
+  const invoiceNumbers = [
+    ...new Set(
+      revolutRows.flatMap((row) => {
+        if (row.status !== "unmatched") return [];
+        if (row.category && row.category !== "client" && row.category !== "stripe_paiement") return [];
+        if (row.category === "stripe_paiement") return [];
+        return invoiceNumbersIn(revolutMatchText(row));
+      })
+    ),
+  ];
+  let invoiceHints = new Map<string, { customerId: string; billingCompanyId: string | null }>();
+  try {
+    invoiceHints = await loadInvoiceHints(admin, invoiceNumbers);
+  } catch (error) {
+    console.error("[argent] facture", error instanceof Error ? error.message : error);
+  }
 
   const revolutSuggestions: Record<string, RevolutMatchCandidate[]> = {};
   const revolutCompanySuggestions: Record<string, string[]> = {};
@@ -216,7 +249,15 @@ export async function EncaisserPanel({
       }
       continue;
     }
-    revolutSuggestions[row.id] = scoreRevolutMatches(row, index).candidates;
+    const invoices = invoiceNumbersIn(revolutMatchText(row))
+      .map((number) => invoiceHints.get(number))
+      .filter((item): item is { customerId: string; billingCompanyId: string | null } => Boolean(item?.customerId));
+    const sameCustomer = invoices.length > 0 && invoices.every((item) => item.customerId === invoices[0].customerId);
+    revolutSuggestions[row.id] = applyInvoiceHint(
+      scoreRevolutMatches(row, matchIndex).candidates,
+      matchIndex,
+      sameCustomer ? invoices[0] : null
+    );
     const wire = companyPick(`${revolutSenderName(row)} ${row.reference || ""}`);
     if (wire.ids.length) revolutCompanySuggestions[row.id] = wire.ids;
     if (wire.pending) revolutPending[row.id] = wire.pending;

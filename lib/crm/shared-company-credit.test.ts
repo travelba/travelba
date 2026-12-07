@@ -9,6 +9,7 @@ import {
   alignPersonalBalance,
   bookingsOfSharedCompany,
   companyCollectionAfterCredit,
+  companyLooseKey,
   companyNameKey,
   initialCreditChoice,
   isSharedCompanyCredit,
@@ -80,7 +81,6 @@ test("le nom d’un dirigeant propose la société, la personne reste un second 
   const choice = initialCreditChoice({
     companyIds: matches.map((match) => match.companyId),
     personId: EYTAN,
-    pending: false,
   });
   assert.deepEqual(choice, { kind: "company", id: NILOS });
 });
@@ -98,8 +98,9 @@ test("sans compte société, l’encaissement le dit et ne crée rien", () => {
   assert.equal(pending?.ficheCount, 2);
   assert.match(pending?.detail || "", new RegExp(COMPANY_TO_CREATE));
   assert.match(pending?.detail || "", /Rien n’est créé/);
-  const choice = initialCreditChoice({ companyIds: [], personId: EYTAN, pending: true });
-  assert.equal(choice, null);
+  const choice = initialCreditChoice({ companyIds: [], personId: EYTAN });
+  assert.deepEqual(choice, { kind: "person", id: EYTAN });
+  assert.equal(initialCreditChoice({ companyIds: [], personId: "" }), null);
   assert.equal(pendingSharedCompany("Nilos Financial Services", [nilos], [
     { customerId: EYTAN, legalName: "Nilos Financial Services Ltd.", siret: null },
   ]), null);
@@ -289,6 +290,10 @@ test("l’aperçu Nilos et RB&A ne fusionne rien et n’écrit rien", () => {
   assert.equal(rbaPlan.encours.net, 44804.14);
   assert.equal(rbaPlan.encours.aPrelever, 0);
   assert.equal(companyNameKey("Nilos Financial Services Ltd."), companyNameKey("Nilos Financial Services"));
+  assert.equal(companyNameKey("S.a.s. Energies Ouest"), "energiesouest");
+  assert.equal(companyNameKey("S.a.r.l. Horizon"), companyNameKey("SARL Horizon"));
+  assert.equal(companyLooseKey("Energies Ouest"), companyLooseKey("Energy Ouest"));
+  assert.notEqual(companyNameKey("Energies Ouest"), companyNameKey("Energy Ouest"));
 });
 
 test("la migration du solde personnel n’écrit aucune société", () => {

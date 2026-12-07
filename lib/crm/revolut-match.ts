@@ -1,4 +1,9 @@
-import { sharedCompanyCreditFields } from "./shared-company-credit";
+import {
+  companyLooseKey,
+  companyNameKey,
+  rankCompanyName,
+  sharedCompanyCreditFields,
+} from "./shared-company-credit";
 import { resolveWireAccount } from "./funding-wallet";
 import { classifyStoredRevolut, revolutRowCollectable } from "./revolut-classify";
 import { isRevolutCredit, revolutSenderName } from "./revolut-inbox";
@@ -24,6 +29,8 @@ export type RevolutMatchCandidate = {
   score: number;
   reason: RevolutMatchReason;
   label: string;
+  /** Société de facturation à préremplir. Rien n’est écrit tant que l’agence n’a pas cliqué. */
+  billing_company_id?: string | null;
 };
 
 export type RevolutMatchResult = {
@@ -31,9 +38,20 @@ export type RevolutMatchResult = {
   candidates: RevolutMatchCandidate[];
 };
 
+export type RevolutBillingCompany = { id: string; company_name: string | null };
+
 /** Fiche minimale pour le rapprochement. L’IBAN reste côté serveur : il n’est jamais envoyé au navigateur. */
 export type RevolutMatchCustomer = Pick<CrmCustomer, "id" | "first_name" | "last_name" | "company_name"> &
-  Partial<Pick<CrmCustomer, "iban">>;
+  Partial<Pick<CrmCustomer, "iban">> & {
+    /** Sociétés de facturation, en plus de `company_name`. */
+    billing_companies?: RevolutBillingCompany[];
+  };
+
+/** Facture MB3M déjà reliée à une fiche. La proposition attend le clic. */
+export type RevolutInvoiceHint = {
+  customerId: string;
+  billingCompanyId?: string | null;
+};
 
 /** Colonnes de l’index de rapprochement (auto-match et pages serveur). */
 export const REVOLUT_MATCH_SELECT = "id, first_name, last_name, company_name, iban";
@@ -54,6 +72,26 @@ export function normalizeMatchText(value: string | null | undefined) {
     .replace(/[\u0300-\u036f]/g, "")
     .toLowerCase()
     .replace(/[^a-z0-9]/g, "");
+}
+
+/**
+ * S.a.s., S.a.r.l., S.a.s.u. et E.u.r.l. deviennent le sigle, avant le découpage.
+ * « S.a.s. Energies Ouest » et « SAS Energies Ouest » se comparent ensuite pareil.
+ */
+export function collapseLegalForms(value: string | null | undefined) {
+  return String(value || "")
+    .replace(/s\s*\.\s*a\s*\.\s*s\s*\.\s*u\.?/gi, " sasu ")
+    .replace(/s\s*\.\s*a\s*\.\s*r\s*\.\s*l\.?/gi, " sarl ")
+    .replace(/e\s*\.\s*u\s*\.\s*r\s*\.\s*l\.?/gi, " eurl ")
+    .replace(/s\s*\.\s*a\s*\.\s*s\.?/gi, " sas ")
+    .replace(/s\s*\.\s*a\.?/gi, " sa ");
+}
+
+/** Variante simple : energies → energy, productions → production. Un mot court ne change pas. */
+export function stemCompanyToken(token: string) {
+  if (token.length >= 5 && token.endsWith("ies")) return `${token.slice(0, -3)}y`;
+  if (token.length >= 5 && token.endsWith("s") && !token.endsWith("ss")) return token.slice(0, -1);
+  return token;
 }
 
 /** Mots normalisés, séparateurs conservés : « Jean Martineau » → [jean, martineau], « DUPONT2026 » → [dupont, 2026]. */
@@ -96,15 +134,29 @@ export function suggestedCustomerId(candidates: { customer_id: string; score: nu
   return strong.length === 1 ? strong[0].customer_id : "";
 }
 
-function haystackTokens(row: RevolutMatchRow) {
-  return matchTokens(`${revolutSenderName(row)} ${row.counterparty_name || ""} ${row.reference || ""}`);
+export function revolutMatchText(row: RevolutMatchRow) {
+  return `${revolutSenderName(row)} ${row.counterparty_name || ""} ${row.reference || ""}`;
 }
 
-function customerLabel(c: Pick<CrmCustomer, "first_name" | "last_name" | "company_name">) {
-  const name = shownPersonName(c);
-  if (c.company_name?.trim()) {
-    return name ? `${name} · ${c.company_name.trim()}` : c.company_name.trim();
+function haystackTokens(row: RevolutMatchRow) {
+  return matchTokens(collapseLegalForms(revolutMatchText(row)));
+}
+
+function companyNamesOf(customer: RevolutMatchCustomer) {
+  const names: { name: string; billingCompanyId: string | null }[] = [];
+  if (customer.company_name?.trim()) names.push({ name: customer.company_name, billingCompanyId: null });
+  for (const company of customer.billing_companies || []) {
+    if (company.company_name?.trim()) names.push({ name: company.company_name, billingCompanyId: company.id });
   }
+  return names;
+}
+
+function candidateLabel(customer: RevolutMatchCustomer, billingCompanyId?: string | null) {
+  const billed =
+    (customer.billing_companies || []).find((company) => company.id === billingCompanyId)?.company_name?.trim() || "";
+  const company = billed || customer.company_name?.trim() || "";
+  const name = shownPersonName(customer);
+  if (company) return name ? `${name} · ${company}` : company;
   return name || "Client";
 }
 
@@ -126,26 +178,47 @@ export function scoreRevolutMatches(row: RevolutMatchRow, customers: RevolutMatc
   }
 
   const lastNameCounts = new Map<string, number>();
-  const companyCounts = new Map<string, number>();
+  const exactCompanyCounts = new Map<string, number>();
+  const looseCompanyCounts = new Map<string, number>();
   for (const c of customers) {
     const last = normalizeMatchText(c.last_name);
     if (last) lastNameCounts.set(last, (lastNameCounts.get(last) || 0) + 1);
-    const company = normalizeMatchText(c.company_name);
-    if (company.length >= 3) {
-      companyCounts.set(company, (companyCounts.get(company) || 0) + 1);
+    const exact = new Set<string>();
+    const loose = new Set<string>();
+    for (const item of companyNamesOf(c)) {
+      const exactKey = companyNameKey(item.name);
+      const looseKey = companyLooseKey(item.name);
+      if (exactKey.length >= 3) exact.add(exactKey);
+      if (looseKey.length >= 3) loose.add(looseKey);
     }
+    for (const key of exact) exactCompanyCounts.set(key, (exactCompanyCounts.get(key) || 0) + 1);
+    for (const key of loose) looseCompanyCounts.set(key, (looseCompanyCounts.get(key) || 0) + 1);
   }
 
   const byId = new Map<string, RevolutMatchCandidate>();
 
-  function upsert(customer: RevolutMatchCustomer, score: number, reason: RevolutMatchReason) {
+  function upsert(
+    customer: RevolutMatchCustomer,
+    score: number,
+    reason: RevolutMatchReason,
+    billingCompanyId?: string | null
+  ) {
     const prev = byId.get(customer.id);
-    if (prev && prev.score >= score) return;
+    if (prev && prev.score > score) {
+      if (!prev.billing_company_id && billingCompanyId) prev.billing_company_id = billingCompanyId;
+      return;
+    }
+    if (prev && prev.score === score) {
+      if (!prev.billing_company_id && billingCompanyId) prev.billing_company_id = billingCompanyId;
+      return;
+    }
+    const billing = billingCompanyId || prev?.billing_company_id || null;
     byId.set(customer.id, {
       customer_id: customer.id,
       score,
       reason,
-      label: customerLabel(customer),
+      label: candidateLabel(customer, billing),
+      ...(billing ? { billing_company_id: billing } : {}),
     });
   }
 
@@ -157,7 +230,6 @@ export function scoreRevolutMatches(row: RevolutMatchRow, customers: RevolutMatc
 
     const first = normalizeMatchText(c.first_name);
     const last = normalizeMatchText(c.last_name);
-    const company = normalizeMatchText(c.company_name);
 
     if (first && last && first.length >= 2 && last.length >= 2) {
       if (tokensSpell(tokens, `${first}${last}`) || tokensSpell(tokens, `${last}${first}`)) {
@@ -166,9 +238,22 @@ export function scoreRevolutMatches(row: RevolutMatchRow, customers: RevolutMatc
       }
     }
 
-    if (company.length >= 3 && tokensSpell(tokens, company)) {
-      const unique = (companyCounts.get(company) || 0) === 1;
-      upsert(c, unique ? 95 : 70, unique ? "company_name" : "partial");
+    let companyHit: { rank: "exact" | "loose"; key: string; billingCompanyId: string | null } | null = null;
+    for (const item of companyNamesOf(c)) {
+      const rank = rankCompanyName(tokens, item.name);
+      if (!rank) continue;
+      const key = rank === "exact" ? companyNameKey(item.name) : companyLooseKey(item.name);
+      if (!companyHit || (rank === "exact" && companyHit.rank === "loose")) {
+        companyHit = { rank, key, billingCompanyId: item.billingCompanyId };
+      } else if (companyHit && rank === companyHit.rank && !companyHit.billingCompanyId && item.billingCompanyId) {
+        companyHit.billingCompanyId = item.billingCompanyId;
+      }
+    }
+    if (companyHit) {
+      const counts = companyHit.rank === "exact" ? exactCompanyCounts : looseCompanyCounts;
+      const unique = (counts.get(companyHit.key) || 0) === 1;
+      const score = companyHit.rank === "exact" ? (unique ? 95 : 70) : unique ? 92 : 68;
+      upsert(c, score, unique ? "company_name" : "partial", companyHit.billingCompanyId);
       continue;
     }
 
@@ -189,6 +274,52 @@ export function scoreRevolutMatches(row: RevolutMatchRow, customers: RevolutMatc
   );
 
   return { autoCustomerId: null, candidates };
+}
+
+const INVOICE_SCORE = 98;
+
+/**
+ * La facture MB3M passe devant le nom. Un IBAN ou un nom complet déjà plus fort
+ * garde sa raison. Aucun crédit n’est écrit.
+ */
+export function applyInvoiceHint(
+  candidates: RevolutMatchCandidate[],
+  customers: RevolutMatchCustomer[],
+  hint: RevolutInvoiceHint | null | undefined
+): RevolutMatchCandidate[] {
+  if (!hint?.customerId) return candidates;
+  const customer = customers.find((item) => item.id === hint.customerId);
+  if (!customer) return candidates;
+  const previous = candidates.find((item) => item.customer_id === customer.id);
+  const billing = hint.billingCompanyId || previous?.billing_company_id || null;
+  const kept = previous && previous.score > INVOICE_SCORE;
+  const next = candidates.filter((item) => item.customer_id !== customer.id);
+  next.push({
+    customer_id: customer.id,
+    score: kept ? previous.score : INVOICE_SCORE,
+    reason: kept ? previous.reason : "piece",
+    label: candidateLabel(customer, billing),
+    ...(billing ? { billing_company_id: billing } : {}),
+  });
+  return next.sort((a, b) => b.score - a.score || a.label.localeCompare(b.label, "fr"));
+}
+
+/** Proposition d’un virement. `autoCustomerId` reste vide : l’agence clique. */
+export function proposeRevolutCredit(
+  row: RevolutMatchRow,
+  customers: RevolutMatchCustomer[],
+  hint?: RevolutInvoiceHint | null
+) {
+  const scored = scoreRevolutMatches(row, customers);
+  const candidates = applyInvoiceHint(scored.candidates, customers, hint);
+  const selectedCustomerId = suggestedCustomerId(candidates);
+  const selected = candidates.find((item) => item.customer_id === selectedCustomerId);
+  return {
+    autoCustomerId: null as null,
+    candidates,
+    selectedCustomerId,
+    billingCompanyId: selected?.billing_company_id || null,
+  };
 }
 
 /**

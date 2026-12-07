@@ -1,4 +1,4 @@
-import { matchTokens, normalizeMatchText, tokensSpell } from "@/lib/crm/revolut-match";
+import { collapseLegalForms, matchTokens, normalizeMatchText, stemCompanyToken, tokensSpell } from "@/lib/crm/revolut-match";
 import {
   activeMembership,
   roundCompanyMoney,
@@ -120,10 +120,29 @@ export type CompanyAccountPreview = {
   writes: false;
 };
 
+export function companyTokens(value: string | null | undefined) {
+  return matchTokens(collapseLegalForms(value)).filter((token) => !LEGAL_SUFFIX.has(token));
+}
+
 export function companyNameKey(value: string | null | undefined) {
-  return matchTokens(value)
-    .filter((token) => !LEGAL_SUFFIX.has(token))
-    .join("");
+  return companyTokens(value).join("");
+}
+
+/** Même clé, avec energies → energy et un pluriel simple retiré. */
+export function companyLooseKey(value: string | null | undefined) {
+  return companyTokens(value).map(stemCompanyToken).join("");
+}
+
+/**
+ * exact : les mots collés sont ceux de la société.
+ * loose : une variante singulier/pluriel, un peu moins sûre.
+ */
+export function rankCompanyName(tokens: string[], name: string | null | undefined): "exact" | "loose" | null {
+  const exact = companyNameKey(name);
+  if (exact.length >= 3 && tokensSpell(tokens, exact)) return "exact";
+  const loose = companyLooseKey(name);
+  if (loose.length >= 3 && tokensSpell(tokens.map(stemCompanyToken), loose)) return "loose";
+  return null;
 }
 
 export function sharedCompanyPickLabel(company: Pick<CreditCompany, "legalName" | "members">) {
@@ -152,7 +171,7 @@ export function toCreditCompanyOption(company: CreditCompany): CreditCompanyOpti
 }
 
 function haystackOf(text: string) {
-  return matchTokens(text);
+  return matchTokens(collapseLegalForms(text));
 }
 
 function siretInText(text: string, siret: string | null) {
@@ -169,9 +188,9 @@ export function matchTransferToCompanies(text: string, companies: CreditCompany[
       matches.push({ companyId: company.id, score: 100, reason: "siret" });
       continue;
     }
-    const key = companyNameKey(company.legalName);
-    if (key.length >= 3 && tokensSpell(tokens, key)) {
-      matches.push({ companyId: company.id, score: 98, reason: "company_name" });
+    const rank = rankCompanyName(tokens, company.legalName);
+    if (rank) {
+      matches.push({ companyId: company.id, score: rank === "exact" ? 98 : 94, reason: "company_name" });
       continue;
     }
     const memberHit = company.members.some((member) => {
@@ -199,18 +218,20 @@ export function pendingSharedCompany(
   for (const company of companies) {
     if (!matched.has(company.id)) continue;
     const key = companyNameKey(company.legalName);
+    const loose = companyLooseKey(company.legalName);
     if (key) covered.add(key);
+    if (loose) covered.add(loose);
     const siret = String(company.siret || "").replace(/\D/g, "");
     if (siret) covered.add(siret);
   }
   const tokens = haystackOf(text);
   const groups = new Map<string, { legalName: string; customers: Set<string> }>();
   for (const row of billing) {
-    const key = companyNameKey(row.legalName);
-    if (key.length < 3 || !tokensSpell(tokens, key)) continue;
+    const key = companyLooseKey(row.legalName);
+    if (key.length < 3 || !rankCompanyName(tokens, row.legalName)) continue;
     if (row.sharedCompanyId && companies.some((company) => company.id === row.sharedCompanyId)) continue;
     const siret = String(row.siret || "").replace(/\D/g, "");
-    if (covered.has(key) || (siret && covered.has(siret))) continue;
+    if (covered.has(key) || covered.has(companyNameKey(row.legalName)) || (siret && covered.has(siret))) continue;
     const group = groups.get(key) || { legalName: row.legalName.trim(), customers: new Set<string>() };
     if (row.legalName.trim().length > group.legalName.length) group.legalName = row.legalName.trim();
     group.customers.add(row.customerId);
@@ -236,15 +257,17 @@ export function companyMatchesQuery(search: string, query: string) {
   return tokens.every((token) => haystack.includes(token) || tokensSpell(haystack, token));
 }
 
+/**
+ * Société partagée d’abord, sinon l’unique personne fiable.
+ * « Compte société à créer » ne bloque pas cette personne : le message reste une information.
+ */
 export function initialCreditChoice(input: {
   picked?: CreditChoice | null;
   companyIds: string[];
   personId?: string | null;
-  pending: boolean;
 }): CreditChoice | null {
   if (input.picked?.id) return input.picked;
   if (input.companyIds.length === 1) return { kind: "company", id: input.companyIds[0] };
-  if (input.pending) return null;
   if (input.personId) return { kind: "person", id: input.personId };
   return null;
 }
