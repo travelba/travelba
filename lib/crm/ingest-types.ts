@@ -95,6 +95,7 @@ const detailsObjectLoose = z
     ticket_numbers: z.array(z.string()).optional(),
     needs_review: z.boolean().nullable().optional(),
     review_reason: looseString,
+    review_findings: z.array(z.record(z.string(), z.unknown())).nullable().optional(),
     document_amount: looseNumber,
     document_currency: looseString,
     supplier_net: looseNumber,
@@ -249,6 +250,15 @@ const detailsSchemaStrict = z.object({
   source_file_name: strictString,
   needs_review: strictBoolean,
   review_reason: strictString,
+  review_fields: z.array(
+    z.object({
+      champ: z.string(),
+      valeur: strictString,
+      alternative: strictString,
+    })
+  ),
+  review_page: strictNumber,
+  review_excerpt: strictString,
   document_amount: strictNumber,
   document_currency: strictString,
 });

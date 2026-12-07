@@ -1,4 +1,5 @@
 import { catalogNameAgrees } from "@/lib/crm/hotel-gallery";
+import { snapshotReview } from "@/lib/crm/review-doubt";
 import { namesReferToSamePerson } from "@/lib/crm/person-match";
 import { countRealTickets } from "@/lib/crm/ticket-party";
 import type { BookingItemKind } from "@/lib/crm/types";
@@ -1015,14 +1016,14 @@ export function flagMissingHotelCards<T extends MatchableItem>(source: T[], prod
     if ((item.kind || "") !== "hotel") return item;
     const details = { ...(item.details || {}) };
     const current = typeof details.review_reason === "string" ? details.review_reason.trim() : "";
-    return {
+    return snapshotReview({
       ...item,
       details: {
         ...details,
         needs_review: true,
         review_reason: current || HOTEL_CONFIRMATION_GAP,
       },
-    };
+    });
   });
 }
 

@@ -1,4 +1,5 @@
 import { mergeFlightPassengers, type FlightPassengerRow, type MatchableItem } from "@/lib/crm/item-match";
+import { snapshotReview } from "@/lib/crm/review-doubt";
 import { countRealTickets } from "@/lib/crm/ticket-party";
 
 export const TICKET_DUPLICATE_MESSAGE = "Possible doublon de billets.";
@@ -94,5 +95,12 @@ export function planTicketOnExistingCard(existing: MatchableItem, incoming: Matc
   const confirmationRef = conflict || had.length ? had[0] || text(existing.confirmation_ref) || null : want[0] || null;
   if (confirmationRef && !conflict) details.pnr = text(details.pnr) || confirmationRef;
   if (conflict && had[0]) details.pnr = had[0];
-  return { confirmationRef, details, alert: conflict };
+  const snapped = snapshotReview({
+    kind: "flight",
+    title: existing.title,
+    start_at: existing.start_at,
+    confirmation_ref: confirmationRef,
+    details,
+  });
+  return { confirmationRef, details: snapped.details || details, alert: conflict };
 }

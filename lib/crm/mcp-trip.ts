@@ -1229,6 +1229,7 @@ export async function updateVol(input: Record<string, unknown>, admin?: Admin) {
   if (flag(input.effacer_avertissement, "Effacer l’avertissement")) {
     delete details.needs_review;
     delete details.review_reason;
+    delete details.review_findings;
   }
   const sold = Number("amount" in patch ? patch.amount : item.amount) > 0;
   if (input.avec_prix === true && !sold) throw new McpWriteError("Indiquez le prix de vente.");
@@ -1632,6 +1633,7 @@ export async function updateHotel(input: Record<string, unknown>, admin?: Admin)
   if (eraseWarning) {
     delete details.needs_review;
     delete details.review_reason;
+    delete details.review_findings;
   }
   const asked = [
     "reference_le",

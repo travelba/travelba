@@ -34,7 +34,7 @@ import { DateFrInput, Field, fieldControlClass } from "@/components/crm/fields";
 import { PlaceField } from "@/components/crm/PlaceField";
 import { IssuesList } from "@/components/crm/IssuesList";
 import { ReviewDoubtList } from "@/components/crm/ReviewDoubtList";
-import { reviewDoubts, reviewStepLabel } from "@/lib/crm/review-doubt";
+import { explainReview, reviewStepLabel } from "@/lib/crm/review-doubt";
 import {
   collectExtractIssues,
   issuesFromResponse,
@@ -596,8 +596,8 @@ export function BookingIngest({
   }
 
   const reviewRows = (extract?.items || []).flatMap((item, index) => {
-    const reasons = reviewDoubts(item);
-    return reasons.length ? [{ key: String(index), label: reviewStepLabel(item), reasons }] : [];
+    const findings = explainReview(item);
+    return findings.length ? [{ key: String(index), label: reviewStepLabel(item), findings }] : [];
   });
   const noCards = Boolean(extract && !extract.items.length);
   const liveIssues = useMemo(() => {

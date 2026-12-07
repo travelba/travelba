@@ -771,6 +771,7 @@ async function stampVerifiedHotelCard(
   if (details.review_reason === HOTEL_WEB_REVIEW_REASON) {
     delete details.needs_review;
     delete details.review_reason;
+    delete details.review_findings;
   }
   await admin.from("crm_booking_items").update({ details }).eq("id", item.id);
 }

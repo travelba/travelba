@@ -1,11 +1,12 @@
 import type { BookingExtract, IngestWarning } from "@/lib/crm/ingest-types";
 import { foldName } from "@/lib/crm/person-match";
+import { MAIL_REVIEW_PHRASE, snapshotReview } from "@/lib/crm/review-doubt";
 
 /** Une carte datée plus tôt que ça, par rapport à la réception du mail, n’est pas créée. */
 export const STALE_CARD_DAYS = 30;
 
 /** Toute carte née d’un mail reste à vérifier, et cachée au client. */
-export const MAIL_REVIEW_REASON = "À vérifier avant de montrer au client.";
+export const MAIL_REVIEW_REASON = MAIL_REVIEW_PHRASE;
 
 export function preparedLooksLikeImage(file: { name?: string | null; type?: string | null; text?: string | null }) {
   if (typeof file.text === "string") return false;
@@ -181,7 +182,8 @@ function stampMailCard(item: BookingExtract["items"][number]): BookingExtract["i
   details.needs_review = true;
   details.review_reason = reason || MAIL_REVIEW_REASON;
   details.client_hidden = true;
-  return { ...item, details: details as BookingExtract["items"][number]["details"] };
+  const snapped = snapshotReview({ ...item, details });
+  return { ...item, details: snapped.details as BookingExtract["items"][number]["details"] };
 }
 
 /**

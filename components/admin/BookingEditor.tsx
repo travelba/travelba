@@ -73,7 +73,7 @@ import {
 } from "@/lib/crm/carnet";
 import { bookingCoverPlan, catalogPhotoId } from "@/lib/crm/covers";
 import { ReviewDoubtList } from "@/components/crm/ReviewDoubtList";
-import { reviewDoubts, reviewStepLabel } from "@/lib/crm/review-doubt";
+import { explainReview, reviewStepLabel } from "@/lib/crm/review-doubt";
 import { CoverPickDialog } from "@/components/admin/CoverPickDialog";
 import { useOpenClientSpace } from "@/components/admin/OpenClientSpace";
 import { AgencyHistoryPanel } from "@/components/admin/AgencyHistoryPanel";
@@ -729,8 +729,8 @@ export function BookingEditor({
   );
   const reviewRows = items.flatMap((item) => {
     if (clearedReview.includes(item.id)) return [];
-    const reasons = reviewDoubts(item);
-    return reasons.length ? [{ key: item.id, label: reviewStepLabel(item), reasons }] : [];
+    const findings = explainReview(item);
+    return findings.length ? [{ key: item.id, itemId: item.id, label: reviewStepLabel(item), findings }] : [];
   });
   const [busy, setBusy] = useState<"idle" | "save" | "publish" | "cover" | "invoice">("idle");
   // Champs du formulaire méta : `useMirror` — un champ touché par l’agent gagne, un champ intact suit
@@ -1907,6 +1907,12 @@ export function BookingEditor({
         <ReviewDoubtList
           rows={reviewRows}
           busy={verifyBusy}
+          onOpen={showStep}
+          onValidate={(itemId) => {
+            void verifyCards([itemId]).then((ok) => {
+              if (!ok) setFlash("La vérification n’a pas été enregistrée.");
+            });
+          }}
           onValidateAll={() => {
             void verifyCards(null).then((ok) => {
               if (!ok) setFlash("La vérification n’a pas été enregistrée.");
