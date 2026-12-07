@@ -127,3 +127,19 @@ test("TB-04 : une session sans Google n’est journalisée qu’une fois", () =>
   assert.equal(shouldLogOnce("u1:s1", 2000), false);
   assert.equal(shouldLogOnce("u1:s1", 1000 + 13 * 3600 * 1000), true);
 });
+
+test("TB-04 : en mode enforce, plus d’invitation par mot de passe pour l’agence hors travelba.fr", async () => {
+  const { agencyPasswordInviteBlock } = await import("./staff-team");
+  assert.match(String(agencyPasswordInviteBlock("agent", "a@gmail.com", true)), /Google/);
+  assert.equal(agencyPasswordInviteBlock("agent", "a@travelba.fr", true), null);
+  assert.equal(agencyPasswordInviteBlock("agent", "a@gmail.com", false), null);
+  assert.equal(agencyPasswordInviteBlock("partner", "a@gmail.com", true), null);
+  assert.equal(agencyPasswordInviteBlock("ratehawk_cert", "a@gmail.com", true), null);
+});
+
+test("TB-04 : messages de la page de connexion agence", async () => {
+  const { loginErrorMessage } = await import("./staff-login");
+  assert.match(String(loginErrorMessage("google-requis")), /Google/);
+  assert.match(String(loginErrorMessage("session-expiree")), /expiré/);
+  assert.doesNotMatch(String(loginErrorMessage("google-inconnu")), /mot de passe/);
+});

@@ -30,7 +30,8 @@ function LoginForm() {
     const message = loginErrorMessage(code);
     if (!message) return;
     const supabase = createClient();
-    void supabase.auth.signOut().then(() => {
+    // Session de ce navigateur seulement : les autres appareils du collègue restent ouverts.
+    void supabase.auth.signOut({ scope: "local" }).then(() => {
       setError(message);
     });
   }, [searchParams]);
@@ -84,9 +85,11 @@ function LoginForm() {
 
     const known = await fetch("/api/auth/known-password", { method: "POST" });
     if (known.status === 403) {
+      const payload = (await known.json().catch(() => ({}))) as { error?: string };
       await supabase.auth.signOut();
       setLoading(false);
-      setError("Cet accès est désactivé.");
+      // TB-04 : l’équipe entre par Google ; le serveur l’explique. Sinon : accès coupé.
+      setError(payload.error || "Cet accès est désactivé.");
       return;
     }
 
@@ -216,7 +219,7 @@ function LoginForm() {
               </button>
               <p className="flex items-center gap-3 text-[11px] font-semibold uppercase tracking-[0.14em] text-muted">
                 <span className="h-px flex-1 bg-[var(--border)]" aria-hidden />
-                ou mot de passe
+                ou mot de passe (partenaires)
                 <span className="h-px flex-1 bg-[var(--border)]" aria-hidden />
               </p>
             </>
@@ -256,7 +259,7 @@ function LoginForm() {
                 setMode("forgot");
               }}
             >
-              Mot de passe oublié
+              Mot de passe oublié (partenaires)
             </button>
           )}
           {error ? <p className="text-sm text-[var(--admin-red)]">{error}</p> : null}

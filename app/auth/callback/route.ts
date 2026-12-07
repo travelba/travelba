@@ -9,6 +9,13 @@ import { recordAgencyJournal } from "@/lib/crm/agency-log";
 import { isGoogleUser, rejectGoogleStaffLogin, verifyGoogleStaffLogin } from "@/lib/crm/google-staff";
 import { loginMethodFromCallback, recordCustomerLogin } from "@/lib/crm/customer-login";
 import { safeInternalPath } from "@/lib/crm/safe-path";
+import { readVerifiedSession } from "@/lib/crm/verified-user";
+import {
+  agencyLoginErrorCode,
+  agencySessionDecision,
+  authMethodsFromClaims,
+  roleNeedsGoogle,
+} from "@/lib/crm/agency-auth-policy";
 import {
   PASSWORD_SETUP_COOKIE,
   SET_PASSWORD_PATH,
@@ -75,6 +82,26 @@ export async function GET(request: Request) {
 
   await ensureCustomerForUser(user);
   const staff = await ensureStaff(user);
+  // TB-04 : un lien de récupération, d’invitation ou magique n’ouvre plus l’agence en mode `enforce`.
+  if (staff && roleNeedsGoogle(staff.role)) {
+    const { claims } = await readVerifiedSession(supabase);
+    const decision = agencySessionDecision({
+      role: staff.role,
+      amr: authMethodsFromClaims(claims),
+      appMetadata: user.app_metadata,
+    });
+    if (decision.verdict === "block") {
+      await supabase.auth.signOut({ scope: "local" });
+      await recordAgencyJournal({
+        staffId: staff.id,
+        action: "login_failed",
+        entityType: "session",
+        summary: "Lien e-mail refusé pour l’espace agence : Google obligatoire.",
+        path: "/auth/callback",
+      });
+      return NextResponse.redirect(new URL(`/admin/login?error=${agencyLoginErrorCode(decision.reason)}`, url.origin));
+    }
+  }
   if (exchanged && !staff) {
     await recordCustomerLogin(user.id, loginMethodFromCallback(type));
   }

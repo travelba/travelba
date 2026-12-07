@@ -2,7 +2,13 @@ import { cache } from "react";
 import { NextResponse } from "next/server";
 import type { User } from "@supabase/supabase-js";
 import { createClient } from "@/lib/supabase/server";
-import { readVerifiedUser } from "@/lib/crm/verified-user";
+import { readVerifiedSession } from "@/lib/crm/verified-user";
+import {
+  agencyLoginErrorCode,
+  agencySessionDecision,
+  agencySessionMessage,
+  authMethodsFromClaims,
+} from "@/lib/crm/agency-auth-policy";
 import { createServiceClient } from "@/lib/supabase/admin";
 import type { CrmCustomer, CrmStaff } from "@/lib/crm/types";
 import { isAgencyRole } from "@/lib/crm/agency-access";
@@ -14,9 +20,23 @@ import { issuesSummary, type BookingIssue } from "@/lib/crm/booking-issues";
 /** Mémo request-scoped (pas Cache Components) : layout + requireStaffPage partagent la vérification du JWT. */
 export const getSessionUser = cache(async () => {
   const supabase = await createClient();
-  const user = await readVerifiedUser(supabase);
-  return { supabase, user };
+  const { user, claims } = await readVerifiedSession(supabase);
+  return { supabase, user, claims };
 });
+
+/** TB-04 : session d’un rôle agence ouverte sans Google, ou trop ancienne, en mode `enforce`. */
+function agencySessionBlock(
+  staff: Pick<CrmStaff, "role">,
+  user: User,
+  claims: { amr?: unknown } | null | undefined
+) {
+  const decision = agencySessionDecision({
+    role: staff.role,
+    amr: authMethodsFromClaims(claims),
+    appMetadata: user.app_metadata,
+  });
+  return decision.verdict === "block" ? decision.reason : null;
+}
 
 export function jsonError(message: string, status = 400, details?: unknown) {
   return NextResponse.json({ error: message, details }, { status });
@@ -99,11 +119,13 @@ async function openStaffSession(): Promise<
     }
   | NextResponse
 > {
-  const { supabase, user } = await getSessionUser();
+  const { supabase, user, claims } = await getSessionUser();
   if (!user) return jsonError("Non authentifié", 401);
 
   const staff = await ensureStaff(user);
   if (!staff) return jsonError("Accès réservé à l’agence", 403);
+  const blocked = agencySessionBlock(staff, user, claims);
+  if (blocked) return jsonError(agencySessionMessage(blocked), 401);
   return { user, supabase, staff };
 }
 
@@ -236,7 +258,7 @@ export async function requireStaffPage(): Promise<{
   staff: CrmStaff;
 }> {
   const { redirect } = await import("next/navigation");
-  const { supabase, user } = await getSessionUser();
+  const { supabase, user, claims } = await getSessionUser();
   if (!user) {
     redirect("/admin/login");
   }
@@ -246,6 +268,8 @@ export async function requireStaffPage(): Promise<{
     const customer = await ensureCustomerForUser(authedUser);
     redirect(customer ? "/mon-compte" : "/connexion?error=no-account");
   }
+  const blocked = agencySessionBlock(staff as CrmStaff, authedUser, claims);
+  if (blocked) redirect(`/admin/login?error=${agencyLoginErrorCode(blocked)}`);
   return { supabase, user: authedUser, staff: staff as CrmStaff };
 }
 

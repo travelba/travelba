@@ -3,7 +3,8 @@
  * le serveur revérifie que l’adresse finit par @travelba.fr et correspond à un collègue invité
  * dans l’écran Équipe (ligne `crm_staff`, accès ouvert). Sinon la session est fermée et, si Google
  * vient de créer un compte Auth orphelin (ni collègue ni client), il est supprimé.
- * Le mot de passe et le code e-mail restent possibles : ce n’est qu’une entrée de plus.
+ * TB-04 : en mode `AGENCY_GOOGLE_ONLY=enforce`, c’est la seule entrée des rôles agence ;
+ * le mot de passe reste au partenaire MyLER et au relecteur Ratehawk.
  */
 
 import type { User } from "@supabase/supabase-js";

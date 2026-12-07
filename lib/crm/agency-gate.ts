@@ -20,6 +20,7 @@ import { AUTH_COOKIE_OPTIONS } from "@/lib/supabase/cookie-options";
 import { publicSupabaseEnv } from "@/lib/supabase/env";
 import { readVerifiedSession } from "@/lib/crm/verified-user";
 import { checkAgencySession } from "@/lib/crm/agency-session-guard";
+import { agencySessionMessage } from "@/lib/crm/agency-auth-policy";
 
 function clientIp(request: NextRequest) {
   const forwarded = request.headers.get("x-forwarded-for");
@@ -75,9 +76,9 @@ export async function gateAgencyApi(request: NextRequest) {
     return NextResponse.json({ error: "Session fermée." }, { status: 401 });
   }
 
-  // TB-04 : session agence sans Google journalisée (mode `log`, par défaut).
+  // TB-04 : session agence sans Google journalisée (mode `log`), refusée en mode `enforce`.
   if (staff) {
-    await checkAgencySession({
+    const google = await checkAgencySession({
       role: staff.role,
       claims,
       appMetadata: user.app_metadata,
@@ -85,6 +86,9 @@ export async function gateAgencyApi(request: NextRequest) {
       staffId: staff.id,
       path: request.nextUrl.pathname,
     });
+    if (google.verdict === "block") {
+      return NextResponse.json({ error: agencySessionMessage(google.reason) }, { status: 401 });
+    }
   }
 
   if (classified.journal && staff) {
