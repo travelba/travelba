@@ -2,8 +2,11 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import type { SupabaseClient } from "@supabase/supabase-js";
 import {
+  HOTEL_PHOTO_BACKFILL_CONFIRM,
   corrigerFicheHotel,
+  detecterFichesVerifieesSansPhoto,
   hotelBackfillLine,
+  hotelPhotoBackfillDecision,
   planHotelBackfill,
   planVerifiedHotelPhotoBackfill,
   runHotelEnrichment,
@@ -47,6 +50,10 @@ function memoryAdmin(tables: Record<string, Record<string, unknown>[]>) {
       ilike(col: string, pattern: string) {
         const token = pattern.replace(/%/g, "").toLowerCase();
         filters.push((row) => String(row[col] || "").toLowerCase().includes(token));
+        return api;
+      },
+      in(col: string, values: unknown[]) {
+        filters.push((row) => values.includes(row[col]));
         return api;
       },
       contains(col: string, value: Record<string, unknown>) {
@@ -323,11 +330,42 @@ test("valider une fiche sans photo prend les images du site officiel et ne montr
   assert.match(photos[0].url, /hotel-photos/);
 });
 
-test("le rattrapage des fiches vérifiées sans photo n’écrit pas en production", () => {
+test("valider sans photo avertit l’agent et ne montre pas la carte", async () => {
+  const admin = memoryAdmin({
+    crm_booking_items: [card({ hotel_name: "Ritz", city: "Paris", visible_to_client: false, website: "https://www.ritzparis.com/" })],
+    crm_hotel_profiles: [{ ...fullProfile, photos: [], status: "auto" }],
+    crm_ratehawk_hotels: [],
+  });
+  const result = await validerFicheHotel(admin as unknown as SupabaseClient, "carte-1", {
+    supabaseUrl: "https://proj.supabase.co",
+    fetchImpl: async () => new Response("", { status: 404 }),
+  });
+  assert.equal(result.ok, true);
+  assert.equal(result.fiche?.statut, "verified");
+  assert.equal(result.fiche?.photos.length, 0);
+  assert.match(result.avertissement || "", /Aucune photo/);
+  assert.match(result.message, /sans photo/);
+  assert.match(result.message, /Aucun message/);
+  assert.match(result.message, /visibilité/);
+  const saved = savedDetails(admin);
+  assert.equal(saved.visible_to_client, false);
+  assert.equal(saved.hotel_profile_status, "verified");
+});
+
+test("le rattrapage des fiches vérifiées sans photo n’écrit en production qu’avec la phrase exacte", () => {
   assert.equal(verifiedHotelPhotoBackfillBlocked({ supabaseUrl: "https://fsmfozxgujskluxakeoq.supabase.co" }), "base de production");
   assert.equal(verifiedHotelPhotoBackfillBlocked({ siteUrl: "https://travelba.fr" }), "site de production");
   assert.equal(verifiedHotelPhotoBackfillBlocked({ vercelEnv: "production" }), "environnement de production");
   assert.equal(verifiedHotelPhotoBackfillBlocked({ supabaseUrl: "https://exemple.supabase.co", siteUrl: "http://localhost:3000" }), "");
+  const prod = { write: true, siteUrl: "https://travelba.fr", supabaseUrl: "https://fsmfozxgujskluxakeoq.supabase.co" };
+  assert.equal(hotelPhotoBackfillDecision({ ...prod, confirm: "" }).ecrire, false);
+  assert.equal(hotelPhotoBackfillDecision({ ...prod, confirm: "oui" }).ecrire, false);
+  assert.equal(hotelPhotoBackfillDecision({ ...prod, write: false, confirm: HOTEL_PHOTO_BACKFILL_CONFIRM }).ecrire, false);
+  assert.equal(hotelPhotoBackfillDecision({ ...prod, confirm: HOTEL_PHOTO_BACKFILL_CONFIRM }).ecrire, true);
+  assert.equal(
+    hotelPhotoBackfillDecision({ write: true, confirm: "", supabaseUrl: "https://exemple.supabase.co" }).ecrire,
+    true
+  );
   assert.deepEqual(
     planVerifiedHotelPhotoBackfill([
       { hotel_name: "AWA Holbox", city: "Isla Holbox", status: "verified", website: "https://www.awaholbox.com/", photos: [] },
@@ -341,6 +379,25 @@ test("le rattrapage des fiches vérifiées sans photo n’écrit pas en producti
     ]).map((line) => line.nom),
     ["AWA Holbox"]
   );
+});
+
+test("le contrôle lit les fiches vérifiées sans photo et ignore les autres", async () => {
+  const admin = memoryAdmin({
+    crm_hotel_profiles: [
+      { hotel_name: "AWA Holbox", city: "Isla Holbox", status: "verified", website: "https://www.awaholbox.com/", photos: [] },
+      {
+        hotel_name: "Ritz",
+        city: "Paris",
+        status: "verified",
+        photos: [{ url: "https://proj.supabase.co/storage/v1/object/public/hotel-photos/ritz/a.jpg" }],
+      },
+      { hotel_name: "Vide", city: "Lyon", status: "auto", photos: [] },
+    ],
+  });
+  const found = await detecterFichesVerifieesSansPhoto(admin as unknown as SupabaseClient);
+  assert.equal(found.erreur, "");
+  assert.equal(found.nombre, 1);
+  assert.equal(found.fiches[0]?.nom, "AWA Holbox");
 });
 
 test("valider la fiche ne publie pas la carte et ne prépare aucun envoi", async () => {

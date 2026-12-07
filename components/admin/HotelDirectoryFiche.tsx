@@ -129,13 +129,13 @@ export function HotelDirectoryFiche({
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ itemId, action: "valider" }),
       });
-      const payload = (await res.json().catch(() => null)) as { fiche?: Fiche; message?: string; error?: string } | null;
+      const payload = (await res.json().catch(() => null)) as { fiche?: Fiche; message?: string; error?: string; avertissement?: string | null } | null;
       if (!res.ok || !payload?.fiche) {
         setNote(payload?.error || "La fiche n’a pas été validée.");
         return;
       }
       setFiche(payload.fiche);
-      setNote(payload.message || "Fiche validée. Aucun message n’est envoyé.");
+      setNote(payload.avertissement ? payload.message || payload.avertissement : payload.message || "Fiche validée. Aucun message n’est envoyé.");
       router.refresh();
     } catch {
       setNote("La fiche n’a pas été validée.");
@@ -187,9 +187,10 @@ export function HotelDirectoryFiche({
           ) : null}
         </div>
       ) : (
-        <div className="space-y-2 rounded-xl border border-dashed border-[var(--border)] bg-white px-3 py-2">
-          <p className="text-xs text-[var(--admin-navy)]">
-            {fiche.raison_photos || "Aucune photo enregistrée pour cet hôtel."}
+        <div className="space-y-2 rounded-xl border border-dashed border-[var(--accent,#b45309)] bg-white px-3 py-2" role="alert">
+          <p className="text-xs font-semibold text-accent">
+            {verified ? "Fiche vérifiée, sans photo. " : ""}
+            {fiche.raison_photos || "Aucune photo n’a pu être rattachée."}
           </p>
           <div className="flex flex-wrap gap-2">
             <button
@@ -260,7 +261,7 @@ export function HotelDirectoryFiche({
         >
           Valider la fiche
         </button>
-        <p className="text-xs text-muted">{note || "Aucun message n’est envoyé."}</p>
+        <p className={note.includes("sans photo") ? "text-xs font-semibold text-accent" : "text-xs text-muted"}>{note || "Aucun message n’est envoyé."}</p>
       </div>
     </section>
   );

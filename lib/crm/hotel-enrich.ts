@@ -39,6 +39,7 @@ import {
 import {
   factsFromHotelProfile,
   factsReadyForProfile,
+  hotelPhotoGapReason,
   mergeHotelProfile,
   publicHotelProfile,
   readHotelProfile,
@@ -873,10 +874,27 @@ export async function validerFicheHotel(
   const next = verifyHotelProfile(profile);
   await saveHotelProfile(admin, next);
   await stampVerifiedHotelCard(admin, item, identity.key, next.photos);
+  const notice = hotelValidationNotice(next);
   return {
     ok: true as const,
     fiche: publicHotelProfile(next),
-    message: "Fiche validée. Aucun message n’est envoyé. La visibilité de la carte ne change pas.",
+    avertissement: notice.avertissement,
+    message: notice.message,
+  };
+}
+
+/** La validation rattache les photos. Sans photo, l’agent voit l’avertissement. */
+export function hotelValidationNotice(profile: HotelProfile) {
+  const gap = hotelPhotoGapReason(profile);
+  if (!gap) {
+    return {
+      avertissement: null as string | null,
+      message: "Fiche validée. Aucun message n’est envoyé. La visibilité de la carte ne change pas.",
+    };
+  }
+  return {
+    avertissement: gap,
+    message: `Fiche validée, sans photo. ${gap} Aucun message n’est envoyé. La visibilité de la carte ne change pas.`,
   };
 }
 
@@ -1040,12 +1058,14 @@ export async function corrigerFicheHotel(admin: SupabaseClient, input: Record<st
   if (valider) next = verifyHotelProfile(next);
   await saveHotelProfile(admin, next);
   if (valider && item && profileKey) await stampVerifiedHotelCard(admin, item, profileKey, next.photos);
+  const notice = valider ? hotelValidationNotice(next) : null;
   return {
     ok: true as const,
     fiche: publicHotelProfile(next),
     validee: next.status === "verified",
-    message: valider
-      ? "Fiche validée. Aucun message n’est envoyé. La visibilité de la carte ne change pas."
+    avertissement: notice?.avertissement ?? null,
+    message: notice
+      ? notice.message
       : "Contacts enregistrés. Aucun message n’est envoyé. La visibilité ne change pas.",
   };
 }
@@ -1097,17 +1117,72 @@ export async function completerPhotosFiche(
     fetchImpl: opts?.fetchImpl,
     supabaseUrl: opts?.supabaseUrl,
   });
-  if (item && next && !cardHasPhotos(item.details || {})) {
-    const copied = cardPhotosFromProfile(next.photos);
-    if (copied.length) {
-      const details = { ...(item.details || {}), photos: copied };
-      await admin.from("crm_booking_items").update({ details }).eq("id", item.id);
-    }
-  }
+  if (next) await attachProfilePhotosToOpenCards(admin, next);
   return next;
 }
 
-/** Le rattrapage n’écrit pas sur la production. */
+/** Recopie les photos du bucket sur les cartes de cette fiche qui n’en ont pas. La visibilité ne change pas. */
+async function attachProfilePhotosToOpenCards(admin: SupabaseClient, profile: HotelProfile) {
+  const photos = cardPhotosFromProfile(profile.photos);
+  if (!photos.length) return 0;
+  const key = `${profile.name_key}|${profile.city_key}`;
+  const listed = await admin
+    .from("crm_booking_items")
+    .select("id, lifecycle, details")
+    .eq("kind", "hotel")
+    .contains("details", { hotel_profile_key: key });
+  if (listed.error || !listed.data) return 0;
+  let attached = 0;
+  for (const row of listed.data as { id?: string; lifecycle?: string | null; details?: Record<string, unknown> | null }[]) {
+    if (!row.id || row.lifecycle === "cancelled" || row.lifecycle === "superseded") continue;
+    const details = row.details || {};
+    if (cardHasPhotos(details)) continue;
+    const saved = await admin.from("crm_booking_items").update({ details: { ...details, photos } }).eq("id", row.id);
+    if (!saved.error) attached += 1;
+  }
+  return attached;
+}
+
+/** Lecture seule : fiches vérifiées qui n’ont aucune photo dans le bucket. */
+export async function detecterFichesVerifieesSansPhoto(admin: SupabaseClient) {
+  const listed = await admin.from("crm_hotel_profiles").select("hotel_name, city, status, website, photos").in("status", ["verified", "prete"]);
+  if (listed.error) return { nombre: 0, fiches: [] as { nom: string; ville: string }[], erreur: "Lecture impossible." };
+  const plan = planVerifiedHotelPhotoBackfill((listed.data || []) as { hotel_name?: string; city?: string; status?: string; website?: string; photos?: unknown }[]);
+  return {
+    nombre: plan.length,
+    fiches: plan.map((line) => ({ nom: line.nom, ville: line.ville })),
+    erreur: "",
+  };
+}
+
+/** Phrase exigée pour écrire le rattrapage sur la production. Toute autre valeur refuse. */
+export const HOTEL_PHOTO_BACKFILL_CONFIRM = "JE_CONFIRME_LE_RATTRAPAGE_PRODUCTION";
+
+/**
+ * Écriture du rattrapage. Hors production, --ecrire suffit.
+ * En production, la phrase exacte est exigée. Sans elle, rien n’est écrit.
+ */
+export function hotelPhotoBackfillDecision(input: {
+  write: boolean;
+  confirm: string;
+  siteUrl?: string;
+  vercelEnv?: string;
+  supabaseUrl?: string;
+}) {
+  if (!input.write) return { ecrire: false, motif: "simulation" };
+  const blocked = verifiedHotelPhotoBackfillBlocked({
+    siteUrl: input.siteUrl,
+    vercelEnv: input.vercelEnv,
+    supabaseUrl: input.supabaseUrl,
+  });
+  if (!blocked) return { ecrire: true, motif: "" };
+  if (input.confirm !== HOTEL_PHOTO_BACKFILL_CONFIRM) {
+    return { ecrire: false, motif: `production (${blocked})` };
+  }
+  return { ecrire: true, motif: "" };
+}
+
+/** Le rattrapage reconnaît la production. L’écriture y exige la phrase de confirmation. */
 export function verifiedHotelPhotoBackfillBlocked(env: { siteUrl?: string; vercelEnv?: string; supabaseUrl?: string }) {
   if ((env.vercelEnv || "") === "production") return "environnement de production";
   if (/travelba\.fr/i.test(env.siteUrl || "")) return "site de production";

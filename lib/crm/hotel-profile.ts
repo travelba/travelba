@@ -132,9 +132,9 @@ export function hotelPhotoOrigin(value: unknown): HotelPhotoOrigin | undefined {
 export function hotelPhotoGapReason(profile: { photos: { url: string }[]; website: string | null }) {
   if (profile.photos.some((photo) => isStoredHotelPhoto(photo.url))) return "";
   if (profile.website) {
-    return "Aucune photo enregistrée. Cet hôtel n’est pas au catalogue, et la recherche n’a pas gardé d’image du site officiel.";
+    return "Aucune photo n’a pu être rattachée. Cet hôtel n’est pas au catalogue, et le site officiel n’en a pas fourni.";
   }
-  return "Aucune photo enregistrée. Cet hôtel n’est pas au catalogue et la fiche n’a pas de site officiel.";
+  return "Aucune photo n’a pu être rattachée. Cet hôtel n’est pas au catalogue et la fiche n’a pas de site officiel.";
 }
 
 function emailStatus(value: unknown): HotelEmailStatus | null {
