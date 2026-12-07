@@ -74,6 +74,7 @@ import { loadCustomerSepaState } from "@/lib/crm/sepa-ledger";
 import { SepaEcheancier } from "@/components/account/SepaEcheancier";
 import { SepaInFlight } from "@/components/account/SepaInFlight";
 import { CUSTOMER_PICK_SELECT, type PickableCustomer } from "@/lib/crm/customer-search";
+import { CLIENT_A_VERIFIER } from "@/lib/crm/client-review";
 import { WhatsappThread } from "@/components/admin/WhatsappThread";
 import { approvedManualTemplates } from "@/lib/crm/whatsapp-inbox";
 import { isVercelPreview } from "@/lib/crm/preview-secrets";
@@ -274,6 +275,12 @@ export default async function AdminClientDetailPage({ params }: Props) {
               {c.on_hold ? (
                 <span className="ml-3 align-middle rounded-full bg-white/10 px-2.5 py-1 text-[10px] font-bold uppercase tracking-[0.14em] text-[var(--admin-gold)]">
                   En veille
+                </span>
+              ) : null}
+              {(c.staff_note || "").includes(CLIENT_A_VERIFIER) ||
+              bookingRows.some((row) => (row.notes_internal || "").includes(CLIENT_A_VERIFIER)) ? (
+                <span className="ml-3 align-middle rounded-full bg-white/10 px-2.5 py-1 text-[10px] font-bold uppercase tracking-[0.14em] text-[var(--admin-gold)]">
+                  Client à vérifier
                 </span>
               ) : null}
               {c.hide_client_prices ? (
