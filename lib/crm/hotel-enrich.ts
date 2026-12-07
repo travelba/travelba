@@ -78,6 +78,8 @@ export type HotelWebRunResult = {
 type ItemRow = HotelWebItem & {
   id: string;
   booking_id?: string;
+  confirmation_ref?: string | null;
+  start_at?: string | null;
   details: Record<string, unknown> | null;
 };
 
@@ -121,7 +123,7 @@ function result(
 async function loadItem(admin: SupabaseClient, itemId: string): Promise<ItemRow | null> {
   const { data, error } = await admin
     .from("crm_booking_items")
-    .select("id, booking_id, kind, title, supplier, lifecycle, details")
+    .select("id, booking_id, kind, title, supplier, lifecycle, confirmation_ref, start_at, details")
     .eq("id", itemId)
     .maybeSingle();
   if (error || !data) return null;
@@ -574,6 +576,9 @@ export async function runHotelEnrichment(
       cacheKey: key,
       model: mode.remember ? model || PERPLEXITY_HOTEL_MODEL : undefined,
       remember: mode.remember === true,
+      confirmationRef: fresh.confirmation_ref,
+      startAt: fresh.start_at,
+      title: fresh.title,
     });
     details = merged.details;
     changed = changed || merged.changed;
@@ -620,6 +625,9 @@ export async function fillCardFromProfile(
   const merged = mergeHotelWebFacts(item.details, facts, {
     markReview: profile.status !== "verified",
     cacheKey: key,
+    confirmationRef: item.confirmation_ref,
+    startAt: item.start_at,
+    title: item.title,
   });
   const details = merged.details;
   details.hotel_profile_key = key;

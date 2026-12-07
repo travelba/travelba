@@ -463,7 +463,15 @@ function mergeSources(current: unknown, incoming: string[]) {
 export function mergeHotelWebFacts(
   details: Record<string, unknown> | null | undefined,
   facts: HotelWebFacts,
-  opts?: { markReview?: boolean; cacheKey?: string; model?: string; remember?: boolean }
+  opts?: {
+    markReview?: boolean;
+    cacheKey?: string;
+    model?: string;
+    remember?: boolean;
+    confirmationRef?: string | null;
+    startAt?: string | null;
+    title?: string | null;
+  }
 ) {
   const next: Record<string, unknown> = { ...(details || {}) };
   const filled: string[] = [];
@@ -566,7 +574,11 @@ export function mergeHotelWebFacts(
     if (opts.model) next.web_model = opts.model;
   }
   if (opts?.markReview && filled.length) {
-    rememberHotelWebReview(next, filledFacts, facts.sources);
+    rememberHotelWebReview(next, filledFacts, facts.sources, {
+      confirmation_ref: opts?.confirmationRef,
+      start_at: opts?.startAt,
+      title: opts?.title || text(next.hotel_name),
+    });
   }
   const changed = JSON.stringify(details || {}) !== JSON.stringify(next);
   return { details: next, filled, changed };
