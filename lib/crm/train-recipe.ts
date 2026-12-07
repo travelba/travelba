@@ -463,7 +463,7 @@ export function trainRecipeMarkdown(recipes = trainRecipes()) {
     "",
     "## Lancer la demande dans le CRM",
     "",
-    "Même bouton que la fiche dossier. Avant et après chaque hôtel, une carte en pointillés : + Ajouter une étape. Le clic propose Train, actif, et Avion, bientôt. Aperçu local, données fictives, sans écriture en base : `/apercu/demande-train`.",
+    "Même bouton que la fiche dossier, en haut. Avant et après chaque étape, une carte en pointillés : + Ajouter une étape. Le clic ouvre le choix Train, Avion, Transfert, Activité, Hôtel ou Autres, avec dépôt de document. Demander ce train au client reste dans le formulaire Train. Aperçu local, données fictives, sans écriture en base : `/apercu/demande-train` et `/apercu/ajout-etape`.",
     "",
     "![Carte Ajouter une étape](recette-billets-train/crm-ajout.png)",
     "",

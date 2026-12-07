@@ -16,7 +16,9 @@ import { kindIcon } from "@/lib/crm/carnet";
 import { STAY_CURRENCIES } from "@/lib/crm/stay-currency";
 import type { CrmBookingItem } from "@/lib/crm/types";
 
-type StepDraft = Omit<BookingExtract["items"][number], "kind"> & { kind: "accueil_vip" | BookingExtract["items"][number]["kind"] };
+type StepDraft = Omit<BookingExtract["items"][number], "kind"> & {
+  kind: "accueil_vip" | "other" | BookingExtract["items"][number]["kind"];
+};
 
 const control =
   "w-full rounded-xl border border-border bg-white px-3 text-base text-[var(--admin-navy)] outline-none h-11 focus:border-[var(--admin-navy)]";
