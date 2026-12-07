@@ -33,6 +33,18 @@ function day(value: string | null | undefined) {
   return match?.[1] || "";
 }
 
+function emailIds(current: Record<string, unknown>, incoming: Record<string, unknown>) {
+  const out: string[] = [];
+  for (const details of [current, incoming]) {
+    const raw = details.ticket_email_ids;
+    if (!Array.isArray(raw)) continue;
+    for (const value of raw) {
+      if (typeof value === "string" && value && !out.includes(value)) out.push(value);
+    }
+  }
+  return out;
+}
+
 function ticketNumbers(passengers: FlightPassengerRow[], details: Record<string, unknown>) {
   const fromPeople = passengers.map((row) => row.ticket_number).filter((value): value is string => Boolean(value));
   const stored = details.ticket_numbers;
@@ -69,6 +81,8 @@ export function planTicketOnExistingCard(existing: MatchableItem, incoming: Matc
       details.passengers = passengers;
       details.ticket_count = countRealTickets(passengers) ?? passengers.length;
     }
+    const ids = emailIds(current, next);
+    if (ids.length) details.ticket_email_ids = ids;
   } else if (passengers.length) {
     const kept = mergeFlightPassengers(current, { passengers: [] }, false);
     details.passengers = kept.length ? kept : passengers;

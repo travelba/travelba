@@ -361,6 +361,7 @@ export function BookingEditor({
   hotelRequests: hotelRequestsIn = [],
   hotelSignatory = "",
   attachedEmails: attachedEmailsIn = [],
+  flightSources = null,
   hotelMessages: hotelMessagesIn = [],
   hotelThreadMessages: hotelThreadMessagesIn = [],
   openHotelItemId = null,
@@ -446,6 +447,8 @@ export function BookingEditor({
     extract?: unknown;
     warnings?: { file?: string | null; message?: string | null }[] | null;
   }[];
+  /** Billets déjà déposés. Null : lecture impossible, on ne signale pas de billet manquant. */
+  flightSources?: import("@/lib/crm/flight-party").FlightPartySource[] | null;
   hotelMessages?: CrmHotelMessage[];
   hotelThreadMessages?: CrmHotelThreadMessage[];
   openHotelItemId?: string | null;
@@ -2481,6 +2484,7 @@ export function BookingEditor({
         }}
         stayVisible={booking.visible_to_client}
         attachedEmails={attachedEmails}
+        flightSources={flightSources}
         hotelMessages={hotelMessages}
         hotelThreadMessages={hotelThreadMessages}
         openHotelItemId={openHotelItemId}

@@ -12,6 +12,7 @@ import { fileReadyFormalities } from "@/lib/crm/formality-ready";
 import { pliantConfigured } from "@/lib/crm/pliant";
 import { pliantCardForBooking, pliantSpendsForCards, withPliantSpendBookings } from "@/lib/crm/pliant-card-run";
 import { piecesActives } from "@/lib/crm/dossier-piece";
+import { loadFlightPartySources } from "@/lib/crm/flight-party";
 import { hotelDisplayName } from "@/lib/crm/carnet";
 import type { PliantCardDraft, PliantSpendLine } from "@/lib/crm/pliant-cards";
 import { pliantBookingCards, pliantCardRecaps, type PliantCardRecap } from "@/lib/crm/pliant-booking";
@@ -296,6 +297,7 @@ export async function loadAdminBookingCritical(input: {
   console.time("[dossier] vague 1");
   const first = await wave({
     items: supabase.from("crm_booking_items").select("*").eq("booking_id", id).order("sort_order"),
+    flightSources: loadFlightPartySources(supabase, id),
     travelers: supabase.from("crm_booking_travelers").select("*").eq("booking_id", id),
     documents: supabase.from("crm_booking_documents").select("*").eq("booking_id", id),
     companions: supabase.from("crm_travel_companions").select("*").eq("customer_id", b.customer_id),
@@ -401,6 +403,7 @@ export async function loadAdminBookingCritical(input: {
     },
     expensePresets: first.presetLoad ? presetsForDossier(first.presetLoad) : [...DEFAULT_EXPENSE_PRESETS],
     items: bookingItems,
+    flightSources: first.flightSources,
     travelers: bookingTravelers,
     documents: piecesActives((first.documents.data || []) as CrmBookingDocument[]),
     identityDocs: allIdentity.map((doc) => redactVaultDocument(doc, first.revealPassports)),

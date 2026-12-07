@@ -5,6 +5,7 @@ import { renderToStaticMarkup } from "react-dom/server";
 import { CarnetItinerary } from "../../components/account/CarnetItinerary";
 import { TravelerChips } from "../../components/crm/TravelerChips";
 import type { TicketTravelerFace } from "./document-passengers";
+import { flightPartySourcesFromExtract, withFlightPartyPassengers } from "./flight-party";
 import type { CrmBookingItem } from "./types";
 import type { PublicBooking } from "./public-booking";
 
@@ -137,6 +138,58 @@ test("la voiture de la carte et la chaîne des places s’affichent sur chaque p
   assert.match(html, /voiture 13 · place 320/);
   assert.match(html, /voiture 13 · place 322/);
   assert.match(html, /Inès Martin/);
+});
+
+test("un vol avec plusieurs billets dit Voyageurs et la classe de chacun", () => {
+  const card = item({
+    id: "af650",
+    kind: "flight",
+    title: "Paris → Cancún",
+    sort_order: 0,
+    start_at: "2026-12-15T13:10:00",
+    end_at: "2026-12-15T18:25:00",
+    details: {
+      airline: "Air France",
+      flight_number: "AF650",
+      from: "CDG",
+      to: "CUN",
+      city_from: "Paris",
+      city_to: "Cancún",
+      cabin: "Economy",
+      terminal: "2E",
+      pnr: "X453NW",
+      passengers: [{ first_name: "Eden", last_name: "Martin" }],
+    },
+  });
+  const sources = ["Victoria", "Eliott", "Benjamin"].flatMap((first) =>
+    flightPartySourcesFromExtract({
+      travelers: [{ first_name: first, last_name: "Martin" }],
+      items: [
+        {
+          kind: "flight",
+          confirmation_ref: "X453NW",
+          start_at: "2026-12-15T13:10:00",
+          details: { flight_number: "AF650", from: "CDG", to: "CUN", pnr: "X453NW", cabin: "Economy" },
+        },
+      ],
+    })
+  );
+  const html = renderToStaticMarkup(
+    createElement(CarnetItinerary, {
+      booking,
+      docs: [],
+      calendarBase: "/agenda.ics",
+      items: withFlightPartyPassengers([{ ...card, confirmation_ref: "X453NW" }], sources),
+    })
+  );
+  assert.match(html, /Ajouter tout le séjour/);
+  assert.match(html, />Voyageurs</);
+  assert.equal(html.includes(">Voyageur<"), false);
+  for (const name of ["Eden Martin", "Victoria Martin", "Eliott Martin", "Benjamin Martin"]) {
+    assert.match(html, new RegExp(name));
+  }
+  assert.match(html, /Economy/);
+  assert.equal(html.includes("billet manquant"), false);
 });
 
 test("au-delà de quatre noms, le reste est derrière +N", () => {

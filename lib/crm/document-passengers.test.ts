@@ -245,6 +245,15 @@ test("les pastilles reprennent le siège ou la classe écrits, pas un siège rec
   });
   assert.equal(alone[0]?.detail, "12A · Classe Y");
 
+  const numbered = ticketTravelerFaces({
+    passengers: [
+      { first_name: "Eden", last_name: "Boukris", cabin: "Economy", ticket_number: "057 2123 456789" },
+      { first_name: "Victoria", last_name: "Boukris", cabin: "Economy", seat: "14A", ticket_number: "0572123456790" },
+    ],
+  });
+  assert.equal(numbered[0]?.detail, "Economy · 0572123456789");
+  assert.equal(numbered[1]?.detail, "14A · Economy · 0572123456790");
+
   const places =
     "Andréa Martin 307, Ora 308, Camille Langlade 310, Abigaël 311, Jonathan 328, Excelsis Bruce 326, Sasha-Ellie 329, Léa 12";
   assert.ok(places.length > 48);
