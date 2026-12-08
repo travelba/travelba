@@ -4,12 +4,14 @@ import { join } from "node:path";
 import test from "node:test";
 import type { CanonicalMemory, CanonicalRecord, SupplierLinkRecord } from "./hotel-providers/canonical";
 import { rateFromExpediaNormalized, rateFromShownRate, type ShownRateLike } from "./hotel-providers/rates";
+import { applyHotelName, matchCanonicalByName } from "./hotel-providers/hotel-name-search";
 import {
   groupRatesByCanonical,
   parseUnifiedHotelSearch,
   searchUnifiedHotels,
   supplierLinkCanBeStored,
   unifiedHotelSearchEnabled,
+  type UnifiedHotelSearchInput,
   type UnifiedProviderRunner,
 } from "./hotel-providers/unified-search";
 import type { NormalizedRate, ProviderId } from "./hotel-providers/types";
@@ -332,6 +334,83 @@ test("la saisie demande une destination ou un hôtel, des dates et une occupatio
   });
   assert.equal(parsed.ok, true);
   if (parsed.ok) assert.equal(parsed.query.hotelName, "Ritz");
+});
+
+test("un nom RateHawk repris du catalogue se regroupe avec Little Emperors", () => {
+  const grouped = groupRatesByCanonical(
+    [
+      rate({ provider: "little_emperors", id: "42", name: "Ritz Paris", net: "900.00", lat: 48.868, lng: 2.3287 }),
+      rate({ provider: "ratehawk", id: "847291", name: "Ritz Paris", net: "880.00", lat: 48.86805, lng: 2.3288 }),
+    ],
+    memory()
+  );
+  assert.equal(grouped.hotels.length, 1);
+  assert.deepEqual(grouped.hotels[0]?.providers, ["little_emperors", "ratehawk"]);
+  assert.notEqual(grouped.hotels[0]?.canonical.name, "Hôtel");
+});
+
+test("la recherche par nom interroge les identifiants de la fiche, pas toute la ville", async () => {
+  const ritz = canonical({
+    id: CANON,
+    name: "Ritz Paris",
+    nameKey: "ritz paris",
+    city: "Paris",
+    cityKey: "paris",
+  });
+  const crillon = canonical({
+    id: "22222222-2222-4222-8222-222222222222",
+    name: "Hôtel de Crillon",
+    nameKey: "hotel de crillon",
+  });
+  const found = matchCanonicalByName("ritz", [ritz, crillon]);
+  assert.deepEqual(found.map((row) => row.name), ["Ritz Paris"]);
+  const accent = matchCanonicalByName("hôtel de crillon", [ritz, crillon], "Paris");
+  assert.deepEqual(accent.map((row) => row.name), ["Hôtel de Crillon"]);
+  const elsewhere = matchCanonicalByName("Ritz Paris", [ritz], "Lyon");
+  assert.equal(elsewhere.length, 0);
+
+  const seen: UnifiedHotelSearchInput[] = [];
+  const query: UnifiedHotelSearchInput = {
+    hotelName: "Ritz Paris",
+    checkIn: "2027-06-10",
+    checkOut: "2027-06-12",
+    rooms: [{ adults: 2, children: [] }],
+    coords: { lat: 48.85, lng: 2.35 },
+  };
+  const result = await searchUnifiedHotels(query, {
+    enabled: () => true,
+    memory: memory({
+      canonicals: [ritz],
+      links: [
+        link({ provider: "little_emperors", providerHotelId: "42", status: "confirmed" }),
+        link({ provider: "ratehawk", providerHotelId: "847291", status: "confirmed" }),
+        link({ provider: "expedia", providerHotelId: "99", status: "confirmed" }),
+        link({ provider: "ratehawk", providerHotelId: "1", status: "rejected" }),
+      ],
+    }),
+    providers: [
+      runner("little_emperors", async (input) => {
+        seen.push(input);
+        return {
+          rates: [rate({ provider: "little_emperors", id: "42", name: "Ritz Paris", net: "900.00", lat: 48.868, lng: 2.329 })],
+        };
+      }),
+      runner("ratehawk", async () => ({
+        rates: [rate({ provider: "ratehawk", id: "847291", name: "Hôtel Ritz Paris", net: "880.00", lat: 48.868, lng: 2.329 })],
+      })),
+      runner("expedia", async () => ({
+        rates: [rate({ provider: "expedia", id: "99", name: "Ritz Paris", net: "910.00", lat: 48.868, lng: 2.329, commission: false })],
+      })),
+    ],
+  });
+  assert.equal(seen[0]?.restrictToIds, true);
+  assert.deepEqual(seen[0]?.leHotelIds, [42]);
+  assert.deepEqual(seen[0]?.hids, [847291]);
+  assert.deepEqual(seen[0]?.expediaPropertyIds, ["99"]);
+  assert.equal(result.hotels.length, 1);
+  assert.deepEqual(result.hotels[0]?.providers, ["little_emperors", "ratehawk", "expedia"]);
+  const untouched = applyHotelName(query, memory());
+  assert.equal(untouched.restrictToIds, undefined);
 });
 
 test("la route agence est coupée par défaut et le parcours client ne la lit pas", () => {

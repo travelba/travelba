@@ -463,6 +463,55 @@ test("un lien rejeté ne rattache pas le tarif, réserver reste fermé", async (
   assert.equal(provider.capabilities.bookApi, false);
 });
 
+test("un nom absent est repris du catalogue RateHawk", async () => {
+  const named = await searchRatehawkRates(
+    { ...stay, coords: { lat: 48.868, lng: 2.328 } },
+    {
+      enabled: () => true,
+      config,
+      loadCatalogFacts: async (hids) => {
+        assert.deepEqual(hids, [847291]);
+        return new Map([
+          [
+            847291,
+            {
+              name: "Hôtel Ritz Paris",
+              address: "15 Place Vendôme",
+              city: "Paris",
+              latitude: 48.868,
+              longitude: 2.3287,
+              countryCode: "FR",
+              stars: 5,
+            },
+          ],
+        ]);
+      },
+      post: async () =>
+        ok({
+          hotels: [
+            {
+              hid: 847291,
+              rates: [
+                {
+                  book_hash: "h-ritz",
+                  room_name: "Chambre",
+                  meal: "breakfast",
+                  payment_options: { payment_types: [deposit("900.00", "800.00")] },
+                },
+              ],
+            },
+          ],
+        }),
+    }
+  );
+  assert.equal(named.ok, true);
+  if (!named.ok) return;
+  assert.equal(named.rates[0]?.hotel.name, "Hôtel Ritz Paris");
+  assert.equal(named.rates[0]?.hotel.address, "15 Place Vendôme");
+  assert.equal(named.rates[0]?.hotel.city, "Paris");
+  assert.equal(named.rates[0]?.hotel.coords?.lat, 48.868);
+});
+
 test("l’écran, la certification et le parcours client ne prennent pas l’adaptateur", () => {
   const search = readFileSync(join(root, "lib/crm/ratehawk/search.ts"), "utf8");
   assert.match(search, /rateLimit = RATEHAWK_SERP_RATE_LIMIT/);

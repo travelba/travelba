@@ -8,9 +8,11 @@ import { littleEmperorsConfigured } from "@/lib/crm/little-emperors";
 import { ratehawkSearchEnabled, loadRatehawkConfig } from "@/lib/crm/ratehawk/config";
 import { completeQuery } from "@/lib/crm/ratehawk/search";
 import { resolveCanonical, type CanonicalMemory, type CanonicalRecord, type CatalogHotel, type SupplierLinkRecord } from "./canonical";
+import { applyHotelName } from "./hotel-name-search";
 import { searchExpediaCatalog } from "./expedia-search";
 import { littleEmperorsRatesEnabled, searchLittleEmperorsRates } from "./little-emperors-provider";
 import { chooseMatch, cityMatchKey, matchHotels, type MatchPlace } from "./matching";
+import { loadRatehawkCatalogFacts } from "./ratehawk-catalog";
 import { searchRatehawkRates } from "./ratehawk-search";
 import { sortRatesByNet } from "./rates";
 import {
@@ -51,6 +53,8 @@ export type UnifiedHotelSearchInput = {
   hids?: number[];
   expediaPropertyIds?: string[];
   leHotelIds?: number[];
+  /** Le nom d’hôtel a trouvé des fiches : ne pas élargir à toute la ville. */
+  restrictToIds?: boolean;
   timeoutMs?: number;
   signal?: AbortSignal;
 };
@@ -492,6 +496,9 @@ function placeText(input: UnifiedHotelSearchInput) {
 }
 
 async function searchLittle(input: UnifiedHotelSearchInput): Promise<ProviderSearchHit> {
+  if (input.restrictToIds && !(input.leHotelIds || []).some((id) => Number.isInteger(id) && id > 0)) {
+    return { rates: [] };
+  }
   const result = await searchLittleEmperorsRates({
     destination: placeText(input),
     city: input.city || input.destination || "",
@@ -514,6 +521,7 @@ async function searchRatehawk(input: UnifiedHotelSearchInput): Promise<ProviderS
   let regionId = input.regionId ?? null;
   let hids = (input.hids || []).filter((id) => Number.isInteger(id) && id > 0);
   const coords = input.coords && Number.isFinite(input.coords.lat) && Number.isFinite(input.coords.lng) ? input.coords : null;
+  if (input.restrictToIds && !hids.length) return { rates: [] };
   if (regionId == null && !hids.length && !coords) {
     const text = placeText(input);
     if (!text) return { rates: [], error: "Recherche incomplète." };
@@ -538,7 +546,10 @@ async function searchRatehawk(input: UnifiedHotelSearchInput): Promise<ProviderS
       coords,
       hids,
     },
-    { timeoutSeconds: Math.min(100, Math.max(1, Math.ceil((input.timeoutMs ?? UNIFIED_PROVIDER_TIMEOUT_MS) / 1000))) }
+    {
+      timeoutSeconds: Math.min(100, Math.max(1, Math.ceil((input.timeoutMs ?? UNIFIED_PROVIDER_TIMEOUT_MS) / 1000))),
+      loadCatalogFacts: loadRatehawkCatalogFacts,
+    }
   );
   if (!result.ok) return { rates: [], error: result.error };
   if (!result.enabled) return { rates: [], disabled: true };
@@ -546,6 +557,9 @@ async function searchRatehawk(input: UnifiedHotelSearchInput): Promise<ProviderS
 }
 
 async function searchExpedia(input: UnifiedHotelSearchInput): Promise<ProviderSearchHit> {
+  if (input.restrictToIds && !(input.expediaPropertyIds || []).some((id) => id.trim())) {
+    return { rates: [] };
+  }
   const result = await searchExpediaCatalog({
     checkIn: input.checkIn,
     checkOut: input.checkOut,
@@ -603,9 +617,11 @@ export async function searchUnifiedHotels(input: UnifiedHotelSearchInput, deps: 
     };
   }
 
-  const timeoutMs = deps.timeoutMs ?? input.timeoutMs ?? UNIFIED_PROVIDER_TIMEOUT_MS;
+  const memory = deps.memory ?? emptyCanonicalMemory();
+  const query = applyHotelName(input, memory);
+  const timeoutMs = deps.timeoutMs ?? query.timeoutMs ?? UNIFIED_PROVIDER_TIMEOUT_MS;
   const active = runners.filter((runner) => runner.enabled());
-  const settled = await Promise.allSettled(active.map((runner) => runBounded(runner, input, timeoutMs)));
+  const settled = await Promise.allSettled(active.map((runner) => runBounded(runner, query, timeoutMs)));
   const byId = new Map<ProviderId, ProviderSearchStatus>();
   const rates: NormalizedRate[] = [];
   for (const runner of runners) {
@@ -622,7 +638,7 @@ export async function searchUnifiedHotels(input: UnifiedHotelSearchInput, deps: 
     if (!result.value.disabled) rates.push(...result.value.rates);
   });
 
-  const grouped = groupRatesByCanonical(rates, deps.memory ?? emptyCanonicalMemory());
+  const grouped = groupRatesByCanonical(rates, memory);
   const remembered = [...grouped.confirmedLinks, ...grouped.proposedLinks].filter(supplierLinkCanBeStored);
   let consignation: string | null = null;
   if (remembered.length && deps.persist) {

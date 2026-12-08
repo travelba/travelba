@@ -319,6 +319,16 @@ export function classifyAgencyRoute(method: string, rawPath: string): AgencyRout
     });
   }
 
+  if (path === "/api/admin/hotels/expedia-cache") {
+    return classify({
+      permission: "edit_dossiers",
+      action: "update",
+      entity: "setting",
+      journal: true,
+      summary: "Cache Expedia de test rempli.",
+    });
+  }
+
   if (path === "/api/admin/hotels/rapprochements") {
     return classify({
       permission: "edit_dossiers",

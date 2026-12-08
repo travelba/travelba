@@ -9,7 +9,7 @@ import {
   ratehawkSearchTimeoutSeconds,
   type RatehawkConfig,
 } from "@/lib/crm/ratehawk/config";
-import { publicHotelName } from "@/lib/crm/ratehawk/display";
+import { isTechnicalHotelName, publicHotelName } from "@/lib/crm/ratehawk/display";
 import { RATEHAWK_LIMITS } from "@/lib/crm/ratehawk/limits";
 import {
   callFailed,
@@ -33,6 +33,7 @@ export type RatehawkListedFact = {
   latitude?: number | null;
   longitude?: number | null;
   countryCode?: string | null;
+  city?: string | null;
 };
 
 export type RatehawkAdapterQuery = {
@@ -64,6 +65,8 @@ export type RatehawkAdapterDeps = {
   config?: RatehawkConfig;
   timeoutSeconds?: number;
   post?: RatehawkSearchPost;
+  /** Catalogue crm_ratehawk_hotels. La sandbox ne renvoie pas le nom. */
+  loadCatalogFacts?: (hids: number[]) => Promise<Map<number, RatehawkListedFact>>;
 };
 
 export type RatehawkAdapterResult =
@@ -166,6 +169,7 @@ function mapHotels(
     const name = publicHotelName(extra?.name || fromList?.name, hotel.name, hotel.hid);
     const latitude = extra?.latitude ?? fromList?.latitude ?? null;
     const longitude = extra?.longitude ?? fromList?.longitude ?? null;
+    const city = (extra?.city || input.city || "").trim();
     const country = countryOf(extra?.countryCode) || countryOf(fromList?.countryCode) || countryOf(input.countryCode);
     const address = extra?.address || fromList?.address || hotel.address;
     const stars = extra?.stars ?? fromList?.stars ?? hotel.star_rating;
@@ -174,7 +178,7 @@ function mapHotels(
       const row = rateFromShownRate(rate, {
         hotelId: String(hotel.hid),
         name,
-        city: input.city || "",
+        city,
         country: country || undefined,
         stars,
         address,
@@ -190,7 +194,7 @@ function mapHotels(
       supplier: "ratehawk",
       id: String(hotel.hid),
       name,
-      city: input.city || "",
+      city,
       countryCode: country,
       address,
       latitude,
@@ -249,6 +253,40 @@ async function runSearch(
   return { ok: true, hotels: found.hotels, raw: listedFacts(found.call.data) };
 }
 
+function usableName(value: string | null | undefined, hid: number) {
+  const name = (value || "").trim();
+  return name && !isTechnicalHotelName(name, hid) ? name : "";
+}
+
+/** Le catalogue comble le nom absent. Un fait déjà fourni, s’il a un nom, reste prioritaire. */
+async function catalogFacts(
+  hids: number[],
+  given: ReadonlyMap<number, RatehawkListedFact> | undefined,
+  load: RatehawkAdapterDeps["loadCatalogFacts"]
+) {
+  if (!load) return given;
+  let loaded = new Map<number, RatehawkListedFact>();
+  try {
+    loaded = await load(hids);
+  } catch {
+    return given;
+  }
+  const merged = new Map(loaded);
+  for (const [hid, fact] of given || []) {
+    const prev = merged.get(hid);
+    merged.set(hid, {
+      name: usableName(fact.name, hid) || prev?.name || fact.name,
+      address: fact.address || prev?.address,
+      city: fact.city || prev?.city,
+      latitude: fact.latitude ?? prev?.latitude,
+      longitude: fact.longitude ?? prev?.longitude,
+      countryCode: fact.countryCode || prev?.countryCode,
+      stars: fact.stars ?? prev?.stars,
+    });
+  }
+  return merged;
+}
+
 /**
  * Tous les tarifs RateHawk d’une recherche région, géo ou liste d’hôtels.
  * Coupé tant que RATEHAWK_SEARCH_ENABLED n’est pas 1. Une erreur ETG est un échec, pas une exception.
@@ -285,7 +323,8 @@ export async function searchRatehawkRates(
   try {
     const found = await runSearch(input, body, config, deps.post);
     if (!found.ok) return found;
-    const mapped = mapHotels(found.hotels, found.raw, input, memory);
+    const facts = await catalogFacts(found.hotels.map((hotel) => hotel.hid), input.facts, deps.loadCatalogFacts);
+    const mapped = mapHotels(found.hotels, found.raw, { ...input, facts }, memory);
     return { ok: true, enabled: true, rates: mapped.rates, memory: mapped.memory };
   } catch {
     return { ok: false, error: "La recherche RateHawk a échoué." };
