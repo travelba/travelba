@@ -1,11 +1,14 @@
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import test from "node:test";
+import { createElement } from "react";
+import { renderToStaticMarkup } from "react-dom/server";
 import type { SupabaseClient } from "@supabase/supabase-js";
-import { formatMoney } from "./money";
+import { PublicTripView } from "../../components/crm/PublicTripView";
+import { publicTripItems } from "./trip-share";
 import {
-  buildInternalShareView,
   createInternalShare,
+  internalShareCarnet,
   internalShareDays,
   internalShareDecision,
   internalShareHash,
@@ -209,43 +212,89 @@ test("les cartes cachées apparaissent, les coûts seulement avec le lien, la vi
 
   const plain = await readInternalShare(admin as unknown as SupabaseClient, token, new Date("2026-06-02T12:00:00Z"));
   assert.equal(plain.state, "valid");
-  const view = plain.view;
-  assert.ok(view);
-  if (!view) return;
-  const titles = view.cartes.map((card) => card.title);
-  assert.deepEqual(titles, ["Tel Aviv → Paris", "The Norman"]);
-  assert.equal(view.cartes.every((card) => card.cachee), true);
-  assert.equal(view.cartes.some((card) => card.title === "Annulé"), false);
-  assert.equal(view.cartes.find((card) => card.kind === "flight")?.heure, "14h30 → 18h05");
-  assert.equal(view.cartes.find((card) => card.kind === "hotel")?.prix.includes("1"), true);
-  assert.equal(view.total, formatMoney(1400, "EUR"));
-  assert.equal(view.voyageurs.join(", "), "Camille Martin");
-  assert.equal(view.visible_client, false);
-  const dumped = JSON.stringify(view);
-  assert.equal(view.avec_couts, false);
-  assert.equal(view.cartes.every((card) => card.cout == null && card.marge == null), true);
-  assert.equal(dumped.includes("800"), false);
-  assert.equal(dumped.includes(HIDDEN_PRICE), false);
-  assert.equal(dumped.includes(NOTE), false);
-  assert.equal(dumped.includes(PAY_URL), false);
-  assert.equal(dumped.includes("payment_url"), false);
+  const carnet = plain.carnet;
+  assert.ok(carnet);
+  if (!carnet) return;
+  assert.deepEqual(carnet.items.map((item) => item.title).sort(), ["Tel Aviv → Paris", "The Norman"]);
+  assert.equal(carnet.items.every((item) => item.visible_to_client), true);
+  assert.equal(carnet.items.some((item) => item.title === "Annulé"), false);
+  assert.equal(Object.keys(carnet.footnotes).length, 0);
+  const html = renderToStaticMarkup(
+    createElement(PublicTripView, {
+      booking: carnet.booking,
+      items: carnet.items,
+      docs: [],
+      calendarBase: null,
+      notice: "Aperçu interne – non visible par le client",
+      cardFootnotes: carnet.footnotes,
+    })
+  );
+  assert.match(html, /Aperçu interne – non visible par le client/);
+  assert.match(html, /Itinéraire/);
+  assert.match(html, /Page du voyage, sans connexion/);
+  assert.match(html, /The Norman/);
+  assert.match(html, /Tel Aviv → Paris/);
+  assert.match(html, /14h30/);
+  assert.match(html, /18h05/);
+  assert.equal(html.includes("Caché au client"), false);
+  assert.equal(html.includes("Coût"), false);
+  assert.equal(html.includes("Marge"), false);
+  assert.equal(html.includes("800"), false);
+  assert.equal(html.includes(HIDDEN_PRICE), false);
+  assert.equal(html.includes(NOTE), false);
+  assert.equal(html.includes(PAY_URL), false);
+  assert.equal(html.includes("/agenda"), false);
   assert.equal(admin.writes.some((row) => row.op === "update"), false);
 
-  const withCosts = buildInternalShareView({
+  const clientOnly = publicTripItems([flight(), hotel()].map((item) => ({ ...item, visible_to_client: item.id === HOTEL ? false : true })));
+  const clientHtml = renderToStaticMarkup(
+    createElement(PublicTripView, {
+      booking: carnet.booking,
+      items: carnet.items.filter((item) => clientOnly.some((row) => row.id === item.id)),
+      docs: [],
+      partage: "23456789",
+    })
+  );
+  assert.equal(clientHtml.includes("Aperçu interne"), false);
+  assert.equal(clientHtml.includes("The Norman"), false);
+  assert.match(clientHtml, /Tel Aviv → Paris/);
+  assert.match(clientHtml, /Page du voyage, sans connexion/);
+
+  const withCosts = internalShareCarnet({
     booking: stay(),
     items: [hotel(), flight()],
-    travelers: [{ first_name: "Camille", last_name: "Martin" }],
     costs: [],
     includeCosts: true,
-    expiresAt: "2026-06-08T12:00:00.000Z",
+    hidePrices: false,
   });
-  const hotelCard = withCosts.cartes.find((card) => card.kind === "hotel");
-  const flightCard = withCosts.cartes.find((card) => card.kind === "flight");
-  assert.match(hotelCard?.cout || "", /800/);
-  assert.match(hotelCard?.marge || "", /200/);
-  assert.equal(flightCard?.cout == null, false);
-  assert.equal(JSON.stringify(withCosts).includes(HIDDEN_PRICE), false);
-  assert.equal(JSON.stringify(withCosts).includes(NOTE), false);
+  assert.match(withCosts.footnotes[HOTEL] || "", /800/);
+  assert.match(withCosts.footnotes[HOTEL] || "", /200/);
+  assert.match(withCosts.footnotes[FLIGHT] || "", /Coût/);
+  const costHtml = renderToStaticMarkup(
+    createElement(PublicTripView, {
+      booking: withCosts.booking,
+      items: withCosts.items,
+      docs: [],
+      calendarBase: null,
+      notice: "Aperçu interne – non visible par le client",
+      cardFootnotes: withCosts.footnotes,
+    })
+  );
+  assert.match(costHtml, /Coût/);
+  assert.match(costHtml, /800/);
+  assert.match(costHtml, /Marge/);
+  assert.equal(costHtml.includes(HIDDEN_PRICE), false);
+  assert.equal(costHtml.includes(NOTE), false);
+
+  const hiddenPrices = internalShareCarnet({
+    booking: stay(),
+    items: [hotel(), flight()],
+    costs: [],
+    includeCosts: false,
+    hidePrices: true,
+  });
+  assert.equal(JSON.stringify(hiddenPrices.items).includes("800"), false);
+  assert.equal(JSON.stringify(hiddenPrices.footnotes), "{}");
 });
 
 test("un lien expiré ou révoqué ne s’ouvre plus et ne touche pas au dossier", async () => {
@@ -263,7 +312,7 @@ test("un lien expiré ou révoqué ne s’ouvre plus et ne touche pas au dossier
   const token = created.url.split("/i/")[1];
   const expired = await readInternalShare(admin as unknown as SupabaseClient, token, new Date("2026-06-01T00:00:00Z"));
   assert.equal(expired.state, "expired");
-  assert.equal(expired.view, undefined);
+  assert.equal(expired.carnet, undefined);
 
   const fresh = await createInternalShare(admin as unknown as SupabaseClient, {
     bookingId: BOOKING,
@@ -292,12 +341,15 @@ test("un lien expiré ou révoqué ne s’ouvre plus et ne touche pas au dossier
 
 test("l’écran, le menu et les outils ne publient pas le dossier", () => {
   const page = readFileSync(new URL("../../app/i/[token]/page.tsx", import.meta.url), "utf8");
-  const view = readFileSync(new URL("../../components/crm/InternalShareView.tsx", import.meta.url), "utf8");
+  const shared = readFileSync(new URL("../../components/crm/PublicTripView.tsx", import.meta.url), "utf8");
   const menu = readFileSync(new URL("../../components/admin/BookingEditor.tsx", import.meta.url), "utf8");
   const route = readFileSync(new URL("../../app/api/admin/bookings/[id]/partage-interne/route.ts", import.meta.url), "utf8");
   const mcp = readFileSync(new URL("./mcp-internal-share.ts", import.meta.url), "utf8");
   assert.match(page, /noindex|index: false/);
-  assert.match(view, /Aperçu interne – non visible par le client/);
+  assert.match(page, /PublicTripView/);
+  assert.match(page, /Aperçu interne – non visible par le client/);
+  assert.match(shared, /amount: null/);
+  assert.equal(page.includes("InternalShareView"), false);
   assert.match(menu, /Partager en interne/);
   assert.match(route, /recordAgencyJournal/);
   assert.match(route, /Partage interne créé|shareCreatedSummary/);

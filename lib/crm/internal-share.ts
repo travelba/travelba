@@ -1,18 +1,14 @@
 import { createHash, randomBytes } from "node:crypto";
 import type { SupabaseClient } from "@supabase/supabase-js";
-import {
-  flightCardSubtitle,
-  flightCardTitle,
-  hotelCityLine,
-  hotelDisplayName,
-  itemClock,
-  sortItemsByOrder,
-} from "@/lib/crm/carnet";
-import { readCardPriceMode, readForfaitAmount, readStayPriceMode } from "@/lib/crm/card-price";
-import { bookingTotalFromItems, itemSellingAmount } from "@/lib/crm/bookings";
-import { formatDateFr, formatDateTimeFr, formatMoney } from "@/lib/crm/money";
+import { publicTripItems } from "@/lib/crm/trip-share";
+import { withoutHotelRosterItems } from "@/lib/crm/hotel-contact";
+import { stripClientMoneyItem } from "@/lib/crm/client-price-privacy";
+import { toPublicBooking, type PublicBooking } from "@/lib/crm/public-booking";
+import { readCardPriceMode } from "@/lib/crm/card-price";
+import { itemSellingAmount } from "@/lib/crm/bookings";
+import { formatMoney } from "@/lib/crm/money";
 import { cardTheoreticalCostEur, lineProfitability } from "@/lib/crm/theoretical-cost";
-import { BOOKING_ITEM_LABELS, isActiveItem, type BookingItemKind, type CrmBookingItem } from "@/lib/crm/types";
+import { isActiveItem, type CrmBooking, type CrmBookingItem } from "@/lib/crm/types";
 
 /**
  * Lien interne pour qu’un collègue relise l’itinéraire et les prix.
@@ -28,30 +24,10 @@ const DAY_MS = 24 * 60 * 60 * 1000;
 
 export type InternalShareState = "valid" | "expired" | "revoked" | "unknown" | "unavailable";
 
-export type InternalShareCard = {
-  id: string;
-  kind: string;
-  kindLabel: string;
-  title: string;
-  subtitle: string;
-  when: string;
-  heure: string;
-  cachee: boolean;
-  prix: string;
-  cout?: string;
-  marge?: string;
-};
-
-export type InternalShareView = {
-  reference: string;
-  titre: string;
-  dates: string;
-  voyageurs: string[];
-  cartes: InternalShareCard[];
-  total: string;
-  avec_couts: boolean;
-  expire_le: string;
-  visible_client: boolean;
+export type InternalShareCarnet = {
+  booking: PublicBooking;
+  items: CrmBookingItem[];
+  footnotes: Record<string, string>;
 };
 
 export type ShareItemInput = {
@@ -133,9 +109,8 @@ export function shareRevokedSummary(reference: string) {
   return `Partage interne révoqué · ${reference}.`;
 }
 
-function scrub(value: string) {
-  return value.replace(/\b\d{13,19}\b/g, "").replace(/\s+/g, " ").trim();
-}
+const SECRET_KEY = /passport|mrz|personal_number|iban|(^|_)(pan|cvc|cvv)$|payment_url|paymentUrl|notes_internal|token|secret/i;
+const STRIPE_PAY = /(?:buy|pay|checkout|invoice)\.stripe\.com/i;
 
 function moneyLabel(amount: number, currency: string) {
   const code = (currency || "EUR").trim().toUpperCase() || "EUR";
@@ -146,76 +121,33 @@ function moneyLabel(amount: number, currency: string) {
   }
 }
 
-function personName(row: { first_name?: string | null; last_name?: string | null }) {
-  return [row.first_name, row.last_name]
-    .filter((part): part is string => typeof part === "string" && part.trim().length > 0)
-    .map((part) => scrub(part))
-    .filter(Boolean)
-    .join(" ");
-}
-
-function safeRef(value: string | null | undefined) {
-  const text = scrub(value || "");
-  if (!text || text.length > 40) return "";
-  if (/https?:|@|paiement|token|passeport/i.test(text)) return "";
-  return text;
-}
-
-function passengerNames(details: Record<string, unknown> | null | undefined) {
-  const raw = details?.passengers;
-  if (!Array.isArray(raw)) return [];
-  const names: string[] = [];
-  for (const entry of raw) {
-    if (!entry || typeof entry !== "object") continue;
-    const name = personName(entry as { first_name?: string | null; last_name?: string | null });
-    if (name) names.push(name);
+function scrubDetails(details: Record<string, unknown> | null | undefined): Record<string, unknown> {
+  if (!details) return {};
+  const out: Record<string, unknown> = {};
+  for (const [key, value] of Object.entries(details)) {
+    if (SECRET_KEY.test(key)) continue;
+    if (Array.isArray(value)) {
+      out[key] = value.map((entry) =>
+        entry && typeof entry === "object" && !Array.isArray(entry)
+          ? scrubDetails(entry as Record<string, unknown>)
+          : entry
+      );
+      continue;
+    }
+    if (value && typeof value === "object") {
+      out[key] = scrubDetails(value as Record<string, unknown>);
+      continue;
+    }
+    if (typeof value === "string" && STRIPE_PAY.test(value)) continue;
+    out[key] = value;
   }
-  return names;
+  return out;
 }
 
-function asItem(item: ShareItemInput): CrmBookingItem {
-  return item as unknown as CrmBookingItem;
-}
-
-function cardWhen(item: ShareItemInput) {
-  const start = (item.start_at || "").slice(0, 10);
-  const end = (item.end_at || "").slice(0, 10);
-  if (!/^\d{4}-\d{2}-\d{2}$/.test(start)) return "";
-  if (/^\d{4}-\d{2}-\d{2}$/.test(end) && end !== start) return `${formatDateFr(start)} — ${formatDateFr(end)}`;
-  return formatDateFr(start);
-}
-
-function cardClock(item: ShareItemInput) {
-  const start = itemClock(item.start_at);
-  const end = itemClock(item.end_at);
-  if (start && end && start !== end) return `${start} → ${end}`;
-  return start || end || "";
-}
-
-function cardCopy(item: ShareItemInput) {
-  const faced = asItem(item);
-  if (item.kind === "flight") {
-    const number = typeof item.details?.flight_number === "string" ? scrub(item.details.flight_number) : "";
-    const cabin = typeof item.details?.cabin === "string" ? scrub(item.details.cabin) : "";
-    const travelClass = typeof item.details?.class === "string" ? scrub(item.details.class) : "";
-    return {
-      title: scrub(flightCardTitle(faced)) || "Vol",
-      subtitle: [flightCardSubtitle(faced), number, cabin || travelClass, safeRef(item.confirmation_ref), passengerNames(item.details).join(", ")]
-        .filter(Boolean)
-        .join(" · "),
-    };
-  }
-  if (item.kind === "hotel") {
-    return {
-      title: scrub(hotelDisplayName(faced)) || "Hôtel",
-      subtitle: [hotelCityLine(faced), safeRef(item.confirmation_ref)].filter(Boolean).join(" · "),
-    };
-  }
-  const supplier = scrub(item.supplier || "");
-  return {
-    title: scrub(item.title || "") || BOOKING_ITEM_LABELS[item.kind as BookingItemKind] || "Étape",
-    subtitle: [supplier, safeRef(item.confirmation_ref)].filter(Boolean).join(" · "),
-  };
+function asAmount(value: number | string | null | undefined) {
+  if (value == null || value === "") return null;
+  const amount = Number(value);
+  return Number.isFinite(amount) ? amount : null;
 }
 
 function postedDebits(costs: ShareCostInput[], itemId: string) {
@@ -228,81 +160,90 @@ function postedDebits(costs: ShareCostInput[], itemId: string) {
   return amounts;
 }
 
-/** Cartes actives, y compris celles cachées au client. Jamais les notes, pièces ou numéros. */
-export function buildInternalShareView(input: {
+function costFootnote(item: ShareItemInput, costs: ShareCostInput[]) {
+  const amount = asAmount(item.amount);
+  const sale = itemSellingAmount({ kind: item.kind, amount, details: item.details });
+  const priced = readCardPriceMode({ amount, price_mode: item.price_mode, details: item.details }) === "avec" && sale != null;
+  const profit = lineProfitability({
+    sale: sale ?? 0,
+    debits: postedDebits(costs, item.id),
+    cardCost: cardTheoreticalCostEur(item.details),
+  });
+  if (!priced && profit.source === "none") return "";
+  return `Coût ${moneyLabel(profit.cost ?? 0, "EUR")} · Marge ${moneyLabel(profit.margin, "EUR")}`;
+}
+
+function carnetItem(item: ShareItemInput): CrmBookingItem {
+  const amount = asAmount(item.amount);
+  return {
+    id: item.id,
+    booking_id: item.booking_id || "",
+    kind: item.kind,
+    title: item.title || "",
+    supplier: item.supplier || null,
+    confirmation_ref: item.confirmation_ref || null,
+    start_at: item.start_at || null,
+    end_at: item.end_at || null,
+    amount,
+    include_in_ledger: false,
+    sort_order: item.sort_order ?? 0,
+    details: scrubDetails(item.details),
+    visible_to_client: true,
+    source_document_id: null,
+    lifecycle: item.lifecycle === "cancelled" || item.lifecycle === "superseded" ? item.lifecycle : "active",
+    price_mode: item.price_mode === "sans" || item.price_mode === "avec" ? item.price_mode : null,
+    created_at: "",
+    updated_at: "",
+  } as CrmBookingItem;
+}
+
+/**
+ * Même projection que le lien public /v/, plus les cartes cachées, rendues comme les autres.
+ * Les pièces et les numéros de passeport n’y entrent pas. Les coûts restent dans `footnotes`.
+ */
+export function internalShareCarnet(input: {
   booking: {
+    id: string;
     reference: string;
     title?: string | null;
     destination?: string | null;
     start_date?: string | null;
     end_date?: string | null;
     currency?: string | null;
+    status?: string | null;
+    cover_image_path?: string | null;
+    cover_credit?: string | null;
+    notes_client?: string | null;
+    prices_visible?: boolean | null;
     visible_to_client?: boolean | null;
-    price_mode?: string | null;
-    forfait_amount?: number | string | null;
+    updated_at?: string | null;
   };
   items: ShareItemInput[];
-  travelers: { first_name?: string | null; last_name?: string | null }[];
   costs: ShareCostInput[];
   includeCosts: boolean;
-  expiresAt: string;
-}): InternalShareView {
-  const currency = input.booking.currency || "EUR";
-  const active = sortItemsByOrder(input.items.filter((item) => isActiveItem(item))).map((item) => ({
-    ...item,
-    amount: item.amount == null || item.amount === "" ? null : Number(item.amount),
-  }));
-  const stayMode = readStayPriceMode(input.booking);
-  const total = bookingTotalFromItems(active, {
-    stayMode,
-    forfaitAmount: readForfaitAmount(input.booking),
-  });
-  const cartes: InternalShareCard[] = active.map((item) => {
-    const copy = cardCopy(item);
-    const sale = itemSellingAmount({
-      kind: item.kind,
-      amount: item.amount == null ? null : Number(item.amount),
-      details: item.details,
-    });
-    const priced = readCardPriceMode(item) === "avec" && sale != null;
-    const card: InternalShareCard = {
-      id: item.id,
-      kind: item.kind,
-      kindLabel: BOOKING_ITEM_LABELS[item.kind as BookingItemKind] || "Étape",
-      title: copy.title,
-      subtitle: copy.subtitle,
-      when: cardWhen(item),
-      heure: cardClock(item),
-      cachee: item.visible_to_client === false,
-      prix: priced ? moneyLabel(sale, currency) : "Sans prix",
-    };
-    if (input.includeCosts) {
-      const profit = lineProfitability({
-        sale: sale ?? 0,
-        debits: postedDebits(input.costs, item.id),
-        cardCost: cardTheoreticalCostEur(item.details),
-      });
-      if (priced || profit.source !== "none") {
-        card.cout = moneyLabel(profit.cost ?? 0, "EUR");
-        card.marge = moneyLabel(profit.margin, "EUR");
-      }
+  hidePrices: boolean;
+}): InternalShareCarnet {
+  const active = input.items.filter((item) => isActiveItem(item));
+  const footnotes: Record<string, string> = {};
+  if (input.includeCosts) {
+    for (const item of active) {
+      const line = costFootnote(item, input.costs);
+      if (line) footnotes[item.id] = line;
     }
-    return card;
-  });
-  const start = input.booking.start_date ? formatDateFr(input.booking.start_date) : "";
-  const end = input.booking.end_date ? formatDateFr(input.booking.end_date) : "";
-  const dates = start && end && start !== end ? `${start} — ${end}` : start || end;
-  const voyageurs = input.travelers.map((row) => personName(row)).filter(Boolean);
+  }
+  let items = publicTripItems(active.map(carnetItem));
+  items = withoutHotelRosterItems(items);
+  if (input.hidePrices) items = items.map((item) => stripClientMoneyItem(item));
   return {
-    reference: input.booking.reference,
-    titre: scrub(input.booking.title || input.booking.destination || "Séjour"),
-    dates,
-    voyageurs,
-    cartes,
-    total: moneyLabel(total, currency),
-    avec_couts: input.includeCosts,
-    expire_le: formatDateTimeFr(input.expiresAt),
-    visible_client: input.booking.visible_to_client === true,
+    booking: toPublicBooking({
+      ...input.booking,
+      currency: input.booking.currency || "EUR",
+      status: input.booking.status || "draft",
+      notes_client: input.booking.notes_client ?? null,
+      visible_to_client: input.booking.visible_to_client === true,
+    } as CrmBooking),
+    items,
+    footnotes,
   };
 }
 
@@ -433,7 +374,7 @@ export async function readInternalShare(
   db: SupabaseClient,
   token: string,
   now = new Date()
-): Promise<{ state: InternalShareState; view?: InternalShareView }> {
+): Promise<{ state: InternalShareState; carnet?: InternalShareCarnet }> {
   if (!isInternalShareToken(token)) return { state: "unknown" };
   const loaded = await db
     .from("crm_internal_shares")
@@ -447,18 +388,18 @@ export async function readInternalShare(
 
   const bookingLoad = await db
     .from("crm_bookings")
-    .select("id, reference, title, destination, start_date, end_date, currency, visible_to_client, price_mode, forfait_amount")
+    .select(
+      "id, customer_id, reference, title, destination, status, start_date, end_date, currency, visible_to_client, prices_visible, cover_image_path, cover_credit, notes_client, updated_at"
+    )
     .eq("id", link.booking_id)
     .maybeSingle();
   if (bookingLoad.error || !bookingLoad.data) return { state: "unavailable" };
-  const [itemsLoad, travelersLoad] = await Promise.all([
-    db
-      .from("crm_booking_items")
-      .select("id, kind, title, supplier, confirmation_ref, start_at, end_at, amount, sort_order, details, visible_to_client, lifecycle, price_mode")
-      .eq("booking_id", link.booking_id),
-    db.from("crm_booking_travelers").select("first_name, last_name").eq("booking_id", link.booking_id),
-  ]);
-  if (itemsLoad.error || travelersLoad.error) return { state: "unavailable" };
+  const booking = bookingLoad.data as Parameters<typeof internalShareCarnet>[0]["booking"] & { customer_id?: string | null };
+  const itemsLoad = await db
+    .from("crm_booking_items")
+    .select("id, booking_id, kind, title, supplier, confirmation_ref, start_at, end_at, amount, sort_order, details, visible_to_client, lifecycle, price_mode")
+    .eq("booking_id", link.booking_id);
+  if (itemsLoad.error) return { state: "unavailable" };
   const includeCosts = link.include_costs === true;
   let costs: ShareCostInput[] = [];
   if (includeCosts) {
@@ -468,15 +409,23 @@ export async function readInternalShare(
       .eq("booking_id", link.booking_id);
     if (!costLoad.error) costs = (costLoad.data || []) as ShareCostInput[];
   }
+  let hidePrices = false;
+  if (booking.customer_id) {
+    const customer = await db
+      .from("crm_customers")
+      .select("hide_client_prices")
+      .eq("id", booking.customer_id)
+      .maybeSingle();
+    hidePrices = (customer.data as { hide_client_prices?: boolean | null } | null)?.hide_client_prices === true;
+  }
   return {
     state: "valid",
-    view: buildInternalShareView({
-      booking: bookingLoad.data as Parameters<typeof buildInternalShareView>[0]["booking"],
+    carnet: internalShareCarnet({
+      booking,
       items: (itemsLoad.data || []) as ShareItemInput[],
-      travelers: (travelersLoad.data || []) as { first_name?: string | null; last_name?: string | null }[],
       costs,
       includeCosts,
-      expiresAt: link.expires_at,
+      hidePrices,
     }),
   };
 }

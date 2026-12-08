@@ -92,7 +92,7 @@ APIs `app/api/client/bookings/ingest` et `from-ingest` = **404** (« L’import 
 
 RLS : le client ne `select` que `visible_to_client`. Preview admin ≠ URL client.
 
-Partage interne : menu **Partager en interne**. Lien `/i/{jeton}` (empreinte seulement, 7 jours, révocable). Le collègue voit toutes les cartes, y compris cachées, et les prix de vente. **Inclure les coûts et marges** est décoché : le coût et la marge n’apparaissent que si on le coche. Aucun message. `visible_to_client`, le grand livre et les transactions ne changent pas. Pas de passeport, pas de pièce, pas de note interne, pas de lien de paiement. Outils `partager_dossier_interne` et `revoquer_partage_interne`.
+Partage interne : menu **Partager en interne**. Lien `/i/{jeton}` (empreinte seulement, 7 jours, révocable). La page est le même `PublicTripView` que le lien public `/v/` : mêmes cartes, même timeline. Les cartes cachées y sont, rendues comme les autres. Pas de pièces, pas de passeport, pas d’action. Bandeau discret « Aperçu interne – non visible par le client ». **Inclure les coûts et marges** est décoché : une ligne discrète n’apparaît que si on le coche. Les prix de vente suivent le lien public, y compris `masquer_prix`. Aucun message. `visible_to_client`, le grand livre et les transactions ne changent pas. Outils `partager_dossier_interne` et `revoquer_partage_interne`.
 
 ## Couverture
 
