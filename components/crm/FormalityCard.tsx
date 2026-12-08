@@ -264,7 +264,7 @@ export function FormalityCard({
           <p className="pt-1 text-sm font-medium">{formalityCountCopy(board.ready, board.total)}</p>
         </div>
         <div
-          className="mt-3 h-1 overflow-hidden rounded-full bg-[#e5e3dc]"
+          className="mt-3 h-1 overflow-hidden rounded-full bg-[var(--admin-sky)]"
           role="progressbar"
           aria-valuemin={0}
           aria-valuemax={100}
@@ -566,12 +566,12 @@ function clientDetail(row: { status: TravelerFormalityStatus; validUntil: string
 }
 
 const CLIENT_PILL: Record<TravelerFormalityStatus, { label: string; icon: string; className: string }> = {
-  pret: { label: "Prêt", icon: "check", className: "bg-emerald-50 text-emerald-800" },
-  en_cours: { label: "En cours", icon: "timer", className: "bg-amber-50 text-amber-900" },
-  non_demande: { label: "Manque", icon: "close", className: "bg-red-50 text-red-800" },
-  document_manquant: { label: "Manque", icon: "close", className: "bg-red-50 text-red-800" },
-  refuse: { label: "Refusé", icon: "close", className: "bg-red-50 text-red-800" },
-  expire: { label: "Expiré", icon: "event", className: "bg-[#f3f1eb] text-[#5c584f]" },
+  pret: { label: "Prêt", icon: "check", className: "bg-[var(--admin-navy)] text-[var(--aura-surface)]" },
+  en_cours: { label: "En cours", icon: "timer", className: "bg-[var(--admin-peach)] text-[var(--admin-navy)]" },
+  non_demande: { label: "Manque", icon: "close", className: "bg-transparent text-[var(--admin-navy)] ring-1 ring-[var(--admin-gold)]" },
+  document_manquant: { label: "Manque", icon: "close", className: "bg-transparent text-[var(--admin-navy)] ring-1 ring-[var(--admin-gold)]" },
+  refuse: { label: "Refusé", icon: "close", className: "bg-transparent text-[var(--admin-navy)] ring-1 ring-[var(--admin-gold)]" },
+  expire: { label: "Expiré", icon: "event", className: "bg-[var(--surface-2)] text-[var(--muted)]" },
 };
 
 function StatusPill({ status }: { status: TravelerFormalityStatus }) {
