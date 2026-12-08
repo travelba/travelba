@@ -10,7 +10,7 @@ import {
 import { loadCanonicalMemory, persistSupplierLinks } from "@/lib/crm/hotel-providers/unified-search-store";
 
 export const runtime = "nodejs";
-export const maxDuration = 60;
+export const maxDuration = 120;
 
 /**
  * Recherche agence. Coupée tant que UNIFIED_HOTEL_SEARCH_ENABLED n’est pas ouvert,
