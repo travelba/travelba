@@ -91,6 +91,25 @@ export function launchWouldRewind(step: ClientVisaStep | null | undefined) {
   return step === "remplissage" || step === "validation" || step === "paiement" || step === "piece";
 }
 
+export type EtaIlContinueMode = "stop" | "fill" | "fill-keep-step";
+
+/** Préparation : le remplissage peut faire avancer l’étape. Ailleurs, seulement les voyageurs nommés, sans bouger l’étape. */
+export function etaIlContinuePlan(input: {
+  accepted: boolean;
+  step?: string | null;
+  onlyTravelerIds?: readonly string[] | null;
+}): EtaIlContinueMode {
+  if (!input.accepted) return "stop";
+  const only = (input.onlyTravelerIds || []).map((id) => id.trim()).filter(Boolean);
+  if ((input.step || "preparation") === "preparation") return "fill";
+  return only.length ? "fill-keep-step" : "stop";
+}
+
+/** Un complément ETA-IL se remplit quelle que soit l’étape, pour les voyageurs ajoutés seulement. */
+export function israelComplementFills(country: string, addedCount: number) {
+  return country === "IL" && addedCount > 0;
+}
+
 /** Israël reste au remplissage du portail. États-Unis et Royaume-Uni passent au récapitulatif : Astra ne couvre que l’ETA-IL. */
 export function stepAfterPrepare(country: VisaCorridor): ClientVisaStep {
   return country === "IL" ? "remplissage" : "validation";

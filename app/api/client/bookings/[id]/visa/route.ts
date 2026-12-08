@@ -21,7 +21,7 @@ import type { VisaCorridor } from "@/lib/crm/visa-fees";
 import type { CrmBooking, CrmBookingItem, CrmBookingTraveler, CrmCompanion, CrmCustomer, CrmTravelDocument } from "@/lib/crm/types";
 import { recordCustomerActivity, visaActivitySummary } from "@/lib/crm/customer-activity";
 import { documentMatchesTraveler, travelerDisplayName } from "@/lib/crm/trip-documents";
-import { decideClientFormality, canRelaunchTraveler, travelerFormality } from "@/lib/crm/visa-traveler";
+import { decideClientFormality, canRelaunchTraveler, travelerFormality, travelerNeedsPortalFill } from "@/lib/crm/visa-traveler";
 import {
   chargeAddedVisaTravelers,
   loadVisaTravelerRows,
@@ -55,6 +55,7 @@ export async function POST(request: Request, ctx: Ctx) {
     confirm?: boolean;
     travelerIds?: string[];
     travelerId?: string;
+    remplirIds?: string[];
   };
   const country = corridor(body.country);
   if (!country) return jsonError("Pays non pris en charge.");
@@ -133,6 +134,37 @@ export async function POST(request: Request, ctx: Ctx) {
       prior,
     });
     return NextResponse.json({ ...relaunch, whatsapp: false });
+  }
+
+  if (body.action === "remplir") {
+    if (!astraFillsCountry(country)) return jsonError("Le remplissage automatique concerne l’ETA-IL.");
+    if (!current?.accepted_at) return jsonError("La demande n’est pas lancée.");
+    const asked = idList(body.travelerIds) || [];
+    const covered = new Set(current.traveler_ids || []);
+    const ids = asked.filter((id) => covered.has(id) && partyIds.includes(id));
+    if (!ids.length) return jsonError("Ces voyageurs ne sont pas sur la demande.");
+    const pending = ids.filter((id) => {
+      const prior = storedForCountry.find((row) => row.traveler_id === id);
+      return travelerNeedsPortalFill({
+        country,
+        status: prior?.status || "en_cours",
+        fillState: prior?.fill_state,
+        sentAt: prior?.sent_at,
+      });
+    });
+    if (!pending.length) {
+      return NextResponse.json({ country, step: current.step, accepted: true, remplissage: false, deja: true });
+    }
+    after(() => continueEtaIlRequest(b.id, pending));
+    return NextResponse.json({
+      country,
+      step: current.step,
+      accepted: true,
+      remplissage: true,
+      voyageurs: pending.length,
+      factures: 0,
+      pliant: false,
+    });
   }
 
   const picked = idList(body.travelerIds);
@@ -226,9 +258,20 @@ export async function POST(request: Request, ctx: Ctx) {
       travelerIds: plan.billIds,
       renewIds: plan.renewIds,
     });
-    if (astraFillsCountry(country) && current?.step === "preparation") {
-      after(() => continueEtaIlRequest(b.id, plan.fillIds));
-    }
+    const storedAfter = await loadVisaTravelerRows(service, b.id);
+    const coveredNow = new Set(plan.travelerIds);
+    const extra = (idList(body.remplirIds) || []).filter((id) => coveredNow.has(id));
+    const fillIds = [...new Set([...plan.fillIds, ...extra])].filter((id) => {
+      if (plan.fillIds.includes(id)) return true;
+      const prior = storedAfter.find((row) => row.traveler_id === id && row.country === country);
+      return travelerNeedsPortalFill({
+        country,
+        status: prior?.status || "en_cours",
+        fillState: prior?.fill_state,
+        sentAt: prior?.sent_at,
+      });
+    });
+    if (astraFillsCountry(country) && fillIds.length) after(() => continueEtaIlRequest(b.id, fillIds));
     await recordCustomerActivity({
       customerId: auth.customer.id,
       authUserId: auth.user.id,

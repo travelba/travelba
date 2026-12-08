@@ -27,13 +27,15 @@ async function markStep(db: SupabaseClient, bookingId: string, step: ClientVisaS
   return Boolean(data?.length);
 }
 
-/** Remplit le portail. En cas d’échec, le dossier quitte Remplissage et le journal agence garde la cause. */
+/** Remplit le portail. En cas d’échec, le dossier quitte Remplissage et le journal agence garde la cause. `keepStep` ne change pas l’étape déjà avancée. */
 export async function executeEtaIlFill(opts: {
   db: SupabaseClient;
   bookingId: string;
   apiKey: string | null;
   draft: EtaIlDraft;
   fromSteps: ClientVisaStep[];
+  keepStep?: boolean;
+  stackCard?: boolean;
 }): Promise<{
   phase: EtaIlPhase | "paiement";
   summary: string | null;
@@ -49,23 +51,29 @@ export async function executeEtaIlFill(opts: {
     await writePortalEvent(opts.db, opts.bookingId, portalEvent(kind, redactPassportNumbers(text, numbers)));
   };
 
+  const keepStep = opts.keepStep === true;
+  const rewind = async () => {
+    if (!keepStep) await markStep(opts.db, opts.bookingId, "preparation", ["remplissage"]);
+  };
+
   if (!opts.apiKey) {
-    await clearPortalEvents(opts.db, opts.bookingId);
+    if (!keepStep) await clearPortalEvents(opts.db, opts.bookingId);
     await log("erreur", ASTRA_MISSING);
-    await markStep(opts.db, opts.bookingId, "preparation", ["remplissage"]);
+    await rewind();
     return { phase: "bloqué", summary: null, message: ASTRA_MISSING, ceilingEur: null, fee: null };
   }
 
-  const locked = await markStep(opts.db, opts.bookingId, "remplissage", opts.fromSteps);
-  if (!locked) return { phase: "prêt", summary: null, message: null, ceilingEur: null, fee: null };
-
-  await clearPortalEvents(opts.db, opts.bookingId);
+  if (!keepStep) {
+    const locked = await markStep(opts.db, opts.bookingId, "remplissage", opts.fromSteps);
+    if (!locked) return { phase: "prêt", summary: null, message: null, ceilingEur: null, fee: null };
+    await clearPortalEvents(opts.db, opts.bookingId);
+  }
   await log("attente", "Ouverture du portail ETA-IL.");
 
   const opened = await openEtaIlPortal();
   if (!opened.ok) {
     await log("echec", opened.message);
-    await markStep(opts.db, opts.bookingId, "preparation", ["remplissage"]);
+    await rewind();
     return { phase: "bloqué", summary: null, message: opened.message, ceilingEur: null, fee: null };
   }
 
@@ -89,9 +97,13 @@ export async function executeEtaIlFill(opts: {
       onFrame: (bytes) => keepPortalFrame(opts.bookingId, bytes),
       readMailboxCode: () => readAgencyVerificationCode(Date.now()),
     });
-    const card = session.filled ? await issueFilledCard(opts.db, opts.bookingId, opts.draft.applicants.length) : null;
-    const next = stepAfterPortalRun(session.phase, Boolean(card?.issued));
-    await markStep(opts.db, opts.bookingId, next, ["remplissage"]);
+    const card = session.filled
+      ? await issueFilledCard(opts.db, opts.bookingId, opts.draft.applicants.length, opts.stackCard === true)
+      : null;
+    if (!keepStep) {
+      const next = stepAfterPortalRun(session.phase, Boolean(card?.issued));
+      await markStep(opts.db, opts.bookingId, next, ["remplissage"]);
+    }
     if (card?.issued) {
       await log("fini", session.summary ? `${card.journal} ${session.summary}` : card.journal);
       return {
@@ -117,7 +129,7 @@ export async function executeEtaIlFill(opts: {
   } catch (err) {
     console.error("[eta-il]", err instanceof Error ? err.message : "échec");
     await log("erreur", "Le remplissage n’a pas abouti.");
-    await markStep(opts.db, opts.bookingId, "preparation", ["remplissage"]);
+    await rewind();
     return { phase: "bloqué", summary: null, message: "Le remplissage n’a pas abouti.", ceilingEur: null, fee: null };
   } finally {
     await portal.close();
@@ -156,7 +168,8 @@ async function keepPortalFrame(bookingId: string, bytes: Uint8Array) {
 async function issueFilledCard(
   db: Parameters<typeof ensureIlPliantCard>[0]["db"],
   bookingId: string,
-  travelerCount: number
+  travelerCount: number,
+  stackAdded = false
 ) {
   const { data: booking } = await db
     .from("crm_bookings")
@@ -183,5 +196,6 @@ async function issueFilledCard(
     startDate: row.start_date,
     endDate: row.end_date,
     rates: fx.rates,
+    stackAdded,
   });
 }

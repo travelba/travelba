@@ -38,6 +38,7 @@ export type StoredTravelerFormality = {
   last_relaunch_at?: string | null;
   relaunched_by?: string | null;
   external_ref_last4?: string | null;
+  fill_state?: string | null;
 };
 
 export type FormalityTravelerView = {
@@ -58,6 +59,8 @@ export type FormalityTravelerView = {
   externalRefLast4: string | null;
   filePath: string | null;
   daysWaiting: number | null;
+  fillState: string | null;
+  storedSentAt: string | null;
 };
 
 const STATUS_LABEL: Record<TravelerFormalityStatus, string> = {
@@ -194,7 +197,15 @@ export function travelerFormality(input: {
   else if (!input.hasPassport) status = "document_manquant";
   else if (input.onRequest && input.requestAccepted) status = "en_cours";
 
-  const sentAt = stored?.sent_at || (status === "en_cours" && input.onRequest ? input.requestAcceptedAt || null : null);
+  const storedSent = stored?.sent_at || null;
+  const fillState = typeof stored?.fill_state === "string" ? stored.fill_state : null;
+  const needsFill = travelerNeedsPortalFill({
+    country: input.country,
+    status,
+    fillState,
+    sentAt: storedSent,
+  });
+  const sentAt = storedSent || (status === "en_cours" && input.onRequest && !needsFill ? input.requestAcceptedAt || null : null);
   const sentDay = day(sentAt);
   const daysWaiting = sentDay ? Math.max(0, daysBetween(sentDay, input.on)) : null;
   const validUntil = covering?.expires || null;
@@ -254,6 +265,8 @@ export function travelerFormality(input: {
     externalRefLast4: last4Reference(stored?.external_ref_last4),
     filePath: covering?.path || null,
     daysWaiting: status === "en_cours" ? daysWaiting : null,
+    fillState,
+    storedSentAt: storedSent,
   };
 }
 
@@ -274,6 +287,19 @@ export function formalityProgressCopy(ready: number, total: number) {
 export function formalityCountCopy(ready: number, total: number) {
   const adjective = ready > 1 || ready === 0 ? "prêts" : "prêt";
   return `${ready} sur ${total} ${adjective}`;
+}
+
+/** ETA-IL déjà en cours, formulaire jamais prêt. Un envoi déjà noté sans état de remplissage n’est pas relancé. */
+export function travelerNeedsPortalFill(input: {
+  country: string;
+  status: string;
+  fillState?: string | null;
+  sentAt?: string | null;
+}) {
+  if (input.country !== "IL" || input.status !== "en_cours") return false;
+  if (input.fillState === "pret" || input.fillState === "en_cours") return false;
+  if (input.fillState === "a_lancer" || input.fillState === "bloque") return true;
+  return !input.sentAt;
 }
 
 export type FormalityBoardTraveler = {

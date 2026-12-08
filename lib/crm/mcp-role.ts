@@ -181,6 +181,7 @@ export const MCP_TOOL_GATES: Record<string, McpToolGate> = {
   lire_visa_voyageurs: "agency",
   mettre_a_jour_visa_voyageur: "edit_dossiers",
   deposer_autorisation_visa: "edit_dossiers",
+  relancer_remplissage_visa: "edit_dossiers",
   ratehawk: "edit_dossiers",
   carte_arrivee: "edit_dossiers",
   facture_groupee: "edit_finances",

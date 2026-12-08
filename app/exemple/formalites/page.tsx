@@ -64,7 +64,7 @@ const request = {
   step: "preparation" as const,
   status: "en_cours",
   accepted_at: "2026-12-01T10:00:00.000Z",
-  traveler_ids: ["noa", "ines"],
+  traveler_ids: ["leo", "noa", "ines"],
 };
 
 export default function ExempleFormalitesPage() {

@@ -24,6 +24,7 @@ import {
   buildFormalityBoard,
   formalityCountCopy,
   TRAVELER_FORMALITY_STATUSES,
+  travelerNeedsPortalFill,
   type TravelerFormalityStatus,
   type VisaTravelerRow,
 } from "@/lib/crm/visa-traveler";
@@ -176,7 +177,22 @@ export function FormalityCard({
     const payload =
       variant === "admin"
         ? { action: "lancer", country, answers: current, confirm: true, travelerIds: picked }
-        : { country, answers: current, confirm: true, travelerIds: picked };
+        : {
+            country,
+            answers: current,
+            confirm: true,
+            travelerIds: picked,
+            remplirIds: board.rows
+              .filter((row) =>
+                travelerNeedsPortalFill({
+                  country,
+                  status: row.status,
+                  fillState: row.fillState,
+                  sentAt: row.storedSentAt,
+                })
+              )
+              .map((row) => row.travelerId),
+          };
     const res = await fetch(endpoint, {
       method: "POST",
       headers: { "content-type": "application/json" },
@@ -202,6 +218,27 @@ export function FormalityCard({
       method: "POST",
       headers: { "content-type": "application/json" },
       body: JSON.stringify({ action: "relancer", country, travelerId }),
+    });
+    setBusy(null);
+    if (!res.ok) {
+      setError(await readError(res));
+      return;
+    }
+    router.refresh();
+  }
+
+  async function fillUnfilled(travelerIds: string[]) {
+    if (preview) {
+      setError(CLIENT_PREVIEW_NOTE);
+      return;
+    }
+    if (!travelerIds.length) return;
+    setBusy(country);
+    setError(null);
+    const res = await fetch(endpoint, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ action: "remplir", country, travelerIds }),
     });
     setBusy(null);
     if (!res.ok) {
@@ -241,6 +278,9 @@ export function FormalityCard({
   }
 
   const missing = board.rows.filter((row) => row.action === "demander");
+  const unfilled = board.rows.filter((row) =>
+    travelerNeedsPortalFill({ country, status: row.status, fillState: row.fillState, sentAt: row.storedSentAt })
+  );
   const groupMissing = missing.length > 1;
   const count = picked.length || 1;
   const quote = visaConfirmationCopy({ travelers: count, country });
@@ -291,7 +331,7 @@ export function FormalityCard({
                   <span className="min-w-0 truncate text-sm font-medium">{names.get(row.travelerId) || row.firstName}</span>
                   <StatusPill status={row.status} />
                 </div>
-                <p className="text-sm text-muted">{clientDetail(row)}</p>
+                <p className="text-sm text-muted">{clientDetail(row, country)}</p>
                 <div className="justify-self-end">
                   <ClientAction
                     row={row}
@@ -306,12 +346,16 @@ export function FormalityCard({
             );
           })}
         </ul>
-        {groupMissing && !confirmOpen ? (
+        {(groupMissing || unfilled.length > 0) && !confirmOpen ? (
           <button
             type="button"
             disabled={busy !== null}
             onClick={() => {
               setError(null);
+              if (!missing.length) {
+                void fillUnfilled(unfilled.map((row) => row.travelerId));
+                return;
+              }
               setPicked(missing.map((row) => row.travelerId));
               setOpenId("groupe");
             }}
@@ -554,9 +598,17 @@ function numericDate(value: string, withYear: boolean) {
   return withYear ? `${day}/${month}/${year}` : `${Number(day)}/${month}`;
 }
 
-function clientDetail(row: { status: TravelerFormalityStatus; validUntil: string | null; sentAt: string | null }) {
+function clientDetail(
+  row: { status: TravelerFormalityStatus; validUntil: string | null; sentAt: string | null; fillState: string | null; storedSentAt: string | null },
+  country: string
+) {
   if (row.status === "pret" && row.validUntil) return `Valable jusqu’au ${numericDate(row.validUntil, true)}`;
   if (row.status === "pret") return "Autorisation prête";
+  if (row.status === "en_cours" && country === "IL") {
+    if (row.fillState === "pret") return "Formulaire prêt";
+    if (row.fillState === "en_cours") return "Remplissage en cours";
+    if (row.fillState === "bloque" || row.fillState === "a_lancer" || !row.storedSentAt) return "Remplissage à lancer";
+  }
   if (row.status === "en_cours" && row.sentAt) return `Envoyée le ${numericDate(row.sentAt, false)}`;
   if (row.status === "en_cours") return "Demande en cours";
   if (row.status === "refuse") return "Demande refusée";

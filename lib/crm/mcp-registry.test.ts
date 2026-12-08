@@ -169,6 +169,7 @@ const EXPECTED = [
   "lire_visa_voyageurs",
   "mettre_a_jour_visa_voyageur",
   "deposer_autorisation_visa",
+  "relancer_remplissage_visa",
   "ratehawk",
   "carte_arrivee",
   "facture_groupee",
@@ -311,6 +312,7 @@ const WRITE_TOOLS = [
   "marquer_formalite_prete",
   "mettre_a_jour_visa_voyageur",
   "deposer_autorisation_visa",
+  "relancer_remplissage_visa",
   "ratehawk",
   "carte_arrivee",
   "facture_groupee",
@@ -559,6 +561,12 @@ test("mcp tools stay unique, named, and under the cap", () => {
   assert.equal(lancer?.openWorld, undefined);
   assert.match(lancer?.description || "", /confirmer/);
   assert.match(lancer?.description || "", /remplissage du portail/);
+  assert.match(lancer?.description || "", /quelle que soit l’étape/);
+  assert.match(lancer?.description || "", /relancer_remplissage_visa/);
+  const relance = MCP_TOOLS.find((tool) => tool.name === "relancer_remplissage_visa");
+  assert.equal(relance?.write, true);
+  assert.match(relance?.description || "", /confirmer/);
+  assert.match(relance?.description || "", /Rien n’est envoyé/);
   assert.equal(MCP_TOOLS.find((tool) => tool.name === "statut_formalite")?.write, undefined);
   assert.match(MCP_TOOLS.find((tool) => tool.name === "statut_formalite")?.description || "", /qui a lancé/);
 });

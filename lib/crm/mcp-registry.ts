@@ -149,7 +149,7 @@ import { mcpWriteJournalDraft } from "@/lib/crm/mcp-journal";
 import { mcpStaffDenial } from "@/lib/crm/mcp-role";
 import { lireRecherchesHotels } from "@/lib/crm/hotel-activity-run";
 import { lancerFormalite, statutFormalite } from "@/lib/crm/visa-launch";
-import { deposerAutorisationVisa, lireVisaVoyageurs, mettreAJourVisaVoyageur } from "@/lib/crm/visa-traveler-mcp";
+import { deposerAutorisationVisa, lireVisaVoyageurs, mettreAJourVisaVoyageur, relancerRemplissageVisa } from "@/lib/crm/visa-traveler-mcp";
 import { marquerFormalitePrete } from "@/lib/crm/formality-ready";
 import { setHotelCourrierClass } from "@/lib/crm/hotel-courrier-classify";
 import { moveHotelCourrier } from "@/lib/crm/hotel-courrier-move";
@@ -177,7 +177,7 @@ import { societeDepense } from "@/lib/crm/mcp-expense-company";
 import { attachPostedCredit, payerKindFromInput } from "@/lib/crm/attach-credit";
 
 /** Plafond = nombre d’outils. Le relever dans le même changement qu’un outil nouveau. */
-export const MCP_TOOL_CAP = 180;
+export const MCP_TOOL_CAP = 181;
 
 async function attachCreditFromRegistry(args: Record<string, unknown>) {
   const id = [args.id, args.mouvement_id].find((value) => typeof value === "string" && value.trim());
@@ -2778,7 +2778,7 @@ export const MCP_TOOLS: ToolDef[] = [
     write: true,
     selfJournal: true,
     description:
-      "Lance une formalité à la place du client (ETA-IL, ESTA, ETA Royaume-Uni), comme le bouton du dossier. dossier_id ou reference, pays, voyageurs (voyageur_id, tous si omis), reponses (adresse, emploi, pays_visites, refus — les mêmes champs que le client ; Israël n’en a pas). Sans confirmer, renvoie le prix, les frais d’État et ce qui manque : rien n’est lancé. confirmer true active le visa si besoin et démarre le même parcours que la confirmation du client. Si la demande de ce pays est déjà lancée et que voyageurs contient des personnes qu’elle ne couvre pas, elles sont ajoutées : l’étape, les réponses, le paiement et les pièces des voyageurs déjà traités ne changent pas. Le forfait de 25 € ne compte que les voyageurs ajoutés. Aucun nouveau paiement Pliant pour les autres. Le remplissage du portail, s’il est encore en préparation, ne concerne que les ajoutés. Aucun message. Les voyageurs déjà couverts restent refusés (« Le parcours est déjà lancé »), sauf refus ou expiration : mettre_a_jour_visa_voyageur. Le client voit le suivi par voyageur. L’auteur est le membre, ou le jeton. Le paiement Pliant reste à l’écran.",
+      "Lance une formalité à la place du client (ETA-IL, ESTA, ETA Royaume-Uni), comme le bouton du dossier. dossier_id ou reference, pays, voyageurs (voyageur_id, tous si omis), reponses (adresse, emploi, pays_visites, refus — les mêmes champs que le client ; Israël n’en a pas). Sans confirmer, renvoie le prix, les frais d’État et ce qui manque : rien n’est lancé. confirmer true active le visa si besoin et démarre le même parcours que la confirmation du client. Si la demande de ce pays est déjà lancée et que voyageurs contient des personnes qu’elle ne couvre pas, elles sont ajoutées : l’étape, les réponses, le paiement et les pièces des voyageurs déjà traités ne changent pas. Le forfait de 25 € ne compte que les voyageurs ajoutés. Aucun nouveau paiement Pliant pour les autres. Pour l’ETA-IL, le remplissage du portail part tout de suite pour ces voyageurs ajoutés, quelle que soit l’étape. Rien n’est envoyé, rien n’est payé : l’envoi et le paiement restent à confirmer à l’écran. Le plafond de la carte n’augmente que pour les ajoutés. Un voyageur déjà ajouté mais jamais rempli se relance avec relancer_remplissage_visa. Aucun message. Les voyageurs déjà couverts restent refusés (« Le parcours est déjà lancé »), sauf refus ou expiration : mettre_a_jour_visa_voyageur. Le client voit le suivi par voyageur, y compris l’état du remplissage. L’auteur est le membre, ou le jeton.",
     input: {
       dossier_id: z.string().trim().max(80).optional().describe("Identifiant du dossier"),
       reference: z.string().trim().max(80).optional().describe("Référence du dossier"),
@@ -3349,7 +3349,7 @@ export const MCP_TOOLS: ToolDef[] = [
   {
     name: "lire_visa_voyageurs",
     description:
-      "Lit le statut de formalité de chaque voyageur d’un dossier (dossier_id ou reference, pays facultatif). Pour chacun : prénom, statut (non_demande, en_cours, pret, refuse, expire, document_manquant), phrase, date d’envoi, relances, qui a relancé, quatre derniers caractères de la référence. Pas de nationalité, pas de numéro de passeport, pas de numéro complet.",
+      "Lit le statut de formalité de chaque voyageur d’un dossier (dossier_id ou reference, pays facultatif). Pour chacun : prénom, statut (non_demande, en_cours, pret, refuse, expire, document_manquant), phrase, date d’envoi, relances, qui a relancé, quatre derniers caractères de la référence, remplissage (a_lancer, en_cours, pret, bloque, ou vide). Pas de nationalité, pas de numéro de passeport, pas de numéro complet.",
     input: {
       dossier_id: z.string().trim().max(80).optional(),
       reference: z.string().trim().max(80).optional(),
@@ -3392,6 +3392,20 @@ export const MCP_TOOLS: ToolDef[] = [
       confirmer: z.boolean().optional(),
     },
     run: (args) => deposerAutorisationVisa(args),
+  },
+  {
+    name: "relancer_remplissage_visa",
+    write: true,
+    description:
+      "Relance le remplissage ETA-IL d’un voyageur déjà ajouté à une demande lancée, même si l’étape n’est plus Préparation. reference ou dossier_id, pays (Israël ou IL), voyageur_id. Sans confirmer, aperçu : rien n’est lancé. confirmer true ne concerne que ce voyageur. L’étape, les pièces et les paiements des autres ne changent pas. Si le formulaire est déjà prêt ou déjà en cours, rien n’est relancé. Rien n’est envoyé, rien n’est payé, aucun forfait, aucun message.",
+    input: {
+      dossier_id: z.string().trim().max(80).optional().describe("Identifiant du dossier"),
+      reference: z.string().trim().max(80).optional().describe("Référence du dossier"),
+      pays: z.string().trim().max(40).describe("Israël ou IL"),
+      voyageur_id: z.string().trim().max(80).describe("Voyageur déjà sur la demande"),
+      confirmer: z.boolean().optional().describe("true pour lancer le remplissage. Sans cela, aperçu seulement"),
+    },
+    run: (args) => relancerRemplissageVisa(args),
   },
   {
     name: "ratehawk",
