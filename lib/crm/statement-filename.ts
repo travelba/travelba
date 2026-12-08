@@ -24,6 +24,14 @@ const DOWNLOAD_NAME = new RegExp(
   `^Relevé de compte TBA - \\S(?:.*\\S)? - (?:${MONTH_PATTERN}) \\d{4}\\.pdf$`,
   "u"
 );
+const DOSSIER_NAME = /^Relevé du dossier TB-\d{4}-\d{3,}\.pdf$/u;
+
+/** Nom du PDF d’un seul dossier. Vide si la référence n’est pas un numéro de séjour. */
+export function statementDossierFilename(reference: string) {
+  const ref = reference.trim().toUpperCase();
+  if (!/^TB-\d{4}-\d{3,}$/.test(ref)) return null;
+  return `Relevé du dossier ${ref}.pdf`;
+}
 
 /** Repli quand l’en-tête n’a pas de nom. Même valeur que `STATEMENT_FILENAME`. */
 export const STATEMENT_LEGACY_FILENAME = "Releve-de-compte.pdf";
@@ -125,7 +133,7 @@ export function isStatementDownloadName(filename: string) {
   const name = filename.normalize("NFC");
   if (name.length > MAX_FILENAME || name.length < 24) return false;
   if (/[\u0000-\u001f"\\/]/.test(name) || name.includes("..")) return false;
-  return DOWNLOAD_NAME.test(name);
+  return DOWNLOAD_NAME.test(name) || DOSSIER_NAME.test(name);
 }
 
 function asciiFallback(value: string) {

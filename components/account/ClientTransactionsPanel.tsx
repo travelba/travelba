@@ -104,6 +104,7 @@ export function ClientTransactionsPanel({
   payments = null,
   statementEndpoint = null,
   statementAudience = "client",
+  statementDetail = null,
   schedules = [],
 }: {
   view: ClientLedgerView;
@@ -113,6 +114,7 @@ export function ClientTransactionsPanel({
   /** GET télécharge le PDF, POST l’envoie sur WhatsApp. */
   statementEndpoint?: string | null;
   statementAudience?: "client" | "staff";
+  statementDetail?: string | null;
 }) {
   const { member, currency, remaining, remainingPct, debits, creditCount, movements, spending, pockets } = view;
   const wallets: ClientLedgerWallet[] = view.wallets?.length
@@ -213,7 +215,7 @@ export function ClientTransactionsPanel({
                 Facturation
               </Link>
             ) : null}
-            <StatementRequest endpoint={statementEndpoint} audience={statementAudience} />
+            <StatementRequest endpoint={statementEndpoint} audience={statementAudience} detail={statementDetail} />
             {pockets?.length ? null : <SpendingRights spending={spending} />}
           </>
         )}

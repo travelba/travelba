@@ -2900,10 +2900,9 @@ export function BookingEditor({
             <div className="order-6 max-w-[480px]">
               <ClientTransactionsPanel
                 view={clientLedgerForBooking(shownLedger, booking.id)}
-                statementEndpoint={
-                  statementCustomer ? `/api/admin/clients/${statementCustomer.id}/releve` : null
-                }
+                statementEndpoint={`/api/admin/bookings/${booking.id}/releve`}
                 statementAudience="staff"
+                statementDetail="Le relevé de ce dossier seulement. Rien n’est envoyé sans ce clic."
                 schedules={sepaSchedules}
               />
             </div>

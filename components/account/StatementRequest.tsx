@@ -25,9 +25,12 @@ function saveBlob(blob: Blob, filename: string) {
 export function StatementRequest({
   endpoint = null,
   audience = "client",
+  detail = null,
 }: {
   endpoint?: string | null;
   audience?: Audience;
+  /** Précision sous le bouton. Vide : le texte du compte entier. */
+  detail?: string | null;
 }) {
   const [open, setOpen] = useState(false);
   const [busy, setBusy] = useState<"download" | "whatsapp" | null>(null);
@@ -132,9 +135,10 @@ export function StatementRequest({
       {open ? (
         <div className="mt-2 space-y-2 rounded-xl bg-[#faf9f6] px-3 py-3">
           <p className="text-[13px] text-muted">
-            {audience === "staff"
-              ? "Le même relevé que dans l’espace du client."
-              : "Le relevé reprend votre encours et les mouvements comptabilisés."}
+            {detail ||
+              (audience === "staff"
+                ? "Le même relevé que dans l’espace du client."
+                : "Le relevé reprend votre encours et les mouvements comptabilisés.")}
           </p>
           <button
             type="button"

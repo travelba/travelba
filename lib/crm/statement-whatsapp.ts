@@ -48,7 +48,9 @@ export function statementAttemptKey(
   return { key: `${base}:${now.getTime()}`, reuse: false };
 }
 
-export function statementDocumentLabel(member: boolean) {
+export function statementDocumentLabel(member: boolean, dossierReference?: string | null) {
+  const reference = (dossierReference || "").replace(/[\r\n]+/g, " ").trim().slice(0, 40);
+  if (reference) return `relevé du dossier ${reference}`;
   return member ? "relevé de frais" : "relevé de compte";
 }
 
@@ -70,21 +72,30 @@ export function statementMediaUrl(mediaPath: string) {
   return `${siteConfig.url}/api/whatsapp/releves/${mediaPath}`;
 }
 
-export function statementTemplatePreview(firstName: string | null | undefined, member: boolean) {
+export function statementTemplatePreview(
+  firstName: string | null | undefined,
+  member: boolean,
+  dossierReference?: string | null
+) {
   const text = TEMPLATE_BODY.replace("{{2}}", statementTemplateName(firstName).trim() || "").replace(
     "{{3}}",
-    statementDocumentLabel(member)
+    statementDocumentLabel(member, dossierReference)
   );
   if (/\{\{\d+\}\}/.test(text)) return null;
   return text.replace("Bonjour ,", "Bonjour,");
 }
 
-export function statementContentVariables(mediaPath: string, firstName: string | null | undefined, member: boolean) {
+export function statementContentVariables(
+  mediaPath: string,
+  firstName: string | null | undefined,
+  member: boolean,
+  dossierReference?: string | null
+) {
   if (!mediaPath.endsWith(".pdf") || mediaPath.includes("..") || /^https?:/i.test(mediaPath)) return null;
   return {
     "1": mediaPath,
     "2": statementTemplateName(firstName),
-    "3": statementDocumentLabel(member),
+    "3": statementDocumentLabel(member, dossierReference),
   };
 }
 
@@ -183,6 +194,8 @@ export async function runStatementDelivery(
     staffId: string | null;
     /** Identifiant du bot. Reste vide quand l’auteur est un collaborateur. */
     botId: string | null;
+    /** Présent : le texte nomme ce dossier. Le clic reste le seul envoi. */
+    dossierReference?: string | null;
   },
   deps: {
     upload: (path: string, pdf: Uint8Array) => Promise<void>;
@@ -246,8 +259,8 @@ export async function runStatementDelivery(
     return deliveryFailure(502, message, "upload");
   }
 
-  const templatePreview = statementTemplatePreview(input.firstName, input.member);
-  const sessionBody = statementWhatsappBody(input.firstName, input.member);
+  const templatePreview = statementTemplatePreview(input.firstName, input.member, input.dossierReference);
+  const sessionBody = statementWhatsappBody(input.firstName, input.member, input.dossierReference);
   const queuedBody = input.templateSid && templatePreview ? templatePreview : sessionBody;
   const queuedKey = input.templateSid ? STATEMENT_TEMPLATE_KEY : STATEMENT_SESSION_KEY;
   const queued = await remember(deps, input, attempt, input.prior, {
@@ -266,7 +279,7 @@ export async function runStatementDelivery(
   let templateKey = queuedKey;
   let body = queuedBody;
   if (input.templateSid && templatePreview) {
-    const variables = statementContentVariables(mediaPath, input.firstName, input.member);
+    const variables = statementContentVariables(mediaPath, input.firstName, input.member, input.dossierReference);
     if (variables) {
       sent = await deps.sendTemplate({ phone: input.phone, contentSid: input.templateSid, variables });
       templateKey = STATEMENT_TEMPLATE_KEY;
