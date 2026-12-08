@@ -227,6 +227,8 @@ test("les cartes cachées apparaissent, les coûts seulement avec le lien, la vi
       calendarBase: null,
       notice: "Aperçu interne – non visible par le client",
       cardFootnotes: carnet.footnotes,
+      showSalePrices: true,
+      moneySummary: carnet.money,
     })
   );
   assert.match(html, /Aperçu interne – non visible par le client/);
@@ -236,6 +238,8 @@ test("les cartes cachées apparaissent, les coûts seulement avec le lien, la vi
   assert.match(html, /Tel Aviv → Paris/);
   assert.match(html, /14h30/);
   assert.match(html, /18h05/);
+  assert.match(html, /400/);
+  assert.match(html, /Total du voyage/);
   assert.equal(html.includes("Caché au client"), false);
   assert.equal(html.includes("Coût"), false);
   assert.equal(html.includes("Marge"), false);
@@ -257,6 +261,8 @@ test("les cartes cachées apparaissent, les coûts seulement avec le lien, la vi
   );
   assert.equal(clientHtml.includes("Aperçu interne"), false);
   assert.equal(clientHtml.includes("The Norman"), false);
+  assert.equal(clientHtml.includes("Total du voyage"), false);
+  assert.equal(clientHtml.includes("€"), false);
   assert.match(clientHtml, /Tel Aviv → Paris/);
   assert.match(clientHtml, /Page du voyage, sans connexion/);
 
@@ -278,23 +284,30 @@ test("les cartes cachées apparaissent, les coûts seulement avec le lien, la vi
       calendarBase: null,
       notice: "Aperçu interne – non visible par le client",
       cardFootnotes: withCosts.footnotes,
+      showSalePrices: true,
+      moneySummary: withCosts.money,
     })
   );
   assert.match(costHtml, /Coût/);
   assert.match(costHtml, /800/);
   assert.match(costHtml, /Marge/);
+  assert.match(costHtml, /%/);
+  assert.match(costHtml, /Récapitulatif/);
+  assert.match(costHtml, new RegExp(NOTE));
   assert.equal(costHtml.includes(HIDDEN_PRICE), false);
-  assert.equal(costHtml.includes(NOTE), false);
+  assert.equal(costHtml.includes("pour le client"), false);
 
   const hiddenPrices = internalShareCarnet({
-    booking: stay(),
+    booking: { ...stay(), notes_client: "pour le client" },
     items: [hotel(), flight()],
     costs: [],
     includeCosts: false,
     hidePrices: true,
   });
-  assert.equal(JSON.stringify(hiddenPrices.items).includes("800"), false);
+  assert.equal(hiddenPrices.items.find((item) => item.kind === "hotel")?.amount, 1000);
+  assert.equal(hiddenPrices.booking.notes_client, null);
   assert.equal(JSON.stringify(hiddenPrices.footnotes), "{}");
+  assert.equal(hiddenPrices.money.cost, undefined);
 });
 
 test("un lien expiré ou révoqué ne s’ouvre plus et ne touche pas au dossier", async () => {

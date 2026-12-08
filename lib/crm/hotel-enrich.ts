@@ -17,6 +17,7 @@ import {
   factsFromCatalogueContacts,
   factsFromCatalogueHotel,
   hotelCacheKey,
+  hotelCityKey,
   hotelNameKey,
   hotelSearchIdentity,
   hotelWebGaps,
@@ -327,9 +328,11 @@ async function fillMissingProfilePhotos(
     catalogue?: HotelWebFacts | null;
     fetchImpl?: FetchLike;
     supabaseUrl?: string;
+    /** Remplace les photos déjà là. Les images sous le seuil ne sont pas reprises. */
+    replace?: boolean;
   }
 ) {
-  if (!profile || profileHasStoredPhoto(profile)) return profile;
+  if (!profile || (!opts?.replace && profileHasStoredPhoto(profile))) return profile;
   const fetchImpl = opts?.fetchImpl;
   const catalogue = (opts?.catalogue?.photos || []).map((photo) => ({
     url: photo.url,
@@ -428,7 +431,9 @@ async function applyLittleHotel(
   admin: SupabaseClient,
   item: ItemRow,
   hotel: LeHotelHit,
-  fetchImpl?: FetchLike
+  fetchImpl?: FetchLike,
+  replacePhotos = false,
+  supabaseUrl?: string
 ): Promise<HotelWebRunResult> {
   const people = await admin
     .from("crm_hotel_contacts")
@@ -470,10 +475,30 @@ async function applyLittleHotel(
   details = merged.details;
   const filled = [...merged.filled];
   let changed = merged.changed;
-  if (!cardHasPhotos(details) && presentation?.photos.length) {
-    details.photos = presentation.photos;
-    if (!filled.includes("photos")) filled.push("photos");
-    changed = true;
+  if ((replacePhotos || !cardHasPhotos(details)) && presentation?.photos.length) {
+    const nameKey = hotelNameKey(hotel.hotel_name);
+    const cityKey = hotelCityKey(hotel.city);
+    const report = { small: 0 };
+    const stored =
+      nameKey && cityKey
+        ? await storeHotelPhotos(
+            presentation.photos.map((photo) => ({ url: photo.url, caption: photo.caption, source: "fournisseur" as const })),
+            nameKey,
+            cityKey,
+            { admin, fetchImpl, report, supabaseUrl }
+          )
+        : [];
+    if (stored.length) {
+      details.photos = cardPhotosFromProfile(stored);
+      if (!filled.includes("photos")) filled.push("photos");
+      changed = true;
+      const current = await readHotelProfile(admin, nameKey, cityKey);
+      if (current) await saveHotelProfile(admin, { ...current, photos: stored });
+    } else if (!cardHasPhotos(details) && report.small === 0) {
+      details.photos = presentation.photos;
+      if (!filled.includes("photos")) filled.push("photos");
+      changed = true;
+    }
   }
   if (changed) await admin.from("crm_booking_items").update({ details }).eq("id", item.id);
   return result(filled.length ? "complete" : "ignore", filled, { message: LITTLE_MESSAGE });
@@ -487,7 +512,13 @@ async function applyLittleHotel(
 export async function runHotelEnrichment(
   admin: SupabaseClient,
   itemId: string,
-  opts?: { force?: boolean; nomSeul?: boolean; env?: Record<string, string | undefined>; fetchImpl?: FetchLike }
+  opts?: {
+    force?: boolean;
+    nomSeul?: boolean;
+    forcePhotos?: boolean;
+    env?: Record<string, string | undefined>;
+    fetchImpl?: FetchLike;
+  }
 ): Promise<HotelWebRunResult> {
   const item = await loadItem(admin, itemId);
   if (!item) return result("introuvable");
@@ -497,7 +528,16 @@ export async function runHotelEnrichment(
   const name = identity.name;
   const cityHint = await searchCity(admin, item, name, identity.city);
   const little = await resolveLittleHotel(admin, item, name, cityHint || identity.city);
-  if (little) return applyLittleHotel(admin, item, little, opts?.fetchImpl);
+  if (little) {
+    return applyLittleHotel(
+      admin,
+      item,
+      little,
+      opts?.fetchImpl,
+      opts?.forcePhotos === true,
+      opts?.env?.NEXT_PUBLIC_SUPABASE_URL
+    );
+  }
   const nameOnly = Boolean(opts?.nomSeul) && !cityHint;
   if (!opts?.force && !nameOnly && !shouldAutoEnrichHotel(item)) {
     if (!hotelWebGaps(item.details).length) return result("deja_complet");
@@ -507,7 +547,8 @@ export async function runHotelEnrichment(
   const named = hotelNameKey(name);
   const key = identity.key || hotelCacheKey(name, city) || (nameOnly && named ? `${named}|sans-ville` : "");
   if (!name || !key || (!city && !nameOnly)) return result("ville_absente");
-  if (!hotelWebGaps(item.details).length) return result("deja_complet");
+  const photosOnly = opts?.forcePhotos === true && !hotelWebGaps(item.details).length;
+  if (!hotelWebGaps(item.details).length && !photosOnly) return result("deja_complet");
 
   const parts = splitHotelKey(key);
   const catalogue = await catalogueFacts(admin, item, name, city);
@@ -525,7 +566,7 @@ export async function runHotelEnrichment(
   let model: string | null = null;
   let webError: "cle_absente" | "reponse_invalide" | null = null;
   const gapsAfterProfile = hotelWebGaps(preview);
-  if (opts?.force || gapsAfterProfile.length) {
+  if (!photosOnly && (opts?.force || gapsAfterProfile.length)) {
     if (!opts?.force) {
       webFacts = await readWebCache(admin, key, itemId);
       fromCache = Boolean(webFacts);
@@ -561,6 +602,7 @@ export async function runHotelEnrichment(
     catalogue: catalogue.hotel,
     fetchImpl: opts?.fetchImpl,
     supabaseUrl: opts?.env?.NEXT_PUBLIC_SUPABASE_URL,
+    replace: opts?.forcePhotos === true,
   });
   profileFacts = factsFromHotelProfile(profile) || profileFacts;
 
@@ -593,6 +635,11 @@ export async function runHotelEnrichment(
       details.hotel_profile_status = profile.status;
       changed = true;
     }
+  }
+  if (opts?.forcePhotos && profile?.photos.length) {
+    details.photos = cardPhotosFromProfile(profile.photos);
+    changed = true;
+    if (!filled.includes("photos")) filled.push("photos");
   }
   if (changed) await admin.from("crm_booking_items").update({ details }).eq("id", itemId);
   const fiche = profile ? publicHotelProfile(profile) : null;
@@ -1228,5 +1275,10 @@ export async function enrichirHotelFromInput(
 ) {
   const carteId = typeof input.carte_id === "string" ? input.carte_id.trim() : "";
   if (!carteId) return result("introuvable", [], { message: "Carte requise." });
-  return runHotelEnrichment(admin, carteId, { force: true, env: opts?.env, fetchImpl: opts?.fetchImpl });
+  return runHotelEnrichment(admin, carteId, {
+    force: true,
+    forcePhotos: input.forcer_photos === true,
+    env: opts?.env,
+    fetchImpl: opts?.fetchImpl,
+  });
 }

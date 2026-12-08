@@ -4,7 +4,8 @@ import { BrandMark } from "@/components/crm/ui";
 import { CarnetItinerary } from "@/components/account/CarnetItinerary";
 import { stayHeroPlace } from "@/lib/crm/carnet";
 import { applyClientStayFace, clientStayFace } from "@/lib/crm/client-stay-face";
-import { formatDateFr } from "@/lib/crm/money";
+import { bookingTotalFromItems } from "@/lib/crm/bookings";
+import { formatDateFr, formatMoney } from "@/lib/crm/money";
 import { attachmentPreviews } from "@/lib/crm/preview-files";
 import { siteConfig } from "@/lib/site";
 import type { PhoneCalendarLinks } from "@/lib/crm/calendar-ics";
@@ -21,6 +22,8 @@ export function PublicTripView({
   phones = null,
   notice = null,
   cardFootnotes = null,
+  showSalePrices = false,
+  moneySummary = null,
 }: {
   booking: PublicBooking;
   items: CrmBookingItem[];
@@ -32,6 +35,10 @@ export function PublicTripView({
   notice?: string | null;
   /** Ligne sous une carte. Le lien public n’en a pas. */
   cardFootnotes?: Record<string, string> | null;
+  /** Le lien public retire les prix. Le lien interne les garde. */
+  showSalePrices?: boolean;
+  /** Récapitulatif interne. Absent du lien public. */
+  moneySummary?: { sale: string; cost?: string; margin?: string; marginPercent?: string } | null;
 }) {
   const face = clientStayFace({
     title: booking.title,
@@ -41,7 +48,10 @@ export function PublicTripView({
     items,
   });
   const shownBooking = applyClientStayFace(booking, face);
-  const shown = items.map((item) => ({ ...item, amount: null }));
+  const shown = showSalePrices ? items : items.map((item) => ({ ...item, amount: null }));
+  const saleTotal = showSalePrices
+    ? formatMoney(bookingTotalFromItems(shown), booking.currency || "EUR")
+    : "";
   const headline = face.title || "Séjour";
   const clientNote = shownClientNote(booking.notes_client);
   const placeLine = stayHeroPlace(headline, face.destination, shown);
@@ -99,6 +109,33 @@ export function PublicTripView({
           cardFootnotes={cardFootnotes}
         />
       </div>
+
+      {showSalePrices ? (
+        <p className="mt-5 flex items-center justify-between rounded-2xl bg-[#0B192C] px-4 py-3 text-sm text-[#F3EDE2]">
+          <span className="font-semibold">Total du voyage</span>
+          <span className="font-semibold tabular-nums">{moneySummary?.sale || saleTotal}</span>
+        </p>
+      ) : null}
+      {moneySummary?.cost ? (
+        <section className="mt-3 rounded-2xl border border-[#e8e4dc] bg-white px-4 py-3 text-sm text-[#5c584f]">
+          <p className="text-[11px] font-bold uppercase tracking-[0.08em] text-[#9e7e51]">Récapitulatif</p>
+          <p className="mt-2 flex justify-between">
+            <span>Vente</span>
+            <span className="font-semibold tabular-nums text-[#0B192C]">{moneySummary.sale}</span>
+          </p>
+          <p className="mt-1 flex justify-between">
+            <span>Coût</span>
+            <span className="font-semibold tabular-nums text-[#0B192C]">{moneySummary.cost}</span>
+          </p>
+          <p className="mt-1 flex justify-between">
+            <span>Marge</span>
+            <span className="font-semibold tabular-nums text-[#0B192C]">
+              {moneySummary.margin}
+              {moneySummary.marginPercent ? ` · ${moneySummary.marginPercent}` : ""}
+            </span>
+          </p>
+        </section>
+      ) : null}
 
       <div className="mt-5">
         <ReservationFiles

@@ -14,17 +14,27 @@ import {
   verifiedHotelPhotoBackfillBlocked,
 } from "./hotel-enrich";
 import { mergeHotelProfile, sniffHotelImage, splitHotelKey, verifyHotelProfile, type HotelProfile } from "./hotel-profile";
-import { emptyHotelWebFacts, hotelCacheKey } from "./hotel-web";
+import { emptyHotelWebFacts, hotelCacheKey, hotelCityKey, hotelNameKey } from "./hotel-web";
 
 const DESCRIPTION =
   "Palace au cœur de Paris, face à la place Vendôme, avec un salon et un jardin intérieur.";
 
-function jpeg() {
+function jpeg(width = 1200, height = 800) {
   const bytes = new Uint8Array(64);
   bytes[0] = 0xff;
   bytes[1] = 0xd8;
   bytes[2] = 0xff;
-  bytes[3] = 0xd9;
+  bytes[3] = 0xc0;
+  bytes[4] = 0x00;
+  bytes[5] = 11;
+  bytes[6] = 8;
+  bytes[7] = (height >> 8) & 255;
+  bytes[8] = height & 255;
+  bytes[9] = (width >> 8) & 255;
+  bytes[10] = width & 255;
+  bytes[11] = 1;
+  bytes[15] = 0xff;
+  bytes[16] = 0xd9;
   return bytes;
 }
 
@@ -834,4 +844,67 @@ test("corrige les réservations et valide la fiche sans montrer la carte", async
   assert.equal(byId.ok, true);
   assert.equal(byId.fiche?.contacts.reception.phone, "+33173956000");
   assert.equal(byId.validee, true);
+});
+
+test("forcer_photos remplace une photo trop petite sur la carte et la fiche", async () => {
+  const nameKey = hotelNameKey("Dan Carmel");
+  const cityKey = hotelCityKey("Haifa");
+  const smallUrl = "https://proj.supabase.co/storage/v1/object/public/hotel-photos/dan-carmel/small.jpg";
+  const admin = memoryAdmin({
+    crm_booking_items: [
+      card(
+        {
+          hotel_name: "Dan Carmel",
+          city: "Haifa",
+          le_hotel_id: 501,
+          photos: [{ url: smallUrl, thumb: smallUrl, caption: "bandeau", kind: "hotel" }],
+        },
+        { supplier: "Little Emperors", title: "Dan Carmel" }
+      ),
+    ],
+    crm_le_hotels: [{ le_hotel_id: 501, hotel_name: "Dan Carmel", city: "Haifa", country: "Israel" }],
+    crm_hotel_contacts: [],
+    crm_hotel_profiles: [
+      {
+        ...fullProfile,
+        id: "fiche-dan",
+        name_key: nameKey,
+        city_key: cityKey,
+        hotel_name: "Dan Carmel",
+        city: "Haifa",
+        photos: [{ path: "dan-carmel/small.jpg", url: smallUrl, caption: "bandeau" }],
+      },
+    ],
+  });
+  const payload = {
+    ...lePayload(501, "Dan Carmel"),
+    images_gallery: [
+      { image_url: "https://d13bre0qp8legl.cloudfront.net/small.jpg", description: "Lobby" },
+      { image_url: "https://d13bre0qp8legl.cloudfront.net/large.jpg", description: "Façade" },
+    ],
+  };
+  const result = await runHotelEnrichment(admin as unknown as SupabaseClient, "carte-1", {
+    forcePhotos: true,
+    env: { NEXT_PUBLIC_SUPABASE_URL: "https://proj.supabase.co" },
+    fetchImpl: async (input) => {
+      const url = String(input);
+      if (url.includes("/hotels/501")) return new Response(JSON.stringify(payload), { status: 200 });
+      if (url.endsWith("/small.jpg")) return new Response(jpeg(640, 240), { status: 200 });
+      if (url.endsWith("/large.jpg")) return new Response(jpeg(1400, 900), { status: 200 });
+      return new Response("{}", { status: 404 });
+    },
+  });
+  assert.equal(result.statut, "complete");
+  assert.equal(result.rempli.includes("photos"), true);
+  const photos = savedDetails(admin).photos as { url: string; caption: string }[];
+  assert.equal(photos.length, 1);
+  assert.match(photos[0].url, /hotel-photos/);
+  assert.equal(photos[0].caption, "Façade");
+  assert.equal(photos[0].url.includes("small"), false);
+  const fiche = admin.tables.crm_hotel_profiles[0];
+  const fichePhotos = fiche.photos as { caption: string; url: string }[];
+  assert.equal(fichePhotos.length, 1);
+  assert.equal(fichePhotos[0].caption, "Façade");
+  assert.match(fichePhotos[0].url, /hotel-photos/);
+  assert.equal(savedDetails(admin).visible_to_client, undefined);
 });
