@@ -4,6 +4,7 @@ import { cityPlaceKey, stayCityFromHotel } from "@/lib/crm/city-names";
 import { isCancellationExtract, type BookingExtract } from "@/lib/crm/ingest-types";
 import { hotelExactStay, hotelRefsShareBooking } from "@/lib/crm/item-match";
 import { isPlaceholderReference } from "@/lib/crm/ingest-samples";
+import { isOrdinaryWord } from "@/lib/crm/ordinary-words";
 import {
   firstNamesMatch,
   foldName,
@@ -257,7 +258,12 @@ function nameCodes(extract: BookingExtract) {
   return names;
 }
 
-/** Une référence fournisseur : code entier, au moins un chiffre ou un PNR de 5 à 8 lettres. Jamais un mot ni un nom. */
+/**
+ * Une référence fournisseur : code entier.
+ * Avec un chiffre : confirmation ou PNR, 5 à 16 caractères.
+ * Sans chiffre : PNR de 5 à 8 lettres, en majuscules comme Amadeus, ou déjà rangé en minuscules.
+ * Un mot courant, une casse mélangée ou un accent n’en est pas un. Jamais un nom de voyageur.
+ */
 export function isSupplierReference(value: string | null | undefined, names?: Set<string>) {
   const raw = String(value || "").trim();
   if (!raw || /\s/.test(raw)) return false;
@@ -267,7 +273,8 @@ export function isSupplierReference(value: string | null | undefined, names?: Se
   if (REFERENCE_WORDS.has(code)) return false;
   if (names?.has(code)) return false;
   if (/\d/.test(code)) return true;
-  return /^[a-z]{5,8}$/.test(code);
+  if (!/^[a-z]{5,8}$/.test(code) || isOrdinaryWord(code)) return false;
+  return /^[A-Z]{5,8}$/.test(raw) || /^[a-z]{5,8}$/.test(raw);
 }
 
 /** Découpe une référence composite (« 976;977 », « A/B ») en codes entiers. Pas les mots d’une phrase. */
