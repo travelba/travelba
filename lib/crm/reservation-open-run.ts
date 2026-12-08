@@ -9,8 +9,10 @@ import { parseExtractPayloadSafe } from "@/lib/crm/ingest-types";
 import { foldName } from "@/lib/crm/person-match";
 import {
   closedRereadAt,
+  collectReservationRefs,
   provisionalStayNote,
   REMATCH_CLOSED_MESSAGE,
+  type ReferenceBooking,
   type ReservationMail,
 } from "@/lib/crm/reservation-open";
 import type { CrmEmailIngest } from "@/lib/crm/types";
@@ -208,4 +210,106 @@ export async function closeUnopenableReread(
   if (update.error && missingRematchColumn(update.error)) {
     await admin.from("crm_email_ingest").update({ warnings: next }).eq("id", row.id);
   }
+}
+
+function foldRef(value: string) {
+  return value.toLowerCase().replace(/[^a-z0-9]/g, "");
+}
+
+/** Dossiers qui portent déjà une de ces références. Plusieurs dossiers : on n’en choisit pas. */
+export async function loadBookingsForRefs(admin: SupabaseClient, refs: string[]): Promise<ReferenceBooking[]> {
+  const wanted = [...new Set(refs.map(foldRef).filter(Boolean))];
+  if (!wanted.length) return [];
+  const itemFilter = wanted.map((ref) => `confirmation_ref.ilike.${ref}`).join(",");
+  const [items, attached] = await Promise.all([
+    admin.from("crm_booking_items").select("booking_id, confirmation_ref").or(itemFilter).limit(40),
+    admin
+      .from("crm_email_ingest")
+      .select("created_booking_id, confirmation_refs")
+      .eq("status", "attached")
+      .not("created_booking_id", "is", null)
+      .overlaps("confirmation_refs", wanted)
+      .limit(40),
+  ]);
+  const byBooking = new Map<string, Set<string>>();
+  const add = (bookingId: string | null | undefined, ref: string | null | undefined) => {
+    if (!bookingId || !ref) return;
+    const code = foldRef(ref);
+    if (!wanted.includes(code)) return;
+    const set = byBooking.get(bookingId) || new Set<string>();
+    set.add(code);
+    byBooking.set(bookingId, set);
+  };
+  for (const row of items.data || []) add(row.booking_id as string, row.confirmation_ref as string);
+  for (const row of attached.data || []) {
+    for (const ref of (row.confirmation_refs as string[] | null) || []) add(row.created_booking_id as string, ref);
+  }
+  const ids = [...byBooking.keys()];
+  if (!ids.length) return [];
+  const { data: bookings } = await admin.from("crm_bookings").select("id, customer_id, reference, title, status").in("id", ids);
+  return (bookings || [])
+    .filter((row) => row.status !== "cancelled")
+    .map((row) => ({
+      bookingId: row.id as string,
+      customerId: (row.customer_id as string | null) || null,
+      reference: row.reference as string,
+      title: (row.title as string | null) || null,
+      refs: [...(byBooking.get(row.id as string) || [])],
+    }));
+}
+
+/**
+ * Dépose le mail sur le dossier de la référence. Ne crée ni dossier ni fiche.
+ * Ne change pas la visibilité des pièces déjà là : un e-ticket ou une facture montrés le restent.
+ */
+export async function attachReferencedMail(
+  admin: SupabaseClient,
+  row: CrmEmailIngest,
+  target: { bookingId: string; customerId: string | null; reference: string }
+) {
+  if (row.status === "attached" && row.created_booking_id === target.bookingId) {
+    return { wrote: false as const, bookingId: target.bookingId };
+  }
+  const { depositEmailAttachments, markEmailAttached, resolveEmailCardId } = await import("@/lib/crm/email-attach-run");
+  const extract = row.extract ? parseExtractPayloadSafe(row.extract) : null;
+  const cardId = extract ? await resolveEmailCardId(admin, target.bookingId, extract) : null;
+  await depositEmailAttachments(admin, target.bookingId, row.id, row.attachments, cardId, {
+    subject: row.subject,
+    text: row.body_text,
+    html: row.body_html,
+  });
+  await markEmailAttached(admin, row, {
+    bookingId: target.bookingId,
+    customerId: target.customerId,
+    actorId: null,
+    summary: `Mail rattaché au dossier ${target.reference} par sa référence. Les pièces déjà visibles restent visibles.`,
+    cards: false,
+    auditAction: "auto_attach",
+  });
+  return { wrote: true as const, bookingId: target.bookingId };
+}
+
+/** Remet un mail écarté dans la file du cron, sans le traiter tout de suite. */
+export async function releaseReferencedReread(admin: SupabaseClient, row: Pick<CrmEmailIngest, "id" | "warnings">) {
+  const warnings = (Array.isArray(row.warnings) ? row.warnings : []).filter(
+    (warning) => warning.message !== REMATCH_CLOSED_MESSAGE
+  );
+  const retryAt = new Date(Date.now() - 2 * 60 * 60 * 1000).toISOString();
+  const update = await admin
+    .from("crm_email_ingest")
+    .update({ warnings, rematch_attempted_at: retryAt })
+    .eq("id", row.id)
+    .in("status", ["parsed", "matched"]);
+  if (update.error && missingRematchColumn(update.error)) {
+    await admin.from("crm_email_ingest").update({ warnings }).eq("id", row.id).in("status", ["parsed", "matched"]);
+  }
+}
+
+export function reservationRefsOf(row: Pick<CrmEmailIngest, "subject" | "body_text" | "confirmation_refs" | "extract">) {
+  return collectReservationRefs({
+    subject: row.subject,
+    body: row.body_text,
+    confirmationRefs: row.confirmation_refs,
+    extract: row.extract ? parseExtractPayloadSafe(row.extract) : null,
+  });
 }
