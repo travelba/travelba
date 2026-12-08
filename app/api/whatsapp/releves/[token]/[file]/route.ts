@@ -48,7 +48,7 @@ export async function GET(_request: Request, ctx: { params: Promise<{ token: str
   if (filename !== STATEMENT_FILENAME && !named) return jsonError("Document introuvable", 404);
   const verified = verifyStatementToken(token);
   if (!verified) return jsonError("Document introuvable", 404);
-  const storage = statementObjectPath(verified.customerId);
+  const storage = statementObjectPath(verified.customerId, verified.bookingId);
   if (!storage) return jsonError("Document introuvable", 404);
 
   try {

@@ -85,6 +85,9 @@ export async function deliverStatementWhatsapp(input: {
   staffId?: string | null;
   /** Jeton du bot. Vide pour un collaborateur ou le client. */
   botId?: string | null;
+  /** Dossier du relevé. Le fichier du compte entier n’est pas remplacé. */
+  bookingId?: string | null;
+  dossierReference?: string | null;
 }) {
   const phone = toE164(input.phone || "", "FR");
   const to = whatsappAddress(input.phone);
@@ -137,13 +140,14 @@ export async function deliverStatementWhatsapp(input: {
       prior,
       staffId: input.staffId || null,
       botId: input.botId || null,
+      dossierReference: input.dossierReference,
     },
     {
       upload: async (path, pdf) => {
         await uploadCrmFile(path, Buffer.from(pdf), "application/pdf", { upsert: true });
       },
-      objectPath: statementObjectPath,
-      mediaPath: (customerId, at) => statementSignedPath(customerId, at.getTime(), input.filename),
+      objectPath: (customerId) => statementObjectPath(customerId, input.bookingId),
+      mediaPath: (customerId, at) => statementSignedPath(customerId, at.getTime(), input.filename, input.bookingId),
       sendSession: async (message) => {
         const sent = await sendWhatsappSession({ to: message.to, body: message.body, mediaUrl: message.mediaUrl });
         if (!sent.ok) return { ok: false, detail: sent.detail };

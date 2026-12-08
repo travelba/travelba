@@ -152,6 +152,28 @@ export function clientLedgerAdminHref(customerId: string) {
   return `/admin/transactions/client/${customerId}`;
 }
 
+/**
+ * Même vue que Transactions de la fiche, réduite à un dossier.
+ * Les lignes gardées sont les mêmes objets (titre, montant, PDF, actions).
+ */
+export function clientLedgerForBooking(view: ClientLedgerView, bookingId: string): ClientLedgerView {
+  const id = bookingId.trim();
+  const movements = view.movements.filter((row) => row.bookingId === id);
+  return {
+    ...view,
+    movements,
+    creditCount: movements.filter((row) => row.credit).length,
+    spending: view.spending
+      ? {
+          ...view.spending,
+          cards: view.spending.cards.filter((card) => card.id === id),
+          otherMovements: view.spending.otherMovements.filter((row) => row.bookingId === id),
+        }
+      : null,
+    sepaHolds: view.sepaHolds.filter((hold) => hold.bookingId === id),
+  };
+}
+
 export function shapeClientLedger(input: {
   companyRole: CompanyRole | null | undefined;
   travelerBookingIds: string[];

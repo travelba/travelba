@@ -98,7 +98,7 @@ import { BookingItemsPanel } from "@/components/admin/BookingItemsPanel";
 import { forfaitPriceError, readForfaitAmount, readStayPriceMode, type StayPriceMode } from "@/lib/crm/card-price";
 import { HiddenCardsCounter } from "@/components/admin/HiddenCards";
 import { BoardingPassSend } from "@/components/admin/BoardingPassSend";
-import { applyExpenseLedgerChange, type ClientLedgerView } from "@/lib/crm/client-ledger";
+import { applyExpenseLedgerChange, clientLedgerForBooking, type ClientLedgerView } from "@/lib/crm/client-ledger";
 import {
   ArchiveBookingButton,
   DuplicateBookingButton,
@@ -355,7 +355,6 @@ export function BookingEditor({
   visaRequests = [],
   pliantReady = false,
   pliantBalance = null,
-  dossierTransactions = null,
   sepaSchedules = [],
   shareUrl = null,
   shareCompanions = [],
@@ -434,8 +433,6 @@ export function BookingEditor({
   pliantReady?: boolean;
   /** Disponible du compte Pliant de l’agence. Null : lecture impossible, le solde reste affiché. */
   pliantBalance?: ReactNode;
-  /** Grand livre filtré sur ce dossier. Même composant que la page Transactions. */
-  dossierTransactions?: ReactNode;
   sepaSchedules?: import("@/lib/crm/sepa-tranches").SepaScheduleView[];
   shareUrl?: string | null;
   shareCompanions?: ShareCompanion[];
@@ -2899,7 +2896,19 @@ export function BookingEditor({
             />
           </div>
 
-          {dossierTransactions}
+          {shownLedger ? (
+            <div className="order-6 max-w-[480px]">
+              <ClientTransactionsPanel
+                view={clientLedgerForBooking(shownLedger, booking.id)}
+                statementEndpoint={`/api/admin/bookings/${booking.id}/releve`}
+                statementAudience="staff"
+                statementDetail="Le relevé de ce dossier seulement. Rien n’est envoyé sans ce clic."
+                schedules={sepaSchedules}
+              />
+            </div>
+          ) : (
+            <p className="order-6 text-sm text-muted">Les transactions ne sont pas lisibles pour le moment.</p>
+          )}
           <details className="order-6 admin-af-card group rounded-3xl">
             <summary className="admin-tap flex cursor-pointer list-none flex-wrap items-baseline justify-between gap-x-4 gap-y-1 px-5 py-4 [&::-webkit-details-marker]:hidden">
               <span className="space-y-0.5">

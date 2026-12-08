@@ -93,6 +93,22 @@ function statementMediaVariableForTest() {
   return "token/Releve-de-compte.pdf";
 }
 
+test("le relevé d’un dossier part seulement au clic, avec le texte du dossier", async () => {
+  const { calls, rows, input, deps } = harness({ windowOpen: true, templateSid: null });
+  const sent: string[] = [];
+  deps.sendSession = async (message) => {
+    calls.session += 1;
+    sent.push(message.body);
+    return { ok: true, sid: "SMdossier" };
+  };
+  const result = await runStatementDelivery({ ...input, dossierReference: "TB-2026-0055" }, deps);
+  assert.equal(result.ok, true);
+  assert.equal(calls.session, 1);
+  assert.equal(calls.template, 0);
+  assert.match(sent[0] || "", /Voici le relevé du dossier TB-2026-0055\./);
+  assert.match(rows.some((row) => row.body.includes("TB-2026-0055")) ? "named" : "", /named/);
+});
+
 test("hors fenêtre et sans modèle, rien ne part et l’échec est noté", async () => {
   const { calls, rows, input, deps } = harness();
   const result = await runStatementDelivery(input, deps);
