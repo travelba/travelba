@@ -526,9 +526,23 @@ export const MCP_TOOLS: ToolDef[] = [
   {
     name: "grand_livre",
     description:
-      "Encours et derniers mouvements d’un client. Positif = avoir, négatif = reste à payer. prelevements_sepa liste un prélèvement déjà à la banque : le solde affiché est réduit de ce montant, ce n’est pas un encaissement. societe_partagee donne l’encours de la société, le mandat et quatre caractères du RIB au plus, avec les dépenses par membre, sans le carnet. Un débit de séjour porte voyageurs : les noms cochés sur la carte, sinon les voyageurs du dossier. credits liste les crédits Revolut, Stripe et virements saisis encore rattachés (id, montant, paiement_id) pour remettre_non_rattache. id ou q. Lecture seule.",
-    input: { id, q, page: listPage, limite: listLimit },
-    run: (args: ToolArgs) => readGrandLivre({ id: str(args, "id"), q: str(args, "q"), ...pageOf(args) }),
+      "Encours et derniers mouvements d’un client. Positif = avoir, négatif = reste à payer. prelevements_sepa liste un prélèvement déjà à la banque : le solde affiché est réduit de ce montant, ce n’est pas un encaissement. societe_partagee donne l’encours de la société, le mandat et quatre caractères du RIB au plus, avec les dépenses par membre, sans le carnet. Un débit de séjour porte voyageurs : les noms cochés sur la carte, sinon les voyageurs du dossier. credits liste les crédits Revolut, Stripe et virements saisis encore rattachés (id, montant, paiement_id) pour remettre_non_rattache. dossier_id ou reference ne garde que les mouvements et les crédits de ce dossier. id ou q, ou le dossier seul. Lecture seule.",
+    input: {
+      id,
+      q,
+      dossier_id: z.string().trim().max(80).optional().describe("Dossier : identifiant ou référence TB-…"),
+      reference: z.string().trim().max(80).optional().describe("Référence du dossier, si dossier_id est absent"),
+      page: listPage,
+      limite: listLimit,
+    },
+    run: (args: ToolArgs) =>
+      readGrandLivre({
+        id: str(args, "id"),
+        q: str(args, "q"),
+        dossier_id: str(args, "dossier_id"),
+        reference: str(args, "reference"),
+        ...pageOf(args),
+      }),
   },
   {
     name: "revolut_en_attente",

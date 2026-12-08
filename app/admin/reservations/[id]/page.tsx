@@ -1,6 +1,7 @@
 import { after } from "next/server";
 import { notFound } from "next/navigation";
 import { Suspense } from "react";
+import { BookingTransactions } from "@/components/admin/argent/BookingTransactions";
 import { BookingEditor } from "@/components/admin/BookingEditor";
 import { DossierPliantBalance } from "@/components/admin/DossierPliantBalance";
 import { loadAdminBookingGate } from "@/lib/crm/admin-booking-gate";
@@ -90,6 +91,11 @@ export default async function AdminBookingPage({ params, searchParams }: Props) 
       sepaSchedules={await loadSepaScheduleViews(createServiceClient(), {
         customerId: booking.billing_customer_id || booking.customer_id,
       })}
+      dossierTransactions={
+        <Suspense fallback={<p className="order-6 text-sm text-muted">Transactions…</p>}>
+          <BookingTransactions supabase={gate.supabase} bookingId={booking.id} />
+        </Suspense>
+      }
       pliantBalance={
         <Suspense fallback={<p className="rounded-3xl bg-[#faf9f6] px-5 py-4 text-sm text-muted">Solde Pliant…</p>}>
           <DossierPliantBalance />

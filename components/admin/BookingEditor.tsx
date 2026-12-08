@@ -355,6 +355,7 @@ export function BookingEditor({
   visaRequests = [],
   pliantReady = false,
   pliantBalance = null,
+  dossierTransactions = null,
   sepaSchedules = [],
   shareUrl = null,
   shareCompanions = [],
@@ -433,6 +434,8 @@ export function BookingEditor({
   pliantReady?: boolean;
   /** Disponible du compte Pliant de l’agence. Null : lecture impossible, le solde reste affiché. */
   pliantBalance?: ReactNode;
+  /** Grand livre filtré sur ce dossier. Même composant que la page Transactions. */
+  dossierTransactions?: ReactNode;
   sepaSchedules?: import("@/lib/crm/sepa-tranches").SepaScheduleView[];
   shareUrl?: string | null;
   shareCompanions?: ShareCompanion[];
@@ -2896,6 +2899,7 @@ export function BookingEditor({
             />
           </div>
 
+          {dossierTransactions}
           <details className="order-6 admin-af-card group rounded-3xl">
             <summary className="admin-tap flex cursor-pointer list-none flex-wrap items-baseline justify-between gap-x-4 gap-y-1 px-5 py-4 [&::-webkit-details-marker]:hidden">
               <span className="space-y-0.5">

@@ -594,6 +594,10 @@ export type CrmTransaction = {
   source: "manual" | "revolut" | "stripe" | "pliant";
   external_id: string | null;
   status: "pending" | "posted" | "void";
+  /** Reçu déposé sur l’écriture. Absent tant que la colonne n’est pas là, ou vide. */
+  receipt_storage_path?: string | null;
+  receipt_file_name?: string | null;
+  receipt_mime_type?: string | null;
   /** Société de la ligne. Le solde reste unique ; elle range la part société. */
   billing_company_id?: string | null;
   /** Société ou particulier, quand le règlement n’est pas lié à un seul dossier. */
