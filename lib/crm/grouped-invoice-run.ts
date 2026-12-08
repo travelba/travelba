@@ -44,6 +44,7 @@ import {
 } from "@/lib/crm/grouped-invoice";
 import { loadMb3mInvoiceContext } from "@/lib/crm/mb3m-invoice";
 import { mb3mCancelInvoice, mb3mConfigured, mb3mFindPiece, mb3mReadLettrage, Mb3mError } from "@/lib/crm/mb3m";
+import { Mb3mSendBlocked } from "@/lib/crm/mb3m-conform";
 
 export const GROUPED_INVOICE_MIGRATION = "supabase/migrations/20261119180000_crm_grouped_invoices.sql";
 
@@ -740,13 +741,26 @@ export async function generateGroupedInvoice(
       return fail(400, attached.error);
     }
   }
-  const mb3m = await syncGroupedMb3m({
-    customerId,
-    invoiceId: id,
-    number,
-    bookingIds,
-    previous,
-  });
+  let mb3m: Mb3mSync;
+  try {
+    mb3m = await syncGroupedMb3m({
+      customerId,
+      invoiceId: id,
+      number,
+      bookingIds,
+      previous,
+    });
+  } catch (error) {
+    if (!(error instanceof Mb3mSendBlocked)) throw error;
+    mb3m = {
+      numero: previous.pieceNumber,
+      erreur: error.message,
+      avertissement: null,
+      enregistre: false,
+      remplacee: false,
+      lignes: [],
+    };
+  }
   await recordAgencyJournal({
     staffId: actor.staffId,
     action: invoiceId ? "update" : "create",
@@ -990,6 +1004,7 @@ async function syncGroupedMb3m(input: {
   number: string;
   bookingIds: string[];
   previous: { pieceNumber: string | null; folderId: string | null; customerUid: string | null };
+  acceptDropped?: boolean;
 }): Promise<Mb3mSync> {
   const { createServiceClient } = await import("@/lib/supabase/admin");
   const service = createServiceClient();
@@ -1011,6 +1026,7 @@ async function syncGroupedMb3m(input: {
         number: input.number,
         contexts,
         previous: input.previous,
+        acceptDropped: input.acceptDropped === true,
       },
       groupedMb3mDeps(service)
     );
@@ -1033,6 +1049,7 @@ async function syncGroupedMb3m(input: {
         folderId: pushed.folderId,
         customerUid: pushed.customerUid,
         error: null,
+        unsent: pushed.lignesNonEnvoyees,
       });
     } catch (error) {
       return {
@@ -1053,6 +1070,14 @@ async function syncGroupedMb3m(input: {
       lignes: pushed.lignes,
     };
   } catch (error) {
+    if (error instanceof Mb3mSendBlocked) {
+      try {
+        await writeGroupedMb3m(service, input.invoiceId, { error: error.message, unsent: error.check.lignes });
+      } catch {
+        // La colonne peut manquer : la liste reste dans la réponse.
+      }
+      throw error;
+    }
     const message = (error instanceof Error ? error.message : "La pièce MB3M n’a pas abouti.").replace(/\s+/g, " ").trim().slice(0, 1000);
     try {
       await writeGroupedMb3m(service, input.invoiceId, { error: message });
@@ -1079,7 +1104,8 @@ export async function pushGroupedInvoiceToMb3m(
   admin: SupabaseClient,
   customerId: string,
   invoiceId: string,
-  actor: GroupedActor
+  actor: GroupedActor,
+  options?: { acceptDropped?: boolean }
 ): Promise<GroupedResult<{ id: string; number: string } & Mb3mSync>> {
   if (!isUuid(invoiceId)) return fail(400, "Facture introuvable.");
   const existing = await admin
@@ -1101,6 +1127,7 @@ export async function pushGroupedInvoiceToMb3m(
     number: row.number,
     bookingIds: bookings.data,
     previous: guarded.data,
+    acceptDropped: options?.acceptDropped === true,
   });
   const created = Boolean(synced.numero) && synced.numero !== guarded.data.pieceNumber;
   if (synced.erreur && !created) return fail(400, synced.erreur);
@@ -1139,6 +1166,7 @@ export async function factureGroupee(args: {
   numero?: string;
   action?: string;
   confirmer?: boolean;
+  accepter_lignes?: boolean;
 }) {
   const { createServiceClient } = await import("@/lib/supabase/admin");
   const { currentMcpAccess } = await import("@/lib/crm/mcp-auth");
@@ -1164,7 +1192,28 @@ export async function factureGroupee(args: {
         message: `Aperçu. MB3M n’est pas appelé. confirmer true crée la pro forma sans refaire le PDF.${caution}`,
       };
     }
-    const pushed = await pushGroupedInvoiceToMb3m(admin, clientId, factureId, actor);
+    let pushed;
+    try {
+      pushed = await pushGroupedInvoiceToMb3m(admin, clientId, factureId, actor, {
+        acceptDropped: args.accepter_lignes === true,
+      });
+    } catch (error) {
+      if (!(error instanceof Mb3mSendBlocked)) throw error;
+      return {
+        ok: false,
+        ecrit: false,
+        envoye: false,
+        pro_forma: true,
+        imprime: false,
+        confirmation_requise: error.check.confirmation,
+        bloque: error.check.bloque,
+        message: error.message,
+        lignes_non_envoyees: error.check.lignes,
+        total_crm: error.check.totalCrm,
+        total_envoye: error.check.totalEnvoye,
+        ecart: error.check.ecart,
+      };
+    }
     if (!pushed.ok) throw new McpWriteError(pushed.error);
     return {
       ok: true,

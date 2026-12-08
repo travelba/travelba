@@ -744,8 +744,8 @@ export function mb3mDefaultProviderId() {
 
 /**
  * Commission fixe de 1 € sur les vols (activités 2, 1001, 27), en attendant CommissionId
- * (API MB3M 1.78.0). Activé par défaut. `MB3M_FLIGHT_EURO_COMMISSION=0` la retire
- * et retient à nouveau les vols. Le train et le maritime restent en activité 22.
+ * (API MB3M 1.78.0). Activé par défaut. `MB3M_FLIGHT_EURO_COMMISSION=0` la retire :
+ * le vol part alors en activité 22, il n’est plus retenu. Le train et le maritime restent en activité 22.
  * Ce n’est pas `MB3M_FLIGHT_COMMISSION` : celui-là enverrait un CommissionId, absent du WSDL.
  */
 export const MB3M_FLIGHT_EURO_COMMISSION_AMOUNT = 1;

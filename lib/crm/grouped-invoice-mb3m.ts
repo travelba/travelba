@@ -8,10 +8,14 @@ import {
   type Mb3mInvoiceContext,
 } from "@/lib/crm/mb3m-invoice";
 import {
+  assertMb3mSend,
+  assertMb3mSoapTotal,
   isMb3mAgencyCommissionLabel,
   mb3mAgencyFeeInvoiceLabel,
+  mb3mGroupedSendCheck,
   mb3mSendableLines,
   mb3mSoapLines,
+  type Mb3mDroppedLine,
 } from "@/lib/crm/mb3m-conform";
 import { groupedMb3mPaymentWarning, recordMb3mInvoicePayments, type Mb3mReglement } from "@/lib/crm/mb3m-payments";
 import { formatMoney } from "@/lib/crm/money";
@@ -234,6 +238,7 @@ export type GroupedMb3mPush = {
   /** bloque_lettrage ou avertissement : la pro forma n’est pas remplacée, rien n’est écrit. */
   statut?: "bloque_lettrage" | "avertissement" | null;
   lignes: { dossier: string; libelle: string; activite: number | null; net: number; marge: number | null }[];
+  lignesNonEnvoyees: Mb3mDroppedLine[];
 };
 
 const EMPTY_STORED: GroupedMb3mStored = {
@@ -576,6 +581,8 @@ export async function emitGroupedMb3mPiece(
     number: string;
     contexts: Mb3mInvoiceContext[];
     previous: { pieceNumber: string | null; folderId: string | null; customerUid: string | null };
+    /** Vrai seulement après confirmation des lignes qui ne partent pas. */
+    acceptDropped?: boolean;
   },
   deps: GroupedMb3mDeps
 ): Promise<GroupedMb3mPush> {
@@ -607,6 +614,7 @@ export async function emitGroupedMb3mPiece(
         replaced: false,
         avertissement: joinWarnings(groupedMb3mPrintedMessage(previousNumber), payments),
         lignes,
+        lignesNonEnvoyees: [],
       };
     }
     if (state === "open") openPrevious = { number: previousNumber, folderId: input.previous.folderId };
@@ -645,10 +653,17 @@ export async function emitGroupedMb3mPiece(
         avertissement: joinWarnings(hold.avertissement, payments),
         statut: hold.statut,
         lignes,
+        lignesNonEnvoyees: [],
       };
     }
   }
 
+  const sendCheck = mb3mGroupedSendCheck(input.contexts.map((ctx) => ({ reference: ctx.reference, lines: ctx.lines })));
+  assertMb3mSend(sendCheck, input.acceptDropped === true);
+  assertMb3mSoapTotal(
+    input.contexts.flatMap((ctx) => ctx.lines),
+    built.lines
+  );
   const customerUid = await resolveCustomer(
     input.contexts[0],
     input.customerId,
@@ -719,6 +734,7 @@ export async function emitGroupedMb3mPiece(
     replaced: Boolean(openPrevious),
     avertissement: joinWarnings(held, skipped, payments),
     lignes,
+    lignesNonEnvoyees: sendCheck.lignes,
   };
 }
 
@@ -829,6 +845,7 @@ export async function writeGroupedMb3m(
     folderId?: string | null;
     customerUid?: string | null;
     error?: string | null;
+    unsent?: Mb3mDroppedLine[] | null;
   }
 ) {
   const row: Record<string, unknown> = { updated_at: new Date().toISOString() };
@@ -837,7 +854,15 @@ export async function writeGroupedMb3m(
   if ("folderId" in patch) row.mb3m_folder_id = patch.folderId ?? null;
   if ("customerUid" in patch) row.mb3m_customer_uid = patch.customerUid ?? null;
   if ("error" in patch) row.mb3m_error = patch.error ? patch.error.slice(0, 1000) : null;
+  if ("unsent" in patch) row.mb3m_lignes_non_envoyees = patch.unsent ?? [];
   const { error } = await admin.from("crm_grouped_invoices").update(row).eq("id", invoiceId);
+  if (error && /lignes_non_envoyees/i.test(error.message || "")) {
+    delete row.mb3m_lignes_non_envoyees;
+    const retry = await admin.from("crm_grouped_invoices").update(row).eq("id", invoiceId);
+    if (retry.error && missingGroupedMb3mColumn(retry.error)) return false;
+    if (retry.error) throw new Mb3mError("La référence MB3M n’a pas été enregistrée.", -1);
+    return true;
+  }
   if (error && missingGroupedMb3mColumn(error)) return false;
   if (error) throw new Mb3mError("La référence MB3M n’a pas été enregistrée.", -1);
   return true;

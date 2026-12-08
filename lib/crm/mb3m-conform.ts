@@ -4,6 +4,8 @@
  * fixe de 1 € quand `MB3M_FLIGHT_EURO_COMMISSION` n’est pas `0`. Le train (5) et le
  * maritime (9) partent toujours en Divers terrestre (22), sans commission, tant que
  * CommissionId n’est pas utilisé. Un choix `mb3m_activity` sur la carte prime.
+ * `MB3M_FLIGHT_EURO_COMMISSION=0` n’envoie plus la commission de 1 € : le vol part
+ * en activité 22 (Divers terrestres), comme un vol forcé à la main. Il n’est pas retenu.
  * `MB3M_FLIGHT_COMMISSION=1` reste le chemin CommissionId, non utilisé.
  * Hôtel (activité 7) : Expedia, Little Emperors, Ratehawk et CDS gardent leur fournisseur.
  * Tout autre hôtel part sur « Hôtel Divers » du référentiel TBA, jamais sans ProviderId.
@@ -15,7 +17,8 @@ import { MB3M_AIRLINE_PROVIDERS, MB3M_PROVIDERS, type Mb3mCatalogProvider } from
 import { mb3mVerifiedProviderId } from "@/lib/crm/mb3m-verified-providers";
 import { readMb3mActivityOverride } from "@/lib/crm/mb3m-activity";
 import type { Mb3mAccountLine } from "@/lib/crm/mb3m-account";
-import { mb3mFlightEuroCommissionEnabled, mb3mPrestationActivityId, type Mb3mLine } from "@/lib/crm/mb3m";
+import { formatMoney } from "@/lib/crm/money";
+import { Mb3mError, mb3mFlightEuroCommissionEnabled, mb3mPrestationActivityId, type Mb3mLine } from "@/lib/crm/mb3m";
 import { siteConfig } from "@/lib/site";
 
 /** Activités du fichier MB3M. 14 (frais généraux) n’est jamais une ligne de facture. */
@@ -466,10 +469,11 @@ export function mb3mFeeLabel(code: Mb3mFeeCode, fallback?: string | null) {
 }
 
 /**
- * Frais d’agence de 10 % (facture société) : complémentaire 12, libellé « Frais agence ».
+ * Frais d’agence : complémentaire 12, libellé « Frais agence » avec le taux (« 10 % »).
  * Custom, LineType 4, fournisseur = l’agence. Le frais de billeterie reste en 401.
  * Une dépense dont le libellé contient « billetterie » part aussi en 401.
- * Les autres dépenses de dossier n’utilisent pas ce code : elles repartent en activité 22.
+ * Toute autre dépense, y compris une contribution sans code reconnu, part en activité 22.
+ * Le complémentaire 13 n’est plus posé par la conformité.
  */
 export const MB3M_CLIENT_FEE_CODE: Mb3mFeeCode = "12";
 
@@ -586,6 +590,15 @@ export function isMb3mAgencyCommissionLabel(label: string) {
   return fold === "commission d agence" || fold === "frais d agence";
 }
 
+/** « 10 % », « 7,5 % » ou « 5 % » dans le libellé. « 15 % » ne compte pas. */
+export function mb3mLabeledAgencyPercent(label: string) {
+  return /(?:^|[^\d])(?:10|7[,.]5|5)\s*%/.test(label);
+}
+
+export function mb3mIsAgencyFeeLabel(label: string) {
+  return isMb3mAgencyCommissionLabel(label) || mb3mLabeledAgencyPercent(label);
+}
+
 /** « Frais agence 10 % · TB-2026-0028 ». Le taux réel (10 %, 7,5 % ou 5 %) est dans le libellé. */
 export function mb3mAgencyFeeInvoiceLabel(input: { rate?: number | null; reference?: string | null } = {}) {
   const percent = formatAgencyFeePercent(input.rate ?? Number.NaN);
@@ -623,6 +636,91 @@ function commissionScope(item: Mb3mConformItem | null): Mb3mCommissionScope {
   return "international";
 }
 
+/** Activité 22, fournisseur DIVERS TERRESTRE déjà au référentiel. Aucun fournisseur n’est créé. */
+function diversTerrestreLine(line: Mb3mAccountLine, item: Mb3mConformItem | null): Mb3mAccountLine {
+  const named = mb3mProviderByName("DIVERS TERRESTRE");
+  const providerName = named?.name || "DIVERS TERRESTRE";
+  const providerId = mb3mVerifiedProviderId(providerName);
+  return {
+    ...line,
+    activityId: MB3M_ACTIVITY.land,
+    customCode: null,
+    agencyProvider: false,
+    providerId,
+    providerName,
+    note: providerId ? line.note : noteWithResolvedProvider(line.note, providerName),
+    refPiece: bookingRef(item) || null,
+    ticketRefs: [],
+    refCommand: null,
+    fareScope: commissionScope(item),
+    held: false,
+    rollup: false,
+    supplierReason: named ? null : "Fournisseur introuvable dans MB3M.",
+    supplierWarning: null,
+    label: line.label,
+  };
+}
+
+function agencyFeeLine(line: Mb3mAccountLine, reference: string | null | undefined, agencyFeeRate: number | null | undefined): Mb3mAccountLine {
+  return {
+    ...line,
+    activityId: null,
+    customCode: MB3M_CLIENT_FEE_CODE,
+    agencyProvider: true,
+    providerId: null,
+    providerName: null,
+    margin: null,
+    note: null,
+    held: false,
+    rollup: false,
+    supplierReason: null,
+    supplierWarning: null,
+    chargeKind: "fee",
+    refPiece: null,
+    refCommand: null,
+    ticketRefs: [],
+    label: mb3mAgencyFeeInvoiceLabel({ rate: agencyFeeRate, reference }),
+  };
+}
+
+function ticketingFeeLine(line: Mb3mAccountLine): Mb3mAccountLine {
+  return {
+    ...line,
+    activityId: null,
+    customCode: "401",
+    agencyProvider: true,
+    providerId: null,
+    providerName: null,
+    margin: null,
+    note: null,
+    held: false,
+    rollup: false,
+    supplierReason: null,
+    supplierWarning: null,
+    chargeKind: "fee",
+    refPiece: null,
+    refCommand: null,
+    ticketRefs: [],
+    label: mb3mFeeLabel("401", line.label),
+  };
+}
+
+function discountFeeLine(line: Mb3mAccountLine): Mb3mAccountLine {
+  return {
+    ...line,
+    activityId: null,
+    customCode: "4",
+    agencyProvider: true,
+    providerId: null,
+    margin: null,
+    note: null,
+    held: false,
+    rollup: false,
+    supplierReason: null,
+    label: mb3mFeeLabel("4", line.label),
+  };
+}
+
 /** Pose l’activité, le fournisseur et la garde billetterie sur les lignes du grand livre. */
 export function conformMb3mAccountLines(
   lines: Mb3mAccountLine[],
@@ -635,70 +733,26 @@ export function conformMb3mAccountLines(
   return lines.map((line) => {
     const item = line.itemId ? byId.get(line.itemId) || null : null;
     const kind = item?.kind || line.chargeKind || "";
-    if (line.rollup || (!item && (kind === "package" || kind === "stay"))) {
-      return { ...line, rollup: true, activityId: MB3M_ACTIVITY.tourOperator, held: false, supplierReason: null };
+    // Débit du séjour sans carte : on l’envoie, libellé compris, en Divers terrestres.
+    if (!item && (line.rollup || kind === "package" || kind === "stay")) {
+      return diversTerrestreLine(line, null);
     }
-    if (kind === "fee" || line.chargeKind === "fee") {
-      if (isMb3mAgencyCommissionLabel(line.label)) {
-        return {
-          ...line,
-          activityId: null,
-          customCode: MB3M_CLIENT_FEE_CODE,
-          agencyProvider: true,
-          providerId: null,
-          providerName: null,
-          margin: null,
-          note: null,
-          held: false,
-          supplierReason: null,
-          supplierWarning: null,
-          chargeKind: "fee",
-          refPiece: null,
-          refCommand: null,
-          ticketRefs: [],
-          label: mb3mAgencyFeeInvoiceLabel({ rate: agencyFeeRate, reference }),
-        };
-      }
-      const code = mb3mFeeCode({ label: line.label, amount: line.amount, items });
-      return {
-        ...line,
-        activityId: null,
-        customCode: code,
-        agencyProvider: true,
-        providerId: null,
-        margin: null,
-        note: null,
-        held: false,
-        supplierReason: null,
-        label: mb3mFeeLabel(code, line.label),
-      };
+    const feeLike = kind === "fee" || line.chargeKind === "fee";
+    const ticketingFee = mb3mTicketingFeeLabel(line.label) || mb3mTicketingFeeLabel(item?.title);
+    const discountFee =
+      (line.amount != null && line.amount < 0) || /remise|reduction|discount/.test(foldMb3mName(line.label));
+    if ((feeLike || isMb3mClientExpense(kind, line.label)) && ticketingFee) {
+      return ticketingFeeLine(line);
     }
-    // Dépense saisie « Frais billetterie » (fee_mode ticketing_off) : même complémentaire 401
-    // que les frais automatiques. Le test du libellé précède la catégorie Dépense.
-    if (isMb3mClientExpense(kind, line.label) && (mb3mTicketingFeeLabel(line.label) || mb3mTicketingFeeLabel(item?.title))) {
-      return {
-        ...line,
-        activityId: null,
-        customCode: "401",
-        agencyProvider: true,
-        providerId: null,
-        providerName: null,
-        margin: null,
-        note: null,
-        held: false,
-        supplierReason: null,
-        supplierWarning: null,
-        chargeKind: "fee",
-        refPiece: null,
-        refCommand: null,
-        ticketRefs: [],
-        label: mb3mFeeLabel("401", line.label),
-      };
+    if (feeLike && mb3mIsAgencyFeeLabel(line.label) && !ticketingFee) {
+      return agencyFeeLine(line, reference, agencyFeeRate);
     }
+    if (feeLike && discountFee) return discountFeeLine(line);
+    const dossierExpense = feeLike || isMb3mClientExpense(kind, line.label);
     // Dépense de dossier : le chemin d’avant la #823. Standard, activité 22, fournisseur résolu
     // comme une ligne terrestre (DIVERS TERRESTRE si rien de plus précis). La note, s’il y en a une,
     // est seulement « Pliant : X,XX € ».
-    if (isMb3mClientExpense(kind, line.label)) {
+    if (dossierExpense) {
       const channel = item ? mb3mSaleChannel(item) : "direct";
       const iata = item ? airlineIata(item) : "";
       const carrier = item ? airlineName(item) : line.label;
@@ -739,6 +793,7 @@ export function conformMb3mAccountLines(
           debits,
         }),
         held: false,
+        rollup: false,
         supplierReason: supplier ? (supplier.ok || unknownSupplier ? null : supplier.reason) : "Activité MB3M inconnue.",
         supplierWarning: unknownSupplier && supplier && !supplier.ok ? supplier.reason : null,
         chargeKind: "expense",
@@ -755,25 +810,7 @@ export function conformMb3mAccountLines(
     }
     // Choix explicite de la carte. Il prime sur le remap d’envoi train 5 / maritime 9 → 22.
     if (item && readMb3mActivityOverride(item.details) === "land") {
-      const named = mb3mProviderByName("DIVERS TERRESTRE");
-      const providerName = named?.name || "DIVERS TERRESTRE";
-      const providerId = mb3mVerifiedProviderId(providerName);
-      return {
-        ...line,
-        activityId: MB3M_ACTIVITY.land,
-        providerId,
-        providerName,
-        note: providerId ? line.note : noteWithResolvedProvider(line.note, providerName),
-        refPiece: bookingRef(item) || null,
-        ticketRefs: [],
-        refCommand: null,
-        fareScope: commissionScope(item),
-        held: false,
-        supplierReason: named ? null : "Fournisseur introuvable dans MB3M.",
-        label: line.label,
-        customCode: null,
-        agencyProvider: false,
-      };
+      return diversTerrestreLine(line, item);
     }
     const channel = item ? mb3mSaleChannel(item) : kind === "flight" ? "amadeus" : kind === "rail" ? "amadeus" : "direct";
     const iata = item ? airlineIata(item) : "";
@@ -786,7 +823,7 @@ export function conformMb3mAccountLines(
       title: item?.title || line.label,
     });
     if (activityId == null) {
-      return { ...line, activityId: null, held: false, supplierReason: "Activité MB3M inconnue.", providerId: null };
+      return { ...line, activityId: null, held: false, rollup: false, supplierReason: "Activité MB3M inconnue.", providerId: null };
     }
     const supplierName = (item?.supplier || "").trim() || (kind === "flight" || kind === "low_cost" ? carrier : line.label);
     const supplier = resolveMb3mSupplier({
@@ -798,12 +835,17 @@ export function conformMb3mAccountLines(
       airlineIata: iata,
       airlineName: carrier,
     });
-    const held =
-      MB3M_FLIGHT_ACTIVITIES.has(activityId) && !mb3mFlightLinesEnabled() && !mb3mFlightEuroCommissionEnabled();
+    if (
+      MB3M_FLIGHT_ACTIVITIES.has(activityId) &&
+      !mb3mFlightLinesEnabled() &&
+      !mb3mFlightEuroCommissionEnabled()
+    ) {
+      return diversTerrestreLine(line, item);
+    }
     const generic = supplier.ok && supplier.genericLand;
     const tickets = ticketRefs(item?.details);
-    // Fournisseur absent du catalogue : jamais bloquant. Le vol est de toute façon retenu ; les autres lignes
-    // partent sans ProviderId. La page affiche un avertissement. La Note de ligne n’est pas envoyée.
+    // Fournisseur absent du catalogue : jamais bloquant. La ligne part sans ProviderId.
+    // La page affiche un avertissement. La Note de ligne n’est pas envoyée.
     const unknownSupplier = !supplier.ok && supplier.unknown ? supplier.unknown : null;
     const providerName = supplier.ok ? supplier.provider.name : unknownSupplier;
     const providerId = supplier.ok && providerName ? mb3mVerifiedProviderId(providerName) : null;
@@ -819,7 +861,8 @@ export function conformMb3mAccountLines(
       ticketRefs: tickets,
       refCommand: MB3M_FLIGHT_ACTIVITIES.has(activityId) ? bookingRef(item) || null : null,
       fareScope: commissionScope(item),
-      held,
+      held: false,
+      rollup: false,
       supplierReason: supplier.ok || unknownSupplier ? null : supplier.reason,
       label: generic ? landLabel(line.label, supplierName) : line.label,
       customCode: null,
@@ -835,6 +878,149 @@ export function mb3mSupplierBlock(lines: Mb3mAccountLine[]) {
 
 export function mb3mSendableLines(lines: Mb3mAccountLine[]) {
   return lines.filter((line) => !line.held && !line.rollup && !line.supplierReason && (line.activityId != null || line.customCode));
+}
+
+export type Mb3mDroppedLine = {
+  dossier: string;
+  libelle: string;
+  montant: number;
+  raison: string;
+};
+
+export type Mb3mSendCheck = {
+  totalCrm: number;
+  totalEnvoye: number;
+  ecart: number;
+  lignes: Mb3mDroppedLine[];
+  /** L’écart n’est pas la somme des lignes listées : l’envoi est refusé. */
+  bloque: boolean;
+  /** Des lignes ne partent pas, et leur somme explique l’écart. L’envoi attend la confirmation. */
+  confirmation: boolean;
+  message: string | null;
+};
+
+function cents(value: number) {
+  return Math.round(value * 100) / 100;
+}
+
+export function mb3mDropReason(line: Mb3mAccountLine): string | null {
+  if (!line.held && !line.rollup && !line.supplierReason && (line.activityId != null || line.customCode)) return null;
+  if (line.supplierReason) return line.supplierReason;
+  if (line.held) return MB3M_FLIGHT_HOLD_MESSAGE;
+  if (line.rollup) return "Ligne sans prestation détaillée.";
+  return "Activité MB3M inconnue.";
+}
+
+export function mb3mDroppedLines(lines: Mb3mAccountLine[], dossier: string): Mb3mDroppedLine[] {
+  return lines.flatMap((line) => {
+    const raison = mb3mDropReason(line);
+    if (!raison) return [];
+    return [{ dossier, libelle: line.label, montant: cents(line.amount), raison }];
+  });
+}
+
+function droppedDetail(lignes: Mb3mDroppedLine[]) {
+  return lignes
+    .map((line) => {
+      const place = line.dossier ? `${line.dossier} · ` : "";
+      return `${place}${line.libelle} · ${formatMoney(line.montant, "EUR")} · ${line.raison}`;
+    })
+    .join(" ");
+}
+
+function sendFigures(lines: Mb3mAccountLine[], lignes: Mb3mDroppedLine[]): Mb3mSendCheck {
+  const totalCrm = cents(lines.reduce((sum, line) => sum + line.amount, 0));
+  const totalEnvoye = cents(mb3mSendableLines(lines).reduce((sum, line) => sum + line.amount, 0));
+  const explique = cents(lignes.reduce((sum, line) => sum + line.montant, 0));
+  const ecart = cents(totalCrm - totalEnvoye);
+  const inexplique = cents(ecart - explique);
+  const bloque = Math.abs(inexplique) > 0.005;
+  const confirmation = !bloque && lignes.length > 0;
+  const detail = droppedDetail(lignes);
+  const message = bloque
+    ? [
+        `Envoi bloqué. Le total envoyé (${formatMoney(totalEnvoye, "EUR")}) diffère du total CRM (${formatMoney(totalCrm, "EUR")}).`,
+        `Écart : ${formatMoney(ecart, "EUR")}.`,
+        `Écart inexpliqué : ${formatMoney(inexplique, "EUR")}.`,
+        detail ? `Détail : ${detail}` : "",
+      ]
+        .filter(Boolean)
+        .join(" ")
+    : confirmation
+      ? [
+          `Ces lignes ne seront pas envoyées. Le total MB3M sera ${formatMoney(totalEnvoye, "EUR")} au lieu de ${formatMoney(totalCrm, "EUR")}.`,
+          detail ? `Détail : ${detail}` : "",
+        ]
+          .filter(Boolean)
+          .join(" ")
+      : null;
+  return { totalCrm, totalEnvoye, ecart, lignes, bloque, confirmation, message };
+}
+
+/** Totaux du dossier. Une ligne absente de l’envoi est listée, avec son montant et sa raison. */
+export function mb3mSendCheck(lines: Mb3mAccountLine[], dossier = ""): Mb3mSendCheck {
+  return sendFigures(lines, mb3mDroppedLines(lines, dossier));
+}
+
+export function mb3mGroupedSendCheck(groups: { reference: string; lines: Mb3mAccountLine[] }[]): Mb3mSendCheck {
+  const lignes = groups.flatMap((group) => mb3mDroppedLines(group.lines, group.reference));
+  return sendFigures(
+    groups.flatMap((group) => group.lines),
+    lignes
+  );
+}
+
+export class Mb3mSendBlocked extends Mb3mError {
+  readonly check: Mb3mSendCheck;
+  constructor(check: Mb3mSendCheck) {
+    super(check.message || "Le total envoyé diffère du total CRM.", 0);
+    this.name = "Mb3mSendBlocked";
+    this.check = check;
+  }
+}
+
+export function assertMb3mSend(check: Mb3mSendCheck, acceptDropped: boolean) {
+  if (check.bloque || (check.confirmation && !acceptDropped)) throw new Mb3mSendBlocked(check);
+  return check;
+}
+
+/** Le total des lignes SOAP (net + marge) doit égaler le total des lignes envoyables. */
+export function mb3mSoapAmountGap(
+  account: Mb3mAccountLine[],
+  soap: { netPriceTotal?: number | null; marginUnit?: number | null }[]
+) {
+  const wanted = cents(mb3mSendableLines(account).reduce((sum, line) => sum + line.amount, 0));
+  const sent = cents(soap.reduce((sum, line) => sum + (Number(line.netPriceTotal) || 0) + (Number(line.marginUnit) || 0), 0));
+  return cents(wanted - sent);
+}
+
+export function assertMb3mSoapTotal(
+  account: Mb3mAccountLine[],
+  soap: { netPriceTotal?: number | null; marginUnit?: number | null }[],
+  dossier = ""
+) {
+  const gap = mb3mSoapAmountGap(account, soap);
+  if (Math.abs(gap) <= 0.005) return;
+  const totalCrm = cents(account.reduce((sum, line) => sum + line.amount, 0));
+  const totalEnvoye = cents(soap.reduce((sum, line) => sum + (Number(line.netPriceTotal) || 0) + (Number(line.marginUnit) || 0), 0));
+  const lignes = mb3mDroppedLines(account, dossier);
+  const detail = droppedDetail(lignes);
+  throw new Mb3mSendBlocked({
+    totalCrm,
+    totalEnvoye,
+    ecart: cents(totalCrm - totalEnvoye),
+    lignes,
+    bloque: true,
+    confirmation: false,
+    message: [
+      `Envoi bloqué. Le total envoyé (${formatMoney(totalEnvoye, "EUR")}) diffère du total CRM (${formatMoney(totalCrm, "EUR")}).`,
+      `Écart : ${formatMoney(cents(totalCrm - totalEnvoye), "EUR")}.`,
+      `Écart inexpliqué : ${formatMoney(gap, "EUR")}.`,
+      detail ? `Détail : ${detail}` : "",
+    ]
+      .filter(Boolean)
+      .join(" "),
+  });
 }
 
 export function mb3mInvoiceNotice(lines: Mb3mAccountLine[]) {

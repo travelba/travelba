@@ -78,15 +78,20 @@ export function InvoiceBlock({
   const router = useRouter();
   const [error, setError] = useState<string | null>(null);
   const [confirmPrepare, setConfirmPrepare] = useState(false);
+  const [dropped, setDropped] = useState<DroppedLines | null>(null);
   const reason = unsaved ? "Enregistrez le séjour avant de facturer." : blocker;
   const held = !reason && notice ? notice : null;
 
-  async function prepare() {
+  async function prepare(confirmerLignes = false) {
     onBusy(true);
     onNote(null);
     setError(null);
     try {
-      const res = await fetch(`/api/admin/bookings/${bookingId}/mb3m`, { method: "POST" });
+      const res = await fetch(`/api/admin/bookings/${bookingId}/mb3m`, {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify(confirmerLignes ? { confirmer_lignes: true } : {}),
+      });
       const json = (await res.json().catch(() => null)) as {
         error?: string;
         number?: string;
@@ -98,7 +103,23 @@ export function InvoiceBlock({
         suggestionsAmadeus?: { label: string; invoiceNumber: string }[];
         statut?: string | null;
         avertissement?: string | null;
+        confirmation_requise?: boolean;
+        bloque?: boolean;
+        lignes_non_envoyees?: DroppedLine[];
+        total_crm?: number;
+        total_envoye?: number;
+        ecart?: number;
       } | null;
+      if (json?.confirmation_requise || json?.bloque) {
+        setDropped({
+          lines: json.lignes_non_envoyees || [],
+          blocked: Boolean(json.bloque),
+          message: json.error || "",
+          totalCrm: json.total_crm ?? null,
+          totalSent: json.total_envoye ?? null,
+        });
+        return;
+      }
       const held = mb3mLettrageHoldNotice(json);
       if (res.ok && held) {
         onNote(held);
@@ -295,6 +316,32 @@ export function InvoiceBlock({
         </p>
       ) : null}
       <ConfirmDialog
+        open={Boolean(dropped)}
+        title={dropped?.blocked ? "Envoi bloqué" : "Lignes non envoyées"}
+        question={
+          dropped ? (
+            <DroppedPreview
+              lines={dropped.lines}
+              message={dropped.message}
+              totalCrm={dropped.totalCrm}
+              totalSent={dropped.totalSent}
+            />
+          ) : null
+        }
+        confirmLabel={dropped?.blocked ? "Fermer" : "Envoyer sans ces lignes"}
+        cancelLabel={dropped?.blocked ? "Fermer" : "Annuler"}
+        busy={busy}
+        busyLabel="Préparation…"
+        onConfirm={() => {
+          const blocked = dropped?.blocked;
+          setDropped(null);
+          if (!blocked) void prepare(true);
+        }}
+        onClose={() => {
+          if (!busy) setDropped(null);
+        }}
+      />
+      <ConfirmDialog
         open={confirmPrepare}
         title={`Mettre à jour la pro forma n° ${view.number} ?`}
         question={
@@ -318,6 +365,48 @@ export function InvoiceBlock({
         }}
       />
     </section>
+  );
+}
+
+type DroppedLine = { dossier: string; libelle: string; montant: number; raison: string };
+
+type DroppedLines = {
+  lines: DroppedLine[];
+  blocked: boolean;
+  message: string;
+  totalCrm: number | null;
+  totalSent: number | null;
+};
+
+function DroppedPreview({
+  lines,
+  message,
+  totalCrm,
+  totalSent,
+}: {
+  lines: DroppedLine[];
+  message: string;
+  totalCrm: number | null;
+  totalSent: number | null;
+}) {
+  return (
+    <span className="block space-y-3">
+      <span className="block">{message}</span>
+      {totalCrm != null && totalSent != null ? (
+        <span className="block">
+          Total CRM {formatMoney(totalCrm, "EUR")} · envoyé {formatMoney(totalSent, "EUR")}.
+        </span>
+      ) : null}
+      {lines.length ? (
+        <span className="block space-y-1">
+          {lines.map((line) => (
+            <span key={`${line.dossier}-${line.libelle}-${line.montant}`} className="block">
+              {[line.dossier, line.libelle, formatMoney(line.montant, "EUR"), line.raison].filter(Boolean).join(" · ")}
+            </span>
+          ))}
+        </span>
+      ) : null}
+    </span>
   );
 }
 

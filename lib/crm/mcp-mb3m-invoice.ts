@@ -3,6 +3,7 @@ import { revalidatePath } from "next/cache";
 import { currentMcpAccess } from "@/lib/crm/mcp-auth";
 import { McpWriteError } from "@/lib/crm/mcp-write";
 import { Mb3mError, mb3mRealm, type Mb3mLine } from "@/lib/crm/mb3m";
+import { Mb3mSendBlocked } from "@/lib/crm/mb3m-conform";
 import { emitMb3mInvoice, type Mb3mInvoiceResult } from "@/lib/crm/mb3m-invoice";
 import { mb3mActorLabel, mb3mInvoiceChip, mb3mPreparationFromRow } from "@/lib/crm/mb3m-prep";
 import { createServiceClient } from "@/lib/supabase/admin";
@@ -26,7 +27,7 @@ type InvoiceRow = {
 
 export type Mb3mMcpDeps = {
   admin?: SupabaseClient;
-  emit?: (bookingId: string, actorName: string | null) => Promise<Mb3mInvoiceResult>;
+  emit?: (bookingId: string, actorName: string | null, options?: { acceptDropped?: boolean }) => Promise<Mb3mInvoiceResult>;
   findBooking?: (target: { id: string; reference: string }) => Promise<BookingHit>;
   loadInvoices?: (bookingId: string) => Promise<InvoiceRow[]>;
 };
@@ -167,10 +168,13 @@ export async function preparerFactureMb3m(input: Record<string, unknown>, deps: 
   const admin = deps.admin;
   const booking = deps.findBooking ? await deps.findBooking(target) : await findBooking(client(admin), target);
   const auteur = mb3mActorLabel(currentMcpAccess().actor) || "mcp";
-  const emit = deps.emit ?? ((bookingId: string, actorName: string | null) => emitMb3mInvoice(client(admin), bookingId, actorName));
+  const emit =
+    deps.emit ??
+    ((bookingId: string, actorName: string | null, options?: { acceptDropped?: boolean }) =>
+      emitMb3mInvoice(client(admin), bookingId, actorName, options));
   const load = deps.loadInvoices ?? ((bookingId: string) => loadInvoices(client(admin), bookingId));
   try {
-    const result = await emit(booking.id, auteur);
+    const result = await emit(booking.id, auteur, { acceptDropped: input.accepter_lignes === true });
     let pieces: InvoiceRow[] = [];
     try {
       pieces = await load(booking.id);
@@ -213,6 +217,31 @@ export async function preparerFactureMb3m(input: Record<string, unknown>, deps: 
       auteur,
     };
   } catch (err) {
+    if (err instanceof Mb3mSendBlocked) {
+      return {
+        dossier_id: booking.id,
+        reference: booking.reference,
+        statut: err.check.bloque ? "bloque" : "confirmation",
+        numero_mb3m: null,
+        cree: false,
+        remplacee: false,
+        imprimee: false,
+        lignes: [],
+        lignes_non_envoyees: err.check.lignes,
+        total_crm: err.check.totalCrm,
+        total_envoye: err.check.totalEnvoye,
+        ecart: err.check.ecart,
+        confirmation_requise: err.check.confirmation,
+        bloque: err.check.bloque,
+        montant: null,
+        reglements: [],
+        vols_amadeus: [],
+        suggestions_amadeus: [],
+        erreur: err.check.bloque ? err.message : null,
+        avertissement: err.check.confirmation ? err.message : null,
+        auteur,
+      };
+    }
     if (!(err instanceof Mb3mError)) {
       throw err instanceof McpWriteError ? err : new McpWriteError("La facture MB3M n’a pas abouti.");
     }
