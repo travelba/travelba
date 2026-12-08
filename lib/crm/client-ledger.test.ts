@@ -6,7 +6,7 @@ import { renderToStaticMarkup } from "react-dom/server";
 import { ClientTransactionsPanel } from "../../components/account/ClientTransactionsPanel";
 import { LedgerMovements } from "../../components/account/LedgerMovements";
 import { EncoursPayment } from "../../components/account/EncoursPayment";
-import { applyExpenseLedgerChange, shapeClientLedger } from "./client-ledger";
+import { applyExpenseLedgerChange, clientLedgerForBooking, shapeClientLedger } from "./client-ledger";
 import { formatMoney } from "./money";
 import type { CrmTransaction } from "./types";
 
@@ -627,4 +627,68 @@ test("sans case cochée, le débit reprend les voyageurs du dossier", () => {
   const html = renderToStaticMarkup(createElement(ClientTransactionsPanel, { view }));
   assert.match(html, /Voyageurs : Amina Diop, Lina Martin \+1/);
   assert.equal(html.includes("Yan Cohen"), false);
+});
+
+test("l’onglet Argent reprend les lignes de ce dossier, identiques à la fiche", () => {
+  const view = shapeClientLedger({
+    companyRole: null,
+    travelerBookingIds: ["b1", "b2"],
+    walletBalance: -100,
+    currency: "EUR",
+    audience: "staff",
+    bookings: [
+      { ...booking, visible_to_client: true },
+      { ...booking, id: "b2", reference: "TB-2", title: "Rome", destination: "Rome", visible_to_client: true },
+    ],
+    mb3mByTransaction: new Map([["hotel", { text: "Facture n° 12", href: "/api/files?path=facture.pdf&inline=1" }]]),
+    rows: [
+      tx({
+        id: "hotel",
+        direction: "debit",
+        kind: "booking",
+        amount: 400,
+        booking_id: "b1",
+        external_id: "booking:b1:item:h",
+        label: "Hôtel des Cimes — TB-1",
+      }),
+      tx({
+        id: "rome",
+        direction: "debit",
+        kind: "booking",
+        amount: 200,
+        booking_id: "b2",
+        label: "Rome — TB-2",
+      }),
+      tx({
+        id: "wire",
+        direction: "credit",
+        kind: "transfer",
+        amount: 50,
+        booking_id: "b1",
+        source: "revolut",
+        external_id: "rev-1",
+        label: "Virement",
+      }),
+      tx({
+        id: "loose",
+        direction: "credit",
+        kind: "transfer",
+        amount: 80,
+        source: "stripe",
+        external_id: "pi_1",
+        label: "Règlement",
+      }),
+    ],
+  });
+  const scoped = clientLedgerForBooking(view, "b1");
+  const onFiche = view.movements.filter((row) => row.bookingId === "b1");
+  assert.deepEqual(scoped.movements, onFiche);
+  assert.equal(scoped.movements[0], onFiche[0]);
+  assert.equal(scoped.movements.some((row) => row.id === "rome" || row.id === "loose"), false);
+  assert.equal(scoped.balanceValue, view.balanceValue);
+  const ficheHtml = renderToStaticMarkup(createElement(LedgerMovements, { rows: onFiche }));
+  const dossierHtml = renderToStaticMarkup(createElement(LedgerMovements, { rows: scoped.movements }));
+  assert.equal(dossierHtml, ficheHtml);
+  assert.match(dossierHtml, /Facture n° 12/);
+  assert.match(dossierHtml, /\/api\/files\?path=facture\.pdf/);
 });
