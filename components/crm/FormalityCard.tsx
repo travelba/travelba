@@ -21,6 +21,7 @@ import {
 import type { VisaCorridor } from "@/lib/crm/visa-fees";
 import {
   buildFormalityBoard,
+  formalityCountCopy,
   TRAVELER_FORMALITY_STATUSES,
   type TravelerFormalityStatus,
   type VisaTravelerRow,
@@ -238,6 +239,8 @@ export function FormalityCard({
     router.refresh();
   }
 
+  const missing = board.rows.filter((row) => row.action === "demander");
+  const groupMissing = missing.length > 1;
   const count = picked.length || 1;
   const quote = visaConfirmationCopy({ travelers: count, country });
   const gap =
@@ -246,6 +249,129 @@ export function FormalityCard({
       : country === "US" && !ready
         ? confirmBlockMessage("questionnaire ESTA incomplet", country, current)
         : null;
+
+  if (variant === "client") {
+    const confirmOpen = Boolean(openId);
+    return (
+      <article className="rounded-[1.35rem] bg-white px-5 py-7 text-[var(--admin-navy)]">
+        <h2 className="font-display text-lg font-semibold">Visas {countryName}</h2>
+        <p className="mt-2 text-sm text-muted">{formalityCountCopy(board.ready, board.total)}</p>
+        <ul className="mt-8 space-y-5">
+          {board.rows.map((row) => {
+            const showAsk = row.action === "demander" && !groupMissing;
+            return (
+              <li key={row.travelerId} className="flex items-center justify-between gap-4">
+                <span className="flex min-w-0 items-center gap-3">
+                  <span className="truncate text-sm">{row.firstName}</span>
+                  <span className="shrink-0 text-xs text-muted">{clientPill(row.status)}</span>
+                </span>
+                <ClientAction
+                  row={row}
+                  busy={busy !== null}
+                  showAsk={showAsk}
+                  onAsk={() => openConfirm(row.travelerId)}
+                  onRedo={() => openConfirm(row.travelerId)}
+                  onRelaunch={() => void relaunch(row.travelerId)}
+                />
+              </li>
+            );
+          })}
+        </ul>
+        {groupMissing && !confirmOpen ? (
+          <button
+            type="button"
+            disabled={busy !== null}
+            onClick={() => {
+              setError(null);
+              setPicked(missing.map((row) => row.travelerId));
+              setOpenId("groupe");
+            }}
+            className="mt-8 text-sm font-semibold underline decoration-[var(--admin-gold)] underline-offset-4"
+          >
+            Demander pour les voyageurs manquants
+          </button>
+        ) : null}
+        {confirmOpen ? (
+          <div className="mt-8 space-y-4 border-t border-[#e5e3dc] pt-6">
+            {country === "US" ? (
+              <div className="grid gap-3">
+                <QuietField label="Adresse du séjour aux États-Unis" value={current.usAddress} onChange={(value) => onAnswer?.("usAddress", value)} />
+                <QuietField label="Emploi" value={current.employment} onChange={(value) => onAnswer?.("employment", value)} />
+                <QuietField label="Pays visités" value={current.countriesVisited} onChange={(value) => onAnswer?.("countriesVisited", value)} />
+                <QuietField label="Refus de visa antérieur" value={current.priorRefusal} onChange={(value) => onAnswer?.("priorRefusal", value)} />
+              </div>
+            ) : null}
+            {country === "GB" ? (
+              <QuietField label="Refus de visa antérieur" value={current.priorRefusal} onChange={(value) => onAnswer?.("priorRefusal", value)} />
+            ) : null}
+            <p className="text-sm leading-relaxed">{quote}</p>
+            <ul className="space-y-2">
+              {travelers.map((traveler) => (
+                <li key={traveler.id}>
+                  <label className="flex min-h-11 items-center gap-3 text-sm">
+                    <input
+                      type="checkbox"
+                      checked={picked.includes(traveler.id)}
+                      onChange={() =>
+                        setPicked((prev) =>
+                          prev.includes(traveler.id) ? prev.filter((id) => id !== traveler.id) : [...prev, traveler.id]
+                        )
+                      }
+                      className="h-4 w-4 accent-[var(--admin-navy)]"
+                    />
+                    {givenName(traveler)}
+                  </label>
+                </li>
+              ))}
+            </ul>
+            <button
+              type="button"
+              disabled={busy !== null || !ready || picked.length < 1}
+              onClick={() => void confirm()}
+              className="inline-flex min-h-11 w-full items-center justify-center rounded-full bg-[var(--admin-navy)] px-4 text-sm font-semibold text-[#faf9f6] disabled:opacity-50"
+            >
+              {busy === country ? "Demande en cours…" : "Confirmer"}
+            </button>
+            <button
+              type="button"
+              disabled={busy !== null}
+              onClick={() => setOpenId(null)}
+              className="inline-flex min-h-11 w-full items-center justify-center text-sm text-muted"
+            >
+              Pas maintenant
+            </button>
+            {gap ? <p className="text-sm text-red-700">{gap}</p> : null}
+          </div>
+        ) : null}
+        <BusyBar active={busy !== null} label="Demande en cours…" />
+        {error ? <p className="mt-4 text-sm text-red-700">{error}</p> : null}
+        <details className="mt-10">
+          <summary className="cursor-pointer text-sm text-muted">J’ai déjà une autorisation</summary>
+          <div className="mt-4">
+            <TripVisaUploads
+              variant="client"
+              bookingId={bookingId}
+              reference={reference}
+              travelers={travelers}
+              documents={documents}
+              entries={[{ iso: country, name: countryName }]}
+              hideTitle
+              hideList
+              quiet
+            />
+          </div>
+        </details>
+        <a
+          href={officialVisaApplyUrl(country) || "#"}
+          target="_blank"
+          rel="noreferrer"
+          className="mt-4 inline-flex text-sm text-muted underline underline-offset-4"
+        >
+          Lien officiel
+        </a>
+      </article>
+    );
+  }
 
   return (
     <article className="overflow-hidden rounded-2xl bg-[#0B192C] text-[#faf9f6] shadow-[0_8px_22px_rgba(11,25,44,0.14)]">
@@ -478,6 +604,82 @@ export function FormalityCard({
         </a>
       </div>
     </article>
+  );
+}
+
+function clientPill(status: TravelerFormalityStatus) {
+  if (status === "pret") return "Prêt";
+  if (status === "en_cours") return "En cours";
+  if (status === "refuse") return "Refusé";
+  if (status === "expire") return "Expiré";
+  if (status === "document_manquant") return "Passeport";
+  return "Manque";
+}
+
+function ClientAction({
+  row,
+  busy,
+  showAsk,
+  onAsk,
+  onRedo,
+  onRelaunch,
+}: {
+  row: { action: string | null; button: string | null; filePath: string | null };
+  busy: boolean;
+  showAsk: boolean;
+  onAsk: () => void;
+  onRedo: () => void;
+  onRelaunch: () => void;
+}) {
+  const className = "shrink-0 text-sm font-semibold underline decoration-[var(--admin-gold)] underline-offset-4 disabled:opacity-50";
+  if (row.action === "ouvrir" && row.filePath) {
+    return (
+      <FileOpenLink path={row.filePath} className={className}>
+        {row.button}
+      </FileOpenLink>
+    );
+  }
+  if (row.action === "passeport") {
+    return (
+      <Link href="/mon-compte/profil/documents" className={className}>
+        Ajouter le passeport
+      </Link>
+    );
+  }
+  if (row.action === "relancer") {
+    return (
+      <button type="button" disabled={busy} onClick={onRelaunch} className={className}>
+        Relancer
+      </button>
+    );
+  }
+  if (showAsk) {
+    return (
+      <button type="button" disabled={busy} onClick={onAsk} className={className}>
+        Demander
+      </button>
+    );
+  }
+  if (row.action === "refaire" || row.action === "renouveler") {
+    return (
+      <button type="button" disabled={busy} onClick={onRedo} className={className}>
+        Refaire
+      </button>
+    );
+  }
+  return null;
+}
+
+function QuietField({ label, value, onChange }: { label: string; value: string; onChange: (value: string) => void }) {
+  return (
+    <label className="grid gap-1.5 text-xs text-muted">
+      {label}
+      <input
+        className="min-h-11 rounded-2xl border border-[#e5e3dc] bg-white px-3 text-sm text-[var(--admin-navy)] outline-none"
+        value={value}
+        onChange={(event) => onChange(event.target.value)}
+      />
+    </label>
   );
 }
 

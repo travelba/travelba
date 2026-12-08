@@ -54,12 +54,12 @@ test("TB-2026-0033 : 2 voyageurs prêts sur 4, pas 100 %", () => {
   assert.equal(board.headline, "2 voyageurs sur 4 prêts");
   const byId = new Map(board.rows.map((row) => [row.travelerId, row]));
   assert.equal(byId.get("simon")?.status, "non_demande");
-  assert.equal(byId.get("simon")?.button, "Demander pour ce voyageur");
+  assert.equal(byId.get("simon")?.button, "Demander");
   assert.equal(byId.get("lisa")?.status, "non_demande");
   assert.equal(byId.get("leoh")?.status, "pret");
   assert.match(byId.get("leoh")?.phrase || "", /Valable jusqu’au/);
-  assert.equal(byId.get("leoh")?.button, "Ouvrir l’ETA de Leoh");
-  assert.equal(byId.get("ezra")?.button, "Ouvrir l’ETA de Ezra");
+  assert.equal(byId.get("leoh")?.button, "Voir l’ETA");
+  assert.equal(byId.get("ezra")?.button, "Voir l’ETA");
   assert.equal(formalityProgress(["pret", "pret", "non_demande", "non_demande"]).percent, 50);
 });
 
@@ -77,7 +77,7 @@ test("refus, expiration avant le retour, passeport manquant, relance après 3 jo
     stored: { status: "refuse", refusal_reason: "Dossier incomplet" },
   });
   assert.equal(refused.status, "refuse");
-  assert.equal(refused.button, "Refaire la demande");
+  assert.equal(refused.button, "Refaire");
 
   const expired = travelerFormality({
     travelerId: "simon",
@@ -91,7 +91,7 @@ test("refus, expiration avant le retour, passeport manquant, relance après 3 jo
     requestAccepted: true,
   });
   assert.equal(expired.status, "expire");
-  assert.equal(expired.button, "Renouveler");
+  assert.equal(expired.button, "Refaire");
 
   const missing = travelerFormality({
     travelerId: "noa",

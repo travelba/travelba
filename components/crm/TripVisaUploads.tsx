@@ -20,6 +20,7 @@ export function TripVisaUploads({
   entries,
   hideTitle = false,
   hideList = false,
+  quiet = false,
 }: {
   variant: "admin" | "client";
   bookingId: string;
@@ -31,6 +32,8 @@ export function TripVisaUploads({
   hideTitle?: boolean;
   /** Dépôt seul, sans la liste « En attente ». */
   hideList?: boolean;
+  /** Sans la phrase d’explication. */
+  quiet?: boolean;
 }) {
   const router = useRouter();
   const preview = useClientPreview();
@@ -73,9 +76,11 @@ export function TripVisaUploads({
         {hideTitle ? null : (
           <p className="text-sm font-semibold text-[var(--admin-navy)]">Visas reçus</p>
         )}
-        <p className="text-xs text-muted">
-          Déposez un ou plusieurs visas, même ceux arrivés par e-mail. Nous les attribuons au voyageur.
-        </p>
+        {quiet ? null : (
+          <p className="text-xs text-muted">
+            Déposez un ou plusieurs visas, même ceux arrivés par e-mail. Nous les attribuons au voyageur.
+          </p>
+        )}
       </div>
       <label className="flex cursor-pointer flex-col items-center justify-center rounded-2xl border border-dashed border-[var(--admin-gold)] bg-[#faf9f6] px-4 py-5 text-center">
         <span className="text-sm font-semibold text-[var(--admin-navy)]">

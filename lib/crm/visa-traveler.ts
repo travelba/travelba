@@ -200,21 +200,21 @@ export function travelerFormality(input: {
   const validUntil = covering?.expires || null;
   const shortName = formalityShortName(input.country);
   let phrase = "Ce voyageur n’a pas encore de demande.";
-  let button: string | null = "Demander pour ce voyageur";
+  let button: string | null = "Demander";
   let action: FormalityTravelerView["action"] = "demander";
   if (status === "pret") {
     phrase = validUntil ? `Valable jusqu’au ${dated(validUntil)}` : "Autorisation prête.";
-    button = covering ? `Ouvrir l’${shortName} de ${firstName}` : null;
+    button = covering ? `Voir l’${shortName}` : null;
     action = covering ? "ouvrir" : null;
   } else if (status === "expire") {
     phrase = short && short.expires && short.expires >= input.on ? "L’autorisation expire avant le retour." : "L’autorisation est expirée.";
-    button = "Renouveler";
+    button = "Refaire";
     action = "renouveler";
   } else if (status === "refuse") {
     phrase = stored?.refusal_reason?.trim()
       ? scrubRefusal(stored.refusal_reason) || "La demande a été refusée."
       : "La demande a été refusée.";
-    button = "Refaire la demande";
+    button = "Refaire";
     action = "refaire";
   } else if (status === "document_manquant") {
     phrase = "Ajoutez le passeport pour lancer la demande.";
@@ -268,6 +268,12 @@ export function formalityProgressCopy(ready: number, total: number) {
   const people = total > 1 ? "voyageurs" : "voyageur";
   const adjective = ready > 1 ? "prêts" : "prêt";
   return `${ready} ${people} sur ${total} ${adjective}`;
+}
+
+/** Compteur court de la carte client. */
+export function formalityCountCopy(ready: number, total: number) {
+  const adjective = ready > 1 || ready === 0 ? "prêts" : "prêt";
+  return `${ready} sur ${total} ${adjective}`;
 }
 
 export type FormalityBoardTraveler = {
