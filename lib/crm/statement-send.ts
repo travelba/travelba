@@ -14,13 +14,13 @@ import { sendWhatsappSession } from "./whatsapp-session";
 
 export { STATEMENT_FILENAME };
 
-export function statementPdfResponse(pdf: Uint8Array, filename?: string | null) {
+export function statementPdfResponse(pdf: Uint8Array, filename?: string | null, options?: { inline?: boolean }) {
   const name = (filename || "").trim() || STATEMENT_FILENAME;
   return new NextResponse(Buffer.from(pdf), {
     status: 200,
     headers: {
       "Content-Type": "application/pdf",
-      "Content-Disposition": statementContentDisposition(name),
+      "Content-Disposition": statementContentDisposition(name, options?.inline === true),
       "Cache-Control": "private, no-store",
       "X-Content-Type-Options": "nosniff",
     },

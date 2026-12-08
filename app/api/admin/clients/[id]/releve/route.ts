@@ -2,18 +2,22 @@ import { NextResponse } from "next/server";
 import { jsonError, requireStaff } from "@/lib/crm/auth";
 import { customerStatementPdf, sendAccountStatement } from "@/lib/crm/statement-dispatch";
 import { statementPdfResponse } from "@/lib/crm/statement-send";
+import { statementWantsView } from "@/lib/crm/statement-filename";
 
 export const runtime = "nodejs";
 
 type Ctx = { params: Promise<{ id: string }> };
 
-export async function GET(_request: Request, ctx: Ctx) {
+export async function GET(request: Request, ctx: Ctx) {
   const auth = await requireStaff();
   if (auth instanceof NextResponse) return auth;
   const { id } = await ctx.params;
-  const loaded = await customerStatementPdf(auth.supabase, id, "staff");
+  const voir = statementWantsView(request.url);
+  const loaded = await customerStatementPdf(auth.supabase, id, "staff", new Date(), undefined, null, {
+    reconcile: !voir,
+  });
   if (!loaded.ok) return jsonError(loaded.message, loaded.httpStatus);
-  return statementPdfResponse(loaded.pdf, loaded.filename);
+  return statementPdfResponse(loaded.pdf, loaded.filename, { inline: voir });
 }
 
 export async function POST(_request: Request, ctx: Ctx) {

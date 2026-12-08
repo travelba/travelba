@@ -149,10 +149,32 @@ function asciiFallback(value: string) {
 }
 
 /** `filename` ASCII, `filename*` UTF-8. Les accents restent dans le nom réel. */
-export function statementContentDisposition(filename: string) {
+export function statementContentDisposition(filename: string, inline = false) {
   const unicode = filename.normalize("NFC").replace(/[\r\n"\\]/g, "").slice(0, MAX_FILENAME);
   const ascii = asciiFallback(unicode).replace(/["\\]/g, "").trim() || "Releve de compte TBA.pdf";
-  return `attachment; filename="${ascii}"; filename*=UTF-8''${encodeURIComponent(unicode)}`;
+  const kind = inline ? "inline" : "attachment";
+  return `${kind}; filename="${ascii}"; filename*=UTF-8''${encodeURIComponent(unicode)}`;
+}
+
+/** Lien d’aperçu : le même PDF, affiché dans l’onglet. Aucun envoi. */
+export function statementViewHref(endpoint: string) {
+  const raw = endpoint.trim();
+  if (!raw.startsWith("/") || raw.startsWith("//")) return "";
+  const hashAt = raw.indexOf("#");
+  const base = hashAt >= 0 ? raw.slice(0, hashAt) : raw;
+  const [path, query = ""] = base.split("?");
+  const params = new URLSearchParams(query);
+  params.set("voir", "1");
+  return `${path}?${params.toString()}`;
+}
+
+/** Vrai seulement pour l’ouverture dans l’onglet. Le téléchargement reste une pièce jointe. */
+export function statementWantsView(requestUrl: string) {
+  try {
+    return new URL(requestUrl).searchParams.get("voir") === "1";
+  } catch {
+    return false;
+  }
 }
 
 /** Le bouton lit `filename*` pour garder les accents, puis le repli ASCII. */

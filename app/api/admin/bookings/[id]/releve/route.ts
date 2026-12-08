@@ -2,6 +2,7 @@ import { NextResponse } from "next/server";
 import { jsonError, requireStaff } from "@/lib/crm/auth";
 import { customerStatementPdf, sendAccountStatement, type StatementBooking } from "@/lib/crm/statement-dispatch";
 import { statementPdfResponse } from "@/lib/crm/statement-send";
+import { statementWantsView } from "@/lib/crm/statement-filename";
 
 export const runtime = "nodejs";
 
@@ -33,15 +34,18 @@ async function bookingOf(
 }
 
 /** PDF du relevé de ce dossier. Le relevé du compte entier reste sur la fiche. */
-export async function GET(_request: Request, ctx: Ctx) {
+export async function GET(request: Request, ctx: Ctx) {
   const auth = await requireStaff();
   if (auth instanceof NextResponse) return auth;
   const { id } = await ctx.params;
   const found = await bookingOf(auth.supabase, id);
   if ("error" in found) return jsonError(found.error, found.status);
-  const loaded = await customerStatementPdf(auth.supabase, found.payerId, "staff", new Date(), undefined, found.booking);
+  const voir = statementWantsView(request.url);
+  const loaded = await customerStatementPdf(auth.supabase, found.payerId, "staff", new Date(), undefined, found.booking, {
+    reconcile: !voir,
+  });
   if (!loaded.ok) return jsonError(loaded.message, loaded.httpStatus);
-  return statementPdfResponse(loaded.pdf, loaded.filename);
+  return statementPdfResponse(loaded.pdf, loaded.filename, { inline: voir });
 }
 
 /** Envoi WhatsApp du relevé de ce dossier. Rien ne part sans ce clic. */
