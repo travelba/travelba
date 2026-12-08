@@ -8,7 +8,7 @@ import { littleEmperorsConfigured } from "@/lib/crm/little-emperors";
 import { ratehawkSearchEnabled, loadRatehawkConfig } from "@/lib/crm/ratehawk/config";
 import { completeQuery } from "@/lib/crm/ratehawk/search";
 import { resolveCanonical, type CanonicalMemory, type CanonicalRecord, type CatalogHotel, type SupplierLinkRecord } from "./canonical";
-import { applyHotelName } from "./hotel-name-search";
+import { applyHotelName, matchCanonicalByName } from "./hotel-name-search";
 import { searchExpediaCatalog } from "./expedia-search";
 import { littleEmperorsRatesEnabled, searchLittleEmperorsRates } from "./little-emperors-provider";
 import { chooseMatch, cityMatchKey, matchHotels, type MatchPlace } from "./matching";
@@ -545,6 +545,7 @@ async function searchRatehawk(input: UnifiedHotelSearchInput): Promise<ProviderS
       regionId,
       coords,
       hids,
+      signal: input.signal,
     },
     {
       timeoutSeconds: Math.min(100, Math.max(1, Math.ceil((input.timeoutMs ?? UNIFIED_PROVIDER_TIMEOUT_MS) / 1000))),
@@ -639,6 +640,14 @@ export async function searchUnifiedHotels(input: UnifiedHotelSearchInput, deps: 
   });
 
   const grouped = groupRatesByCanonical(rates, memory);
+  if (query.restrictToIds && query.hotelName) {
+    const present = new Set(grouped.hotels.map((hotel) => hotel.canonical.id));
+    const city = query.city || query.destination || "";
+    for (const row of matchCanonicalByName(query.hotelName, memory.canonicals, city)) {
+      if (present.has(row.id)) continue;
+      grouped.hotels.push({ canonical: row, providers: [], rates: [], lien: "confirme" });
+    }
+  }
   const remembered = [...grouped.confirmedLinks, ...grouped.proposedLinks].filter(supplierLinkCanBeStored);
   let consignation: string | null = null;
   if (remembered.length && deps.persist) {

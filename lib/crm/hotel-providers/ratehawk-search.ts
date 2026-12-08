@@ -49,6 +49,7 @@ export type RatehawkAdapterQuery = {
   radius?: number | null;
   hids?: number[];
   memory?: CanonicalMemory;
+  signal?: AbortSignal;
   facts?: ReadonlyMap<number, RatehawkListedFact>;
 };
 
@@ -323,7 +324,10 @@ export async function searchRatehawkRates(
   try {
     const found = await runSearch(input, body, config, deps.post);
     if (!found.ok) return found;
-    const facts = await catalogFacts(found.hotels.map((hotel) => hotel.hid), input.facts, deps.loadCatalogFacts);
+    const hids = found.hotels.map((hotel) => hotel.hid).slice(0, 300);
+    const facts = input.signal?.aborted
+      ? input.facts
+      : await catalogFacts(hids, input.facts, deps.loadCatalogFacts);
     const mapped = mapHotels(found.hotels, found.raw, { ...input, facts }, memory);
     return { ok: true, enabled: true, rates: mapped.rates, memory: mapped.memory };
   } catch {

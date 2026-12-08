@@ -411,6 +411,22 @@ test("la recherche par nom interroge les identifiants de la fiche, pas toute la 
   assert.deepEqual(result.hotels[0]?.providers, ["little_emperors", "ratehawk", "expedia"]);
   const untouched = applyHotelName(query, memory());
   assert.equal(untouched.restrictToIds, undefined);
+
+  const quiet = await searchUnifiedHotels(query, {
+    enabled: () => true,
+    memory: memory({
+      canonicals: [ritz],
+      links: [link({ provider: "little_emperors", providerHotelId: "42", status: "confirmed" })],
+    }),
+    providers: [
+      runner("little_emperors", async () => ({ rates: [] })),
+      runner("ratehawk", async () => ({ rates: [] })),
+      runner("expedia", async () => ({ rates: [] })),
+    ],
+  });
+  assert.equal(quiet.hotels.length, 1);
+  assert.equal(quiet.hotels[0]?.canonical.name, "Ritz Paris");
+  assert.equal(quiet.hotels[0]?.rates.length, 0);
 });
 
 test("la route agence est coupée par défaut et le parcours client ne la lit pas", () => {
