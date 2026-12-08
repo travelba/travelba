@@ -9,6 +9,7 @@ import { aiGatewayConfigured } from "@/lib/crm/ingest-types";
 import { frenchPassportTrip } from "@/lib/crm/visa-trip";
 import { formalitiesReadyToFile, readEstaAnswers, type ClientVisaStep, type EstaAnswers } from "@/lib/crm/visa-flow";
 import { fileReadyFormalities } from "@/lib/crm/formality-ready";
+import { loadVisaTravelerRows } from "@/lib/crm/visa-traveler-write";
 import { pliantConfigured } from "@/lib/crm/pliant";
 import { pliantCardForBooking, pliantSpendsForCards, withPliantSpendBookings } from "@/lib/crm/pliant-card-run";
 import { piecesActives } from "@/lib/crm/dossier-piece";
@@ -241,6 +242,7 @@ async function loadDossierCostFace(booking: CrmBooking, items: CrmBookingItem[])
 async function filedVisaRequests(
   supabase: Parameters<typeof fileReadyFormalities>[0],
   bookingId: string,
+  partyIds: string[],
   rows: {
     id?: string;
     country: string;
@@ -259,6 +261,7 @@ async function filedVisaRequests(
       documents,
       bookingId,
       on: todayIsoDate(),
+      partyIds,
     })
   );
   if (ready.size) {
@@ -428,6 +431,7 @@ export async function loadAdminBookingCritical(input: {
     visaRequests: await filedVisaRequests(
       supabase,
       id,
+      bookingTravelers.map((traveler) => traveler.id),
       (first.visaRows.data || []) as {
         id?: string;
         country: string;
@@ -440,6 +444,7 @@ export async function loadAdminBookingCritical(input: {
       }[],
       allIdentity
     ),
+    visaTravelerStatuses: await loadVisaTravelerRows(supabase, id),
     pliantReady: pliantConfigured(),
     shareUrl,
     shareCompanions: companionsForShare(bookingTravelers, (first.companions.data || []) as CrmCompanion[]),

@@ -13,7 +13,6 @@ import { ExtrasPanel } from "@/components/crm/ExtrasPanel";
 import { Icon } from "@/components/crm/icons";
 import { ReservationFiles } from "@/components/crm/ReservationFiles";
 import { TripPassportGroup } from "@/components/crm/TripPassportGroup";
-import { ReceivedVisasFold } from "@/components/crm/TripVisaUploads";
 import { VisaSection } from "@/components/crm/VisaSection";
 import { piecesActives } from "@/lib/crm/dossier-piece";
 import { withoutHotelRosterItems } from "@/lib/crm/hotel-contact";
@@ -482,17 +481,7 @@ function ClientScreen({
                 />
               ) : null
             }
-            receivedVisas={
-              <ReceivedVisasFold
-                folded
-                variant="client"
-                bookingId={booking.id}
-                reference={booking.reference}
-                travelers={travelers}
-                documents={identityDocs}
-                entries={formalities.entries}
-              />
-            }
+            receivedVisas={null}
             passports={
               <TripPassportGroup
                 rows={passportRows}

@@ -149,6 +149,7 @@ import { mcpWriteJournalDraft } from "@/lib/crm/mcp-journal";
 import { mcpStaffDenial } from "@/lib/crm/mcp-role";
 import { lireRecherchesHotels } from "@/lib/crm/hotel-activity-run";
 import { lancerFormalite, statutFormalite } from "@/lib/crm/visa-launch";
+import { deposerAutorisationVisa, lireVisaVoyageurs, mettreAJourVisaVoyageur } from "@/lib/crm/visa-traveler-mcp";
 import { marquerFormalitePrete } from "@/lib/crm/formality-ready";
 import { setHotelCourrierClass } from "@/lib/crm/hotel-courrier-classify";
 import { moveHotelCourrier } from "@/lib/crm/hotel-courrier-move";
@@ -176,7 +177,7 @@ import { societeDepense } from "@/lib/crm/mcp-expense-company";
 import { attachPostedCredit, payerKindFromInput } from "@/lib/crm/attach-credit";
 
 /** Plafond = nombre d’outils. Le relever dans le même changement qu’un outil nouveau. */
-export const MCP_TOOL_CAP = 177;
+export const MCP_TOOL_CAP = 180;
 
 async function attachCreditFromRegistry(args: Record<string, unknown>) {
   const id = [args.id, args.mouvement_id].find((value) => typeof value === "string" && value.trim());
@@ -2777,7 +2778,7 @@ export const MCP_TOOLS: ToolDef[] = [
     write: true,
     selfJournal: true,
     description:
-      "Lance une formalité à la place du client (ETA-IL, ESTA, ETA Royaume-Uni), comme le bouton du dossier. dossier_id ou reference, pays, voyageurs (voyageur_id, tous si omis), reponses (adresse, emploi, pays_visites, refus — les mêmes champs que le client ; Israël n’en a pas). Sans confirmer, renvoie le prix, les frais d’État et ce qui manque : rien n’est lancé. confirmer true active le visa si besoin et démarre le même parcours que la confirmation du client. Si la demande de ce pays est déjà lancée et que voyageurs contient des personnes qu’elle ne couvre pas, elles sont ajoutées : l’étape, les réponses, le paiement et les pièces des voyageurs déjà traités ne changent pas. Aucun message. Les voyageurs déjà couverts restent refusés (« Le parcours est déjà lancé »). Le client voit le suivi. L’auteur est le membre, ou le jeton. Le remplissage du portail et le paiement restent à l’écran.",
+      "Lance une formalité à la place du client (ETA-IL, ESTA, ETA Royaume-Uni), comme le bouton du dossier. dossier_id ou reference, pays, voyageurs (voyageur_id, tous si omis), reponses (adresse, emploi, pays_visites, refus — les mêmes champs que le client ; Israël n’en a pas). Sans confirmer, renvoie le prix, les frais d’État et ce qui manque : rien n’est lancé. confirmer true active le visa si besoin et démarre le même parcours que la confirmation du client. Si la demande de ce pays est déjà lancée et que voyageurs contient des personnes qu’elle ne couvre pas, elles sont ajoutées : l’étape, les réponses, le paiement et les pièces des voyageurs déjà traités ne changent pas. Le forfait de 25 € ne compte que les voyageurs ajoutés. Aucun nouveau paiement Pliant pour les autres. Le remplissage du portail, s’il est encore en préparation, ne concerne que les ajoutés. Aucun message. Les voyageurs déjà couverts restent refusés (« Le parcours est déjà lancé »), sauf refus ou expiration : mettre_a_jour_visa_voyageur. Le client voit le suivi par voyageur. L’auteur est le membre, ou le jeton. Le paiement Pliant reste à l’écran.",
     input: {
       dossier_id: z.string().trim().max(80).optional().describe("Identifiant du dossier"),
       reference: z.string().trim().max(80).optional().describe("Référence du dossier"),
@@ -3344,6 +3345,53 @@ export const MCP_TOOLS: ToolDef[] = [
       confirmer: confirmOpt,
     },
     run: (args: ToolArgs) => marquerFormalitePrete(args),
+  },
+  {
+    name: "lire_visa_voyageurs",
+    description:
+      "Lit le statut de formalité de chaque voyageur d’un dossier (dossier_id ou reference, pays facultatif). Pour chacun : prénom, statut (non_demande, en_cours, pret, refuse, expire, document_manquant), phrase, date d’envoi, relances, qui a relancé, quatre derniers caractères de la référence. Pas de nationalité, pas de numéro de passeport, pas de numéro complet.",
+    input: {
+      dossier_id: z.string().trim().max(80).optional(),
+      reference: z.string().trim().max(80).optional(),
+      pays: z.string().trim().max(40).optional().describe("Israël, États-Unis, Royaume-Uni, ou IL, US, GB"),
+    },
+    run: (args) => lireVisaVoyageurs(args),
+  },
+  {
+    name: "mettre_a_jour_visa_voyageur",
+    write: true,
+    selfJournal: true,
+    description:
+      "Met à jour le statut d’un voyageur sur une formalité. dossier_id ou reference, pays, voyageur_id, statut (non_demande, en_cours, pret, refuse, expire, document_manquant). envoyee_le (aaaa-mm-jj), reference (seuls les 4 derniers caractères sont gardés), motif si refus, decision (pret, refuse ou expire), payee true marque la demande payée sans nouveau paiement Pliant. Sans confirmer, aperçu. confirmer true écrit. Aucun WhatsApp. Aucun numéro complet n’est renvoyé.",
+    input: {
+      dossier_id: z.string().trim().max(80).optional(),
+      reference: z.string().trim().max(80).optional(),
+      pays: z.string().trim().max(40),
+      voyageur_id: z.string().trim().max(80),
+      statut: z.enum(["non_demande", "en_cours", "pret", "refuse", "expire", "document_manquant"]).optional(),
+      decision: z.enum(["pret", "refuse", "expire"]).optional(),
+      envoyee_le: z.string().trim().max(10).optional(),
+      reference_externe: z.string().trim().max(40).optional().describe("Référence officielle. Seuls les 4 derniers caractères sont gardés"),
+      motif: z.string().trim().max(240).optional(),
+      payee: z.boolean().optional(),
+      confirmer: z.boolean().optional(),
+    },
+    run: (args) => mettreAJourVisaVoyageur(args),
+  },
+  {
+    name: "deposer_autorisation_visa",
+    write: true,
+    description:
+      "Rattache une pièce déjà déposée (document_id) comme autorisation d’un voyageur. dossier_id ou reference, pays, voyageur_id. La pièce reste masquée : visible_to_client n’est pas passé à vrai. Sans confirmer, aperçu. confirmer true écrit le rattachement et le statut prêt, ou expiré si la date est dépassée ou avant le retour. Aucun WhatsApp. Aucun numéro n’est renvoyé.",
+    input: {
+      dossier_id: z.string().trim().max(80).optional(),
+      reference: z.string().trim().max(80).optional(),
+      pays: z.string().trim().max(40),
+      voyageur_id: z.string().trim().max(80),
+      document_id: z.string().trim().max(80),
+      confirmer: z.boolean().optional(),
+    },
+    run: (args) => deposerAutorisationVisa(args),
   },
   {
     name: "ratehawk",

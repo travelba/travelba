@@ -9,6 +9,7 @@ import { McpWriteError } from "@/lib/crm/mcp-write";
 import { travelerDisplayName } from "@/lib/crm/trip-documents";
 import type { CrmBooking, CrmBookingItem, CrmBookingTraveler, CrmCompanion, CrmCustomer, CrmTravelDocument } from "@/lib/crm/types";
 import { openAcceptedVisa } from "@/lib/crm/visa-accept";
+import { chargeAddedVisaTravelers, markTravelersInProgress } from "@/lib/crm/visa-traveler-write";
 import {
   formalityName,
   clientVisaStepLabel,
@@ -127,13 +128,32 @@ export async function launchVisaForAgency(
       .eq("booking_id", b.id)
       .eq("country", input.country);
     if (error) return { ok: false as const, error: "Les voyageurs n’ont pas pu être ajoutés." };
+    const added = party.filter((row) => decision.addedIds.includes(row.id));
+    try {
+      await chargeAddedVisaTravelers(supabase, {
+        booking: b,
+        items: (items || []) as CrmBookingItem[],
+        travelers: party,
+        holder: customer as CrmCustomer,
+        companions: (companions || []) as CrmCompanion[],
+        added,
+      });
+      await markTravelersInProgress(supabase, {
+        bookingId: b.id,
+        customerId: b.customer_id,
+        country: input.country,
+        travelerIds: decision.addedIds,
+      });
+    } catch (err) {
+      return { ok: false as const, error: readableFailure(err) };
+    }
     const authorName = input.author.name.trim() || "l’agence";
     await recordAgencyJournal({
       staffId: input.author.staffId,
       action: "update",
       entityType: "dossier",
       entityId: b.id,
-      summary: `${formalityName(input.country)} : voyageurs ajoutés. Le parcours déjà lancé n’est pas réinitialisé.`.slice(0, 500),
+      summary: `${formalityName(input.country)} : voyageurs ajoutés. Le parcours déjà lancé n’est pas réinitialisé. Le forfait ne compte que les voyageurs ajoutés.`.slice(0, 500),
       path: input.path,
     });
     return {
@@ -142,7 +162,8 @@ export async function launchVisaForAgency(
       complement: true as const,
       country: input.country,
       step: decision.step,
-      fillIsrael: false as const,
+      fillIsrael: input.country === "IL" && (priorRow?.step || "preparation") === "preparation",
+      fillTravelerIds: decision.addedIds,
       author: authorName,
       preview: decision.preview,
     };
@@ -170,6 +191,12 @@ export async function launchVisaForAgency(
       enforceWindow: false,
       launchedBy: { staffId: input.author.staffId, name: authorName },
     });
+    await markTravelersInProgress(supabase, {
+      bookingId: b.id,
+      customerId: b.customer_id,
+      country: input.country,
+      travelerIds: decision.travelerIds,
+    });
     await recordAgencyJournal({
       staffId: input.author.staffId,
       action: "create",
@@ -186,6 +213,7 @@ export async function launchVisaForAgency(
       country: input.country,
       step: decision.step,
       fillIsrael: decision.fillIsrael,
+      fillTravelerIds: decision.travelerIds,
       author: authorName,
       preview,
     };

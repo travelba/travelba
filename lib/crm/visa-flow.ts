@@ -218,12 +218,15 @@ export function coveredAuthorizationsReady(input: {
 export function derivedFormalityStep(input: {
   step: ClientVisaStep;
   travelerIds: string[];
+  /** Voyageurs du dossier. S’ils sont indiqués, la pièce n’est prête que lorsqu’ils ont tous la leur. */
+  partyIds?: string[];
   country: string;
   bookingId?: string | null;
   documents: AuthorizationStamp[];
   on: string;
 }): ClientVisaStep {
-  if (coveredAuthorizationsReady(input)) return "piece";
+  const travelerIds = input.partyIds?.length ? input.partyIds : input.travelerIds;
+  if (coveredAuthorizationsReady({ ...input, travelerIds })) return "piece";
   if (input.step === "piece" && authorizationExists(input.documents, input)) return "preparation";
   return input.step;
 }
@@ -232,6 +235,7 @@ export function derivedFormalityStep(input: {
 export function clientFormalityCopy(input: {
   step: ClientVisaStep;
   travelerIds: string[];
+  partyIds?: string[];
   country: string;
   bookingId?: string | null;
   documents: AuthorizationStamp[];
@@ -256,18 +260,23 @@ export function clientFormalityCopy(input: {
   );
 }
 
-/** Demandes à passer en Pièce : chaque voyageur couvert a sa pièce, le refus et la pièce déjà close restent. */
+/**
+ * Demandes à passer en Pièce : tous les voyageurs du dossier ont une pièce valable.
+ * Le refus et la pièce déjà close restent. Une demande qui n’en couvre qu’une partie ne passe pas.
+ */
 export function formalitiesReadyToFile(input: {
   requests: { id: string; country: string; status?: string | null; step?: string | null; traveler_ids?: string[] | null }[];
   documents: AuthorizationStamp[];
   bookingId: string;
   on: string;
+  partyIds: string[];
 }) {
   return input.requests
     .filter((row) => {
       if (row.status === "refuse" || row.status === "piece" || row.step === "piece") return false;
+      if (!input.partyIds.length) return false;
       return coveredAuthorizationsReady({
-        travelerIds: row.traveler_ids || [],
+        travelerIds: input.partyIds,
         country: row.country,
         bookingId: input.bookingId,
         documents: input.documents,
