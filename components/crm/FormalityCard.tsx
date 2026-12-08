@@ -5,6 +5,7 @@ import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { CLIENT_PREVIEW_NOTE, useClientPreview } from "@/components/account/client-preview";
 import { BusyBar } from "@/components/crm/BusyBar";
+import { Icon } from "@/components/crm/icons";
 import { FileOpenLink } from "@/components/crm/FileOpen";
 import { TripVisaUploads } from "@/components/crm/TripVisaUploads";
 import { todayIsoDate } from "@/lib/crm/money";
@@ -252,27 +253,55 @@ export function FormalityCard({
 
   if (variant === "client") {
     const confirmOpen = Boolean(openId);
+    const names = new Map(travelers.map((traveler) => [traveler.id, personName(traveler)]));
     return (
-      <article className="rounded-[1.35rem] bg-white px-5 py-7 text-[var(--admin-navy)]">
-        <h2 className="font-display text-lg font-semibold">Visas {countryName}</h2>
-        <p className="mt-2 text-sm text-muted">{formalityCountCopy(board.ready, board.total)}</p>
-        <ul className="mt-8 space-y-5">
+      <article className="rounded-[1.35rem] bg-white px-5 py-6 text-[var(--admin-navy)] ring-1 ring-[#e5e3dc]">
+        <div className="flex items-start justify-between gap-4">
+          <div>
+            <h2 className="font-display text-lg font-semibold">Visas {countryName}</h2>
+            <p className="mt-0.5 text-sm text-muted">{formalityName(country)}</p>
+          </div>
+          <p className="pt-1 text-sm font-medium">{formalityCountCopy(board.ready, board.total)}</p>
+        </div>
+        <div
+          className="mt-3 h-1 overflow-hidden rounded-full bg-[#e5e3dc]"
+          role="progressbar"
+          aria-valuemin={0}
+          aria-valuemax={100}
+          aria-valuenow={board.percent}
+          aria-label={formalityCountCopy(board.ready, board.total)}
+        >
+          <div className="h-full rounded-full bg-[var(--admin-gold)]" style={{ width: `${board.percent}%` }} />
+        </div>
+        <div className="mt-4 hidden grid-cols-[minmax(0,1.15fr)_6.5rem_minmax(0,1.2fr)_auto] gap-3 px-1 text-[11px] font-semibold tracking-wide text-muted uppercase min-[480px]:grid">
+          <span>Voyageur</span>
+          <span>Statut</span>
+          <span>Détail</span>
+          <span className="text-right">Action</span>
+        </div>
+        <ul className="mt-1 border-t border-[#e5e3dc]">
           {board.rows.map((row) => {
             const showAsk = row.action === "demander" && !groupMissing;
             return (
-              <li key={row.travelerId} className="flex items-center justify-between gap-4">
-                <span className="flex min-w-0 items-center gap-3">
-                  <span className="truncate text-sm">{row.firstName}</span>
-                  <span className="shrink-0 text-xs text-muted">{clientPill(row.status)}</span>
-                </span>
-                <ClientAction
-                  row={row}
-                  busy={busy !== null}
-                  showAsk={showAsk}
-                  onAsk={() => openConfirm(row.travelerId)}
-                  onRedo={() => openConfirm(row.travelerId)}
-                  onRelaunch={() => void relaunch(row.travelerId)}
-                />
+              <li
+                key={row.travelerId}
+                className="grid grid-cols-1 items-center gap-2 border-b border-[#e5e3dc] py-3.5 min-[480px]:grid-cols-[minmax(0,1.15fr)_6.5rem_minmax(0,1.2fr)_auto] min-[480px]:gap-3"
+              >
+                <div className="flex items-center justify-between gap-3 min-[480px]:contents">
+                  <span className="min-w-0 truncate text-sm font-medium">{names.get(row.travelerId) || row.firstName}</span>
+                  <StatusPill status={row.status} />
+                </div>
+                <p className="text-sm text-muted">{clientDetail(row)}</p>
+                <div className="justify-self-end">
+                  <ClientAction
+                    row={row}
+                    busy={busy !== null}
+                    showAsk={showAsk}
+                    onAsk={() => openConfirm(row.travelerId)}
+                    onRedo={() => openConfirm(row.travelerId)}
+                    onRelaunch={() => void relaunch(row.travelerId)}
+                  />
+                </div>
               </li>
             );
           })}
@@ -286,7 +315,7 @@ export function FormalityCard({
               setPicked(missing.map((row) => row.travelerId));
               setOpenId("groupe");
             }}
-            className="mt-8 text-sm font-semibold underline decoration-[var(--admin-gold)] underline-offset-4"
+            className="mt-5 inline-flex min-h-11 w-full items-center justify-center rounded-full bg-[var(--admin-navy)] px-4 text-sm font-semibold text-[#faf9f6] disabled:opacity-50"
           >
             Demander pour les voyageurs manquants
           </button>
@@ -319,7 +348,7 @@ export function FormalityCard({
                       }
                       className="h-4 w-4 accent-[var(--admin-navy)]"
                     />
-                    {givenName(traveler)}
+                    {personName(traveler)}
                   </label>
                 </li>
               ))}
@@ -513,13 +542,46 @@ export function FormalityCard({
   );
 }
 
-function clientPill(status: TravelerFormalityStatus) {
-  if (status === "pret") return "Prêt";
-  if (status === "en_cours") return "En cours";
-  if (status === "refuse") return "Refusé";
-  if (status === "expire") return "Expiré";
-  if (status === "document_manquant") return "Passeport";
-  return "Manque";
+function personName(traveler: CrmBookingTraveler) {
+  const name = [traveler.first_name, traveler.last_name].filter((part) => part?.trim()).join(" ").trim();
+  return name || travelerDisplayName(traveler);
+}
+
+function numericDate(value: string, withYear: boolean) {
+  const iso = value.slice(0, 10);
+  const [year, month, day] = iso.split("-");
+  if (!year || !month || !day) return "";
+  return withYear ? `${day}/${month}/${year}` : `${Number(day)}/${month}`;
+}
+
+function clientDetail(row: { status: TravelerFormalityStatus; validUntil: string | null; sentAt: string | null }) {
+  if (row.status === "pret" && row.validUntil) return `Valable jusqu’au ${numericDate(row.validUntil, true)}`;
+  if (row.status === "pret") return "Autorisation prête";
+  if (row.status === "en_cours" && row.sentAt) return `Envoyée le ${numericDate(row.sentAt, false)}`;
+  if (row.status === "en_cours") return "Demande en cours";
+  if (row.status === "refuse") return "Demande refusée";
+  if (row.status === "expire") return "Expire avant le retour";
+  if (row.status === "document_manquant") return "Passeport manquant";
+  return "Pas encore demandée";
+}
+
+const CLIENT_PILL: Record<TravelerFormalityStatus, { label: string; icon: string; className: string }> = {
+  pret: { label: "Prêt", icon: "check", className: "bg-emerald-50 text-emerald-800" },
+  en_cours: { label: "En cours", icon: "timer", className: "bg-amber-50 text-amber-900" },
+  non_demande: { label: "Manque", icon: "close", className: "bg-red-50 text-red-800" },
+  document_manquant: { label: "Manque", icon: "close", className: "bg-red-50 text-red-800" },
+  refuse: { label: "Refusé", icon: "close", className: "bg-red-50 text-red-800" },
+  expire: { label: "Expiré", icon: "event", className: "bg-[#f3f1eb] text-[#5c584f]" },
+};
+
+function StatusPill({ status }: { status: TravelerFormalityStatus }) {
+  const pill = CLIENT_PILL[status];
+  return (
+    <span className={`inline-flex h-6 w-fit items-center gap-1 rounded-full px-2 text-[11px] font-semibold ${pill.className}`}>
+      <Icon name={pill.icon} className="h-3 w-3" strokeWidth={2.25} />
+      {pill.label}
+    </span>
+  );
 }
 
 function ClientAction({
@@ -537,7 +599,8 @@ function ClientAction({
   onRedo: () => void;
   onRelaunch: () => void;
 }) {
-  const className = "shrink-0 text-sm font-semibold underline decoration-[var(--admin-gold)] underline-offset-4 disabled:opacity-50";
+  const className =
+    "inline-flex h-9 shrink-0 items-center justify-center rounded-full px-3 text-xs font-semibold text-[var(--admin-navy)] ring-1 ring-[#e5e3dc] disabled:opacity-50";
   if (row.action === "ouvrir" && row.filePath) {
     return (
       <FileOpenLink path={row.filePath} className={className}>
