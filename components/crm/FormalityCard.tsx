@@ -402,7 +402,6 @@ export function FormalityCard({
         <ul className="mt-4 space-y-3">
           {board.rows.map((row) => {
             const draft = draftFor(row.travelerId, row.status);
-            const confirming = openId === row.travelerId;
             return (
               <li key={row.travelerId} className="rounded-xl bg-white/[0.04] p-3 ring-1 ring-white/10">
                 <div className="flex flex-wrap items-center gap-2">
@@ -412,106 +411,14 @@ export function FormalityCard({
                   </span>
                 </div>
                 <p className="mt-1 text-xs leading-snug text-[#faf9f6]/75">{row.phrase}</p>
-                {variant === "admin" ? (
-                  <p className="mt-1 text-[11px] text-[#C5A880]">
-                    {row.sentAt ? `Envoyée le ${row.sentAt.slice(0, 10)}. ` : ""}
-                    {row.relaunchCount
-                      ? `${row.relaunchCount} relance${row.relaunchCount > 1 ? "s" : ""}${row.relaunchedBy === "client" ? ", par le client" : row.relaunchedBy === "agence" ? ", par l’agence" : ""}.`
-                      : "Aucune relance."}
-                    {row.externalRefLast4 ? ` Réf. ····${row.externalRefLast4}.` : ""}
-                  </p>
-                ) : null}
-                {variant === "client" && row.action === "ouvrir" && row.filePath ? (
-                  <FileOpenLink
-                    path={row.filePath}
-                    className="mt-3 inline-flex min-h-11 w-full items-center justify-center rounded-full bg-[#C5A880] px-4 text-sm font-semibold text-[#0B192C]"
-                  >
-                    {row.button}
-                  </FileOpenLink>
-                ) : null}
-                {variant === "client" && row.action === "passeport" ? (
-                  <Link
-                    href="/mon-compte/profil/documents"
-                    className="mt-3 inline-flex min-h-11 w-full items-center justify-center rounded-full bg-[#C5A880] px-4 text-sm font-semibold text-[#0B192C]"
-                  >
-                    Ajouter le passeport
-                  </Link>
-                ) : null}
-                {variant === "client" && row.action === "relancer" ? (
-                  <button
-                    type="button"
-                    disabled={busy !== null}
-                    onClick={() => void relaunch(row.travelerId)}
-                    className="mt-3 inline-flex min-h-11 w-full items-center justify-center rounded-full bg-[#C5A880] px-4 text-sm font-semibold text-[#0B192C] disabled:opacity-50"
-                  >
-                    {busy === row.travelerId ? "Relance…" : "Relancer"}
-                  </button>
-                ) : null}
-                {variant === "client" && (row.action === "demander" || row.action === "refaire" || row.action === "renouveler") ? (
-                  confirming ? (
-                    <div className="mt-3 space-y-3">
-                      {country === "US" ? (
-                        <div className="grid gap-3">
-                          <LightField label="Adresse du séjour aux États-Unis" value={current.usAddress} onChange={(value) => onAnswer?.("usAddress", value)} />
-                          <LightField label="Emploi" value={current.employment} onChange={(value) => onAnswer?.("employment", value)} />
-                          <LightField label="Pays visités" value={current.countriesVisited} onChange={(value) => onAnswer?.("countriesVisited", value)} />
-                          <LightField label="Refus de visa antérieur" value={current.priorRefusal} onChange={(value) => onAnswer?.("priorRefusal", value)} />
-                        </div>
-                      ) : null}
-                      {country === "GB" ? (
-                        <LightField label="Refus de visa antérieur" value={current.priorRefusal} onChange={(value) => onAnswer?.("priorRefusal", value)} />
-                      ) : null}
-                      <p className="text-sm leading-snug text-[#faf9f6]/90">{quote}</p>
-                      <ul className="space-y-2">
-                        {travelers.map((traveler) => (
-                          <li key={traveler.id}>
-                            <label className="flex min-h-11 items-center gap-2 text-sm">
-                              <input
-                                type="checkbox"
-                                checked={picked.includes(traveler.id)}
-                                onChange={() =>
-                                  setPicked((prev) =>
-                                    prev.includes(traveler.id) ? prev.filter((id) => id !== traveler.id) : [...prev, traveler.id]
-                                  )
-                                }
-                                className="h-4 w-4 accent-[#C5A880]"
-                              />
-                              {givenName(traveler)}
-                            </label>
-                          </li>
-                        ))}
-                      </ul>
-                      <button
-                        type="button"
-                        disabled={busy !== null || !ready || picked.length < 1}
-                        onClick={() => void confirm()}
-                        className="inline-flex min-h-11 w-full items-center justify-center rounded-full bg-[#C5A880] px-4 text-sm font-semibold text-[#0B192C] disabled:opacity-50"
-                      >
-                        {busy === country ? "Demande en cours…" : "Confirmer"}
-                      </button>
-                      <button
-                        type="button"
-                        disabled={busy !== null}
-                        onClick={() => setOpenId(null)}
-                        className="inline-flex min-h-11 w-full items-center justify-center rounded-full text-sm font-semibold text-[#faf9f6]/80"
-                      >
-                        Pas maintenant
-                      </button>
-                      {gap ? <p className="text-sm text-[#f3c7c7]">{gap}</p> : null}
-                    </div>
-                  ) : (
-                    <button
-                      type="button"
-                      disabled={busy !== null}
-                      onClick={() => openConfirm(row.travelerId)}
-                      className="mt-3 inline-flex min-h-11 w-full items-center justify-center rounded-full bg-[#C5A880] px-4 text-sm font-semibold text-[#0B192C] disabled:opacity-50"
-                    >
-                      {row.button}
-                    </button>
-                  )
-                ) : null}
-                {variant === "admin" ? (
-                  <div className="mt-3 grid gap-2">
+                <p className="mt-1 text-[11px] text-[#C5A880]">
+                  {row.sentAt ? `Envoyée le ${row.sentAt.slice(0, 10)}. ` : ""}
+                  {row.relaunchCount
+                    ? `${row.relaunchCount} relance${row.relaunchCount > 1 ? "s" : ""}${row.relaunchedBy === "client" ? ", par le client" : row.relaunchedBy === "agence" ? ", par l’agence" : ""}.`
+                    : "Aucune relance."}
+                  {row.externalRefLast4 ? ` Réf. ····${row.externalRefLast4}.` : ""}
+                </p>
+                <div className="mt-3 grid gap-2">
                     <label className="grid gap-1 text-[11px] font-semibold text-[#C5A880]">
                       Statut
                       <select
@@ -572,7 +479,6 @@ export function FormalityCard({
                       {busy === row.travelerId ? "Enregistrement…" : "Enregistrer le statut"}
                     </button>
                   </div>
-                ) : null}
               </li>
             );
           })}
@@ -683,15 +589,3 @@ function QuietField({ label, value, onChange }: { label: string; value: string; 
   );
 }
 
-function LightField({ label, value, onChange }: { label: string; value: string; onChange: (value: string) => void }) {
-  return (
-    <label className="grid gap-1.5 text-xs font-semibold text-[#C5A880]">
-      {label}
-      <input
-        className="min-h-11 rounded-2xl border border-[#C5A880]/35 bg-white/5 px-3 text-sm font-normal text-[#faf9f6] outline-none"
-        value={value}
-        onChange={(event) => onChange(event.target.value)}
-      />
-    </label>
-  );
-}
