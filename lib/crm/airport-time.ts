@@ -404,3 +404,32 @@ export function dossierFlightStamp(
   const zone = validZone(storedZone) || timezoneForIata(iata);
   return localCivilStamp(iso, zone);
 }
+
+/** Fuseau du départ : celui écrit sur la carte, sinon l’aéroport (`from`). */
+export function departureTimezone(details: Record<string, unknown> | null | undefined): string | null {
+  const stored = validZone(details?.departure_timezone) || validZone(details?.timezone);
+  if (stored) return stored;
+  const from = details?.from;
+  return timezoneForIata(typeof from === "string" ? from : null);
+}
+
+/**
+ * Instant du départ. Les chiffres de `start_at` sont l’heure locale de l’aéroport,
+ * même quand la base les renvoie en +00. Sans fuseau connu, l’horodatage est lu tel quel.
+ */
+export function flightDepartureInstant(
+  startAt: string | null | undefined,
+  details: Record<string, unknown> | null | undefined
+): Date | null {
+  const zone = departureTimezone(details);
+  if (zone) {
+    const stamped = localCivilStamp(startAt, zone);
+    if (stamped && /[+-]\d{2}:\d{2}$/.test(stamped)) {
+      const parsed = Date.parse(stamped);
+      if (Number.isFinite(parsed)) return new Date(parsed);
+    }
+  }
+  if (!startAt) return null;
+  const parsed = Date.parse(String(startAt));
+  return Number.isFinite(parsed) ? new Date(parsed) : null;
+}

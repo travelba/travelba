@@ -1,4 +1,5 @@
 import { icaoAirline, sameAirport } from "./aero-codes";
+import { flightDepartureInstant } from "./airport-time";
 import { airlineIataFromFlightNumber } from "./brand-marks";
 import { placeWithPreposition } from "./stay-phrase";
 
@@ -376,9 +377,9 @@ export function capDueGroups<T extends FlightCard>(groups: [string, T[]][], now:
 
 export function checkinOpensAt(details: Record<string, unknown> | null | undefined, startAt: string | null) {
   const lead = CHECKIN_LEAD_HOURS[airlineForCheckin(details) || ""];
-  const start = startAt ? Date.parse(startAt) : Number.NaN;
-  if (!lead || !Number.isFinite(start)) return null;
-  return new Date(start - lead * HOUR_MS);
+  const start = flightDepartureInstant(startAt, details);
+  if (!lead || !start) return null;
+  return new Date(start.getTime() - lead * HOUR_MS);
 }
 
 export function checkinOpen(item: FlightCard, now: Date) {

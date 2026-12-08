@@ -3,7 +3,7 @@ import { readFileSync } from "node:fs";
 import { spawnSync } from "node:child_process";
 import { test } from "node:test";
 import { fileURLToPath } from "node:url";
-import { clockInParis, normalizeDossier, sanitizeWebQuery, truncateHistory } from "@/lib/crm/concierge-engine-dossier";
+import { checkinWindowPhrase, clockInParis, normalizeDossier, sanitizeWebQuery, truncateHistory } from "@/lib/crm/concierge-engine-dossier";
 import { CONCIERGE_ENGINE_SCENARIOS, SCENARIO_NOW } from "@/lib/crm/concierge-engine-scenarios";
 import {
   conciergeEngineMode,
@@ -56,6 +56,16 @@ test("le simulateur note les réponses des scénarios du moteur", async () => {
 test("l’heure de Paris suit le fuseau du vol", () => {
   assert.equal(clockInParis("2026-12-04", "10h30", "Europe/Paris"), "10h30");
   assert.equal(clockInParis("2026-12-12", "17h00", "America/Cancun"), "23h00");
+});
+
+test("la fenêtre d’enregistrement du concierge est l’heure de Paris du fuseau de départ", () => {
+  const now = new Date("2027-01-01T00:00:00.000Z");
+  const tlv = checkinWindowPhrase({ date: "2027-01-28", heureLocale: "16h50", fuseau: "Asia/Jerusalem" }, now);
+  assert.match(tlv, /27 janvier 2027 à 15h50 \(Europe\/Paris\)/);
+  const cdg = checkinWindowPhrase({ date: "2027-01-31", heureLocale: "19h15", fuseau: "Europe/Paris" }, now);
+  assert.match(cdg, /30 janvier 2027 à 19h15 \(Europe\/Paris\)/);
+  const dst = checkinWindowPhrase({ date: "2027-03-28", heureLocale: "10h00", fuseau: "Europe/Paris" }, now);
+  assert.match(dst, /27 mars 2027 à 09h00 \(Europe\/Paris\)/);
 });
 
 test("la requête web ne porte ni le nom ni la référence", () => {
