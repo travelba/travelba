@@ -168,6 +168,79 @@ export function VisaJourney({
         const chosen = selection(country);
         const count = travelers.length ? chosen.length : Math.max(1, trip.passengers || 1);
         const open = confirming === country;
+        if (variant === "client" && !started && travelers.length === 0) {
+          return (
+            <article
+              key={country}
+              className="overflow-hidden rounded-2xl bg-[#0B192C] px-4 py-4 text-[#faf9f6] shadow-[0_8px_22px_rgba(11,25,44,0.14)]"
+            >
+              <p className="text-[10px] font-semibold tracking-[0.14em] text-[#C5A880] uppercase">
+                {entry.formality || "Formalité"}
+              </p>
+              <h2 className="font-display mt-1 text-base leading-none font-semibold">{entry.name}</h2>
+              <p className="mt-3 text-sm leading-snug text-[#faf9f6]/85">
+                Le site de l’État, si vous déposez la demande vous-même. Ou nous la prenons.
+                {astraFillsCountry(country) ? " Le formulaire se remplit ensuite, sans que vous restiez devant l’écran." : ""}
+              </p>
+              {country === "US" ? (
+                <div className="mt-3 grid gap-3">
+                  <StartField label="Adresse du séjour aux États-Unis" value={current.usAddress} onChange={(value) => patchAnswer("US", "usAddress", value)} />
+                  <StartField label="Emploi" value={current.employment} onChange={(value) => patchAnswer("US", "employment", value)} />
+                  <StartField label="Pays visités" value={current.countriesVisited} onChange={(value) => patchAnswer("US", "countriesVisited", value)} />
+                  <StartField label="Refus de visa antérieur" value={current.priorRefusal} onChange={(value) => patchAnswer("US", "priorRefusal", value)} />
+                </div>
+              ) : null}
+              {country === "GB" ? (
+                <div className="mt-3">
+                  <StartField label="Refus de visa antérieur" value={current.priorRefusal} onChange={(value) => patchAnswer("GB", "priorRefusal", value)} />
+                </div>
+              ) : null}
+              {open ? (
+                <div className="mt-3 space-y-3">
+                  <p className="text-sm leading-snug">{visaConfirmationCopy({ travelers: count, country })}</p>
+                  <button
+                    type="button"
+                    disabled={busy !== null || !ready}
+                    onClick={() => void confirm(entry as FormalityEntry & { iso: VisaCorridor })}
+                    className="inline-flex min-h-11 w-full items-center justify-center rounded-full bg-[#C5A880] px-4 text-sm font-semibold text-[#0B192C] disabled:opacity-50"
+                  >
+                    {busy === country ? "Demande en cours…" : "Confirmer"}
+                  </button>
+                  <button
+                    type="button"
+                    disabled={busy !== null}
+                    onClick={() => setConfirming(null)}
+                    className="inline-flex min-h-11 w-full items-center justify-center text-sm font-semibold text-[#faf9f6]/80"
+                  >
+                    Pas maintenant
+                  </button>
+                </div>
+              ) : (
+                <button
+                  type="button"
+                  disabled={busy !== null || !ready}
+                  onClick={() => {
+                    setError(null);
+                    setConfirming(country);
+                  }}
+                  className="mt-3 inline-flex min-h-11 w-full items-center justify-center rounded-full bg-[#C5A880] px-4 text-sm font-semibold text-[#0B192C] disabled:opacity-50"
+                >
+                  L’agence s’en charge
+                </button>
+              )}
+              {entry.applyUrl ? (
+                <a
+                  href={entry.applyUrl}
+                  target="_blank"
+                  rel="noreferrer"
+                  className="mt-2 flex min-h-11 items-center justify-center text-sm font-semibold text-[#faf9f6]"
+                >
+                  Lien officiel
+                </a>
+              ) : null}
+            </article>
+          );
+        }
         if (agencyLaunch) {
           return (
             <AgencyLaunchCard
@@ -389,6 +462,27 @@ function AgencyLaunchCard({
         </div>
       )}
     </article>
+  );
+}
+
+function StartField({
+  label,
+  value,
+  onChange,
+}: {
+  label: string;
+  value: string;
+  onChange: (value: string) => void;
+}) {
+  return (
+    <label className="grid gap-1.5 text-xs font-semibold text-[#C5A880]">
+      {label}
+      <input
+        className="min-h-11 rounded-2xl border border-[#C5A880]/35 bg-white/5 px-3 text-sm font-normal text-[#faf9f6] outline-none"
+        value={value}
+        onChange={(event) => onChange(event.target.value)}
+      />
+    </label>
   );
 }
 

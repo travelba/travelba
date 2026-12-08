@@ -13,6 +13,7 @@ import { officialVisaApplyUrl } from "@/lib/crm/visa-fr";
 import {
   agencyLaunchReady,
   confirmBlockMessage,
+  formalityName,
   visaConfirmationCopy,
   type ClientVisaStep,
   type EstaAnswers,
@@ -250,6 +251,7 @@ export function FormalityCard({
     <article className="overflow-hidden rounded-2xl bg-[#0B192C] text-[#faf9f6] shadow-[0_8px_22px_rgba(11,25,44,0.14)]">
       <div className="px-4 py-4">
         <p className="text-[10px] font-semibold tracking-[0.14em] text-[#C5A880] uppercase">Formalités {countryName}</p>
+        <p className="mt-1 text-sm font-semibold">{formalityName(country)}</p>
         <div className="mt-3 flex items-center gap-3">
           <div className="relative shrink-0">
             <ProgressRing value={board.percent} />
