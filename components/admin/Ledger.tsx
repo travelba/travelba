@@ -9,7 +9,10 @@ import type { CrmBillingCompany, CrmTransaction } from "@/lib/crm/types";
 import { TX_KIND_LABELS, customerFullName, isAgencyReceipt } from "@/lib/crm/types";
 import type { CustomerNameRow, PickableCustomer } from "@/lib/crm/customer-search";
 import { CustomerPickField } from "@/components/admin/CustomerPickField";
+import { TransactionFiles } from "@/components/admin/TransactionFiles";
+import { ledgerSourceLabel } from "@/lib/crm/ledger-files";
 import { formatDateFr, formatMoney } from "@/lib/crm/money";
+import type { FilePreviewModel } from "@/lib/crm/preview-files";
 import { StatusChip } from "@/components/crm/ui";
 import { DateFrInput, MoneyInput } from "@/components/crm/fields";
 import { BusyBar } from "@/components/crm/BusyBar";
@@ -51,6 +54,11 @@ export function Ledger({
   names,
   billingCompanies = [],
   accounts = {},
+  files = {},
+  showSource = false,
+  allCredits = false,
+  emptyMessage,
+  fixed = null,
 }: {
   transactions: CrmTransaction[];
   /** Seulement les clients des lignes affichées : nom, pas la fiche. */
@@ -58,6 +66,14 @@ export function Ledger({
   billingCompanies?: Pick<CrmBillingCompany, "id" | "customer_id" | "company_name">[];
   /** Clients avec crédit et Pro : la saisie d’un virement demande le compte. */
   accounts?: Record<string, { id: string; label: string }[]>;
+  /** Reçus et justificatifs, par écriture. Rien ne part tout seul. */
+  files?: Record<string, FilePreviewModel[]>;
+  showSource?: boolean;
+  /** Dossier : crédits de toute source, pas seulement virement et carte. */
+  allCredits?: boolean;
+  emptyMessage?: string;
+  /** Saisie déjà posée sur ce dossier et ce client. Le clic reste manuel. */
+  fixed?: { customer: PickableCustomer; bookingId: string; bookingLabel: string } | null;
 }) {
   const router = useRouter();
   const [filterCustomer, setFilterCustomer] = useState<PickableCustomer | null>(null);
@@ -67,10 +83,12 @@ export function Ledger({
   const [status, setStatus] = useState("all");
   const [saving, setSaving] = useState(false);
   const [entryOpen, setEntryOpen] = useState(false);
-  const [entryCustomer, setEntryCustomer] = useState<PickableCustomer | null>(null);
+  const [entryCustomer, setEntryCustomer] = useState<PickableCustomer | null>(fixed?.customer ?? null);
   const [entryAccount, setEntryAccount] = useState("");
   const [entryLabel, setEntryLabel] = useState("");
-  const [entryTarget, setEntryTarget] = useState<PaymentTargetValue>(emptyPaymentTarget());
+  const [entryTarget, setEntryTarget] = useState<PaymentTargetValue>(
+    fixed ? { ...emptyPaymentTarget(), bookingId: fixed.bookingId } : emptyPaymentTarget()
+  );
   const [entryKey, setEntryKey] = useState(0);
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
@@ -82,14 +100,14 @@ export function Ledger({
 
   const filtered = useMemo(() => {
     return transactions.filter((t) => {
-      if (!isAgencyReceipt(t)) return false;
+      if (!allCredits && !isAgencyReceipt(t)) return false;
       if (customerId && t.customer_id !== customerId) return false;
       if (status !== "all" && t.status !== status) return false;
       if (from && t.occurred_on < from) return false;
       if (to && t.occurred_on > to) return false;
       return true;
     });
-  }, [transactions, customerId, from, to, status]);
+  }, [transactions, customerId, from, to, status, allCredits]);
 
   async function onSubmit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -122,10 +140,10 @@ export function Ledger({
         return;
       }
       form.reset();
-      setEntryCustomer(null);
+      setEntryCustomer(fixed?.customer ?? null);
       setEntryAccount("");
       setEntryLabel("");
-      setEntryTarget(emptyPaymentTarget());
+      setEntryTarget(fixed ? { ...emptyPaymentTarget(), bookingId: fixed.bookingId } : emptyPaymentTarget());
       setEntryKey((key) => key + 1);
       setNotice("Virement enregistré.");
       router.refresh();
@@ -159,19 +177,29 @@ export function Ledger({
           onSubmit={onSubmit}
           className={`${entryOpen ? "grid" : "hidden"} admin-af-card min-w-0 gap-3 rounded-3xl p-4 sm:grid-cols-2 sm:p-5 lg:grid xl:grid-cols-3`}
         >
-          <CustomerPickField
-            key={entryKey}
-            name="customer_id"
-            label="Client"
-            title="Client crédité"
-            selected={entryCustomer}
-            onPick={(customer) => {
-              setEntryCustomer(customer);
-              setEntryAccount("");
-              setEntryTarget(emptyPaymentTarget());
-            }}
-            controlClass={`${fieldClass} w-full min-w-0`}
-          />
+          {fixed ? (
+            <label className={labelClass}>
+              Client
+              <input type="hidden" name="customer_id" value={fixed.customer.id} />
+              <span className={`${fieldClass} flex items-center text-sm text-[var(--admin-navy)]`}>
+                {customerFullName(fixed.customer)}
+              </span>
+            </label>
+          ) : (
+            <CustomerPickField
+              key={entryKey}
+              name="customer_id"
+              label="Client"
+              title="Client crédité"
+              selected={entryCustomer}
+              onPick={(customer) => {
+                setEntryCustomer(customer);
+                setEntryAccount("");
+                setEntryTarget(emptyPaymentTarget());
+              }}
+              controlClass={`${fieldClass} w-full min-w-0`}
+            />
+          )}
           {(entryCustomer && (accounts[entryCustomer.id] || []).length > 1) ? (
             <label className={labelClass}>
               Compte
@@ -222,6 +250,7 @@ export function Ledger({
                 value={entryTarget}
                 onChange={setEntryTarget}
                 disabled={saving}
+                fixedBooking={fixed ? { id: fixed.bookingId, label: fixed.bookingLabel } : null}
               />
             </div>
           ) : null}
@@ -241,18 +270,20 @@ export function Ledger({
       </div>
 
       <div className="grid min-w-0 grid-cols-2 gap-2 lg:flex lg:flex-row lg:items-end">
-        <div className="col-span-2 min-w-0 lg:min-w-48 lg:flex-1">
-          <CustomerPickField
-            name="filter_customer_id"
-            label="Filtrer par client"
-            title="Filtrer par client"
-            selected={filterCustomer}
-            placeholder="Tous les clients"
-            onPick={setFilterCustomer}
-            onClear={() => setFilterCustomer(null)}
-            controlClass="w-full min-w-0 rounded-xl border border-border bg-white px-3 py-2.5 text-sm"
-          />
-        </div>
+        {fixed ? null : (
+          <div className="col-span-2 min-w-0 lg:min-w-48 lg:flex-1">
+            <CustomerPickField
+              name="filter_customer_id"
+              label="Filtrer par client"
+              title="Filtrer par client"
+              selected={filterCustomer}
+              placeholder="Tous les clients"
+              onPick={setFilterCustomer}
+              onClear={() => setFilterCustomer(null)}
+              controlClass="w-full min-w-0 rounded-xl border border-border bg-white px-3 py-2.5 text-sm"
+            />
+          </div>
+        )}
         <label className="flex min-w-0 flex-col gap-1 text-xs font-semibold text-muted [&>div]:min-w-0 [&>div]:w-full">
           Du
           <DateFrInput
@@ -317,7 +348,9 @@ export function Ledger({
                 {companyLabelForTransaction(t, billingCompanies)
                   ? ` · ${companyLabelForTransaction(t, billingCompanies)}`
                   : ""}
+                {showSource && ledgerSourceLabel(t.source) ? ` · ${ledgerSourceLabel(t.source)}` : ""}
               </p>
+              <TransactionFiles files={files[t.id] || []} />
               <StatusChip tone={t.status === "posted" ? "gold" : t.status === "void" ? "red" : "amber"}>
                 {statusLabel(t)}
               </StatusChip>
@@ -341,7 +374,7 @@ export function Ledger({
           ))}
           {!filtered.length ? (
             <li className="px-4 py-8 text-center text-sm text-muted">
-              {ledgerEmptyMessage(transactions.length > 0)}
+              {emptyMessage || ledgerEmptyMessage(transactions.length > 0)}
             </li>
           ) : null}
         </ul>
@@ -380,7 +413,9 @@ export function Ledger({
                       {companyLabelForTransaction(t, billingCompanies)
                         ? ` · ${companyLabelForTransaction(t, billingCompanies)}`
                         : ""}
+                      {showSource && ledgerSourceLabel(t.source) ? ` · ${ledgerSourceLabel(t.source)}` : ""}
                     </p>
+                    <TransactionFiles files={files[t.id] || []} />
                   </td>
                   <td className="px-5 py-3 text-right font-semibold text-[var(--admin-navy)]">
                     {formatMoney(Number(t.amount), t.currency)}
@@ -414,7 +449,7 @@ export function Ledger({
               {!filtered.length ? (
                 <tr>
                   <td colSpan={6} className="px-5 py-8 text-center text-muted">
-                    {ledgerEmptyMessage(transactions.length > 0)}
+                    {emptyMessage || ledgerEmptyMessage(transactions.length > 0)}
                   </td>
                 </tr>
               ) : null}

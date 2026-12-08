@@ -1146,8 +1146,33 @@ export async function readServicesAConfirmer(input: { page?: number; limite?: nu
   };
 }
 
-export async function readGrandLivre(input: { id?: string; q?: string; page?: number; limite?: number }, admin = db()) {
-  const found = await oneCustomer(admin, input);
+async function grandLivreBooking(admin: SupabaseClient, input: { dossier_id?: string; reference?: string }) {
+  const raw = (input.dossier_id || input.reference || "").trim();
+  if (!raw) return null;
+  const column = UUID.test(raw) ? "id" : "reference";
+  const { data, error } = await admin
+    .from("crm_bookings")
+    .select("id, reference, customer_id, billing_customer_id")
+    .eq(column, raw)
+    .maybeSingle();
+  if (error) {
+    logRead("grand-livre-dossier", error);
+    throw new Error("Lecture impossible.");
+  }
+  return (data as { id: string; reference: string; customer_id: string; billing_customer_id: string | null } | null) || null;
+}
+
+export async function readGrandLivre(
+  input: { id?: string; q?: string; dossier_id?: string; reference?: string; page?: number; limite?: number },
+  admin = db()
+) {
+  const askedDossier = Boolean((input.dossier_id || input.reference || "").trim());
+  const dossier = await grandLivreBooking(admin, input);
+  if (askedDossier && !dossier) return { introuvable: true, message: "Dossier introuvable." };
+  const found = await oneCustomer(admin, {
+    id: input.id || (!input.q && dossier ? dossier.billing_customer_id || dossier.customer_id : undefined),
+    q: input.q,
+  });
   if (found.kind === "missing" || found.kind === "invalid") {
     return { message: "Indiquez l’identifiant ou le nom du client." };
   }
@@ -1160,7 +1185,7 @@ export async function readGrandLivre(input: { id?: string; q?: string; page?: nu
     .eq("id", customer.id)
     .maybeSingle();
   const ledgerWindow = mcpWindow(input, 15);
-  const creditsPromise = postedClientCredits(admin, customer.id, ledgerWindow.from + ledgerWindow.limite + 1);
+  const creditsPromise = postedClientCredits(admin, customer.id, ledgerWindow.from + ledgerWindow.limite + 1, dossier?.id);
   const role = roleRow as { company_role?: CrmCustomer["company_role"]; stripe_customer_id?: string | null } | null;
   try {
     const { reconcileLedgerSepa } = await import("@/lib/crm/client-ledger-load");
@@ -1210,7 +1235,11 @@ export async function readGrandLivre(input: { id?: string; q?: string; page?: nu
       solde: formatMoney(wallet.balanceValue, wallet.currency),
       solde_valeur: wallet.balanceValue,
     })),
-    mouvements: mcpSlice(ledger.movements, ledgerWindow).rows.map((row) => ({
+    dossier: dossier ? dossier.reference : undefined,
+    mouvements: mcpSlice(
+      dossier ? ledger.movements.filter((row) => row.bookingId === dossier.id) : ledger.movements,
+      ledgerWindow
+    ).rows.map((row) => ({
       id: row.id,
       titre: row.title,
       montant: row.amountLabel,
@@ -1225,23 +1254,28 @@ export async function readGrandLivre(input: { id?: string; q?: string; page?: nu
     credits: mcpSlice(await creditsPromise, ledgerWindow).rows,
     page: ledgerWindow.page,
     limite: ledgerWindow.limite,
-    suite: mcpSlice(ledger.movements, ledgerWindow).suite || mcpSlice(await creditsPromise, ledgerWindow).suite,
+    suite:
+      mcpSlice(dossier ? ledger.movements.filter((row) => row.bookingId === dossier.id) : ledger.movements, ledgerWindow).suite ||
+      mcpSlice(await creditsPromise, ledgerWindow).suite,
     page_suivante:
-      mcpSlice(ledger.movements, ledgerWindow).suite || mcpSlice(await creditsPromise, ledgerWindow).suite
+      mcpSlice(dossier ? ledger.movements.filter((row) => row.bookingId === dossier.id) : ledger.movements, ledgerWindow).suite ||
+      mcpSlice(await creditsPromise, ledgerWindow).suite
         ? ledgerWindow.page + 1
         : null,
   };
 }
 
-async function postedClientCredits(admin: ReturnType<typeof db>, customerId: string, take = 80) {
-  const { data, error } = await admin
+async function postedClientCredits(admin: ReturnType<typeof db>, customerId: string, take = 80, bookingId?: string) {
+  let query = admin
     .from("crm_transactions")
-    .select("id, amount, currency, source, kind, label, occurred_on, external_id, status, direction")
+    .select("id, amount, currency, source, kind, label, occurred_on, external_id, status, direction, booking_id")
     .eq("customer_id", customerId)
     .eq("direction", "credit")
     .eq("status", "posted")
     .order("occurred_on", { ascending: false })
     .limit(take);
+  if (bookingId) query = query.eq("booking_id", bookingId);
+  const { data, error } = await query;
   if (error) {
     logRead("credits", error);
     return [];
