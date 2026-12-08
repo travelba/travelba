@@ -294,6 +294,25 @@ describe("ouverture d’un mail de réservation", () => {
     ]);
     assert.equal(split.action, "wait");
     assert.equal(collectReservationRefs({ subject: "Bonjour", body: "Aucune réservation dans ce message." }).length, 0);
+    const prose = collectReservationRefs({
+      subject: "RE: billet à émettre",
+      body: "Votre lien sécurisé est prêt. Référence securise. PNR SECURISE. Booking reference BONJOUR. paiement sécurisé.",
+      confirmationRefs: ["securise", "sécurisé", "Securise"],
+    });
+    assert.deepEqual(prose, []);
+    assert.equal(
+      rereadShouldClose({ openings: [], skipped: [], dossiers: 0, fiches: 0 }, "securise", null, null, prose),
+      true
+    );
+    assert.deepEqual(
+      collectReservationRefs({
+        subject: "PNR information: XNOVPS",
+        body: "XKGMY2 is impacted. Booking reference YEQ5XE. Référence du dossier ZDROWC.",
+      }).sort(),
+      ["xkgmy2", "xnovps", "yeq5xe", "zdrowc"]
+    );
+    assert.deepEqual(collectReservationRefs({ subject: "pnr xnovps", body: "xnovps is impacted" }), []);
+    assert.deepEqual(collectReservationRefs({ confirmationRefs: ["xnovps", "zdrowc"] }).sort(), ["xnovps", "zdrowc"]);
     assert.deepEqual(
       collectReservationRefs({ subject: "Confirmation de votre commande du mercredi 25 novembre 2026", body: "référence commande" }),
       []

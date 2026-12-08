@@ -521,13 +521,20 @@ const NOT_A_REFERENCE = new Set([
   "bonjour",
   "merci",
 ]);
+// Le drapeau i reconnaît « pnr » et « Référence ». Le code capturé est relu en majuscules.
 const NAMED_REFERENCE =
   /\b(?:pnr(?:\s+information)?|record\s+locator|booking\s+reference|r[eé]f[eé]rence(?:\s+du\s+dossier)?(?:\s+compagnie)?)\s*[:#]?\s*([A-Z0-9]{5,8})\b/gi;
 const IMPACTED_REFERENCE = /\b([A-Z0-9]{5,8})\s+is impacted\b/gi;
 
+/** Tel qu’Amadeus l’imprime : majuscules et chiffres, pas un mot en minuscules ou en casse mélangée. */
+function writtenAsCode(token: string | undefined) {
+  return Boolean(token && /^[A-Z0-9]{5,8}$/.test(token));
+}
+
 /**
  * PNR ou confirmation cités par le mail : colonne, cartes, objet, ou la phrase du fournisseur.
- * Un mot du corps (« information », un code IATA) n’en est pas un.
+ * Un mot du corps (« sécurisé », « information », un code IATA) n’en est pas un.
+ * Dans l’objet et le corps, le code est en majuscules, comme sur le billet.
  */
 export function collectReservationRefs(input: {
   subject?: string | null;
@@ -553,7 +560,10 @@ export function collectReservationRefs(input: {
   const text = `${input.subject || ""}\n${input.body || ""}`;
   for (const pattern of [NAMED_REFERENCE, IMPACTED_REFERENCE]) {
     pattern.lastIndex = 0;
-    for (const match of text.matchAll(pattern)) push(match[1]);
+    for (const match of text.matchAll(pattern)) {
+      if (!writtenAsCode(match[1])) continue;
+      push(match[1]);
+    }
   }
   return [...found];
 }
