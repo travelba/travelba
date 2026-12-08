@@ -114,6 +114,7 @@ export default async function ReservationDetailPage({ params, searchParams }: Pr
       documents: identity,
       bookingId: booking.id,
       on: todayIsoDate(),
+      partyIds: ((travelers || []) as { id: string }[]).map((row) => row.id),
     })
   );
   if (readyFormalities.size) {

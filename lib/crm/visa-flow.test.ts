@@ -470,6 +470,10 @@ test("une pièce pour chaque voyageur couvert fait dire que l’autorisation est
     "Votre autorisation ETA-IL est prête."
   );
   assert.equal(coveredAuthorizationsReady({ ...base, travelerIds: ["child", "simon"] }), false);
+  assert.notEqual(
+    clientFormalityCopy({ ...base, step: "preparation", partyIds: ["child", "simon", "leoh", "ezra"] }),
+    "Votre autorisation ETA-IL est prête."
+  );
   assert.equal(derivedFormalityStep({ ...base, step: "preparation", travelerIds: ["child", "simon"] }), "preparation");
   assert.equal(
     clientFormalityCopy({ ...base, step: "preparation", travelerIds: ["child", "simon"] }),
@@ -489,8 +493,25 @@ test("une pièce pour chaque voyageur couvert fait dire que l’autorisation est
       documents,
       bookingId: "stay",
       on: "2026-12-05",
+      partyIds: ["child"],
     }),
-    ["req-children"]
+    ["req-children", "req-all"]
+  );
+  assert.deepEqual(
+    formalitiesReadyToFile({
+      requests: [
+        { id: "req-children", country: "IL", status: "en_cours", step: "preparation", traveler_ids: ["child"] },
+      ],
+      documents,
+      bookingId: "stay",
+      on: "2026-12-05",
+      partyIds: ["child", "simon"],
+    }),
+    []
+  );
+  assert.equal(
+    derivedFormalityStep({ ...base, step: "preparation", partyIds: ["child", "simon", "leoh", "ezra"] }),
+    "preparation"
   );
   const expired = [{ ...documents[0], expires_on: "2026-01-01" }];
   assert.equal(coveredAuthorizationsReady({ ...base, documents: expired }), false);

@@ -19,6 +19,7 @@ export function TripVisaUploads({
   documents,
   entries,
   hideTitle = false,
+  hideList = false,
 }: {
   variant: "admin" | "client";
   bookingId: string;
@@ -28,6 +29,8 @@ export function TripVisaUploads({
   entries: { iso: string; name: string }[];
   /** Le titre est déjà sur la ligne repliée. */
   hideTitle?: boolean;
+  /** Dépôt seul, sans la liste « En attente ». */
+  hideList?: boolean;
 }) {
   const router = useRouter();
   const preview = useClientPreview();
@@ -92,7 +95,7 @@ export function TripVisaUploads({
           }}
         />
       </label>
-      {!travelers.length ? (
+      {hideList ? null : !travelers.length ? (
         <p className="text-sm text-muted">Ajoutez les voyageurs du séjour pour déposer les visas.</p>
       ) : (
         <ul className="space-y-3">

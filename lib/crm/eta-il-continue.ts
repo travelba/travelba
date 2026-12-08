@@ -12,8 +12,8 @@ import type {
   CrmTravelDocument,
 } from "@/lib/crm/types";
 
-/** Reprend l’ETA-IL après la réponse au client. Ne touche pas un paiement ni une pièce déjà posés. */
-export async function continueEtaIlRequest(bookingId: string) {
+/** Reprend l’ETA-IL après la réponse au client. Ne touche pas un paiement ni une pièce déjà posés. `onlyTravelerIds` limite le remplissage aux voyageurs ajoutés. */
+export async function continueEtaIlRequest(bookingId: string, onlyTravelerIds?: string[]) {
   const service = createServiceClient();
   const { data: booking } = await service.from("crm_bookings").select("*").eq("id", bookingId).maybeSingle();
   if (!booking) return;
@@ -40,7 +40,7 @@ export async function continueEtaIlRequest(bookingId: string) {
     holder: customer as Pick<CrmCustomer, "first_name" | "last_name" | "usage_name"> | null,
     startDate: b.start_date,
     endDate: b.end_date,
-    travelerIds: row?.traveler_ids || [],
+    travelerIds: onlyTravelerIds?.length ? onlyTravelerIds : row?.traveler_ids || [],
   });
   if (draft.phase !== "prêt") return;
 

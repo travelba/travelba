@@ -5,6 +5,7 @@ import { VisaRunPanel } from "@/components/admin/VisaRunPanel";
 import { journeyStarted, readEstaAnswers, type ClientVisaStep, type EstaAnswers } from "@/lib/crm/visa-flow";
 import type { FrenchPassportTrip } from "@/lib/crm/visa-trip";
 import type { VisaCorridor } from "@/lib/crm/visa-fees";
+import type { VisaTravelerRow } from "@/lib/crm/visa-traveler";
 import type { CrmBookingTraveler, CrmTravelDocument } from "@/lib/crm/types";
 
 type VisaRequest = {
@@ -30,6 +31,8 @@ export function VisaSection({
   showReceived = true,
   proposed = false,
   settled = [],
+  returnOn = null,
+  travelerStatuses = [],
 }: {
   variant: "admin" | "client";
   bookingId: string;
@@ -46,6 +49,8 @@ export function VisaSection({
   proposed?: boolean;
   /** Pays dont l’autorisation couvre déjà le séjour. */
   settled?: string[];
+  returnOn?: string | null;
+  travelerStatuses?: VisaTravelerRow[];
 }) {
   if (!trip.hasFlight) return null;
   return (
@@ -87,6 +92,8 @@ export function VisaSection({
         showReceived={showReceived}
         proposed={proposed}
         settled={settled}
+        returnOn={returnOn}
+        travelerStatuses={travelerStatuses}
       />
     </div>
   );

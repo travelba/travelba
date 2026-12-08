@@ -353,6 +353,7 @@ export function BookingEditor({
   formalities,
   refusals = [],
   visaRequests = [],
+  visaTravelerStatuses = [],
   pliantReady = false,
   pliantBalance = null,
   dossierTransactions = null,
@@ -431,6 +432,7 @@ export function BookingEditor({
     launched_by_name?: string | null;
     traveler_ids?: string[] | null;
   }[];
+  visaTravelerStatuses?: import("@/lib/crm/visa-traveler").VisaTravelerRow[];
   pliantReady?: boolean;
   /** Disponible du compte Pliant de l’agence. Null : lecture impossible, le solde reste affiché. */
   pliantBalance?: ReactNode;
@@ -3015,6 +3017,8 @@ export function BookingEditor({
                 documents={identityDocs}
                 visaBooked={Boolean(findVisaExtra(items))}
                 pliantReady={pliantReady}
+                returnOn={booking.end_date}
+                travelerStatuses={visaTravelerStatuses}
                 settled={settledAuthorizationCountries({
                   travelerIds: travelers.map((traveler) => traveler.id),
                   estaTones: estaLines,

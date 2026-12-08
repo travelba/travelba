@@ -10,6 +10,7 @@ import { findVisaExtra, visaProposed, type ServiceRefusal } from "@/lib/crm/extr
 import { settledFormalityCountries } from "@/lib/crm/visa-cover";
 import { frenchPassportTrip } from "@/lib/crm/visa-trip";
 import { visaRequestShown, type ClientVisaStep } from "@/lib/crm/visa-flow";
+import { loadVisaTravelerRows } from "@/lib/crm/visa-traveler-write";
 import { pliantConfigured } from "@/lib/crm/pliant";
 import { agencyFeeForBooking } from "@/lib/crm/agency-fee-rate";
 import { todayIsoDate } from "@/lib/crm/money";
@@ -31,7 +32,6 @@ import { loadSepaScheduleViews } from "@/lib/crm/sepa-schedule";
 import { createServiceClient } from "@/lib/supabase/admin";
 import { TripSharePanel } from "@/components/account/TripSharePanel";
 import { TripPassportGroup } from "@/components/crm/TripPassportGroup";
-import { ReceivedVisasFold } from "@/components/crm/TripVisaUploads";
 import { passportVaultRows } from "@/lib/crm/passport-vault";
 import { companionsForShare, tripShareUrl } from "@/lib/crm/trip-share";
 import { ensureTripShareCode } from "@/lib/crm/trip-share-load";
@@ -308,20 +308,12 @@ export async function ClientStayRest({
             showReceived={false}
             proposed={visaProposed(b)}
             settled={settled}
+            returnOn={b.end_date}
+            travelerStatuses={await loadVisaTravelerRows(supabase, b.id)}
           />
         ) : null
       }
-      receivedVisas={
-        <ReceivedVisasFold
-          folded
-          variant="client"
-          bookingId={b.id}
-          reference={b.reference}
-          travelers={party}
-          documents={identity}
-          entries={formalities.entries}
-        />
-      }
+      receivedVisas={null}
       passports={
         <TripPassportGroup
           rows={passportRows}
