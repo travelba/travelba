@@ -3,7 +3,7 @@
 import { useState } from "react";
 import { BusyBar } from "@/components/crm/BusyBar";
 import { Icon } from "@/components/crm/icons";
-import { statementFilenameFromDisposition } from "@/lib/crm/statement-filename";
+import { statementFilenameFromDisposition, statementViewHref } from "@/lib/crm/statement-filename";
 
 type Audience = "client" | "staff";
 
@@ -115,8 +115,21 @@ export function StatementRequest({
     }
   }
 
+  const viewHref = endpoint ? statementViewHref(endpoint) : "";
+
   return (
     <div className="mt-2">
+      {viewHref ? (
+        <a
+          href={viewHref}
+          target="_blank"
+          rel="noopener noreferrer"
+          className="mb-2 inline-flex h-11 w-full items-center justify-center gap-1.5 rounded-full border border-[#e5e3dc] bg-white text-[12px] font-semibold uppercase tracking-[0.06em] text-[var(--admin-navy)]"
+        >
+          <Icon name="description" className="h-[18px] w-[18px] text-[#9c7c4e]" />
+          Voir le relevé
+        </a>
+      ) : null}
       <button
         type="button"
         aria-expanded={open}

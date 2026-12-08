@@ -11,12 +11,17 @@ import { renderStatementPdf } from "@/lib/crm/statement-pdf";
 import { deliverStatementWhatsapp, statementPdfResponse, statementSendResponse } from "@/lib/crm/statement-send";
 import { customerFullName } from "@/lib/crm/types";
 import { clientHidesPrices } from "@/lib/crm/client-price-privacy";
+import { clientStatementScope } from "@/lib/crm/statement-access";
+import { statementWantsView } from "@/lib/crm/statement-filename";
 
 export const runtime = "nodejs";
 
-async function statementPdf(auth: Exclude<Awaited<ReturnType<typeof requireCustomer>>, NextResponse>) {
+async function statementPdf(
+  auth: Exclude<Awaited<ReturnType<typeof requireCustomer>>, NextResponse>,
+  options?: { reconcile?: boolean }
+) {
   const issuedAt = new Date();
-  const view = await loadClientLedger(auth.supabase, auth.customer, "client");
+  const view = await loadClientLedger(auth.supabase, auth.customer, "client", options);
   let shared: Awaited<ReturnType<typeof loadSharedStatementStays>> = [];
   try {
     shared = await loadSharedStatementStays(createServiceClient(), auth.customer.id);
@@ -39,12 +44,15 @@ async function statementPdf(auth: Exclude<Awaited<ReturnType<typeof requireCusto
   return { view, pdf, filename: statementExportName(auth.customer, { issuedAt }) };
 }
 
-export async function GET() {
+export async function GET(request: Request) {
   const auth = await requireCustomer();
   if (auth instanceof NextResponse) return auth;
+  const scope = clientStatementScope(auth.customer.id, request.url);
+  if (scope.refused || scope.customerId !== auth.customer.id) return jsonError("Le relevé n’est pas disponible.", 404);
   if (clientHidesPrices(auth.customer)) return jsonError("Le relevé n’est pas disponible.", 404);
-  const { pdf, filename } = await statementPdf(auth);
-  return statementPdfResponse(pdf, filename);
+  const voir = statementWantsView(request.url);
+  const { pdf, filename } = await statementPdf(auth, { reconcile: !voir });
+  return statementPdfResponse(pdf, filename, { inline: voir });
 }
 
 export async function POST() {

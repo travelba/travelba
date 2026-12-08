@@ -136,13 +136,16 @@ export async function buildCustomerStatementPdf(
   customer: CrmCustomer,
   audience: StatementAudience,
   now: Date,
-  booking?: StatementBooking | null
+  booking?: StatementBooking | null,
+  options?: { reconcile?: boolean }
 ): Promise<StatementPdfBuilt> {
-  try {
-    const { reconcileLedgerSepa } = await import("@/lib/crm/client-ledger-load");
-    await reconcileLedgerSepa(customer);
-  } catch (error) {
-    console.error("[sepa]", error instanceof Error ? error.message : "rapprochement");
+  if (options?.reconcile !== false) {
+    try {
+      const { reconcileLedgerSepa } = await import("@/lib/crm/client-ledger-load");
+      await reconcileLedgerSepa(customer);
+    } catch (error) {
+      console.error("[sepa]", error instanceof Error ? error.message : "rapprochement");
+    }
   }
   const loaded = await loadClientLedger(supabase, customer, audience);
   const view = booking ? clientLedgerForBooking(loaded, booking.id) : loaded;
@@ -170,12 +173,20 @@ export async function customerStatementPdf(
   audience: StatementAudience = "staff",
   now = new Date(),
   deps?: Pick<StatementSendDeps, "readCustomer" | "buildPdf">,
-  booking?: StatementBooking | null
+  booking?: StatementBooking | null,
+  options?: { reconcile?: boolean }
 ): Promise<StatementPdfResult> {
   const read = await (deps?.readCustomer ?? readStatementCustomer)(supabase, customerId);
   if (!read.ok) return read;
   try {
-    const built = await (deps?.buildPdf ?? buildCustomerStatementPdf)(supabase, read.customer, audience, now, booking);
+    const built = await (deps?.buildPdf ?? buildCustomerStatementPdf)(
+      supabase,
+      read.customer,
+      audience,
+      now,
+      booking,
+      options
+    );
     return {
       ok: true,
       customer: read.customer,
