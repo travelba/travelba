@@ -164,7 +164,7 @@ function CardBody({
   const firstDay = itemFirstDayKey(item);
   const showFootnote = Boolean(footnote) && (!day || !firstDay || firstDay === day);
   const footnoteLine = showFootnote ? (
-    <p className="px-3.5 pb-3 text-[11px] leading-snug text-muted">{footnote}</p>
+    <p className="whitespace-pre-line px-3.5 pb-3 text-[11px] leading-snug text-muted">{footnote}</p>
   ) : null;
   const price = returnLeg && stayItems
     ? roundTripPriceLabel(item, returnLeg, stayItems, currency, pricesVisible)

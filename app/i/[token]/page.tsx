@@ -64,6 +64,8 @@ export default async function InternalSharePage({ params }: Props) {
       calendarBase={null}
       notice={NOTICE}
       cardFootnotes={result.carnet.footnotes}
+      showSalePrices
+      moneySummary={result.carnet.money}
     />
   );
 }

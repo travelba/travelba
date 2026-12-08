@@ -1797,9 +1797,13 @@ export const MCP_TOOLS: ToolDef[] = [
     write: true,
     openWorld: true,
     description:
-      "Recherche les informations publiques d’une carte hôtel et alimente la fiche réutilisable. Ne remplit que les champs vides de la carte. La réponse contient la fiche (contacts, photos, description, sources, statut). Les e-mails restent à vérifier. La visibilité ne change pas. Aucun message. Sans clé Perplexity, la fiche déjà connue est quand même renvoyée.",
+      "Recherche les informations publiques d’une carte hôtel et alimente la fiche réutilisable. Ne remplit que les champs vides de la carte. forcer_photos true relance les photos et remplace celles déjà posées : une image sous 1000 px de large ou 600 px de haut est écartée, la suivante de la page ou du catalogue est essayée. La réponse contient la fiche (contacts, photos, description, sources, statut). Les e-mails restent à vérifier. La visibilité ne change pas. Aucun message. Sans clé Perplexity, la fiche déjà connue est quand même renvoyée.",
     input: {
       carte_id: z.string().trim().max(80).describe("Identifiant de la carte hôtel"),
+      forcer_photos: z
+        .boolean()
+        .optional()
+        .describe("true : remplacer les photos de la carte et de la fiche. Les images trop petites sont ignorées"),
     },
     run: async (args) => {
       const result = await enrichirHotel(args);
