@@ -159,6 +159,8 @@ export const MCP_TOOL_GATES: Record<string, McpToolGate> = {
   detacher_email: "edit_dossiers",
   societe_depense: "edit_dossiers",
   partager_sejour: "message_client",
+  partager_dossier_interne: "edit_dossiers",
+  revoquer_partage_interne: "edit_dossiers",
   file_whatsapp: "message_client",
   messages_whatsapp: "message_client",
   proposition_concierge: "message_client",

@@ -32,6 +32,7 @@ const CREATE = new Set([
   "ajouter_carte",
   "ajouter_societe",
   "deposer_piece_dossier",
+  "partager_dossier_interne",
 ]);
 
 const REMOVE = new Set(["retirer_carte", "retirer_voyageur", "supprimer_client", "supprimer_compagnon", "supprimer_piece_client", "archiver_dossier", "supprimer_dossier", "retirer_piece_dossier", "annuler_mouvement", "fusionner_clients"]);
@@ -148,6 +149,8 @@ const PHRASES: Record<string, string> = {
   valider_lecture: "Lecture douteuse validée",
   reordonner_cartes: "Cartes réordonnées",
   deposer_piece_dossier: "Pièce déposée sur le dossier",
+  partager_dossier_interne: "Partage interne créé",
+  revoquer_partage_interne: "Partage interne révoqué",
   retirer_piece_dossier: "Pièce retirée du dossier",
   rattacher_piece_carte: "Pièce rattachée à une carte",
   changer_visibilite_piece: "Visibilité de pièce modifiée",

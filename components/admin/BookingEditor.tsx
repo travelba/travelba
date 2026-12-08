@@ -76,6 +76,7 @@ import { ReviewDoubtList } from "@/components/crm/ReviewDoubtList";
 import { explainReview, reviewStepLabel } from "@/lib/crm/review-doubt";
 import { CoverPickDialog } from "@/components/admin/CoverPickDialog";
 import { useOpenClientSpace } from "@/components/admin/OpenClientSpace";
+import { InternalShareDialog } from "@/components/admin/InternalShareDialog";
 import { AgencyHistoryPanel } from "@/components/admin/AgencyHistoryPanel";
 import { ChargeControl } from "@/components/admin/ChargeControl";
 import { TrainRequestButton } from "@/components/admin/TrainRequestButton";
@@ -750,6 +751,7 @@ export function BookingEditor({
     void adminAction(`/api/admin/bookings/${booking.id}/vu`, { method: "POST" });
   }, [booking.id]);
   const [more, setMore] = useState(false);
+  const [shareOpen, setShareOpen] = useState(false);
   const clientSpace = useOpenClientSpace(booking.customer_id);
   useEffect(() => {
     if (!more) return;
@@ -1580,6 +1582,16 @@ export function BookingEditor({
       >
         Ouvrir l’espace client
       </button>
+      <button
+        type="button"
+        className={menuItem}
+        onClick={() => {
+          setMore(false);
+          setShareOpen(true);
+        }}
+      >
+        Partager en interne
+      </button>
       {shareUrl ? (
         <a href={shareUrl} target="_blank" rel="noreferrer" className={menuItem}>
           Voir comme le client
@@ -1936,6 +1948,7 @@ export function BookingEditor({
         <IssuesList issues={issues} />
       </header>
       {clientSpace.dialog}
+      {shareOpen ? <InternalShareDialog bookingId={booking.id} onClose={() => setShareOpen(false)} /> : null}
       {passesOpen ? (
         <BoardingPassSend
           bookingId={booking.id}
