@@ -156,6 +156,7 @@ import { moveHotelCourrier } from "@/lib/crm/hotel-courrier-move";
 import { runHotelMail } from "@/lib/crm/mcp-hotel-mail";
 import { deposerBillet, detacherEmail, importerPieces } from "@/lib/crm/mcp-pieces-mail";
 import { envoyerRestaurants, fileWhatsapp, partagerSejour, propositionConcierge } from "@/lib/crm/mcp-messages";
+import { partagerDossierInterne, revoquerPartageInterne } from "@/lib/crm/mcp-internal-share";
 import { messagesWhatsapp } from "@/lib/crm/mcp-whatsapp-messages";
 import { deposerModelesTrainWhatsapp, statutModelesTrainWhatsapp } from "@/lib/crm/mcp-train-templates";
 import {
@@ -177,7 +178,7 @@ import { societeDepense } from "@/lib/crm/mcp-expense-company";
 import { attachPostedCredit, payerKindFromInput } from "@/lib/crm/attach-credit";
 
 /** Plafond = nombre d’outils. Le relever dans le même changement qu’un outil nouveau. */
-export const MCP_TOOL_CAP = 181;
+export const MCP_TOOL_CAP = 183;
 
 async function attachCreditFromRegistry(args: Record<string, unknown>) {
   const id = [args.id, args.mouvement_id].find((value) => typeof value === "string" && value.trim());
@@ -3084,6 +3085,33 @@ export const MCP_TOOLS: ToolDef[] = [
       confirmer: confirmOpt,
     },
     run: (args: ToolArgs) => partagerSejour(args),
+  },
+  {
+    name: "partager_dossier_interne",
+    write: true,
+    selfJournal: true,
+    description:
+      "Crée un lien interne en lecture seule pour qu’un collègue voie l’itinéraire et les prix, même si le dossier est Non visible. dossier_id ou reference. avec_couts false par défaut : prix de vente seulement. true ajoute le coût et la marge de chaque carte. duree_jours 7 par défaut, de 1 à 30. Le jeton est une empreinte, le lien expire et se révoque. Aucun message, aucune notification. visible_to_client, le grand livre et les transactions ne changent pas. La réponse donne url et expire_le.",
+    input: {
+      dossier_id: z.string().trim().max(80).optional().describe("Identifiant du dossier"),
+      reference: z.string().trim().max(80).optional().describe("Référence TB-…"),
+      avec_couts: z.boolean().optional().describe("false par défaut. true : coût et marge de chaque carte"),
+      duree_jours: z.number().int().min(1).max(30).optional().describe("Durée du lien en jours. 7 par défaut, 30 au plus"),
+    },
+    run: (args: ToolArgs) => partagerDossierInterne(args),
+  },
+  {
+    name: "revoquer_partage_interne",
+    write: true,
+    selfJournal: true,
+    description:
+      "Révoque un lien de partage interne. partage_id, ou dossier_id ou reference pour tous les liens encore ouverts de ce dossier. Le dossier, sa visibilité, le grand livre et les transactions ne changent pas. Aucun message.",
+    input: {
+      partage_id: z.string().trim().max(80).optional().describe("Identifiant du lien renvoyé par partager_dossier_interne"),
+      dossier_id: z.string().trim().max(80).optional().describe("Identifiant du dossier"),
+      reference: z.string().trim().max(80).optional().describe("Référence TB-…"),
+    },
+    run: (args: ToolArgs) => revoquerPartageInterne(args),
   },
   {
     name: "file_whatsapp",

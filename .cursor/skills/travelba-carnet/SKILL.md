@@ -92,6 +92,8 @@ APIs `app/api/client/bookings/ingest` et `from-ingest` = **404** (« L’import 
 
 RLS : le client ne `select` que `visible_to_client`. Preview admin ≠ URL client.
 
+Partage interne : menu **Partager en interne**. Lien `/i/{jeton}` (empreinte seulement, 7 jours, révocable). Le collègue voit toutes les cartes, y compris cachées, et les prix de vente. **Inclure les coûts et marges** est décoché : le coût et la marge n’apparaissent que si on le coche. Aucun message. `visible_to_client`, le grand livre et les transactions ne changent pas. Pas de passeport, pas de pièce, pas de note interne, pas de lien de paiement. Outils `partager_dossier_interne` et `revoquer_partage_interne`.
+
 ## Couverture
 
 La photo = **les villes où l’on séjourne**, jamais le domicile ni le hub de départ. Paris · Tel Aviv · Seychelles (retour à CDG) : Tel Aviv et les Seychelles, pas la tour Eiffel.

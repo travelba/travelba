@@ -69,6 +69,7 @@ Légende : **couvert** = le geste admin a déjà un outil. **ajouté** = outil d
 | Demander ou annuler une option (extras), devis chauffeur | hors API |
 | Responsable du dossier | hors API |
 | Partage WhatsApp à un accompagnateur | `partager_sejour` — ajouté. Sans `confirmer`, aperçu (prénom, titre, destinataire masqué, « lien personnel »). `confirmer` true envoie. Le lien n’est pas renvoyé |
+| Partage interne, dossier encore Non visible | `partager_dossier_interne` — ajouté. Lien en lecture seule, empreinte seulement, 7 jours, `avec_couts` false par défaut. `revoquer_partage_interne` le révoque. Aucun message. Visibilité, grand livre et transactions inchangés |
 | Import PDF / photos (lire, créer ou compléter) | `importer_pieces` — ajouté. Sans `confirmer`, aperçu (titre, dates, voyageurs, cartes). `confirmer` true crée un dossier caché (`client_id`) ou complète le séjour (`dossier_id`). Une annulation ne crée pas de dossier |
 | Services proposés (`offer_*`), destination, devise, titulaire facturé | partiel dans `mettre_a_jour_dossier` |
 

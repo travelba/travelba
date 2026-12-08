@@ -54,6 +54,7 @@ test("la barre du dossier n’a qu’un geste, le menu tient le reste", () => {
   assert.match(primary, /: null;/);
   assert.match(menu, /Cartes d’embarquement/);
   assert.match(menu, /Ouvrir l’espace client/);
+  assert.match(menu, /Partager en interne/);
   assert.ok(menu.indexOf("Ouvrir l’espace client") < menu.indexOf("Voir comme le client"));
   assert.match(menu, /clientSpace\.start\(\)/);
   assert.match(menu, /Voir comme le client/);
