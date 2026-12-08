@@ -9,6 +9,7 @@ import {
   explainAeroMatch,
   flightDesignators,
   checkinOpen,
+  checkinOpensAt,
   flightIdent,
   flightNoticeDrafts,
   flightNoticeVariables,
@@ -139,8 +140,9 @@ test("le vol retenu est celui de la route, pas un autre AF1789", () => {
 test("l’enregistrement Air France s’ouvre 30 h avant, pas pour une compagnie inconnue", () => {
   const start = "2026-10-02T12:00:00Z";
   const open = card({ start_at: start, details: { airline_iata: "AF", flight_number: "AF 1", from: "CDG", to: "JFK" } });
-  assert.equal(checkinOpen(open, new Date("2026-10-01T06:00:00Z")), true);
-  assert.equal(checkinOpen(open, new Date("2026-10-01T05:59:00Z")), false);
+  // 2 oct. 2026, 12h00 à Paris (UTC+2) moins 30 h.
+  assert.equal(checkinOpen(open, new Date("2026-10-01T04:00:00Z")), true);
+  assert.equal(checkinOpen(open, new Date("2026-10-01T03:59:00Z")), false);
   assert.equal(
     checkinOpen(card({ start_at: start, details: { airline: "Corsair", flight_number: "SS 1", from: "ORY", to: "PTP" } }), new Date("2026-10-01T06:00:00Z")),
     false
@@ -175,8 +177,44 @@ test("l’enregistrement Air France s’ouvre 30 h avant, pas pour une compagnie
 test("Lufthansa ouvre l’enregistrement 23 h avant", () => {
   const start = "2026-10-02T12:00:00Z";
   const lh = card({ start_at: start, details: { airline_iata: "LH", flight_number: "LH 400", from: "FRA", to: "CDG" } });
-  assert.equal(checkinOpen(lh, new Date("2026-10-01T13:00:00Z")), true);
-  assert.equal(checkinOpen(lh, new Date("2026-10-01T12:59:00Z")), false);
+  // 2 oct. 2026, 12h00 à Francfort (UTC+2) moins 23 h.
+  assert.equal(checkinOpen(lh, new Date("2026-10-01T11:00:00Z")), true);
+  assert.equal(checkinOpen(lh, new Date("2026-10-01T10:59:00Z")), false);
+});
+
+test("le rappel d’enregistrement part à l’heure locale de l’aéroport", () => {
+  const tlv = card({
+    start_at: "2027-01-28T16:50:00+00:00",
+    details: {
+      airline_iata: "AF",
+      flight_number: "AF 1",
+      from: "TLV",
+      to: "CDG",
+      departure_timezone: "Asia/Jerusalem",
+    },
+  });
+  // 16h50 à Tel Aviv (UTC+2) moins 30 h.
+  assert.equal(checkinOpensAt(tlv.details, tlv.start_at)?.toISOString(), "2027-01-27T08:50:00.000Z");
+  assert.equal(checkinOpen(tlv, new Date("2027-01-27T08:50:00.000Z")), true);
+  assert.equal(checkinOpen(tlv, new Date("2027-01-27T08:49:00.000Z")), false);
+
+  const cdg = card({
+    start_at: "2027-01-31T19:15:00+00:00",
+    details: { airline_iata: "AF", flight_number: "AF 2", from: "CDG", to: "TLV" },
+  });
+  // 19h15 à Paris (UTC+1) moins 30 h.
+  assert.equal(checkinOpensAt(cdg.details, cdg.start_at)?.toISOString(), "2027-01-30T12:15:00.000Z");
+  assert.equal(checkinOpen(cdg, new Date("2027-01-30T12:15:00.000Z")), true);
+  assert.equal(checkinOpen(cdg, new Date("2027-01-30T12:14:00.000Z")), false);
+
+  const dst = card({
+    start_at: "2027-03-28T10:00:00+00:00",
+    details: { airline_iata: "AF", flight_number: "AF 3", from: "CDG", to: "JFK" },
+  });
+  // 10h00 à Paris en heure d’été (UTC+2), moins 30 h = 27 mars 02h00 UTC, soit 03h00 à Paris.
+  assert.equal(checkinOpensAt(dst.details, dst.start_at)?.toISOString(), "2027-03-27T02:00:00.000Z");
+  assert.equal(checkinOpen(dst, new Date("2027-03-27T02:00:00.000Z")), true);
+  assert.equal(checkinOpen(dst, new Date("2027-03-27T01:59:00.000Z")), false);
 });
 
 test("le plafond du jour s’arrête à 200 appels et repart le lendemain", () => {

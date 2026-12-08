@@ -35,7 +35,8 @@ function flight(partial: Partial<CheckinFlight> = {}): CheckinFlight {
 
 test("Lufthansa ouvre 23 h avant, une compagnie inconnue 24 h", () => {
   const lh = onlineCheckinOpensAt(flight());
-  assert.equal(lh?.toISOString(), "2026-10-26T10:00:00.000Z");
+  // 27 oct. 2026, 9h00 à Paris (UTC+1) moins 23 h.
+  assert.equal(lh?.toISOString(), "2026-10-26T09:00:00.000Z");
   assert.equal(onlineCheckinLeadHours(flight()), 23);
   const corsair = flight({
     id: "flight-2",
@@ -43,9 +44,63 @@ test("Lufthansa ouvre 23 h avant, une compagnie inconnue 24 h", () => {
     details: { airline: "Corsair", flight_number: "SS 954", from: "ORY", to: "PTP" },
   });
   assert.equal(onlineCheckinLeadHours(corsair), 24);
-  assert.equal(onlineCheckinOpensAt(corsair)?.toISOString(), "2026-10-26T09:00:00.000Z");
+  assert.equal(onlineCheckinOpensAt(corsair)?.toISOString(), "2026-10-26T08:00:00.000Z");
   assert.equal(onlineCheckinOpensAt(flight({ start_at: null })), null);
-  assert.match(formatCheckinOpening(lh), /Ouverture le 26 oct\. à 1[12]h00/);
+  assert.equal(formatCheckinOpening(lh), "Ouverture le 26 oct. à 10h00");
+});
+
+test("l’ouverture suit le fuseau de l’aéroport et s’affiche à Paris", () => {
+  const tlv = flight({
+    id: "ly325",
+    supplier: "El Al",
+    start_at: "2027-01-28T16:50:00+00:00",
+    details: {
+      airline: "El Al",
+      flight_number: "LY325",
+      from: "TLV",
+      to: "CDG",
+      departure_timezone: "Asia/Jerusalem",
+    },
+  });
+  const tlvOpens = onlineCheckinOpensAt(tlv);
+  assert.equal(tlvOpens?.toISOString(), "2027-01-27T14:50:00.000Z");
+  assert.equal(formatCheckinOpening(tlvOpens), "Ouverture le 27 janv. à 15h50");
+  const [tlvLine] = flightCheckinViews({
+    items: [tlv],
+    documents: [],
+    rows: [],
+    now: new Date("2027-01-01T00:00:00.000Z"),
+  });
+  assert.equal(tlvLine.opensAt, "2027-01-27T14:50:00.000Z");
+  assert.equal(tlvLine.openingLabel, "Ouverture le 27 janv. à 15h50 · 24 h avant");
+  assert.equal(tlvLine.status, "a_faire");
+
+  const cdg = flight({
+    id: "ly328",
+    supplier: "El Al",
+    start_at: "2027-01-31 19:15:00+00",
+    details: { airline: "El Al", flight_number: "LY328", from: "CDG", to: "TLV" },
+  });
+  const cdgOpens = onlineCheckinOpensAt(cdg);
+  assert.equal(cdgOpens?.toISOString(), "2027-01-30T18:15:00.000Z");
+  assert.equal(formatCheckinOpening(cdgOpens), "Ouverture le 30 janv. à 19h15");
+
+  // 28 mars 2027, passage à l’heure d’été : 10h00 à Paris (UTC+2) moins 24 h = 9h00 la veille (UTC+1).
+  const dst = flight({
+    id: "dst",
+    supplier: "Corsair",
+    start_at: "2027-03-28T10:00:00.000Z",
+    details: { airline: "Corsair", flight_number: "SS 1", from: "CDG", to: "FDF" },
+  });
+  const dstOpens = onlineCheckinOpensAt(dst);
+  assert.equal(dstOpens?.toISOString(), "2027-03-27T08:00:00.000Z");
+  assert.equal(formatCheckinOpening(dstOpens), "Ouverture le 27 mars à 09h00");
+
+  const unknown = flight({
+    start_at: "2026-10-27T09:00:00.000Z",
+    details: { airline_iata: "LH", flight_number: "LH 1", from: "ZZZ" },
+  });
+  assert.equal(onlineCheckinOpensAt(unknown)?.toISOString(), "2026-10-26T10:00:00.000Z");
 });
 
 test("le statut affiché suit la fenêtre, les cartes et l’envoi, sans redescendre", () => {

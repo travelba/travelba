@@ -1,3 +1,4 @@
+import { flightDepartureInstant } from "./airport-time";
 import { inferAirlineIata } from "./brand-marks";
 import { flightCities, flightIata, flightNumber } from "./carnet";
 import { knownCheckinLeadHours, readFlightWatch } from "./flight-watch";
@@ -138,10 +139,10 @@ export function onlineCheckinLeadHours(item: { supplier?: string | null; details
 export function onlineCheckinOpensAt(
   item: { supplier?: string | null; details?: Record<string, unknown> | null; start_at?: string | null }
 ) {
-  const start = item.start_at ? Date.parse(item.start_at) : Number.NaN;
-  if (!Number.isFinite(start)) return null;
+  const start = flightDepartureInstant(item.start_at, item.details);
+  if (!start) return null;
   const lead = onlineCheckinLeadHours(item);
-  return new Date(start - lead * 60 * 60 * 1000);
+  return new Date(start.getTime() - lead * 60 * 60 * 1000);
 }
 
 export function formatCheckinOpening(date: Date | null) {
