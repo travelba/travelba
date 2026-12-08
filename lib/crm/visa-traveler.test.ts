@@ -9,6 +9,7 @@ import {
   partialFormalityPercent,
   scrubRefusal,
   travelerFormality,
+  travelerNeedsPortalFill,
   visaRelaunchAlert,
 } from "./visa-traveler";
 
@@ -134,6 +135,43 @@ test("refus, expiration avant le retour, passeport manquant, relance après 3 jo
   });
   assert.match(fresh.phrase, /Demande envoyée le/);
   assert.equal(fresh.button, null);
+
+  const simon = travelerFormality({
+    travelerId: "simon",
+    firstName: "Simon",
+    country: "IL",
+    on,
+    hasPassport: true,
+    documents: [],
+    onRequest: true,
+    requestAccepted: true,
+    requestAcceptedAt: "2026-12-01T09:00:00.000Z",
+    stored: { status: "en_cours", sent_at: null, fill_state: null },
+  });
+  assert.equal(simon.status, "en_cours");
+  assert.equal(simon.button, null);
+  assert.equal(simon.fillState, null);
+  assert.equal(
+    travelerNeedsPortalFill({ country: "IL", status: simon.status, fillState: simon.fillState, sentAt: simon.storedSentAt }),
+    true
+  );
+  assert.equal(
+    travelerNeedsPortalFill({ country: "IL", status: "en_cours", fillState: "pret", sentAt: null }),
+    false
+  );
+  assert.equal(
+    travelerNeedsPortalFill({ country: "IL", status: "en_cours", fillState: "en_cours", sentAt: null }),
+    false
+  );
+  assert.equal(
+    travelerNeedsPortalFill({ country: "IL", status: "en_cours", fillState: null, sentAt: "2026-12-01T09:00:00.000Z" }),
+    false
+  );
+  assert.equal(travelerNeedsPortalFill({ country: "US", status: "en_cours", fillState: null, sentAt: null }), false);
+  assert.equal(
+    travelerNeedsPortalFill({ country: "IL", status: "en_cours", fillState: "a_lancer", sentAt: null }),
+    true
+  );
 });
 
 test("une pièce valable passe devant un refus enregistré, la référence ne garde que 4 caractères", () => {

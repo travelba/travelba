@@ -1,5 +1,7 @@
 import "server-only";
+import { after } from "next/server";
 import { recordAgencyJournal } from "@/lib/crm/agency-log";
+import { continueEtaIlRequest } from "@/lib/crm/eta-il-continue";
 import { currentMcpAccess } from "@/lib/crm/mcp-auth";
 import { McpReadError } from "@/lib/crm/mcp-passport";
 import { McpWriteError } from "@/lib/crm/mcp-write";
@@ -12,9 +14,10 @@ import {
   last4Reference,
   scrubRefusal,
   TRAVELER_FORMALITY_STATUSES,
+  travelerNeedsPortalFill,
   type TravelerFormalityStatus,
 } from "@/lib/crm/visa-traveler";
-import { loadVisaTravelerRows, saveVisaTravelerStatus } from "@/lib/crm/visa-traveler-write";
+import { loadVisaTravelerRows, saveVisaTravelerStatus, type VisaFillState } from "@/lib/crm/visa-traveler-write";
 import { createServiceClient } from "@/lib/supabase/admin";
 import { todayIsoDate } from "@/lib/crm/money";
 
@@ -112,6 +115,7 @@ export async function lireVisaVoyageurs(args: Record<string, unknown>) {
           relance_par: row.relaunchedBy,
           reference_4: row.externalRefLast4,
           motif: row.refusalReason,
+          remplissage: row.fillState,
         })),
       },
     ];
@@ -269,5 +273,73 @@ export async function deposerAutorisationVisa(args: Record<string, unknown>) {
     ecrit: true,
     statut: expired ? "expire" : "pret",
     message: "Pièce rattachée, masquée au client tant que le séjour ne la montre pas. Aucun WhatsApp.",
+  };
+}
+
+/** Relance le remplissage ETA-IL d’un voyageur déjà ajouté. Ne change pas l’étape, ne facture pas, n’envoie pas le formulaire. */
+export async function relancerRemplissageVisa(args: Record<string, unknown>) {
+  const country = corridorOf(args.pays);
+  if (country !== "IL") throw new McpWriteError("Le remplissage automatique concerne l’ETA-IL.");
+  const travelerId = text(args.voyageur_id);
+  if (!UUID.test(travelerId)) throw new McpWriteError("Indiquez le voyageur.");
+  const admin = createServiceClient();
+  const booking = await loadDossier(admin, args);
+  const { data, error } = await admin
+    .from("crm_visa_requests")
+    .select("step, accepted_at, traveler_ids")
+    .eq("booking_id", booking.id)
+    .eq("country", "IL")
+    .maybeSingle();
+  if (error) throw new McpWriteError("La demande est illisible.");
+  const request = data as { step?: string | null; accepted_at?: string | null; traveler_ids?: string[] | null } | null;
+  if (!request?.accepted_at) throw new McpWriteError("La demande n’est pas lancée.");
+  if (!(request.traveler_ids || []).includes(travelerId)) throw new McpWriteError("Ce voyageur n’est pas sur la demande.");
+  const stored = await loadVisaTravelerRows(admin, booking.id);
+  const row = stored.find((item) => item.traveler_id === travelerId && item.country === "IL");
+  const fill = (row?.fill_state || null) as VisaFillState | null;
+  const needs = travelerNeedsPortalFill({
+    country: "IL",
+    status: row?.status || "en_cours",
+    fillState: fill,
+    sentAt: row?.sent_at,
+  });
+  if (!needs) {
+    return {
+      deja: true,
+      voyageur_id: travelerId,
+      etape: request.step || null,
+      remplissage: fill || (row?.sent_at ? "envoye" : "pret"),
+      message:
+        fill === "en_cours"
+          ? "Le remplissage de ce voyageur est déjà en cours. Rien n’est relancé."
+          : "Le formulaire de ce voyageur est déjà prêt. Rien n’est relancé.",
+    };
+  }
+  if (args.confirmer !== true) {
+    return {
+      apercu: true,
+      voyageur_id: travelerId,
+      etape: request.step || null,
+      remplissage: fill || "a_lancer",
+      message: "Confirmez pour relancer le remplissage de ce voyageur. L’étape ne change pas. Rien n’est envoyé ni payé.",
+    };
+  }
+  if (!row) {
+    await saveVisaTravelerStatus(admin, {
+      bookingId: booking.id,
+      travelerId,
+      customerId: booking.customer_id,
+      country: "IL",
+      status: "en_cours",
+      fillState: "a_lancer",
+    });
+  }
+  after(() => continueEtaIlRequest(booking.id, [travelerId]));
+  return {
+    lance: true,
+    voyageur_id: travelerId,
+    etape: request.step || null,
+    remplissage: "a_lancer",
+    message: "Le remplissage est lancé pour ce voyageur. L’étape de la demande ne change pas. Rien n’est envoyé ni payé.",
   };
 }

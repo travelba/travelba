@@ -1,6 +1,6 @@
 import { customerPliantCardCount, etaIlPliantCard } from "./eta-il-fee";
 import { paymentHold } from "./visa-flow";
-import type { EurFx } from "./visa-fees";
+import { centsToEur, type EurFx } from "./visa-fees";
 import type { Db } from "../supabase/db";
 
 type CardRow = { pliant_card_id?: string | null; ceiling_cents?: number | null };
@@ -17,6 +17,24 @@ export function ilCardHasRoom(input: {
   if (input.maxTransactions == null || input.usedTransactions == null) return true;
   const remaining = input.maxTransactions - Math.max(0, input.usedTransactions);
   return remaining >= Math.max(1, Math.floor(input.needed) || 1);
+}
+
+/** Ajoute le plafond des voyageurs nouveaux au plafond déjà ouvert. Ne le réduit pas. */
+export function stackedIlCeiling(input: {
+  previousCents: number;
+  addedCents: number;
+  addedCount: number;
+  addedTransactions: number;
+}) {
+  const previous = Math.max(0, Math.round(Number(input.previousCents) || 0));
+  const added = Math.max(0, Math.round(Number(input.addedCents) || 0));
+  const count = Math.max(1, Math.floor(Number(input.addedCount) || 1));
+  const per = Math.max(1, Math.round(added / count));
+  const previousPeople = previous > 0 ? Math.max(1, Math.round(previous / per)) : 0;
+  return {
+    cents: previous > 0 ? previous + added : added,
+    transactions: Math.max(input.addedTransactions, previousPeople + count),
+  };
 }
 
 export type VisaCardDb = Db;
@@ -49,6 +67,8 @@ export async function ensureIlPliantCard(opts: {
   /** Paiements déjà faits sur la carte du dossier. Null : usage inconnu, la carte est gardée. */
   usedTransactions?: number | null;
   maxTransactions?: number | null;
+  /** Ajoute le plafond des voyageurs nouveaux sans remplacer celui des autres. */
+  stackAdded?: boolean;
   issue?: (cardholderId: string, body: unknown) => Promise<{ cardId: string | null }>;
   raise?: (cardId: string, limit: { value: number; currency: "EUR" }, count: number) => Promise<void>;
   preserveLimit?: boolean;
@@ -91,6 +111,41 @@ export async function ensureIlPliantCard(opts: {
     existing?.pliant_card_id && !room
       ? `Nouvelle carte Pliant ${spec.body.label}. La précédente n’a plus assez de paiements. Plafond ${spec.ceilingEur} € pour ${feeIls} ILS.`
       : `Carte Pliant ${spec.body.label}. Plafond ${spec.ceilingEur} € pour ${feeIls} ILS.`;
+  if (existing?.pliant_card_id && opts.stackAdded) {
+    const stacked = stackedIlCeiling({
+      previousCents: Number(existing.ceiling_cents) || 0,
+      addedCents: spec.body.limit.value,
+      addedCount: count,
+      addedTransactions: spec.body.maxTransactionCount,
+    });
+    const ceilingEur = centsToEur(stacked.cents);
+    const stackedJournal = `Plafond relevé à ${ceilingEur} € pour les voyageurs ajoutés (${feeIls} ILS). La carte déjà ouverte est gardée.`;
+    try {
+      const raise = opts.raise || (await import("./pliant")).raisePliantLimit;
+      await raise(existing.pliant_card_id, { value: stacked.cents, currency: "EUR" }, stacked.transactions);
+      await opts.db.from("crm_visa_cards").upsert(
+        {
+          booking_id: opts.bookingId,
+          pliant_card_id: existing.pliant_card_id,
+          ceiling_cents: stacked.cents,
+          countries: ["IL"],
+        },
+        { onConflict: "booking_id" }
+      );
+    } catch (err) {
+      const failed = err instanceof Error && err.message.startsWith("Pliant") ? err.message : "Pliant n’a pas créé la carte.";
+      return { ...base, ceilingEur: spec.ceilingEur, issued: false, level: "erreur", journal: failed };
+    }
+    return {
+      issued: true,
+      ceilingEur,
+      feeIls,
+      cardId: existing.pliant_card_id,
+      label: spec.body.label,
+      level: "fini",
+      journal: stackedJournal,
+    };
+  }
   if (existing?.pliant_card_id && room) {
     if (opts.preserveLimit) {
       return {

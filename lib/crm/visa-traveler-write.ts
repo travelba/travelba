@@ -23,6 +23,12 @@ import {
 export const VISA_TRAVELER_COLUMNS =
   "traveler_id, customer_id, country, status, sent_at, decided_at, refusal_reason, relaunch_count, last_relaunch_at, relaunched_by, external_ref_last4";
 
+const VISA_TRAVELER_COLUMNS_FILL = `${VISA_TRAVELER_COLUMNS}, fill_state`;
+
+export const VISA_FILL_STATES = ["a_lancer", "en_cours", "pret", "bloque"] as const;
+
+export type VisaFillState = (typeof VISA_FILL_STATES)[number];
+
 export type VisaTravelerRow = {
   traveler_id: string;
   customer_id: string | null;
@@ -35,6 +41,7 @@ export type VisaTravelerRow = {
   last_relaunch_at: string | null;
   relaunched_by: string | null;
   external_ref_last4: string | null;
+  fill_state?: string | null;
 };
 
 export function missingVisaTravelerTable(error: { code?: string; message?: string } | null | undefined) {
@@ -43,16 +50,26 @@ export function missingVisaTravelerTable(error: { code?: string; message?: strin
   return /crm_visa_traveler_status/i.test(error.message || "");
 }
 
+export function missingVisaFillColumn(error: { code?: string; message?: string } | null | undefined) {
+  if (!error) return false;
+  return /fill_state/i.test(error.message || "");
+}
+
 export async function loadVisaTravelerRows(supabase: SupabaseClient, bookingId: string) {
-  const { data, error } = await supabase
-    .from("crm_visa_traveler_status")
-    .select(VISA_TRAVELER_COLUMNS)
-    .eq("booking_id", bookingId);
-  if (error) {
-    if (!missingVisaTravelerTable(error)) console.error("[visa] statuts voyageurs", error.code || "illisible");
+  const first = await supabase.from("crm_visa_traveler_status").select(VISA_TRAVELER_COLUMNS_FILL).eq("booking_id", bookingId);
+  if (first.error && missingVisaFillColumn(first.error) && !missingVisaTravelerTable(first.error)) {
+    const second = await supabase.from("crm_visa_traveler_status").select(VISA_TRAVELER_COLUMNS).eq("booking_id", bookingId);
+    if (second.error) {
+      if (!missingVisaTravelerTable(second.error)) console.error("[visa] statuts voyageurs", second.error.code || "illisible");
+      return [] as VisaTravelerRow[];
+    }
+    return (second.data || []) as VisaTravelerRow[];
+  }
+  if (first.error) {
+    if (!missingVisaTravelerTable(first.error)) console.error("[visa] statuts voyageurs", first.error.code || "illisible");
     return [] as VisaTravelerRow[];
   }
-  return (data || []) as VisaTravelerRow[];
+  return (first.data || []) as VisaTravelerRow[];
 }
 
 export async function saveVisaTravelerStatus(
@@ -70,10 +87,11 @@ export async function saveVisaTravelerStatus(
     relaunchCount?: number;
     lastRelaunchAt?: string | null;
     relaunchedBy?: "client" | "agence" | null;
+    fillState?: VisaFillState | null;
   }
 ) {
   const now = new Date().toISOString();
-  const row = {
+  const row: Record<string, unknown> = {
     booking_id: input.bookingId,
     traveler_id: input.travelerId,
     customer_id: input.customerId || null,
@@ -88,12 +106,43 @@ export async function saveVisaTravelerStatus(
     external_ref_last4: last4Reference(input.externalRef),
     updated_at: now,
   };
-  const { error } = await supabase.from("crm_visa_traveler_status").upsert(row, {
+  if (input.fillState) row.fill_state = input.fillState;
+  let { error } = await supabase.from("crm_visa_traveler_status").upsert(row, {
     onConflict: "booking_id,traveler_id,country",
   });
+  if (error && input.fillState && missingVisaFillColumn(error)) {
+    delete row.fill_state;
+    const retry = await supabase.from("crm_visa_traveler_status").upsert(row, {
+      onConflict: "booking_id,traveler_id,country",
+    });
+    error = retry.error;
+  }
   if (error) {
     if (missingVisaTravelerTable(error)) return false;
     throw new Error("Le statut du voyageur n’a pas pu être enregistré.");
+  }
+  return true;
+}
+
+/** État du remplissage ETA-IL, sans toucher au statut ni à l’étape. La colonne absente est ignorée. */
+export async function setTravelerFillState(
+  supabase: SupabaseClient,
+  bookingId: string,
+  travelerIds: string[],
+  fill: VisaFillState
+) {
+  const ids = [...new Set(travelerIds.map((id) => id.trim()).filter(Boolean))];
+  if (!ids.length) return false;
+  const { error } = await supabase
+    .from("crm_visa_traveler_status")
+    .update({ fill_state: fill, updated_at: new Date().toISOString() })
+    .eq("booking_id", bookingId)
+    .eq("country", "IL")
+    .in("traveler_id", ids);
+  if (error) {
+    if (missingVisaTravelerTable(error) || missingVisaFillColumn(error)) return false;
+    console.error("[visa] remplissage", error.code || "illisible");
+    return false;
   }
   return true;
 }
@@ -127,6 +176,12 @@ export async function markTravelersInProgress(
       relaunchCount: prior?.relaunch_count || 0,
       lastRelaunchAt: prior?.last_relaunch_at || null,
       relaunchedBy: prior?.relaunched_by === "client" || prior?.relaunched_by === "agence" ? prior.relaunched_by : null,
+      fillState:
+        input.country === "IL"
+          ? restart || prior?.fill_state !== "pret"
+            ? "a_lancer"
+            : "pret"
+          : undefined,
     });
   }
 }

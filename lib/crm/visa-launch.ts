@@ -14,6 +14,7 @@ import {
   formalityName,
   clientVisaStepLabel,
   decideVisaLaunch,
+  israelComplementFills,
   estaAnswersFrom,
   frenchPassportCount,
   parseVisaCorridor,
@@ -26,7 +27,9 @@ import {
 } from "@/lib/crm/visa-flow";
 import type { VisaCorridor } from "@/lib/crm/visa-fees";
 import { frenchPassportTrip } from "@/lib/crm/visa-trip";
+import { continueEtaIlRequest } from "@/lib/crm/eta-il-continue";
 import { createServiceClient } from "@/lib/supabase/admin";
+import { after } from "next/server";
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
@@ -162,7 +165,7 @@ export async function launchVisaForAgency(
       complement: true as const,
       country: input.country,
       step: decision.step,
-      fillIsrael: input.country === "IL" && (priorRow?.step || "preparation") === "preparation",
+      fillIsrael: israelComplementFills(input.country, decision.addedIds.length),
       fillTravelerIds: decision.addedIds,
       author: authorName,
       preview: decision.preview,
@@ -316,6 +319,11 @@ export async function lancerFormalite(args: Record<string, unknown>) {
   }
   if (!result.ok) throw new McpWriteError(result.error);
   if (!result.launched) return result.preview;
+  if (result.complement && result.fillIsrael && result.fillTravelerIds.length) {
+    const bookingId = rows[0].id;
+    const added = result.fillTravelerIds;
+    after(() => continueEtaIlRequest(bookingId, added));
+  }
   return {
     lance: true,
     pays: result.preview.pays,
@@ -331,7 +339,7 @@ export async function lancerFormalite(args: Record<string, unknown>) {
       ? "Les voyageurs manquants sont ajoutés. Le parcours et les pièces déjà traités ne changent pas. Aucun message."
       : "La demande est lancée. Le client voit le suivi dans son espace.",
     suite: result.complement
-      ? "Le remplissage des nouveaux voyageurs reste à l’écran."
+      ? "Le remplissage des voyageurs ajoutés est lancé. Rien n’est envoyé ni payé."
       : "Le remplissage du portail et le paiement restent à l’écran.",
     complement: result.complement === true,
     ajoutes: result.preview.ajoutes || [],

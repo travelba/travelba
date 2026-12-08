@@ -38,6 +38,8 @@ import {
   clientVisaStepLabel,
   confirmBlockMessage,
   decideVisaLaunch,
+  etaIlContinuePlan,
+  israelComplementFills,
   estaAnswersFrom,
   formalityName,
   frenchPassportCount,
@@ -417,6 +419,12 @@ test("confirmer lance le même parcours et retient l’auteur dans le statut", (
   assert.deepEqual(parents.addedIds, ["parent", "parent-2"]);
   assert.deepEqual(parents.travelerIds, ["child", "parent", "parent-2"]);
   assert.equal(parents.step, "piece");
+  assert.equal(israelComplementFills("IL", parents.addedIds.length), true);
+  assert.equal(israelComplementFills("US", parents.addedIds.length), false);
+  assert.equal(etaIlContinuePlan({ accepted: true, step: "piece", onlyTravelerIds: parents.addedIds }), "fill-keep-step");
+  assert.equal(etaIlContinuePlan({ accepted: true, step: "preparation", onlyTravelerIds: parents.addedIds }), "fill");
+  assert.equal(etaIlContinuePlan({ accepted: true, step: "piece", onlyTravelerIds: [] }), "stop");
+  assert.equal(etaIlContinuePlan({ accepted: false, step: "preparation", onlyTravelerIds: ["parent"] }), "stop");
   assert.equal(parents.status, "piece");
   assert.deepEqual(Object.keys(complementFormalityPatch(parents.travelerIds)), ["traveler_ids"]);
   assert.match(parents.preview.message, /ne changent pas/);
