@@ -71,6 +71,12 @@ export function GroupedInvoicePanel({ customerId }: { customerId: string }) {
   const [confirm, setConfirm] = useState<null | { action: "generer" | "retirer" | "mb3m"; factureId: string; number: string }>(
     null
   );
+  const [dropped, setDropped] = useState<null | {
+    factureId: string;
+    blocked: boolean;
+    message: string;
+    lines: { dossier: string; libelle: string; montant: number; raison: string }[];
+  }>(null);
 
   async function load() {
     setLoading(true);
@@ -123,7 +129,10 @@ export function GroupedInvoicePanel({ customerId }: { customerId: string }) {
     setFactureId("");
   }
 
-  async function run(action: "apercu" | "generer" | "retirer" | "restaurer" | "mb3m", extra?: { facture_id?: string; dossier_ids?: string[] }) {
+  async function run(
+    action: "apercu" | "generer" | "retirer" | "restaurer" | "mb3m",
+    extra?: { facture_id?: string; dossier_ids?: string[]; confirmer_lignes?: boolean }
+  ) {
     setBusy(action);
     setError("");
     setNote("");
@@ -135,6 +144,7 @@ export function GroupedInvoicePanel({ customerId }: { customerId: string }) {
           action,
           dossier_ids: extra?.dossier_ids || checked,
           facture_id: extra?.facture_id || factureId || undefined,
+          confirmer_lignes: extra?.confirmer_lignes === true ? true : undefined,
         }),
       });
       const json = (await res.json().catch(() => null)) as
@@ -145,8 +155,20 @@ export function GroupedInvoicePanel({ customerId }: { customerId: string }) {
             numero_mb3m?: string | null;
             erreur_mb3m?: string | null;
             avertissement_mb3m?: string | null;
+            confirmation_requise?: boolean;
+            bloque?: boolean;
+            lignes_non_envoyees?: { dossier: string; libelle: string; montant: number; raison: string }[];
           })
         | null;
+      if (json?.confirmation_requise || json?.bloque) {
+        setDropped({
+          factureId: extra?.facture_id || factureId,
+          blocked: Boolean(json.bloque),
+          message: json.error || "",
+          lines: json.lignes_non_envoyees || [],
+        });
+        return;
+      }
       if (!res.ok) {
         setError(json?.error || "La facture groupée n’a pas abouti.");
         return;
@@ -419,6 +441,32 @@ export function GroupedInvoicePanel({ customerId }: { customerId: string }) {
                 </ul>
               </div>
             ) : null}
+            <ConfirmDialog
+              open={Boolean(dropped)}
+              title={dropped?.blocked ? "Envoi bloqué" : "Lignes non envoyées"}
+              question={
+                <span className="block space-y-2">
+                  <span className="block">{dropped?.message}</span>
+                  {(dropped?.lines || []).map((line) => (
+                    <span key={`${line.dossier}-${line.libelle}-${line.montant}`} className="block">
+                      {[line.dossier, line.libelle, euros(line.montant), line.raison].filter(Boolean).join(" · ")}
+                    </span>
+                  ))}
+                </span>
+              }
+              confirmLabel={dropped?.blocked ? "Fermer" : "Envoyer sans ces lignes"}
+              busy={Boolean(busy)}
+              busyLabel="MB3M…"
+              onConfirm={() => {
+                const pending = dropped;
+                setDropped(null);
+                if (!pending || pending.blocked) return;
+                void run("mb3m", { facture_id: pending.factureId, confirmer_lignes: true });
+              }}
+              onClose={() => {
+                if (!busy) setDropped(null);
+              }}
+            />
             <ConfirmDialog
               open={Boolean(confirm)}
               title={

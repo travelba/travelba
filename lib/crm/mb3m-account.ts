@@ -50,7 +50,7 @@ export type Mb3mAccountLine = {
   /** 401 billetterie, 12 hôtel, 13 tourisme, 4 remise. */
   customCode?: Mb3mFeeCode | null;
   agencyProvider?: boolean;
-  /** Vol 2, 1001 ou 27 : pas envoyé tant que l’API n’accepte pas CommissionId. */
+  /** Ancien drapeau : un vol retenu. La billetterie fermée part maintenant en activité 22. */
   held?: boolean;
   supplierReason?: string | null;
   /** Fournisseur absent du catalogue MB3M : la ligne n’est pas bloquée, la page avertit. */

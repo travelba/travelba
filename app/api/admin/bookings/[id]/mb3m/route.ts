@@ -2,6 +2,7 @@ import { revalidatePath } from "next/cache";
 import { NextResponse } from "next/server";
 import { dbError, jsonError, requireStaff } from "@/lib/crm/auth";
 import { Mb3mError } from "@/lib/crm/mb3m";
+import { Mb3mSendBlocked } from "@/lib/crm/mb3m-conform";
 import { emitMb3mInvoice, reissueMb3mInvoice } from "@/lib/crm/mb3m-invoice";
 import { loadMb3mProforma } from "@/lib/crm/mb3m-proforma";
 import { createServiceClient } from "@/lib/supabase/admin";
@@ -47,17 +48,33 @@ export async function POST(request: Request, ctx: Ctx) {
     .maybeSingle();
   if (error) return dbError(error, 500);
   if (!booking) return jsonError("Réservation introuvable", 404);
-  const body = (await request.json().catch(() => null)) as { action?: string } | null;
+  const body = (await request.json().catch(() => null)) as { action?: string; confirmer_lignes?: boolean } | null;
   const actorName = auth.staff.full_name?.trim() || null;
   try {
     const invoice =
       body?.action === "reissue"
         ? await reissueMb3mInvoice(createServiceClient(), id, actorName)
-        : await emitMb3mInvoice(createServiceClient(), id, actorName);
+        : await emitMb3mInvoice(createServiceClient(), id, actorName, {
+            acceptDropped: body?.confirmer_lignes === true,
+          });
     console.info(`[mb3m] ${body?.action || "emit"} ${id}`, JSON.stringify(invoice));
     revalidatePath(`/admin/reservations/${id}`);
     return NextResponse.json(invoice);
   } catch (err) {
+    if (err instanceof Mb3mSendBlocked) {
+      return NextResponse.json(
+        {
+          error: err.message,
+          confirmation_requise: err.check.confirmation,
+          bloque: err.check.bloque,
+          lignes_non_envoyees: err.check.lignes,
+          total_crm: err.check.totalCrm,
+          total_envoye: err.check.totalEnvoye,
+          ecart: err.check.ecart,
+        },
+        { status: err.check.bloque ? 400 : 409 }
+      );
+    }
     const message = err instanceof Mb3mError || err instanceof Error ? err.message : "La facture MB3M n’a pas abouti.";
     console.error(`[mb3m] ${body?.action || "emit"} ${id}`, message);
     return jsonError(message, 400);

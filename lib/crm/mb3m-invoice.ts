@@ -60,15 +60,19 @@ import {
   type TripCostRow,
 } from "@/lib/crm/trip-costs";
 import {
+  assertMb3mSend,
+  assertMb3mSoapTotal,
   conformMb3mAccountLines,
   MB3M_FLIGHT_HOLD_MESSAGE,
   mb3mInvoiceNotice,
+  mb3mSendCheck,
   mb3mSupplierWarnings,
   mb3mInvoiceRefCommand,
   mb3mSendableLines,
   mb3mSoapLines,
   mb3mSupplierAlertMail,
   mb3mSupplierBlock,
+  type Mb3mDroppedLine,
 } from "@/lib/crm/mb3m-conform";
 import { loadStayPricedDiscounts, stayDiscountEuros } from "@/lib/crm/displayed-stay";
 import { deliverServiceRequestMail } from "@/lib/crm/service-request-mail";
@@ -250,6 +254,8 @@ type PiecePatch = {
   attemptError?: string | null;
   attemptStartedAt?: string | null;
   attemptStartedBy?: string | null;
+  /** Lignes CRM qui ne partent pas. Vide quand le total envoyé égale le total CRM. */
+  unsentLines?: Mb3mDroppedLine[];
 };
 
 /**
@@ -262,9 +268,9 @@ type PiecePatch = {
  * Une ligne sans coût pointé ni prix d’achat part donc avec un net plancher
  * d’un centime et la marge qui complète : la pièce imprime le bon montant, la marge varie de 0,01 €.
  * Un frais d’agence (10 %, 7,5 % ou 5 %) part en ligne Custom « Frais agence », sans marge.
- * Une dépense de dossier part en Standard, activité 22. Un vol garde son activité (2, 1001 ou 27).
+ * Une dépense de dossier part en Standard, activité 22. Un vol garde son activité (2, 1001 ou 27)
+ * tant que la commission de 1 € est ouverte. Sinon il part en activité 22, comme un vol forcé.
  * Le train et le maritime partent toujours en 22, tant que CommissionId n’est pas utilisé.
- * `MB3M_FLIGHT_EURO_COMMISSION` ne concerne que la commission de 1 € des vols.
  */
 export const MB3M_MIN_NET = 0.01;
 
@@ -296,6 +302,8 @@ export type Mb3mInvoiceDeps = {
   now: () => number;
   /** Nom de la personne qui clique, pour le message de verrou. */
   actorName?: string | null;
+  /** Vrai seulement après confirmation des lignes qui ne partent pas. Un écart inexpliqué reste bloqué. */
+  acceptDropped?: boolean;
   claim: (
     bookingId: string,
     amount: number
@@ -822,6 +830,11 @@ function lettrageStop(
 }
 
 export async function runMb3mInvoice(ctx: Mb3mInvoiceContext, deps: Mb3mInvoiceDeps): Promise<Mb3mInvoiceResult> {
+  const sendCheck = ctx.lines.length ? mb3mSendCheck(ctx.lines, ctx.reference) : null;
+  if (sendCheck) {
+    assertMb3mSend(sendCheck, deps.acceptDropped === true);
+    assertMb3mSoapTotal(ctx.lines, mb3mSoapLines(mb3mSendableLines(ctx.lines), MB3M_MIN_NET), ctx.reference);
+  }
   if (!ctx.lines.length && deps.recordPayments && deps.printedInvoice) {
     // Tout est déjà sur une facture imprimée : pas de nouvelle pièce, seulement les règlements en attente.
     const printed = await deps.printedInvoice(ctx.bookingId);
@@ -1085,6 +1098,7 @@ export async function runMb3mInvoice(ctx: Mb3mInvoiceContext, deps: Mb3mInvoiceD
       folderUid: savedPiece.folderUid,
       attemptStatus: null,
       attemptError: null,
+      unsentLines: sendCheck?.lignes ?? [],
     });
     return withNotice(
       ctx,
@@ -1409,10 +1423,12 @@ export async function loadMb3mInvoiceContext(supabase: SupabaseClient, bookingId
 export async function emitMb3mInvoice(
   supabase: SupabaseClient,
   bookingId: string,
-  actorName?: string | null
+  actorName?: string | null,
+  options?: { acceptDropped?: boolean }
 ): Promise<Mb3mInvoiceResult> {
   const ctx = await loadMb3mInvoiceContext(supabase, bookingId);
   const deps = supabaseInvoiceDeps(supabase, actorName);
+  deps.acceptDropped = options?.acceptDropped === true;
   const plan = ctx.gdsPlan;
   if (plan?.covered.length) {
     deps.finishGds = (folderId) =>
@@ -1677,7 +1693,14 @@ function supabaseInvoiceDeps(supabase: SupabaseClient, actorName?: string | null
       if ("attemptError" in patch) row.attempt_error = patch.attemptError;
       if ("attemptStartedAt" in patch) row.attempt_started_at = patch.attemptStartedAt;
       if ("attemptStartedBy" in patch) row.attempt_started_by = patch.attemptStartedBy;
+      if ("unsentLines" in patch) row.mb3m_lignes_non_envoyees = patch.unsentLines ?? [];
       const { error } = await supabase.from("crm_mb3m_pieces").update(row).eq("id", id);
+      if (error && /lignes_non_envoyees/i.test(error.message || "")) {
+        delete row.mb3m_lignes_non_envoyees;
+        const retry = await supabase.from("crm_mb3m_pieces").update(row).eq("id", id);
+        if (retry.error) dbFail(retry.error, "La facture n’a pas pu être enregistrée.");
+        return;
+      }
       if (error) dbFail(error, "La facture n’a pas pu être enregistrée.");
     },
     remove: async (id) => {
