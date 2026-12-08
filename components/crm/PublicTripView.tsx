@@ -19,6 +19,8 @@ export function PublicTripView({
   partage = null,
   calendarBase,
   phones = null,
+  notice = null,
+  cardFootnotes = null,
 }: {
   booking: PublicBooking;
   items: CrmBookingItem[];
@@ -26,6 +28,10 @@ export function PublicTripView({
   partage?: string | null;
   calendarBase?: string | null;
   phones?: PhoneCalendarLinks | null;
+  /** Bandeau discret. Le lien public n’en a pas. */
+  notice?: string | null;
+  /** Ligne sous une carte. Le lien public n’en a pas. */
+  cardFootnotes?: Record<string, string> | null;
 }) {
   const face = clientStayFace({
     title: booking.title,
@@ -47,6 +53,7 @@ export function PublicTripView({
 
   return (
     <main className="mx-auto min-h-screen w-full max-w-[480px] bg-[#f4f1ea] px-4 py-6 text-[#0B192C]">
+      {notice ? <p className="mb-3 text-center text-[11px] font-semibold text-[#9e7e51]">{notice}</p> : null}
       <header className="mb-4">
         <BrandMark href={siteConfig.url} compact />
       </header>
@@ -89,6 +96,7 @@ export function PublicTripView({
           partage={partage}
           calendarBase={agenda}
           phones={phones}
+          cardFootnotes={cardFootnotes}
         />
       </div>
 
