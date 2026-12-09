@@ -417,7 +417,7 @@ export const MCP_TOOLS: ToolDef[] = [
   {
     name: "chercher_clients",
     description:
-      "Cherche un client par nom, société, e-mail ou téléphone. echeance vrai : pièces qui expirent dans 90 jours, sans numéro. jumeaux : fiches liées, chacune garde son accès. zero_frais : aucun frais automatique sur les dossiers de cette fiche.",
+      "Cherche un client par nom, société, e-mail ou téléphone. echeance vrai : pièces qui expirent dans 90 jours, sans numéro. jumeaux : fiches liées, chacune garde son accès. zero_frais : aucun frais automatique sur les dossiers de cette fiche. acces_hotels : actif, mode (reel ou demonstration), reservation_api, demande_en_attente. Les dates et l’espace client sont sur fiche_client.",
     input: {
       q,
       echeance: z.boolean().optional().describe("Pièces à échéance, sans numéro de pièce"),
@@ -430,7 +430,7 @@ export const MCP_TOOLS: ToolDef[] = [
   {
     name: "fiche_client",
     description:
-      "Fiche d’un client : coordonnées, ville_domicile (la ville de la fiche, vide si elle n’est pas connue), toutes les sociétés de facturation (societes : identifiant, raison sociale, SIRET, identifiant d’entreprise, TVA ou numéro fiscal, e-mail, adresse, code postal, ville, pays en code ISO, principale ; pas de téléphone sur la société), societe_partagee (raison sociale, rôle, mandat, quatre caractères du RIB au plus, membres et dépenses, sans carnet), encours (signe brut), pièces à échéance (type et date, jamais le numéro), fidelite (programme et numéro du titulaire), compagnons (lien et fidelite), masquer_prix (vrai si l’espace client ne reçoit plus les montants), zero_frais (vrai si cette fiche ne reçoit plus de frais automatiques), jumeaux (id et nom, accès séparés, mêmes dossiers). id ou q.",
+      "Fiche d’un client : coordonnées, ville_domicile (la ville de la fiche, vide si elle n’est pas connue), toutes les sociétés de facturation (societes : identifiant, raison sociale, SIRET, identifiant d’entreprise, TVA ou numéro fiscal, e-mail, adresse, code postal, ville, pays en code ISO, principale ; pas de téléphone sur la société), societe_partagee (raison sociale, rôle, mandat, quatre caractères du RIB au plus, membres et dépenses, sans carnet), encours (signe brut), pièces à échéance (type et date, jamais le numéro), fidelite (programme et numéro du titulaire), compagnons (lien et fidelite), masquer_prix (vrai si l’espace client ne reçoit plus les montants), zero_frais (vrai si cette fiche ne reçoit plus de frais automatiques), jumeaux (id et nom, accès séparés, mêmes dossiers). espace_client : invitation_envoyee, invitation_le (première invitation connue), invitation_canal (email ou whatsapp), compte_active, active_le, activation (mot_de_passe : password_set_at ou l’activité « A enregistré son mot de passe », le plus ancien des deux ; premiere_connexion : première connexion password ou lien magique). derniere_connexion : dernière connexion du client. Une ouverture par l’agence ne compte ni comme activation ni comme connexion. confirmed_at n’est pas une activation. acces_hotels : actif, mode (reel ou demonstration ; un compte de démonstration reste en demonstration), reservation_api (fermée sans le mode réel), demande_en_attente, demande_le, active_le (dernier passage à actif), annonce_le (dernier WhatsApp option_hotel_activee parti). Null si la donnée n’est pas en base. id ou q.",
     input: { id, q },
     run: (args: ToolArgs) => readFicheClient({ id: str(args, "id"), q: str(args, "q") }),
   },

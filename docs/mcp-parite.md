@@ -27,6 +27,7 @@ Légende : **couvert** = le geste admin a déjà un outil. **ajouté** = outil d
 | Renvoyer ses accès par WhatsApp | `renvoyer_acces_whatsapp` (`confirmer: true`) — ajouté. Un bouton, Ouvrir mon espace : lien personnel 30 jours (empreinte seulement), aucun mot de passe, le lien n’est pas renvoyé |
 | Annoncer l’accès Hôtels | `annoncer_option_hotel` (`confirmer: true`) — ajouté. Même lien, vers la rubrique Hôtels. Réservé aux administrateurs. L’option doit déjà être activée |
 | Accès Hôtels, mode réel, réservation directe par l’API, accepter ou refuser une demande | `regler_acces_hotels` — ajouté |
+| Lire l’activation de l’espace client et l’état de l’accès Hôtels | `fiche_client` (`espace_client`, `acces_hotels`) et `chercher_clients` (`acces_hotels`, sans les dates) — ajouté. Lecture seule. Null si la date n’est pas en base |
 | Relevé WhatsApp | `envoyer_releve` — couvert |
 | Créer la fiche dans MB3M | `creer_fiche_mb3m` — ajouté. Un bouton par société : `societe_id` n’envoie que celle-là. Une adresse sans raison sociale n’est pas une société : seule la fiche personne part. Sans code postal, la société nommée est citée et rien n’est envoyé |
 | Ouvrir l’espace à la place du client | hors API |
