@@ -108,6 +108,8 @@ export function BillingForm({
           value={iban}
           onChange={(event) => setIban(formatIbanInput(event.target.value))}
           autoComplete="off"
+          autoCapitalize="characters"
+          inputMode="text"
           spellCheck={false}
           className={fieldControlClass}
           placeholder="FR76 XXXX XXXX XXXX XXXX XXXX XXX"

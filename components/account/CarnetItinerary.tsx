@@ -107,7 +107,7 @@ function AgendaLink({
     <AddToPhoneCalendar
       href={href}
       googleHref={phone?.google}
-      className="inline-flex items-center gap-1 text-xs font-semibold text-[var(--admin-navy)] underline-offset-2 hover:underline"
+      className="inline-flex min-h-11 items-center gap-1 text-sm font-semibold text-[var(--admin-navy)] underline-offset-2 hover:underline"
     >
       <Icon name="event" className="h-4 w-4" />
       {children}

@@ -14,6 +14,7 @@ export function MessageComposer({ sejour }: { sejour?: string | null }) {
   const [photo, setPhoto] = useState<File | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [pending, setPending] = useState(false);
+  const [sent, setSent] = useState(false);
 
   async function choosePhoto() {
     if (isNativeAppBridge()) {
@@ -28,6 +29,7 @@ export function MessageComposer({ sejour }: { sejour?: string | null }) {
     event.preventDefault();
     if (pending) return;
     setPending(true);
+    setSent(false);
     setError(null);
     const form = new FormData();
     form.set("body", body);
@@ -42,6 +44,7 @@ export function MessageComposer({ sejour }: { sejour?: string | null }) {
     }
     setBody("");
     setPhoto(null);
+    setSent(true);
     if (input.current) input.current.value = "";
     router.refresh();
   }
@@ -54,7 +57,10 @@ export function MessageComposer({ sejour }: { sejour?: string | null }) {
       <textarea
         id="message-body"
         value={body}
-        onChange={(event) => setBody(event.target.value)}
+        onChange={(event) => {
+          setBody(event.target.value);
+          setSent(false);
+        }}
         rows={3}
         maxLength={4000}
         className="w-full resize-none rounded-xl border border-[#e5e3dc] px-3 py-2 text-sm text-[var(--admin-navy)]"
@@ -69,7 +75,7 @@ export function MessageComposer({ sejour }: { sejour?: string | null }) {
         onChange={(event) => setPhoto(event.target.files?.[0] || null)}
       />
       <div className="flex flex-wrap items-center gap-2">
-        <button type="button" onClick={() => void choosePhoto()} className="rounded-full border border-[#e5e3dc] px-3 py-1.5 text-sm font-semibold text-[var(--admin-navy)]">
+        <button type="button" onClick={() => void choosePhoto()} className="inline-flex min-h-11 items-center rounded-full border border-[#e5e3dc] px-4 text-sm font-semibold text-[var(--admin-navy)]">
           Photo
         </button>
         {photo ? (
@@ -80,12 +86,13 @@ export function MessageComposer({ sejour }: { sejour?: string | null }) {
         <button
           type="submit"
           disabled={pending || (!body.trim() && !photo)}
-          className="ml-auto rounded-full bg-[var(--admin-navy)] px-4 py-1.5 text-sm font-semibold text-white disabled:opacity-50"
+          className="ml-auto inline-flex min-h-11 items-center rounded-full bg-[var(--admin-navy)] px-4 text-sm font-semibold text-white disabled:opacity-50"
         >
-          Envoyer
+          {pending ? "Envoi…" : "Envoyer"}
         </button>
       </div>
-      {pending ? <BusyBar label="Envoi" /> : null}
+      {pending ? <BusyBar label="Envoi…" /> : null}
+      {sent ? <p className="text-sm font-semibold text-[var(--admin-navy)]">Message envoyé.</p> : null}
       {error ? <p className="text-sm text-accent">{error}</p> : null}
     </form>
   );
