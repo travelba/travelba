@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { afterEach, describe, it } from "node:test";
 import { mb3mInvoiceAction, mb3mLineSignature, mb3mPieceTransactionIds, mb3mUnbilledLines } from "./mb3m-account";
-import { mb3mSoapLines } from "./mb3m-conform";
+import { mb3mSendCheck, mb3mSoapLines } from "./mb3m-conform";
 import type { TripCost } from "./trip-costs";
 import { Mb3mError, MB3M_CREDIT_NOTE_REFUSAL, linesXml, mb3mAddInvoice, mb3mCancelInvoice, mb3mFindPiece, mb3mReadLettrage } from "./mb3m";
 import {
@@ -44,17 +44,16 @@ describe("mb3mInvoiceLine", () => {
     assert.equal(hotel.netPriceUnit, 8910);
     assert.equal(hotel.netPriceTotal, 8910);
     assert.equal(hotel.marginUnit, 990);
-    // Marge pure : MB3M refuse un net à 0 (-504). Un centime de net, la marge complète, la pièce fait le montant.
     const fee = mb3mInvoiceLine({ transactionId: "tx-2", label: "Frais d’agence 10 %", amount: 2279.24, activityId: 22, margin: 2279.24 });
-    assert.equal(fee.netPriceUnit, 0.01);
-    assert.equal(fee.netPriceTotal, 0.01);
-    assert.equal(fee.marginUnit, 2279.23);
+    assert.equal(fee.netPriceUnit, 0);
+    assert.equal(fee.netPriceTotal, 0);
+    assert.equal(fee.marginUnit, 2279.24);
     const over = mb3mInvoiceLine({ transactionId: "tx-5", label: "Taxi", amount: 235, activityId: 22, margin: 300 });
-    assert.equal(over.netPriceUnit, 0.01);
-    assert.equal(over.marginUnit, 234.99);
+    assert.equal(over.netPriceUnit, -65);
+    assert.equal(over.marginUnit, 300);
     const cent = mb3mInvoiceLine({ transactionId: "tx-6", label: "Arrondi", amount: 0.01, activityId: 22, margin: 0.01 });
-    assert.equal(cent.netPriceUnit, 0.01);
-    assert.equal(cent.marginUnit, 0);
+    assert.equal(cent.netPriceUnit, 0);
+    assert.equal(cent.marginUnit, 0.01);
     const cents = mb3mInvoiceLine({ transactionId: "tx-3", label: "DJ", amount: 401.28, activityId: 22, margin: 0.1 });
     assert.equal(cents.netPriceUnit, 401.18);
     const hotelZero = mb3mInvoiceLine({ transactionId: "tx-7", label: "Hôtel", amount: 400, activityId: 7, margin: 0 });
@@ -66,7 +65,7 @@ describe("mb3mInvoiceLine", () => {
     const sold = (line: { netPriceUnit: number; marginUnit?: number | null }) =>
       Math.round((line.netPriceUnit + (line.marginUnit || 0)) * 100) / 100;
     for (const activityId of [2, 5, 27, 22]) {
-      const sent = activityId === 5 ? 22 : activityId;
+      const sent = activityId;
       const priced = mb3mInvoiceLine({
         transactionId: "tx-flight",
         label: "Air France",
@@ -98,8 +97,8 @@ describe("mb3mInvoiceLine", () => {
       activityId: 2,
       margin: 842.4,
     });
-    assert.equal(pure.netPriceUnit, 0.01);
-    assert.equal(pure.marginUnit, 842.39);
+    assert.equal(pure.netPriceUnit, 0);
+    assert.equal(pure.marginUnit, 842.4);
     assert.equal(sold(pure), 842.4);
   });
 });
@@ -186,7 +185,7 @@ function context(overrides: Partial<Mb3mInvoiceContext> = {}): Mb3mInvoiceContex
     travelers: [{ firstName: "Ada", lastName: "Lovelace" }],
     visibleToClient: false,
     configured: true,
-    lines: [{ transactionId: "tx-1", label: "Hôtel", amount: 1050, activityId: 3 }],
+    lines: [{ transactionId: "tx-1", label: "Hôtel", amount: 1050, activityId: 3, providerId: "013428ca-a71c-4d2a-90a7-75c279281f82" }],
     hadExpenses: true,
     ...overrides,
   };
@@ -320,13 +319,15 @@ describe("net provisoire MB3M", () => {
     assert.equal(soap.marginUnit, 313.89);
   });
 
-  it("ni débit ni prix d’achat : plancher 0,01", () => {
+  it("ni débit ni prix d’achat en euros : la ligne est refusée, pas ramenée à un centime", () => {
     arm();
-    const { account, soap } = sentHotel(gstaadContext({ details: { supplier_net: 3639.6, supplier_currency: "CHF" } }));
-    assert.equal(account.margin, 4320);
-    assert.equal(soap.netPriceUnit, 0.01);
-    assert.equal(soap.marginUnit, 4319.99);
-    assert.equal(Math.round(((soap.netPriceUnit || 0) + (soap.marginUnit || 0)) * 100) / 100, 4320);
+    const ctx = gstaadContext({ details: { supplier_net: 3639.6, supplier_currency: "CHF" } });
+    const account = ctx.lines.find((line) => line.label.includes("Sporthotel"));
+    assert.equal(account?.purchaseMissing, true);
+    assert.equal(mb3mSoapLines(ctx.lines, 0.01).length, 0);
+    const check = mb3mSendCheck(ctx.lines, "TB-2026-0280");
+    assert.equal(check.bloque, true);
+    assert.match(check.message || "", /prix d'achat manquant/);
   });
 
   it("vol, train et transfert lisent le prix d’achat en euros déjà saisi", () => {
@@ -441,8 +442,8 @@ describe("facture MB3M", () => {
   it("prépare une ligne par dépense déjà au grand livre", () => {
     arm();
     const items = [
-      { id: "hotel-1", kind: "hotel", amount: 1000, lifecycle: "active" },
-      { id: "fee-1", kind: "expense", amount: 50, lifecycle: "active" },
+      { id: "hotel-1", kind: "hotel", amount: 1000, lifecycle: "active", details: { supplier_net_eur: 800 } },
+      { id: "fee-1", kind: "expense", amount: 50, lifecycle: "active", details: { supplier_net_eur: 50 } },
       { kind: "hotel", amount: 9000, lifecycle: "cancelled" },
     ];
     const ctx = buildMb3mInvoiceContext({
@@ -480,7 +481,7 @@ describe("facture MB3M", () => {
     assert.equal(expense?.activityId, 22);
     assert.equal(expense?.customCode ?? null, null);
     assert.equal(expense?.agencyProvider ?? false, false);
-    assert.equal(expense?.providerName, "DIVERS TERRESTRE");
+    assert.equal(expense?.providerName, "Divers terrestre");
     assert.equal(expense?.amount, 50);
     assert.equal(expense?.label, "Dépense · Extra — TBA-42");
     assert.equal(expense?.note ?? null, null);
@@ -559,12 +560,12 @@ describe("facture MB3M", () => {
     const hotel = first.lines.find((line) => line.transactionId === "hotel-fee");
     const auto = first.lines.find((line) => line.transactionId === "auto-fee");
     const manual = second.lines.find((line) => line.transactionId === "ticket-fee");
-    assert.equal(hotel?.activityId, 22);
-    assert.equal(hotel?.customCode ?? null, null);
-    assert.equal(hotel?.agencyProvider ?? false, false);
-    assert.equal(hotel?.providerName, "DIVERS TERRESTRE");
+    assert.equal(hotel?.activityId ?? null, null);
+    assert.equal(hotel?.customCode, "13");
+    assert.equal(hotel?.agencyProvider, true);
+    assert.equal(hotel?.margin ?? null, null);
     assert.equal(hotel?.amount, 15);
-    assert.equal(hotel?.label, "Dépense · Frais hôtel — TB-2026-0211");
+    assert.match(hotel?.label || "", /^Frais agence · /);
     assert.equal(hotel?.note ?? null, null);
     assert.equal(auto?.customCode, "401");
     assert.equal(auto?.label, "Frais Agence Billetterie");
@@ -584,12 +585,13 @@ describe("facture MB3M", () => {
 
     const agency = "ba3e9d2d-c2a5-4872-b5d2-99e74b483831";
     const simple = linesXml("InvoiceLine", mb3mSoapLines(first.lines, 0.01), agency);
-    const hotelAt = simple.indexOf("<Label>Dépense · Frais hôtel — TB-2026-0211</Label>");
+    const hotelAt = simple.indexOf("Frais hôtel");
     const hotelXml = simple.slice(simple.lastIndexOf("<InvoiceLine>", hotelAt), simple.indexOf("</InvoiceLine>", hotelAt));
-    assert.match(hotelXml, /<ActivityId>22<\/ActivityId>/);
-    assert.match(hotelXml, /<Type>Standard<\/Type>/);
-    assert.match(hotelXml, /<Label>Dépense · Frais hôtel — TB-2026-0211<\/Label>/);
-    assert.equal(hotelXml.includes("<Complementary>"), false);
+    assert.match(hotelXml, /<Complementary>13<\/Complementary>/);
+    assert.match(hotelXml, /<Type>Custom<\/Type>/);
+    assert.match(hotelXml, /Frais hôtel/);
+    assert.equal(hotelXml.includes("<ActivityId>"), false);
+    assert.equal(hotelXml.includes("<MarginUnit>"), false);
     assert.equal(hotelXml.includes("<Note>"), false);
     assert.match(simple, /<Label>Frais Agence Billetterie<\/Label>/);
     assert.match(simple, /<Complementary>401<\/Complementary>/);
@@ -600,21 +602,20 @@ describe("facture MB3M", () => {
 
     const grouped = assembleGroupedMb3m([first, second]);
     const groupedXml = linesXml("InvoiceLine", grouped.lines, agency);
-    assert.match(groupedXml, /<Label>Dépense · Frais hôtel — TB-2026-0211<\/Label>/);
+    assert.match(groupedXml, /Frais hôtel/);
     assert.equal(groupedXml.includes("Dépense · Frais de billetterie"), false);
-    assert.match(groupedXml, /<ActivityId>22<\/ActivityId>/);
+    assert.match(groupedXml, /<Complementary>13<\/Complementary>/);
     assert.match(groupedXml, /Frais Agence Billetterie/);
     assert.match(groupedXml, /<Complementary>401<\/Complementary>/);
     assert.match(groupedXml, /TB-2026-0211/);
     assert.equal(groupedXml.includes("<Note>"), false);
     assert.equal(groupedXml.includes("<Complementary>12</Complementary>"), false);
     assert.equal(grouped.lines.every((line) => !line.note), true);
-    const spent = grouped.lines.filter((line) => line.label.startsWith("Dépense · "));
+    const spent = grouped.lines.filter((line) => line.customType?.complementary === "13");
     assert.equal(spent.length, 1);
-    assert.equal(
-      spent.every((line) => line.activityId === 22 && line.type === "Standard" && Math.round(((line.netPriceUnit || 0) + (line.marginUnit || 0)) * 100) / 100 > 0),
-      true
-    );
+    assert.equal(spent[0]?.type, "Custom");
+    assert.equal(spent[0]?.marginUnit ?? null, null);
+    assert.equal(spent[0]?.netPriceUnit, 15);
   });
 
   it("note seulement la dépense payée par Pliant, sur la facture et l’avoir", () => {
@@ -626,13 +627,13 @@ describe("facture MB3M", () => {
         {
           id: "exp-pliant",
           kind: "expense",
-          title: "Frais hôtel",
+          title: "Extra chambre",
           amount: 15,
           lifecycle: "active",
-          details: { pliant_transaction_id: "tx-pliant", pliant_amount: 200 },
+          details: { pliant_transaction_id: "tx-pliant", pliant_amount: 200, supplier_net_eur: 15 },
         },
-        { id: "exp-libre", kind: "expense", title: "Pourboire", amount: 10, lifecycle: "active" },
-        { id: "hotel-1", kind: "hotel", title: "Avoriaz", amount: 1000, lifecycle: "active" },
+        { id: "exp-libre", kind: "expense", title: "Pourboire", amount: 10, lifecycle: "active", details: { supplier_net_eur: 10 } },
+        { id: "hotel-1", kind: "hotel", title: "Avoriaz", amount: 1000, lifecycle: "active", details: { supplier_net_eur: 800 } },
       ],
       travelers: [{ first_name: "Ada", last_name: "Lovelace" }],
       payer: payer(),
@@ -660,7 +661,7 @@ describe("facture MB3M", () => {
           status: "posted",
           currency: "EUR",
           amount: 15,
-          label: "Dépense · Frais hôtel — TB-2026-0211",
+          label: "Dépense · Extra chambre — TB-2026-0211",
           external_id: "booking:b:expense:exp-pliant",
           booking_id: bookingId,
         },
@@ -692,7 +693,7 @@ describe("facture MB3M", () => {
       const at = xml.indexOf(`<Label>${label}</Label>`);
       return xml.slice(xml.lastIndexOf("<InvoiceLine>", at), xml.indexOf("</InvoiceLine>", at));
     };
-    const pliant = block("Dépense · Frais hôtel — TB-2026-0211");
+    const pliant = block("Dépense · Extra chambre — TB-2026-0211");
     assert.match(pliant, /<ActivityId>22<\/ActivityId>/);
     assert.match(pliant, /<Type>Standard<\/Type>/);
     assert.equal(pliant.includes("<Complementary>"), false);
@@ -710,7 +711,7 @@ describe("facture MB3M", () => {
     const groupedHotel = grouped.lines.find((line) => line.label.includes("Avoriaz"));
     assert.equal(groupedHotel?.providerId, "013428ca-a71c-4d2a-90a7-75c279281f82");
     assert.equal(groupedHotel?.activityId, 7);
-    const groupedPliant = grouped.lines.find((line) => line.label.includes("Frais hôtel"));
+    const groupedPliant = grouped.lines.find((line) => line.label.includes("Extra chambre"));
     assert.equal(groupedPliant?.type, "Standard");
     assert.equal(groupedPliant?.activityId, 22);
     assert.equal(groupedPliant?.note, `Pliant : 1${thin}245,00 €`);
@@ -719,7 +720,7 @@ describe("facture MB3M", () => {
       "CreditNoteLine",
       [
         {
-          label: "Dépense · Frais hôtel — TB-2026-0211",
+          label: "Dépense · Extra chambre — TB-2026-0211",
           quantity: 1,
           netPriceUnit: 15,
           netPriceTotal: 15,
@@ -752,7 +753,7 @@ describe("facture MB3M", () => {
     assert.equal(credit.match(/<Note>/g)?.length, 1);
     assert.match(credit, new RegExp(`<Note>Pliant : 1${thin}245,00 €</Note>`));
     assert.match(credit, /<ActivityId>22<\/ActivityId>/);
-    assert.match(credit, /<Label>Dépense · Frais hôtel — TB-2026-0211<\/Label>/);
+    assert.match(credit, /<Label>Dépense · Extra chambre — TB-2026-0211<\/Label>/);
     assert.equal(credit.includes("Fournisseur"), false);
     assert.equal(credit.includes("Débit Pliant"), false);
     assert.equal(credit.includes("<Complementary>12</Complementary>"), false);
@@ -780,14 +781,14 @@ describe("facture MB3M", () => {
         destination: "Courchevel",
       }),
       items: [
-        { id: "montagne", kind: "expense", title: "SEJOUR MONTAGNE", amount: 1200, lifecycle: "active" },
+        { id: "montagne", kind: "expense", title: "SEJOUR MONTAGNE", amount: 1200, lifecycle: "active", details: { supplier_net_eur: 1000 } },
         {
           id: "eta",
           kind: "expense",
           title: "ETA-IL ELETRONIC TRAVE",
           amount: 40,
           lifecycle: "active",
-          details: { pliant_transaction_id: "tx-eta", pliant_amount: 40 },
+          details: { pliant_transaction_id: "tx-eta", pliant_amount: 40, supplier_net_eur: 40 },
         },
         {
           id: "auto-ticket",
@@ -843,7 +844,7 @@ describe("facture MB3M", () => {
     assert.equal(montagne?.label, "Dépense · SEJOUR MONTAGNE — TB-2026-0028");
     assert.equal(montagne?.activityId, 22);
     assert.equal(montagne?.customCode ?? null, null);
-    assert.equal(montagne?.providerName, "DIVERS TERRESTRE");
+    assert.equal(montagne?.providerName, "Divers terrestre");
     assert.equal(montagne?.note ?? null, null);
     assert.equal(eta?.label, "Dépense · ETA-IL ELETRONIC TRAVE — TB-2026-0028");
     assert.equal(eta?.activityId, 22);
@@ -918,8 +919,8 @@ describe("facture MB3M", () => {
     const ctx = buildMb3mInvoiceContext({
       booking: booking({ remise_type: "percent", remise_value: 10 }),
       items: [
-        { id: "hotel-1", kind: "hotel", amount: 1000, lifecycle: "active" },
-        { id: "fee-1", kind: "expense", amount: 50, lifecycle: "active" },
+        { id: "hotel-1", kind: "hotel", amount: 1000, lifecycle: "active", details: { supplier_net_eur: 800 } },
+        { id: "fee-1", kind: "expense", amount: 50, lifecycle: "active", details: { supplier_net_eur: 40 } },
       ],
       travelers: [{ first_name: "Ada", last_name: "Lovelace" }],
       payer: payer(),
@@ -1401,7 +1402,7 @@ describe("facture MB3M", () => {
     const hotel = "6bf6dead-a7aa-4cbc-9ca1-2633e0af87cb";
     const discount = "discount:ca3332b9-8190-48ac-9610-5b72b18ed95f";
     const lines = [
-      { transactionId: hotel, label: "Vol YM6NIK", amount: 1000, activityId: 22, margin: 999.99 },
+      { transactionId: hotel, label: "Vol YM6NIK", amount: 1000, activityId: 22, margin: 999.99, providerId: "7b98a09d-fb77-4dc3-9908-af6a74af18f0" },
       {
         transactionId: discount,
         label: "Ajustement de la commission d'agence",
@@ -2276,7 +2277,7 @@ describe("facture MB3M", () => {
 
     const next = context({
       amount: 5391.65,
-      lines: [{ transactionId: "tx-1", label: "Hôtel", amount: 5391.65, activityId: 3 }],
+      lines: [{ transactionId: "tx-1", label: "Hôtel", amount: 5391.65, activityId: 3, providerId: "013428ca-a71c-4d2a-90a7-75c279281f82" }],
     });
     const open = blankPiece({
       customerUid: "customer-uid",
@@ -2443,10 +2444,13 @@ describe("facture MB3M", () => {
       renderPiece: async () => ({ bytes: Buffer.from("%PDF-1.4") }),
       putPdf: async () => "doc-1",
     });
-    const fresh = { transactionId: "tx-new", label: "Transfert", amount: 3083.67, activityId: 22 };
+    const fresh = { transactionId: "tx-new", label: "Transfert", amount: 3083.67, activityId: 22, providerId: "b4159d3b-9632-4bfb-a3a1-7f3cd280c0da" };
     const recursive = await runMb3mInvoice(
       context({
-        lines: [{ transactionId: "tx-old", label: "Hôtel", amount: 6676.52, activityId: 7 }, fresh],
+        lines: [
+          { transactionId: "tx-old", label: "Hôtel", amount: 6676.52, activityId: 7, providerId: "013428ca-a71c-4d2a-90a7-75c279281f82" },
+          { ...fresh, providerId: "b4159d3b-9632-4bfb-a3a1-7f3cd280c0da" },
+        ],
         amount: 9760.19,
       }),
       deps(false)

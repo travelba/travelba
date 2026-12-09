@@ -1,20 +1,27 @@
 /**
- * Facture MB3M conforme au fichier agence (activités du 12/11/2026, fournisseurs existants).
- * Le CRM ne crée aucun fournisseur. Les vols (2, 1001, 27) partent avec une commission
- * fixe de 1 € quand `MB3M_FLIGHT_EURO_COMMISSION` n’est pas `0`. Le train (5) et le
- * maritime (9) partent toujours en Divers terrestre (22), sans commission, tant que
- * CommissionId n’est pas utilisé. Un choix `mb3m_activity` sur la carte prime.
- * `MB3M_FLIGHT_EURO_COMMISSION=0` n’envoie plus la commission de 1 € : le vol part
- * en activité 22 (Divers terrestres), comme un vol forcé à la main. Il n’est pas retenu.
- * `MB3M_FLIGHT_COMMISSION=1` reste le chemin CommissionId, non utilisé.
- * Hôtel (activité 7) : Expedia, Little Emperors, Ratehawk et CDS gardent leur fournisseur.
- * Tout autre hôtel part sur « Hôtel Divers » du référentiel TBA, jamais sans ProviderId.
+ * Facture MB3M conforme au fichier agence. Le CRM ne crée aucun fournisseur.
+ * Chaque ligne Standard part avec une activité et un uid du référentiel TBA.
+ * L’uid de l’agence est refusé : sans ProviderId, MB3M comptait l’achat chez l’agence.
+ * Ordre : nom déjà écrit, alias, héritage d’une prestation du même dossier,
+ * défaut du type, puis Divers terrestre en dernier recours.
+ * Le train (5) part avec la commission de 1 €. Le vol garde son activité et cette commission ;
+ * `MB3M_FLIGHT_EURO_COMMISSION=0` le renvoie en activité 22, fournisseur = la compagnie.
+ * Hôtel : Expedia, Little Emperors, Ratehawk ou CDS, sinon Hôtel Divers.
+ * Club Med et les tour-opérateurs nommés : activité 11. Voiture : activité 8.
+ * Transfert, chauffeur et greeter : fournisseur « Transfert ».
  */
 
 import { formatAgencyFeePercent } from "@/lib/crm/agency-fee-rate";
+import { readExpensePricing } from "@/lib/crm/expense-pricing";
 import { agencyEmailHtml } from "@/lib/crm/email-html";
-import { MB3M_AIRLINE_PROVIDERS, MB3M_PROVIDERS, type Mb3mCatalogProvider } from "@/lib/crm/mb3m-providers";
-import { mb3mVerifiedProviderId } from "@/lib/crm/mb3m-verified-providers";
+import { MB3M_PROVIDERS, type Mb3mCatalogProvider } from "@/lib/crm/mb3m-providers";
+import {
+  mb3mIsAgencyProviderId,
+  mb3mIsVerifiedProviderId,
+  mb3mVerifiedProviderId,
+  mb3mVerifiedProviderInText,
+  mb3mVerifiedProviderName,
+} from "@/lib/crm/mb3m-verified-providers";
 import { readMb3mActivityOverride } from "@/lib/crm/mb3m-activity";
 import type { Mb3mAccountLine } from "@/lib/crm/mb3m-account";
 import { formatMoney } from "@/lib/crm/money";
@@ -189,12 +196,6 @@ function mentionsRatehawk(value: string) {
   return /\bratehawk\b|\brate hawk\b|\bemerging travel\b/.test(value);
 }
 
-function providerFromVerifiedName(name: string): Mb3mCatalogProvider | null {
-  const id = mb3mVerifiedProviderId(name);
-  if (!id) return null;
-  return { id, name, account: true };
-}
-
 /** Canal de réservation. Amadeus est le défaut d’un vol ou d’un train sans mention de site. */
 export function mb3mSaleChannel(item: Mb3mConformItem): Mb3mSaleChannel {
   const details = item.details || {};
@@ -295,49 +296,229 @@ export function mb3mTransaviaProvider() {
   return picked;
 }
 
-function airlineProvider(iata: string, name: string) {
-  if (mb3mIsLowCostAirline(iata, name) && foldMb3mName(name).includes("transavia")) {
-    return mb3mTransaviaProvider();
-  }
-  if (iata === "TO" || iata === "HV") return mb3mTransaviaProvider();
-  const mapped = iata ? MB3M_AIRLINE_PROVIDERS[iata] : "";
-  const fromIata = mapped ? mb3mProviderById(mapped) : null;
-  if (fromIata && fromIata.id !== TRANSAVIA_FRANCE) return fromIata;
-  const byName = name ? mb3mProviderByName(name) : null;
-  if (byName && foldMb3mName(byName.name).includes("transavia")) return mb3mTransaviaProvider();
-  return byName;
-}
-
 export type Mb3mSupplierResolution =
   | { ok: true; provider: Mb3mCatalogProvider; genericLand: boolean }
-  /** `unknown` : le nom du fournisseur absent du catalogue MB3M. La ligne part sans ProviderId. */
   | { ok: false; reason: string; unknown?: string };
 
-function found(provider: Mb3mCatalogProvider | null, genericLand = false): Mb3mSupplierResolution {
-  if (!provider) return { ok: false, reason: "Fournisseur introuvable dans MB3M." };
-  return { ok: true, provider, genericLand };
+type SupplierSource = "nom" | "alias" | "heritage" | "defaut" | "divers";
+type SupplierPick = { id: string; name: string; source: SupplierSource };
+
+const TOUR_OPERATORS = new Set(
+  ["club med", "fram", "tui france", "beachcomber holidays", "receptifs tourcom", "disneyland paris"].map((name) => foldMb3mName(name))
+);
+
+const RAIL_ALIASES: { re: RegExp; name: string }[] = [
+  { re: /\bouigo\b/, name: "OUIGO HORS AMADEUS" },
+  { re: /\beurostar\b|\bthalys\b/, name: "EUROSTAR HORS AMADEUS" },
+  { re: /\btrainline\b/, name: "TRAINLINE HORS AMADEUS" },
+  { re: /\bitalo\b|\btrenitalia\b|\bitaliarail\b|\bfrecciarossa\b/, name: "ITALIARAIL" },
+  { re: /\bsncf\b|\btgv\b|\binoui\b|\blyria\b|\bintercites\b|\bter\b/, name: "SNCF" },
+];
+
+const NAME_ALIASES: { re: RegExp; name: string }[] = [
+  { re: /\bclub med\b/, name: "CLUB MED" },
+  { re: /\bfram\b/, name: "FRAM" },
+  { re: /\btui france\b/, name: "TUI FRANCE" },
+  { re: /\bbeachcomber\b/, name: "BEACHCOMBER HOLIDAYS" },
+  { re: /\blittle emperors?\b/, name: "Little Emperors" },
+  { re: /\brate ?hawk\b|\bemerging travel\b/, name: "RATEHAWK" },
+  { re: /\bexpedia\b|\btaap\b|\beg trvl/, name: "Expedia" },
+  { re: /\bcds groupe\b|\bcdsgroupe\b/, name: "CDS GROUPE" },
+  { re: /\breceptifs\b|\btourcom\b/, name: "RECEPTIFS TOURCOM" },
+  { re: /\bdisneyland\b/, name: "DISNEYLAND PARIS" },
+  { re: /\bmsc croisieres\b/, name: "MSC CROISIERES" },
+];
+
+const INHERIT_STOP = new Set([
+  "hotel",
+  "sejour",
+  "train",
+  "vol",
+  "vols",
+  "transfert",
+  "voiture",
+  "activite",
+  "location",
+  "paris",
+  "depense",
+  "frais",
+  "carte",
+  "billet",
+  "adulte",
+  "reservation",
+  "gare",
+]);
+
+function pickNamed(name: string, source: SupplierSource): SupplierPick | null {
+  const id = mb3mVerifiedProviderId(name);
+  const canonical = id ? mb3mVerifiedProviderName(id) : null;
+  if (!id || !canonical || mb3mIsAgencyProviderId(id)) return null;
+  if (foldMb3mName(canonical).includes("transavia") && foldMb3mName(canonical) !== "transavia") {
+    return pickNamed("TRANSAVIA", source);
+  }
+  return { id, name: canonical, source };
 }
 
-/** Hôtel hors Expedia, Little Emperors, Ratehawk et CDS. L’Uid vient seulement du référentiel TBA. */
-function hotelDiversSupplier(): Mb3mSupplierResolution {
-  const provider = providerFromVerifiedName(MB3M_HOTEL_DIVERS_PROVIDER_NAME);
-  if (!provider) return { ok: false, reason: "Hôtel Divers est absent du référentiel MB3M." };
-  return found(provider);
+function pickInText(text: string, source: SupplierSource): SupplierPick | null {
+  const found = mb3mVerifiedProviderInText(text);
+  if (!found) return null;
+  return pickNamed(found.name, source);
 }
 
-/** Ratehawk garde son fournisseur. L’Uid est celui de la fiche RATEHAWK, jamais inventé. */
-function ratehawkSupplier(): Mb3mSupplierResolution {
-  const id = MB3M_RATEHAWK_PROVIDER_ID;
-  const name = id ? MB3M_RATEHAWK_PROVIDER_NAMES.find((label) => mb3mVerifiedProviderId(label) === id) : "";
-  const provider = name ? providerFromVerifiedName(name) : null;
-  if (provider) return found(provider);
-  return { ok: false, reason: "Ratehawk introuvable dans le référentiel MB3M.", unknown: "Ratehawk" };
+function searchText(parts: Array<string | null | undefined>) {
+  return parts.map((part) => (part || "").trim()).filter(Boolean).join(" ");
 }
 
-function missing(kind: string, name: string): Mb3mSupplierResolution {
-  const clean = name.trim();
-  const who = clean || "sans nom";
-  return { ok: false, reason: `${kind} introuvable dans MB3M : ${who}.`, ...(clean ? { unknown: clean } : {}) };
+function aliasPick(text: string, kind: string): SupplierPick | null {
+  const folded = foldMb3mName(text);
+  if (!folded) return null;
+  if (kind === "rail" || kind === "expense" || kind === "activity") {
+    const rail = RAIL_ALIASES.find((row) => row.re.test(folded));
+    if (rail) return pickNamed(rail.name, "alias");
+  }
+  if (kind === "flight" || kind === "low_cost") return null;
+  const named = NAME_ALIASES.find((row) => row.re.test(folded));
+  if (named) return pickNamed(named.name, "alias");
+  const ground = kind === "transfer" || kind === "chauffeur" || kind === "greeter" || kind === "accueil_vip" || kind === "expense";
+  if (ground && /\b(transfert|chauffeur|greeter)\b/.test(folded)) return pickNamed("Transfert", "alias");
+  return null;
+}
+
+function namePick(input: {
+  kind: string;
+  supplier?: string | null;
+  title?: string | null;
+  label?: string | null;
+  airlineIata?: string | null;
+  airlineName?: string | null;
+}): SupplierPick | null {
+  const supplier = (input.supplier || "").trim();
+  const exact = supplier ? pickNamed(supplier, "nom") : null;
+  if (exact) return exact;
+  if ((input.kind === "flight" || input.kind === "low_cost") && input.airlineIata) {
+    const byCode = pickNamed(input.airlineIata, "nom");
+    if (byCode) return byCode;
+  }
+  return pickInText(searchText([supplier, input.airlineName, input.title, input.label]), "nom");
+}
+
+function defaultPick(kind: string, channel: string, text: string): SupplierPick | null {
+  const folded = foldMb3mName(text);
+  if (kind === "hotel") {
+    if (channel === "little_emperors") return pickNamed("Little Emperors", "defaut");
+    if (channel === "expedia") return pickNamed("Expedia", "defaut");
+    if (channel === "ratehawk") return pickNamed("RATEHAWK", "defaut");
+    if (channel === "cds") return pickNamed("CDS GROUPE", "defaut");
+    return pickNamed(MB3M_HOTEL_DIVERS_PROVIDER_NAME, "defaut");
+  }
+  if (kind === "car" && (channel === "expedia" || /\bexpedia\b|\btaap\b|\beg trvl/.test(folded))) {
+    return pickNamed("Expedia", "defaut");
+  }
+  if (kind === "transfer" || kind === "chauffeur" || kind === "greeter" || kind === "accueil_vip") {
+    return pickNamed("Transfert", "defaut");
+  }
+  return null;
+}
+
+function diversPick(): SupplierPick | null {
+  return pickNamed("Divers terrestre", "divers");
+}
+
+type FolderLine = {
+  kind: string;
+  expense: boolean;
+  supplier: string;
+  title: string;
+  label: string;
+  channel: Mb3mSaleChannel;
+  iata: string;
+  airline: string;
+  strong: SupplierPick | null;
+  inherited: SupplierPick | null;
+  fallback: SupplierPick | null;
+};
+
+function lineSearch(row: FolderLine) {
+  return searchText([row.supplier, row.airline, row.title, row.label, row.channel]);
+}
+
+function strongPick(row: FolderLine) {
+  return (
+    namePick({
+      kind: row.kind,
+      supplier: row.supplier,
+      title: row.title,
+      label: row.label,
+      airlineIata: row.iata,
+      airlineName: row.airline,
+    }) || aliasPick(lineSearch(row), row.kind)
+  );
+}
+
+function resolvedPick(row: FolderLine) {
+  return row.strong || row.inherited || row.fallback;
+}
+
+/** Nom, alias, héritage, défaut du type, puis Divers terrestre. */
+function settleFolderLines(rows: FolderLine[]) {
+  for (const row of rows) row.strong = strongPick(row);
+  for (const row of rows) {
+    if (row.strong || row.expense) continue;
+    const key = foldMb3mName(row.title);
+    if (!key) continue;
+    const sister = rows.find((other) => other !== row && !other.expense && other.strong && foldMb3mName(other.title) === key);
+    if (sister?.strong) row.inherited = { ...sister.strong, source: "heritage" };
+  }
+  for (const row of rows) {
+    if (row.expense || resolvedPick(row)) continue;
+    row.fallback = defaultPick(row.kind, row.channel, lineSearch(row));
+  }
+  for (const row of rows) {
+    if (!row.expense || row.strong) continue;
+    const text = foldMb3mName(searchText([row.supplier, row.title, row.label]));
+    let best: { pick: SupplierPick; len: number } | null = null;
+    for (const service of rows) {
+      if (service.expense) continue;
+      const pick = resolvedPick(service);
+      if (!pick) continue;
+      for (const word of foldMb3mName(service.title).split(" ")) {
+        if (word.length < 4 || INHERIT_STOP.has(word) || !text.includes(word)) continue;
+        if (!best || word.length > best.len) best = { pick, len: word.length };
+      }
+    }
+    if (best) row.inherited = { ...best.pick, source: "heritage" };
+  }
+  for (const row of rows) {
+    if (resolvedPick(row)) continue;
+    row.fallback = defaultPick(row.kind, row.channel, lineSearch(row)) || diversPick();
+  }
+}
+
+function chosenActivity(row: FolderLine, pick: SupplierPick): number | null {
+  if (row.kind === "rail") return MB3M_ACTIVITY.rail;
+  if (row.kind === "car") return MB3M_ACTIVITY.car;
+  const tour = TOUR_OPERATORS.has(foldMb3mName(pick.name));
+  if (tour && (row.kind === "hotel" || row.kind === "package")) return MB3M_ACTIVITY.tourOperator;
+  if (row.kind === "hotel") return MB3M_ACTIVITY.hotel;
+  const chosen = mb3mChooseActivity({
+    kind: row.kind,
+    channel: row.channel,
+    airlineIata: row.iata,
+    supplier: row.supplier || row.airline,
+    title: row.title,
+  });
+  if (chosen == null) return null;
+  if (MB3M_FLIGHT_ACTIVITIES.has(chosen) && !mb3mFlightLinesEnabled() && !mb3mFlightEuroCommissionEnabled()) {
+    return MB3M_ACTIVITY.land;
+  }
+  return chosen;
+}
+
+function serviceKind(kind: string, title: string, label: string) {
+  if (kind === "expense" || kind === "fee" || kind === "flight" || kind === "rail" || kind === "low_cost") return kind;
+  const blob = foldMb3mName(`${title} ${label}`);
+  if (blob.startsWith("voiture") || blob.includes("location de voiture")) return "car";
+  return kind;
 }
 
 export function resolveMb3mSupplier(input: {
@@ -350,68 +531,28 @@ export function resolveMb3mSupplier(input: {
   airlineName?: string | null;
 }): Mb3mSupplierResolution {
   const kind = input.kind || "";
-  const name = (input.supplier || input.airlineName || input.title || "").trim();
   const activity = input.activityId;
   if (kind === "fee" || activity == null) return { ok: false, reason: "La ligne n’est pas une prestation fournisseur." };
   if (activity === MB3M_ACTIVITY.overhead) {
     return { ok: false, reason: "Les frais généraux ne sont pas une ligne de facture." };
   }
-  if (activity === MB3M_ACTIVITY.air || activity === MB3M_ACTIVITY.directTicket || activity === MB3M_ACTIVITY.lowCost) {
-    const provider = airlineProvider(input.airlineIata || "", input.airlineName || name);
-    if (!provider || provider.id === TRANSAVIA_FRANCE) return missing("Compagnie", input.airlineName || name || input.airlineIata || "");
-    return found(provider);
-  }
-  if (activity === MB3M_ACTIVITY.hotel) {
-    if (input.channel === "little_emperors") return found(mb3mProviderByName("LITTLE EMPERORS"));
-    if (input.channel === "expedia") return found(mb3mProviderByName("EXPEDIA"));
-    // « CDS » du catalogue Bolon. Le référentiel TBA a « CDS GROUPE » : les noms ne
-    // coïncident pas, donc le ProviderId reste vide. On ne le remplace pas par Hôtel Divers.
-    if (input.channel === "cds") return found(mb3mProviderByName("CDS"));
-    if (input.channel === "ratehawk") return ratehawkSupplier();
-    return hotelDiversSupplier();
-  }
-  if (activity === MB3M_ACTIVITY.rail) {
-    if (input.channel === "ouigo") return found(mb3mProviderByName("OUIGO direct"));
-    if (input.channel === "trainline") return found(mb3mProviderByName("TRAINLINE"));
-    return found(mb3mProviderByName("SNCF"));
-  }
-  if (activity === MB3M_ACTIVITY.insurance) {
-    if (name && !foldMb3mName(name).includes("presence")) return missing("Assureur", name);
-    return found(mb3mProviderByName("PRESENCE"));
-  }
-  if (activity === MB3M_ACTIVITY.car) {
-    const folded = foldMb3mName(name);
-    const named = ["AVIS", "HERTZ", "EUROPCAR", "BSP AUTO", "CENTRALE VOYAGES"].find((label) => folded.includes(foldMb3mName(label)));
-    if (!named) return missing("Loueur", name);
-    return found(mb3mProviderByName(named));
-  }
-  if (activity === MB3M_ACTIVITY.ferry) {
-    if (name && !foldMb3mName(name).includes("corsica")) return missing("Compagnie maritime", name);
-    return found(mb3mProviderByName("CORSICA FERRIES"));
-  }
-  if (activity === MB3M_ACTIVITY.cruise) {
-    const folded = foldMb3mName(name);
-    if (folded.includes("msc")) return found(mb3mProviderByName("MSC CROISIERES"));
-    if (folded.includes("costa")) return missing("Compagnie de croisière", "Costa Croisières");
-    return missing("Compagnie de croisière", name);
-  }
-  if (activity === MB3M_ACTIVITY.tourOperator) {
-    const folded = foldMb3mName(name);
-    const named = ["CLUB MED", "RECEPTIFS TOURCOM", "DISNEYLAND PARIS", "FRAM", "CENTRALE VOYAGES", "BEACHCOMBER HOLIDAYS", "TUI FRANCE"]
-      .find((label) => folded.includes(foldMb3mName(label)));
-    if (!named) return missing("Tour-opérateur", name);
-    return found(mb3mProviderByName(named));
-  }
-  if (activity === MB3M_ACTIVITY.land) {
-    const folded = foldMb3mName(`${name} ${input.title || ""} ${kind}`);
-    if (folded.includes("blacklane")) return found(mb3mProviderByName("BLACKLANE"));
-    if (kind === "greeter" || folded.includes("greeter")) return found(mb3mProviderByName("GREETER"));
-    if (folded.includes("get your guide") || folded.includes("getyourguide")) return found(mb3mProviderByName("GET YOUR GUIDE"));
-    if ((kind === "transfer" || kind === "chauffeur") && folded.includes("amadeus")) return found(mb3mProviderByName("AMADEUS TRANSFERT"));
-    if (!name.trim()) return { ok: false, reason: "Le nom du fournisseur manque sur la ligne terrestre." };
-    return found(mb3mProviderByName("DIVERS TERRESTRE"), true);
-  }
-  return missing("Fournisseur", name);
+  const row: FolderLine = {
+    kind,
+    expense: kind === "expense",
+    supplier: (input.supplier || "").trim(),
+    title: (input.title || "").trim(),
+    label: (input.title || "").trim(),
+    channel: input.channel || "direct",
+    iata: input.airlineIata || "",
+    airline: input.airlineName || "",
+    strong: null,
+    inherited: null,
+    fallback: null,
+  };
+  settleFolderLines([row]);
+  const pick = resolvedPick(row);
+  if (!pick) return { ok: false, reason: "Fournisseur introuvable dans MB3M." };
+  return { ok: true, provider: { id: pick.id, name: pick.name, account: true }, genericLand: pick.source === "divers" };
 }
 
 export function mb3mCommissionActivityCode(activityId: number | null | undefined): 141 | 147 | null {
@@ -472,8 +613,8 @@ export function mb3mFeeLabel(code: Mb3mFeeCode, fallback?: string | null) {
  * Frais d’agence : complémentaire 12, libellé « Frais agence » avec le taux (« 10 % »).
  * Custom, LineType 4, fournisseur = l’agence. Le frais de billeterie reste en 401.
  * Une dépense dont le libellé contient « billetterie » part aussi en 401.
- * Toute autre dépense, y compris une contribution sans code reconnu, part en activité 22.
- * Le complémentaire 13 n’est plus posé par la conformité.
+ * Un petit frais (quantité × prix, ou Carte SNCF, location de ski, frais de transfert, frais d’hôtel)
+ * part en complémentaire 13, net = montant, sans marge. Toute autre dépense part en activité 22.
  */
 export const MB3M_CLIENT_FEE_CODE: Mb3mFeeCode = "12";
 
@@ -481,6 +622,37 @@ export const MB3M_CLIENT_FEE_CODE: Mb3mFeeCode = "12";
 export function mb3mTicketingFeeLabel(value: string | null | undefined) {
   const folded = foldMb3mName(value);
   return folded.includes("billeterie") || folded.includes("billetterie");
+}
+
+/**
+ * Petit frais d’agence : complémentaire 13.
+ * Une quantité supérieure à 1 (10 × 4, 10 × 7), ou un libellé nommé
+ * (Carte SNCF, location de ski, frais de transfert, frais d’hôtel).
+ * Les 10 % restent en 12, la billeterie en 401.
+ */
+export function mb3mIsSmallAgencyFee(input: {
+  label?: string | null;
+  title?: string | null;
+  details?: Record<string, unknown> | null;
+  amount?: number | null;
+}) {
+  const text = foldMb3mName(`${input.title || ""} ${input.label || ""}`);
+  if (/\bcarte sncf\b/.test(text)) return true;
+  if (/\blocation(?: de)? ski\b/.test(text)) return true;
+  if (/\bfrais(?: de)? transfert\b/.test(text)) return true;
+  if (/\bfrais(?: d| de)? hotel\b/.test(text)) return true;
+  return readExpensePricing(input.details || null, input.amount ?? null).quantity > 1;
+}
+
+export function mb3mSmallAgencyFeeLabel(name: string, reference?: string | null) {
+  const clean = name
+    .replace(EXPENSE_PREFIX, "")
+    .replace(/^dépense\b\s*/i, "")
+    .replace(LEDGER_DOSSIER_REF, "")
+    .trim() || "Frais";
+  const ref = (reference || "").trim();
+  const label = ref ? `Frais agence · ${clean} — ${ref}` : `Frais agence · ${clean}`;
+  return label.slice(0, 120);
 }
 
 const EXPENSE_PREFIX = /^dépense\s*[·•]\s*/i;
@@ -607,13 +779,6 @@ export function mb3mAgencyFeeInvoiceLabel(input: { rate?: number | null; referen
   return label.slice(0, 120);
 }
 
-function landLabel(label: string, supplier: string) {
-  const clean = supplier.trim();
-  if (!clean) return label;
-  if (foldMb3mName(label).includes(foldMb3mName(clean))) return label.slice(0, 120);
-  return `${label} · ${clean}`.slice(0, 120);
-}
-
 /** Nom résolu, pour l’avertissement agence. Il n’est pas envoyé : la Note de ligne reste vide. */
 function noteWithResolvedProvider(existing: string | null | undefined, name: string) {
   const clean = name.trim();
@@ -675,6 +840,7 @@ function agencyFeeLine(line: Mb3mAccountLine, reference: string | null | undefin
     rollup: false,
     supplierReason: null,
     supplierWarning: null,
+    purchaseMissing: false,
     chargeKind: "fee",
     refPiece: null,
     refCommand: null,
@@ -697,6 +863,7 @@ function ticketingFeeLine(line: Mb3mAccountLine): Mb3mAccountLine {
     rollup: false,
     supplierReason: null,
     supplierWarning: null,
+    purchaseMissing: false,
     chargeKind: "fee",
     refPiece: null,
     refCommand: null,
@@ -717,8 +884,51 @@ function discountFeeLine(line: Mb3mAccountLine): Mb3mAccountLine {
     held: false,
     rollup: false,
     supplierReason: null,
+    purchaseMissing: false,
     label: mb3mFeeLabel("4", line.label),
   };
+}
+
+/** Complémentaire 13 : net = montant, sans marge, fournisseur = l’agence. */
+function tourismFeeLine(line: Mb3mAccountLine, name: string, reference?: string | null): Mb3mAccountLine {
+  return {
+    ...line,
+    activityId: null,
+    customCode: "13",
+    agencyProvider: true,
+    providerId: null,
+    providerName: null,
+    margin: null,
+    note: null,
+    held: false,
+    rollup: false,
+    supplierReason: null,
+    supplierWarning: null,
+    purchaseMissing: false,
+    chargeKind: "fee",
+    refPiece: null,
+    refCommand: null,
+    ticketRefs: [],
+    label: mb3mSmallAgencyFeeLabel(name, reference),
+  };
+}
+
+function lineRef(kind: string, activityId: number, item: Mb3mConformItem | null, tickets: string[]) {
+  if (kind === "rail" || activityId === MB3M_ACTIVITY.rail) return bookingRef(item) || null;
+  if (kind === "flight" || kind === "low_cost") return tickets[0] || bookingRef(item) || null;
+  if (
+    kind === "hotel" ||
+    kind === "car" ||
+    kind === "transfer" ||
+    kind === "chauffeur" ||
+    kind === "greeter" ||
+    activityId === MB3M_ACTIVITY.hotel ||
+    activityId === MB3M_ACTIVITY.land ||
+    activityId === MB3M_ACTIVITY.tourOperator
+  ) {
+    return bookingRef(item) || null;
+  }
+  return tickets[0] || bookingRef(item) || null;
 }
 
 /** Pose l’activité, le fournisseur et la garde billetterie sur les lignes du grand livre. */
@@ -730,62 +940,75 @@ export function conformMb3mAccountLines(
   agencyFeeRate?: number | null
 ): Mb3mAccountLine[] {
   const byId = new Map(items.flatMap((item) => (item.id ? [[item.id, item] as const] : [])));
-  return lines.map((line) => {
+  const slots = lines.map((line) => {
     const item = line.itemId ? byId.get(line.itemId) || null : null;
-    const kind = item?.kind || line.chargeKind || "";
-    // Débit du séjour sans carte : on l’envoie, libellé compris, en Divers terrestres.
-    if (!item && (line.rollup || kind === "package" || kind === "stay")) {
-      return diversTerrestreLine(line, null);
+    const rawKind = item?.kind || line.chargeKind || "";
+    if (!item && (line.rollup || rawKind === "package" || rawKind === "stay")) {
+      return { line, done: diversTerrestreLine(line, null) };
     }
-    const feeLike = kind === "fee" || line.chargeKind === "fee";
+    const feeLike = rawKind === "fee" || line.chargeKind === "fee";
     const ticketingFee = mb3mTicketingFeeLabel(line.label) || mb3mTicketingFeeLabel(item?.title);
     const discountFee =
       (line.amount != null && line.amount < 0) || /remise|reduction|discount/.test(foldMb3mName(line.label));
-    if ((feeLike || isMb3mClientExpense(kind, line.label)) && ticketingFee) {
-      return ticketingFeeLine(line);
+    if ((feeLike || isMb3mClientExpense(rawKind, line.label)) && ticketingFee) {
+      return { line, done: ticketingFeeLine(line) };
     }
     if (feeLike && mb3mIsAgencyFeeLabel(line.label) && !ticketingFee) {
-      return agencyFeeLine(line, reference, agencyFeeRate);
+      return { line, done: agencyFeeLine(line, reference, agencyFeeRate) };
     }
-    if (feeLike && discountFee) return discountFeeLine(line);
-    const dossierExpense = feeLike || isMb3mClientExpense(kind, line.label);
-    // Dépense de dossier : le chemin d’avant la #823. Standard, activité 22, fournisseur résolu
-    // comme une ligne terrestre (DIVERS TERRESTRE si rien de plus précis). La note, s’il y en a une,
-    // est seulement « Pliant : X,XX € ».
-    if (dossierExpense) {
-      const channel = item ? mb3mSaleChannel(item) : "direct";
-      const iata = item ? airlineIata(item) : "";
-      const carrier = item ? airlineName(item) : line.label;
-      const activityId = mb3mChooseActivity({
-        kind: "expense",
-        channel,
-        airlineIata: iata,
-        supplier: item?.supplier || carrier,
-        title: item?.title || line.label,
-      });
-      const supplierName = (item?.supplier || "").trim() || line.label;
-      const supplier =
-        activityId == null
-          ? null
-          : resolveMb3mSupplier({
-              kind: "expense",
-              activityId,
-              channel,
-              supplier: supplierName,
-              title: item?.title || line.label,
-              airlineIata: iata,
-              airlineName: carrier,
-            });
-      const unknownSupplier = supplier && !supplier.ok && supplier.unknown ? supplier.unknown : null;
-      const providerName = supplier?.ok ? supplier.provider.name : unknownSupplier;
-      const providerId = supplier?.ok && providerName ? mb3mVerifiedProviderId(providerName) : null;
+    if (feeLike && discountFee) return { line, done: discountFeeLine(line) };
+    const smallFee = mb3mIsSmallAgencyFee({
+      label: line.label,
+      title: item?.title,
+      details: item?.details,
+      amount: line.amount,
+    });
+    if ((feeLike || isMb3mClientExpense(rawKind, line.label)) && smallFee && !ticketingFee) {
+      return { line, done: tourismFeeLine(line, item?.title || line.label, reference) };
+    }
+    if (item && readMb3mActivityOverride(item.details) === "land") {
+      return { line, done: diversTerrestreLine(line, item) };
+    }
+    const expense = feeLike || isMb3mClientExpense(rawKind, line.label);
+    const kind = expense ? "expense" : serviceKind(rawKind, item?.title || "", line.label);
+    const channel = item ? mb3mSaleChannel(item) : kind === "flight" ? "amadeus" : kind === "rail" ? "amadeus" : "direct";
+    const folder: FolderLine = {
+      kind,
+      expense,
+      supplier: (item?.supplier || "").trim(),
+      title: (item?.title || "").trim(),
+      label: line.label,
+      channel,
+      iata: item ? airlineIata(item) : "",
+      airline: item ? airlineName(item) : "",
+      strong: null,
+      inherited: null,
+      fallback: null,
+    };
+    return { line, item, folder };
+  });
+  settleFolderLines(slots.flatMap((slot) => (slot.folder ? [slot.folder] : [])));
+  return slots.map((slot) => {
+    if (slot.done) return slot.done;
+    const folder = slot.folder;
+    const item = slot.item || null;
+    const line = slot.line;
+    if (!folder) return line;
+    const pick = resolvedPick(folder);
+    const activityId = pick ? chosenActivity(folder, pick) : null;
+    if (!pick || activityId == null) {
+      return { ...line, activityId: null, held: false, rollup: false, supplierReason: "Activité MB3M inconnue.", providerId: null };
+    }
+    const tickets = ticketRefs(item?.details);
+    const flight = folder.kind === "flight" || folder.kind === "low_cost" || MB3M_FLIGHT_ACTIVITIES.has(activityId);
+    if (folder.expense) {
       return {
         ...line,
         activityId,
         customCode: null,
         agencyProvider: false,
-        providerId,
-        providerName,
+        providerId: pick.id,
+        providerName: pick.name,
         note: mb3mPliantExpenseNote({
           itemId: item?.id || line.itemId,
           details: item?.details,
@@ -794,10 +1017,10 @@ export function conformMb3mAccountLines(
         }),
         held: false,
         rollup: false,
-        supplierReason: supplier ? (supplier.ok || unknownSupplier ? null : supplier.reason) : "Activité MB3M inconnue.",
-        supplierWarning: unknownSupplier && supplier && !supplier.ok ? supplier.reason : null,
+        supplierReason: null,
+        supplierWarning: null,
         chargeKind: "expense",
-        refPiece: activityId === MB3M_ACTIVITY.land ? bookingRef(item) || null : null,
+        refPiece: bookingRef(item) || null,
         refCommand: null,
         ticketRefs: [],
         fareScope: commissionScope(item),
@@ -808,63 +1031,21 @@ export function conformMb3mAccountLines(
         }),
       };
     }
-    // Choix explicite de la carte. Il prime sur le remap d’envoi train 5 / maritime 9 → 22.
-    if (item && readMb3mActivityOverride(item.details) === "land") {
-      return diversTerrestreLine(line, item);
-    }
-    const channel = item ? mb3mSaleChannel(item) : kind === "flight" ? "amadeus" : kind === "rail" ? "amadeus" : "direct";
-    const iata = item ? airlineIata(item) : "";
-    const carrier = item ? airlineName(item) : line.label;
-    const activityId = mb3mChooseActivity({
-      kind,
-      channel,
-      airlineIata: iata,
-      supplier: item?.supplier || carrier,
-      title: item?.title || line.label,
-    });
-    if (activityId == null) {
-      return { ...line, activityId: null, held: false, rollup: false, supplierReason: "Activité MB3M inconnue.", providerId: null };
-    }
-    const supplierName = (item?.supplier || "").trim() || (kind === "flight" || kind === "low_cost" ? carrier : line.label);
-    const supplier = resolveMb3mSupplier({
-      kind,
-      activityId,
-      channel,
-      supplier: supplierName,
-      title: item?.title || line.label,
-      airlineIata: iata,
-      airlineName: carrier,
-    });
-    if (
-      MB3M_FLIGHT_ACTIVITIES.has(activityId) &&
-      !mb3mFlightLinesEnabled() &&
-      !mb3mFlightEuroCommissionEnabled()
-    ) {
-      return diversTerrestreLine(line, item);
-    }
-    const generic = supplier.ok && supplier.genericLand;
-    const tickets = ticketRefs(item?.details);
-    // Fournisseur absent du catalogue : jamais bloquant. La ligne part sans ProviderId.
-    // La page affiche un avertissement. La Note de ligne n’est pas envoyée.
-    const unknownSupplier = !supplier.ok && supplier.unknown ? supplier.unknown : null;
-    const providerName = supplier.ok ? supplier.provider.name : unknownSupplier;
-    const providerId = supplier.ok && providerName ? mb3mVerifiedProviderId(providerName) : null;
     return {
       ...line,
       activityId,
-      providerId,
-      providerName,
-      supplierWarning: unknownSupplier && !supplier.ok ? supplier.reason : null,
-      note: providerName && !providerId ? noteWithResolvedProvider(line.note, providerName) : line.note,
-      refPiece:
-        activityId === MB3M_ACTIVITY.hotel || activityId === MB3M_ACTIVITY.land ? bookingRef(item) || null : tickets[0] || null,
+      providerId: pick.id,
+      providerName: pick.name,
+      supplierWarning: null,
+      note: line.note,
+      refPiece: lineRef(folder.kind, activityId, item, tickets),
       ticketRefs: tickets,
-      refCommand: MB3M_FLIGHT_ACTIVITIES.has(activityId) ? bookingRef(item) || null : null,
+      refCommand: flight ? bookingRef(item) || null : null,
       fareScope: commissionScope(item),
       held: false,
       rollup: false,
-      supplierReason: supplier.ok || unknownSupplier ? null : supplier.reason,
-      label: generic ? landLabel(line.label, supplierName) : line.label,
+      supplierReason: null,
+      label: line.label,
       customCode: null,
       agencyProvider: false,
     };
@@ -876,8 +1057,19 @@ export function mb3mSupplierBlock(lines: Mb3mAccountLine[]) {
   return [...new Set(reasons.filter(Boolean))].join(" ") || null;
 }
 
+/** Ligne Standard : activité, uid du référentiel, et pas l’agence. Les frais 401, 12, 13 et 4 restent à l’agence. */
+export function mb3mStandardGuardReason(line: Mb3mAccountLine): string | null {
+  if (line.held || line.rollup || line.agencyProvider || line.customCode) return null;
+  const label = (line.label || "sans libellé").trim();
+  if (line.activityId == null) return `Ligne « ${label} » sans activité MB3M.`;
+  if (line.purchaseMissing) return `Ligne « ${label} » : prix d'achat manquant.`;
+  if (mb3mIsAgencyProviderId(line.providerId)) return `Ligne « ${label} » : le fournisseur ne peut pas être l’agence.`;
+  if (!mb3mIsVerifiedProviderId(line.providerId)) return `Ligne « ${label} » sans fournisseur MB3M.`;
+  return null;
+}
+
 export function mb3mSendableLines(lines: Mb3mAccountLine[]) {
-  return lines.filter((line) => !line.held && !line.rollup && !line.supplierReason && (line.activityId != null || line.customCode));
+  return lines.filter((line) => mb3mDropReason(line) == null);
 }
 
 export type Mb3mDroppedLine = {
@@ -904,11 +1096,17 @@ function cents(value: number) {
 }
 
 export function mb3mDropReason(line: Mb3mAccountLine): string | null {
-  if (!line.held && !line.rollup && !line.supplierReason && (line.activityId != null || line.customCode)) return null;
-  if (line.supplierReason) return line.supplierReason;
   if (line.held) return MB3M_FLIGHT_HOLD_MESSAGE;
   if (line.rollup) return "Ligne sans prestation détaillée.";
+  const guard = mb3mStandardGuardReason(line);
+  if (guard) return guard;
+  if (line.supplierReason) return line.supplierReason;
+  if (line.activityId != null || line.customCode || line.agencyProvider) return null;
   return "Activité MB3M inconnue.";
+}
+
+function guardRefusal(raison: string) {
+  return raison.startsWith("Ligne «");
 }
 
 export function mb3mDroppedLines(lines: Mb3mAccountLine[], dossier: string): Mb3mDroppedLine[] {
@@ -934,10 +1132,13 @@ function sendFigures(lines: Mb3mAccountLine[], lignes: Mb3mDroppedLine[]): Mb3mS
   const explique = cents(lignes.reduce((sum, line) => sum + line.montant, 0));
   const ecart = cents(totalCrm - totalEnvoye);
   const inexplique = cents(ecart - explique);
-  const bloque = Math.abs(inexplique) > 0.005;
+  const refus = lignes.filter((line) => guardRefusal(line.raison));
+  const bloque = refus.length > 0 || Math.abs(inexplique) > 0.005;
   const confirmation = !bloque && lignes.length > 0;
   const detail = droppedDetail(lignes);
-  const message = bloque
+  const message = refus.length
+    ? ["Envoi refusé.", ...refus.map((line) => line.raison)].join(" ")
+    : bloque
     ? [
         `Envoi bloqué. Le total envoyé (${formatMoney(totalEnvoye, "EUR")}) diffère du total CRM (${formatMoney(totalCrm, "EUR")}).`,
         `Écart : ${formatMoney(ecart, "EUR")}.`,
@@ -1067,13 +1268,9 @@ export function mb3mConformInvoiceLine(line: Mb3mAccountLine, minNet: number): M
         line.customCode === MB3M_CLIENT_FEE_CODE && isMb3mPliantNote(line.note) ? (line.note || "").trim() : null,
     };
   }
+  void minNet;
   const raw = line.margin == null || !Number.isFinite(line.margin) ? null : line.margin;
-  let net = raw == null ? line.amount : Math.round((line.amount - raw) * 100) / 100;
-  let margin = raw;
-  if (margin != null && net < minNet && line.amount >= minNet) {
-    net = minNet;
-    margin = Math.round((line.amount - minNet) * 100) / 100;
-  }
+  const net = raw == null ? line.amount : Math.round((line.amount - raw) * 100) / 100;
   return {
     label: line.label,
     quantity: 1,
@@ -1081,7 +1278,7 @@ export function mb3mConformInvoiceLine(line: Mb3mAccountLine, minNet: number): M
     netPriceTotal: net,
     activityId: mb3mPrestationActivityId(line.activityId),
     type: "Standard",
-    marginUnit: margin,
+    marginUnit: raw,
     note: isMb3mPliantNote(line.note) ? (line.note || "").trim() : null,
     providerId: line.providerId ?? null,
     providerRole: "supplier",

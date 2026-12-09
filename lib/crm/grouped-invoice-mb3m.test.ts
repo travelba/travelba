@@ -150,7 +150,7 @@ const lagosHotel = {
   amount: 4000,
   activityId: MB3M_ACTIVITY.hotel,
   margin: 400,
-  providerId: null,
+  providerId: "013428ca-a71c-4d2a-90a7-75c279281f82",
   note: null,
 };
 
@@ -199,6 +199,7 @@ function nilosContexts() {
           amount: 800,
           activityId: MB3M_ACTIVITY.rail,
           margin: 80,
+          providerId: "515c9529-391f-4452-895b-95b780760893",
           note: null,
         },
       ],
@@ -225,7 +226,7 @@ describe("pièce MB3M de la facture groupée", () => {
     assert.equal(fee?.customType?.lineType, 4);
     assert.equal(/IATA|APST/.test(built.lines.map((row) => row.label).join(" ")), false);
     const frankfurt = built.lines.find((row) => row.label === "Train Francfort");
-    assert.equal(frankfurt?.activityId, MB3M_ACTIVITY.land);
+    assert.equal(frankfurt?.activityId, MB3M_ACTIVITY.rail);
     assert.equal(frankfurt?.note ?? null, null);
     assert.equal(built.lines.every((row) => !row.note), true);
     assert.equal(built.dateStart, "2026-01-12");

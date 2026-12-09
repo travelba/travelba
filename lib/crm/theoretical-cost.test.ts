@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
+import type { FxBoard } from "./eur-fx";
 import { cardTheoreticalCostEur, lineProfitability, profitabilityTotals } from "./theoretical-cost";
 
 describe("coût théorique de la carte", () => {
@@ -12,6 +13,14 @@ describe("coût théorique de la carte", () => {
     assert.equal(cardTheoreticalCostEur({ supplier_net: "196" }), 196);
     assert.equal(cardTheoreticalCostEur({ document_amount: 105, document_currency: "EUR" }), 105);
     assert.equal(cardTheoreticalCostEur({ document_amount: "80" }), 80);
+  });
+
+  it("lit le prix d’achat SNCF et convertit une devise quand le cours est connu", () => {
+    assert.equal(cardTheoreticalCostEur({ prix_achat_sncf: 698 }), 698);
+    assert.equal(cardTheoreticalCostEur({ prix_achat_sncf: 49, supplier_net: 10, supplier_currency: "EUR" }), 49);
+    const board: FxBoard = { date: "2026-12-01", rates: { USD: 1.1, CHF: 0.95 } };
+    assert.equal(cardTheoreticalCostEur({ supplier_net: 650.7, supplier_currency: "CHF" }, board), 684.95);
+    assert.equal(cardTheoreticalCostEur({ supplier_net_eur: 700, supplier_net: 650.7, supplier_currency: "CHF" }, board), 700);
   });
 
   it("ignore une devise étrangère sans équivalent en euros, et un montant vide", () => {

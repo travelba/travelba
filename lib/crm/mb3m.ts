@@ -2,6 +2,7 @@
 
 import { resolveCountryCode } from "@/lib/crm/countries";
 import { productionOnlySecret } from "@/lib/crm/preview-secrets";
+import { MB3M_AGENCY_PROVIDER_ID } from "@/lib/crm/mb3m-verified-providers";
 
 export const MB3M_ORIGIN = "https://api.mb3m.com";
 
@@ -704,20 +705,15 @@ export async function mb3mSaveFolder(
 }
 
 /**
- * Contournement temporaire, en attendant CommissionId (API MB3M 1.78.0).
- * Les vols (2, 1001, 27) gardent leur activité. La commission fixe de 1 €
- * suit seulement `MB3M_FLIGHT_EURO_COMMISSION`.
- * Le train (5, ferroviaire, code 143) et le maritime (9, code 142) sont aussi de la billetterie :
- * sans commission, MB3M répond -22. Tant que CommissionId n’est pas envoyé, ils partent
- * toujours en Divers terrestre (22), que le drapeau vol soit ouvert ou à `0`.
- * Un choix déjà posé sur la carte (`mb3m_activity`) arrive ici comme une autre activité
- * (22 pour divers terrestres) : il n’est pas dans cette liste, donc il reste.
- * Low cost (27) et achat direct (1001) ont la commission de 1 € quand le drapeau est ouvert.
- * FTI TICKET (34, code 144) n’est jamais choisi, donc pas envoyé.
- * Les frais généraux (14) ne sont pas une ligne de facture.
+ * Le maritime (9, code 142) reste de la billetterie sans commission : il part en Divers terrestre (22).
+ * Le train (5, ferroviaire) garde son activité et part avec la commission fixe de 1 €,
+ * la même que les vols. Sans cette commission, MB3M répond -22
+ * (« prestation de billetterie n'a pas de commission renseignée »).
+ * Un choix déjà posé sur la carte (`mb3m_activity` = divers terrestres) arrive ici en 22 : il reste.
+ * FTI TICKET (34) n’est jamais choisi. Les frais généraux (14) ne sont pas une ligne de facture.
  */
 const MB3M_LAND_ACTIVITY = 22;
-const MB3M_TICKETING_AS_LAND = new Set<number>([5, 9]);
+const MB3M_TICKETING_AS_LAND = new Set<number>([9]);
 
 export function mb3mPrestationActivityId(activityId: number | null | undefined) {
   if (activityId == null) return undefined;
@@ -743,10 +739,10 @@ export function mb3mDefaultProviderId() {
 }
 
 /**
- * Commission fixe de 1 € sur les vols (activités 2, 1001, 27), en attendant CommissionId
- * (API MB3M 1.78.0). Activé par défaut. `MB3M_FLIGHT_EURO_COMMISSION=0` la retire :
- * le vol part alors en activité 22, il n’est plus retenu. Le train et le maritime restent en activité 22.
- * Ce n’est pas `MB3M_FLIGHT_COMMISSION` : celui-là enverrait un CommissionId, absent du WSDL.
+ * Commission fixe de 1 € sur les vols (activités 2, 1001, 27) et sur le train (5).
+ * `MB3M_FLIGHT_EURO_COMMISSION=0` retire la commission des vols : le vol part alors en activité 22.
+ * Le train garde l’activité 5 et cette commission, sinon MB3M répond -22.
+ * Le maritime reste en activité 22. Ce n’est pas un CommissionId : le WSDL ne l’a pas.
  */
 export const MB3M_FLIGHT_EURO_COMMISSION_AMOUNT = 1;
 
@@ -765,8 +761,11 @@ function commissionIdXml(line: Mb3mLine) {
   return tag("CommissionId", id);
 }
 
-function flightEuroCommissionXml(line: Mb3mLine) {
-  if (!mb3mFlightEuroCommissionEnabled() || line.type === "Custom" || !flightEuroActivity(line.activityId)) return "";
+function euroCommissionXml(line: Mb3mLine) {
+  if (line.type === "Custom") return "";
+  const rail = line.activityId === 5;
+  const flight = mb3mFlightEuroCommissionEnabled() && flightEuroActivity(line.activityId);
+  if (!rail && !flight) return "";
   const amount = money(MB3M_FLIGHT_EURO_COMMISSION_AMOUNT);
   return `${tag("CommissionNetTotal", amount)}${tag("CommissionTotal", amount)}`;
 }
@@ -778,8 +777,14 @@ function customTypeXml(line: Mb3mLine) {
 }
 
 function providerXml(line: Mb3mLine, fallback?: string | null) {
-  if (line.providerRole === "agency") return tag("ProviderId", mb3mGuid(fallback) || mb3mGuid(line.providerId));
-  return tag("ProviderId", mb3mGuid(line.providerId));
+  if (line.providerRole === "agency" || line.type === "Custom") {
+    return tag("ProviderId", mb3mGuid(fallback) || mb3mGuid(line.providerId));
+  }
+  const id = mb3mGuid(line.providerId);
+  if (line.providerRole === "supplier" && (!id || id.toLowerCase() === MB3M_AGENCY_PROVIDER_ID)) {
+    throw new Mb3mError(`Ligne « ${(line.label || "").trim() || "sans libellé"} » sans fournisseur MB3M.`, -1);
+  }
+  return tag("ProviderId", id);
 }
 
 export function linesXml(kind: "InvoiceLine" | "CreditNoteLine", lines: Mb3mLine[], providerFallback?: string | null) {
@@ -807,7 +812,7 @@ export function linesXml(kind: "InvoiceLine" | "CreditNoteLine", lines: Mb3mLine
       // MarginUnit, NetPriceTotal, NetPriceUnit, Note, ProviderId, Quantity, RefPiece, Type.
       // Note seulement « Pliant : … », sur une ligne Dépense ou un complémentaire 12 déjà noté.
       // CommissionId n’est pas dans le WSDL.
-      return `<${kind}>${activity}${commissionIdXml(line)}${flightEuroCommissionXml(line)}${customTypeXml(line)}${tag("Label", line.label.trim())}${margin}${tag("NetPriceTotal", money(line.netPriceTotal))}${tag("NetPriceUnit", money(line.netPriceUnit))}${note}${providerXml(line, providerFallback)}${tag("Quantity", quantity(line.quantity))}${refPiece}${tag("Type", type)}</${kind}>`;
+      return `<${kind}>${activity}${commissionIdXml(line)}${euroCommissionXml(line)}${customTypeXml(line)}${tag("Label", line.label.trim())}${margin}${tag("NetPriceTotal", money(line.netPriceTotal))}${tag("NetPriceUnit", money(line.netPriceUnit))}${note}${providerXml(line, providerFallback)}${tag("Quantity", quantity(line.quantity))}${refPiece}${tag("Type", type)}</${kind}>`;
     })
     .join("");
 }
@@ -1568,6 +1573,8 @@ export type Mb3mRemoteInvoice = {
   travelers: { firstName: string; lastName: string }[];
   printed: boolean;
   uid: string | null;
+  /** Référence fournisseur de chaque ligne (billet ou PNR). */
+  lineRefs?: string[];
 };
 
 /** Détail d’une facture : PNR (`RefCommand`), billets (`RefPiece`), activité, voyageurs. */
@@ -1615,6 +1622,7 @@ export async function mb3mGetInvoice(number: string, fetchImpl?: FetchImpl): Pro
   const headAmount = Number(mb3mXmlText(head, "Total") || mb3mXmlText(head, "Amount"));
   const amount = Number.isFinite(headAmount) && headAmount > 0 ? headAmount : lineSum > 0 ? Math.round(lineSum * 100) / 100 : null;
   const date = (mb3mXmlText(head, "Date") || mb3mXmlText(head, "DateStart")).slice(0, 10);
+  const lineRefs = lineBlocks.map((block) => mb3mXmlText(block, "RefPiece")).filter(Boolean);
   const travelers = [...invoice.matchAll(/<Traveler(?:\s[^>]*)?>[\s\S]*?<\/Traveler>/g)].flatMap((match) => {
     const person = match[0].match(/<Person(?:\s[^>]*)?>[\s\S]*?<\/Person>/)?.[0] || match[0];
     const firstName = mb3mXmlText(person, "FirstName");
@@ -1632,6 +1640,7 @@ export async function mb3mGetInvoice(number: string, fetchImpl?: FetchImpl): Pro
     travelers,
     printed: blockPrinted(invoice),
     uid: pieceOwnUid(invoice),
+    lineRefs,
   };
 }
 

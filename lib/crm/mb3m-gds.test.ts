@@ -105,6 +105,21 @@ describe("vols déjà dans MB3M via Amadeus", () => {
     assert.equal(own.length, 0);
   });
 
+  it("retire un vol dont le billet ou le PNR est déjà sur la pièce Amadeus", () => {
+    const plan = planGdsFlights({
+      flights: [flight({ pnrs: ["Z3XQXV"], tickets: ["0572401425997"], amount: 166.42, label: "Vol · Milan → Paris" })],
+      invoices: [invoice({ number: "2333", refCommand: "", lineRefs: ["2401425997", "Z3XQXV"], folderId: "01-0002034", activityIds: [2, 22] })],
+      dossierFolderId: "01-0002034",
+    });
+    assert.equal(plan.covered.length, 1);
+    assert.equal(plan.covered[0]?.invoiceNumber, "2333");
+    const charges = chargesWithoutGdsFlights(
+      [{ id: "tx-flight", external_id: "booking:1:item:item-1", amount: 166.42, kind: "booking", direction: "debit" }],
+      plan.covered
+    );
+    assert.equal(charges.length, 0);
+  });
+
   it("retire le vol Air France déjà facturé sous le PNR Y2FYWL", () => {
     const plan = planGdsFlights({
       flights: [

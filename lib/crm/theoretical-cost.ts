@@ -1,3 +1,4 @@
+import { quoteFromBoard, type FxBoard } from "./eur-fx";
 import { parseMoney } from "./money";
 
 /**
@@ -39,20 +40,27 @@ function currencyOf(value: unknown) {
 /**
  * Coût net de la carte, en euros.
  * `supplier_net_eur` d’abord (équivalent déjà saisi, quelle que soit la devise d’origine).
- * Sinon `supplier_net` quand la devise est l’euro.
- * Sinon le prix d’achat `document_amount`, en euros seulement.
- * Une devise étrangère sans équivalent en euros ne devient pas un coût : aucun taux n’est inventé.
- * Hôtel, vol, train, transfert, activité, dépense et les autres cartes lisent les mêmes champs.
+ * Puis `prix_achat_sncf`, en euros.
+ * Puis `supplier_net` ou `document_amount` : en euros tels quels, sinon convertis avec le tableau BCE fourni.
+ * Sans tableau, une devise étrangère ne devient pas un coût : aucun taux n’est inventé.
+ * Un débit Pliant déjà pointé reste prioritaire : ce n’est pas cette fonction qui le rattache.
  */
-export function cardTheoreticalCostEur(details: Record<string, unknown> | null | undefined) {
+export function cardTheoreticalCostEur(details: Record<string, unknown> | null | undefined, board?: FxBoard | null) {
   if (!details) return null;
   const netEur = positiveMoney(details.supplier_net_eur);
   if (netEur != null) return netEur;
-  const net = positiveMoney(details.supplier_net);
-  if (net != null && currencyOf(details.supplier_currency) === "EUR") return net;
-  const document = positiveMoney(details.document_amount);
-  if (document != null && currencyOf(details.document_currency) === "EUR") return document;
-  return null;
+  const sncf = positiveMoney(details.prix_achat_sncf);
+  if (sncf != null) return sncf;
+  const net = converted(positiveMoney(details.supplier_net), currencyOf(details.supplier_currency), board);
+  if (net != null) return net;
+  return converted(positiveMoney(details.document_amount), currencyOf(details.document_currency), board);
+}
+
+function converted(amount: number | null, currency: string, board?: FxBoard | null) {
+  if (amount == null) return null;
+  if (currency === "EUR") return amount;
+  if (!board) return null;
+  return quoteFromBoard(amount, currency, board.date, board).eur;
 }
 
 export function lineProfitability(input: {
