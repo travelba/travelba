@@ -245,10 +245,15 @@ async function catalogueFacts(admin: SupabaseClient, item: ItemRow, name: string
   if (!hotel && token) {
     const listed = await admin
       .from("crm_ratehawk_hotels")
-      .select("name, address, region_name, check_in_time, check_out_time, images")
+      .select("hid, name, address, region_name, check_in_time, check_out_time")
       .ilike("name", `%${token}%`)
       .limit(15);
-    hotel = pickCatalogueHotel((listed.data || []) as CatalogueHotelRow[], name, city);
+    hotel = pickCatalogueHotel((listed.data || []) as (CatalogueHotelRow & { hid?: number })[], name, city);
+  }
+  const matchedHid = hotel && typeof (hotel as { hid?: unknown }).hid === "number" ? (hotel as { hid: number }).hid : 0;
+  if (hotel && matchedHid > 0 && !Array.isArray(hotel.images)) {
+    const photo = await admin.from("crm_ratehawk_hotels").select("images").eq("hid", matchedHid).maybeSingle();
+    if (photo.data && "images" in photo.data) hotel.images = photo.data.images;
   }
   return {
     hotel: factsFromCatalogueHotel(hotel),

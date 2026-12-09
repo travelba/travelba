@@ -25,10 +25,11 @@ export async function GET(request: Request) {
     : [];
   try {
     const supabase = ratehawkDb();
-    if (q) {
+    if (q.length >= 3 || /^\d+$/.test(q)) {
+      const hotelFilter = /^\d+$/.test(q) ? `hid.eq.${Number(q)}` : `name.ilike.%${q}%`;
       const [regionRows, hotelRows] = await Promise.all([
         supabase.from("crm_ratehawk_regions").select("id, name, name_fr, country_code, type").ilike("name", `%${q}%`).limit(12),
-        supabase.from("crm_ratehawk_hotels").select("hid, name, region_id, region_name").or(`name.ilike.%${q}%,hid.eq.${Number(q) || 0}`).limit(12),
+        supabase.from("crm_ratehawk_hotels").select("hid, name, region_id, region_name").or(hotelFilter).limit(12),
       ]);
       for (const row of regionRows.data || []) {
         if (!regions.some((region) => region.id === row.id)) {
