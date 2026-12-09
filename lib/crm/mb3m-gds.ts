@@ -16,6 +16,7 @@ import {
 } from "@/lib/crm/mb3m";
 import { mb3mPieceUnchanged } from "@/lib/crm/sync-delta";
 import { gdsMoveWarning, gdsPdfWarning } from "@/lib/crm/mb3m-prep";
+import { readSharedMb3mParty } from "@/lib/crm/mb3m-party";
 import { isActiveItem } from "@/lib/crm/types";
 
 /** Vol déjà facturé par l’import Amadeus de MB3M. */
@@ -75,6 +76,18 @@ export function gdsPnr(value: unknown) {
   return String(value || "")
     .trim()
     .toUpperCase();
+}
+
+/** Un champ peut porter plusieurs PNR : « ZZFU5B;ZZEUC8 ». */
+export function gdsPnrList(value: unknown) {
+  return [
+    ...new Set(
+      String(value || "")
+        .split(/[;,/\s]+/)
+        .map((part) => gdsPnr(part))
+        .filter(Boolean)
+    ),
+  ];
 }
 
 function day(value: string | null | undefined) {
@@ -137,7 +150,7 @@ export function planGdsFlights(input: {
   for (const flight of input.flights) {
     const pnrs = [...new Set(flight.pnrs.map(gdsPnr).filter(Boolean))];
     const hits = pnrs.length
-      ? open.filter((invoice) => pnrs.includes(gdsPnr(invoice.refCommand)))
+      ? open.filter((invoice) => gdsPnrList(invoice.refCommand).some((pnr) => pnrs.includes(pnr)))
       : [];
     if (hits.length > 1) {
       const numbers = [...new Set(hits.map((invoice) => invoice.number))].join(", ");
@@ -218,7 +231,7 @@ export function gdsFlightsFromStay(items: FlightItem[], charges: FlightCharge[])
   return active.flatMap((item) => {
     if (item.kind !== "flight" || !item.id) return [];
     const details = item.details || {};
-    const pnrs = [...new Set([gdsPnr(item.confirmation_ref), gdsPnr(details.pnr)].filter(Boolean))];
+    const pnrs = [...new Set([...gdsPnrList(item.confirmation_ref), ...gdsPnrList(details.pnr)])];
     const amount = itemSellingAmount({
       kind: "flight",
       amount: item.amount,
@@ -284,7 +297,83 @@ export function mb3mKnownCustomerUid(partyUid: string | null | undefined, pieceU
   return pieceUids.map((uid) => (uid || "").trim()).find(Boolean) || null;
 }
 
-async function payerMb3mUid(
+/** Client MB3M du payeur. Une société partagée réutilise le client déjà lié, même si company_id est vide. */
+export async function mb3mPayerCustomerUid(
+  supabase: SupabaseClient,
+  input: { payerId: string; billingCompanyId: string | null; bookingId: string }
+): Promise<{ uid: string | null; sharedCompanyId: string | null }> {
+  const sharedCompanyId = await sharedCompanyIdOf(supabase, input.bookingId, input.billingCompanyId);
+  if (sharedCompanyId) {
+    try {
+      const shared = await readSharedMb3mParty(supabase, sharedCompanyId);
+      if (shared?.uid) return { uid: shared.uid, sharedCompanyId };
+    } catch (error) {
+      if (error instanceof Mb3mError && /Plusieurs clients MB3M/.test(error.message)) throw error;
+    }
+    const personal = await memberPersonalMb3mUid(supabase, sharedCompanyId);
+    if (personal) return { uid: personal, sharedCompanyId };
+    return { uid: null, sharedCompanyId };
+  }
+  const uid = await ficheMb3mUid(supabase, input.payerId, input.billingCompanyId, input.bookingId);
+  return { uid, sharedCompanyId: null };
+}
+
+async function sharedCompanyIdOf(supabase: SupabaseClient, bookingId: string, billingCompanyId: string | null) {
+  const booking = await supabase
+    .from("crm_bookings")
+    .select("company_id, payer_kind, billing_company_id")
+    .eq("id", bookingId)
+    .maybeSingle();
+  const row = !booking.error
+    ? (booking.data as { company_id?: string | null; payer_kind?: string | null; billing_company_id?: string | null } | null)
+    : null;
+  if ((row?.payer_kind || "") !== "company") return null;
+  const bookingCompany = (row?.company_id || "").trim();
+  const ficheId = (billingCompanyId || row?.billing_company_id || "").trim();
+  if (bookingCompany) {
+    if (!ficheId) return bookingCompany;
+    const fiche = await supabase.from("crm_billing_companies").select("shared_company_id").eq("id", ficheId).maybeSingle();
+    if (fiche.error) return null;
+    const linked = ((fiche.data as { shared_company_id?: string | null } | null)?.shared_company_id || "").trim();
+    return linked === bookingCompany ? bookingCompany : null;
+  }
+  if (!ficheId) return null;
+  const fiche = await supabase.from("crm_billing_companies").select("shared_company_id").eq("id", ficheId).maybeSingle();
+  if (fiche.error) return null;
+  return ((fiche.data as { shared_company_id?: string | null } | null)?.shared_company_id || "").trim() || null;
+}
+
+async function memberPersonalMb3mUid(supabase: SupabaseClient, companyId: string) {
+  const members = await supabase.from("crm_company_members").select("customer_id, left_at").eq("company_id", companyId);
+  if (members.error) return null;
+  const ids = ((members.data || []) as { customer_id?: string | null; left_at?: string | null }[])
+    .filter((row) => row.customer_id && !row.left_at)
+    .map((row) => row.customer_id as string);
+  if (!ids.length) return null;
+  const realm = mb3mRealm();
+  const parties = await supabase
+    .from("crm_mb3m_parties")
+    .select("mb3m_uid")
+    .in("customer_id", ids)
+    .is("billing_company_id", null)
+    .eq("realm", realm);
+  const stays = await supabase.from("crm_bookings").select("id").in("customer_id", ids).is("billing_company_id", null);
+  const stayIds = ((stays.data || []) as { id?: string }[]).map((row) => row.id).filter((id): id is string => Boolean(id));
+  const pieces = stayIds.length
+    ? await supabase.from("crm_mb3m_pieces").select("customer_uid").in("booking_id", stayIds).eq("realm", realm).not("customer_uid", "is", null)
+    : { data: [] as { customer_uid?: string | null }[], error: null };
+  const uids = [
+    ...new Set(
+      [
+        ...((parties.data || []) as { mb3m_uid?: string | null }[]).map((row) => (row.mb3m_uid || "").trim()),
+        ...((pieces.data || []) as { customer_uid?: string | null }[]).map((row) => (row.customer_uid || "").trim()),
+      ].filter(Boolean)
+    ),
+  ];
+  return uids.length === 1 ? uids[0] : null;
+}
+
+async function ficheMb3mUid(
   supabase: SupabaseClient,
   payerId: string,
   billingCompanyId: string | null,
@@ -375,11 +464,16 @@ export async function readMb3mGdsPlan(
     warnings: [],
   };
   if (!flights.length) return empty;
-  const customerUid = await payerMb3mUid(supabase, input.payerId, input.billingCompanyId, input.bookingId);
+  const payer = await mb3mPayerCustomerUid(supabase, {
+    payerId: input.payerId,
+    billingCompanyId: input.billingCompanyId,
+    bookingId: input.bookingId,
+  });
+  const customerUid = payer.uid;
   const pnrs = [...new Set(flights.flatMap((flight) => flight.pnrs))];
   if (!customerUid) {
     console.info(`[mb3m] Amadeus séjour ${input.bookingId} : fiche inconnue, PNR ${pnrs.join(", ") || "aucun"}`);
-    if (pnrs.length) {
+    if (pnrs.length && !payer.sharedCompanyId) {
       throw new Mb3mError("La fiche MB3M du client n’est pas connue : les factures Amadeus n’ont pas pu être cherchées.", -1);
     }
     return empty;
@@ -396,7 +490,7 @@ export async function readMb3mGdsPlan(
   const byNumber = new Map(open.map((piece) => [piece.number, summaryInvoice(piece)]));
   for (const piece of open) {
     const ref = gdsPnr(piece.refCommand);
-    const matched = Boolean(ref) && wanted.has(ref);
+    const matched = gdsPnrList(piece.refCommand).some((pnr) => wanted.has(pnr));
     const needsDetail = !matched && !ref && !piece.folderId && wanted.size > 0;
     if (!needsDetail) continue;
     try {

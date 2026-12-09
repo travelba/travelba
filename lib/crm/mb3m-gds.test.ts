@@ -1,9 +1,11 @@
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
 import { describe, it } from "node:test";
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { gdsMoveWarning, gdsPdfWarning, mb3mAmadeusSentence } from "./mb3m-prep";
-import { chargesWithoutGdsFlights, finishMb3mGds, gdsFlightsFromStay, mb3mKnownCustomerUid, planGdsFlights, type GdsFlight, type GdsRemoteInvoice, type Mb3mGdsPlan } from "./mb3m-gds";
+import { chargesWithoutGdsFlights, finishMb3mGds, gdsFlightsFromStay, mb3mKnownCustomerUid, mb3mPayerCustomerUid, planGdsFlights, readMb3mGdsPlan, type GdsFlight, type GdsRemoteInvoice, type Mb3mGdsPlan } from "./mb3m-gds";
 import { mb3mRealm } from "./mb3m";
+import { writeSharedMb3mParty } from "./mb3m-party";
 
 function flight(patch: Partial<GdsFlight> = {}): GdsFlight {
   return {
@@ -488,4 +490,275 @@ describe("vols déjà dans MB3M via Amadeus", () => {
     assert.match(refused.warnings.join(" "), /date d’impression/);
     assert.match(String(pieces.find((row) => row.kind === "invoice")?.warning || ""), /n’a pas pu être récupéré/);
   });
+
+  it("découpe plusieurs PNR dans le même champ", () => {
+    const itemId = "11111111-2222-4333-8444-555555555555";
+    const rows = gdsFlightsFromStay(
+      [
+        {
+          id: itemId,
+          kind: "flight",
+          title: "Tel Aviv → Paris",
+          confirmation_ref: "ZZFU5B;ZZEUC8",
+          amount: 400,
+          start_at: "2026-06-01",
+          details: { pnr: "zzfu5b / zzeuc8" },
+        },
+      ],
+      []
+    );
+    assert.deepEqual(rows[0]?.pnrs, ["ZZFU5B", "ZZEUC8"]);
+    const plan = planGdsFlights({
+      flights: rows,
+      invoices: [
+        {
+          number: "4542",
+          refCommand: "ZZFU5B",
+          folderId: null,
+          cancelled: false,
+          amount: 400,
+          date: "2026-06-01",
+          activityIds: [2],
+          travelers: [],
+          printed: true,
+        },
+      ],
+      dossierFolderId: null,
+    });
+    assert.equal(plan.covered[0]?.pnr, "ZZFU5B");
+    assert.equal(plan.covered[0]?.invoiceNumber, "4542");
+  });
+
+  it("retrouve le client JOHN DALIA déjà lié sur la fiche de Jonathan, sans company_id", async () => {
+    const company = "70bae776-1111-4111-8111-111111111111";
+    const benFiche = "ae1b0c08-5555-4555-8555-555555555555";
+    const jonFiche = "a56b13c7-6666-4666-8666-666666666666";
+    const booking = "01430000-0000-4000-8000-000000000143";
+    const uid = "7106f0e3-a0db-46eb-8e65-ad939a571201";
+    const party = {
+      id: "c8603433-aea2-4e9d-9c3d-b41f83527a8f",
+      billing_company_id: jonFiche,
+      company_id: null as string | null,
+      mb3m_uid: uid,
+      realm: mb3mRealm(),
+      customer_id: "661586c3-3333-4333-8333-333333333333",
+    };
+    const tables: Record<string, Record<string, unknown>[]> = {
+      crm_bookings: [{ id: booking, company_id: null, payer_kind: "company", customer_id: "bdcec465-2222-4222-8222-222222222222", billing_company_id: benFiche }],
+      crm_billing_companies: [
+        { id: benFiche, shared_company_id: company },
+        { id: jonFiche, shared_company_id: company },
+      ],
+      crm_mb3m_parties: [party],
+      crm_mb3m_pieces: [],
+      crm_company_members: [],
+    };
+    const admin = memoryAdmin(tables);
+    const found = await mb3mPayerCustomerUid(admin, {
+      payerId: "bdcec465-2222-4222-8222-222222222222",
+      billingCompanyId: benFiche,
+      bookingId: booking,
+    });
+    assert.equal(found.uid, uid);
+    assert.equal(found.sharedCompanyId, company);
+    await writeSharedMb3mParty(admin, {
+      customerId: "bdcec465-2222-4222-8222-222222222222",
+      sharedCompanyId: company,
+      billingCompanyId: benFiche,
+      uid,
+      partnerId: null,
+    });
+    assert.equal(tables.crm_mb3m_parties.length, 1);
+    assert.equal(party.company_id, company);
+    assert.equal(party.mb3m_uid, uid);
+    const second = {
+      id: "second-party",
+      billing_company_id: benFiche,
+      company_id: null,
+      mb3m_uid: "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa",
+      realm: mb3mRealm(),
+      customer_id: "bdcec465-2222-4222-8222-222222222222",
+    };
+    tables.crm_mb3m_parties.push(second);
+    party.company_id = null;
+    await assert.rejects(
+      () =>
+        writeSharedMb3mParty(admin, {
+          customerId: "bdcec465-2222-4222-8222-222222222222",
+          sharedCompanyId: company,
+          billingCompanyId: benFiche,
+          uid,
+          partnerId: null,
+        }),
+      /Plusieurs clients MB3M/
+    );
+  });
+
+  it("une société sans client MB3M ne bloque pas la recherche Amadeus", async () => {
+    const company = "70bae776-1111-4111-8111-111111111111";
+    const benFiche = "ae1b0c08-5555-4555-8555-555555555555";
+    const booking = "01430000-0000-4000-8000-000000000143";
+    const admin = memoryAdmin({
+      crm_bookings: [{ id: booking, company_id: null, payer_kind: "company", customer_id: "bdcec465-2222-4222-8222-222222222222", billing_company_id: benFiche }],
+      crm_billing_companies: [{ id: benFiche, shared_company_id: company }],
+      crm_mb3m_parties: [],
+      crm_mb3m_pieces: [],
+      crm_company_members: [],
+    });
+    const plan = await readMb3mGdsPlan(admin, {
+      bookingId: booking,
+      payerId: "bdcec465-2222-4222-8222-222222222222",
+      billingCompanyId: benFiche,
+      folderId: null,
+      items: [
+        {
+          id: "11111111-2222-4333-8444-555555555555",
+          kind: "flight",
+          title: "Vol",
+          confirmation_ref: "ZZFU5B",
+          amount: 100,
+          details: {},
+        },
+      ],
+      charges: [],
+    });
+    assert.equal(plan.customerUid, null);
+    assert.deepEqual(plan.covered, []);
+    const personal = "92c5a491-b764-4c07-9a08-ebf0e56a21a4";
+    const withPerson = memoryAdmin({
+      crm_bookings: [
+        { id: booking, company_id: company, payer_kind: "company", customer_id: "661586c3-3333-4333-8333-333333333333", billing_company_id: null },
+        { id: "perso-1", company_id: null, customer_id: "661586c3-3333-4333-8333-333333333333", billing_company_id: null },
+      ],
+      crm_billing_companies: [],
+      crm_mb3m_parties: [],
+      crm_mb3m_pieces: [{ booking_id: "perso-1", customer_uid: personal, realm: mb3mRealm() }],
+      crm_company_members: [{ customer_id: "661586c3-3333-4333-8333-333333333333", company_id: company, left_at: null }],
+    });
+    const reused = await mb3mPayerCustomerUid(withPerson, {
+      payerId: "661586c3-3333-4333-8333-333333333333",
+      billingCompanyId: null,
+      bookingId: booking,
+    });
+    assert.equal(reused.uid, personal);
+    assert.equal(reused.sharedCompanyId, company);
+  });
+
+  it("un dossier personnel ne part pas sur le client MB3M de la société", async () => {
+    const company = "70bae776-1111-4111-8111-111111111111";
+    const jonFiche = "a56b13c7-6666-4666-8666-666666666666";
+    const booking = "00730000-0000-4000-8000-000000000073";
+    const companyUid = "7106f0e3-a0db-46eb-8e65-ad939a571201";
+    const member = "661586c3-3333-4333-8333-333333333333";
+    const admin = memoryAdmin({
+      crm_bookings: [
+        {
+          id: booking,
+          company_id: company,
+          payer_kind: "personal",
+          customer_id: member,
+          billing_company_id: null,
+        },
+      ],
+      crm_billing_companies: [{ id: jonFiche, shared_company_id: company }],
+      crm_mb3m_parties: [
+        {
+          id: "c8603433-aea2-4e9d-9c3d-b41f83527a8f",
+          billing_company_id: jonFiche,
+          company_id: company,
+          mb3m_uid: companyUid,
+          realm: mb3mRealm(),
+          customer_id: member,
+        },
+      ],
+      crm_mb3m_pieces: [],
+      crm_company_members: [{ customer_id: member, company_id: company, left_at: null }],
+    });
+    const found = await mb3mPayerCustomerUid(admin, {
+      payerId: member,
+      billingCompanyId: null,
+      bookingId: booking,
+    });
+    assert.equal(found.sharedCompanyId, null);
+    assert.notEqual(found.uid, companyUid);
+  });
+
+  it("adopte le client société avant de lire les plans Amadeus", () => {
+    const source = readFileSync(new URL("./grouped-invoice-run.ts", import.meta.url), "utf8");
+    const body = source.slice(source.indexOf("async function syncGroupedMb3m"), source.indexOf("async function orderedBookingIds"));
+    const adopt = body.indexOf("readSharedMb3mParty");
+    const gds = body.indexOf("loadMb3mInvoiceContext");
+    assert.ok(adopt > 0);
+    assert.ok(gds > adopt);
+  });
 });
+
+function memoryAdmin(tables: Record<string, Record<string, unknown>[]>): SupabaseClient {
+  return {
+    from(table: string) {
+      const filters: { kind: string; col: string; val: unknown }[] = [];
+      let patch: Record<string, unknown> | null = null;
+      const matched = () =>
+        (tables[table] || []).filter((row) =>
+          filters.every((filter) => {
+            if (filter.kind === "eq") return row[filter.col] === filter.val;
+            if (filter.kind === "neq") return row[filter.col] !== filter.val;
+            if (filter.kind === "in") return (filter.val as unknown[]).includes(row[filter.col]);
+            if (filter.kind === "is") return filter.val == null ? row[filter.col] == null : row[filter.col] === filter.val;
+            if (filter.kind === "not") return row[filter.col] != null;
+            return true;
+          })
+        );
+      const api = {
+        select() {
+          return api;
+        },
+        eq(col: string, val: unknown) {
+          filters.push({ kind: "eq", col, val });
+          return api;
+        },
+        neq(col: string, val: unknown) {
+          filters.push({ kind: "neq", col, val });
+          return api;
+        },
+        in(col: string, val: unknown) {
+          filters.push({ kind: "in", col, val });
+          return api;
+        },
+        is(col: string, val: unknown) {
+          filters.push({ kind: "is", col, val });
+          return api;
+        },
+        not(col: string) {
+          filters.push({ kind: "not", col, val: null });
+          return api;
+        },
+        or() {
+          return api;
+        },
+        limit() {
+          return api;
+        },
+        order() {
+          return api;
+        },
+        update(next: Record<string, unknown>) {
+          patch = next;
+          return api;
+        },
+        insert(next: Record<string, unknown>) {
+          (tables[table] || (tables[table] = [])).push(next);
+          return api;
+        },
+        maybeSingle: async () => ({ data: matched()[0] || null, error: null }),
+        then(resolve: (value: { data: Record<string, unknown>[]; error: null }) => unknown, reject?: (reason: unknown) => unknown) {
+          if (patch) {
+            for (const row of matched()) Object.assign(row, patch);
+          }
+          return Promise.resolve({ data: matched(), error: null as null }).then(resolve, reject);
+        },
+      };
+      return api;
+    },
+  } as unknown as SupabaseClient;
+}
