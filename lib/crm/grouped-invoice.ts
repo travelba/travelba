@@ -36,6 +36,25 @@ export type PayerRef = {
   companyId: string | null;
 };
 
+/**
+ * Société partagée de la fiche ouverte.
+ * `billingToShared` relie une fiche société (`crm_billing_companies`) à `crm_companies`.
+ * Sans ce cadre, le payeur reste la fiche et `billing_company_id`.
+ */
+export type SharedPayerScope = {
+  companyId?: string | null;
+  billingToShared?: ReadonlyMap<string, string>;
+  activeMemberIds?: ReadonlySet<string>;
+};
+
+export type SharedPayerBooking = {
+  company_id?: string | null;
+  billing_company_id?: string | null;
+  payer_kind?: string | null;
+  customer_id?: string | null;
+  billing_customer_id?: string | null;
+};
+
 export type GroupedPayment = {
   label: string;
   amount: number;
@@ -87,6 +106,8 @@ export type GroupedInvoiceDocument = {
   paymentMissing: boolean;
   /** Crédits du portefeuille du payeur, utilisés dans la limite du reste à payer. */
   walletPayments: GroupedPayment[];
+  /** Échéancier SEPA : encaissé, en cours et à venir. Déduit en entier, avant le portefeuille. */
+  schedulePayments: GroupedPayment[];
   filename: string;
   /** Tout le texte imprimé, pour refuser IATA, APST et le nom du logiciel. */
   clientText: string;
@@ -106,10 +127,32 @@ export function payerKey(ref: PayerRef) {
   return ref.kind === "company" && ref.companyId ? `company:${ref.companyId}` : "personal";
 }
 
-export function samePayer(rows: { payer_kind?: string | null; billing_company_id?: string | null }[]) {
+/** Identifiant de la société partagée, quand le dossier est facturé à elle. */
+export function sharedPayerId(booking: SharedPayerBooking, scope?: SharedPayerScope | null): string | null {
+  const companyId = (scope?.companyId || "").trim();
+  const linked = booking.billing_company_id ? scope?.billingToShared?.get(booking.billing_company_id) : undefined;
+  if (companyId && booking.company_id === companyId) return companyId;
+  if (linked && (!companyId || linked === companyId)) return linked;
+  // Une fiche société posée, mais pas celle de cette société partagée : un autre payeur.
+  if (booking.billing_company_id) return null;
+  if (!companyId || !scope?.activeMemberIds) return null;
+  if (booking.payer_kind !== "company") return null;
+  const owners = [booking.customer_id, booking.billing_customer_id].filter((id): id is string => Boolean(id));
+  if (!owners.some((id) => scope.activeMemberIds?.has(id))) return null;
+  if (booking.company_id && booking.company_id !== companyId) return null;
+  return companyId;
+}
+
+export function payerKeyOf(booking: SharedPayerBooking, scope?: SharedPayerScope | null) {
+  const shared = sharedPayerId(booking, scope);
+  if (shared) return `company:${shared}`;
+  return payerKey(payerRefOf(booking));
+}
+
+export function samePayer(rows: SharedPayerBooking[], scope?: SharedPayerScope | null) {
   if (!rows.length) return true;
-  const key = payerKey(payerRefOf(rows[0]));
-  return rows.every((row) => payerKey(payerRefOf(row)) === key);
+  const key = payerKeyOf(rows[0], scope);
+  return rows.every((row) => payerKeyOf(row, scope) === key);
 }
 
 /** Lignes de vente déjà au livre, plus chaque remise en négatif. La commission n’est pas recalculée. */
@@ -131,6 +174,16 @@ export function groupedSaleLines(
   const sales = saleLines(visibleLedgerRows(rows), bookingId);
   if (cuts) return withCommercialDiscountSales(sales, cuts);
   return withCommercialDiscountSale(sales, discountEuros);
+}
+
+/**
+ * Montant d’un dossier sur la facture groupée : les lignes de vente postées,
+ * les mêmes que le PDF. Sans ligne postée, le montant stocké du dossier.
+ */
+export function postedGroupedAmount(bookingId: string, debits: SaleLedgerRow[], fallback: number) {
+  const lines = groupedSaleLines(bookingId, debits, 0);
+  if (!lines.length) return roundMoney(Number(fallback) || 0);
+  return roundMoney(lines.reduce((sum, line) => sum + line.sale, 0));
 }
 
 function money(amount: number) {
@@ -196,8 +249,13 @@ export type GroupedSectionInput = {
 };
 
 export type GroupedWalletCredit = {
+  id?: string | null;
   booking_id?: string | null;
   billing_company_id?: string | null;
+  customer_id?: string | null;
+  company_id?: string | null;
+  payer_kind?: string | null;
+  external_id?: string | null;
   direction?: string | null;
   status?: string | null;
   currency?: string | null;
@@ -264,6 +322,8 @@ export function groupedInvoiceDocument(input: {
   wire?: InvoiceWire | null;
   outsideEu?: boolean;
   walletCredits?: GroupedWalletCredit[];
+  /** Tranches du plan SEPA, déjà libellées. Elles passent avant les autres crédits. */
+  schedulePayments?: { label: string; amount: number }[];
 }): GroupedInvoiceDocument {
   const now = input.now || new Date();
   const issuedOn = parisIsoDate(now);
@@ -305,12 +365,19 @@ export function groupedInvoiceDocument(input: {
   });
   const total = roundMoney(sections.reduce((sum, section) => sum + section.subtotal, 0));
   const sectionPaid = roundMoney(sections.reduce((sum, section) => sum + section.paid, 0));
+  const schedulePayments = (input.schedulePayments || [])
+    .map((row) => {
+      const amount = roundMoney(Number(row.amount) || 0);
+      return { label: (row.label || "").trim() || "Prélèvement SEPA", amount, amountLabel: money(amount) };
+    })
+    .filter((row) => row.amount > 0);
+  const schedulePaid = roundMoney(schedulePayments.reduce((sum, row) => sum + row.amount, 0));
   const walletPayments = usedWalletPayments({
     total,
-    alreadyPaid: sectionPaid,
+    alreadyPaid: roundMoney(sectionPaid + schedulePaid),
     credits: input.walletCredits || [],
   }).map((row) => ({ ...row, amountLabel: money(row.amount) }));
-  const paid = roundMoney(sectionPaid + walletPayments.reduce((sum, row) => sum + row.amount, 0));
+  const paid = roundMoney(sectionPaid + schedulePaid + walletPayments.reduce((sum, row) => sum + row.amount, 0));
   const remain = splitBalance(total, paid);
   const number = input.number.trim();
   const iban = validIban(input.wire?.iban);
@@ -351,6 +418,7 @@ export function groupedInvoiceDocument(input: {
     paymentLines,
     paymentMissing: !iban,
     walletPayments,
+    schedulePayments,
     filename: number ? `Facture-pro-forma-${number}.pdf` : "Facture-pro-forma-groupee.pdf",
     clientText: "",
   };
@@ -375,6 +443,7 @@ export function groupedClientText(doc: Pick<
   | "legal"
   | "paymentLines"
   | "walletPayments"
+  | "schedulePayments"
 >) {
   const parts = [
     doc.kicker,
@@ -391,6 +460,7 @@ export function groupedClientText(doc: Pick<
     doc.balanceLabel,
     doc.surplusLabel || "",
     ...(doc.walletPayments || []).flatMap((row) => [row.label, row.amountLabel]),
+    ...(doc.schedulePayments || []).flatMap((row) => [row.label, row.amountLabel]),
   ];
   for (const section of doc.sections) {
     parts.push(
@@ -444,15 +514,21 @@ export type GroupedBookingRow = {
   billing_customer_id: string | null;
   payer_kind: string | null;
   billing_company_id: string | null;
+  company_id?: string | null;
   status: string | null;
   archived_at: string | null;
   currency: string | null;
   agency_commission?: boolean | null;
 };
 
-export function groupedBookingRefusal(booking: GroupedBookingRow, customerId: string): string | null {
+export function groupedBookingRefusal(
+  booking: GroupedBookingRow,
+  customerId: string,
+  scope?: SharedPayerScope | null
+): string | null {
   const onFiche = booking.customer_id === customerId || booking.billing_customer_id === customerId;
-  if (!onFiche) return `${booking.reference} n’est pas sur cette fiche.`;
+  const onCompany = Boolean(scope?.companyId && sharedPayerId(booking, scope) === scope.companyId);
+  if (!onFiche && !onCompany) return `${booking.reference} n’est pas sur cette fiche.`;
   if (booking.archived_at) return `${booking.reference} est archivé.`;
   if (booking.status === "cancelled") return `${booking.reference} est annulé.`;
   const currency = (booking.currency || "EUR").trim().toUpperCase() || "EUR";
@@ -460,14 +536,18 @@ export function groupedBookingRefusal(booking: GroupedBookingRow, customerId: st
   return null;
 }
 
-export function assertGroupedSelection(bookings: GroupedBookingRow[], customerId: string): string | null {
+export function assertGroupedSelection(
+  bookings: GroupedBookingRow[],
+  customerId: string,
+  scope?: SharedPayerScope | null
+): string | null {
   if (bookings.length < GROUPED_INVOICE_MIN) return "Cochez au moins deux dossiers du même payeur.";
   if (bookings.length > GROUPED_INVOICE_MAX) return `Trente dossiers au plus.`;
   for (const booking of bookings) {
-    const refusal = groupedBookingRefusal(booking, customerId);
+    const refusal = groupedBookingRefusal(booking, customerId, scope);
     if (refusal) return refusal;
   }
-  if (!samePayer(bookings)) return "Ces dossiers ne sont pas payés par la même entité.";
+  if (!samePayer(bookings, scope)) return "Ces dossiers ne sont pas payés par la même entité.";
   return null;
 }
 

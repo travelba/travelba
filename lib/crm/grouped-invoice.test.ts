@@ -346,7 +346,7 @@ test("la facture groupée ne lit pas usage_name sur crm_booking_travelers", () =
       assert.equal(columns.includes("usage_name"), false, `${file.pathname} : ${match[1]}`);
     }
   }
-  assert.equal(seen, 1);
+  assert.equal(seen, 2);
 });
 
 test("une lecture des lignes de vente remonte le message de la base", () => {

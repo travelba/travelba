@@ -274,6 +274,116 @@ async function partyExists(customerId: string) {
   return Boolean(data?.id);
 }
 
+/**
+ * Un seul client MB3M pour la société partagée.
+ * D’abord `company_id`, sinon une fiche société déjà liée à cette société.
+ * Plusieurs identifiants distincts : on n’en choisit pas un.
+ */
+export async function readSharedMb3mParty(admin: SupabaseClient, companyId: string) {
+  const realm = mb3mRealm();
+  const byCompany = await admin
+    .from("crm_mb3m_parties")
+    .select("mb3m_uid, partner_id")
+    .eq("company_id", companyId)
+    .eq("realm", realm)
+    .maybeSingle();
+  if (!byCompany.error) {
+    const uid = ((byCompany.data as { mb3m_uid?: string | null } | null)?.mb3m_uid || "").trim();
+    if (uid) {
+      const partner = ((byCompany.data as { partner_id?: string | null } | null)?.partner_id || "").trim();
+      return { uid, partnerId: partner || null };
+    }
+  } else if (!missingSharedColumn(byCompany.error)) {
+    throw new Mb3mError(byCompany.error.message || "Le lien MB3M de la société n’est pas lisible.", -1);
+  }
+  const links = await admin.from("crm_billing_companies").select("id").eq("shared_company_id", companyId);
+  if (links.error) {
+    if (missingSharedColumn(links.error)) return null;
+    throw new Mb3mError(links.error.message || "Les fiches société ne sont pas lisibles.", -1);
+  }
+  const ids = ((links.data || []) as { id: string }[]).map((row) => row.id).filter(Boolean);
+  if (!ids.length) return null;
+  const parties = await admin
+    .from("crm_mb3m_parties")
+    .select("mb3m_uid")
+    .in("billing_company_id", ids)
+    .eq("realm", realm);
+  if (parties.error) throw new Mb3mError(parties.error.message || "Le lien MB3M de la société n’est pas lisible.", -1);
+  const uids = [
+    ...new Set(
+      ((parties.data || []) as { mb3m_uid?: string | null }[])
+        .map((row) => (row.mb3m_uid || "").trim())
+        .filter(Boolean)
+    ),
+  ];
+  if (uids.length > 1) {
+    throw new Mb3mError("Plusieurs clients MB3M sont liés à cette société. La facture n’en choisit pas un.", -1);
+  }
+  if (uids.length === 1) return { uid: uids[0], partnerId: null };
+  return null;
+}
+
+export async function writeSharedMb3mParty(
+  admin: SupabaseClient,
+  input: {
+    customerId: string;
+    sharedCompanyId: string;
+    billingCompanyId: string | null;
+    uid: string;
+    partnerId: string | null;
+  }
+) {
+  const realm = mb3mRealm();
+  const existing = await admin
+    .from("crm_mb3m_parties")
+    .select("id")
+    .eq("company_id", input.sharedCompanyId)
+    .eq("realm", realm)
+    .maybeSingle();
+  if (existing.error && missingSharedColumn(existing.error)) {
+    if (!input.billingCompanyId) return;
+    await writeMb3mParty(admin, input.customerId, input.billingCompanyId, input.uid, input.partnerId);
+    return;
+  }
+  if (existing.error) throw new Mb3mError(existing.error.message || "Le lien MB3M de la société n’est pas lisible.", -1);
+  const row = {
+    mb3m_uid: input.uid,
+    partner_id: input.partnerId,
+    company_id: input.sharedCompanyId,
+    updated_at: new Date().toISOString(),
+  };
+  if (existing.data?.id) {
+    const { error } = await admin.from("crm_mb3m_parties").update(row).eq("id", (existing.data as { id: string }).id);
+    if (error && missingSharedColumn(error)) {
+      if (input.billingCompanyId) await writeMb3mParty(admin, input.customerId, input.billingCompanyId, input.uid, input.partnerId);
+      return;
+    }
+    if (error) throw new Mb3mError(error.message || "Le lien MB3M de la société n’a pas été enregistré.", -1);
+    return;
+  }
+  if (!input.billingCompanyId) {
+    throw new Mb3mError("La société partagée n’a pas de fiche de facturation pour enregistrer le client MB3M.", 0);
+  }
+  const inserted = await admin.from("crm_mb3m_parties").insert({
+    customer_id: input.customerId,
+    billing_company_id: input.billingCompanyId,
+    realm,
+    ...row,
+  });
+  if (inserted.error && missingSharedColumn(inserted.error)) {
+    await writeMb3mParty(admin, input.customerId, input.billingCompanyId, input.uid, input.partnerId);
+    return;
+  }
+  if (inserted.error) throw new Mb3mError(inserted.error.message || "Le lien MB3M de la société n’a pas été enregistré.", -1);
+}
+
+function missingSharedColumn(error: { code?: string | null; message?: string | null }) {
+  const code = error.code || "";
+  if (code !== "42703" && code !== "PGRST204") return false;
+  const message = (error.message || "").toLowerCase();
+  return message.includes("company_id") || message.includes("shared_company_id") || !message;
+}
+
 export async function readMb3mParty(admin: SupabaseClient, customerId: string, companyId: string | null) {
   const realm = mb3mRealm();
   let query = admin.from("crm_mb3m_parties").select("mb3m_uid, partner_id").eq("customer_id", customerId).eq("realm", realm);

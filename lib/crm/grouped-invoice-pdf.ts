@@ -302,6 +302,22 @@ export async function renderGroupedInvoicePdf(
 
   model.sections.forEach((_, index) => paintSection(draw, index));
 
+  if (model.schedulePayments?.length) {
+    ensure(draw, 28);
+    textAt(draw, "Échéancier de prélèvement", MARGIN, 9, draw.bold, NAVY);
+    draw.y -= 14;
+    for (const payment of model.schedulePayments) {
+      const rows = wrap(draw.regular, payment.label, 9, PAGE_W - MARGIN * 2 - 120);
+      ensure(draw, rows.length * 12 + 2);
+      rows.forEach((row, rowIndex) => {
+        draw.page.drawText(row, { x: MARGIN, y: draw.y, size: 9, font: draw.regular, color: NAVY });
+        if (rowIndex === 0) drawRight(draw, payment.amountLabel, 9, draw.regular);
+        draw.y -= 12;
+      });
+    }
+    draw.y -= 8;
+  }
+
   if (model.walletPayments?.length) {
     ensure(draw, 28);
     textAt(draw, "Règlements reçus sur le compte", MARGIN, 9, draw.bold, NAVY);

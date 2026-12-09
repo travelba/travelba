@@ -168,6 +168,10 @@ export type Mb3mInvoiceContext = {
     phoneNumber?: string | null;
     siret?: string | null;
     registrationNumber?: string | null;
+    /** Société partagée : un seul client MB3M, quel que soit l’admin. */
+    sharedCompanyId?: string | null;
+    /** Fiche société d’un membre, pour enregistrer le lien sans écraser la fiche personne. */
+    anchorBillingCompanyId?: string | null;
   } | null;
   travelers: { firstName: string; lastName: string }[];
   visibleToClient: boolean;
