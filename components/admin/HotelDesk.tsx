@@ -14,7 +14,7 @@ import { classificationStillHolds } from "@/lib/crm/hotel-courrier-board";
 import { applyHotelSalutation, bookingToken, ensureHotelMailIdentity, followUpSubject, hotelMailSubjectKey, hotelSendDefaults, hotelSendPeople, hotelStayChecklist, hotelThread, precheckGuaranteeStored, signHotelLetter, type DeskRosterPerson, type HotelMailPiece, type HotelThreadTurn } from "@/lib/crm/hotel-desk";
 import { applyPaymentLinkChoice, bookedViaLittleEmperors, formatArrivalAmount, hotelLanguage, principalGuest } from "@/lib/crm/hotel-arrival";
 import { hotelContact } from "@/lib/crm/hotel-contact";
-import { followUpBody } from "@/lib/crm/mail-followup";
+import { followUpBody, followUpLanguage } from "@/lib/crm/mail-followup";
 import { isMylerCopyAddress, mylerAlreadyInThread, mylerRoster, partiesFromThreadRows, replyAddresses, replyDraftBody, threadPartyAddresses, type ThreadParty } from "@/lib/crm/mail-reply";
 import { precheckParty } from "@/lib/crm/hotel-precheck";
 import { HOTEL_DESK_KINDS, type CrmBookingItem, type CrmBookingTraveler, type CrmHotelMessage, type CrmHotelRequest, type CrmHotelThreadMessage, type CrmTravelDocument, type HotelDeskKind } from "@/lib/crm/types";
@@ -364,7 +364,10 @@ export function HotelDesk({
           ccRecipients={relanceParties.cc}
           subject={followUpSubject(relanceTurn.subject)}
           body={signHotelLetter(
-            ensureHotelMailIdentity(followUpBody({ body: relanceTurn.body, sentAt: relanceTurn.at }), relanceIdentity),
+            ensureHotelMailIdentity(followUpBody({ body: relanceTurn.body, sentAt: relanceTurn.at, lang: relanceIdentity.lang }), {
+              ...relanceIdentity,
+              lang: followUpLanguage({ body: relanceTurn.body, fallback: relanceIdentity.lang }),
+            }),
             signatory
           )}
           onClose={() => setRelanceKey(null)}
@@ -433,9 +436,11 @@ function HotelDeskEditor({
   const storedCopy = initialRecipients.filter((email) => isMylerCopyAddress(email));
   const storedTo = initialRecipients.filter((email) => !isMylerCopyAddress(email));
   const [subject, setSubject] = useState(row?.subject || "");
-  const [body, setBody] = useState(() =>
-    signHotelLetter(applyHotelSalutation(row?.body || "", letterLang, people, initialRecipients), signatory)
-  );
+  const [body, setBody] = useState(() => {
+    const saluted = applyHotelSalutation(row?.body || "", letterLang, people, initialRecipients);
+    // Un courrier déjà modifié garde le prénom écrit. Le modèle, lui, propose celui de l’agent.
+    return row?.edited ? saluted : signHotelLetter(saluted, signatory);
+  });
   const [picked, setPicked] = useState<string[] | null>(null);
   const recipients = picked ?? storedTo;
   const [copied, setCopied] = useState<string[] | null>(null);

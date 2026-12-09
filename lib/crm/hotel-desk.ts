@@ -856,7 +856,16 @@ function isSignatoryLine(line: string) {
   return /^[\p{L}][\p{L}'’-]*$/u.test(line.trim());
 }
 
-/** Pose le prénom de l'agent au-dessus de Travel Business Agency. Une formule réécrite reste. */
+/**
+ * Texte parti : celui saisi.
+ * Resend envoie ce corps tel quel. La signature Gmail du compte n’est pas ajoutée ici,
+ * et le prénom au-dessus de Travel Business Agency n’est pas réécrit.
+ */
+export function hotelOutboundText(text: string, max = 8000) {
+  return text.replace(/\r\n/g, "\n").trim().slice(0, max);
+}
+
+/** Pose le prénom sur le brouillon, au-dessus de Travel Business Agency. L’envoi ne rappelle pas cette fonction. */
 export function signHotelLetter(text: string, fullName: string | null | undefined) {
   const name = hotelSignatoryName(fullName);
   if (!name) return text;

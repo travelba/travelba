@@ -19,10 +19,81 @@ export type FollowUpTurn = {
   countsAsReply: boolean;
 };
 
-function parisDay(value: string | null | undefined) {
+export type FollowUpLang = "fr" | "en";
+
+/** Indices propres à une langue. Un mot partagé (confirmation, VIP) ne compte pas. */
+const EN_CUES = [
+  /\bdear\b/i,
+  /\bhello\b/i,
+  /\bwill be staying\b/i,
+  /\bone of our\b/i,
+  /\bour guest\b/i,
+  /\bcould you\b/i,
+  /\bplease\b/i,
+  /\bwith our thanks\b/i,
+  /\bbest regards\b/i,
+  /\bguest\s*:/i,
+  /\bwe are writing\b/i,
+  /\bkindly\b/i,
+  /\bpayment link\b/i,
+  /\bfollow(?:ing)? up\b/i,
+  /\bunanswered\b/i,
+];
+
+const FR_CUES = [
+  /\bbonjour\b/i,
+  /\bchère\b/i,
+  /\béquipe\b/i,
+  /\bséjournera\b/i,
+  /\bnos clients\b/i,
+  /\bpourriez\b/i,
+  /\bremerciements\b/i,
+  /\bbien à vous\b/i,
+  /\bvoyageur\b/i,
+  /\bnous nous permettons\b/i,
+  /\bnotre invité\b/i,
+  /\bmerci\b/i,
+  /\blien de paiement\b/i,
+  /\bnous restons\b/i,
+  /\bcordialement\b/i,
+];
+
+function cueHits(text: string, cues: RegExp[]) {
+  let hits = 0;
+  for (const cue of cues) if (cue.test(text)) hits += 1;
+  return hits;
+}
+
+/**
+ * Langue du message. Null quand le texte ne tranche pas
+ * (vide, ou autant d’indices des deux côtés).
+ */
+export function detectMailLanguage(text: string): FollowUpLang | null {
+  const flat = text.replace(/\s+/g, " ").trim();
+  if (!flat) return null;
+  const english = cueHits(flat, EN_CUES);
+  const french = cueHits(flat, FR_CUES);
+  if (english === french) return null;
+  return english > french ? "en" : "fr";
+}
+
+/** Dernier message sortant, sinon la langue du courrier type. */
+export function followUpLanguage(input: { body: string; fallback?: FollowUpLang | null }): FollowUpLang {
+  return detectMailLanguage(input.body) || input.fallback || "fr";
+}
+
+function parisDay(value: string | null | undefined, lang: FollowUpLang) {
   if (!value) return "";
   const date = new Date(value);
   if (Number.isNaN(date.getTime())) return "";
+  if (lang === "en") {
+    return date.toLocaleDateString("en-GB", {
+      day: "numeric",
+      month: "long",
+      year: "numeric",
+      timeZone: "Europe/Paris",
+    });
+  }
   return date.toLocaleDateString("fr-FR", { dateStyle: "medium", timeZone: "Europe/Paris" });
 }
 
@@ -44,21 +115,34 @@ export function followUpExcerpt(body: string, max = 280) {
 }
 
 /**
- * Brouillon français. L’objet `Re:` garde le même fil.
- * La formule et la signature restent éditables avant l’envoi.
+ * Brouillon dans la langue du message cité.
+ * `lang` est le repli : la langue du courrier type, quand le texte ne tranche pas.
+ * La formule reste éditable. L’envoi ne la réécrit pas.
  */
-export function followUpBody(input: { body: string; sentAt?: string | null }) {
+export function followUpBody(input: { body: string; sentAt?: string | null; lang?: FollowUpLang | null }) {
+  const lang = followUpLanguage({ body: input.body, fallback: input.lang });
   const excerpt = followUpExcerpt(input.body);
-  const when = parisDay(input.sentAt);
-  const dated = when ? ` du ${when}` : "";
-  const lines = [
-    "Bonjour,",
-    "",
-    `Nous nous permettons de revenir vers vous au sujet de notre message${dated}, resté sans réponse.`,
-    "",
-  ];
+  const when = parisDay(input.sentAt, lang);
+  const lines =
+    lang === "en"
+      ? [
+          "Hello,",
+          "",
+          `We are writing to follow up on our message${when ? ` of ${when}` : ""}, which has remained unanswered.`,
+          "",
+        ]
+      : [
+          "Bonjour,",
+          "",
+          `Nous nous permettons de revenir vers vous au sujet de notre message${when ? ` du ${when}` : ""}, resté sans réponse.`,
+          "",
+        ];
   if (excerpt) lines.push(`« ${excerpt} »`, "");
-  lines.push("Nous restons à votre disposition pour toute précision.", "", "Bien à vous,", "", "Travel Business Agency");
+  if (lang === "en") {
+    lines.push("We remain at your disposal for any further detail.", "", "Best regards,", "", "Travel Business Agency");
+  } else {
+    lines.push("Nous restons à votre disposition pour toute précision.", "", "Bien à vous,", "", "Travel Business Agency");
+  }
   return lines.join("\n");
 }
 

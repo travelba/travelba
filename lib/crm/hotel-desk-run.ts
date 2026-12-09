@@ -70,9 +70,8 @@ import {
   outboundHotelLetter,
   PRECHECK_GUARANTEE_KEY,
   withoutCardLinkParagraph,
-  ensureHotelMailIdentity,
   ensureHotelMailSubject,
-  signHotelLetter,
+  hotelOutboundText,
   replyWindowStartMs,
   subjectsToFollow,
 } from "./hotel-desk";
@@ -1119,8 +1118,8 @@ export async function sendHotelRequest(
   const identity = await loadMailIdentity(admin, input.bookingId, item);
   const followUp = row.status === "follow_up";
   const subject = (followUp ? input.subject.trim() : ensureHotelMailSubject(input.subject, identity)).slice(0, 300);
-  const signedBody = signHotelLetter(ensureHotelMailIdentity(input.body, identity), await staffFullName(admin, input.staffId));
-  const stampedBody = input.kind === "precheckin" && !guarantee ? withoutCardLinkParagraph(signedBody) : signedBody;
+  const letterBody = hotelOutboundText(input.body);
+  const stampedBody = input.kind === "precheckin" && !guarantee ? withoutCardLinkParagraph(letterBody) : letterBody;
   const letter = outboundHotelLetter(stampedBody, note);
   const text =
     input.kind === "payment_link"
@@ -1181,12 +1180,6 @@ export async function sendHotelRequest(
   });
 }
 
-async function staffFullName(admin: Admin, staffId?: string | null) {
-  if (!staffId) return "";
-  const { data } = await admin.from("crm_staff").select("full_name").eq("id", staffId).maybeSingle();
-  return ((data as { full_name?: string | null } | null)?.full_name || "").trim();
-}
-
 export async function sendHotelMessage(
   admin: Admin,
   input: { bookingId: string; itemId: string; subject: string; body: string; recipients?: string[]; staffId?: string | null }
@@ -1194,7 +1187,7 @@ export async function sendHotelMessage(
   const item = await loadItem(admin, input.bookingId, input.itemId);
   const identity = await loadMailIdentity(admin, input.bookingId, item);
   const subject = ensureHotelMailSubject(input.subject, identity);
-  const text = signHotelLetter(ensureHotelMailIdentity(input.body, identity), await staffFullName(admin, input.staffId)).slice(0, 8000);
+  const text = hotelOutboundText(input.body);
   if (!subject || !text.trim()) throw new Error("Écrivez l'objet et le message.");
   if (containsCardNumber(subject) || containsCardNumber(text)) {
     throw new Error("Le message ne peut pas contenir un numéro de carte.");
@@ -1288,7 +1281,7 @@ export async function sendHotelFollowUp(
   const item = await loadItem(admin, input.bookingId, input.itemId);
   const identity = await loadMailIdentity(admin, input.bookingId, item);
   const subject = ensureHotelMailSubject(input.subject, identity).slice(0, 300);
-  const text = signHotelLetter(ensureHotelMailIdentity(input.body, identity), await staffFullName(admin, input.staffId)).slice(0, 8000);
+  const text = hotelOutboundText(input.body);
   if (!subject || !text.trim()) throw new Error("Écrivez l'objet et le message.");
 
   if (requestId) {
@@ -1461,7 +1454,7 @@ export async function sendHotelReply(
   const item = await loadItem(admin, input.bookingId, input.itemId);
   const identity = await loadMailIdentity(admin, input.bookingId, item);
   const subject = ensureHotelMailSubject(input.subject, identity).slice(0, 300);
-  const text = signHotelLetter(ensureHotelMailIdentity(input.body, identity), await staffFullName(admin, input.staffId)).slice(0, 8000);
+  const text = hotelOutboundText(input.body);
   if (!subject || !text.trim()) throw new Error("Écrivez l'objet et le message.");
 
   const target = await loadReplyTarget(admin, input);

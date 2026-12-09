@@ -28,6 +28,7 @@ import {
   companionNames,
   hotelSignatoryName,
   signHotelLetter,
+  hotelOutboundText,
   bookedViaLittleEmperors,
   hotelDeskDraft,
   ensureHotelMailIdentity,
@@ -344,7 +345,7 @@ test("l'accueil nomme la personne, la chambre, le vol et signe Benjamin", () => 
   assert.match(otherEn.body, /following request/);
 });
 
-test("la signature est le prénom de l'agent qui envoie", () => {
+test("le brouillon signe du prénom, l’envoi garde le texte édité", () => {
   const named = hotelDeskDraft({ ...base, kind: "upgrade", item: hotel(), signatory: "Camille Rossi" });
   assert.match(named.body, /Camille\nTravel Business Agency$/);
   assert.doesNotMatch(named.body, /Rossi/);
@@ -355,6 +356,36 @@ test("la signature est le prénom de l'agent qui envoie", () => {
   assert.equal(kept, "Chère équipe,\n\nBien à vous,\nTravel Business Agency");
   assert.equal(hotelSignatoryName("  Benjamin Boukris "), "Benjamin");
   assert.equal(hotelSignatoryName(""), "");
+
+  const edited = [
+    "Hello,",
+    "",
+    "Benjamin Boukris, confirmation HB-9. Please send the payment link.",
+    "",
+    "Best regards,",
+    "",
+    "Travel Business Agency",
+  ].join("\n");
+  assert.equal(hotelOutboundText(edited), edited);
+  assert.match(signHotelLetter(edited, "Benjamin Boukris"), /Benjamin\nTravel Business Agency$/);
+  assert.doesNotMatch(hotelOutboundText(edited), /Benjamin\nTravel Business Agency/);
+
+  const renamed = edited.replace("Best regards,\n\nTravel Business Agency", "Best regards,\n\nCamille\nTravel Business Agency");
+  assert.equal(hotelOutboundText(renamed), renamed);
+  assert.match(signHotelLetter(renamed, "Benjamin Boukris"), /Benjamin\nTravel Business Agency$/);
+  assert.doesNotMatch(hotelOutboundText(renamed), /Benjamin\nTravel Business Agency/);
+
+  const unsigned = edited.replace("\n\nBest regards,\n\nTravel Business Agency", "");
+  assert.equal(hotelOutboundText(`  ${unsigned}\r\n`), unsigned);
+  assert.equal(hotelOutboundText(unsigned).includes("Travel Business Agency"), false);
+
+  const src = readFileSync(join(process.cwd(), "lib/crm/hotel-desk-run.ts"), "utf8");
+  assert.match(src, /hotelOutboundText\(input\.body\)/);
+  assert.doesNotMatch(src, /signHotelLetter/);
+  assert.doesNotMatch(src, /ensureHotelMailIdentity/);
+  const desk = readFileSync(join(process.cwd(), "components/admin/HotelDesk.tsx"), "utf8");
+  assert.match(desk, /row\?\.edited \? saluted : signHotelLetter/);
+  assert.match(desk, /followUpLanguage\(\{ body: relanceTurn\.body/);
 });
 
 test("une modification agence n'est pas écrasée", () => {

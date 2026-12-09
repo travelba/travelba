@@ -8,6 +8,7 @@ import {
   UNANSWERED_AFTER_MS,
   followUpBody,
   followUpCountLabel,
+  followUpLanguage,
   followUpExcerpt,
   followUpHref,
   followUpMarks,
@@ -29,6 +30,66 @@ test("la relance cite le message, sans carte ni signature", () => {
   assert.equal(body.includes("Carte"), false);
   assert.match(body, /Bien à vous,\n\nTravel Business Agency$/);
   assert.equal(followUpExcerpt(""), "");
+  assert.equal(followUpLanguage({ body, fallback: "en" }), "fr");
+});
+
+test("une relance anglaise reste en anglais, date et formule comprises", () => {
+  const quoted = [
+    "Dear team,",
+    "",
+    "Benjamin Boukris, one of our VIP clients, will be staying at Fairmont Mayakoba.",
+    "The gross amount of the reservation is 4 200 USD.",
+    "Could you please send us the payment link?",
+    "",
+    "With our thanks,",
+    "",
+    "Travel Business Agency",
+  ].join("\n");
+  const body = followUpBody({ body: quoted, sentAt: "2026-12-08T10:00:00.000Z", lang: "fr" });
+  assert.match(body, /^Hello,/);
+  assert.match(body, /our message of 8 December 2026, which has remained unanswered/);
+  assert.match(body, /« Dear team, Benjamin Boukris, one of our VIP clients, will be staying at Fairmont Mayakoba\./);
+  assert.match(body, /Could you please send us the payment link\? »/);
+  assert.match(body, /We remain at your disposal for any further detail\./);
+  assert.match(body, /Best regards,\n\nTravel Business Agency$/);
+  assert.equal((body.match(/Travel Business Agency/g) || []).length, 1);
+  assert.doesNotMatch(body, /Bonjour|Nous nous permettons|Nous restons|Bien à vous|déc\./);
+});
+
+test("sans indice dans le message, la langue du courrier type tranche", () => {
+  const english = followUpBody({ body: "OK", sentAt: "2026-12-08T10:00:00.000Z", lang: "en" });
+  assert.match(english, /^Hello,/);
+  assert.match(english, /8 December 2026/);
+  assert.match(english, /Best regards,/);
+  const french = followUpBody({ body: "OK", sentAt: "2026-12-08T10:00:00.000Z", lang: "fr" });
+  assert.match(french, /^Bonjour,/);
+  assert.match(french, /8 déc\. 2026/);
+  assert.match(french, /Bien à vous,/);
+  assert.match(followUpBody({ body: "OK", sentAt: "2026-12-08T10:00:00.000Z" }), /^Bonjour,/);
+});
+
+test("le post-scriptum anglais ne fait pas basculer une lettre française", () => {
+  const body = followUpBody({
+    body: [
+      "Chère équipe,",
+      "",
+      "Camille Martin, qui compte parmi nos clients VIP, séjournera à Le Bristol.",
+      "",
+      "Pourriez-vous nous envoyer le lien de paiement ?",
+      "",
+      "Avec nos remerciements,",
+      "",
+      "Travel Business Agency",
+      "",
+      "PS: We are a myLER, please send us the gross payment link",
+    ].join("\n"),
+    sentAt: "2026-10-20T08:00:00.000Z",
+    lang: "en",
+  });
+  assert.match(body, /^Bonjour,/);
+  assert.match(body, /20 oct\. 2026/);
+  assert.match(body, /Bien à vous,/);
+  assert.doesNotMatch(body, /^Hello,/m);
 });
 
 test("sans réponse après 48 h, pas avant, pas si l’hôtel a répondu", () => {
