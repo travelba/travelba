@@ -102,13 +102,15 @@ export default async function AdminHomePage() {
     places: places.arrival[row.id],
     countries: places.countries[row.id],
   }));
-  const covers = await resolveListCovers(coverRows, { geocode: false });
+  const [covers, autonomous, relaunches] = await Promise.all([
+    resolveListCovers(coverRows, { geocode: false }),
+    loadAutonomousDesk(createServiceClient()).catch(() => []),
+    visaRelaunchTodos(supabase, today).catch(() => []),
+  ]);
   console.timeEnd("[accueil] vague 2");
   after(() => {
     void resolveListCovers(coverRows).catch(() => undefined);
   });
-  const autonomous = await loadAutonomousDesk(createServiceClient()).catch(() => []);
-  const relaunches = await visaRelaunchTodos(supabase, today).catch(() => []);
   const todo = [
     ...adminTodoLines({
       whatsapp: whatsappOpen.error ? 0 : whatsappOpen.count ?? 0,

@@ -9,10 +9,10 @@ test("le rafraîchissement d’écran ne part que si l’onglet est visible", ()
 });
 
 test("les sondages d’écran sont plus lents que le rythme précédent", () => {
-  assert.ok(PAGE_POLL_MS.whatsappInbox > 12_000);
-  assert.ok(PAGE_POLL_MS.whatsappDock > 12_000);
+  assert.equal(PAGE_POLL_MS.whatsappInbox, 120_000);
+  assert.equal(PAGE_POLL_MS.whatsappDock, 120_000);
   assert.ok(PAGE_POLL_MS.visaJourney > 5_000);
   assert.ok(PAGE_POLL_MS.etaIl > 2_000);
-  assert.ok(PAGE_POLL_MS.ratehawk > 5_000);
+  assert.equal(PAGE_POLL_MS.ratehawk, 30_000);
   assert.ok(PAGE_POLL_MS.esta > 10_000);
 });
