@@ -12,9 +12,9 @@ import {
   isRevolutAccountId,
   parseRevolutAccounts,
   pickEurSepaWire,
-  withRevolutPocketName,
+  revolutAccountsForBalances,
   type AgencyWire,
-  type RevolutAccountRow,
+  type HiddenRevolutClue,
 } from "@/lib/crm/revolut-wire";
 
 const PROVIDER = "revolut";
@@ -402,24 +402,23 @@ async function hiddenRevolutAccountClues(knownIds: string[]) {
     );
   } catch (err) {
     console.error("[revolut] trésorerie", err instanceof Error ? err.message : "échec");
-    return new Map<string, string[]>();
+    return new Map<string, HiddenRevolutClue>();
   }
 }
 
-async function loadHiddenRevolutAccounts(listed: RevolutAccountRow[], timeoutMs: number) {
-  const clues = await hiddenRevolutAccountClues(listed.map((account) => account.id));
-  const extras = await Promise.all(
-    [...clues.entries()].map(async ([id, descriptions]) => {
+async function loadHiddenRevolutFetches(ids: string[], timeoutMs: number) {
+  const fetched = await Promise.all(
+    ids.map(async (id) => {
       try {
-        const account = await fetchRevolutAccount(id, timeoutMs);
-        return account ? withRevolutPocketName(account, descriptions) : null;
+        return [id, await fetchRevolutAccount(id, timeoutMs)] as const;
       } catch (err) {
-        console.error("[revolut] trésorerie", err instanceof Error ? err.message : "échec");
-        return null;
+        const detail = err instanceof RevolutHttpError ? err.status : err instanceof Error ? err.message : "échec";
+        console.error("[revolut] trésorerie", detail);
+        return [id, null] as const;
       }
     })
   );
-  return extras.filter((account): account is RevolutAccountRow => Boolean(account));
+  return new Map(fetched);
 }
 
 function within<T>(promise: Promise<T>, ms: number, fallback: T): Promise<T> {
@@ -443,9 +442,10 @@ export async function loadRevolutAccountBalances() {
   try {
     if (!revolutConfigured() || !(await revolutConnected())) return null;
     const listed = await fetchRevolutAccounts(8_000);
-    // La poche d’épargne est en plus. Si elle tarde, Main reste affiché.
-    const hidden = await within(loadHiddenRevolutAccounts(listed, 3_000), 4_000, []);
-    return revolutBalancePockets([...listed.map((account) => withRevolutPocketName(account)), ...hidden]);
+    const clues = await hiddenRevolutAccountClues(listed.map((account) => account.id));
+    // La poche d’épargne n’est pas dans la liste. Si l’appel compte échoue, le solde de la jambe reste.
+    const fetched = await within(loadHiddenRevolutFetches([...clues.keys()], 2_000), 2_500, null);
+    return revolutBalancePockets(revolutAccountsForBalances(listed, clues, fetched ?? new Map()));
   } catch (err) {
     console.error("[revolut] solde", err instanceof Error ? err.message : "échec");
     return revolutBalancePockets([]);
