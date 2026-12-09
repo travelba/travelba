@@ -305,6 +305,14 @@ export default async function AdminClientDetailPage({ params }: Props) {
               </Suspense>
             </div>
             <GroupedInvoicePanel customerId={c.id} />
+            {staff.role === "admin" ? (
+              <Link
+                href={`/admin/clients/${c.id}/apercu`}
+                className="inline-flex rounded-full border border-white/40 px-5 py-2.5 text-sm font-semibold text-white hover:bg-white/10"
+              >
+                Voir comme le client
+              </Link>
+            ) : null}
             <Link
               href={clientLedgerAdminHref(c.id)}
               className="admin-af-btn-accent inline-flex rounded-full px-5 py-2.5 text-sm"

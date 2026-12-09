@@ -25,6 +25,7 @@ import {
   type AdminNavGroup,
 } from "@/lib/crm/admin-nav";
 import type { Permission } from "@/lib/crm/agency-access";
+import { isClientPreviewPath } from "@/lib/crm/client-preview-path";
 import type { StaffRole } from "@/lib/crm/staff-team";
 
 const COLLAPSED_KEY = "tba-admin-nav-collapsed";
@@ -115,6 +116,10 @@ export function AdminNav({
 
   if (pathname === "/admin/login") {
     return <main className="px-4 py-6 sm:px-6 sm:py-8">{children}</main>;
+  }
+
+  if (isClientPreviewPath(pathname)) {
+    return <div className="min-h-screen bg-[#faf9f6]">{children}</div>;
   }
 
   async function signOut() {

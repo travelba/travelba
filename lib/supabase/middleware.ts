@@ -33,10 +33,19 @@ import {
   needsClientOnboarding,
 } from "@/lib/crm/session";
 import { isNativeAppUserAgent } from "@/lib/crm/native-portal";
+import { CLIENT_PREVIEW_HEADER, isClientPreviewPath } from "@/lib/crm/client-preview-path";
 import { publicSupabaseEnv } from "@/lib/supabase/env";
 import { readVerifiedUser } from "@/lib/crm/verified-user";
 
 export async function updateSession(request: NextRequest) {
+  try {
+    request.headers.delete(CLIENT_PREVIEW_HEADER);
+    if (isClientPreviewPath(request.nextUrl.pathname)) {
+      request.headers.set(CLIENT_PREVIEW_HEADER, "1");
+    }
+  } catch {
+    // En-têtes figés : le menu lit l’adresse et retire la barre agence.
+  }
   let supabaseResponse = NextResponse.next({ request });
   const { url: supabaseUrl, anonKey } = publicSupabaseEnv();
   const secure = requestIsSecure({
