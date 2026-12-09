@@ -1,6 +1,6 @@
 import type { SupabaseClient } from "@supabase/supabase-js";
 import WebSocket from "ws";
-import { formatAgencyFeePercent, loadResolvedAgencyFees, type ResolvedAgencyFee } from "@/lib/crm/agency-fee-rate";
+import { formatAgencyFeePercent, loadResolvedAgencyFees } from "@/lib/crm/agency-fee-rate";
 import { commercialDiscountPublic, discountLineMirror, discountLinePublic } from "@/lib/crm/commercial-discount";
 import { loadAgencyAccounts } from "@/lib/crm/agency-accounts";
 import { attachSearchMatches, attachSearchTokens } from "@/lib/crm/attach-search";
@@ -440,13 +440,18 @@ export async function readTableauDeBord() {
     (sum, row) => sum + Math.max(0, -Number(row.balance) || 0),
     0
   );
-  let courriers: Awaited<ReturnType<typeof loadDashboardMails>> = [];
-  try {
-    await refreshStaleHotelThreads(admin, { limit: 4, budgetMs: 1500 });
-    courriers = await loadDashboardMails(admin);
-  } catch {
-    courriers = [];
-  }
+  const [courriers, duplicateAlerts, autonomous] = await Promise.all([
+    (async () => {
+      try {
+        await refreshStaleHotelThreads(admin, { limit: 4, budgetMs: 1500 });
+        return await loadDashboardMails(admin);
+      } catch {
+        return [] as Awaited<ReturnType<typeof loadDashboardMails>>;
+      }
+    })(),
+    loadTicketDuplicateAlerts(admin),
+    autonomousLines(admin),
+  ]);
   return {
     a_faire: adminTodoLines({
       whatsapp: whatsappOpen.error ? 0 : whatsappOpen.count ?? 0,
@@ -469,12 +474,12 @@ export async function readTableauDeBord() {
     })),
     departs_sous_7_jours: departSoon.count ?? 0,
     dossiers_actifs: bookingCount.count ?? 0,
-    doublons_billets: (await loadTicketDuplicateAlerts(admin)).map((row) => ({
+    doublons_billets: duplicateAlerts.map((row) => ({
       reference: row.reference,
       message: "Possible doublon de billets.",
       lien: `/admin/reservations/${row.bookingId}`,
     })),
-    reservations_autonomes: await autonomousLines(admin),
+    reservations_autonomes: autonomous,
     courriers_hotel: courriers.map((mail) => ({
       hotel: mail.title,
       reference: mail.reference,
@@ -994,47 +999,49 @@ export async function readFicheDossier(input: { id?: string; reference?: string 
   const checkinByItem = new Map(viewsFromContext(checkin).map((line) => [line.itemId, line]));
   if (visas.error) logRead("visas", visas.error);
   if (tasks.error) logRead("taches", tasks.error);
-  let commission: ResolvedAgencyFee = { rate: 0.1, source: "defaut" };
-  try {
-    const fees = await loadResolvedAgencyFees(admin, [booking]);
-    commission = fees.get(booking.id) || commission;
-  } catch (err) {
-    logRead("commission", err as { code?: string; message?: string });
-  }
-  let people: DossierPeople = { createdBy: null, owner: null, intervenants: [] };
-  try {
-    people = await loadDossierPeople(admin, booking);
-  } catch (err) {
-    logRead("responsables", err as { code?: string; message?: string });
-  }
-  let remise: ReturnType<typeof commercialDiscountPublic> = null;
-  let remises: ReturnType<typeof discountLinePublic>[] = [];
-  try {
-    const { loadStayPricedDiscounts } = await import("@/lib/crm/displayed-stay");
-    const loaded = await loadStayPricedDiscounts(admin, booking.id);
-    remises = loaded.lines.map(discountLinePublic);
-    if (loaded.source === "columns") {
-      const storedRemise = await admin.from("crm_bookings").select("remise_type, remise_value").eq("id", booking.id);
-      if (storedRemise.error) {
-        if (storedRemise.error.code !== "42703" && storedRemise.error.code !== "PGRST204") logRead("remise", storedRemise.error);
-      } else {
-        const row = Array.isArray(storedRemise.data) ? storedRemise.data[0] : storedRemise.data;
-        remise = commercialDiscountPublic(row as { remise_type?: unknown; remise_value?: unknown } | null);
+  const [commission, people, discountPack, home] = await Promise.all([
+    loadResolvedAgencyFees(admin, [booking])
+      .then((fees) => fees.get(booking.id) || ({ rate: 0.1, source: "defaut" as const }))
+      .catch((err: { code?: string; message?: string }) => {
+        logRead("commission", err);
+        return { rate: 0.1, source: "defaut" as const };
+      }),
+    loadDossierPeople(admin, booking).catch((err: { code?: string; message?: string }) => {
+      logRead("responsables", err);
+      return { createdBy: null, owner: null, intervenants: [] } satisfies DossierPeople;
+    }),
+    (async () => {
+      let remise: ReturnType<typeof commercialDiscountPublic> = null;
+      let remises: ReturnType<typeof discountLinePublic>[] = [];
+      try {
+        const { loadStayPricedDiscounts } = await import("@/lib/crm/displayed-stay");
+        const loaded = await loadStayPricedDiscounts(admin, booking.id);
+        remises = loaded.lines.map(discountLinePublic);
+        if (loaded.source === "columns") {
+          const storedRemise = await admin.from("crm_bookings").select("remise_type, remise_value").eq("id", booking.id);
+          if (storedRemise.error) {
+            if (storedRemise.error.code !== "42703" && storedRemise.error.code !== "PGRST204") logRead("remise", storedRemise.error);
+          } else {
+            const row = Array.isArray(storedRemise.data) ? storedRemise.data[0] : storedRemise.data;
+            remise = commercialDiscountPublic(row as { remise_type?: unknown; remise_value?: unknown } | null);
+          }
+        } else if (remises.length === 1) {
+          remise = discountLineMirror(remises[0]);
+        }
+      } catch (err) {
+        logRead("remise", err as { code?: string; message?: string });
       }
-    } else if (remises.length === 1) {
-      remise = discountLineMirror(remises[0]);
-    }
-  } catch (err) {
-    logRead("remise", err as { code?: string; message?: string });
-  }
-  const home = booking.customer_id
-    ? await admin.from("crm_customers").select("city").eq("id", booking.customer_id).maybeSingle()
-    : { data: null, error: null };
+      return { remise, remises };
+    })(),
+    booking.customer_id
+      ? admin.from("crm_customers").select("city").eq("id", booking.customer_id).maybeSingle()
+      : Promise.resolve({ data: null, error: null }),
+  ]);
   return {
     ...bookingLine(booking, names, amounts, companies),
     ville_domicile: home.error ? null : (home.data as { city?: string | null } | null)?.city || null,
-    remise,
-    remises,
+    remise: discountPack.remise,
+    remises: discountPack.remises,
     en_charge: people.owner?.name ?? null,
     cree_par: people.createdBy?.name ?? null,
     intervenants: people.intervenants.map((person) => person.name),
@@ -1666,21 +1673,22 @@ export async function readComptabiliteVoyage(input: { id?: string; reference?: s
       .eq("booking_id", booking.id),
     loadDossierAccountingInputs(admin, booking.id),
   ]);
-  const view = await buildTripAccountingView(
-    admin,
-    booking,
-    ((items || []) as { id: string; kind: string | null; details: Record<string, unknown> | null; lifecycle: string | null }[]).filter(
-      (item) => item.lifecycle !== "superseded" && item.lifecycle !== "cancelled"
+  const [view, commission] = await Promise.all([
+    buildTripAccountingView(
+      admin,
+      booking,
+      ((items || []) as { id: string; kind: string | null; details: Record<string, unknown> | null; lifecycle: string | null }[]).filter(
+        (item) => item.lifecycle !== "superseded" && item.lifecycle !== "cancelled"
+      ),
+      inputs
     ),
-    inputs
-  );
-  let commission: ResolvedAgencyFee = { rate: 0.1, source: "defaut" };
-  try {
-    const fees = await loadResolvedAgencyFees(admin, [booking]);
-    commission = fees.get(booking.id) || commission;
-  } catch (err) {
-    logRead("commission", err as { code?: string; message?: string });
-  }
+    loadResolvedAgencyFees(admin, [booking])
+      .then((fees) => fees.get(booking.id) || ({ rate: 0.1, source: "defaut" as const }))
+      .catch((err: { code?: string; message?: string }) => {
+        logRead("commission", err);
+        return { rate: 0.1, source: "defaut" as const };
+      }),
+  ]);
   const eur = (value: number) => formatMoney(value, "EUR");
   const costLine = (cost: TripCost) => mcpTripCost(cost, eur);
   return {
