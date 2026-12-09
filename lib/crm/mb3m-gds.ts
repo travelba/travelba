@@ -319,13 +319,26 @@ export async function mb3mPayerCustomerUid(
 }
 
 async function sharedCompanyIdOf(supabase: SupabaseClient, bookingId: string, billingCompanyId: string | null) {
-  const booking = await supabase.from("crm_bookings").select("company_id").eq("id", bookingId).maybeSingle();
-  if (!booking.error) {
-    const companyId = ((booking.data as { company_id?: string | null } | null)?.company_id || "").trim();
-    if (companyId) return companyId;
+  const booking = await supabase
+    .from("crm_bookings")
+    .select("company_id, payer_kind, billing_company_id")
+    .eq("id", bookingId)
+    .maybeSingle();
+  const row = !booking.error
+    ? (booking.data as { company_id?: string | null; payer_kind?: string | null; billing_company_id?: string | null } | null)
+    : null;
+  if ((row?.payer_kind || "") !== "company") return null;
+  const bookingCompany = (row?.company_id || "").trim();
+  const ficheId = (billingCompanyId || row?.billing_company_id || "").trim();
+  if (bookingCompany) {
+    if (!ficheId) return bookingCompany;
+    const fiche = await supabase.from("crm_billing_companies").select("shared_company_id").eq("id", ficheId).maybeSingle();
+    if (fiche.error) return null;
+    const linked = ((fiche.data as { shared_company_id?: string | null } | null)?.shared_company_id || "").trim();
+    return linked === bookingCompany ? bookingCompany : null;
   }
-  if (!billingCompanyId) return null;
-  const fiche = await supabase.from("crm_billing_companies").select("shared_company_id").eq("id", billingCompanyId).maybeSingle();
+  if (!ficheId) return null;
+  const fiche = await supabase.from("crm_billing_companies").select("shared_company_id").eq("id", ficheId).maybeSingle();
   if (fiche.error) return null;
   return ((fiche.data as { shared_company_id?: string | null } | null)?.shared_company_id || "").trim() || null;
 }

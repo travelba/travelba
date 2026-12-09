@@ -379,19 +379,23 @@ async function adoptLinkedFiche(
   }
   const ids = ((links.data || []) as { id: string }[]).map((row) => row.id).filter(Boolean);
   if (!ids.length) return "none";
-  const parties = await admin.from("crm_mb3m_parties").select("id, mb3m_uid").in("billing_company_id", ids).eq("realm", realm);
+  const parties = await admin
+    .from("crm_mb3m_parties")
+    .select("id, mb3m_uid, company_id")
+    .in("billing_company_id", ids)
+    .eq("realm", realm);
   if (parties.error) throw new Mb3mError(parties.error.message || "Le lien MB3M de la société n’est pas lisible.", -1);
-  const rows = (parties.data || []) as { id: string; mb3m_uid?: string | null }[];
+  const rows = (parties.data || []) as { id: string; mb3m_uid?: string | null; company_id?: string | null }[];
   const uids = [...new Set(rows.map((row) => (row.mb3m_uid || "").trim()).filter(Boolean))];
   if (uids.length > 1) return "several";
   if (!uids.length) return "none";
+  if (rows.some((row) => (row.company_id || "") === sharedCompanyId)) return "one";
+  const first = rows[0];
+  if (!first?.id) return "none";
   const { error } = await admin
     .from("crm_mb3m_parties")
     .update({ company_id: sharedCompanyId, updated_at: new Date().toISOString() })
-    .in(
-      "id",
-      rows.map((row) => row.id)
-    );
+    .eq("id", first.id);
   if (error && missingSharedColumn(error)) return "one";
   if (error) throw new Mb3mError(error.message || "Le lien MB3M de la société n’a pas été enregistré.", -1);
   return "one";

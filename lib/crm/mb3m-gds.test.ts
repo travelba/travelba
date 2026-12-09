@@ -544,7 +544,7 @@ describe("vols déjà dans MB3M via Amadeus", () => {
       customer_id: "661586c3-3333-4333-8333-333333333333",
     };
     const tables: Record<string, Record<string, unknown>[]> = {
-      crm_bookings: [{ id: booking, company_id: null, customer_id: "bdcec465-2222-4222-8222-222222222222", billing_company_id: benFiche }],
+      crm_bookings: [{ id: booking, company_id: null, payer_kind: "company", customer_id: "bdcec465-2222-4222-8222-222222222222", billing_company_id: benFiche }],
       crm_billing_companies: [
         { id: benFiche, shared_company_id: company },
         { id: jonFiche, shared_company_id: company },
@@ -599,7 +599,7 @@ describe("vols déjà dans MB3M via Amadeus", () => {
     const benFiche = "ae1b0c08-5555-4555-8555-555555555555";
     const booking = "01430000-0000-4000-8000-000000000143";
     const admin = memoryAdmin({
-      crm_bookings: [{ id: booking, company_id: null, customer_id: "bdcec465-2222-4222-8222-222222222222", billing_company_id: benFiche }],
+      crm_bookings: [{ id: booking, company_id: null, payer_kind: "company", customer_id: "bdcec465-2222-4222-8222-222222222222", billing_company_id: benFiche }],
       crm_billing_companies: [{ id: benFiche, shared_company_id: company }],
       crm_mb3m_parties: [],
       crm_mb3m_pieces: [],
@@ -627,7 +627,7 @@ describe("vols déjà dans MB3M via Amadeus", () => {
     const personal = "92c5a491-b764-4c07-9a08-ebf0e56a21a4";
     const withPerson = memoryAdmin({
       crm_bookings: [
-        { id: booking, company_id: company, customer_id: "661586c3-3333-4333-8333-333333333333", billing_company_id: null },
+        { id: booking, company_id: company, payer_kind: "company", customer_id: "661586c3-3333-4333-8333-333333333333", billing_company_id: null },
         { id: "perso-1", company_id: null, customer_id: "661586c3-3333-4333-8333-333333333333", billing_company_id: null },
       ],
       crm_billing_companies: [],
@@ -642,6 +642,45 @@ describe("vols déjà dans MB3M via Amadeus", () => {
     });
     assert.equal(reused.uid, personal);
     assert.equal(reused.sharedCompanyId, company);
+  });
+
+  it("un dossier personnel ne part pas sur le client MB3M de la société", async () => {
+    const company = "70bae776-1111-4111-8111-111111111111";
+    const jonFiche = "a56b13c7-6666-4666-8666-666666666666";
+    const booking = "00730000-0000-4000-8000-000000000073";
+    const companyUid = "7106f0e3-a0db-46eb-8e65-ad939a571201";
+    const member = "661586c3-3333-4333-8333-333333333333";
+    const admin = memoryAdmin({
+      crm_bookings: [
+        {
+          id: booking,
+          company_id: company,
+          payer_kind: "personal",
+          customer_id: member,
+          billing_company_id: null,
+        },
+      ],
+      crm_billing_companies: [{ id: jonFiche, shared_company_id: company }],
+      crm_mb3m_parties: [
+        {
+          id: "c8603433-aea2-4e9d-9c3d-b41f83527a8f",
+          billing_company_id: jonFiche,
+          company_id: company,
+          mb3m_uid: companyUid,
+          realm: mb3mRealm(),
+          customer_id: member,
+        },
+      ],
+      crm_mb3m_pieces: [],
+      crm_company_members: [{ customer_id: member, company_id: company, left_at: null }],
+    });
+    const found = await mb3mPayerCustomerUid(admin, {
+      payerId: member,
+      billingCompanyId: null,
+      bookingId: booking,
+    });
+    assert.equal(found.sharedCompanyId, null);
+    assert.notEqual(found.uid, companyUid);
   });
 
   it("adopte le client société avant de lire les plans Amadeus", () => {
