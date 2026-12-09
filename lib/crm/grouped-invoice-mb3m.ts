@@ -20,7 +20,7 @@ import {
 import { groupedMb3mPaymentWarning, recordMb3mInvoicePayments, type Mb3mReglement } from "@/lib/crm/mb3m-payments";
 import { formatMoney } from "@/lib/crm/money";
 import { MB3M_CANCEL_KEEPS_LETTERING } from "@/lib/crm/mb3m-unletter";
-import { readMb3mParty, writeMb3mParty } from "@/lib/crm/mb3m-party";
+import { readMb3mParty, readSharedMb3mParty, writeMb3mParty, writeSharedMb3mParty } from "@/lib/crm/mb3m-party";
 import {
   mb3mAddInvoice,
   mb3mCancelInvoice,
@@ -194,10 +194,19 @@ export type GroupedMb3mStored = {
 
 export type GroupedMb3mDeps = {
   linkedCompany?: (input: { customerId: string; companyId: string }) => Promise<{ uid: string; partnerId?: string | null } | null>;
+  /** Un seul client MB3M pour la société partagée, déjà lié ou non. */
+  linkedSharedCompany?: (input: { companyId: string }) => Promise<{ uid: string; partnerId?: string | null } | null>;
   findCompanies?: (query: { name: string; email?: string | null }) => Promise<Mb3mCustomerHit[]>;
   rememberCompany?: (input: {
     customerId: string;
     companyId: string;
+    uid: string;
+    partnerId: string | null;
+  }) => Promise<void>;
+  rememberSharedCompany?: (input: {
+    customerId: string;
+    sharedCompanyId: string;
+    billingCompanyId: string | null;
     uid: string;
     partnerId: string | null;
   }) => Promise<void>;
@@ -455,6 +464,42 @@ async function rememberCompany(
   }
 }
 
+function contextPayerKey(ctx: Mb3mInvoiceContext) {
+  if (ctx.payerKind === "company" && ctx.company?.sharedCompanyId) return `shared:${ctx.company.sharedCompanyId}`;
+  return `${ctx.payerKind}:${ctx.company?.id || ""}`;
+}
+
+/** Remplace le nom et l’adresse par ceux de la société partagée. Le client MB3M reste unique. */
+export function stampGroupedSharedCompany(
+  contexts: Mb3mInvoiceContext[],
+  profile: {
+    id: string;
+    name: string;
+    email: string | null;
+    siret: string | null;
+    address: NonNullable<Mb3mInvoiceContext["company"]>["address"];
+    anchorBillingCompanyId: string | null;
+  }
+) {
+  if (!profile.address) return;
+  for (const ctx of contexts) {
+    ctx.payerKind = "company";
+    ctx.company = {
+      id: ctx.company?.id || profile.anchorBillingCompanyId || profile.id,
+      name: profile.name,
+      commercialName: profile.name,
+      email: profile.email,
+      phoneNumber: ctx.company?.phoneNumber ?? null,
+      countryCode: profile.address.countryCode || "FR",
+      siret: profile.siret,
+      registrationNumber: ctx.company?.registrationNumber ?? null,
+      address: profile.address,
+      sharedCompanyId: profile.id,
+      anchorBillingCompanyId: profile.anchorBillingCompanyId || ctx.company?.id || null,
+    };
+  }
+}
+
 async function resolveCustomer(
   ctx: Mb3mInvoiceContext,
   customerId: string,
@@ -465,7 +510,10 @@ async function resolveCustomer(
   const company = ctx.company;
   const address = company?.address || null;
   if (ctx.payerKind === "company" && company && address) {
-    if (deps.linkedCompany) {
+    if (company.sharedCompanyId && deps.linkedSharedCompany) {
+      const known = await deps.linkedSharedCompany({ companyId: company.sharedCompanyId });
+      if (known?.uid) return known.uid;
+    } else if (deps.linkedCompany) {
       const known = await deps.linkedCompany({ customerId, companyId: company.id });
       if (known?.uid) return known.uid;
     }
@@ -487,14 +535,24 @@ async function resolveCustomer(
       }
     }
     const saved = await deps.saveCompany({
-      partnerId: mb3mPartnerCode(company.id),
+      partnerId: mb3mPartnerCode(company.sharedCompanyId || company.id),
       name: company.name,
       commercialName: company.commercialName || company.name,
       email: company.email || undefined,
       phoneNumber: company.phoneNumber,
       address,
     });
-    await rememberCompany(deps, customerId, company.id, saved.uid, saved.partnerId || null);
+    if (company.sharedCompanyId && deps.rememberSharedCompany) {
+      await deps.rememberSharedCompany({
+        customerId,
+        sharedCompanyId: company.sharedCompanyId,
+        billingCompanyId: company.anchorBillingCompanyId || null,
+        uid: saved.uid,
+        partnerId: saved.partnerId || null,
+      });
+    } else {
+      await rememberCompany(deps, customerId, company.id, saved.uid, saved.partnerId || null);
+    }
     return saved.uid;
   }
   const person = ctx.person;
@@ -588,8 +646,10 @@ export async function emitGroupedMb3mPiece(
 ): Promise<GroupedMb3mPush> {
   if (!mb3mConfigured()) throw new Mb3mError("L’accès MB3M n’est pas configuré.", 0);
   if (input.contexts.length < 2) throw new Mb3mError("Une facture groupée réunit au moins deux dossiers.", 0);
-  const payerKey = `${input.contexts[0]?.payerKind}:${input.contexts[0]?.company?.id || ""}`;
-  if (input.contexts.some((ctx) => `${ctx.payerKind}:${ctx.company?.id || ""}` !== payerKey)) {
+  const head = input.contexts[0];
+  if (!head) throw new Mb3mError("Aucun dossier à facturer.", 0);
+  const payerKey = contextPayerKey(head);
+  if (input.contexts.some((ctx) => contextPayerKey(ctx) !== payerKey)) {
     throw new Mb3mError("Ces dossiers n’ont pas le même payeur.", 0);
   }
   const built = assembleGroupedMb3m(input.contexts);
@@ -766,9 +826,11 @@ async function settleKnownPiece(
 export function groupedMb3mDeps(admin: SupabaseClient): GroupedMb3mDeps {
   return {
     linkedCompany: ({ customerId, companyId }) => readMb3mParty(admin, customerId, companyId),
+    linkedSharedCompany: ({ companyId }) => readSharedMb3mParty(admin, companyId),
     findCompanies: (query) => mb3mCollectCompanies(query),
     rememberCompany: ({ customerId, companyId, uid, partnerId }) =>
       writeMb3mParty(admin, customerId, companyId, uid, partnerId),
+    rememberSharedCompany: (input) => writeSharedMb3mParty(admin, input),
     saveCompany: mb3mSaveCompany,
     savePerson: mb3mSavePerson,
     saveFolder: mb3mSaveFolder,

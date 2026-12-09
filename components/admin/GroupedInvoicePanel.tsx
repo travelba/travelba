@@ -11,11 +11,29 @@ type Dossier = {
   title: string;
   dates: string;
   commission: boolean;
+  compte?: string;
+  voyageurs?: string[];
+  montant?: number;
+  dejaFacture?: boolean;
+  facture?: string | null;
+  pieceMb3m?: string | null;
+};
+
+type Tranche = {
+  libelle: string;
+  montant: number;
+  statut?: string;
+  date?: string;
 };
 
 type Payer = {
   key: string;
   label: string;
+  shared?: boolean;
+  total?: number;
+  deduction?: number;
+  reste?: number;
+  echeancier?: Tranche[];
   dossiers: Dossier[];
 };
 
@@ -49,6 +67,7 @@ type Preview = {
   paye: number;
   reste: number;
   compte?: { libelle: string; montant: number }[];
+  echeancier?: { libelle: string; montant: number }[];
   message: string;
 };
 
@@ -302,6 +321,19 @@ export function GroupedInvoicePanel({ customerId }: { customerId: string }) {
                       <span className="font-semibold">{dossier.reference}</span>
                       <span className="text-muted"> · {dossier.title}</span>
                       {dossier.dates ? <span className="block text-xs text-muted">{dossier.dates}</span> : null}
+                      {dossier.compte ? <span className="block text-xs text-muted">Compte · {dossier.compte}</span> : null}
+                      {dossier.voyageurs?.length ? (
+                        <span className="block text-xs text-muted">Voyageurs · {dossier.voyageurs.join(", ")}</span>
+                      ) : null}
+                      {typeof dossier.montant === "number" ? (
+                        <span className="block text-xs text-muted">{euros(dossier.montant)}</span>
+                      ) : null}
+                      {dossier.dejaFacture ? (
+                        <span className="mt-1 inline-flex rounded-full border border-dashed border-[var(--admin-navy)]/40 px-2 py-0.5 text-[10px] font-bold uppercase tracking-wide text-[var(--admin-navy)]">
+                          Déjà facturé{dossier.facture ? ` · ${dossier.facture}` : ""}
+                          {dossier.pieceMb3m ? ` · MB3M ${dossier.pieceMb3m}` : ""}
+                        </span>
+                      ) : null}
                       {dossier.commission ? (
                         <span className="mt-1 inline-flex rounded-full bg-[var(--admin-gold)]/20 px-2 py-0.5 text-[10px] font-bold uppercase tracking-wide text-[var(--admin-navy)]">
                           Commission
@@ -314,6 +346,25 @@ export function GroupedInvoicePanel({ customerId }: { customerId: string }) {
             ) : loading ? null : (
               <p className="mt-4 text-sm text-muted">Aucun dossier ouvert sur cette fiche.</p>
             )}
+            {payer?.echeancier?.length ? (
+              <div className="mt-3 rounded-2xl bg-[#faf9f6] p-3 text-sm text-[var(--admin-navy)]">
+                <p className="text-[10px] font-bold uppercase tracking-[0.16em] text-[var(--admin-gold-dark)]">
+                  Échéancier de prélèvement
+                </p>
+                <ul className="mt-2 space-y-1">
+                  {payer.echeancier.map((row) => (
+                    <li key={`${row.libelle}-${row.montant}`} className="flex justify-between gap-3">
+                      <span>{row.libelle}</span>
+                      <span>{euros(row.montant)}</span>
+                    </li>
+                  ))}
+                </ul>
+                <p className="mt-2 font-semibold">
+                  Total des dossiers {euros(payer.total || 0)} · Déduction {euros(payer.deduction || 0)} · Reste à payer{" "}
+                  {euros(payer.reste || 0)}
+                </p>
+              </div>
+            ) : null}
             {editingPiece() ? (
               <p
                 role="note"
@@ -368,6 +419,16 @@ export function GroupedInvoicePanel({ customerId }: { customerId: string }) {
                     </li>
                   ))}
                 </ul>
+                {preview.echeancier?.length ? (
+                  <ul className="mt-3 text-xs text-muted">
+                    {preview.echeancier.map((row) => (
+                      <li key={`${row.libelle}-${row.montant}`} className="flex justify-between gap-3">
+                        <span>Échéancier · {row.libelle}</span>
+                        <span>{euros(row.montant)}</span>
+                      </li>
+                    ))}
+                  </ul>
+                ) : null}
                 {preview.compte?.length ? (
                   <ul className="mt-3 text-xs text-muted">
                     {preview.compte.map((row) => (

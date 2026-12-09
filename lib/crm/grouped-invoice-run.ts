@@ -20,6 +20,7 @@ import {
   emitGroupedMb3mPiece,
   groupedMb3mDeps,
   groupedMb3mUnstoredMessage,
+  GROUPED_MB3M_COLUMNS,
   readGroupedMb3m,
   readGroupedMb3mForCustomer,
   releaseGroupedMb3mPiece,
@@ -37,11 +38,25 @@ import {
   payerKey,
   payerRefOf,
   payerWalletCredits,
+  sharedPayerId,
   type GroupedWalletCredit,
   type GroupedBookingRow,
   type GroupedInvoiceDocument,
   type GroupedSectionInput,
+  type SharedPayerScope,
 } from "@/lib/crm/grouped-invoice";
+import {
+  sharedCompanyBillTo,
+  sharedCompanyDesk,
+  sharedCompanyEmail,
+  sharedInvoiceDeposits,
+  sharedPayerScope,
+  type GroupedSepaSchedule,
+  type SharedCompanyMember,
+  type SharedCompanyProfile,
+} from "@/lib/crm/grouped-invoice-company";
+import { stampGroupedSharedCompany } from "@/lib/crm/grouped-invoice-mb3m";
+import { mb3mAddress } from "@/lib/crm/mb3m";
 import { loadMb3mInvoiceContext } from "@/lib/crm/mb3m-invoice";
 import { mb3mCancelInvoice, mb3mConfigured, mb3mFindPiece, mb3mReadLettrage, Mb3mError } from "@/lib/crm/mb3m";
 import { Mb3mSendBlocked } from "@/lib/crm/mb3m-conform";
@@ -178,14 +193,269 @@ async function loadDueDays(admin: SupabaseClient) {
 const BOOKING_COLUMNS =
   "id, reference, title, destination, start_date, end_date, customer_id, billing_customer_id, payer_kind, billing_company_id, status, archived_at, currency, agency_commission, agency_fee_rate, remise_type, remise_value, total_amount, fee_mode";
 
-export async function loadGroupedDesk(admin: SupabaseClient, customerId: string): Promise<GroupedResult<{
-  payers: {
-    key: string;
-    kind: "company" | "personal";
-    companyId: string | null;
-    label: string;
-    dossiers: { id: string; reference: string; title: string; dates: string; commission: boolean }[];
+type DeskDossier = {
+  id: string;
+  reference: string;
+  title: string;
+  dates: string;
+  commission: boolean;
+  compte?: string;
+  voyageurs?: string[];
+  montant?: number;
+  dejaFacture?: boolean;
+  facture?: string | null;
+  pieceMb3m?: string | null;
+};
+
+type DeskPayer = {
+  key: string;
+  kind: "company" | "personal";
+  companyId: string | null;
+  label: string;
+  shared?: boolean;
+  total?: number;
+  deduction?: number;
+  reste?: number;
+  echeancier?: { libelle: string; montant: number; statut: string; date: string }[];
+  dossiers: DeskDossier[];
+};
+
+type OpenedShared = {
+  profile: SharedCompanyProfile;
+  members: SharedCompanyMember[];
+  links: { id: string; customerId: string; sharedCompanyId: string | null; email: string | null }[];
+  scope: SharedPayerScope;
+  anchorBillingCompanyId: string | null;
+};
+
+function relationMissing(error: DbError, name: string) {
+  if (!error) return false;
+  const code = error.code || "";
+  if (code === "42P01" || code === "PGRST205") return true;
+  const message = (error.message || "").toLowerCase();
+  return message.includes(name) && (message.includes("does not exist") || message.includes("schema cache"));
+}
+
+async function selectBookingRows(
+  admin: SupabaseClient,
+  run: (columns: string) => PromiseLike<{ data: unknown; error: DbError }>
+) {
+  const withCompany = await run(`${BOOKING_COLUMNS}, company_id`);
+  if (withCompany.error && missingDbColumn(withCompany.error, "company_id")) return run(BOOKING_COLUMNS);
+  return withCompany;
+}
+
+async function loadOpenedShared(admin: SupabaseClient, customerId: string): Promise<OpenedShared[]> {
+  const mine = await admin
+    .from("crm_company_members")
+    .select("company_id, role, left_at")
+    .eq("customer_id", customerId)
+    .is("left_at", null);
+  if (mine.error) {
+    if (relationMissing(mine.error, "crm_company_members")) return [];
+    return [];
+  }
+  const adminRows = ((mine.data || []) as { company_id: string; role: string }[]).filter(
+    (row) => row.role === "admin_payeur" || row.role === "co_admin"
+  );
+  const companyIds = [...new Set(adminRows.map((row) => row.company_id).filter(Boolean))];
+  if (!companyIds.length) return [];
+  const [companies, members, links] = await Promise.all([
+    admin
+      .from("crm_companies")
+      .select("id, legal_name, siret, vat_number, billing_address_line, billing_postal_code, billing_city, billing_country")
+      .in("id", companyIds),
+    admin.from("crm_company_members").select("company_id, customer_id, role, left_at").in("company_id", companyIds),
+    admin.from("crm_billing_companies").select("id, customer_id, shared_company_id, billing_email").in("shared_company_id", companyIds),
+  ]);
+  if (companies.error || members.error) return [];
+  const linkRows = (links.error ? [] : links.data || []) as {
+    id: string;
+    customer_id: string;
+    shared_company_id: string | null;
+    billing_email: string | null;
   }[];
+  const memberRows = (members.data || []) as {
+    company_id: string;
+    customer_id: string;
+    role: string;
+    left_at: string | null;
+  }[];
+  const customerIds = [...new Set(memberRows.filter((row) => !row.left_at).map((row) => row.customer_id))];
+  const people = customerIds.length
+    ? await admin.from("crm_customers").select("id, first_name, last_name").in("id", customerIds)
+    : { data: [] as { id: string; first_name: string | null; last_name: string | null }[], error: null };
+  const nameOf = new Map(
+    ((people.data || []) as { id: string; first_name: string | null; last_name: string | null }[]).map((row) => [
+      row.id,
+      [row.first_name, row.last_name].map((part) => (part || "").trim()).filter(Boolean).join(" "),
+    ])
+  );
+  return ((companies.data || []) as {
+    id: string;
+    legal_name: string | null;
+    siret: string | null;
+    vat_number: string | null;
+    billing_address_line: string | null;
+    billing_postal_code: string | null;
+    billing_city: string | null;
+    billing_country: string | null;
+  }[]).map((company) => {
+    const companyMembers: SharedCompanyMember[] = memberRows
+      .filter((row) => row.company_id === company.id)
+      .map((row) => ({
+        customerId: row.customer_id,
+        companyId: company.id,
+        role: row.role,
+        active: !row.left_at,
+        name: nameOf.get(row.customer_id) || "Compte",
+      }));
+    const billing = linkRows
+      .filter((row) => row.shared_company_id === company.id)
+      .map((row) => ({
+        id: row.id,
+        customerId: row.customer_id,
+        sharedCompanyId: row.shared_company_id,
+        email: (row.billing_email || "").trim() || null,
+      }));
+    const anchor = billing.find((row) => row.customerId === customerId)?.id || billing[0]?.id || null;
+    const profile: SharedCompanyProfile = {
+      id: company.id,
+      legalName: (company.legal_name || "").trim() || "Société",
+      addressLine: company.billing_address_line,
+      postalCode: company.billing_postal_code,
+      city: company.billing_city,
+      country: company.billing_country,
+      email: sharedCompanyEmail(billing, company.id, customerId),
+      siret: company.siret,
+      vatNumber: company.vat_number,
+    };
+    return {
+      profile,
+      members: companyMembers,
+      links: billing,
+      scope: sharedPayerScope(company.id, companyMembers, billing),
+      anchorBillingCompanyId: anchor,
+    };
+  });
+}
+
+async function loadSchedules(admin: SupabaseClient, companyId: string, memberIds: string[]): Promise<GroupedSepaSchedule[]> {
+  const columns = "id, customer_id, company_id, payer_kind, status";
+  const [byCompany, byMember] = await Promise.all([
+    admin.from("crm_sepa_schedules").select(columns).eq("company_id", companyId),
+    memberIds.length
+      ? admin.from("crm_sepa_schedules").select(columns).in("customer_id", memberIds)
+      : Promise.resolve({ data: [], error: null }),
+  ]);
+  if (byCompany.error && relationMissing(byCompany.error, "crm_sepa_schedules")) return [];
+  type ScheduleHead = { id: string; customer_id: string; company_id: string | null; payer_kind: string | null; status: string };
+  const rows = new Map<string, ScheduleHead>();
+  for (const row of [...((byCompany.data || []) as ScheduleHead[]), ...((byMember.data || []) as ScheduleHead[])]) {
+    if (row?.id) rows.set(row.id, row);
+  }
+  const ids = [...rows.keys()];
+  if (!ids.length) return [];
+  const tranches = await admin
+    .from("crm_sepa_tranches")
+    .select("id, schedule_id, position, total_count, amount, planned_on, status")
+    .in("schedule_id", ids);
+  if (tranches.error) return [];
+  const bySchedule = new Map<string, GroupedSepaSchedule["tranches"]>();
+  for (const row of (tranches.data || []) as {
+    id: string;
+    schedule_id: string;
+    position: number;
+    total_count: number;
+    amount: number | string;
+    planned_on: string;
+    status: string;
+  }[]) {
+    const list = bySchedule.get(row.schedule_id) || [];
+    list.push({
+      id: row.id,
+      position: row.position,
+      count: row.total_count,
+      amount: Number(row.amount) || 0,
+      status: row.status,
+      plannedOn: row.planned_on,
+    });
+    bySchedule.set(row.schedule_id, list);
+  }
+  return [...rows.values()].map((row) => ({
+    id: row.id,
+    customerId: row.customer_id,
+    companyId: row.company_id,
+    payerKind: row.payer_kind,
+    status: row.status,
+    tranches: bySchedule.get(row.id) || [],
+  }));
+}
+
+async function loadSharedWallet(admin: SupabaseClient, companyId: string, memberIds: string[]) {
+  const columns =
+    "id, booking_id, billing_company_id, customer_id, company_id, payer_kind, direction, status, currency, amount, label, external_id, occurred_on";
+  const base =
+    "id, booking_id, billing_company_id, customer_id, direction, status, currency, amount, label, external_id, occurred_on";
+  async function read(build: (cols: string) => PromiseLike<{ data: unknown; error: DbError }>) {
+    const first = await build(columns);
+    if (first.error && missingDbColumn(first.error, "company_id")) return build(base);
+    return first;
+  }
+  const [byMember, byCompany] = await Promise.all([
+    memberIds.length
+      ? read((cols) =>
+          admin
+            .from("crm_transactions")
+            .select(cols)
+            .in("customer_id", memberIds)
+            .is("booking_id", null)
+            .eq("direction", "credit")
+            .eq("status", "posted")
+        )
+      : Promise.resolve({ data: [], error: null }),
+    read((cols) =>
+      admin
+        .from("crm_transactions")
+        .select(cols)
+        .eq("company_id", companyId)
+        .is("booking_id", null)
+        .eq("direction", "credit")
+        .eq("status", "posted")
+    ),
+  ]);
+  const merged = new Map<string, GroupedWalletCredit>();
+  for (const row of [...((byMember.data || []) as GroupedWalletCredit[]), ...((byCompany.error ? [] : byCompany.data || []) as GroupedWalletCredit[])]) {
+    const id = row.id || `${row.customer_id}:${row.label}:${row.amount}`;
+    merged.set(id, row);
+  }
+  return [...merged.values()];
+}
+
+async function bookingPieceNumbers(bookingIds: string[]) {
+  const found = new Map<string, string>();
+  if (!bookingIds.length) return found;
+  try {
+    const { createServiceClient } = await import("@/lib/supabase/admin");
+    const service = createServiceClient();
+    const { data, error } = await service
+      .from("crm_mb3m_pieces")
+      .select("booking_id, piece_number, kind")
+      .in("booking_id", bookingIds)
+      .eq("kind", "invoice");
+    if (error || !data) return found;
+    for (const row of data as { booking_id: string; piece_number: string | null }[]) {
+      const number = (row.piece_number || "").trim();
+      if (number) found.set(row.booking_id, number);
+    }
+  } catch {
+    return found;
+  }
+  return found;
+}
+
+export async function loadGroupedDesk(admin: SupabaseClient, customerId: string): Promise<GroupedResult<{
+  payers: DeskPayer[];
   factures: {
     id: string;
     number: string;
@@ -201,25 +471,131 @@ export async function loadGroupedDesk(admin: SupabaseClient, customerId: string)
   }[];
   avertissement: string | null;
 }>> {
-  const [{ data: owned, error: ownedError }, { data: billed, error: billedError }, companies, person] = await Promise.all([
-    admin.from("crm_bookings").select(BOOKING_COLUMNS).eq("customer_id", customerId),
-    admin.from("crm_bookings").select(BOOKING_COLUMNS).eq("billing_customer_id", customerId),
-    loadCompanies(admin, customerId),
-    admin
-      .from("crm_customers")
-      .select("first_name, last_name")
-      .eq("id", customerId)
-      .maybeSingle(),
-  ]);
+  const [{ data: owned, error: ownedError }, { data: billed, error: billedError }, companies, person, sharedCompanies] =
+    await Promise.all([
+      selectBookingRows(admin, (columns) => admin.from("crm_bookings").select(columns).eq("customer_id", customerId)),
+      selectBookingRows(admin, (columns) => admin.from("crm_bookings").select(columns).eq("billing_customer_id", customerId)),
+      loadCompanies(admin, customerId),
+      admin.from("crm_customers").select("first_name, last_name").eq("id", customerId).maybeSingle(),
+      loadOpenedShared(admin, customerId),
+    ]);
   if (ownedError) return fail(400, asError(ownedError, "Les dossiers ne sont pas lisibles."));
   if (billedError) return fail(400, asError(billedError, "Les dossiers ne sont pas lisibles."));
   if (!person.data) return fail(404, "Client introuvable.");
   const byId = new Map<string, BookingRow>();
   for (const row of [...((owned || []) as BookingRow[]), ...((billed || []) as BookingRow[])]) byId.set(row.id, row);
-  const open = [...byId.values()].filter((row) => !row.archived_at && row.status !== "cancelled");
+  const sharedPayers: DeskPayer[] = [];
+  const claimed = new Set<string>();
+  for (const shared of sharedCompanies) {
+    const memberIds = [...(shared.scope.activeMemberIds || [])];
+    const billingIds = [...(shared.scope.billingToShared?.keys() || [])];
+    const [byCompany, byBilling, byPayer] = await Promise.all([
+      selectBookingRows(admin, (columns) => admin.from("crm_bookings").select(columns).eq("company_id", shared.profile.id)),
+      billingIds.length
+        ? selectBookingRows(admin, (columns) => admin.from("crm_bookings").select(columns).in("billing_company_id", billingIds))
+        : Promise.resolve({ data: [], error: null }),
+      memberIds.length
+        ? selectBookingRows(admin, (columns) =>
+            admin.from("crm_bookings").select(columns).in("customer_id", memberIds).eq("payer_kind", "company")
+          )
+        : Promise.resolve({ data: [], error: null }),
+    ]);
+    if (byCompany.error && !missingDbColumn(byCompany.error, "company_id")) {
+      return fail(400, asError(byCompany.error, "Les dossiers de la société ne sont pas lisibles."));
+    }
+    if (byBilling.error) return fail(400, asError(byBilling.error, "Les dossiers de la société ne sont pas lisibles."));
+    if (byPayer.error) return fail(400, asError(byPayer.error, "Les dossiers de la société ne sont pas lisibles."));
+    for (const row of [
+      ...((byCompany.error ? [] : byCompany.data || []) as BookingRow[]),
+      ...((byBilling.data || []) as BookingRow[]),
+      ...((byPayer.data || []) as BookingRow[]),
+    ]) {
+      byId.set(row.id, row);
+    }
+  }
+  const openIds = [...byId.values()].filter((row) => !row.archived_at && row.status !== "cancelled").map((row) => row.id);
+  const [travelerRows, schedulesByCompany, walletByCompany, pieceNumbers] = await Promise.all([
+    sharedCompanies.length && openIds.length
+      ? admin.from("crm_booking_travelers").select("booking_id, first_name, last_name").in("booking_id", openIds)
+      : Promise.resolve({ data: [] as TravelerRow[], error: null }),
+    Promise.all(sharedCompanies.map((shared) => loadSchedules(admin, shared.profile.id, [...(shared.scope.activeMemberIds || [])]))),
+    Promise.all(sharedCompanies.map((shared) => loadSharedWallet(admin, shared.profile.id, [...(shared.scope.activeMemberIds || [])]))),
+    bookingPieceNumbers(openIds),
+  ]);
+  const travelersOf = new Map<string, string[]>();
+  for (const row of (travelerRows.data || []) as TravelerRow[]) {
+    const name = travelerName(row);
+    if (!name) continue;
+    const list = travelersOf.get(row.booking_id) || [];
+    list.push(name);
+    travelersOf.set(row.booking_id, list);
+  }
+  const markLinks = openIds.length
+    ? await admin.from("crm_grouped_invoice_bookings").select("grouped_invoice_id, booking_id").in("booking_id", openIds)
+    : { data: [] as { grouped_invoice_id: string; booking_id: string }[], error: null };
+  const markInvoiceIds = [
+    ...new Set(((markLinks.data || []) as { grouped_invoice_id: string }[]).map((row) => row.grouped_invoice_id).filter(Boolean)),
+  ];
+  const markInvoices = markInvoiceIds.length
+    ? await admin.from("crm_grouped_invoices").select("id, number, removed_at").in("id", markInvoiceIds)
+    : { data: [] as { id: string; number: string; removed_at: string | null }[], error: null };
+  const markById = new Map(
+    ((markInvoices.data || []) as { id: string; number: string; removed_at: string | null }[]).map((row) => [row.id, row])
+  );
+  const groupedMarks = ((markLinks.data || []) as { grouped_invoice_id: string; booking_id: string }[]).flatMap((link) => {
+    const invoice = markById.get(link.grouped_invoice_id);
+    if (!invoice) return [];
+    return [{ bookingId: link.booking_id, number: invoice.number, removed: Boolean(invoice.removed_at) }];
+  });
+  for (const [index, shared] of sharedCompanies.entries()) {
+    const desk = sharedCompanyDeskFrom(
+      customerId,
+      shared,
+      [...byId.values()],
+      schedulesByCompany[index] || [],
+      walletByCompany[index] || [],
+      pieceNumbers,
+      groupedMarks,
+      travelersOf
+    );
+    if (!desk) continue;
+    for (const dossier of desk.dossiers) claimed.add(dossier.id);
+    sharedPayers.push({
+      key: `company:${shared.profile.id}`,
+      kind: "company",
+      companyId: shared.profile.id,
+      label: desk.label,
+      shared: true,
+      total: desk.total,
+      deduction: desk.deduction,
+      reste: desk.reste,
+      echeancier: desk.tranches.map((row) => ({
+        libelle: row.label,
+        montant: row.amount,
+        statut: row.status,
+        date: row.date,
+      })),
+      dossiers: desk.dossiers.map((row) => ({
+        id: row.id,
+        reference: row.reference,
+        title: row.title,
+        dates: row.dates,
+        commission: row.commission,
+        compte: row.compte,
+        voyageurs: row.voyageurs,
+        montant: row.amount,
+        dejaFacture: row.dejaFacture,
+        facture: row.facture,
+        pieceMb3m: row.pieceMb3m,
+      })),
+    });
+  }
   const companyName = new Map(companies.map((row) => [row.id, (row.company_name || "").trim() || "Société"]));
   const groups = new Map<string, { kind: "company" | "personal"; companyId: string | null; label: string; dossiers: BookingRow[] }>();
-  for (const booking of open) {
+  for (const booking of byId.values()) {
+    if (booking.archived_at || booking.status === "cancelled" || claimed.has(booking.id)) continue;
+    const onFiche = booking.customer_id === customerId || booking.billing_customer_id === customerId;
+    if (!onFiche) continue;
     const payer = payerRefOf(booking);
     const key = payerKey(payer);
     const label = payer.kind === "company" ? companyName.get(payer.companyId || "") || "Société" : "Particulier";
@@ -227,8 +603,9 @@ export async function loadGroupedDesk(admin: SupabaseClient, customerId: string)
     group.dossiers.push(booking);
     groups.set(key, group);
   }
-  const payers = [...groups.entries()]
-    .map(([key, group]) => ({
+  const payers = [
+    ...sharedPayers,
+    ...[...groups.entries()].map(([key, group]) => ({
       key,
       kind: group.kind,
       companyId: group.companyId,
@@ -242,13 +619,28 @@ export async function loadGroupedDesk(admin: SupabaseClient, customerId: string)
           dates: datesOf(booking),
           commission: booking.agency_commission === true,
         })),
-    }))
-    .sort((left, right) => left.label.localeCompare(right.label, "fr"));
-  const invoices = await admin
+    })),
+  ].sort((left, right) => left.label.localeCompare(right.label, "fr"));
+  const ownInvoices = await admin
     .from("crm_grouped_invoices")
-    .select("id, number, total_amount, paid_amount, balance_amount, storage_path, removed_at, created_at")
+    .select("id, number, total_amount, paid_amount, balance_amount, storage_path, removed_at, created_at, customer_id")
     .eq("customer_id", customerId)
     .order("created_at", { ascending: false });
+  const companyInvoiceRows = sharedCompanies.length
+    ? await admin
+        .from("crm_grouped_invoices")
+        .select("id, number, total_amount, paid_amount, balance_amount, storage_path, removed_at, created_at, customer_id, company_id")
+        .in(
+          "company_id",
+          sharedCompanies.map((row) => row.profile.id)
+        )
+    : { data: [], error: null };
+  const invoices = ownInvoices.error
+    ? ownInvoices
+    : {
+        data: mergeInvoiceRows(ownInvoices.data || [], companyInvoiceRows.error ? [] : companyInvoiceRows.data || []),
+        error: null,
+      };
   if (invoices.error) {
     if (missingGroupedTable(invoices.error)) {
       return { ok: true, data: { payers, factures: [], avertissement: GROUPED_INVOICE_SETUP } };
@@ -256,13 +648,11 @@ export async function loadGroupedDesk(admin: SupabaseClient, customerId: string)
     return fail(400, "Les factures groupées ne sont pas lisibles.");
   }
   const ids = ((invoices.data || []) as { id: string }[]).map((row) => row.id);
-  const [links, mb3m] = await Promise.all([
-    ids.length
-      ? admin.from("crm_grouped_invoice_bookings").select("grouped_invoice_id, booking_id").in("grouped_invoice_id", ids)
-      : Promise.resolve({ data: [], error: null }),
-    readGroupedMb3mForCustomer(admin, customerId),
-  ]);
+  const links = ids.length
+    ? await admin.from("crm_grouped_invoice_bookings").select("grouped_invoice_id, booking_id").in("grouped_invoice_id", ids)
+    : { data: [], error: null };
   if (links.error) return fail(400, asError(links.error, "Les dossiers de la facture ne sont pas lisibles."));
+  const mb3m = await readGroupedMb3mNumbers(admin, customerId, ids);
   const linkRows = (links.data || []) as { grouped_invoice_id: string; booking_id: string }[];
   const factures = ((invoices.data || []) as {
     id: string;
@@ -294,6 +684,151 @@ export async function loadGroupedDesk(admin: SupabaseClient, customerId: string)
   return { ok: true, data: { payers, factures, avertissement: mb3m.error } };
 }
 
+async function readGroupedMb3mNumbers(admin: SupabaseClient, customerId: string, ids: string[]) {
+  if (!ids.length) return { rows: new Map<string, { pieceNumber: string | null; error: string | null }>(), error: null as string | null };
+  const read = await admin.from("crm_grouped_invoices").select(`id, ${GROUPED_MB3M_COLUMNS}`).in("id", ids);
+  if (!read.error) {
+    const rows = new Map<string, { pieceNumber: string | null; error: string | null }>();
+    for (const row of (read.data || []) as { id: string; mb3m_piece_number?: string | null; mb3m_error?: string | null }[]) {
+      rows.set(row.id, {
+        pieceNumber: (row.mb3m_piece_number || "").trim() || null,
+        error: (row.mb3m_error || "").trim() || null,
+      });
+    }
+    return { rows, error: null as string | null };
+  }
+  const fallback = await readGroupedMb3mForCustomer(admin, customerId);
+  const rows = new Map<string, { pieceNumber: string | null; error: string | null }>();
+  for (const [id, row] of fallback.rows) rows.set(id, { pieceNumber: row.pieceNumber, error: row.error });
+  return { rows, error: fallback.error };
+}
+
+function sharedCompanyDeskFrom(
+  customerId: string,
+  shared: OpenedShared,
+  bookings: BookingRow[],
+  schedules: GroupedSepaSchedule[],
+  wallet: GroupedWalletCredit[],
+  pieces: Map<string, string>,
+  grouped: { bookingId: string; number: string; removed: boolean }[],
+  travelersOf: Map<string, string[]>
+) {
+  return sharedCompanyDesk({
+    openedCustomerId: customerId,
+    company: shared.profile,
+    members: shared.members,
+    links: shared.links,
+    schedules,
+    wallet,
+    grouped,
+    pieces: [...pieces.entries()].map(([bookingId, pieceNumber]) => ({ bookingId, pieceNumber })),
+    bookings: bookings.map((booking) => ({
+      id: booking.id,
+      reference: booking.reference,
+      title: (booking.title || "").trim() || (booking.destination || "").trim() || booking.reference,
+      dates: datesOf(booking),
+      customerId: booking.customer_id,
+      billingCustomerId: booking.billing_customer_id,
+      payerKind: booking.payer_kind,
+      billingCompanyId: booking.billing_company_id,
+      companyId: booking.company_id || null,
+      amount: Number(booking.total_amount) || 0,
+      commission: booking.agency_commission === true,
+      currency: booking.currency,
+      status: booking.status,
+      archived: Boolean(booking.archived_at),
+      travelers: travelersOf.get(booking.id) || [],
+    })),
+  });
+}
+
+async function readGroupedHead(
+  admin: SupabaseClient,
+  id: string
+): Promise<
+  GroupedResult<{
+    id: string;
+    number: string;
+    storage_path: string;
+    customer_id: string;
+    company_id: string | null;
+    removed_at: string | null;
+  }>
+> {
+  const full = await admin
+    .from("crm_grouped_invoices")
+    .select("id, number, storage_path, customer_id, company_id, removed_at")
+    .eq("id", id)
+    .maybeSingle();
+  const result =
+    full.error && missingDbColumn(full.error, "company_id")
+      ? await admin
+          .from("crm_grouped_invoices")
+          .select("id, number, storage_path, customer_id, removed_at")
+          .eq("id", id)
+          .maybeSingle()
+      : full;
+  if (result.error) return fail(400, asError(result.error, "La facture groupée n’est pas lisible."));
+  const row = result.data as {
+    id: string;
+    number: string;
+    storage_path?: string | null;
+    customer_id: string;
+    company_id?: string | null;
+    removed_at?: string | null;
+  } | null;
+  if (!row) return fail(404, "Facture introuvable.");
+  return {
+    ok: true,
+    data: {
+      id: row.id,
+      number: row.number,
+      storage_path: row.storage_path || "",
+      customer_id: row.customer_id,
+      company_id: row.company_id || null,
+      removed_at: row.removed_at || null,
+    },
+  };
+}
+
+async function groupedInvoiceVisible(
+  admin: SupabaseClient,
+  customerId: string,
+  row: { customer_id: string; company_id?: string | null }
+) {
+  if (row.customer_id === customerId) return true;
+  if (!row.company_id) return false;
+  const opened = await loadOpenedShared(admin, customerId);
+  return opened.some((item) => item.profile.id === row.company_id);
+}
+
+async function writeGroupedPayload(
+  admin: SupabaseClient,
+  mode: "insert" | "update",
+  id: string,
+  payload: Record<string, unknown>
+) {
+  const run = (body: Record<string, unknown>) =>
+    mode === "insert"
+      ? admin.from("crm_grouped_invoices").insert(body)
+      : admin.from("crm_grouped_invoices").update(body).eq("id", id);
+  const first = await run(payload);
+  if (first.error && missingDbColumn(first.error, "company_id")) {
+    const next = { ...payload };
+    delete next.company_id;
+    return run(next);
+  }
+  return first;
+}
+
+function mergeInvoiceRows(left: unknown[], right: unknown[]) {
+  const byId = new Map<string, Record<string, unknown>>();
+  for (const row of [...left, ...right] as { id?: string }[]) {
+    if (row?.id) byId.set(row.id, row as Record<string, unknown>);
+  }
+  return [...byId.values()].sort((a, b) => String(b.created_at || "").localeCompare(String(a.created_at || "")));
+}
+
 async function loadCompanies(admin: SupabaseClient, customerId: string) {
   const result = await queryWithOptionalColumn(
     (columns) => admin.from("crm_billing_companies").select(columns).eq("customer_id", customerId),
@@ -307,12 +842,15 @@ async function loadCompanies(admin: SupabaseClient, customerId: string) {
 async function loadBundle(admin: SupabaseClient, customerId: string, bookingIds: string[]) {
   const unique = [...new Set(bookingIds.map((id) => id.trim()).filter(Boolean))];
   if (unique.some((id) => !isUuid(id))) return fail(400, "Dossier invalide.");
-  const { data, error } = await admin.from("crm_bookings").select(BOOKING_COLUMNS).in("id", unique);
+  const { data, error } = await selectBookingRows(admin, (columns) => admin.from("crm_bookings").select(columns).in("id", unique));
   if (error) return fail(400, "Les dossiers ne sont pas lisibles.");
   const rows = (data || []) as BookingRow[];
   if (rows.length !== unique.length) return fail(404, "Un dossier est introuvable.");
   const ordered = unique.map((id) => rows.find((row) => row.id === id)!);
-  const refusal = assertGroupedSelection(ordered, customerId);
+  const opened = await loadOpenedShared(admin, customerId);
+  const shared =
+    opened.find((row) => ordered.every((booking) => sharedPayerId(booking, row.scope) === row.profile.id)) || null;
+  const refusal = assertGroupedSelection(ordered, customerId, shared?.scope);
   if (refusal) return fail(400, refusal);
   const payerIds = [
     ...new Set(
@@ -335,18 +873,23 @@ async function loadBundle(admin: SupabaseClient, customerId: string, bookingIds:
       .eq("status", "posted"),
     admin
       .from("crm_transactions")
-      .select("booking_id, direction, status, currency, amount, label")
+      .select("id, booking_id, direction, status, currency, amount, label, external_id")
       .in("booking_id", unique)
       .eq("direction", "credit"),
-    payerIds.length
-      ? admin
-          .from("crm_transactions")
-          .select("booking_id, billing_company_id, direction, status, currency, amount, label, occurred_on")
-          .in("customer_id", payerIds)
-          .is("booking_id", null)
-          .eq("direction", "credit")
-          .eq("status", "posted")
-      : Promise.resolve({ data: [] as GroupedWalletCredit[], error: null }),
+    shared
+      ? loadSharedWallet(admin, shared.profile.id, [...(shared.scope.activeMemberIds || [])]).then((data) => ({
+          data,
+          error: null,
+        }))
+      : payerIds.length
+        ? admin
+            .from("crm_transactions")
+            .select("id, booking_id, billing_company_id, customer_id, direction, status, currency, amount, label, external_id, occurred_on")
+            .in("customer_id", payerIds)
+            .is("booking_id", null)
+            .eq("direction", "credit")
+            .eq("status", "posted")
+        : Promise.resolve({ data: [] as GroupedWalletCredit[], error: null }),
     admin
       .from("crm_customers")
       .select(
@@ -367,7 +910,9 @@ async function loadBundle(admin: SupabaseClient, customerId: string, bookingIds:
       travelers: (travelersRes.data || []) as TravelerRow[],
       debits: (debitsRes.data || []) as SaleLedgerRow[],
       credits: (creditsRes.data || []) as {
+        id?: string | null;
         booking_id?: string | null;
+        external_id?: string | null;
         direction?: string | null;
         status?: string | null;
         currency?: string | null;
@@ -377,6 +922,10 @@ async function loadBundle(admin: SupabaseClient, customerId: string, bookingIds:
       wallet: (walletRes.data || []) as GroupedWalletCredit[],
       person: personRes.data as PersonRow,
       companies,
+      shared,
+      schedules: shared
+        ? await loadSchedules(admin, shared.profile.id, [...(shared.scope.activeMemberIds || [])])
+        : [],
     },
   };
 }
@@ -428,6 +977,8 @@ export async function previewGroupedInvoice(
     wire: InvoiceWire | null;
     outsideEu: boolean;
     walletCredits: GroupedWalletCredit[];
+    schedulePayments: { label: string; amount: number }[];
+    sharedCompanyId: string | null;
   }>
 > {
   const loaded = await loadBundle(admin, customerId, bookingIds);
@@ -435,11 +986,35 @@ export async function previewGroupedInvoice(
   const bundle = loaded.data;
   const payer = payerRefOf(bundle.bookings[0]);
   const company = payer.companyId ? bundle.companies.find((row) => row.id === payer.companyId) || null : null;
-  const bill = billToOf(payer.kind, company, bundle.person);
+  const sharedBill = bundle.shared ? sharedCompanyBillTo(bundle.shared.profile) : null;
+  const bill = sharedBill
+    ? { ...sharedBill, outsideEu: businessOutsideEu(bundle.shared?.profile.country) }
+    : billToOf(payer.kind, company, bundle.person);
+  const deposits = bundle.shared
+    ? sharedInvoiceDeposits({
+        companyId: bundle.shared.profile.id,
+        memberIds: bundle.shared.scope.activeMemberIds || new Set(),
+        billingToShared: bundle.shared.scope.billingToShared || new Map(),
+        schedules: bundle.schedules,
+        wallet: bundle.wallet,
+      })
+    : null;
+  const blockedExternal = deposits?.externalIds || new Set<string>();
+  const blockedTransactions = deposits?.transactionIds || new Set<string>();
+  const credits = bundle.credits.filter((row) => {
+    if (row.id && blockedTransactions.has(row.id)) return false;
+    if (row.external_id && blockedExternal.has(row.external_id)) return false;
+    return true;
+  });
   const discountRows = await import("@/lib/crm/booking-discounts-db")
     .then(({ loadDiscountLines }) => loadDiscountLines(bundle.bookings.map((booking) => booking.id)))
     .catch(() => null);
-  const stays = bundle.bookings.map((booking) => {
+  const kept = bundle.bookings.filter((booking) => {
+    const hasDebit = bundle.debits.some((row) => row.booking_id === booking.id);
+    return hasDebit || (Number(booking.total_amount) || 0) > 0;
+  });
+  const source = kept.length >= 2 ? kept : bundle.bookings;
+  const stays = source.map((booking) => {
     const items = bundle.items.filter((item) => item.booking_id === booking.id && isActiveItem(item));
     const travelers = bundle.travelers.filter((row) => row.booking_id === booking.id);
     const facts = staffStayFacts({
@@ -457,7 +1032,7 @@ export async function previewGroupedInvoice(
       travelers: travelers.map(travelerName).filter(Boolean),
       commission: booking.agency_commission === true,
       debits: bundle.debits,
-      credits: bundle.credits,
+      credits,
       discountEuros: stayDiscountEuros(
         {
           status: booking.status || "confirmed",
@@ -497,13 +1072,15 @@ export async function previewGroupedInvoice(
   const settings = await loadDueDays(admin);
   const revolut = await loadWire();
   const wire = revolut || settings.wire;
-  const walletCredits = payerWalletCredits(payer.companyId, bundle.wallet);
+  const walletCredits = deposits ? deposits.wallet : payerWalletCredits(payer.companyId, bundle.wallet);
+  const schedulePayments = deposits?.schedulePayments || [];
   const document = groupedInvoiceDocument({
     number: "",
     billTo: bill.lines,
     payerLabel: bill.label,
     sections: composed.sections,
     walletCredits,
+    schedulePayments,
     now,
     dueDays: settings.dueDays,
     wire,
@@ -513,13 +1090,15 @@ export async function previewGroupedInvoice(
     ok: true,
     data: {
       document,
-      payerKind: payer.kind,
+      payerKind: sharedBill ? "company" : payer.kind,
       companyId: payer.companyId,
       sections: composed.sections,
       dueDays: settings.dueDays,
       wire,
       outsideEu: bill.outsideEu,
       walletCredits,
+      schedulePayments,
+      sharedCompanyId: bundle.shared?.profile.id || null,
     },
   };
 }
@@ -603,15 +1182,26 @@ export async function activeGroupedInvoiceNumbers(
     ),
   ];
   if (!invoiceIds.length) return { ok: true, data: [] };
-  const invoices = await admin
+  const withCompany = await admin
     .from("crm_grouped_invoices")
-    .select("id, number, customer_id, removed_at")
+    .select("id, number, customer_id, company_id, removed_at")
     .in("id", invoiceIds);
+  const invoices =
+    withCompany.error && missingDbColumn(withCompany.error, "company_id")
+      ? await admin.from("crm_grouped_invoices").select("id, number, customer_id, removed_at").in("id", invoiceIds)
+      : withCompany;
   if (invoices.error) return fail(400, asError(invoices.error, "Les factures groupées ne sont pas lisibles."));
+  const opened = await loadOpenedShared(admin, customerId);
+  const companyIds = new Set(opened.map((row) => row.profile.id));
   const numbers = [
     ...new Set(
-      ((invoices.data || []) as { id: string; number: string; customer_id: string; removed_at: string | null }[])
-        .filter((row) => row.customer_id === customerId && !row.removed_at && row.id !== exceptInvoiceId)
+      ((invoices.data || []) as { id: string; number: string; customer_id: string; company_id?: string | null; removed_at: string | null }[])
+        .filter(
+          (row) =>
+            !row.removed_at &&
+            row.id !== exceptInvoiceId &&
+            (row.customer_id === customerId || Boolean(row.company_id && companyIds.has(row.company_id)))
+        )
         .map((row) => (row.number || "").trim())
         .filter(Boolean)
     ),
@@ -664,19 +1254,17 @@ export async function generateGroupedInvoice(
   let id = (invoiceId || "").trim();
   let number = "";
   let storagePath = "";
+  let customerOwner = customerId;
   let previous = { pieceNumber: null as string | null, folderId: null as string | null, customerUid: null as string | null };
   if (id) {
     if (!isUuid(id)) return fail(400, "Facture introuvable.");
-    const existing = await admin
-      .from("crm_grouped_invoices")
-      .select("id, number, storage_path, customer_id")
-      .eq("id", id)
-      .maybeSingle();
-    if (existing.error) return fail(400, asError(existing.error, "La facture groupée n’est pas lisible."));
-    const row = existing.data as { id: string; number: string; storage_path: string; customer_id: string } | null;
-    if (!row || row.customer_id !== customerId) return fail(404, "Facture introuvable.");
+    const existing = await readGroupedHead(admin, id);
+    if (!existing.ok) return existing;
+    const row = existing.data;
+    if (!(await groupedInvoiceVisible(admin, customerId, row))) return fail(404, "Facture introuvable.");
     number = row.number;
     storagePath = row.storage_path;
+    customerOwner = row.customer_id;
     const guarded = await guardGroupedMb3m(admin, id);
     if (!guarded.ok) return guarded;
     previous = guarded.data;
@@ -699,6 +1287,7 @@ export async function generateGroupedInvoice(
     wire: preview.data.wire,
     outsideEu: preview.data.outsideEu,
     walletCredits: preview.data.walletCredits,
+    schedulePayments: preview.data.schedulePayments,
   });
   const pdf = await renderGroupedInvoicePdf(document);
   const bytes = Buffer.from(pdf);
@@ -709,9 +1298,10 @@ export async function generateGroupedInvoice(
   }
   const hash = sha256(bytes);
   const payload = {
-    customer_id: customerId,
+    customer_id: customerOwner,
     payer_kind: preview.data.payerKind,
     billing_company_id: preview.data.companyId,
+    company_id: preview.data.sharedCompanyId,
     number,
     storage_path: storagePath,
     content_sha256: hash,
@@ -723,12 +1313,12 @@ export async function generateGroupedInvoice(
     updated_at: now.toISOString(),
   };
   if (invoiceId) {
-    const updated = await admin.from("crm_grouped_invoices").update(payload).eq("id", id).eq("customer_id", customerId);
+    const updated = await writeGroupedPayload(admin, "update", id, payload);
     if (updated.error) return fail(400, asError(updated.error, "La facture groupée n’a pas été mise à jour."));
     const synced = await syncDocuments(admin, id, bookingIds, document.filename, storagePath);
     if (!synced.ok) return fail(400, synced.error);
   } else {
-    const inserted = await admin.from("crm_grouped_invoices").insert({
+    const inserted = await writeGroupedPayload(admin, "insert", id, {
       id,
       ...payload,
       created_by: actor.staffId,
@@ -872,14 +1462,10 @@ export async function removeGroupedInvoice(
   releaseDeps: GroupedMb3mReleaseDeps = defaultMb3mReleaseDeps()
 ): Promise<GroupedResult<{ id: string; number: string }>> {
   if (!isUuid(invoiceId)) return fail(400, "Facture introuvable.");
-  const existing = await admin
-    .from("crm_grouped_invoices")
-    .select("id, number, customer_id, removed_at")
-    .eq("id", invoiceId)
-    .maybeSingle();
-  if (existing.error) return fail(400, asError(existing.error, "La facture groupée n’est pas lisible."));
-  const row = existing.data as { id: string; number: string; customer_id: string; removed_at: string | null } | null;
-  if (!row || row.customer_id !== customerId) return fail(404, "Facture introuvable.");
+  const existing = await readGroupedHead(admin, invoiceId);
+  if (!existing.ok) return existing;
+  const row = existing.data;
+  if (!(await groupedInvoiceVisible(admin, customerId, row))) return fail(404, "Facture introuvable.");
   if (row.removed_at) return { ok: true, data: { id: row.id, number: row.number } };
   let stored;
   try {
@@ -931,14 +1517,10 @@ export async function restoreGroupedInvoice(
   actor: GroupedActor
 ): Promise<GroupedResult<{ id: string; number: string }>> {
   if (!isUuid(invoiceId)) return fail(400, "Facture introuvable.");
-  const existing = await admin
-    .from("crm_grouped_invoices")
-    .select("id, number, customer_id, removed_at")
-    .eq("id", invoiceId)
-    .maybeSingle();
-  if (existing.error) return fail(400, asError(existing.error, "La facture groupée n’est pas lisible."));
-  const row = existing.data as { id: string; number: string; customer_id: string; removed_at: string | null } | null;
-  if (!row || row.customer_id !== customerId) return fail(404, "Facture introuvable.");
+  const existing = await readGroupedHead(admin, invoiceId);
+  if (!existing.ok) return existing;
+  const row = existing.data;
+  if (!(await groupedInvoiceVisible(admin, customerId, row))) return fail(404, "Facture introuvable.");
   const links = await admin.from("crm_grouped_invoice_bookings").select("document_id").eq("grouped_invoice_id", invoiceId);
   if (links.error) return fail(400, asError(links.error, "Les justificatifs ne sont pas lisibles."));
   for (const link of (links.data || []) as { document_id: string | null }[]) {
@@ -1019,6 +1601,34 @@ async function syncGroupedMb3m(input: {
   try {
     const contexts = [];
     for (const bookingId of input.bookingIds) contexts.push(await loadMb3mInvoiceContext(service, bookingId));
+    const opened = await loadOpenedShared(service, input.customerId);
+    const bookingRows = await selectBookingRows(service, (columns) =>
+      service.from("crm_bookings").select(columns).in("id", input.bookingIds)
+    );
+    const rows = (bookingRows.data || []) as BookingRow[];
+    const shared = opened.find(
+      (row) => rows.length > 0 && rows.every((booking) => sharedPayerId(booking, row.scope) === row.profile.id)
+    );
+    if (shared) {
+      const address = mb3mAddress({
+        name: shared.profile.legalName,
+        line: shared.profile.addressLine,
+        postal: shared.profile.postalCode,
+        city: shared.profile.city,
+        country: shared.profile.country,
+        company: true,
+      });
+      if (address) {
+        stampGroupedSharedCompany(contexts, {
+          id: shared.profile.id,
+          name: shared.profile.legalName,
+          email: shared.profile.email || null,
+          siret: shared.profile.siret || null,
+          address,
+          anchorBillingCompanyId: shared.anchorBillingCompanyId,
+        });
+      }
+    }
     const pushed = await emitGroupedMb3mPiece(
       {
         customerId: input.customerId,
@@ -1108,14 +1718,10 @@ export async function pushGroupedInvoiceToMb3m(
   options?: { acceptDropped?: boolean }
 ): Promise<GroupedResult<{ id: string; number: string } & Mb3mSync>> {
   if (!isUuid(invoiceId)) return fail(400, "Facture introuvable.");
-  const existing = await admin
-    .from("crm_grouped_invoices")
-    .select("id, number, customer_id, removed_at")
-    .eq("id", invoiceId)
-    .maybeSingle();
-  if (existing.error) return fail(400, asError(existing.error, "La facture groupée n’est pas lisible."));
-  const row = existing.data as { id: string; number: string; customer_id: string; removed_at: string | null } | null;
-  if (!row || row.customer_id !== customerId) return fail(404, "Facture introuvable.");
+  const existing = await readGroupedHead(admin, invoiceId);
+  if (!existing.ok) return existing;
+  const row = existing.data;
+  if (!(await groupedInvoiceVisible(admin, customerId, row))) return fail(404, "Facture introuvable.");
   if (row.removed_at) return fail(400, "Cette pro forma est retirée.");
   const bookings = await orderedBookingIds(admin, invoiceId);
   if (!bookings.ok) return bookings;
@@ -1148,14 +1754,21 @@ async function groupedInvoiceTarget(admin: SupabaseClient, customerId: string, f
   const id = (factureId || "").trim();
   if (id) {
     if (!isUuid(id)) throw new McpWriteError("facture_id est l’identifiant de la facture groupée.");
+    const head = await readGroupedHead(admin, id);
+    if (!head.ok || !(await groupedInvoiceVisible(admin, customerId, head.data))) {
+      throw new McpWriteError("Cette facture n’est pas sur cette fiche.");
+    }
     return id;
   }
   const number = (numero || "").trim().toUpperCase();
   if (!/^FG-\d{4}-\d{4}$/.test(number)) throw new McpWriteError("Indiquez facture_id ou un numéro FG-AAAA-NNNN.");
-  const found = await admin.from("crm_grouped_invoices").select("id, customer_id").eq("number", number).maybeSingle();
-  if (found.error || !found.data) throw new McpWriteError("Facture groupée introuvable.");
-  const row = found.data as { id: string; customer_id: string };
-  if (row.customer_id !== customerId) throw new McpWriteError("Cette facture n’est pas sur cette fiche.");
+  const found = await admin.from("crm_grouped_invoices").select("id, customer_id, company_id").eq("number", number).maybeSingle();
+  const row = (found.error && missingDbColumn(found.error, "company_id")
+    ? await admin.from("crm_grouped_invoices").select("id, customer_id").eq("number", number).maybeSingle()
+    : found
+  ).data as { id: string; customer_id: string; company_id?: string | null } | null;
+  if (!row) throw new McpWriteError("Facture groupée introuvable.");
+  if (!(await groupedInvoiceVisible(admin, customerId, row))) throw new McpWriteError("Cette facture n’est pas sur cette fiche.");
   return row.id;
 }
 
@@ -1312,6 +1925,7 @@ export function groupedPublicPreview(document: GroupedInvoiceDocument) {
     paye: document.paid,
     reste: document.balance,
     compte: document.walletPayments.map((row) => ({ libelle: row.label, montant: row.amount })),
+    echeancier: (document.schedulePayments || []).map((row) => ({ libelle: row.label, montant: row.amount })),
     message:
       "Pro forma. Le PDF reste masqué sur chaque dossier. À la confirmation, une seule pièce pro forma MB3M est créée au nom du payeur. Aucun e-mail, aucun WhatsApp. Rien n’est imprimé.",
   };
