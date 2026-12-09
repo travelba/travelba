@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { createRequire } from "node:module";
 import test from "node:test";
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
@@ -6,7 +7,7 @@ import { CarnetItinerary } from "../../components/account/CarnetItinerary";
 import { TravelerChips } from "../../components/crm/TravelerChips";
 import type { TicketTravelerFace } from "./document-passengers";
 import { flightPartySourcesFromExtract, withFlightPartyPassengers } from "./flight-party";
-import type { CrmBookingItem } from "./types";
+import type { CrmBookingItem, CrmBookingTraveler } from "./types";
 import type { PublicBooking } from "./public-booking";
 
 function item(
@@ -205,4 +206,76 @@ test("au-delà de quatre noms, le reste est derrière +N", () => {
   assert.equal(html.includes(">Adam Petit<"), false);
   assert.equal(html.includes("Réduire"), false);
   assert.equal(html.includes("Camille Martin, Inès Martin, Léa Durand"), false);
+});
+
+test("la carte T8TNGL ne dit pas billet manquant pour Lisa cochée sous son nom d’usage", async () => {
+  const nodeRequire = createRequire(import.meta.url);
+  const Module = nodeRequire("module") as { _load: (...args: unknown[]) => unknown };
+  const load = Module._load;
+  Module._load = function (request: unknown, parent: unknown, isMain: unknown) {
+    if (request === "next/navigation") return { useRouter: () => ({ refresh() {}, push() {} }) };
+    return load.call(this, request, parent, isMain);
+  };
+  const lisa = "d354bcaa";
+  const travelers: CrmBookingTraveler[] = [
+    {
+      id: "t-lisa",
+      booking_id: "b1",
+      companion_id: lisa,
+      is_account_holder: false,
+      first_name: "Lisa Sabine",
+      last_name: "Garnek",
+      created_at: "",
+    },
+    {
+      id: "t-paul",
+      booking_id: "b1",
+      companion_id: null,
+      is_account_holder: true,
+      first_name: "Paul",
+      last_name: "Martin",
+      created_at: "",
+    },
+  ];
+  const card: CrmBookingItem = {
+    ...item({
+      id: "to3458",
+      kind: "flight",
+      title: "Paris → Tel Aviv",
+      sort_order: 0,
+      start_at: "2026-06-12T10:00:00",
+      details: {
+        airline: "Transavia",
+        flight_number: "TO 3458",
+        from: "ORY",
+        to: "TLV",
+        pnr: "T8TNGL",
+        party_keys: [`companion:${lisa}`],
+        passengers: [{ first_name: "Lisa Sabine", last_name: "Albilia" }],
+      },
+    }),
+    confirmation_ref: "T8TNGL",
+    supplier: "Transavia",
+  };
+  let html = "";
+  try {
+    const { BookingItemsPanel } = await import("../../components/admin/BookingItemsPanel");
+    html = renderToStaticMarkup(
+      createElement(BookingItemsPanel, {
+        bookingId: "b1",
+        items: [card],
+        travelers,
+        companions: [
+          { id: lisa, first_name: "Lisa Sabine", last_name: "Garnek ep ALBILIA", usage_name: "Albilia", birth_date: null },
+        ],
+        flightSources: [],
+        reference: "TB-2026-0033",
+      })
+    );
+  } finally {
+    Module._load = load;
+  }
+  assert.match(html, /TO 3458|T8TNGL|Transavia/);
+  assert.equal(html.includes("billet manquant"), false);
+  assert.equal(html.includes("data-billet-manquant"), false);
 });

@@ -2494,6 +2494,7 @@ export function BookingEditor({
         hotelSignatory={hotelSignatory}
         today={todayIsoDate()}
         travelers={travelers}
+        companions={companions}
         identityDocs={identityDocs}
         holder={holderProfile}
         arrivals={arrivals}

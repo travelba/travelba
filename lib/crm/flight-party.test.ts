@@ -56,7 +56,15 @@ test("les billets du même vol s’ajoutent à la carte, avec la classe", () => 
     ["Eden Boukris", "Victoria Boukris", "Eliott Boukris", "Benjamin Boukris"]
   );
   assert.equal(faces.every((person) => person.detail === "Economy"), true);
-  assert.deepEqual(missingFlightTicketNames(travelers, (details.passengers as { first_name: string; last_name: string }[]) || []), []);
+  assert.deepEqual(
+    missingFlightTicketNames({
+      travelers,
+      passengers: (details.passengers as { first_name: string; last_name: string }[]) || [],
+      flight: outbound,
+      sources,
+    }),
+    []
+  );
   assert.equal(details.ticket_count, 1);
 });
 
@@ -65,11 +73,15 @@ test("un passager du dossier sans billet pour ce vol n’est pas affiché comme 
   const details = flightPassengerDetails(outbound, sources);
   const faces = ticketTravelerFaces(details);
   assert.deepEqual(faces.map((person) => person.name), ["Eden Boukris"]);
-  assert.deepEqual(missingFlightTicketNames(travelers, (details.passengers as { first_name: string; last_name: string }[]) || []), [
-    "Benjamin Boukris",
-    "Victoria Boukris",
-    "Eliott Boukris",
-  ]);
+  assert.deepEqual(
+    missingFlightTicketNames({
+      travelers,
+      passengers: (details.passengers as { first_name: string; last_name: string }[]) || [],
+      flight: outbound,
+      sources,
+    }),
+    []
+  );
 });
 
 test("le retour ne prend pas l’aller, le même vol le même jour si, même avec un autre PNR", () => {
@@ -174,7 +186,127 @@ test("un code compagnie, un titre ou un mot de mail n’est pas ajouté", () => 
     ],
   });
   const names = ticketTravelerFaces(flightPassengerDetails(outbound, sources)).map((person) => person.name);
+  assert.deepEqual(names, ["Eden Boukris", "Benjamin Boukris"]);
+});
+
+const lisaId = "d354bcaa";
+
+test("un voyageur coché dont le nom d’usage est sur le billet n’est pas un billet manquant", () => {
+  const names = missingFlightTicketNames({
+    travelers: [
+      { first_name: "Lisa Sabine", last_name: "Garnek", companion_id: lisaId },
+      { first_name: "Paul", last_name: "Martin", is_account_holder: true },
+    ],
+    passengers: [{ first_name: "Lisa Sabine", last_name: "Albilia" }],
+    partyKeys: [`companion:${lisaId}`],
+    aliases: {
+      companions: [
+        { id: lisaId, first_name: "Lisa Sabine", last_name: "Garnek ep ALBILIA", usage_name: "Albilia" },
+      ],
+      identityDocs: [
+        {
+          doc_type: "passport",
+          companion_id: lisaId,
+          first_name: "Lisa Sabine",
+          last_name: "Garnek",
+          usage_name: "Albilia",
+        },
+      ],
+    },
+  });
+  assert.deepEqual(names, []);
+});
+
+test("un voyageur non coché sur une carte qui a des party_keys n’est pas un billet manquant", () => {
+  const names = missingFlightTicketNames({
+    travelers: [
+      { first_name: "Lisa Sabine", last_name: "Garnek", companion_id: lisaId },
+      { first_name: "Paul", last_name: "Martin", is_account_holder: true },
+    ],
+    passengers: [{ first_name: "Paul", last_name: "Martin" }],
+    partyKeys: ["holder"],
+  });
+  assert.deepEqual(names, []);
+});
+
+test("une carte sans passager donne une seule alerte, pas une par voyageur", () => {
+  const names = missingFlightTicketNames({
+    travelers: [
+      { first_name: "Lisa Sabine", last_name: "Garnek", companion_id: lisaId },
+      { first_name: "Paul", last_name: "Martin", is_account_holder: true },
+    ],
+    passengers: [],
+    partyKeys: [`companion:${lisaId}`, "holder"],
+  });
+  assert.deepEqual(names, ["noms des passagers non lus"]);
+});
+
+test("Penalties Apply Non-Endo n’est jamais un passager", () => {
+  const card: MatchableItem = {
+    ...outbound,
+    details: {
+      ...outbound.details,
+      passengers: [
+        { first_name: "Penalties", last_name: "Apply" },
+        { first_name: "Non-Endo", last_name: "Nonref" },
+        { first_name: "Eden", last_name: "Boukris" },
+      ],
+    },
+  };
+  const sources = flightPartySourcesFromExtract({
+    travelers: [
+      { first_name: "Penalties Apply", last_name: "Non-Endo" },
+      { first_name: "Eden", last_name: "Boukris" },
+    ],
+    items: [
+      {
+        kind: "flight",
+        confirmation_ref: "X453NW",
+        start_at: "2026-12-15T13:10:00",
+        details: { flight_number: "AF650", from: "CDG", to: "CUN", pnr: "X453NW" },
+      },
+    ],
+  });
+  const names = ticketTravelerFaces(flightPassengerDetails(card, sources)).map((person) => person.name);
   assert.deepEqual(names, ["Eden Boukris"]);
+  assert.equal(names.some((name) => /penalt|endo|nonref|apply/i.test(name)), false);
+});
+
+test("un voyageur coché absent sous toutes ses variantes reste signalé", () => {
+  const names = missingFlightTicketNames({
+    travelers: [
+      { first_name: "Lisa Sabine", last_name: "Garnek", companion_id: lisaId },
+      { first_name: "Paul", last_name: "Martin", is_account_holder: true },
+    ],
+    passengers: [{ first_name: "Paul", last_name: "Martin" }],
+    partyKeys: [`companion:${lisaId}`, "holder"],
+    aliases: {
+      companions: [{ id: lisaId, first_name: "Lisa Sabine", last_name: "Garnek", usage_name: "Albilia" }],
+    },
+  });
+  assert.deepEqual(names, ["Lisa Garnek"]);
+});
+
+test("un voyageur nommé par un mail qui couvre le vol, absent de la carte, reste signalé", () => {
+  const revised: MatchableItem = {
+    ...outbound,
+    details: {
+      ...outbound.details,
+      passengers_revised: true,
+      passengers: [{ first_name: "Eden", last_name: "Boukris" }],
+    },
+  };
+  const sources = flightPartySourcesFromExtract(mail("Victoria"));
+  const names = missingFlightTicketNames({
+    travelers,
+    passengers: (revised.details?.passengers as { first_name: string; last_name: string }[]) || [],
+    flight: revised,
+    sources,
+  });
+  assert.deepEqual(names, ["Victoria Boukris"]);
+  const gap = flightPartyShortfall(revised, sources, travelers);
+  assert.equal(gap?.missing.includes("Victoria Boukris"), true);
+  assert.equal(gap?.missing.includes("Benjamin Boukris"), false);
 });
 
 test("une liste de passagers déjà révisée n’est pas rouverte par un ancien mail", () => {
