@@ -5,11 +5,13 @@ import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { StayPayment } from "../../components/account/StayPayment";
 import { WireInstructions } from "../../components/account/WireInstructions";
+import { dashboardRevolutPocket, revolutBalancePockets } from "./account-balances";
 import {
   collectHiddenRevolutAccounts,
   groupIban,
   parseRevolutAccounts,
   pickEurSepaWire,
+  revolutAccountsForBalances,
   treasuryNameFromDescription,
   withRevolutPocketName,
 } from "./revolut-wire";
@@ -60,7 +62,66 @@ test("la poche d’épargne absente de la liste devient Trésorerie", () => {
     [MAIN_ID]
   );
   assert.deepEqual([...clues.keys()], [TREASURY_ID]);
-  assert.deepEqual(clues.get(TREASURY_ID), ["Interest earned - treso"]);
+  assert.deepEqual(clues.get(TREASURY_ID), {
+    descriptions: ["Interest earned - treso"],
+    balance: null,
+    currency: null,
+  });
+});
+
+test("le chargeur garde la trésorerie quand Revolut ne renvoie pas la poche", () => {
+  const listed = [
+    { id: MAIN_ID, name: "Main", currency: "EUR", state: "active", balance: 3003.05 },
+    { id: "d1e5e2c3-3333-4333-8333-333333333333", name: "MYKONOS BB", currency: "EUR", state: "active", balance: 54.38 },
+    { id: "e2f6f3d4-4444-4444-8444-444444444444", name: "Main", currency: "GBP", state: "active", balance: 0 },
+    { id: "f3a7a4e5-5555-4555-8555-555555555555", name: "Main", currency: "USD", state: "active", balance: 0 },
+    { id: "a4b8b5f6-6666-4666-8666-666666666666", name: "", currency: "EUR", state: "active", balance: 0 },
+  ];
+  const clues = collectHiddenRevolutAccounts(
+    [
+      {
+        legs: [{ account_id: MAIN_ID, description: "To treso", amount: -30000, balance: 3003.05, currency: "EUR" }],
+      },
+      {
+        legs: [
+          { account_id: TREASURY_ID, description: "Interest earned - treso", amount: 2.77, balance: 5012.99, currency: "EUR" },
+        ],
+      },
+      {
+        legs: [{ account_id: TREASURY_ID, description: "From treso", amount: -1000, balance: 1000, currency: "EUR" }],
+      },
+    ],
+    listed.map((account) => account.id)
+  );
+  assert.equal(clues.get(TREASURY_ID)?.balance, 5012.99);
+  assert.equal(clues.get(TREASURY_ID)?.currency, "EUR");
+  const accounts = revolutAccountsForBalances(listed, clues, new Map([[TREASURY_ID, null]]));
+  const pockets = dashboardRevolutPocket(revolutBalancePockets(accounts));
+  assert.deepEqual(
+    pockets.map((pocket) => [pocket.name, pocket.amount, pocket.currency]),
+    [
+      ["Main", 3003.05, "EUR"],
+      ["Trésorerie", 5012.99, "EUR"],
+    ]
+  );
+  const live = revolutAccountsForBalances(
+    listed,
+    clues,
+    new Map([
+      [
+        TREASURY_ID,
+        {
+          id: TREASURY_ID,
+          name: "SP:11111111-1111-4111-8111-111111111111",
+          account_type: "savings",
+          currency: "EUR",
+          state: "active",
+          balance: 70000,
+        },
+      ],
+    ])
+  );
+  assert.equal(dashboardRevolutPocket(revolutBalancePockets(live))[1].amount, 70000);
 });
 
 test("le virement retient l’IBAN SEPA français du compte euros", () => {
