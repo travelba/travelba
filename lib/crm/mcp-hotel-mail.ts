@@ -7,6 +7,8 @@ import {
   companionNames,
   containsCardNumber,
   followUpSubject,
+  bookingToken,
+  ensureHotelMailIdentity,
   hotelDeskDraft,
   precheckCardChoice,
   signHotelLetter,
@@ -18,7 +20,7 @@ import { isMylerCopyAddress, MYLER_COPY_ADDRESSES } from "@/lib/crm/mail-reply";
 import { hotelDisplayName } from "@/lib/crm/carnet";
 import { currentMcpAccess } from "@/lib/crm/mcp-auth";
 import { McpWriteError } from "@/lib/crm/mcp-write";
-import { followUpBody } from "@/lib/crm/mail-followup";
+import { followUpBody, followUpLanguage } from "@/lib/crm/mail-followup";
 import { replyDraftBody } from "@/lib/crm/mail-reply";
 import { HOTEL_DESK_KINDS, type CrmBookingItem, type HotelDeskKind } from "@/lib/crm/types";
 import { createServiceClient } from "@/lib/supabase/admin";
@@ -302,7 +304,15 @@ export async function loadHotelLetter(admin: SupabaseClient, input: Record<strin
   let threadId: string | null = null;
   if (mode === "relancer") {
     if (!text(input.objet)) objet = followUpSubject(objet);
-    if (!text(input.corps)) corps = followUpBody({ body: row?.body || corps, sentAt: row?.sent_at || null });
+    if (!text(input.corps)) {
+      const origin = row?.body || corps;
+      const followLang = followUpLanguage({ body: origin, fallback: composed.lang });
+      corps = ensureHotelMailIdentity(followUpBody({ body: origin, sentAt: row?.sent_at || null, lang: composed.lang }), {
+        lang: followLang,
+        guest: people.guest,
+        ref: bookingToken(item.confirmation_ref) || bookingToken(booking.reference),
+      });
+    }
   }
   if (mode === "repondre" && !text(input.corps)) {
     const turns = await many<ThreadRow>(admin, "crm_hotel_thread_messages", { booking_id: booking.id, booking_item_id: item.id, direction: "in" }, "id, subject, body, from_email, received_at, direction");
@@ -329,7 +339,8 @@ export async function loadHotelLetter(admin: SupabaseClient, input: Record<strin
     destinataires,
     copie: viaLe ? (row?.edited ? storedCopy : [...MYLER_COPY_ADDRESSES]) : [],
     objet: signSubject(objet),
-    corps: signHotelLetter(corps, currentMcpAccess().staff?.name || ""),
+    // Un courrier déjà enregistré garde la signature écrite. Le brouillon neuf propose le prénom.
+    corps: row?.edited && mode === "envoyer" ? corps : signHotelLetter(corps, currentMcpAccess().staff?.name || ""),
     requestId: row?.id || null,
     threadId,
     cardChoice,
