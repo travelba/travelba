@@ -3,6 +3,7 @@
 import { useState } from "react";
 import { useRouter } from "next/navigation";
 import { CLIENT_PREVIEW_NOTE, useClientPreview } from "@/components/account/client-preview";
+import { pushActionNotice } from "@/components/crm/ActionNotice";
 import { ConfirmAction } from "@/components/crm/ConfirmAction";
 import { IssuesList } from "@/components/crm/IssuesList";
 import { LedgerWarningNotice } from "@/components/crm/LedgerWarningNotice";
@@ -97,6 +98,7 @@ export function ExtrasPanel({
         return;
       }
       setReview(null);
+      pushActionNotice("ok", "Demande enregistrée.");
       router.refresh();
     } finally {
       setBusy(null);
@@ -124,6 +126,7 @@ export function ExtrasPanel({
         setIssues(result.issues);
         return;
       }
+      pushActionNotice("ok", "Cartes d’embarquement notées.");
       router.refresh();
     } finally {
       setBusy(null);
@@ -156,6 +159,7 @@ export function ExtrasPanel({
         return;
       }
       setLedgerNote(removed ? readLedgerWarning(removed.data) : null);
+      pushActionNotice("ok", "Proposition annulée.");
       router.refresh();
     } finally {
       setBusy(null);
@@ -202,7 +206,7 @@ export function ExtrasPanel({
               disabled={busy !== null}
               onClick={() => void confirmCheckin(input.existing!.id)}
             >
-              {busy === `confirm:${input.existing.id}` ? "…" : "Cartes déposées"}
+              {busy === `confirm:${input.existing.id}` ? "Enregistrement…" : "Cartes déposées"}
             </button>
           ) : null}
           <button
@@ -211,7 +215,7 @@ export function ExtrasPanel({
             disabled={busy !== null}
             onClick={() => void cancel(input.kind, input.existing!.id)}
           >
-            {busy === `cancel:${input.existing.id}` ? "…" : "Annuler"}
+            {busy === `cancel:${input.existing.id}` ? "Annulation…" : "Annuler"}
           </button>
         </span>
       )

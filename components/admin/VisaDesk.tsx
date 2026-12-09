@@ -1,4 +1,5 @@
 import Link from "next/link";
+import { VisaDoneButton } from "@/components/admin/VisaDoneButton";
 import { reasonLabel, type DeskTask } from "@/lib/crm/visa-desk";
 
 export function VisaDesk({
@@ -24,11 +25,7 @@ export function VisaDesk({
               </Link>{" "}
               · {reasonLabel(task.reasons)}
             </span>
-            <form action={`/api/admin/visa-tasks/${task.bookingId}/done`} method="post" className="shrink-0">
-              <button className="admin-tap rounded-full border border-[var(--admin-navy)] px-3 py-1 text-xs font-semibold">
-                Fait
-              </button>
-            </form>
+            <VisaDoneButton bookingId={task.bookingId} />
           </li>
         ))}
         {grey.map((task) => (

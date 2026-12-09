@@ -5,6 +5,7 @@ import { useRouter } from "next/navigation";
 import { AddressSuggest } from "@/components/crm/AddressSuggest";
 import { BusyBar } from "@/components/crm/BusyBar";
 import { ConfirmAction } from "@/components/crm/ConfirmAction";
+import { pushActionNotice } from "@/components/crm/ActionNotice";
 import { Icon } from "@/components/crm/icons";
 import { IssuesList } from "@/components/crm/IssuesList";
 import { issuesFromResponse, issuesSummary, type BookingIssue } from "@/lib/crm/booking-issues";
@@ -231,6 +232,7 @@ export function ServiceOfferCard({
         return;
       }
       setReview(false);
+      pushActionNotice("ok", "Demande enregistrée.");
       router.refresh();
     } finally {
       setBusy(null);
@@ -257,6 +259,7 @@ export function ServiceOfferCard({
         setIssues(result.issues);
         return;
       }
+      pushActionNotice("ok", "Proposition annulée.");
       router.refresh();
     } finally {
       setBusy(null);
@@ -298,6 +301,7 @@ export function ServiceOfferCard({
         setIssues(result.issues);
         return;
       }
+      pushActionNotice("ok", "Adresses enregistrées.");
       router.refresh();
     } finally {
       setBusy(null);
@@ -320,6 +324,7 @@ export function ServiceOfferCard({
         setIssues(result.issues);
         return;
       }
+      pushActionNotice("ok", "Service confirmé.");
       router.refresh();
     } finally {
       setBusy(null);
@@ -344,7 +349,7 @@ export function ServiceOfferCard({
         if (!canCancelRolzo) return null;
         return (
           <button type="button" disabled={busy !== null} onClick={() => void cancel()} className={SECONDARY_BTN}>
-            {busy === "cancel" ? "…" : "Annuler"}
+            {busy === "cancel" ? "Annulation…" : "Annuler"}
           </button>
         );
       }
@@ -352,16 +357,16 @@ export function ServiceOfferCard({
         <span className="flex flex-wrap items-center justify-end gap-2">
           {offer.kind === "chauffeur" && addressesDirty ? (
             <button type="button" disabled={busy !== null} onClick={() => void saveAddresses()} className={PRIMARY_BTN}>
-              {busy === "save" ? "…" : "Enregistrer"}
+              {busy === "save" ? "Enregistrement…" : "Enregistrer"}
             </button>
           ) : null}
           {isAdmin ? (
             <button type="button" disabled={busy !== null} onClick={() => void confirm()} className={PRIMARY_BTN}>
-              {busy === "confirm" ? "…" : "Confirmer"}
+              {busy === "confirm" ? "Confirmation…" : "Confirmer"}
             </button>
           ) : null}
           <button type="button" disabled={busy !== null} onClick={() => void cancel()} className={SECONDARY_BTN}>
-            {busy === "cancel" ? "…" : "Annuler"}
+            {busy === "cancel" ? "Annulation…" : "Annuler"}
           </button>
         </span>
       );

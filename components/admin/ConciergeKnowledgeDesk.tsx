@@ -2,6 +2,7 @@
 
 import { useState } from "react";
 import { useRouter } from "next/navigation";
+import { pushActionNotice } from "@/components/crm/ActionNotice";
 
 export function ConciergeKnowledgeDesk({ pendingMigration }: { pendingMigration: boolean }) {
   const router = useRouter();
@@ -9,24 +10,36 @@ export function ConciergeKnowledgeDesk({ pendingMigration }: { pendingMigration:
   const [kind, setKind] = useState("faq");
   const [text, setText] = useState("");
   const [examples, setExamples] = useState("");
-  const [note, setNote] = useState("");
+  const [pending, setPending] = useState<string | null>(null);
 
   async function post(action: string, payload: Record<string, string>) {
-    setNote("");
-    const response = await fetch("/api/admin/concierge", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ action, ...payload }),
-    });
-    const body = (await response.json().catch(() => null)) as { error?: string; count?: number } | null;
-    if (!response.ok) {
-      setNote(body?.error || "L’enregistrement n’a pas abouti.");
-      return;
+    if (pending) return;
+    setPending(action);
+    try {
+      const response = await fetch("/api/admin/concierge", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ action, ...payload }),
+      });
+      const body = (await response.json().catch(() => null)) as { error?: string; count?: number } | null;
+      if (!response.ok) {
+        pushActionNotice("error", body?.error || "L’enregistrement n’a pas abouti.");
+        return;
+      }
+      pushActionNotice(
+        "ok",
+        action === "import"
+          ? `${body?.count || 0} exemples enregistrés. Ils règlent le ton, pas les faits.`
+          : "Enregistré."
+      );
+      setText("");
+      setExamples("");
+      router.refresh();
+    } catch {
+      pushActionNotice("error", "Connexion interrompue. Réessayez.");
+    } finally {
+      setPending(null);
     }
-    setNote(action === "import" ? `${body?.count || 0} exemples enregistrés. Ils règlent le ton, pas les faits.` : "Enregistré.");
-    setText("");
-    setExamples("");
-    router.refresh();
   }
 
   return (
@@ -61,8 +74,8 @@ export function ConciergeKnowledgeDesk({ pendingMigration }: { pendingMigration:
           placeholder="Texte que le Concierge peut citer"
           className="w-full rounded-2xl border border-[var(--border)] px-3 py-2 text-sm"
         />
-        <button type="submit" className="admin-af-btn admin-tap rounded-full px-4 py-2 text-sm">
-          Enregistrer
+        <button type="submit" disabled={pending !== null} className="admin-af-btn admin-tap min-h-11 rounded-full px-4 py-2 text-sm disabled:opacity-50">
+          {pending === "save" ? "Enregistrement…" : "Enregistrer"}
         </button>
       </form>
       <form
@@ -82,15 +95,19 @@ export function ConciergeKnowledgeDesk({ pendingMigration }: { pendingMigration:
           className="w-full rounded-2xl border border-[var(--border)] px-3 py-2 text-sm"
         />
         <div className="flex flex-wrap gap-2">
-          <button type="submit" className="admin-af-btn admin-tap rounded-full px-4 py-2 text-sm">
-            Importer
+          <button type="submit" disabled={pending !== null} className="admin-af-btn admin-tap min-h-11 rounded-full px-4 py-2 text-sm disabled:opacity-50">
+            {pending === "import" ? "Import…" : "Importer"}
           </button>
-          <button type="button" className="admin-af-btn admin-tap rounded-full px-4 py-2 text-sm" onClick={() => void post("seed", {})}>
-            Charger les textes du dépôt
+          <button
+            type="button"
+            disabled={pending !== null}
+            className="admin-af-btn admin-tap min-h-11 rounded-full px-4 py-2 text-sm disabled:opacity-50"
+            onClick={() => void post("seed", {})}
+          >
+            {pending === "seed" ? "Chargement…" : "Charger les textes du dépôt"}
           </button>
         </div>
       </form>
-      {note ? <p className="text-sm text-muted">{note}</p> : null}
     </div>
   );
 }
