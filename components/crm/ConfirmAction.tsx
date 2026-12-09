@@ -99,6 +99,7 @@ export function ConfirmAction({
       const message = outcomeError(await onConfirm());
       if (message) {
         setError(message);
+        pushActionNotice("error", message);
         return;
       }
       setArmed(false);
