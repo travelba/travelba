@@ -23,6 +23,7 @@ import { routeMailExtract, type ImportTask } from "@/lib/crm/import-routing";
 import { importTitleGuard, TITLE_REVIEW_MARK } from "@/lib/crm/import-title";
 import { bookingCurrencyFromReview } from "@/lib/crm/stay-currency";
 import { supersedeUpdate } from "@/lib/crm/item-succession";
+import { leSellingIsSet } from "@/lib/crm/le-hotel-price";
 import { parseMoney } from "@/lib/crm/money";
 import { extractBookingFromFiles } from "@/lib/crm/ingest-file";
 import {
@@ -209,7 +210,7 @@ export function matchCustomerId(
 }
 
 const FORBIDDEN_DETAIL_KEY =
-  /cancel|annul|franchise|cgv|net_rate|net_price|supplier_net|penalit/i;
+  /cancel|annul|franchise|cgv|net_rate|net_price|penalit/i;
 
 function cleanDetails(details: BookingExtract["items"][number]["details"] | undefined) {
   const raw = details || {};
@@ -356,6 +357,8 @@ async function upsertItemsAndTravelers(
     recordTravelers?: { first_name?: string | null; last_name?: string | null }[];
     /** Ne pas écrire `visible_to_client`. Une carte nouvelle reste masquée. */
     freezeClientVisibility?: boolean;
+    /** Little Emperors : remplir un prix de vente vide, ou l’écraser si `force`. */
+    leSelling?: "fill" | "force";
   }
 ) {
   const remaining = [...existingItems];
@@ -442,6 +445,19 @@ async function upsertItemsAndTravelers(
     if (match && isServiceKind(kind) && !confirmationRef) {
       confirmationRef = emptyToNull(match.confirmation_ref);
     }
+    const incomingAmount = parseMoney(item.amount);
+    const currentAmount = match ? parseMoney(match.amount) : null;
+    const currentDetails =
+      match?.details && typeof match.details === "object" && !Array.isArray(match.details)
+        ? (match.details as Record<string, unknown>)
+        : null;
+    const sellingLocked =
+      opts?.leSelling !== "force" &&
+      leSellingIsSet({ amount: currentAmount, details: currentDetails });
+    if (opts?.leSelling && sellingLocked) {
+      delete details.document_amount;
+      delete details.document_currency;
+    }
     const serviceDetails =
       match && isServiceKind(kind)
         ? mergeFilledDetails(
@@ -451,25 +467,29 @@ async function upsertItemsAndTravelers(
             details
           )
         : details;
-    const incomingAmount = parseMoney(item.amount);
     const replacing =
       !match && opts?.replacements
         ? opts.replacements.find((row) => row.kind === kind && !consumedReplacements.has(row.itemId))
         : undefined;
     if (replacing) consumedReplacements.add(replacing.itemId);
-    const amount = opts?.keepSellingPrice
-      ? match
-        ? parseMoney(match.amount)
-        : replacing
-          ? parseMoney(replacing.amount)
-          : incomingAmount === 0
-            ? 0
-            : null
-      : incomingAmount != null
+    const amount =
+      opts?.leSelling === "force"
         ? incomingAmount
-        : match
-          ? parseMoney(match.amount)
-          : null;
+        : opts?.leSelling === "fill"
+          ? sellingLocked
+            ? currentAmount
+            : incomingAmount
+          : opts?.keepSellingPrice
+            ? match
+              ? currentAmount
+              : replacing
+                ? parseMoney(replacing.amount)
+                : incomingAmount === 0
+                  ? 0
+                  : null
+            : incomingAmount != null
+              ? incomingAmount
+              : currentAmount;
     const kept = sameBooking && match ? keptHotelStayFields(match, {
       title,
       confirmation_ref: emptyToNull(item.confirmation_ref),
@@ -822,6 +842,8 @@ export async function applyExtractToBooking(opts: {
   importTasks?: ImportTask[];
   /** Le montant du mail ne remplace pas le prix vendu. */
   keepSellingPrice?: boolean;
+  /** Little Emperors : remplir un prix de vente vide, ou l’écraser si `force`. */
+  leSelling?: "fill" | "force";
   /** Dépôt d’un billet : ne pas créer les frais de billeterie automatiques. */
   skipTicketingFee?: boolean;
   /** Rattachement automatique : voyageurs autorisés. Absent : la liste lue. Vide : personne. */
@@ -897,6 +919,7 @@ export async function applyExtractToBooking(opts: {
     opts.emailIngestId,
     {
       keepSellingPrice: opts.keepSellingPrice,
+      leSelling: opts.leSelling,
       replacements: opts.replacements,
       recordTravelers: opts.recordTravelers,
       freezeClientVisibility: opts.freezeClientVisibility,

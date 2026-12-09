@@ -3,7 +3,9 @@ import { readFileSync } from "node:fs";
 import test from "node:test";
 import type { SupabaseClient } from "@supabase/supabase-js";
 import type { BookingExtract } from "./ingest-types";
-import { importLittleEmperorsReservations, leImportBlocked } from "./le-import";
+import { quoteFromBoard } from "./eur-fx";
+import { applyStoredLePrices, importLittleEmperorsReservations, leImportBlocked, type LeImportDeps } from "./le-import";
+import type { LeBooking } from "./little-emperors";
 import { LittleEmperorsError } from "./little-emperors";
 
 const CLIENT = "11111111-1111-4111-8111-111111111111";
@@ -142,7 +144,7 @@ function harness(rows: Row[], extra: Record<string, Row[]> = {}) {
     refresh: [] as string[],
     hotels: [] as number[],
   };
-  const deps = {
+  const deps: LeImportDeps = {
     admin: db.admin,
     async persist(opts: { customerId: string; extract: BookingExtract; status: "draft" | "confirmed"; visibleToClient: boolean }) {
       calls.persist.push(opts);
@@ -209,7 +211,9 @@ test("une réservation réservée ouvre un dossier Non visible et la carte hôte
   assert.deepEqual(card?.details?.included, ["Petit-déjeuner", "Départ tardif"]);
   assert.equal(card?.details?.supplier_net, 1200);
   assert.equal(card?.details?.supplier_currency, "EUR");
-  assert.equal(card?.amount, null);
+  assert.equal(card?.details?.supplier_net_eur, 1200);
+  assert.equal(card?.amount, 1200);
+  assert.equal(card?.details?.fx_method, "eur");
   assert.equal(card?.include_in_ledger, false);
   assert.match(String(card?.confirmation_ref), /LE100/);
   assert.match(String(card?.confirmation_ref), /H998877/);
@@ -380,7 +384,7 @@ test("Con Dao n’entre pas dans le dossier Hô Chi Minh : un dossier par destin
   assert.equal(calls.persist[0].visibleToClient, false);
   assert.equal(calls.apply.length, 0);
   assert.equal(calls.persist[0].extract.items[0]?.details?.city, "Con Dao");
-  assert.equal(calls.persist[0].extract.items[0]?.amount, null);
+  assert.equal(calls.persist[0].extract.items[0]?.amount, 1200);
   assert.equal(calls.persist[0].extract.title, "Con Dao");
   assert.equal(calls.persist[0].extract.destination, "Con Dao");
   assert.doesNotMatch(calls.persist[0].extract.title || "", /Vung Tau|Hô Chi Minh/);
@@ -479,4 +483,106 @@ test("forcer importe une annulation, et le même dossier ne recrée pas la carte
   assert.equal(same.calls.persist.length, 0);
   assert.equal(same.calls.apply.length, 0);
   assert.equal(again.message, false);
+});
+
+test("l’import en AED convertit l’achat et la vente, et sans cours l’euro reste vide", async () => {
+  const board = { date: "2026-03-02", rates: { USD: 1.08 } };
+  const quote = quoteFromBoard(15496.25, "AED", "2026-03-01", board);
+  const row = stay({
+    confirmation_number: "CI66B2HU",
+    currency: "AED",
+    total_cost: "15496.25",
+    hotel_name: "Jumeirah Beach Hotel",
+    city: "Dubaï",
+    raw: { id: 11, created_at: "2026-03-01T08:00:00Z", benefits: ["Complimentary breakfast"] },
+  });
+  const converted = harness([row]);
+  converted.deps.quote = async () => quote;
+  const result = await importLittleEmperorsReservations({ ids: ["le-1"], customerId: CLIENT }, converted.deps);
+  const card = converted.calls.persist[0].extract.items[0];
+  assert.equal(card?.details?.supplier_net, 15496.25);
+  assert.equal(card?.details?.supplier_currency, "AED");
+  assert.equal(card?.details?.supplier_net_eur, quote.eur);
+  assert.equal(card?.amount, quote.eur);
+  assert.equal(card?.details?.document_amount, 15496.25);
+  assert.equal(card?.details?.document_currency, "AED");
+  assert.equal(card?.details?.fx_method, "bce_usd_peg");
+  assert.equal(result.avertissements.length, 0);
+
+  const missing = harness([row]);
+  missing.deps.quote = async () => quoteFromBoard(15496.25, "AED", "2026-03-01", null);
+  const failed = await importLittleEmperorsReservations({ ids: ["le-1"], customerId: CLIENT }, missing.deps);
+  const empty = missing.calls.persist[0].extract.items[0];
+  assert.equal(empty?.details?.supplier_net, 15496.25);
+  assert.equal(empty?.details?.supplier_net_eur, undefined);
+  assert.equal(empty?.amount, null);
+  assert.equal(empty?.details?.fx_rate, undefined);
+  assert.match(failed.avertissements[0] || "", /indisponible/);
+});
+
+test("un prix de vente déjà saisi sur la carte n’est pas remplacé", async () => {
+  const quote = quoteFromBoard(15496.25, "AED", "2026-03-01", { date: "2026-03-02", rates: { USD: 1.08 } });
+  const { db, deps } = harness([
+    stay({
+      confirmation_number: "CI66B2HU",
+      currency: "AED",
+      total_cost: "15496.25",
+      hotel_name: "Jumeirah Beach Hotel",
+      crm_booking_id: DOSSIER,
+    }),
+  ], {
+    crm_bookings: [
+      { id: DOSSIER, reference: "TB-2026-0325", customer_id: CLIENT, status: "draft", visible_to_client: false },
+    ],
+    crm_booking_items: [
+      {
+        id: "carte-hotel",
+        booking_id: DOSSIER,
+        kind: "hotel",
+        amount: 4200,
+        confirmation_ref: "CI66B2HU",
+        title: "Jumeirah Beach Hotel",
+        start_at: "2026-12-01",
+        end_at: "2026-12-04",
+        lifecycle: "active",
+        details: { hotel_name: "Jumeirah Beach Hotel", supplier_net_eur: 4000 },
+      },
+    ],
+  });
+  deps.quote = async () => quote;
+  const kept = await importLittleEmperorsReservations(
+    { ids: ["le-1"], customerId: CLIENT, dossierId: DOSSIER },
+    deps
+  );
+  assert.equal(kept.deja, true);
+  const item = db.tables.crm_booking_items.find((row) => row.id === "carte-hotel");
+  assert.equal(item?.amount, 4200);
+  const details = item?.details as Record<string, unknown>;
+  assert.equal(details.supplier_net, 15496.25);
+  assert.equal(details.supplier_net_eur, quote.eur);
+  assert.equal(details.fx_method, "bce_usd_peg");
+
+  const booking: LeBooking = {
+    id: 11,
+    hotel_id: 50,
+    hotel_name: "Jumeirah Beach Hotel",
+    city: "Dubaï",
+    address: null,
+    website: null,
+    check_in: "2026-12-01",
+    check_out: "2026-12-04",
+    state: "booked",
+    confirmation_number: "CI66B2HU",
+    total_cost: "15496.25",
+    currency: "AED",
+    is_cancellable: null,
+    cancellation_deadline: null,
+    guest_names: [],
+    cancellation_policies: [],
+    room_types: [],
+    benefits: [],
+  };
+  const forced = await applyStoredLePrices(db.admin, DOSSIER, booking, { forcePrice: true, quote });
+  assert.equal(forced.writeAmount, true);
+  assert.equal(db.tables.crm_booking_items.find((row) => row.id === "carte-hotel")?.amount, quote.eur);
 });
