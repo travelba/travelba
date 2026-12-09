@@ -79,7 +79,30 @@ export function RightsMatrix({ grid, preview = false }: { grid: RightsGrid; prev
       <BusyBar active={saving} label="Enregistrement des droits…" />
       {error ? <p className="text-sm text-[var(--admin-red)]">{error}</p> : null}
       {saved ? <p className="text-sm font-semibold text-[var(--admin-navy)]">Droits enregistrés.</p> : null}
-      <div className="overflow-x-auto">
+      <ul className="space-y-3 lg:hidden">
+        {PERMISSIONS.map((permission) => (
+          <li key={permission} className="rounded-2xl border border-[var(--border)] bg-white px-4 py-3">
+            <p className="font-semibold text-[var(--admin-navy)]">{PERMISSION_LABELS[permission]}</p>
+            <ul className="mt-2">
+              {CONFIGURABLE_ROLES.map((role) => (
+                <li key={role}>
+                  <label className="flex min-h-11 items-center justify-between gap-3 text-sm text-[var(--admin-navy)]">
+                    <span>{staffRoleLabel(role)}</span>
+                    <input
+                      type="checkbox"
+                      className="h-5 w-5 shrink-0"
+                      checked={draft[role][permission]}
+                      aria-label={`${PERMISSION_LABELS[permission]} pour ${staffRoleLabel(role)}`}
+                      onChange={() => toggle(role, permission)}
+                    />
+                  </label>
+                </li>
+              ))}
+            </ul>
+          </li>
+        ))}
+      </ul>
+      <div className="hidden overflow-x-auto lg:block">
         <table className="min-w-full text-left text-sm">
           <thead className="font-label text-[10px] font-bold uppercase tracking-[0.12em] text-muted">
             <tr>

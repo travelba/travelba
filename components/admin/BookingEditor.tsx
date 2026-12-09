@@ -1820,7 +1820,7 @@ export function BookingEditor({
           <button
             type="button"
             onClick={openRemises}
-            className="inline-flex items-center rounded-full bg-[#f8f3eb] px-3 py-1 text-sm font-semibold text-[var(--admin-navy)] ring-1 ring-[var(--admin-gold)]"
+            className="admin-tap inline-flex min-h-11 items-center rounded-full bg-[#f8f3eb] px-4 text-sm font-semibold text-[var(--admin-navy)] ring-1 ring-[var(--admin-gold)]"
           >
             {panelLines.length
               ? `${panelLines.length} remise${panelLines.length > 1 ? "s" : ""}`
@@ -1852,7 +1852,7 @@ export function BookingEditor({
             <button
               type="button"
               onClick={() => setTab("todo")}
-              className={`inline-flex items-center rounded-full px-3 py-1 text-sm font-semibold ${
+              className={`admin-tap inline-flex min-h-11 items-center rounded-full px-4 text-sm font-semibold ${
                 checkinBadge.done ? "bg-white text-[#0B192C] ring-1 ring-[#d9d1c3]" : "bg-[#0B192C] text-white"
               }`}
             >

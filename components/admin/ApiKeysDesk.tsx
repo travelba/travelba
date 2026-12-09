@@ -145,12 +145,47 @@ export function ApiKeysDesk({ keys, members }: { keys: ApiKeyRow[]; members: Api
         ) : null}
       </section>
 
-      <section className="admin-af-card overflow-x-auto rounded-3xl p-5">
+      <section className="admin-af-card rounded-3xl p-5">
         <h2 className="font-display text-lg font-bold text-[var(--admin-navy)]">Clés</h2>
         {keys.length === 0 ? (
           <p className="mt-3 text-sm text-muted">Aucune clé pour l’instant.</p>
         ) : (
-          <table className="mt-3 w-full min-w-[40rem] text-left text-sm">
+          <>
+          <ul className="mt-3 space-y-3 lg:hidden">
+            {keys.map((row) => {
+              const state = stateOf(row);
+              return (
+                <li key={row.id} className="rounded-2xl border border-[var(--border)] px-4 py-3 text-sm">
+                  <p className="font-semibold text-[var(--admin-navy)]">{row.label}</p>
+                  <p className="mt-1 font-mono text-xs">{row.prefix}</p>
+                  <p className="mt-1">
+                    {row.staffName}
+                    {row.staffRole ? <span className="text-muted"> · {staffRoleLabel(row.staffRole)}</span> : null}
+                  </p>
+                  <p className="mt-1 text-muted">Créée {formatDateTimeFr(row.createdAt)}</p>
+                  <p className="text-muted">Dernier usage {row.lastUsedAt ? formatDateTimeFr(row.lastUsedAt) : "—"}</p>
+                  <p className="mt-1 font-semibold text-[var(--admin-navy)]">{state}</p>
+                  {state === "Active" ? (
+                    <div className="mt-2">
+                      <ConfirmAction
+                        label="Révoquer"
+                        question="Révoquer cette clé ? Elle sera refusée tout de suite."
+                        confirmLabel="Révoquer"
+                        tone="danger"
+                        onConfirm={async () => {
+                          const result = await adminAction(`/api/admin/cles/${row.id}/revoquer`, { method: "POST" });
+                          if (!result.ok) return result.error || "Révocation impossible.";
+                          router.refresh();
+                        }}
+                      />
+                    </div>
+                  ) : null}
+                </li>
+              );
+            })}
+          </ul>
+          <div className="hidden overflow-x-auto lg:block">
+          <table className="mt-3 w-full text-left text-sm">
             <thead className="text-xs uppercase tracking-[0.06em] text-muted">
               <tr>
                 <th className="py-2 pr-3 font-semibold">Libellé</th>
@@ -197,6 +232,8 @@ export function ApiKeysDesk({ keys, members }: { keys: ApiKeyRow[]; members: Api
               })}
             </tbody>
           </table>
+          </div>
+          </>
         )}
       </section>
     </div>
