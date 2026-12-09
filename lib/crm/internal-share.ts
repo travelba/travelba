@@ -443,20 +443,18 @@ export async function readInternalShare(
     .maybeSingle();
   if (bookingLoad.error || !bookingLoad.data) return { state: "unavailable" };
   const booking = bookingLoad.data as Parameters<typeof internalShareCarnet>[0]["booking"];
-  const itemsLoad = await db
-    .from("crm_booking_items")
-    .select("id, booking_id, kind, title, supplier, confirmation_ref, start_at, end_at, amount, sort_order, details, visible_to_client, lifecycle, price_mode")
-    .eq("booking_id", link.booking_id);
-  if (itemsLoad.error) return { state: "unavailable" };
   const includeCosts = link.include_costs === true;
-  let costs: ShareCostInput[] = [];
-  if (includeCosts) {
-    const costLoad = await db
-      .from("crm_trip_costs")
-      .select("booking_item_id, amount_eur, state")
-      .eq("booking_id", link.booking_id);
-    if (!costLoad.error) costs = (costLoad.data || []) as ShareCostInput[];
-  }
+  const [itemsLoad, costLoad] = await Promise.all([
+    db
+      .from("crm_booking_items")
+      .select("id, booking_id, kind, title, supplier, confirmation_ref, start_at, end_at, amount, sort_order, details, visible_to_client, lifecycle, price_mode")
+      .eq("booking_id", link.booking_id),
+    includeCosts
+      ? db.from("crm_trip_costs").select("booking_item_id, amount_eur, state").eq("booking_id", link.booking_id)
+      : Promise.resolve({ data: [] as ShareCostInput[], error: null }),
+  ]);
+  if (itemsLoad.error) return { state: "unavailable" };
+  const costs = costLoad.error ? [] : ((costLoad.data || []) as ShareCostInput[]);
   return {
     state: "valid",
     carnet: internalShareCarnet({
