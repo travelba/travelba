@@ -268,7 +268,7 @@ export function StayPayment({
             ) : null}
 
             {part.canPay && part.payable && methods.length ? (
-              <div className="flex flex-wrap gap-1.5" role="radiogroup" aria-label={part.mention}>
+              <div className="flex flex-wrap gap-2" role="radiogroup" aria-label={part.mention}>
                 {methods.map((item) => {
                   const selected = open && method === item;
                   return (
@@ -278,13 +278,15 @@ export function StayPayment({
                       aria-pressed={selected}
                       disabled={busy}
                       onClick={() => void choose(part, item)}
-                      className={`inline-flex h-8 items-center rounded-full px-3 text-[12px] font-semibold ${
+                      className={`inline-flex min-h-11 items-center rounded-full px-4 text-sm font-semibold ${
+                        busy && selected ? "opacity-60 " : ""
+                      }${
                         selected
                           ? "bg-[var(--admin-navy)] text-white"
                           : "border border-[var(--admin-gold)]/55 bg-[#f8f3eb] text-[var(--admin-navy)]"
                       }`}
                     >
-                      {STAY_PAY_LABELS[item]}
+                      {busy && selected ? "Préparation…" : STAY_PAY_LABELS[item]}
                     </button>
                   );
                 })}
