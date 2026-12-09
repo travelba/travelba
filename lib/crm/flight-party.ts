@@ -1,8 +1,17 @@
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { shownPersonName } from "./identity";
 import { flightNumberParts, flightNumbersAlign, type MatchableItem } from "./item-match";
-import { isPlaceholderTraveler, namesReferToSamePerson, type PersonName } from "./person-match";
-import { passengerIsInvented, ticketNumberDigits } from "./ticket-party";
+import {
+  anyVariantMatches,
+  isPlaceholderTraveler,
+  namesReferToSamePerson,
+  stripGluedCivility,
+  travelerNameVariants,
+  type PersonName,
+  type TravelerNameContext,
+  type TravelerNameSource,
+} from "./person-match";
+import { passengerIsFareMention, passengerIsInvented, ticketNumberDigits } from "./ticket-party";
 
 /**
  * Un e-ticket Air France (et d’autres) nomme le passager sur l’e-mail,
@@ -91,10 +100,11 @@ function readPeople(value: unknown): FlightPartyPerson[] {
   for (const row of value) {
     if (!row || typeof row !== "object") continue;
     const record = row as FlightPartyPerson & { classe?: unknown; siege?: unknown; place?: unknown };
-    const first = text(record.first_name);
+    const first = stripGluedCivility(text(record.first_name)) || text(record.first_name);
     const last = text(record.last_name);
     if (!first && !last) continue;
     if (isPlaceholderTraveler(first, last)) continue;
+    if (passengerIsFareMention({ first_name: first, last_name: last })) continue;
     const ticket = ticketNumberDigits(record.ticket_number);
     people.push({
       first_name: first || null,
@@ -164,13 +174,14 @@ function personToken(value: string) {
 
 /** Un code compagnie, un titre ou un mot de mail n’est pas un passager à ajouter. */
 function rejectIncomingPassenger(person: FlightPartyPerson, source: FlightPartySource) {
-  const first = text(person.first_name);
+  const first = stripGluedCivility(text(person.first_name)) || text(person.first_name);
   const last = text(person.last_name);
   if (!first || !last) return true;
   const firstToken = personToken(first);
   const lastToken = personToken(last);
   if (!firstToken || !lastToken) return true;
   if (NOT_A_PERSON.has(firstToken) || NOT_A_PERSON.has(lastToken)) return true;
+  if (passengerIsFareMention(person)) return true;
   if (/(mr|mme|mrs)$/.test(firstToken) && firstToken.length > 3) return true;
   const airlines = new Set<string>();
   const prefix = flightNumberParts(source.flightNumber)?.prefix || "";
@@ -248,22 +259,158 @@ export function withFlightPartyPassengers<T extends MatchableItem>(items: T[], s
   });
 }
 
-/** Voyageurs du dossier absents de tout billet de ce vol. Ils ne sont pas montrés comme présents. */
-export function missingFlightTicketNames(
-  travelers: { first_name?: string | null; last_name?: string | null }[],
-  passengers: { first_name?: string | null; last_name?: string | null }[]
-) {
-  const names: string[] = [];
-  for (const traveler of travelers) {
-    const person = { first_name: text(traveler.first_name) || null, last_name: text(traveler.last_name) || null };
+/** La carte n’a aucun nom de passager lisible. Une seule ligne, pas une par voyageur. */
+export const UNREAD_PASSENGER_NAMES = "noms des passagers non lus";
+
+export type FlightTicketTraveler = TravelerNameSource;
+
+export type FlightTicketQuery = {
+  travelers: FlightTicketTraveler[];
+  passengers: { first_name?: string | null; last_name?: string | null }[];
+  partyKeys?: readonly string[] | null;
+  aliases?: TravelerNameContext | null;
+  flight?: MatchableItem | null;
+  sources?: FlightPartySource[] | null;
+};
+
+type ExpectedPerson = { label: string; variants: PersonName[] };
+
+function partyKeysOf(details: Record<string, unknown> | null | undefined) {
+  const raw = details?.party_keys;
+  if (!Array.isArray(raw)) return [];
+  return raw.map((key) => String(key || "")).filter(Boolean);
+}
+
+function keysFor(traveler: FlightTicketTraveler) {
+  const keys: string[] = [];
+  if (traveler.is_account_holder) keys.push("holder");
+  if (traveler.companion_id) keys.push(`companion:${traveler.companion_id}`);
+  if (traveler.id) keys.push(`traveler:${traveler.id}`);
+  return keys;
+}
+
+function readablePassengers(passengers: { first_name?: string | null; last_name?: string | null }[] | null | undefined) {
+  const people: PersonName[] = [];
+  for (const row of passengers || []) {
+    const person = { first_name: text(row.first_name) || null, last_name: text(row.last_name) || null };
     if (!person.first_name && !person.last_name) continue;
     if (isPlaceholderTraveler(person.first_name, person.last_name)) continue;
-    const present = passengers.some((row) =>
-      namesReferToSamePerson(person, { first_name: text(row.first_name) || null, last_name: text(row.last_name) || null })
-    );
-    if (present) continue;
-    const name = shownPersonName(person);
-    if (name && !names.includes(name)) names.push(name);
+    if (passengerIsFareMention(person)) continue;
+    people.push(person);
+  }
+  return people;
+}
+
+function coveringPassengers(flight: MatchableItem | null | undefined, sources: FlightPartySource[] | null | undefined) {
+  if (!flight || !sources) return [];
+  const people: PersonName[] = [];
+  for (const source of sources) {
+    if (!source.passengers.length || !flightPartyCovers(flight, source)) continue;
+    for (const row of source.passengers) {
+      if (passengerIsFareMention(row)) continue;
+      const person = asPerson(row);
+      if (!person.first_name && !person.last_name) continue;
+      if (isPlaceholderTraveler(person.first_name, person.last_name)) continue;
+      people.push(person);
+    }
+  }
+  return people;
+}
+
+function namedTraveler(traveler: FlightTicketTraveler) {
+  const person = { first_name: text(traveler.first_name) || null, last_name: text(traveler.last_name) || null };
+  if (!person.first_name && !person.last_name && !text(traveler.usage_name)) return false;
+  return !isPlaceholderTraveler(person.first_name, person.last_name);
+}
+
+function fallbackForKey(key: string, aliases: TravelerNameContext | null | undefined): ExpectedPerson | null {
+  if (key === "holder" && aliases?.holder) {
+    const label = shownPersonName(aliases.holder);
+    if (!label) return null;
+    return { label, variants: travelerNameVariants({ ...aliases.holder, is_account_holder: true }, aliases) };
+  }
+  if (!key.startsWith("companion:")) return null;
+  const id = key.slice("companion:".length);
+  const companion = (aliases?.companions || []).find((row) => row.id === id);
+  if (!companion) return null;
+  const label = shownPersonName(companion);
+  if (!label) return null;
+  return {
+    label,
+    variants: travelerNameVariants({ ...companion, companion_id: id }, aliases || {}),
+  };
+}
+
+/**
+ * Voyageurs attendus sur ce vol.
+ * Des party_keys : seulement les personnes cochées.
+ * Sans coche : seulement celles qu’un mail déjà rattaché nomme sur ce vol.
+ */
+function expectedOnFlight(input: FlightTicketQuery, keys: string[]): ExpectedPerson[] {
+  const aliases = input.aliases || {};
+  const travelers = (input.travelers || []).filter(namedTraveler);
+  if (keys.length) {
+    const chosen: ExpectedPerson[] = [];
+    const seen = new Set<string>();
+    for (const key of keys) {
+      const traveler = travelers.find((row) => keysFor(row).includes(key));
+      const id = traveler?.id || key;
+      if (seen.has(id)) continue;
+      if (traveler) {
+        seen.add(id);
+        const label = shownPersonName(traveler);
+        if (!label) continue;
+        chosen.push({ label, variants: travelerNameVariants(traveler, aliases) });
+        continue;
+      }
+      const fallback = fallbackForKey(key, aliases);
+      if (!fallback || seen.has(key)) continue;
+      seen.add(key);
+      chosen.push(fallback);
+    }
+    return chosen;
+  }
+  const covered = coveringPassengers(input.flight, input.sources);
+  if (!covered.length) return [];
+  const chosen: ExpectedPerson[] = [];
+  for (const traveler of travelers) {
+    const variants = travelerNameVariants(traveler, aliases);
+    if (!covered.some((row) => anyVariantMatches(variants, row))) continue;
+    const label = shownPersonName(traveler);
+    if (!label || chosen.some((row) => row.label === label)) continue;
+    chosen.push({ label, variants });
+  }
+  return chosen;
+}
+
+function absentFrom(expected: ExpectedPerson[], passengers: PersonName[]) {
+  return expected.filter((person) => !passengers.some((row) => anyVariantMatches(person.variants, row)));
+}
+
+function resolvePartyKeys(input: FlightTicketQuery) {
+  if (input.partyKeys) return input.partyKeys.map((key) => String(key || "")).filter(Boolean);
+  return partyKeysOf(input.flight?.details);
+}
+
+/**
+ * « billet manquant » seulement pour un voyageur attendu sur ce vol
+ * (coché, ou nommé par un mail qui couvre le vol) et absent sous toutes ses variantes.
+ * Aucun nom lisible : une seule ligne, pas une par voyageur du dossier.
+ */
+export function missingFlightTicketNames(input: FlightTicketQuery) {
+  const keys = resolvePartyKeys(input);
+  const readable = readablePassengers(input.passengers);
+  const expected = expectedOnFlight(input, keys);
+  if (!readable.length) {
+    const covered = coveringPassengers(input.flight, input.sources);
+    if (!covered.length) {
+      if (expected.length || keys.length || (input.travelers || []).some(namedTraveler)) return [UNREAD_PASSENGER_NAMES];
+      return [];
+    }
+  }
+  const names: string[] = [];
+  for (const person of absentFrom(expected, readable)) {
+    if (!names.includes(person.label)) names.push(person.label);
   }
   return names;
 }
@@ -346,30 +493,30 @@ export type FlightPartyShortfall = {
 export function flightPartyShortfall(
   flight: MatchableItem,
   sources: FlightPartySource[],
-  travelers: { first_name?: string | null; last_name?: string | null }[]
+  travelers: FlightTicketTraveler[],
+  options?: { partyKeys?: readonly string[] | null; aliases?: TravelerNameContext | null }
 ): FlightPartyShortfall | null {
-  const covering = sources.filter((source) => source.passengers.length && flightPartyCovers(flight, source));
-  const ticketed: string[] = [];
-  for (const traveler of travelers) {
-    const person = { first_name: text(traveler.first_name) || null, last_name: text(traveler.last_name) || null };
-    if (!person.first_name && !person.last_name) continue;
-    if (isPlaceholderTraveler(person.first_name, person.last_name)) continue;
-    const onTicket = covering.some((source) =>
-      source.passengers.some((row) => namesReferToSamePerson(person, asPerson(row)))
-    );
-    if (!onTicket) continue;
-    const name = shownPersonName(person);
-    if (name && !ticketed.includes(name)) ticketed.push(name);
-  }
-  if (!ticketed.length) return null;
-  const stored = readPeople(flight.details?.passengers);
-  const missing = ticketed.filter(
-    (name) => !stored.some((row) => namesReferToSamePerson(asPerson(row), { first_name: name.split(" ")[0] || null, last_name: name.split(" ").slice(1).join(" ") || null }) || shownPersonName(asPerson(row)) === name)
+  const expected = expectedOnFlight(
+    {
+      travelers,
+      passengers: [],
+      partyKeys: options?.partyKeys ?? partyKeysOf(flight.details),
+      aliases: options?.aliases,
+      flight,
+      sources,
+    },
+    options?.partyKeys ? options.partyKeys.map((key) => String(key || "")).filter(Boolean) : partyKeysOf(flight.details)
   );
-  const present = ticketed.length - missing.length;
-  if (present >= ticketed.length) return null;
+  const covered = coveringPassengers(flight, sources);
+  const ticketed = expected.filter((person) => covered.some((row) => anyVariantMatches(person.variants, row)));
+  if (!ticketed.length) return null;
+  const stored = readablePassengers(readPeople(flight.details?.passengers));
+  const missingPeople = absentFrom(ticketed, stored);
+  if (!missingPeople.length) return null;
+  const missing = missingPeople.map((person) => person.label);
   const cardCount = stored.length;
-  const reason = `La carte liste ${cardCount} passager${cardCount > 1 ? "s" : ""}, mais ${ticketed.length} voyageur${ticketed.length > 1 ? "s" : ""} du dossier ${ticketed.length > 1 ? "ont" : "a"} un billet pour ce vol${missing.length ? ` : ${missing.join(", ")}` : ""}.`;
+  const listed = cardCount === 0 ? "aucun passager" : `${cardCount} passager${cardCount > 1 ? "s" : ""}`;
+  const reason = `La carte liste ${listed}, mais ${ticketed.length} voyageur${ticketed.length > 1 ? "s" : ""} du dossier ${ticketed.length > 1 ? "ont" : "a"} un billet pour ce vol${missing.length ? ` : ${missing.join(", ")}` : ""}.`;
   return { stored: cardCount, ticketed: ticketed.length, missing, reason };
 }
 

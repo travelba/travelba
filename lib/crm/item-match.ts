@@ -1,7 +1,7 @@
 import { catalogNameAgrees } from "@/lib/crm/hotel-gallery";
 import { snapshotReview } from "@/lib/crm/review-doubt";
 import { namesReferToSamePerson } from "@/lib/crm/person-match";
-import { countRealTickets } from "@/lib/crm/ticket-party";
+import { countRealTickets, passengerIsFareMention } from "@/lib/crm/ticket-party";
 import type { BookingItemKind } from "@/lib/crm/types";
 
 export type MatchableItem = {
@@ -821,7 +821,7 @@ export function mergeFlightPassengers(
     if (!Array.isArray(list)) continue;
     for (const person of list) {
       const read = readPassenger(person);
-      if (!read) continue;
+      if (!read || passengerIsFareMention(read)) continue;
       const hit = rows.find((row) =>
         namesReferToSamePerson(
           { first_name: row.first_name, last_name: row.last_name },

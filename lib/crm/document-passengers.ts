@@ -1,5 +1,5 @@
 import { shownPersonName } from "./identity";
-import { ticketNumberDigits } from "./ticket-party";
+import { passengerIsFareMention, ticketNumberDigits } from "./ticket-party";
 import type { BookingExtract } from "./ingest-types";
 import {
   firstNameOnlyMatches,
@@ -256,6 +256,7 @@ export function ticketTravelerFaces(details: Record<string, unknown> | null | un
     const last = String(record.last_name || "").trim();
     if (!first && !last) continue;
     if (isPlaceholderTraveler(first, last)) continue;
+    if (passengerIsFareMention({ first_name: first, last_name: last })) continue;
     const name = shownPersonName({ first_name: first || null, last_name: last || null });
     if (!name) continue;
     let draft = drafts.find((person) => sameShownName(person.name, name));

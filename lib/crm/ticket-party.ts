@@ -1,3 +1,5 @@
+import { anyVariantMatches, foldName, travelerNameVariants } from "./person-match";
+
 /**
  * Billet électronique : un code compagnie / PNR n’est pas un passager,
  * et le nombre de billets suit les vrais numéros (13 chiffres).
@@ -75,6 +77,30 @@ export function collectTicketTokens(text: string) {
  * Passager inventé : prénom ou nom égal à un PNR / localisateur,
  * ou nom qui est le code compagnie à 2 caractères du reçu.
  */
+/** Mentions tarifaires Ethiopian, Asky, Kenya Airways : pas un passager. */
+const FARE_TOKEN = new Set([
+  "penalty",
+  "penalties",
+  "apply",
+  "nonendo",
+  "endo",
+  "nonref",
+  "nonrefundable",
+  "non",
+]);
+
+function fareTokens(value: string | null | undefined) {
+  const folded = foldName(value);
+  return folded ? folded.split(" ").filter(Boolean) : [];
+}
+
+/** « Penalties Apply », « Non-Endo », « Nonref ». Un vrai nom à côté (« Yuki Endo ») reste. */
+export function passengerIsFareMention(person: { first_name?: string | null; last_name?: string | null }) {
+  const tokens = [...fareTokens(person.first_name), ...fareTokens(person.last_name)];
+  if (!tokens.length) return false;
+  return tokens.every((token) => FARE_TOKEN.has(token));
+}
+
 export function passengerIsInvented(
   person: { first_name?: string | null; last_name?: string | null },
   locators: Set<string>,
@@ -89,7 +115,13 @@ export function passengerIsInvented(
   return false;
 }
 
-type GuardPerson = { first_name?: string | null; last_name?: string | null; ticket_number?: string | null };
+type GuardPerson = {
+  first_name?: string | null;
+  last_name?: string | null;
+  usage_name?: string | null;
+  birth_date?: string | null;
+  ticket_number?: string | null;
+};
 
 type GuardItem = {
   kind?: string | null;
@@ -134,11 +166,26 @@ function tokensOf(extract: GuardExtract) {
   return { locators, airlines };
 }
 
+function peopleOf(value: unknown): GuardPerson[] {
+  if (!Array.isArray(value)) return [];
+  const people: GuardPerson[] = [];
+  for (const row of value) {
+    if (!row || typeof row !== "object") continue;
+    const person = row as GuardPerson;
+    if (passengerIsFareMention(person)) continue;
+    people.push(person);
+  }
+  return people;
+}
+
 function hasRealTicket(extract: GuardExtract) {
   for (const item of extract.items || []) {
-    if (countRealTickets(item.details?.passengers, item.details?.ticket_numbers) != null) return true;
+    const passengers = peopleOf(item.details?.passengers);
+    if (countRealTickets(passengers, item.details?.ticket_numbers) != null) return true;
   }
-  return (extract.travelers || []).some((person) => Boolean(ticketNumberDigits(person.ticket_number)));
+  return (extract.travelers || []).some(
+    (person) => !passengerIsFareMention(person) && Boolean(ticketNumberDigits(person.ticket_number))
+  );
 }
 
 function flightNeedsReview(extract: GuardExtract) {
@@ -160,15 +207,11 @@ export function guardAutoFlightTravelers<T extends GuardExtract>(extract: T): {
   const alreadyReview = flightNeedsReview(extract);
   const { locators, airlines } = tokensOf(extract);
   const ticketed = hasRealTicket(extract);
-  const ticketedNames = new Set<string>();
+  const ticketedPeople: GuardPerson[] = [];
   for (const item of extract.items || []) {
-    const passengers = item.details?.passengers;
-    if (!Array.isArray(passengers)) continue;
-    for (const row of passengers) {
-      if (!row || typeof row !== "object") continue;
-      const person = row as GuardPerson;
+    for (const person of peopleOf(item.details?.passengers)) {
       if (!ticketNumberDigits(person.ticket_number)) continue;
-      ticketedNames.add(`${compactNameToken(person.first_name)}|${compactNameToken(person.last_name)}`);
+      ticketedPeople.push(person);
     }
   }
   const held: string[] = [];
@@ -181,10 +224,21 @@ export function guardAutoFlightTravelers<T extends GuardExtract>(extract: T): {
     seen.add(key);
     held.push(`${label} (${reason})`);
   };
+  const asName = (person: GuardPerson) => ({
+    first_name: person.first_name ?? null,
+    last_name: person.last_name ?? null,
+    usage_name: person.usage_name ?? null,
+    birth_date: person.birth_date ?? null,
+  });
   const namedTicket = (person: GuardPerson) =>
-    ticketedNames.has(`${compactNameToken(person.first_name)}|${compactNameToken(person.last_name)}`);
+    ticketedPeople.some(
+      (row) =>
+        anyVariantMatches(travelerNameVariants(person, {}), asName(row)) ||
+        anyVariantMatches(travelerNameVariants(row, {}), asName(person))
+    );
   const keep = (person: GuardPerson) => {
     if (!personLabel(person)) return false;
+    if (passengerIsFareMention(person)) return false;
     if (passengerIsInvented(person, locators, airlines)) {
       hold(person, "référence compagnie");
       return false;

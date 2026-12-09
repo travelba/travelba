@@ -15,7 +15,14 @@ import {
 import type { BookingExtract } from "@/lib/crm/ingest-types";
 import { readDocumentAmount } from "@/lib/crm/booking-issues";
 import { ticketTravelerFaces } from "@/lib/crm/document-passengers";
-import { flightPassengerDetails, flightPartyShortfall, missingFlightTicketNames, type FlightPartySource } from "@/lib/crm/flight-party";
+import {
+  flightPassengerDetails,
+  flightPartyShortfall,
+  missingFlightTicketNames,
+  UNREAD_PASSENGER_NAMES,
+  type FlightPartySource,
+} from "@/lib/crm/flight-party";
+import type { TravelerNameContext } from "@/lib/crm/person-match";
 import { TravelerChips } from "@/components/crm/TravelerChips";
 import {
   cardHiddenFromClient,
@@ -50,7 +57,7 @@ import { STAY_CURRENCIES } from "@/lib/crm/stay-currency";
 import { documentMoney, leStayAmount, printedStayAmount } from "@/lib/crm/hotel-arrival";
 import { HotelChecklistGlance, HotelDesk } from "@/components/admin/HotelDesk";
 import { ProposedDuplicates } from "@/components/admin/ProposedDuplicates";
-import type { CrmBookingTraveler, CrmHotelArrival, CrmHotelMessage, CrmHotelRequest, CrmHotelThreadMessage, CrmTravelDocument } from "@/lib/crm/types";
+import type { CrmBookingTraveler, CrmCompanion, CrmHotelArrival, CrmHotelMessage, CrmHotelRequest, CrmHotelThreadMessage, CrmTravelDocument } from "@/lib/crm/types";
 import { MovePieceButton } from "@/components/admin/MovePieceButton";
 import { FilePreviewGrid } from "@/components/crm/FilePreview";
 import { attachmentPreviews } from "@/lib/crm/preview-files";
@@ -160,6 +167,15 @@ function toDraft(item: CrmBookingItem): ItemDraft {
     include_in_ledger: Boolean(item.include_in_ledger),
     details: item.details || {},
   };
+}
+
+function missingTicketCopy(names: string[]) {
+  if (!names.length) return "";
+  if (names.length === 1 && names[0] === UNREAD_PASSENGER_NAMES) return UNREAD_PASSENGER_NAMES;
+  return names
+    .filter((name) => name !== UNREAD_PASSENGER_NAMES)
+    .map((name) => `billet manquant pour ${name}`)
+    .join(" · ");
 }
 
 function stayCards(list: CrmBookingItem[]) {
@@ -321,6 +337,7 @@ export function BookingItemsPanel({
   hotelSignatory = "",
   today = "",
   travelers = [],
+  companions = [],
   identityDocs = [],
   holder = null,
   arrivals = [],
@@ -359,8 +376,9 @@ export function BookingItemsPanel({
   hotelSignatory?: string;
   today?: string;
   travelers?: CrmBookingTraveler[];
+  companions?: Pick<CrmCompanion, "id" | "first_name" | "last_name" | "usage_name" | "birth_date">[];
   identityDocs?: CrmTravelDocument[];
-  holder?: { first_name: string; last_name: string } | null;
+  holder?: { first_name: string; last_name: string; usage_name?: string | null; birth_date?: string | null } | null;
   arrivals?: CrmHotelArrival[];
   leStays?: { hotel_name: string | null; check_in: string | null; total_cost: string | null; currency: string | null }[];
   attachedEmails?: {
@@ -587,6 +605,7 @@ export function BookingItemsPanel({
   }
 
   const cardRows = visibleStayCards(stayCards(rows));
+  const nameAliases: TravelerNameContext = { holder, companions, identityDocs };
   const travelerFaces = travelers.map((traveler) => ({
     id: traveler.id,
     partyKey: traveler.is_account_holder
@@ -1062,11 +1081,25 @@ export function BookingItemsPanel({
             item.kind === "flight" || item.kind === "rail"
               ? ticketTravelerFaces(flightDetails || item.details)
               : [];
+          const partyKeys = Array.isArray(item.details?.party_keys)
+            ? item.details.party_keys.map((key) => String(key || "")).filter(Boolean)
+            : [];
           const missingTickets =
             item.kind === "flight" && flightSources
-              ? missingFlightTicketNames(travelers, (flightDetails?.passengers as { first_name?: string; last_name?: string }[]) || [])
+              ? missingFlightTicketNames({
+                  travelers,
+                  passengers: (flightDetails?.passengers as { first_name?: string; last_name?: string }[]) || [],
+                  partyKeys,
+                  aliases: nameAliases,
+                  flight: item,
+                  sources: flightSources,
+                })
               : [];
-          const shortfall = item.kind === "flight" && flightSources ? flightPartyShortfall(item, flightSources, travelers) : null;
+          const shortfall =
+            item.kind === "flight" && flightSources
+              ? flightPartyShortfall(item, flightSources, travelers, { partyKeys, aliases: nameAliases })
+              : null;
+          const missingTicketLine = missingTicketCopy(missingTickets);
           const checkin = checkinByItem.get(item.id);
           const when =
             item.kind === "hotel" ? shortStayRange(item.start_at, item.end_at) : shortStayDay(item.start_at);
@@ -1237,9 +1270,9 @@ export function BookingItemsPanel({
                     {shortfall.reason}
                   </p>
                 ) : null}
-                {missingTickets.length ? (
+                {missingTicketLine ? (
                   <p className="mt-1 text-xs font-semibold text-accent" data-billet-manquant="">
-                    {missingTickets.map((name) => `billet manquant pour ${name}`).join(" · ")}
+                    {missingTicketLine}
                   </p>
                 ) : null}
                 </div>
