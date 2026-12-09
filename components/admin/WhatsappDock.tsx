@@ -235,13 +235,28 @@ export function WhatsappDock({
         })
         .catch(() => undefined);
     };
-    const timer = window.setInterval(pull, PAGE_POLL_MS.whatsappDock);
-    const onVisible = () => {
-      if (pollRunsWhileVisible(document.visibilityState)) pull();
+    let timer: number | null = null;
+    const stop = () => {
+      if (timer != null) window.clearInterval(timer);
+      timer = null;
     };
+    const start = () => {
+      stop();
+      if (!pollRunsWhileVisible(document.visibilityState)) return;
+      timer = window.setInterval(pull, PAGE_POLL_MS.whatsappDock);
+    };
+    const onVisible = () => {
+      if (!pollRunsWhileVisible(document.visibilityState)) {
+        stop();
+        return;
+      }
+      pull();
+      start();
+    };
+    start();
     document.addEventListener("visibilitychange", onVisible);
     return () => {
-      window.clearInterval(timer);
+      stop();
       document.removeEventListener("visibilitychange", onVisible);
       if (supabase && channel) void supabase.removeChannel(channel);
     };

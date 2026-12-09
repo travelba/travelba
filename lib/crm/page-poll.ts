@@ -4,11 +4,11 @@
  * Les alertes hôtel restent en arrière-plan : un écran verrouillé doit encore les voir.
  */
 export const PAGE_POLL_MS = {
-  whatsappInbox: 60_000,
-  whatsappDock: 60_000,
+  whatsappInbox: 120_000,
+  whatsappDock: 120_000,
   visaJourney: 20_000,
   etaIl: 8_000,
-  ratehawk: 15_000,
+  ratehawk: 30_000,
   esta: 20_000,
 } as const;
 

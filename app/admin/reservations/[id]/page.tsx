@@ -66,17 +66,12 @@ export default async function AdminBookingPage({ params, searchParams }: Props) 
 
   let twinNames: string[] = [];
   let discounts: DiscountLine[] | null = null;
-  try {
-    twinNames = (await listCustomerTwins(createServiceClient(), booking.customer_id)).map((twin) => twin.nom);
-  } catch {
-    twinNames = [];
-  }
-  try {
-    const loaded = await loadDiscountLines([booking.id]);
-    discounts = loaded ? loaded.get(booking.id) || [] : null;
-  } catch {
-    discounts = null;
-  }
+  const [twinList, discountMap] = await Promise.all([
+    listCustomerTwins(createServiceClient(), booking.customer_id).catch(() => []),
+    loadDiscountLines([booking.id]).catch(() => null),
+  ]);
+  twinNames = twinList.map((twin) => twin.nom);
+  discounts = discountMap ? discountMap.get(booking.id) || [] : null;
 
   return (
     <BookingEditor

@@ -268,7 +268,7 @@ export function RatehawkDesk({
 
   useEffect(() => {
     if (!orderId || orderStatus !== "in_progress") return;
-    let stop = false;
+    let cancelled = false;
     const pull = async () => {
       if (!pollRunsWhileVisible(document.visibilityState)) return;
       const response = await fetch("/api/admin/ratehawk/status", {
@@ -277,7 +277,7 @@ export function RatehawkDesk({
         body: JSON.stringify({ partner_order_id: orderId }),
       });
       const payload = (await response.json()) as { status?: string; reason?: string | null; error?: string };
-      if (stop) return;
+      if (cancelled) return;
       if (payload.status) setOrderStatus(payload.status);
       setOrderReason(payload.reason || payload.error || null);
       if (payload.status && payload.status !== "in_progress") {
@@ -286,14 +286,29 @@ export function RatehawkDesk({
         if (body.orders) setList(body.orders);
       }
     };
-    const timer = setInterval(() => void pull(), PAGE_POLL_MS.ratehawk);
-    const onVisible = () => {
-      if (pollRunsWhileVisible(document.visibilityState)) void pull();
+    let timer: number | null = null;
+    const stopTimer = () => {
+      if (timer != null) window.clearInterval(timer);
+      timer = null;
     };
+    const start = () => {
+      stopTimer();
+      if (!pollRunsWhileVisible(document.visibilityState)) return;
+      timer = window.setInterval(() => void pull(), PAGE_POLL_MS.ratehawk);
+    };
+    const onVisible = () => {
+      if (!pollRunsWhileVisible(document.visibilityState)) {
+        stopTimer();
+        return;
+      }
+      void pull();
+      start();
+    };
+    start();
     document.addEventListener("visibilitychange", onVisible);
     return () => {
-      stop = true;
-      clearInterval(timer);
+      cancelled = true;
+      stopTimer();
       document.removeEventListener("visibilitychange", onVisible);
     };
   }, [orderId, orderStatus]);
