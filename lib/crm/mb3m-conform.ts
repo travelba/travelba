@@ -1062,7 +1062,9 @@ export function mb3mStandardGuardReason(line: Mb3mAccountLine): string | null {
   if (line.held || line.rollup || line.agencyProvider || line.customCode) return null;
   const label = (line.label || "sans libellé").trim();
   if (line.activityId == null) return `Ligne « ${label} » sans activité MB3M.`;
-  if (line.purchaseMissing) return `Ligne « ${label} » : prix d'achat manquant.`;
+  if (line.purchaseMissing) {
+    return `Ligne « ${label} » : prix d'achat manquant. Renseignez le prix d'achat (supplier_net_eur), ou pointez un débit Pliant.`;
+  }
   if (mb3mIsAgencyProviderId(line.providerId)) return `Ligne « ${label} » : le fournisseur ne peut pas être l’agence.`;
   if (!mb3mIsVerifiedProviderId(line.providerId)) return `Ligne « ${label} » sans fournisseur MB3M.`;
   return null;

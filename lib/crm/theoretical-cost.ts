@@ -43,6 +43,7 @@ function currencyOf(value: unknown) {
  * Puis `prix_achat_sncf`, en euros.
  * Puis `supplier_net` ou `document_amount` : en euros tels quels, sinon convertis avec le tableau BCE fourni.
  * Sans tableau, une devise étrangère ne devient pas un coût : aucun taux n’est inventé.
+ * Un aller-retour SNCF additionne les trajets du même PNR ou du même billet (`railGroupPurchaseEur`).
  * Un débit Pliant déjà pointé reste prioritaire : ce n’est pas cette fonction qui le rattache.
  */
 export function cardTheoreticalCostEur(details: Record<string, unknown> | null | undefined, board?: FxBoard | null) {
@@ -54,6 +55,90 @@ export function cardTheoreticalCostEur(details: Record<string, unknown> | null |
   const net = converted(positiveMoney(details.supplier_net), currencyOf(details.supplier_currency), board);
   if (net != null) return net;
   return converted(positiveMoney(details.document_amount), currencyOf(details.document_currency), board);
+}
+
+export type PurchaseCard = {
+  id?: string | null;
+  kind?: string | null;
+  confirmation_ref?: string | null;
+  details?: Record<string, unknown> | null;
+};
+
+function isRailPurchase(card: PurchaseCard) {
+  const kind = (card.kind || "").trim().toLowerCase();
+  if (kind === "rail" || kind === "train") return true;
+  return positiveMoney(card.details?.prix_achat_sncf) != null;
+}
+
+function pnrsOf(card: PurchaseCard) {
+  const details = card.details || {};
+  const raw = [card.confirmation_ref, details.pnr, details.record_locator];
+  return new Set(
+    raw.flatMap((value) =>
+      String(value || "")
+        .toUpperCase()
+        .split(/[;,/\s]+/)
+        .map((part) => part.trim())
+        .filter((part) => part.length >= 5)
+    )
+  );
+}
+
+function ticketsOf(card: PurchaseCard) {
+  const details = card.details || {};
+  const raw = details.ticket_numbers ?? details.tickets ?? details.ticket_number ?? details.e_ticket;
+  const list = Array.isArray(raw) ? raw : raw ? [raw] : [];
+  return new Set(
+    list
+      .map((value) => String(value).replace(/\D/g, ""))
+      .filter((digits) => digits.length >= 10)
+      .map((digits) => digits.slice(-10))
+  );
+}
+
+/** Même PNR ou même billet, entre deux cartes train. */
+export function sharesRailTrip(left: PurchaseCard, right: PurchaseCard) {
+  if (!isRailPurchase(left) || !isRailPurchase(right)) return false;
+  const leftPnrs = pnrsOf(left);
+  for (const pnr of pnrsOf(right)) if (leftPnrs.has(pnr)) return true;
+  const leftTickets = ticketsOf(left);
+  for (const ticket of ticketsOf(right)) if (leftTickets.has(ticket)) return true;
+  return false;
+}
+
+/**
+ * Coût de la carte, plus les autres trajets du même PNR ou du même billet
+ * qui n’ont pas leur propre débit. Chaque carte compte une fois.
+ */
+export function railGroupPurchaseEur(
+  card: PurchaseCard,
+  cards: PurchaseCard[],
+  billedIds: ReadonlySet<string>,
+  board?: FxBoard | null
+) {
+  const own = cardTheoreticalCostEur(card.details, board);
+  if (!isRailPurchase(card)) return own;
+  const selfId = (card.id || "").trim();
+  const seen = new Set<string>();
+  let sum = 0;
+  let any = false;
+  const members = cards.some((member) => member === card || ((member.id || "").trim() && (member.id || "").trim() === selfId))
+    ? cards
+    : [card, ...cards];
+  members.forEach((member, index) => {
+    const id = (member.id || "").trim();
+    const key = id || `#${index}`;
+    if (seen.has(key)) return;
+    const same = member === card || (id && id === selfId);
+    if (!same && !sharesRailTrip(card, member)) return;
+    if (id && id !== selfId && billedIds.has(id)) return;
+    seen.add(key);
+    const cost = cardTheoreticalCostEur(member.details, board);
+    if (cost == null) return;
+    sum = Math.round((sum + cost) * 100) / 100;
+    any = true;
+  });
+  return any ? sum : own;
 }
 
 function converted(amount: number | null, currency: string, board?: FxBoard | null) {

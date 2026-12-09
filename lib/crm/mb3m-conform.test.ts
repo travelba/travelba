@@ -994,6 +994,8 @@ describe("petits frais, prix d’achat et train", () => {
     assert.equal(check.bloque, true);
     assert.match(check.message || "", /Hôtel · Hotel Royal/);
     assert.match(check.message || "", /prix d'achat manquant/);
+    assert.match(check.message || "", /supplier_net_eur/);
+    assert.match(check.message || "", /débit Pliant/);
     assert.throws(() => assertMb3mSend(check, true), Mb3mSendBlocked);
     const fee: Mb3mAccountLine = {
       transactionId: "fee",

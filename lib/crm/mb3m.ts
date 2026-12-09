@@ -1577,18 +1577,18 @@ export type Mb3mRemoteInvoice = {
   lineRefs?: string[];
 };
 
+/** Corps accepté par IPieceService : PieceGetRequest, avec les lignes. PieceGetInvoiceRequest répond 500. */
+export function mb3mPieceGetRequest(number: string) {
+  return `<PieceGetRequest xmlns="http://schemas.mb3m.fr/Partners" xmlns:i="http://www.w3.org/2001/XMLSchema-instance">${tag("Number", number.trim())}<Options><IncludeLines>true</IncludeLines></Options></PieceGetRequest>`;
+}
+
 /** Détail d’une facture : PNR (`RefCommand`), billets (`RefPiece`), activité, voyageurs. */
 export async function mb3mGetInvoice(number: string, fetchImpl?: FetchImpl): Promise<Mb3mRemoteInvoice> {
   const pieceNumber = number.trim();
+  const inner = mb3mPieceGetRequest(pieceNumber);
   const attempts = [
-    {
-      action: "Get",
-      inner: `<PieceGetRequest xmlns="http://schemas.mb3m.fr/Partners" xmlns:i="http://www.w3.org/2001/XMLSchema-instance">${tag("Number", pieceNumber)}</PieceGetRequest>`,
-    },
-    {
-      action: "GetInvoice",
-      inner: `<PieceGetInvoiceRequest xmlns="http://schemas.mb3m.fr/Partners" xmlns:i="http://www.w3.org/2001/XMLSchema-instance">${tag("Number", pieceNumber)}</PieceGetInvoiceRequest>`,
-    },
+    { action: "Get", inner },
+    { action: "GetInvoice", inner },
   ];
   let xml = "";
   let last: unknown;

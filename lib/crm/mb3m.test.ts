@@ -41,6 +41,7 @@ import {
   mb3mLettrageFromXml,
   mb3mReadLettrage,
   mb3mGetInvoice,
+  mb3mPieceGetRequest,
   MB3M_PAYMENT_MODES,
   mb3mPaymentAccount,
   mb3mPaymentReference,
@@ -1492,6 +1493,8 @@ describe("règlements MB3M", () => {
     assert.deepEqual(paged.map((piece) => piece.number), ["11", "12"]);
     const invoice = await mb3mGetInvoice("3001", async (_url, init) => {
       assert.equal(new Headers(init?.headers).get("SOAPAction"), '"http://schemas.mb3m.fr/Partners/IPieceService/Get"');
+      assert.equal(String(init?.body).includes(mb3mPieceGetRequest("3001")), true);
+      assert.equal(String(init?.body).includes("PieceGetInvoiceRequest"), false);
       return new Response(
         `<GetInvoiceResponse><ResultCode>1</ResultCode><Invoice><Number>3001</Number><RefCommand>ABC12</RefCommand><Date>2026-11-02T00:00:00</Date><Lines><InvoiceLine><ActivityId>2</ActivityId><NetPriceTotal>400</NetPriceTotal><MarginUnit>20</MarginUnit></InvoiceLine></Lines><Travelers><Traveler><Person><FirstName>Ada</FirstName><Name>Lovelace</Name></Person></Traveler></Travelers></Invoice></GetInvoiceResponse>`
       );
@@ -1556,6 +1559,9 @@ describe("règlements MB3M", () => {
     let calls = 0;
     const detail = await mb3mGetInvoice("2005", async (_url, init) => {
       calls += 1;
+      const body = String(init?.body);
+      assert.equal(body.includes(mb3mPieceGetRequest("2005")), true);
+      assert.equal(body.includes("PieceGetInvoiceRequest"), false);
       const action = String(new Headers(init?.headers).get("SOAPAction"));
       if (calls === 1) {
         assert.equal(action, '"http://schemas.mb3m.fr/Partners/IPieceService/Get"');

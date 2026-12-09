@@ -2,7 +2,7 @@ import { COMMERCIAL_DISCOUNT_LABEL, COMMERCIAL_DISCOUNT_LINE_ID, type DiscountCu
 import { MB3M_ACTIVITY, mb3mChooseActivity, type Mb3mFeeCode } from "@/lib/crm/mb3m-conform";
 import { mb3mActivityId, mb3mConfigured, mb3mRealm } from "@/lib/crm/mb3m";
 import type { FxBoard } from "@/lib/crm/eur-fx";
-import { cardTheoreticalCostEur } from "@/lib/crm/theoretical-cost";
+import { railGroupPurchaseEur, type PurchaseCard } from "@/lib/crm/theoretical-cost";
 import { isAutoTicketingExpense } from "@/lib/crm/ticketing-fee";
 
 /** Facture MB3M ouverte par compte. Le grand livre reste la source des montants. */
@@ -214,7 +214,7 @@ export function withCommercialDiscountLine(lines: Mb3mAccountLine[], euros: numb
 /** Dépenses postées du dossier, avec l’activité de chaque ligne. Le net provisoire vient du prix d’achat saisi. */
 export function mb3mDossierLines(
   rows: Mb3mLedgerRow[],
-  items: { id?: string | null; kind?: string | null; details?: Record<string, unknown> | null }[],
+  items: PurchaseItem[],
   margins?: Mb3mMarginMap | null,
   board?: FxBoard | null
 ) {
@@ -275,7 +275,7 @@ function cents(value: number) {
 
 /**
  * Net fournisseur d’une prestation, en euros.
- * Les deux existent : le plus élevé. Un seul : celui-là. Aucun : null, et l’envoi garde le plancher 0,01.
+ * Les deux existent : le plus élevé. Un seul : celui-là. Aucun : null, et l’envoi est refusé.
  * `pointedEur` null = aucun débit pointé. Zéro est un coût pointé.
  */
 export function mb3mPrestationNet(pointedEur: number | null, purchaseEur: number | null) {
@@ -286,7 +286,7 @@ export function mb3mPrestationNet(pointedEur: number | null, purchaseEur: number
   return purchase;
 }
 
-type PurchaseItem = { id?: string | null; kind?: string | null; details?: Record<string, unknown> | null };
+type PurchaseItem = PurchaseCard;
 
 /**
  * Complète la marge des coûts pointés avec le prix d’achat saisi sur la carte.
@@ -300,6 +300,12 @@ export function mb3mMarginsWithPurchase(
   board?: FxBoard | null
 ): Mb3mMarginMap | null {
   const byId = new Map(items.flatMap((item) => (item.id ? [[item.id, item] as const] : [])));
+  const billedIds = new Set<string>();
+  for (const row of rows) {
+    if (!posted(row) || !euros(row) || row.direction !== "debit") continue;
+    const itemId = row.external_id?.match(ITEM_ID)?.[1];
+    if (itemId) billedIds.add(itemId);
+  }
   const next = new Map(margins ?? []);
   let touched = false;
   for (const row of rows) {
@@ -317,7 +323,7 @@ export function mb3mMarginsWithPurchase(
     ) {
       continue;
     }
-    const purchase = cardTheoreticalCostEur(item.details, board);
+    const purchase = railGroupPurchaseEur(item, items, billedIds, board);
     const hit = next.get(row.id);
     if (!hit && purchase == null) continue;
     const amount = cents(Number(row.amount));

@@ -698,6 +698,65 @@ describe("vols déjà dans MB3M via Amadeus", () => {
     assert.notEqual(found.uid, companyUid);
   });
 
+  it("une facture MB3M illisible n’empêche pas de préparer la pièce", async () => {
+    delete process.env.VERCEL_ENV;
+    process.env.MB3M_API_USER = "agent@partner";
+    process.env.MB3M_API_PASSWORD = "secret-value";
+    const payer = "bdcec465-2222-4222-8222-222222222222";
+    const booking = "00150000-0000-4000-8000-000000000015";
+    const admin = memoryAdmin({
+      crm_bookings: [{ id: booking, customer_id: payer, payer_kind: "personal", billing_company_id: null, company_id: null }],
+      crm_billing_companies: [],
+      crm_mb3m_parties: [{ customer_id: payer, billing_company_id: null, mb3m_uid: "uid-client", realm: mb3mRealm(), company_id: null }],
+      crm_mb3m_pieces: [],
+      crm_company_members: [],
+    });
+    const bodies: string[] = [];
+    let reads = 0;
+    const plan = await readMb3mGdsPlan(admin, {
+      bookingId: booking,
+      payerId: payer,
+      billingCompanyId: null,
+      folderId: "01-0002034",
+      items: [
+        {
+          id: "11111111-2222-4333-8444-555555555555",
+          kind: "flight",
+          title: "Milan → Paris",
+          confirmation_ref: "Z3XQXV",
+          amount: 166.42,
+          details: { ticket_numbers: ["0572401425997"] },
+        },
+      ],
+      charges: [
+        {
+          id: "tx",
+          external_id: "booking:stay:item:11111111-2222-4333-8444-555555555555",
+          amount: 166.42,
+          direction: "debit",
+          kind: "booking",
+        },
+      ],
+      fetchImpl: async (_url, init) => {
+        const body = String(init?.body);
+        bodies.push(body);
+        if (body.includes("FolderFindPiecesQuery")) {
+          return new Response(
+            `<FindAllPiecesResponse><ResultCode>1</ResultCode><TotalCount>1</TotalCount><Invoice><Number>2333</Number><RefCommand></RefCommand><FolderId>01-0009999</FolderId></Invoice></FindAllPiecesResponse>`
+          );
+        }
+        reads += 1;
+        if (reads === 1) return new Response(`<Fault><faultstring>ContractFilter mismatch</faultstring></Fault>`, { status: 500 });
+        return new Response(`<Fault><faultstring>Internal Server Error</faultstring></Fault>`, { status: 500 });
+      },
+    });
+    assert.equal(bodies.some((body) => body.includes("PieceGetInvoiceRequest")), false);
+    assert.equal(bodies.some((body) => body.includes("<IncludeLines>true</IncludeLines>")), true);
+    assert.match(plan.warnings.join(" "), /n° 2333/);
+    assert.match(plan.warnings.join(" "), /n’a pas pu être lue/);
+    assert.equal(plan.covered.length, 0);
+  });
+
   it("adopte le client société avant de lire les plans Amadeus", () => {
     const source = readFileSync(new URL("./grouped-invoice-run.ts", import.meta.url), "utf8");
     const body = source.slice(source.indexOf("async function syncGroupedMb3m"), source.indexOf("async function orderedBookingIds"));

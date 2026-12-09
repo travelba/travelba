@@ -14,6 +14,7 @@ import {
   mb3mAgencyActivityId,
   mb3mChargeKind,
   mb3mDossierActivityId,
+  mb3mDossierLines,
   MB3M_ACTIVITY_LOW_COST,
   MB3M_ACTIVITY_RAIL,
   MB3M_ACTIVITY_TICKETING,
@@ -125,6 +126,59 @@ describe("facture MB3M du compte", () => {
     assert.equal(mb3mPieceStale(printed, plain), false);
     assert.equal(mb3mPieceStale(printed, costed), true);
     assert.equal(mb3mPieceStale({ transactionIds: ["a"], signature: null }, costed), false);
+  });
+
+  it("un aller-retour SNCF du même PNR a le net des deux trajets", () => {
+    const lines = mb3mDossierLines(
+      [
+        {
+          id: "tx-ar",
+          direction: "debit",
+          status: "posted",
+          currency: "EUR",
+          amount: 698,
+          label: "TGV INOUI 6941",
+          external_id: "booking:stay:item:out",
+          booking_id: "stay",
+        },
+      ],
+      [
+        { id: "out", kind: "rail", confirmation_ref: "G54RVX", details: { prix_achat_sncf: 308, pnr: "G54RVX" } },
+        { id: "ret", kind: "rail", confirmation_ref: "G54RVX", details: { prix_achat_sncf: 390, pnr: "G54RVX" } },
+      ]
+    );
+    assert.equal(lines[0]?.margin, 0);
+    assert.equal(lines[0]?.purchaseMissing, false);
+    const split = mb3mDossierLines(
+      [
+        {
+          id: "tx-out",
+          direction: "debit",
+          status: "posted",
+          currency: "EUR",
+          amount: 308,
+          label: "Aller",
+          external_id: "booking:stay:item:out",
+          booking_id: "stay",
+        },
+        {
+          id: "tx-ret",
+          direction: "debit",
+          status: "posted",
+          currency: "EUR",
+          amount: 390,
+          label: "Retour",
+          external_id: "booking:stay:item:ret",
+          booking_id: "stay",
+        },
+      ],
+      [
+        { id: "out", kind: "rail", confirmation_ref: "G54RVX", details: { prix_achat_sncf: 308 } },
+        { id: "ret", kind: "rail", confirmation_ref: "G54RVX", details: { prix_achat_sncf: 390 } },
+      ]
+    );
+    assert.equal(split.find((line) => line.transactionId === "tx-out")?.margin, 0);
+    assert.equal(split.find((line) => line.transactionId === "tx-ret")?.margin, 0);
   });
 
   it("le mode de règlement des coûts ne part pas sur la ligne MB3M : le client lirait la note", () => {

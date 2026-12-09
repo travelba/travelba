@@ -511,6 +511,7 @@ export async function readMb3mGdsPlan(
     items: FlightItem[];
     charges: FlightCharge[];
     folderId: string | null;
+    fetchImpl?: typeof fetch;
   }
 ): Promise<Mb3mGdsPlan> {
   const flights = gdsFlightsFromStay(input.items, input.charges);
@@ -539,7 +540,7 @@ export async function readMb3mGdsPlan(
   }
   let summaries;
   try {
-    summaries = await mb3mFindCustomerPieces(customerUid);
+    summaries = await mb3mFindCustomerPieces(customerUid, input.fetchImpl);
   } catch (err) {
     const message = err instanceof Error ? err.message : "lecture";
     throw new Mb3mError(`Les factures MB3M du client n’ont pas pu être lues. ${message}`, -1);
@@ -547,6 +548,7 @@ export async function readMb3mGdsPlan(
   const open = summaries.filter((piece) => !piece.cancelled);
   const wanted = new Set(pnrs);
   const byNumber = new Map(open.map((piece) => [piece.number, summaryInvoice(piece)]));
+  const readWarnings: string[] = [];
   for (const piece of open) {
     const ref = gdsPnr(piece.refCommand);
     const matched = gdsPnrList(piece.refCommand).some((pnr) => wanted.has(pnr));
@@ -554,7 +556,7 @@ export async function readMb3mGdsPlan(
     const needsDetail = !matched && (ticketWanted || (!ref && !piece.folderId && wanted.size > 0));
     if (!needsDetail) continue;
     try {
-      const detail = await mb3mGetInvoice(piece.number);
+      const detail = await mb3mGetInvoice(piece.number, input.fetchImpl);
       byNumber.set(piece.number, {
         ...detail,
         printed: detail.printed || piece.printed,
@@ -563,7 +565,7 @@ export async function readMb3mGdsPlan(
       });
     } catch (err) {
       const message = err instanceof Error ? err.message : "lecture";
-      throw new Mb3mError(`La facture MB3M n° ${piece.number} n’a pas pu être lue. ${message}`, -1);
+      readWarnings.push(`La facture MB3M n° ${piece.number} n’a pas pu être lue. ${message}`);
     }
   }
   const details = [...byNumber.values()];
@@ -588,7 +590,7 @@ export async function readMb3mGdsPlan(
     }),
     customerUid,
     folderId: input.folderId,
-    warnings: [],
+    warnings: readWarnings,
   };
 }
 
