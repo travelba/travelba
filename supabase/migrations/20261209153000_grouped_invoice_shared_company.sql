@@ -1,7 +1,19 @@
 -- Facture groupée d’une société partagée.
 -- company_id sur la facture : chaque admin la voit depuis sa fiche.
 -- company_id sur le lien MB3M : un seul client pour la société, pas un fournisseur.
--- À jouer à la main. N’écrit aucune facture et aucun client.
+-- email sur la société : une adresse stable, vide tant que l’agence ne la saisit pas.
+-- transaction_id des tranches SEPA : lisible par l’agence, pour ne pas déduire deux fois.
+-- À jouer à la main. N’écrit aucune facture, aucun e-mail et aucun client.
+
+alter table public.crm_companies
+  add column if not exists email text;
+
+comment on column public.crm_companies.email is
+  'E-mail de facturation de la société partagée. Vide : la fiche liée la plus ancienne, la même pour chaque admin.';
+
+grant select (email) on public.crm_companies to authenticated;
+
+grant select (transaction_id) on public.crm_sepa_tranches to authenticated;
 
 alter table public.crm_grouped_invoices
   add column if not exists company_id uuid references public.crm_companies (id) on delete set null;

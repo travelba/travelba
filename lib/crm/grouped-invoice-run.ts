@@ -38,6 +38,7 @@ import {
   payerKey,
   payerRefOf,
   payerWalletCredits,
+  postedGroupedAmount,
   sharedPayerId,
   type GroupedWalletCredit,
   type GroupedBookingRow,
@@ -46,6 +47,8 @@ import {
   type SharedPayerScope,
 } from "@/lib/crm/grouped-invoice";
 import {
+  groupedSepaSchedulesFromRows,
+  type SepaTrancheRow,
   sharedCompanyBillTo,
   sharedCompanyDesk,
   sharedCompanyEmail,
@@ -245,6 +248,22 @@ async function selectBookingRows(
   return withCompany;
 }
 
+async function loadSharedCompanyRows(admin: SupabaseClient, companyIds: string[]) {
+  const base = "id, legal_name, siret, vat_number, billing_address_line, billing_postal_code, billing_city, billing_country";
+  const withEmail = await admin.from("crm_companies").select(`${base}, email`).in("id", companyIds);
+  if (withEmail.error && (missingDbColumn(withEmail.error, "email") || permissionDenied(withEmail.error, "email"))) {
+    return admin.from("crm_companies").select(base).in("id", companyIds);
+  }
+  return withEmail;
+}
+
+function permissionDenied(error: DbError, column: string) {
+  const code = error?.code || "";
+  if (code !== "42501") return false;
+  const message = (error?.message || "").toLowerCase();
+  return !message || message.includes(column.toLowerCase()) || message.includes("permission denied");
+}
+
 async function loadOpenedShared(admin: SupabaseClient, customerId: string): Promise<OpenedShared[]> {
   const mine = await admin
     .from("crm_company_members")
@@ -261,12 +280,12 @@ async function loadOpenedShared(admin: SupabaseClient, customerId: string): Prom
   const companyIds = [...new Set(adminRows.map((row) => row.company_id).filter(Boolean))];
   if (!companyIds.length) return [];
   const [companies, members, links] = await Promise.all([
-    admin
-      .from("crm_companies")
-      .select("id, legal_name, siret, vat_number, billing_address_line, billing_postal_code, billing_city, billing_country")
-      .in("id", companyIds),
+    loadSharedCompanyRows(admin, companyIds),
     admin.from("crm_company_members").select("company_id, customer_id, role, left_at").in("company_id", companyIds),
-    admin.from("crm_billing_companies").select("id, customer_id, shared_company_id, billing_email").in("shared_company_id", companyIds),
+    admin
+      .from("crm_billing_companies")
+      .select("id, customer_id, shared_company_id, billing_email, created_at")
+      .in("shared_company_id", companyIds),
   ]);
   if (companies.error || members.error) return [];
   const linkRows = (links.error ? [] : links.data || []) as {
@@ -274,6 +293,7 @@ async function loadOpenedShared(admin: SupabaseClient, customerId: string): Prom
     customer_id: string;
     shared_company_id: string | null;
     billing_email: string | null;
+    created_at?: string | null;
   }[];
   const memberRows = (members.data || []) as {
     company_id: string;
@@ -300,6 +320,7 @@ async function loadOpenedShared(admin: SupabaseClient, customerId: string): Prom
     billing_postal_code: string | null;
     billing_city: string | null;
     billing_country: string | null;
+    email?: string | null;
   }[]).map((company) => {
     const companyMembers: SharedCompanyMember[] = memberRows
       .filter((row) => row.company_id === company.id)
@@ -317,6 +338,7 @@ async function loadOpenedShared(admin: SupabaseClient, customerId: string): Prom
         customerId: row.customer_id,
         sharedCompanyId: row.shared_company_id,
         email: (row.billing_email || "").trim() || null,
+        createdAt: row.created_at || null,
       }));
     const anchor = billing.find((row) => row.customerId === customerId)?.id || billing[0]?.id || null;
     const profile: SharedCompanyProfile = {
@@ -326,7 +348,7 @@ async function loadOpenedShared(admin: SupabaseClient, customerId: string): Prom
       postalCode: company.billing_postal_code,
       city: company.billing_city,
       country: company.billing_country,
-      email: sharedCompanyEmail(billing, company.id, customerId),
+      email: sharedCompanyEmail(billing, company.id, company.email),
       siret: company.siret,
       vatNumber: company.vat_number,
     };
@@ -340,7 +362,7 @@ async function loadOpenedShared(admin: SupabaseClient, customerId: string): Prom
   });
 }
 
-async function loadSchedules(admin: SupabaseClient, companyId: string, memberIds: string[]): Promise<GroupedSepaSchedule[]> {
+export async function loadSchedules(admin: SupabaseClient, companyId: string, memberIds: string[]): Promise<GroupedSepaSchedule[]> {
   const columns = "id, customer_id, company_id, payer_kind, status";
   const [byCompany, byMember] = await Promise.all([
     admin.from("crm_sepa_schedules").select(columns).eq("company_id", companyId),
@@ -356,40 +378,45 @@ async function loadSchedules(admin: SupabaseClient, companyId: string, memberIds
   }
   const ids = [...rows.keys()];
   if (!ids.length) return [];
-  const tranches = await admin
+  const trancheColumns = "id, schedule_id, position, total_count, amount, planned_on, status, transaction_id";
+  const withLink = await admin.from("crm_sepa_tranches").select(trancheColumns).in("schedule_id", ids);
+  if (!withLink.error) {
+    return groupedSepaSchedulesFromRows([...rows.values()], (withLink.data || []) as SepaTrancheRow[]);
+  }
+  if (trancheColumnDenied(withLink.error)) {
+    const viaService = await readTrancheLinks(ids);
+    if (viaService) return groupedSepaSchedulesFromRows([...rows.values()], viaService);
+  }
+  const plain = await admin
     .from("crm_sepa_tranches")
     .select("id, schedule_id, position, total_count, amount, planned_on, status")
     .in("schedule_id", ids);
-  if (tranches.error) return [];
-  const bySchedule = new Map<string, GroupedSepaSchedule["tranches"]>();
-  for (const row of (tranches.data || []) as {
-    id: string;
-    schedule_id: string;
-    position: number;
-    total_count: number;
-    amount: number | string;
-    planned_on: string;
-    status: string;
-  }[]) {
-    const list = bySchedule.get(row.schedule_id) || [];
-    list.push({
-      id: row.id,
-      position: row.position,
-      count: row.total_count,
-      amount: Number(row.amount) || 0,
-      status: row.status,
-      plannedOn: row.planned_on,
-    });
-    bySchedule.set(row.schedule_id, list);
+  if (plain.error) return [];
+  return groupedSepaSchedulesFromRows([...rows.values()], (plain.data || []) as SepaTrancheRow[]);
+}
+
+/** Lecture seule du lien tranche → crédit. Le rôle agence ne l’a pas tant que la migration n’est pas jouée. */
+async function readTrancheLinks(ids: string[]) {
+  try {
+    const { createServiceClient } = await import("@/lib/supabase/admin");
+    const service = createServiceClient();
+    const read = await service
+      .from("crm_sepa_tranches")
+      .select("id, schedule_id, position, total_count, amount, planned_on, status, transaction_id")
+      .in("schedule_id", ids);
+    if (read.error) return null;
+    return (read.data || []) as SepaTrancheRow[];
+  } catch {
+    return null;
   }
-  return [...rows.values()].map((row) => ({
-    id: row.id,
-    customerId: row.customer_id,
-    companyId: row.company_id,
-    payerKind: row.payer_kind,
-    status: row.status,
-    tranches: bySchedule.get(row.id) || [],
-  }));
+}
+
+function trancheColumnDenied(error: DbError) {
+  if (!error) return false;
+  if (missingDbColumn(error, "transaction_id")) return true;
+  const code = error.code || "";
+  if (code === "42501") return true;
+  return /permission denied/i.test(error.message || "") && /transaction_id/i.test(error.message || "");
 }
 
 async function loadSharedWallet(admin: SupabaseClient, companyId: string, memberIds: string[]) {
@@ -514,14 +541,23 @@ export async function loadGroupedDesk(admin: SupabaseClient, customerId: string)
     }
   }
   const openIds = [...byId.values()].filter((row) => !row.archived_at && row.status !== "cancelled").map((row) => row.id);
-  const [travelerRows, schedulesByCompany, walletByCompany, pieceNumbers] = await Promise.all([
+  const [travelerRows, schedulesByCompany, walletByCompany, pieceNumbers, saleDebits] = await Promise.all([
     sharedCompanies.length && openIds.length
       ? admin.from("crm_booking_travelers").select("booking_id, first_name, last_name").in("booking_id", openIds)
       : Promise.resolve({ data: [] as TravelerRow[], error: null }),
     Promise.all(sharedCompanies.map((shared) => loadSchedules(admin, shared.profile.id, [...(shared.scope.activeMemberIds || [])]))),
     Promise.all(sharedCompanies.map((shared) => loadSharedWallet(admin, shared.profile.id, [...(shared.scope.activeMemberIds || [])]))),
     bookingPieceNumbers(openIds),
+    sharedCompanies.length && openIds.length
+      ? admin
+          .from("crm_transactions")
+          .select("id, booking_id, direction, kind, status, currency, amount, label, external_id")
+          .in("booking_id", openIds)
+          .eq("direction", "debit")
+          .eq("status", "posted")
+      : Promise.resolve({ data: [] as SaleLedgerRow[], error: null }),
   ]);
+  const postedDebits = (saleDebits.error ? [] : saleDebits.data || []) as SaleLedgerRow[];
   const travelersOf = new Map<string, string[]>();
   for (const row of (travelerRows.data || []) as TravelerRow[]) {
     const name = travelerName(row);
@@ -556,7 +592,8 @@ export async function loadGroupedDesk(admin: SupabaseClient, customerId: string)
       walletByCompany[index] || [],
       pieceNumbers,
       groupedMarks,
-      travelersOf
+      travelersOf,
+      postedDebits
     );
     if (!desk) continue;
     for (const dossier of desk.dossiers) claimed.add(dossier.id);
@@ -711,7 +748,8 @@ function sharedCompanyDeskFrom(
   wallet: GroupedWalletCredit[],
   pieces: Map<string, string>,
   grouped: { bookingId: string; number: string; removed: boolean }[],
-  travelersOf: Map<string, string[]>
+  travelersOf: Map<string, string[]>,
+  debits: SaleLedgerRow[]
 ) {
   return sharedCompanyDesk({
     openedCustomerId: customerId,
@@ -732,7 +770,7 @@ function sharedCompanyDeskFrom(
       payerKind: booking.payer_kind,
       billingCompanyId: booking.billing_company_id,
       companyId: booking.company_id || null,
-      amount: Number(booking.total_amount) || 0,
+      amount: postedGroupedAmount(booking.id, debits, Number(booking.total_amount) || 0),
       commission: booking.agency_commission === true,
       currency: booking.currency,
       status: booking.status,

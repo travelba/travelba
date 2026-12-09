@@ -133,12 +133,13 @@ export function sharedPayerId(booking: SharedPayerBooking, scope?: SharedPayerSc
   const linked = booking.billing_company_id ? scope?.billingToShared?.get(booking.billing_company_id) : undefined;
   if (companyId && booking.company_id === companyId) return companyId;
   if (linked && (!companyId || linked === companyId)) return linked;
+  // Une fiche société posée, mais pas celle de cette société partagée : un autre payeur.
+  if (booking.billing_company_id) return null;
   if (!companyId || !scope?.activeMemberIds) return null;
   if (booking.payer_kind !== "company") return null;
   const owners = [booking.customer_id, booking.billing_customer_id].filter((id): id is string => Boolean(id));
   if (!owners.some((id) => scope.activeMemberIds?.has(id))) return null;
   if (booking.company_id && booking.company_id !== companyId) return null;
-  if (linked && linked !== companyId) return null;
   return companyId;
 }
 
@@ -173,6 +174,16 @@ export function groupedSaleLines(
   const sales = saleLines(visibleLedgerRows(rows), bookingId);
   if (cuts) return withCommercialDiscountSales(sales, cuts);
   return withCommercialDiscountSale(sales, discountEuros);
+}
+
+/**
+ * Montant d’un dossier sur la facture groupée : les lignes de vente postées,
+ * les mêmes que le PDF. Sans ligne postée, le montant stocké du dossier.
+ */
+export function postedGroupedAmount(bookingId: string, debits: SaleLedgerRow[], fallback: number) {
+  const lines = groupedSaleLines(bookingId, debits, 0);
+  if (!lines.length) return roundMoney(Number(fallback) || 0);
+  return roundMoney(lines.reduce((sum, line) => sum + line.sale, 0));
 }
 
 function money(amount: number) {

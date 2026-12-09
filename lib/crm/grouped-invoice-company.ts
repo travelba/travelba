@@ -41,6 +41,8 @@ export type SharedBillingLink = {
   customerId: string;
   sharedCompanyId: string | null;
   email?: string | null;
+  /** Création de la fiche, pour un repli d’e-mail stable. */
+  createdAt?: string | null;
 };
 
 export type SharedDeskBooking = {
@@ -79,6 +81,52 @@ export type GroupedSepaSchedule = {
   status: string;
   tranches: GroupedSepaTranche[];
 };
+
+/** Ligne `crm_sepa_schedules`, telle que la base la renvoie. */
+export type SepaScheduleRow = {
+  id: string;
+  customer_id: string;
+  company_id?: string | null;
+  payer_kind?: string | null;
+  status: string;
+};
+
+/** Ligne `crm_sepa_tranches`. `transaction_id` relie la tranche au crédit du grand livre. */
+export type SepaTrancheRow = {
+  id: string;
+  schedule_id: string;
+  position: number;
+  total_count: number;
+  amount: number | string;
+  planned_on: string;
+  status: string;
+  transaction_id?: string | null;
+};
+
+export function groupedSepaSchedulesFromRows(schedules: SepaScheduleRow[], tranches: SepaTrancheRow[]): GroupedSepaSchedule[] {
+  const bySchedule = new Map<string, GroupedSepaSchedule["tranches"]>();
+  for (const row of tranches) {
+    const list = bySchedule.get(row.schedule_id) || [];
+    list.push({
+      id: row.id,
+      position: row.position,
+      count: row.total_count,
+      amount: Number(row.amount) || 0,
+      status: row.status,
+      plannedOn: row.planned_on,
+      transactionId: (row.transaction_id || "").trim() || null,
+    });
+    bySchedule.set(row.schedule_id, list);
+  }
+  return schedules.map((row) => ({
+    id: row.id,
+    customerId: row.customer_id,
+    companyId: row.company_id || null,
+    payerKind: row.payer_kind || null,
+    status: row.status,
+    tranches: bySchedule.get(row.id) || [],
+  }));
+}
 
 const PLAN_STATUSES = new Set(["encaissee", "en_cours", "attente"]);
 
@@ -136,14 +184,18 @@ export function sharedCompanyBillTo(company: SharedCompanyProfile) {
   return { label: (company.legalName || "").trim() || "Société", lines };
 }
 
-/** E-mail : la société partagée n’a pas de colonne e-mail. On prend celui des fiches liées. */
-export function sharedCompanyEmail(links: SharedBillingLink[], companyId: string, openedCustomerId: string) {
-  const own = links.find(
-    (link) => link.sharedCompanyId === companyId && link.customerId === openedCustomerId && (link.email || "").trim()
-  );
-  if (own?.email) return own.email.trim();
-  const any = links.find((link) => link.sharedCompanyId === companyId && (link.email || "").trim());
-  return any?.email?.trim() || null;
+/**
+ * E-mail du payeur société. D’abord `crm_companies.email`.
+ * Sinon la fiche liée la plus ancienne, la même quel que soit l’admin qui ouvre.
+ */
+export function sharedCompanyEmail(links: SharedBillingLink[], companyId: string, companyEmail?: string | null) {
+  const direct = (companyEmail || "").trim();
+  if (direct) return direct;
+  const linked = links
+    .filter((link) => link.sharedCompanyId === companyId && (link.email || "").trim())
+    .slice()
+    .sort((left, right) => (left.createdAt || "").localeCompare(right.createdAt || "") || left.id.localeCompare(right.id));
+  return linked[0]?.email?.trim() || null;
 }
 
 export function scheduleForSharedCompany(
@@ -336,7 +388,10 @@ export function sharedCompanyDesk(input: {
     wallet: input.wallet,
   });
   const raw = roundMoney(total - deposits.deduction);
-  const bill = sharedCompanyBillTo({ ...input.company, email: input.company.email || sharedCompanyEmail(input.links, input.company.id, input.openedCustomerId) });
+  const bill = sharedCompanyBillTo({
+    ...input.company,
+    email: sharedCompanyEmail(input.links, input.company.id, input.company.email),
+  });
   return {
     scope,
     label: bill.label,

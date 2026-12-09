@@ -1,18 +1,24 @@
 import assert from "node:assert/strict";
 import test from "node:test";
+import { readFileSync } from "node:fs";
 import {
   assertGroupedSelection,
   groupedBookingRefusal,
   groupedInvoiceDocument,
+  postedGroupedAmount,
   samePayer,
+  sharedPayerId,
   type GroupedBookingRow,
 } from "./grouped-invoice";
 import {
   sharedCompanyBillTo,
   sharedCompanyDesk,
+  sharedCompanyEmail,
   type GroupedSepaSchedule,
   type SharedDeskBooking,
 } from "./grouped-invoice-company";
+import { loadSchedules } from "./grouped-invoice-run";
+import type { SaleLedgerRow } from "./trip-costs";
 import { GROUPED_INVOICE_MB3M_CALLS, emitGroupedMb3mPiece, type GroupedMb3mDeps } from "./grouped-invoice-mb3m";
 import type { Mb3mInvoiceContext } from "./mb3m-invoice";
 
@@ -427,4 +433,253 @@ test("MB3M crée un seul client au nom de la société, et ne remplace pas une p
   assert.equal(lettered.number, "4542");
   assert.match(lettered.avertissement || "", /pas remplacée/);
   assert.equal(drafts.length, 1);
+});
+
+const COLLECTED = "b16b67ea-1111-4111-8111-111111111111";
+const LEDGER = 25146.31;
+
+test("la tranche encaissée n’est pas déduite deux fois quand transaction_id vient du chargement", async () => {
+  const scheduleId = "ccccccc1-cccc-4ccc-8ccc-ccccccccccc1";
+  const selects: string[] = [];
+  function chain(table: string) {
+    const api = {
+      select(columns: string) {
+        selects.push(`${table} ${columns}`);
+        return api;
+      },
+      eq() {
+        return api;
+      },
+      in() {
+        return api;
+      },
+      then(resolve: (value: { data: unknown[]; error: null }) => unknown, reject?: (reason: unknown) => unknown) {
+        const data =
+          table === "crm_sepa_tranches"
+            ? [
+                {
+                  id: "aaaaaaa1-aaaa-4aaa-8aaa-aaaaaaaaaaa1",
+                  schedule_id: scheduleId,
+                  position: 1,
+                  total_count: 3,
+                  amount: 10000,
+                  planned_on: "2026-11-30",
+                  status: "encaissee",
+                  transaction_id: COLLECTED,
+                },
+                {
+                  id: "aaaaaaa2-aaaa-4aaa-8aaa-aaaaaaaaaaa2",
+                  schedule_id: scheduleId,
+                  position: 2,
+                  total_count: 3,
+                  amount: 10000,
+                  planned_on: "2026-12-07",
+                  status: "en_cours",
+                  transaction_id: null,
+                },
+                {
+                  id: "aaaaaaa3-aaaa-4aaa-8aaa-aaaaaaaaaaa3",
+                  schedule_id: scheduleId,
+                  position: 3,
+                  total_count: 3,
+                  amount: 2139.88,
+                  planned_on: "2026-12-14",
+                  status: "attente",
+                  transaction_id: null,
+                },
+              ]
+            : [
+                {
+                  id: scheduleId,
+                  customer_id: JONATHAN,
+                  company_id: null,
+                  payer_kind: "company",
+                  status: "active",
+                },
+              ];
+        return Promise.resolve({ data, error: null as null }).then(resolve, reject);
+      },
+    };
+    return api;
+  }
+  const loaded = await loadSchedules({ from: (table: string) => chain(table) } as never, COMPANY, [JONATHAN]);
+  assert.match(selects.join("\n"), /transaction_id/);
+  assert.equal(loaded[0]?.tranches.find((row) => row.position === 1)?.transactionId, COLLECTED);
+  const desk = sharedCompanyDesk({
+    openedCustomerId: BENJAMIN,
+    company: { ...COMPANY_ROW, email: null },
+    members: MEMBERS,
+    links: LINKS,
+    bookings: [
+      deskBooking(
+        { ref: "0272", amount: LEDGER, owner: BENJAMIN, billing: BILL_B, travelers: ["Benjamin Salomon Amar"] },
+        { amount: LEDGER }
+      ),
+    ],
+    schedules: loaded,
+    wallet: [
+      {
+        id: COLLECTED,
+        booking_id: null,
+        customer_id: JONATHAN,
+        payer_kind: "company",
+        external_id: "pi_collected",
+        direction: "credit",
+        status: "posted",
+        currency: "EUR",
+        amount: 10000,
+        label: "Prélèvement SEPA",
+        occurred_on: "2026-11-30",
+      },
+    ],
+  });
+  assert.ok(desk);
+  assert.equal(desk.total, LEDGER);
+  assert.equal(desk.deduction, 22139.88);
+  assert.equal(desk.reste, 3006.43);
+  assert.equal(desk.wallet.length, 0);
+  const doc = groupedInvoiceDocument({
+    number: "FG-2026-0012",
+    billTo: desk.billTo,
+    payerLabel: desk.label,
+    sections: [
+      {
+        bookingId: bookingId("0272"),
+        reference: "TB-2026-0272",
+        destination: "Séjour",
+        dates: "",
+        travelers: [],
+        commission: false,
+        lines: [{ label: "Séjour", amount: LEDGER }],
+        payments: [],
+      },
+    ],
+    schedulePayments: desk.schedulePayments,
+    walletCredits: desk.wallet,
+  });
+  assert.equal(doc.total, 25146.31);
+  assert.equal(doc.paid, 22139.88);
+  assert.equal(doc.balance, 3006.43);
+  assert.equal(doc.walletPayments.length, 0);
+});
+
+test("l’e-mail de la société est stable, puis celui de la fiche liée la plus ancienne", () => {
+  const links = [
+    {
+      id: BILL_B,
+      customerId: BENJAMIN,
+      sharedCompanyId: COMPANY,
+      email: "ben@johndalia.com",
+      createdAt: "2026-03-01T00:00:00.000Z",
+    },
+    {
+      id: BILL_J,
+      customerId: JONATHAN,
+      sharedCompanyId: COMPANY,
+      email: "john@johndalia.com",
+      createdAt: "2026-01-15T00:00:00.000Z",
+    },
+  ];
+  assert.equal(sharedCompanyEmail(links, COMPANY, "factures@johndalia.com"), "factures@johndalia.com");
+  assert.equal(sharedCompanyEmail(links, COMPANY, "  "), "john@johndalia.com");
+  assert.equal(sharedCompanyEmail(links, COMPANY, null), "john@johndalia.com");
+  const fromBenjamin = sharedCompanyDesk({
+    openedCustomerId: BENJAMIN,
+    company: { ...COMPANY_ROW, email: null },
+    members: MEMBERS,
+    links,
+    bookings: [deskBooking(DOSSIERS[0]), deskBooking(DOSSIERS[4])],
+    schedules: [],
+    wallet: [],
+  });
+  const fromJonathan = sharedCompanyDesk({
+    openedCustomerId: JONATHAN,
+    company: { ...COMPANY_ROW, email: null },
+    members: MEMBERS,
+    links,
+    bookings: [deskBooking(DOSSIERS[0]), deskBooking(DOSSIERS[4])],
+    schedules: [],
+    wallet: [],
+  });
+  assert.equal(fromBenjamin?.billTo.includes("john@johndalia.com"), true);
+  assert.equal(fromBenjamin?.billTo.includes("ben@johndalia.com"), false);
+  assert.deepEqual(fromBenjamin?.billTo, fromJonathan?.billTo);
+});
+
+test("le montant affiché suit les débits postés, et retombe sur le total du dossier sans ligne", () => {
+  const booking = bookingId("0272");
+  const stay: SaleLedgerRow = {
+    id: "d-stay",
+    booking_id: booking,
+    direction: "debit",
+    kind: "booking",
+    status: "posted",
+    currency: "EUR",
+    amount: 23139.52,
+    label: "Séjour",
+    external_id: `booking:${booking}:item:aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa`,
+  };
+  const fees: SaleLedgerRow = {
+    id: "d-fee",
+    booking_id: booking,
+    direction: "debit",
+    kind: "adjustment",
+    status: "posted",
+    currency: "EUR",
+    amount: 2006.79,
+    label: "Frais",
+    external_id: `booking:${booking}:agency-commission`,
+  };
+  assert.equal(postedGroupedAmount(booking, [stay, fees], 23139.52), 25146.31);
+  assert.equal(postedGroupedAmount(bookingId("0318"), [], 648.59), 648.59);
+  const source = readFileSync(new URL("./grouped-invoice-run.ts", import.meta.url), "utf8");
+  assert.match(source, /postedGroupedAmount\(booking\.id/);
+});
+
+test("une fiche société non liée à la société partagée n’y rattache pas le dossier", () => {
+  const scope = {
+    companyId: COMPANY,
+    billingToShared: new Map([[BILL_B, COMPANY]]),
+    activeMemberIds: new Set([BENJAMIN, JONATHAN]),
+  };
+  const other = "99999999-9999-4999-8999-999999999999";
+  assert.equal(
+    sharedPayerId(
+      {
+        company_id: null,
+        billing_company_id: other,
+        payer_kind: "company",
+        customer_id: JONATHAN,
+        billing_customer_id: JONATHAN,
+      },
+      scope
+    ),
+    null
+  );
+  assert.equal(
+    sharedPayerId(
+      {
+        company_id: null,
+        billing_company_id: null,
+        payer_kind: "company",
+        customer_id: JONATHAN,
+        billing_customer_id: JONATHAN,
+      },
+      scope
+    ),
+    COMPANY
+  );
+  assert.equal(
+    sharedPayerId(
+      {
+        company_id: null,
+        billing_company_id: BILL_B,
+        payer_kind: "company",
+        customer_id: BENJAMIN,
+        billing_customer_id: BENJAMIN,
+      },
+      scope
+    ),
+    COMPANY
+  );
 });
