@@ -2,7 +2,7 @@ import type { SupabaseClient } from "@supabase/supabase-js";
 import { BookingIssuesError } from "@/lib/crm/booking-issues";
 import { confirmationRefsAlign } from "@/lib/crm/email-match";
 import { assignLeIncluded, leRoomLabels } from "@/lib/crm/le-included";
-import { leBookingExtract } from "@/lib/crm/little-emperors-match";
+import { leBookingExtract, leItemsForHotelStamp } from "@/lib/crm/little-emperors-match";
 import { cityPlaceKey } from "@/lib/crm/city-names";
 import { expandDistinctHotelCards, joinConfirmationRefs } from "@/lib/crm/item-match";
 import type { BookingExtract } from "@/lib/crm/ingest-types";
@@ -17,7 +17,12 @@ import {
   splitGuestName,
   type LeBooking,
 } from "@/lib/crm/little-emperors";
+import { leRateDay, quoteForeignToEur, type LeFxQuote } from "@/lib/crm/eur-fx";
+import { leBookedAtFromPayload } from "@/lib/crm/le-made-at";
+import { LE_LEDGER_NOTE, planLeApiHotelPrice, type LePricePlan } from "@/lib/crm/le-hotel-price";
 import { parseMoney } from "@/lib/crm/money";
+import { journalCanonical } from "@/lib/crm/agency-journal";
+import { ledgerWarning, refreshBookingLedger } from "@/lib/crm/bookings";
 import { foldName, namesReferToSamePerson } from "@/lib/crm/person-match";
 import { loadSuppressions, suppressionMatches, SUPPRESSED_DOSSIER } from "@/lib/crm/booking-suppression";
 import { incomingTrip, reunionPlan, tripDossierFromRows, type TripDossier, type TripPerson } from "@/lib/crm/trip-match";
@@ -34,6 +39,7 @@ export type LeImportInput = {
   dossierReference?: string | null;
   voyageurs?: string[];
   force?: boolean;
+  forcePrice?: boolean;
 };
 
 type StoredRow = {
@@ -84,6 +90,7 @@ type Apply = (opts: {
   extract: BookingExtract;
   visibleToClient: boolean;
   keepSellingPrice: boolean;
+  leSelling?: "fill" | "force";
 }) => Promise<unknown>;
 
 export type LeImportDeps = {
@@ -94,6 +101,8 @@ export type LeImportDeps = {
   rememberHotel?: (hotelId: number, bookingId: string) => Promise<void>;
   deleteBooking?: (bookingId: string) => Promise<void>;
   merge?: (keepId: string, dropId: string) => Promise<{ ok: boolean; message: string | null }>;
+  /** Cours déjà lu. Absent : BCE, ou parité officielle sur le dollar. */
+  quote?: (input: { amount: number; currency: string; day: string }) => Promise<LeFxQuote>;
 };
 
 function fail(message: string, status: number, code: string): never {
@@ -146,6 +155,7 @@ export function leImportInput(raw: Record<string, unknown>): LeImportInput {
     dossierReference: String(raw.dossier_reference || raw.dossierReference || "").trim() || null,
     voyageurs,
     force: raw.forcer === true || raw.force === true,
+    forcePrice: raw.forcer_prix === true,
   };
 }
 
@@ -182,6 +192,7 @@ function bookingFromRow(row: StoredRow): LeBooking {
     room_types: roomTypes.length ? roomTypes : parsed?.room_types || [],
     benefits: benefits.length ? benefits : benefitsFromLeRaw(raw).length ? benefitsFromLeRaw(raw) : parsed?.benefits || [],
     rooms: parsed?.rooms?.length ? parsed.rooms : undefined,
+    booked_at: parsed?.booked_at || leBookedAtFromPayload(raw),
   };
 }
 
@@ -203,8 +214,13 @@ function refLabel(booking: LeBooking) {
   return booking.confirmation_number || booking.hotel_confirmations?.[0] || "cette réservation";
 }
 
-/** Carte hôtel remplie depuis Little Emperors. Le net n’est pas le prix vendu. */
-export function leImportExtract(booking: LeBooking, extra: Person[] = [], force = false): BookingExtract {
+/** Carte hôtel remplie depuis Little Emperors. Coût net et prix de vente au montant de l’API. */
+export function leImportExtract(
+  booking: LeBooking,
+  extra: Person[] = [],
+  force = false,
+  quote?: LeFxQuote | null
+): BookingExtract {
   const extract = leBookingExtract(booking);
   if (force) extract.document_status = null;
   const item = extract.items[0];
@@ -213,12 +229,16 @@ export function leImportExtract(booking: LeBooking, extra: Person[] = [], force 
     const board = booking.board || booking.rooms?.find((room) => room.board)?.board || null;
     if (board && !details.board) details.board = board;
     const net = parseMoney(booking.total_cost);
-    if (net != null) {
-      const currency = (booking.currency || "EUR").trim().toUpperCase() || "EUR";
-      details.supplier_net = net;
-      details.supplier_currency = currency;
-      if (currency === "EUR") details.supplier_net_eur = net;
-    }
+    const plan = planLeApiHotelPrice({
+      net,
+      currency: booking.currency,
+      quote: quote ?? null,
+      currentAmount: null,
+      currentDetails: details,
+      forcePrice: false,
+    });
+    if (plan.writeAmount) item.amount = plan.amount;
+    Object.assign(details, plan.details);
     let confirmation = item.confirmation_ref || null;
     for (const ref of bookingRefs(booking)) confirmation = joinConfirmationRefs(confirmation, ref);
     item.confirmation_ref = confirmation;
@@ -482,6 +502,123 @@ async function openTripsForCustomer(admin: Admin, holder: Person & { id: string 
  * Aucune invitation, aucun message. Un dossier déjà Visible n’est pas recaché.
  * Les cartes neuves restent cachées jusqu’à Montrer au client.
  */
+async function quoteLeBooking(booking: LeBooking, deps: LeImportDeps): Promise<LeFxQuote | null> {
+  const net = parseMoney(booking.total_cost);
+  if (net == null) return null;
+  const currency = (booking.currency || "EUR").trim().toUpperCase() || "EUR";
+  const day = leRateDay(booking.booked_at);
+  if (deps.quote) return deps.quote({ amount: net, currency, day });
+  return quoteForeignToEur(net, currency, day);
+}
+
+export async function journalLeRateWarning(admin: Admin, dossierId: string, summary: string) {
+  const text = summary.slice(0, 500);
+  const diff = { avertissement: text };
+  try {
+    const { error } = await admin.from("crm_agency_journal").insert({
+      staff_id: null,
+      action: "update",
+      entity_type: "dossier",
+      entity_id: dossierId,
+      summary: text,
+      diff,
+      ip: null,
+      user_agent: null,
+      path: "/api/mcp",
+      canonical: journalCanonical({
+        action: "update",
+        entityType: "dossier",
+        entityId: dossierId,
+        summary: text,
+        diff,
+      }),
+      row_hash: "pending",
+    });
+    if (error) console.warn("[le-fx]", error.message);
+  } catch (err) {
+    console.warn("[le-fx]", err instanceof Error ? err.message : "journal");
+  }
+}
+
+type StoredHotel = {
+  id: string;
+  amount?: number | string | null;
+  confirmation_ref?: string | null;
+  title?: string | null;
+  start_at?: string | null;
+  end_at?: string | null;
+  details?: Record<string, unknown> | null;
+  lifecycle?: string | null;
+};
+
+/** Écrit le coût net, le prix de vente et l’euro sur la carte hôtel déjà créée. */
+export async function applyStoredLePrices(
+  admin: Admin,
+  dossierId: string,
+  booking: LeBooking,
+  options?: { forcePrice?: boolean; quote?: LeFxQuote | null }
+): Promise<LePricePlan & { ecrit: boolean; grand_livre: string | null }> {
+  const net = parseMoney(booking.total_cost);
+  const quote = options?.quote === undefined ? await quoteLeBooking(booking, {}) : options.quote;
+  const { data, error } = await admin
+    .from("crm_booking_items")
+    .select("id, amount, confirmation_ref, title, start_at, end_at, details, lifecycle")
+    .eq("booking_id", dossierId)
+    .eq("kind", "hotel");
+  if (error) fail("Carte hôtel illisible.", 500, "carte");
+  const active = ((data || []) as StoredHotel[]).filter(
+    (row) => row.lifecycle !== "cancelled" && row.lifecycle !== "superseded"
+  );
+  const ids = leItemsForHotelStamp(active, booking);
+  const card = active.find((row) => row.id === ids[0]) || null;
+  const currentDetails =
+    card?.details && typeof card.details === "object" && !Array.isArray(card.details) ? card.details : {};
+  const plan = planLeApiHotelPrice({
+    net,
+    currency: booking.currency,
+    quote,
+    currentAmount: parseMoney(card?.amount ?? null),
+    currentDetails,
+    forcePrice: options?.forcePrice === true,
+  });
+  if (!card || net == null) return { ...plan, ecrit: false, grand_livre: null };
+  const { error: writeError } = await admin
+    .from("crm_booking_items")
+    .update({
+      details: plan.details,
+      ...(plan.writeAmount ? { amount: plan.amount } : {}),
+    })
+    .eq("id", card.id);
+  if (writeError) fail("Prix de l’hôtel non enregistré.", 500, "prix");
+  const ledger = await ledgerWarning("Prix Little Emperors enregistré", () => refreshBookingLedger(admin, dossierId));
+  if (plan.warning) {
+    console.warn("[le-fx]", plan.warning);
+    await journalLeRateWarning(admin, dossierId, plan.warning);
+  }
+  return { ...plan, ecrit: true, grand_livre: ledger || LE_LEDGER_NOTE };
+}
+
+function cardPriceView(item: BookingExtract["items"][number], plan?: LePricePlan | null) {
+  const details = (item.details || {}) as Record<string, unknown>;
+  return {
+    hotel: item.title,
+    ville: typeof details.city === "string" ? details.city : null,
+    arrivee: item.start_at,
+    depart: item.end_at,
+    confirmation: item.confirmation_ref,
+    regime: typeof details.board === "string" ? details.board : null,
+    net: plan?.prixNet ?? (typeof details.supplier_net === "number" ? details.supplier_net : null),
+    devise_net: plan?.deviseNet ?? (typeof details.supplier_currency === "string" ? details.supplier_currency : null),
+    net_eur: plan?.prixNetEur ?? (typeof details.supplier_net_eur === "number" ? details.supplier_net_eur : null),
+    prix_vendu: plan?.prixVendu ?? (typeof item.amount === "number" ? item.amount : null),
+    taux: plan?.taux ?? (typeof details.fx_rate === "number" ? details.fx_rate : null),
+    taux_date: plan?.tauxDate ?? (typeof details.fx_date === "string" ? details.fx_date : null),
+    taux_source: plan?.tauxSource ?? (typeof details.fx_source === "string" ? details.fx_source : null),
+    taux_methode: plan?.tauxMethode ?? (typeof details.fx_method === "string" ? details.fx_method : null),
+    avertissement: plan?.warning || null,
+  };
+}
+
 export async function importLittleEmperorsReservations(input: LeImportInput, deps: LeImportDeps = {}) {
   const admin = deps.admin ?? (await defaultAdmin());
   const stored = await rowsOf(admin);
@@ -510,6 +647,14 @@ export async function importLittleEmperorsReservations(input: LeImportInput, dep
   }
   const pending = picked.filter((row) => row.crm_booking_id !== target?.id);
   if (!pending.length && target) {
+    const priced: Awaited<ReturnType<typeof applyStoredLePrices>>[] = [];
+    for (const row of picked) {
+      const quote = await quoteLeBooking(row.booking, deps);
+      priced.push(
+        await applyStoredLePrices(admin, target.id, row.booking, { forcePrice: input.forcePrice, quote })
+      );
+    }
+    const warnings = priced.map((row) => row.warning).filter((row): row is string => Boolean(row));
     return {
       dossier_id: target.id,
       reference: target.reference,
@@ -518,8 +663,21 @@ export async function importLittleEmperorsReservations(input: LeImportInput, dep
       deja: true,
       statut: target.status,
       visible_client: Boolean(target.visible_to_client),
-      cartes: [],
+      cartes: priced.map((plan) => ({
+        net: plan.prixNet,
+        devise_net: plan.deviseNet,
+        net_eur: plan.prixNetEur,
+        prix_vendu: plan.prixVendu,
+        taux: plan.taux,
+        taux_date: plan.tauxDate,
+        taux_source: plan.tauxSource,
+        taux_methode: plan.tauxMethode,
+        avertissement: plan.warning,
+        ecrit: plan.ecrit,
+      })),
       reservations: picked.map((row) => ({ id: row.id, reference: refLabel(row.booking) })),
+      avertissements: warnings,
+      grand_livre: LE_LEDGER_NOTE,
       message: false as const,
       invite: false as const,
     };
@@ -532,7 +690,11 @@ export async function importLittleEmperorsReservations(input: LeImportInput, dep
     ...guests,
     ...extras,
   ]);
-  const extracts = pending.map((row, index) => leImportExtract(row.booking, index === 0 ? extras : [], input.force));
+  const quotes = new Map<string, LeFxQuote | null>();
+  for (const row of pending) quotes.set(row.id, await quoteLeBooking(row.booking, deps));
+  const extracts = pending.map((row, index) =>
+    leImportExtract(row.booking, index === 0 ? extras : [], input.force, quotes.get(row.id))
+  );
   const merged = mergeExtracts(extracts);
   let mergeIds: string[] = [];
   if (!target) {
@@ -593,6 +755,7 @@ export async function importLittleEmperorsReservations(input: LeImportInput, dep
       extract: merged,
       visibleToClient: false,
       keepSellingPrice: true,
+      leSelling: input.forcePrice ? "force" : "fill",
     });
   }
   if (mergeIds.length) {
@@ -624,8 +787,18 @@ export async function importLittleEmperorsReservations(input: LeImportInput, dep
   for (const row of pending) {
     if (row.booking.hotel_id != null) await remember(row.booking.hotel_id, dossierId);
   }
+  const priced: Awaited<ReturnType<typeof applyStoredLePrices>>[] = [];
+  for (const row of pending) {
+    priced.push(
+      await applyStoredLePrices(admin, dossierId, row.booking, {
+        forcePrice: input.forcePrice,
+        quote: quotes.get(row.id) ?? null,
+      })
+    );
+  }
   await (deps.refresh ?? defaultRefresh)(dossierId);
   const hotel = (merged.items || []).filter((item) => item.kind === "hotel");
+  const warnings = priced.map((row) => row.warning).filter((row): row is string => Boolean(row));
   return {
     dossier_id: dossierId,
     reference,
@@ -634,17 +807,10 @@ export async function importLittleEmperorsReservations(input: LeImportInput, dep
     deja: false,
     statut: !visible && target?.status === "cancelled" ? "annule" : visible ? "visible" : "non_visible",
     visible_client: visible,
-    cartes: hotel.map((item) => ({
-      hotel: item.title,
-      ville: typeof item.details?.city === "string" ? item.details.city : null,
-      arrivee: item.start_at,
-      depart: item.end_at,
-      confirmation: item.confirmation_ref,
-      regime: typeof item.details?.board === "string" ? item.details.board : null,
-      net: typeof item.details?.supplier_net === "number" ? item.details.supplier_net : null,
-      devise_net: typeof item.details?.supplier_currency === "string" ? item.details.supplier_currency : null,
-    })),
+    cartes: hotel.map((item, index) => cardPriceView(item, priced[index])),
     reservations: picked.map((row) => ({ id: row.id, reference: refLabel(row.booking) })),
+    avertissements: warnings,
+    grand_livre: LE_LEDGER_NOTE,
     message: false as const,
     invite: false as const,
   };

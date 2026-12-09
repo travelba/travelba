@@ -344,6 +344,7 @@ export function leCardFill(booking: LeBooking) {
     leHotelId: booking.hotel_id,
     prixNet: moneyOf(booking.total_cost),
     deviseNet: booking.currency,
+    reserveeLe: booking.booked_at || null,
     rooms: rooms.map((room) => ({
       room: room.room_type,
       type: room.room_type,

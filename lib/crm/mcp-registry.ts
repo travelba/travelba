@@ -636,7 +636,7 @@ export const MCP_TOOLS: ToolDef[] = [
     name: "importer_reservation_little_emperors",
     write: true,
     description:
-      "Importe une réservation Little Emperors sans dossier. reference : référence Little Emperors ou confirmation hôtel. client_id obligatoire. dossier_id ou dossier_reference rattache à un dossier déjà ouvert ; sans dossier, un dossier est créé. regroupement : plusieurs références dans le même dossier. voyageurs : prénom et nom, ajoutés comme voyageurs ou compagnons. La carte hôtel reprend l’hôtel, la ville, les dates, les chambres, le régime, les voyageurs, le coût net, les conditions d’annulation et les confirmations. Le dossier créé reste Non visible : le client ne le voit pas, la carte hôtel ne part pas, aucun message. Un dossier déjà Visible n’est pas recaché. Montrer au client, ou publier_carnet, le passe en Visible et prévient le client. Annulée ou en échec : refus, sauf forcer true. Déjà liée à un autre dossier : refus, en nommant ce dossier. Aucune invitation.",
+      "Importe une réservation Little Emperors sans dossier. reference : référence Little Emperors ou confirmation hôtel. client_id obligatoire. dossier_id ou dossier_reference rattache à un dossier déjà ouvert ; sans dossier, un dossier est créé. regroupement : plusieurs références dans le même dossier. voyageurs : prénom et nom, ajoutés comme voyageurs ou compagnons. La carte hôtel reprend l’hôtel, la ville, les dates, les chambres, le régime, les voyageurs, les conditions d’annulation et les confirmations. Le coût net et le prix de vente sont tous les deux le montant de l’API, dans sa devise, et leur équivalent en euros : cours BCE du jour de la réservation, sinon du jour de l’import. Pour l’AED, le SAR, le QAR et les autres parités fixes sur le dollar, le cours BCE EUR/USD est multiplié par la parité officielle de la banque centrale. Le taux, sa date, sa méthode et sa source sont enregistrés sur la carte. Si le cours est indisponible, l’équivalent en euros reste vide, un avertissement est journalisé et renvoyé : aucun taux n’est inventé. Un prix de vente déjà saisi et différent de 0 n’est pas écrasé, sauf forcer_prix true. Le montant du séjour est recalculé. Un dossier Non visible ne débite pas. Un dossier déjà Visible suit le recalcul habituel du grand livre : la ligne existante est mise à jour, aucune écriture supplémentaire n’est créée. Le dossier créé reste Non visible : le client ne le voit pas, aucun message. Un dossier déjà Visible n’est pas recaché. Montrer au client, ou publier_carnet, le passe en Visible et prévient le client. Annulée ou en échec : refus, sauf forcer true. Déjà liée à un autre dossier : refus, en nommant ce dossier. Aucune invitation.",
     input: {
       reference: z
         .string()
@@ -661,6 +661,10 @@ export const MCP_TOOLS: ToolDef[] = [
         .optional()
         .describe("Prénom et nom, séparés par des virgules ou une liste. Voyageurs ou compagnons"),
       forcer: z.boolean().optional().describe("true pour importer une réservation annulée ou en échec"),
+      forcer_prix: z
+        .boolean()
+        .optional()
+        .describe("true pour remplacer un prix de vente déjà saisi et différent de 0 par le montant Little Emperors"),
     },
     run: (args) => importLittleEmperorsFromMcp(args),
   },
@@ -1854,7 +1858,7 @@ export const MCP_TOOLS: ToolDef[] = [
     name: "modifier_hotel",
     write: true,
     description:
-      "Corrige une carte hôtel déjà au dossier : hôtel, ville, dates, chambres, régime, confirmations, voyageurs, coût net, conditions d’annulation, avantages, notes. Le prix de vente ne change que si prix est indiqué, y compris égal au coût net, sans marge. Un coût net en devise (MAD) garde son équivalent en euros ; aucun taux n’est inventé. reference_le remplit la carte depuis la réservation Little Emperors, sans changer le prix de vente. effacer_avertissement retire la lecture douteuse (needs_review et review_reason) sans remplacer les autres détails. La visibilité ne change pas. Le séjour caché ne débite pas. Aucun message.",
+      "Corrige une carte hôtel déjà au dossier : hôtel, ville, dates, chambres, régime, confirmations, voyageurs, coût net, conditions d’annulation, avantages, notes. Le prix de vente ne change que si prix est indiqué, y compris égal au coût net, sans marge. Un coût net saisi à la main en devise (MAD) garde l’euro indiqué : aucun taux n’est inventé. reference_le remplit le coût net et le prix de vente avec le montant Little Emperors, dans sa devise, et calcule l’équivalent en euros (cours BCE du jour de la réservation, sinon du jour de l’import ; pour l’AED, le SAR, le QAR et les autres parités fixes sur le dollar, cours BCE EUR/USD multiplié par la parité officielle). Le taux, sa date, sa méthode et sa source sont enregistrés. Cours indisponible : équivalent vide, avertissement journalisé et renvoyé, aucun taux inventé. Un prix de vente déjà différent de 0 est conservé, sauf forcer_prix true. Le dossier Visible suit le recalcul habituel du grand livre : la ligne existante est mise à jour, aucune écriture supplémentaire n’est créée. La visibilité ne change pas. Aucun message. effacer_avertissement retire la lecture douteuse sans remplacer les autres détails.",
     input: {
       dossier_id: z.string().trim().max(80).optional().describe("Identifiant du dossier"),
       reference: z.string().trim().max(80).optional().describe("Référence du dossier"),
@@ -1906,7 +1910,13 @@ export const MCP_TOOLS: ToolDef[] = [
         .trim()
         .max(80)
         .optional()
-        .describe("Référence Little Emperors. Remplit la carte depuis cette réservation, sans changer le prix de vente"),
+        .describe(
+          "Référence Little Emperors. Remplit le coût net et le prix de vente avec le montant de l’API, converti en euros. Un prix de vente déjà différent de 0 est conservé, sauf forcer_prix"
+        ),
+      forcer_prix: z
+        .boolean()
+        .optional()
+        .describe("Avec reference_le : remplace un prix de vente déjà saisi et différent de 0"),
       effacer_avertissement: z
         .boolean()
         .optional()

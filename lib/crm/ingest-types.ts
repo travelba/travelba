@@ -101,6 +101,12 @@ const detailsObjectLoose = z
     supplier_net: looseNumber,
     supplier_currency: looseString,
     supplier_net_eur: looseNumber,
+    fx_rate: looseNumber,
+    fx_date: looseString,
+    fx_source: looseString,
+    fx_method: looseString,
+    fx_peg: looseNumber,
+    fx_usd: looseNumber,
     ticket_count: looseNumber,
     party_keys: z.array(z.string()).optional(),
     passengers: z

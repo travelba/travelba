@@ -431,16 +431,26 @@ async function ensureLeHotelCard(admin: SupabaseClient, crmBookingId: string, bo
     .eq("booking_id", crmBookingId)
     .eq("kind", "hotel");
   const active = (items || []).filter((item) => isActiveItem(item));
-  if (leItemsForHotelStamp(active, booking).length) return;
   const { applyExtractToBooking } = await import("@/lib/crm/ingest-booking");
-  const { leImportExtract } = await import("@/lib/crm/le-import");
-  await applyExtractToBooking({
-    bookingId: crmBookingId,
-    customerId: dossier.customer_id,
-    extract: leImportExtract(booking),
-    visibleToClient: false,
-    keepSellingPrice: true,
-  });
+  const { applyStoredLePrices, leImportExtract } = await import("@/lib/crm/le-import");
+  const { leRateDay, quoteForeignToEur } = await import("@/lib/crm/eur-fx");
+  const { parseMoney } = await import("@/lib/crm/money");
+  const net = parseMoney(booking.total_cost);
+  const quote =
+    net != null
+      ? await quoteForeignToEur(net, (booking.currency || "EUR").toUpperCase(), leRateDay(booking.booked_at))
+      : null;
+  if (!leItemsForHotelStamp(active, booking).length) {
+    await applyExtractToBooking({
+      bookingId: crmBookingId,
+      customerId: dossier.customer_id,
+      extract: leImportExtract(booking, [], false, quote),
+      visibleToClient: false,
+      keepSellingPrice: true,
+      leSelling: "fill",
+    });
+  }
+  await applyStoredLePrices(admin, crmBookingId, booking, { quote });
 }
 
 async function reflectCancellation(
@@ -903,7 +913,17 @@ export async function attachLittleEmperorsBooking(opts: {
     throw new LittleEmperorsError("Little Emperors n’a pas indiqué le nom de l’hôtel.", 422, "hotel_name");
   }
   const dossierStatus = leCreatedDossierStatus(booking.state);
-  const createdExtract = leBookingExtract(booking);
+  const { leImportExtract, applyStoredLePrices } = await import("@/lib/crm/le-import");
+  const { leRateDay, quoteForeignToEur } = await import("@/lib/crm/eur-fx");
+  const { parseMoney } = await import("@/lib/crm/money");
+  const { leBookedAtFromPayload } = await import("@/lib/crm/le-made-at");
+  const bookedAt = booking.booked_at || leBookedAtFromPayload(row.raw);
+  const net = parseMoney(booking.total_cost);
+  const quote =
+    net != null
+      ? await quoteForeignToEur(net, (booking.currency || "EUR").toUpperCase(), leRateDay(bookedAt))
+      : null;
+  const createdExtract = leImportExtract({ ...booking, booked_at: bookedAt }, [], false, quote);
   createdExtract.items = expandDistinctHotelCards(createdExtract.items);
   const created = await persistNewBookingFromExtract({
     customerId: opts.customerId,
@@ -941,6 +961,7 @@ export async function attachLittleEmperorsBooking(opts: {
       admin,
     });
   }
+  await applyStoredLePrices(admin, created.id, { ...booking, booked_at: bookedAt }, { quote });
   const { data: claimed } = await admin
     .from("crm_le_bookings")
     .update({ crm_booking_id: created.id, status: "linked", last_error: null })
