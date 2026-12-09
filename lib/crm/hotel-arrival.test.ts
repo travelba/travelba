@@ -26,6 +26,8 @@ import {
   parisIsoDate,
   maskedCardNumber,
   parseMoneyToCents,
+  fitsInt4,
+  omitOverflowingArrivalCents,
   paymentUrlFromText,
   planHotelArrival,
   quotedAmount,
@@ -598,4 +600,24 @@ test("un refus définitif ne se répète pas pour le même montant", () => {
   assert.equal(hotelCardNeedsAlert({ task_open: true, blocked_reason: "pliant", task_note: note }), true);
   assert.equal(hotelCardNeedsAlert({ task_open: true, blocked_reason: "pliant", task_note: "Pliant n'a pas créé la carte." }), false);
   assert.equal(hotelCardNeedsAlert({ task_open: false, blocked_reason: "past", task_note: PAST_STAY_LOG }), false);
+});
+
+test("un montant trop grand pour integer ne part pas avec le suivi d’arrivée", () => {
+  assert.equal(fitsInt4(12_000), true);
+  assert.equal(fitsInt4(2_147_483_647), true);
+  assert.equal(fitsInt4(34_659_576_000), false);
+  assert.equal(fitsInt4(3_940_650_000), false);
+  assert.equal(fitsInt4(9_613_450_000), false);
+  const patch = omitOverflowingArrivalCents({
+    amount_cents: 34_659_576_000,
+    card_limit_cents: 3_940_650_000,
+    net_cents: 9_613_450_000,
+    status: "pending",
+    currency: "EUR",
+  });
+  assert.equal("amount_cents" in patch, false);
+  assert.equal("card_limit_cents" in patch, false);
+  assert.equal("net_cents" in patch, false);
+  assert.equal(patch.status, "pending");
+  assert.equal(patch.currency, "EUR");
 });

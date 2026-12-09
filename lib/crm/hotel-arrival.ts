@@ -482,6 +482,24 @@ export function majorToCents(amount: number | null | undefined) {
   return parseMoneyToCents(amount);
 }
 
+/** Entier signé Postgres. Au-delà, l’écriture de la ligne d’arrivée est refusée. */
+export const INT4_MAX = 2_147_483_647;
+
+export function fitsInt4(value: unknown) {
+  return typeof value === "number" && Number.isSafeInteger(value) && Math.abs(value) <= INT4_MAX;
+}
+
+const ARRIVAL_CENT_KEYS = ["net_cents", "amount_cents", "card_limit_cents"] as const;
+
+/** Retire un montant qui ne tient pas dans integer. Le reste du suivi part quand même. */
+export function omitOverflowingArrivalCents<T extends Record<string, unknown>>(patch: T): T {
+  const next = { ...patch };
+  for (const key of ARRIVAL_CENT_KEYS) {
+    if (key in next && !fitsInt4(next[key]) && next[key] != null) delete next[key];
+  }
+  return next;
+}
+
 export function provisionCeilingCents(baseCents: number) {
   if (!(baseCents > 0) || !Number.isFinite(baseCents)) return null;
   return Math.ceil((baseCents * 13) / 10);
