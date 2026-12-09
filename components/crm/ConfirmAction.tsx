@@ -2,6 +2,7 @@
 
 import { useId, useState, type ReactNode } from "react";
 import { BusyBar } from "@/components/crm/BusyBar";
+import { pushActionNotice } from "@/components/crm/ActionNotice";
 
 /**
  * Ce que `onConfirm` peut renvoyer : rien (réussi), une chaîne (l’erreur à afficher),
@@ -33,6 +34,7 @@ export function ConfirmAction({
   tone = "default",
   size = "md",
   busyLabel,
+  doneLabel = "C’est fait.",
   disabled = false,
   className,
   confirmClassName,
@@ -51,6 +53,8 @@ export function ConfirmAction({
   tone?: "danger" | "default";
   size?: "sm" | "md";
   busyLabel?: string;
+  /** Bandeau après succès. Chaîne vide : pas de bandeau. */
+  doneLabel?: string;
   disabled?: boolean;
   /** Classe du bouton déclencheur ; remplace le style par défaut (pastille). */
   className?: string;
@@ -99,6 +103,7 @@ export function ConfirmAction({
       }
       setArmed(false);
       onOpenChange?.(false);
+      pushActionNotice("ok", doneLabel);
     } catch {
       setError("Connexion interrompue. Réessayez.");
     } finally {

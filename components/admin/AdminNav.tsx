@@ -8,6 +8,7 @@ import { signOutAccount } from "@/lib/crm/account-sign-out";
 import { AgencyLogo } from "@/components/AgencyLogo";
 import { AdminOmnibar } from "@/components/admin/AdminOmnibar";
 import { HotelReplyToasts } from "@/components/admin/HotelReplyToasts";
+import { ActionNoticeHost } from "@/components/crm/ActionNotice";
 import { WhatsappDock } from "@/components/admin/WhatsappDock";
 import type { InboxThread } from "@/lib/crm/whatsapp-inbox";
 import { Icon } from "@/components/crm/icons";
@@ -287,6 +288,7 @@ export function AdminNav({
         </Suspense>
       )}
       {narrow ? null : <HotelReplyToasts />}
+      <ActionNoticeHost />
     </>
   );
 }
