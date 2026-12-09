@@ -512,7 +512,18 @@ async function resolveCustomer(
   if (ctx.payerKind === "company" && company && address) {
     if (company.sharedCompanyId && deps.linkedSharedCompany) {
       const known = await deps.linkedSharedCompany({ companyId: company.sharedCompanyId });
-      if (known?.uid) return known.uid;
+      if (known?.uid) {
+        if (deps.rememberSharedCompany) {
+          await deps.rememberSharedCompany({
+            customerId,
+            sharedCompanyId: company.sharedCompanyId,
+            billingCompanyId: company.anchorBillingCompanyId || company.id,
+            uid: known.uid,
+            partnerId: known.partnerId || null,
+          });
+        }
+        return known.uid;
+      }
     } else if (deps.linkedCompany) {
       const known = await deps.linkedCompany({ customerId, companyId: company.id });
       if (known?.uid) return known.uid;

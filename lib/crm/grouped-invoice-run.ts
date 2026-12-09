@@ -59,6 +59,7 @@ import {
   type SharedCompanyProfile,
 } from "@/lib/crm/grouped-invoice-company";
 import { stampGroupedSharedCompany } from "@/lib/crm/grouped-invoice-mb3m";
+import { readSharedMb3mParty, writeSharedMb3mParty } from "@/lib/crm/mb3m-party";
 import { mb3mAddress } from "@/lib/crm/mb3m";
 import { loadMb3mInvoiceContext } from "@/lib/crm/mb3m-invoice";
 import { mb3mCancelInvoice, mb3mConfigured, mb3mFindPiece, mb3mReadLettrage, Mb3mError } from "@/lib/crm/mb3m";
@@ -1637,16 +1638,28 @@ async function syncGroupedMb3m(input: {
     lignes: [] as Mb3mSync["lignes"],
   };
   try {
-    const contexts = [];
-    for (const bookingId of input.bookingIds) contexts.push(await loadMb3mInvoiceContext(service, bookingId));
-    const opened = await loadOpenedShared(service, input.customerId);
     const bookingRows = await selectBookingRows(service, (columns) =>
       service.from("crm_bookings").select(columns).in("id", input.bookingIds)
     );
     const rows = (bookingRows.data || []) as BookingRow[];
+    const opened = await loadOpenedShared(service, input.customerId);
     const shared = opened.find(
       (row) => rows.length > 0 && rows.every((booking) => sharedPayerId(booking, row.scope) === row.profile.id)
     );
+    if (shared) {
+      const known = await readSharedMb3mParty(service, shared.profile.id);
+      if (known?.uid) {
+        await writeSharedMb3mParty(service, {
+          customerId: input.customerId,
+          sharedCompanyId: shared.profile.id,
+          billingCompanyId: shared.anchorBillingCompanyId,
+          uid: known.uid,
+          partnerId: known.partnerId,
+        });
+      }
+    }
+    const contexts = [];
+    for (const bookingId of input.bookingIds) contexts.push(await loadMb3mInvoiceContext(service, bookingId));
     if (shared) {
       const address = mb3mAddress({
         name: shared.profile.legalName,
