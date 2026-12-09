@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import { promisify } from "node:util";
 import zlib from "node:zlib";
 import { CERTIFICATION_HOTELS, CERTIFICATION_REGION } from "./catalog";
@@ -22,10 +23,18 @@ const STORED_ROOM_IMAGES = 4;
 /** ETG : « Ski slope nearby ». hotel_ids_by_filter n’a pas de filtre par région. */
 export const SKI_SLOPE_FILTER = "has_ski";
 const SANDBOX_HOTELS_PER_RUN = 40;
-/** Production : jusqu’à 3 000 fiches par passage, en lots de 100 (maximum ETG). */
-const PRODUCTION_HOTELS_PER_RUN = 3_000;
+/**
+ * Production : 500 fiches examinées par passage, en lots de 25.
+ * Un lot inchangé n’est pas réécrit. Une pause laisse le disque respirer.
+ * Le plafond ETG de hotel_content_by_ids reste 100.
+ */
+export const PRODUCTION_HOTELS_PER_RUN = 500;
+export const PRODUCTION_SYNC_CHUNK = 25;
+export const CONTENT_BATCH_PAUSE_MS = 400;
+/** Après un statement timeout, le passage suivant ne retouche pas le catalogue. */
+export const TIMEOUT_PAUSE_MS = 2 * 60 * 60 * 1000;
 const CONTENT_CHUNK = 10;
-const SYNC_CHUNK = 100;
+const SYNC_CHUNK = PRODUCTION_SYNC_CHUNK;
 /** hotel_ids_by_filter est limité à 60 par minute. */
 const ID_CALLS_PER_RUN = 10;
 /** maxDuration de la route : 300 s. Les fiches s’arrêtent à 200 s, les régions ne démarrent plus après 230 s. */
@@ -244,7 +253,7 @@ export async function fillMissingCoordinates(
   const db = supabase as unknown as MissingDb;
   const { data, error } = await db
     .from("crm_ratehawk_hotels")
-    .select("hid")
+    .select("hid, raw")
     .is("latitude", null)
     .eq("coord_absent", false)
     .order("hid")
@@ -294,15 +303,60 @@ export async function fillMissingCoordinates(
   return { copied, read, absent, queued: plan.read.length };
 }
 
+function storedContentColumns() {
+  return ["hid", ...CONTENT_KEYS].join(", ");
+}
+
+async function selectByHid(supabase: SupabaseClient, columns: string, hids: number[]) {
+  try {
+    const query = supabase.from("crm_ratehawk_hotels").select(columns);
+    if (!query || typeof query.in !== "function") return { unsupported: true as const, data: null, error: null };
+    const { data, error } = await query.in("hid", hids);
+    return { unsupported: false as const, data, error };
+  } catch {
+    return { unsupported: true as const, data: null, error: null };
+  }
+}
+
+async function loadStoredContent(supabase: SupabaseClient, rows: Record<string, unknown>[]) {
+  const hids = rows.map((row) => Number(row.hid)).filter((hid) => Number.isInteger(hid));
+  if (!hids.length) return [];
+  const hashed = await selectByHid(supabase, "hid, content_hash", hids);
+  if (!hashed.unsupported && !hashed.error && hashed.data) {
+    const byHid = new Map((hashed.data as unknown as { hid: number; content_hash?: string | null }[]).map((row) => [Number(row.hid), row.content_hash || ""]));
+    const known = rows.filter((row) => byHid.get(Number(row.hid)) === hotelContentHash(row));
+    const pending = rows.filter((row) => !known.includes(row));
+    if (!pending.length) return known;
+    const stored = await selectByHid(supabase, storedContentColumns(), pending.map((row) => Number(row.hid)));
+    if (stored.unsupported || stored.error || !stored.data) return known;
+    return [...known, ...(stored.data as unknown as Record<string, unknown>[])];
+  }
+  const stored = await selectByHid(supabase, storedContentColumns(), hids);
+  if (stored.unsupported || stored.error || !stored.data) return [];
+  return stored.data as unknown as Record<string, unknown>[];
+}
+
 async function upsertContent(supabase: SupabaseClient, rows: Record<string, unknown>[]) {
   if (!rows.length) return 0;
-  const { error } = await supabase.from("crm_ratehawk_hotels").upsert(rows, { onConflict: "hid" });
-  if (!error) return rows.length;
-  if (!/latitude|longitude|schema cache/i.test(error.message)) throw new Error(error.message);
-  const slim = rows.map(({ latitude: _lat, longitude: _lng, ...rest }) => rest);
-  const retry = await supabase.from("crm_ratehawk_hotels").upsert(slim, { onConflict: "hid" });
-  if (retry.error) throw new Error(retry.error.message);
-  return rows.length;
+  const pending = hotelsToWrite(await loadStoredContent(supabase, rows), rows);
+  if (!pending.length) return 0;
+  const payload = pending.map((row) => ({ ...row, content_hash: hotelContentHash(row) }));
+  const { error } = await supabase.from("crm_ratehawk_hotels").upsert(payload, { onConflict: "hid" });
+  if (!error) return pending.length;
+  const withoutHash = /content_hash|schema cache/i.test(error.message)
+    ? pending
+    : null;
+  const retryRows = withoutHash ?? (/latitude|longitude|schema cache/i.test(error.message) ? pending.map(({ latitude: _lat, longitude: _lng, content_hash: _hash, ...rest }) => rest) : null);
+  if (!retryRows) throw new Error(error.message);
+  const retry = await supabase.from("crm_ratehawk_hotels").upsert(retryRows, { onConflict: "hid" });
+  if (!retry.error) return pending.length;
+  if (withoutHash && /latitude|longitude|schema cache/i.test(retry.error.message)) {
+    const slim = pending.map(({ latitude: _lat, longitude: _lng, content_hash: _hash, ...rest }) => rest);
+    const again = await supabase.from("crm_ratehawk_hotels").upsert(slim, { onConflict: "hid" });
+    if (again.error) throw new Error(again.error.message);
+    return pending.length;
+  }
+  throw new Error(retry.error.message);
 }
 
 /** Complète les hôtels sans nom public ou sans adresse, avant de les montrer. Vingt au plus. */
@@ -335,9 +389,62 @@ export async function decompressDump(bytes: Uint8Array) {
   return zstdDecompress(bytes);
 }
 
+/** Colonnes comparées. `updated_at` change à chaque upsert : il ne fait pas partie du contenu. */
+const CONTENT_KEYS = [
+  "slug",
+  "name",
+  "address",
+  "region_id",
+  "region_name",
+  "country_code",
+  "star_rating",
+  "kind",
+  "check_in_time",
+  "check_out_time",
+  "images",
+  "latitude",
+  "longitude",
+  "metapolicy_struct",
+  "metapolicy_extra_info",
+  "room_groups",
+  "raw",
+  "source",
+] as const;
+
+function stableJson(value: unknown): string {
+  if (value === undefined || value === null) return "null";
+  if (typeof value === "number") return Number.isFinite(value) ? JSON.stringify(value) : "null";
+  if (typeof value !== "object") return JSON.stringify(value) ?? "null";
+  if (Array.isArray(value)) return `[${value.map((item) => stableJson(item)).join(",")}]`;
+  const entries = Object.entries(value as Record<string, unknown>).sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0));
+  return `{${entries.map(([key, item]) => `${JSON.stringify(key)}:${stableJson(item)}`).join(",")}}`;
+}
+
+/** Empreinte du contenu stocké. `raw` reste : l’écran hôtel lit les photos, le texte et les services dedans. */
+export function hotelContentHash(row: Record<string, unknown>) {
+  const stable: Record<string, unknown> = {};
+  for (const key of CONTENT_KEYS) stable[key] = row[key] === undefined ? null : row[key];
+  return createHash("sha256").update(stableJson(stable)).digest("hex");
+}
+
+/** Fiches dont le contenu diffère de la ligne déjà là. Une fiche identique n’est pas réécrite. */
+export function hotelsToWrite(existing: Record<string, unknown>[], incoming: Record<string, unknown>[]) {
+  const byHid = new Map(existing.map((row) => [Number(row.hid), row]));
+  return incoming.filter((row) => {
+    const prev = byHid.get(Number(row.hid));
+    return !prev || hotelContentHash(prev) !== hotelContentHash(row);
+  });
+}
+
+function statementTimedOut(message: string) {
+  return /statement timeout/i.test(message);
+}
+
 export type ContentCursor = {
   /** Environnement qui a écrit le curseur. Un autre environnement repart de zéro. */
   environment?: RatehawkConfig["environment"];
+  /** Heure ISO jusqu’à laquelle un timeout interdit un nouveau passage. */
+  pause_until?: string | null;
   /** Sélection d’hôtels. Une autre marque recommence la liste, sans toucher aux régions. */
   selection?: string;
   countries?: number[];
@@ -358,6 +465,7 @@ type SyncDeps = {
   get?: typeof etgGet;
   download?: typeof etgDownload;
   now?: () => number;
+  sleep?: (ms: number) => Promise<void>;
 };
 
 function etgTime(ms: number) {
@@ -400,6 +508,7 @@ export async function syncRatehawkContent(supabase = ratehawkDb(), config = requ
   const batch = sandbox ? CONTENT_CHUNK : SYNC_CHUNK;
   const report = {
     hotels: 0,
+    examined: 0,
     regions: 0,
     certification: sandbox ? CERTIFICATION_HOTELS.map((hotel) => hotel.hid) : ([] as number[]),
     country: null as number | null,
@@ -422,6 +531,15 @@ export async function syncRatehawkContent(supabase = ratehawkDb(), config = requ
     const { data: state } = await supabase.from("crm_ratehawk_sync").select("cursor").eq("id", "content").maybeSingle();
     cursor = cursorFor(state?.cursor, config.environment);
     if (!sandbox) cursor.selection = CONTENT_SELECTION;
+    const pauseUntil = Date.parse(cursor.pause_until || "");
+    if (!sandbox && Number.isFinite(pauseUntil) && pauseUntil > now()) {
+      return { ok: true as const, ...report, skipped: true as const, reason: "timeout" as const };
+    }
+    if (cursor.pause_until) {
+      const { pause_until: _pause, ...rest } = cursor;
+      cursor = rest;
+    }
+    const pause = deps.sleep ?? ((ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms)));
 
     // Hôtels de test ETG : bac à sable seulement, jamais mêlés au contenu de production.
     if (sandbox) {
@@ -442,7 +560,8 @@ export async function syncRatehawkContent(supabase = ratehawkDb(), config = requ
     if (!cursor.cycle_started_at) cursor.cycle_started_at = etgTime(started);
 
     let idCalls = 0;
-    while (report.hotels < perRun && idCalls < ID_CALLS_PER_RUN && now() - started < HOTEL_BUDGET_MS) {
+    let paced = false;
+    while (report.examined < perRun && idCalls < ID_CALLS_PER_RUN && now() - started < HOTEL_BUDGET_MS) {
       const countries: number[] = cursor.countries ?? [];
       const index = cursor.country_index ?? 0;
       const country = countries[index];
@@ -469,8 +588,10 @@ export async function syncRatehawkContent(supabase = ratehawkDb(), config = requ
       if (callFailedOf(ids)) throw new Error(`hotel_ids_by_filter: ${ids.error || ids.httpStatus}`);
       const hids = [...new Set(hidsOf(ids.data))].sort((a, b) => a - b);
       let offset = Math.min(cursor.hid_offset ?? 0, hids.length);
-      while (offset < hids.length && report.hotels < perRun && now() - started < HOTEL_BUDGET_MS) {
-        const slice = hids.slice(offset, offset + Math.min(batch, perRun - report.hotels));
+      while (offset < hids.length && report.examined < perRun && now() - started < HOTEL_BUDGET_MS) {
+        const slice = hids.slice(offset, offset + Math.min(batch, perRun - report.examined));
+        if (!sandbox && paced) await pause(CONTENT_BATCH_PAUSE_MS);
+        paced = true;
         const call = await post("/api/content/v1/hotel_content_by_ids/", { hids: slice, language: config.language }, 60_000, null, config);
         if (callFailedOf(call)) throw new Error(`hotel_content_by_ids: ${call.error || call.httpStatus}`);
         const rows = hotelsOf(call.data)
@@ -478,6 +599,7 @@ export async function syncRatehawkContent(supabase = ratehawkDb(), config = requ
           .filter((row): row is NonNullable<typeof row> => Boolean(row))
           .filter((row) => sandbox || keptStar(row.star_rating, lane));
         report.hotels += await upsertContent(supabase, rows);
+        report.examined += slice.length;
         offset += slice.length;
         cursor.hid_offset = offset;
         cursor.lane = lane;
@@ -497,6 +619,9 @@ export async function syncRatehawkContent(supabase = ratehawkDb(), config = requ
     await save({ last_ok_at: new Date(now()).toISOString(), last_error: null });
   } catch (caught) {
     const message = caught instanceof Error ? caught.message : "sync";
+    if (!sandbox && statementTimedOut(message)) {
+      cursor = { ...cursor, pause_until: new Date(now() + TIMEOUT_PAUSE_MS).toISOString() };
+    }
     // Le curseur garde l’avancée déjà faite.
     await save({ last_error: message }).catch(() => undefined);
     return { ok: false as const, ...report, error: message };
@@ -504,7 +629,7 @@ export async function syncRatehawkContent(supabase = ratehawkDb(), config = requ
 
   const attachPoints = async () => {
     try {
-      const points = await fillMissingCoordinates(supabase, post, config);
+      const points = await fillMissingCoordinates(supabase, post, config, COORD_BACKFILL_BUDGET_MS, { limit: 100 });
       report.points_copied = points.copied;
       report.points_read = points.read;
     } catch (err) {
@@ -512,9 +637,10 @@ export async function syncRatehawkContent(supabase = ratehawkDb(), config = requ
     }
   };
 
+  const hotelPhaseFull = report.examined >= perRun;
   try {
     const regionsFresh = cursor.regions_done_at && now() - new Date(cursor.regions_done_at).getTime() < 20 * 60 * 60 * 1000;
-    if (!regionsFresh && now() - started < REGIONS_START_BEFORE_MS) {
+    if (!hotelPhaseFull && !regionsFresh && now() - started < REGIONS_START_BEFORE_MS) {
       const dump = await post("/api/b2b/v3/hotel/region/dump/", { language: "en" }, 60_000, null, config);
       const url = dump.data && typeof dump.data === "object" ? (dump.data as { url?: string }).url : null;
       if (url) {
@@ -558,12 +684,17 @@ export async function syncRatehawkContent(supabase = ratehawkDb(), config = requ
         await save({ last_ok_at: new Date(now()).toISOString(), last_error: null });
       }
     }
-    await attachPoints();
+    if (!hotelPhaseFull) await attachPoints();
     return { ok: true as const, ...report };
   } catch (caught) {
     const message = caught instanceof Error ? caught.message : "regions";
+    if (!sandbox && statementTimedOut(message)) {
+      cursor = { ...cursor, pause_until: new Date(now() + TIMEOUT_PAUSE_MS).toISOString() };
+      await save({ last_error: `regions: ${message}` }).catch(() => undefined);
+      return { ok: false as const, ...report, error: `regions: ${message}` };
+    }
     await save({ last_error: `regions: ${message}` }).catch(() => undefined);
-    await attachPoints();
+    if (!hotelPhaseFull) await attachPoints();
     return { ok: false as const, ...report, error: `regions: ${message}` };
   }
 }
