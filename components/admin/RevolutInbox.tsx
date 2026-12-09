@@ -421,14 +421,14 @@ export function RevolutInbox({
                         }
                         busyLabel="Crédit…"
                         disabled={rowBusy === r.id}
-                        className="admin-af-btn rounded-full px-3 py-1 text-sm"
+                        className="admin-af-btn admin-tap inline-flex min-h-11 items-center rounded-full px-4 text-sm"
                         onConfirm={() => match(r.id, Number(r.amount), r.currency)}
                       />
                     ) : (
                       <button
                         type="button"
                         disabled={rowBusy === r.id}
-                        className="admin-af-btn rounded-full px-3 py-1 text-sm"
+                        className="admin-af-btn admin-tap inline-flex min-h-11 items-center rounded-full px-4 text-sm"
                         onClick={() => void match(r.id, Number(r.amount), r.currency)}
                       >
                         Créditer…
@@ -441,7 +441,7 @@ export function RevolutInbox({
                       confirmLabel="Refuser le virement"
                       question="Refuser ce virement ? Il sort des crédits à encaisser, sans créditer personne."
                       disabled={rowBusy === r.id}
-                      className="rounded-full border border-border px-3 py-1 text-xs font-semibold text-muted"
+                      className="admin-tap inline-flex min-h-11 items-center rounded-full border border-border px-4 text-sm font-semibold text-muted"
                       onConfirm={async () =>
                         (await post(r.id, { action: "refuse" }, "Impossible de refuser ce mouvement."))
                           ? null

@@ -42,8 +42,20 @@ export function SepaEcheancier({
           <p className="text-[13px] font-semibold text-[var(--admin-navy)]">
             Échéancier de prélèvement · {schedule.mention}
           </p>
-          <div className="mt-2 overflow-x-auto">
-            <table className="w-full min-w-[28rem] text-left text-sm text-[var(--admin-navy)]">
+          <ul className="mt-2 space-y-2 md:hidden">
+            {schedule.tranches.map((tranche) => (
+              <li key={tranche.index} className="rounded-xl bg-white/70 px-3 py-2 text-sm text-[var(--admin-navy)]">
+                <p className="font-semibold">
+                  Tranche {tranche.index}/{tranche.count}
+                </p>
+                <p className="mt-1 tabular-nums">{formatMoney(tranche.amount, schedule.currency)}</p>
+                <p className="text-[#3d4654]">{sepaDayMonth(tranche.plannedOn) || "—"}</p>
+                <p>{SEPA_TRANCHE_STATUS_LABEL[tranche.status]}</p>
+              </li>
+            ))}
+          </ul>
+          <div className="mt-2 hidden overflow-x-auto md:block">
+            <table className="w-full text-left text-sm text-[var(--admin-navy)]">
               <thead>
                 <tr className="text-[10px] font-semibold uppercase tracking-wider text-[#9c7c4e]">
                   <th className="py-1 pr-3 font-semibold">Tranche</th>

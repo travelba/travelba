@@ -32,7 +32,7 @@ export function ReservationsViewToggle({ active, listeHref }: { active: Dossiers
 }
 
 function toggleClass(on: boolean) {
-  return `shrink-0 whitespace-nowrap rounded-lg px-3 py-1.5 text-sm font-semibold ${on ? "bg-[var(--admin-navy)] text-white" : "text-[var(--admin-navy)]"}`;
+  return `admin-tap inline-flex min-h-11 shrink-0 items-center whitespace-nowrap rounded-lg px-3 text-sm font-semibold ${on ? "bg-[var(--admin-navy)] text-white" : "text-[var(--admin-navy)]"}`;
 }
 
 export function ReservationWeek({
@@ -69,8 +69,8 @@ export function ReservationWeek({
   }
 
   return (
-    <div className="max-w-full overflow-x-auto pb-1">
-      <div className="flex w-max min-w-full snap-x snap-mandatory items-start gap-3" aria-label="Séjours par jour">
+    <div className="max-w-full lg:overflow-x-auto lg:pb-1">
+      <div className="flex flex-col gap-3 lg:w-max lg:min-w-full lg:snap-x lg:snap-mandatory lg:flex-row lg:items-start" aria-label="Séjours par jour">
         {columns.map((column) =>
           column.entries.length ? (
             <WeekColumn key={column.id} column={column} names={names} places={places} amounts={amounts} payerLabels={payerLabels} owners={owners} covers={covers} />
@@ -89,11 +89,11 @@ function FoldedDay({ column }: { column: ReservationWeekColumn<CrmBooking> }) {
     <section
       data-folded="true"
       aria-label={`${column.title}, aucun séjour`}
-      className={`admin-af-card flex w-10 shrink-0 items-center justify-center self-start rounded-2xl py-4 ${
+      className={`admin-af-card flex min-h-11 w-full flex-row items-center justify-between rounded-2xl px-4 py-3 lg:w-10 lg:flex-col lg:justify-center lg:self-start lg:px-0 lg:py-4 ${
         later ? "bg-[var(--admin-peach)]" : ""
       }`}
     >
-      <h3 className="font-display text-[11px] font-bold tracking-wide text-[var(--admin-navy)] [writing-mode:vertical-rl]">
+      <h3 className="font-display text-sm font-bold tracking-wide text-[var(--admin-navy)] lg:text-[11px] lg:[writing-mode:vertical-rl]">
         {column.title}
       </h3>
       <p className="sr-only">{column.subtitle}. Aucun dossier</p>
@@ -122,7 +122,7 @@ function WeekColumn({
   const later = column.tone === "later";
   return (
     <section
-      className="admin-af-card flex max-h-[calc(100vh-12rem)] w-[min(20rem,calc(100vw-2.75rem))] shrink-0 snap-start flex-col overflow-hidden rounded-2xl lg:w-80"
+      className="admin-af-card flex w-full flex-col overflow-hidden rounded-2xl lg:max-h-[calc(100vh-12rem)] lg:w-80 lg:shrink-0 lg:snap-start"
       aria-labelledby={`resa-${column.id}`}
     >
       <header
