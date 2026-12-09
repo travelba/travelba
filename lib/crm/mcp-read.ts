@@ -101,6 +101,7 @@ import { VISA_OFFICIAL, type VisaCorridor } from "@/lib/crm/visa-fees";
 import { reasonLabel, type DeskTask } from "@/lib/crm/visa-desk";
 import { loadAccueilTodoCounts } from "@/lib/crm/admin-todo-load";
 import { createServiceClient } from "@/lib/supabase/admin";
+import { loadClientPortal, loadHotelAccessList } from "@/lib/crm/client-portal-status";
 import { mcpPageMeta, mcpSlice, mcpWindow } from "@/lib/crm/mcp-page";
 
 const LIST_LIMIT = 20;
@@ -187,7 +188,21 @@ async function attachTwins<T extends { id: string }>(admin: SupabaseClient, rows
 }
 
 async function withDossierCounts(admin: SupabaseClient, rows: CustomerListRow[]) {
-  if (!rows.length) return rows.map((row) => ({ ...customerLine(row), dossiers: 0, jumeaux: [] as TwinPerson[], zero_frais: false }));
+  const hotelsVides = {
+    actif: null,
+    mode: null,
+    reservation_api: null,
+    demande_en_attente: null,
+  };
+  if (!rows.length) {
+    return rows.map((row) => ({
+      ...customerLine(row),
+      dossiers: 0,
+      jumeaux: [] as TwinPerson[],
+      zero_frais: false,
+      acces_hotels: { ...hotelsVides },
+    }));
+  }
   const { data, error } = await admin
     .from("crm_bookings")
     .select("customer_id")
@@ -197,10 +212,18 @@ async function withDossierCounts(admin: SupabaseClient, rows: CustomerListRow[])
     );
   if (error) logRead("dossiers", error);
   const counts = countDossiersByCustomer((data || []) as { customer_id: string | null }[]);
-  return attachTwins(
+  const listed = await attachTwins(
     admin,
     rows.map((row) => ({ ...customerLine(row), dossiers: counts.get(row.id) || 0 }))
   );
+  const hotels = await loadHotelAccessList(
+    admin,
+    rows.map((row) => row.id)
+  ).catch(() => new Map());
+  return listed.map((row) => ({
+    ...row,
+    acces_hotels: hotels.get(row.id) || { ...hotelsVides },
+  }));
 }
 
 /** Société facturée, à côté du contact. Particulier si le séjour n’est pas à la société. */
@@ -550,8 +573,10 @@ async function searchCustomers(admin: SupabaseClient, q: string, limit = LIST_LI
   return mcpPageMeta(matched, window);
 }
 
-export async function readChercherClients(input: { q?: string; echeance?: boolean; page?: number; limite?: number }) {
-  const admin = db();
+export async function readChercherClients(
+  input: { q?: string; echeance?: boolean; page?: number; limite?: number },
+  admin = db()
+) {
   if (input.echeance) {
     const { data, error } = await admin
       .from("crm_travel_documents")
@@ -689,7 +714,7 @@ export async function readFicheClient(input: { id?: string; q?: string }, admin 
   if (found.kind === "many") return { choix: await withDossierCounts(admin, found.customers) };
   const customer = found.customer;
   const offAgency = await offAgencyStayAmounts(admin, customer.id);
-  const [{ data: balances }, { data: docs }, companies] = await Promise.all([
+  const [{ data: balances }, { data: docs }, companies, portal] = await Promise.all([
     admin.from("crm_customer_balances").select("currency, balance").eq("customer_id", customer.id),
     admin
       .from("crm_travel_documents")
@@ -701,6 +726,7 @@ export async function readFicheClient(input: { id?: string; q?: string }, admin 
       .order("expires_on")
       .limit(20),
     readBillingCompanies(admin, customer.id),
+    loadClientPortal(admin, { id: customer.id, email: customer.email || null }).catch(() => null),
   ]);
   if ("error" in companies) throw new McpReadError("Lecture des sociétés impossible.");
   const wallets = ((balances || []) as { currency: string; balance: number | string }[]).map((row) => {
@@ -748,6 +774,24 @@ export async function readFicheClient(input: { id?: string; q?: string }, admin 
     pieces_a_echeance: pieces.map((doc) => pieceLine(doc)),
     compagnons: await companionsOfClient(admin, customer.id),
     jumeaux: (await twinsForCustomers(admin, [customer.id]).catch(() => new Map())).get(customer.id) || [],
+    espace_client: portal?.espace_client || {
+      invitation_envoyee: false,
+      invitation_le: null,
+      invitation_canal: null,
+      compte_active: null,
+      active_le: null,
+      activation: null,
+      derniere_connexion: null,
+    },
+    acces_hotels: portal?.acces_hotels || {
+      actif: null,
+      mode: null,
+      reservation_api: null,
+      demande_en_attente: null,
+      demande_le: null,
+      active_le: null,
+      annonce_le: null,
+    },
   };
 }
 

@@ -426,6 +426,11 @@ test("mcp tools stay unique, named, and under the cap", () => {
   assert.match(titulaire?.description || "", /sans effacer les autres/);
   assert.match(titulaire?.description || "", /lien/);
   assert.match(MCP_TOOLS.find((tool) => tool.name === "fiche_client")?.description || "", /fidelite/);
+  assert.match(MCP_TOOLS.find((tool) => tool.name === "fiche_client")?.description || "", /espace_client/);
+  assert.match(MCP_TOOLS.find((tool) => tool.name === "fiche_client")?.description || "", /compte_active/);
+  assert.match(MCP_TOOLS.find((tool) => tool.name === "fiche_client")?.description || "", /acces_hotels/);
+  assert.match(MCP_TOOLS.find((tool) => tool.name === "fiche_client")?.description || "", /premiere_connexion/);
+  assert.match(MCP_TOOLS.find((tool) => tool.name === "chercher_clients")?.description || "", /acces_hotels/);
   const accompagnant = MCP_TOOLS.find((tool) => tool.name === "mettre_a_jour_accompagnant");
   assert.equal(accompagnant?.write, true);
   assert.equal(accompagnant?.openWorld, undefined);
