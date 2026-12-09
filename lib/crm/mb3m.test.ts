@@ -41,6 +41,7 @@ import {
   mb3mLettrageFromXml,
   mb3mReadLettrage,
   mb3mGetInvoice,
+  mb3mPieceGetRequest,
   MB3M_PAYMENT_MODES,
   mb3mPaymentAccount,
   mb3mPaymentReference,
@@ -441,10 +442,13 @@ describe("client MB3M Partners", () => {
   it("garde l’activité du fichier, la marge, et n’écrit une commission que si CommissionId est posé", () => {
     const base = { quantity: 1, netPriceUnit: 400, netPriceTotal: 400 };
     for (const activityId of [2, 5, 9, 27, 34, 1001] as const) {
-      const sent = activityId === 5 || activityId === 9 ? 22 : activityId;
+      const sent = activityId === 9 ? 22 : activityId;
       assert.equal(mb3mPrestationActivityId(activityId), sent);
-      const air = linesXml("InvoiceLine", [{ ...base, label: "Vol", activityId }]);
-      if (activityId === 5 || activityId === 9) {
+      const air = linesXml("InvoiceLine", [{ ...base, label: "Vol", activityId, providerId: "94e825e1-0538-475b-9a85-1e2f01f045c5" }]);
+      if (activityId === 5) {
+        assert.ok(air.includes("<ActivityId>5</ActivityId><CommissionNetTotal>1</CommissionNetTotal><CommissionTotal>1</CommissionTotal><Label>Vol</Label>"), air);
+        assert.equal(air.includes("CommissionId"), false);
+      } else if (activityId === 9) {
         assert.ok(air.includes(`<ActivityId>22</ActivityId><Label>Vol</Label>`), air);
         assert.equal(air.includes(`<ActivityId>${activityId}</ActivityId>`), false);
         assert.equal(air.includes("Commission"), false);
@@ -494,28 +498,26 @@ describe("client MB3M Partners", () => {
     assert.equal(credit.includes("CommissionId"), false);
   });
 
-  it("le train et le maritime partent en 22 avec ou sans la commission vol de 1 €", () => {
+  it("le train part en 5 avec 1 €, le maritime en 22, quel que soit le drapeau vol", () => {
     const previous = process.env.MB3M_FLIGHT_EURO_COMMISSION;
     const piece = (activityId: number, label: string) =>
       linesXml("InvoiceLine", [{ label, quantity: 1, netPriceUnit: 362, netPriceTotal: 362, marginUnit: 0, activityId }]);
     try {
       for (const flag of ["0", "1"] as const) {
         process.env.MB3M_FLIGHT_EURO_COMMISSION = flag;
-        assert.equal(mb3mPrestationActivityId(5), 22);
+        assert.equal(mb3mPrestationActivityId(5), 5);
         assert.equal(mb3mPrestationActivityId(9), 22);
         assert.equal(mb3mPrestationActivityId(2), 2);
         assert.equal(mb3mPrestationActivityId(1001), 1001);
         assert.equal(mb3mPrestationActivityId(27), 27);
         assert.equal(mb3mPrestationActivityId(22), 22);
-        for (const [activityId, label] of [
-          [5, "Train"],
-          [9, "Maritime"],
-        ] as const) {
-          const xml = piece(activityId, label);
-          assert.ok(xml.includes(`<ActivityId>22</ActivityId><Label>${label}</Label>`), xml);
-          assert.equal(xml.includes(`<ActivityId>${activityId}</ActivityId>`), false);
-          assert.equal(xml.includes("Commission"), false);
-        }
+        const trainXml = piece(5, "Train");
+        assert.ok(trainXml.includes("<ActivityId>5</ActivityId><CommissionNetTotal>1</CommissionNetTotal><CommissionTotal>1</CommissionTotal><Label>Train</Label>"), trainXml);
+        assert.equal(trainXml.includes("CommissionId"), false);
+        const seaXml = piece(9, "Maritime");
+        assert.ok(seaXml.includes("<ActivityId>22</ActivityId><Label>Maritime</Label>"), seaXml);
+        assert.equal(seaXml.includes("<ActivityId>9</ActivityId>"), false);
+        assert.equal(seaXml.includes("Commission"), false);
         const flight = piece(2, "Vol");
         assert.ok(flight.includes("<ActivityId>2</ActivityId>"), flight);
         assert.equal(flight.includes("<ActivityId>22</ActivityId>"), false);
@@ -588,17 +590,17 @@ describe("client MB3M Partners", () => {
     assert.equal(flight?.netPriceUnit, 198);
     assert.equal(flight?.marginUnit, 1000.44);
     assert.equal(Math.round(((flight?.netPriceUnit || 0) + (flight?.marginUnit || 0)) * 100) / 100, 1198.44);
-    assert.equal(trainLine?.activityId, 22);
-    assert.equal(trainLine?.netPriceUnit, 0.01);
-    assert.equal(trainLine?.marginUnit, 361.99);
+    assert.equal(trainLine?.activityId, 5);
+    assert.equal(trainLine?.netPriceUnit, 362);
+    assert.equal(trainLine?.marginUnit ?? null, null);
     assert.equal(Math.round(((trainLine?.netPriceUnit || 0) + (trainLine?.marginUnit || 0)) * 100) / 100, 362);
     assert.equal(issued.every((line) => line.commissionId == null), true);
     const xml = linesXml("InvoiceLine", issued);
     assert.ok(xml.includes("<CommissionNetTotal>1</CommissionNetTotal><CommissionTotal>1</CommissionTotal>"));
     assert.equal(xml.includes("CommissionId"), false);
     assert.ok(xml.includes("<ActivityId>2</ActivityId><CommissionNetTotal>1</CommissionNetTotal>"));
-    assert.ok(xml.includes("<ActivityId>22</ActivityId>"));
-    assert.equal(xml.includes("<ActivityId>5</ActivityId>"), false);
+    assert.ok(xml.includes("<ActivityId>5</ActivityId><CommissionNetTotal>1</CommissionNetTotal>"));
+    assert.equal(xml.includes("<ActivityId>22</ActivityId>"), false);
     assert.ok(xml.includes("<NetPriceTotal>198</NetPriceTotal>"));
     assert.ok(xml.includes("<MarginUnit>1000.44</MarginUnit>"));
     arm();
@@ -645,14 +647,14 @@ describe("client MB3M Partners", () => {
       assert.ok(body.includes("<CommissionNetTotal>1</CommissionNetTotal><CommissionTotal>1</CommissionTotal>"), body);
       assert.equal(body.includes("CommissionId"), false);
       assert.ok(body.includes("<ActivityId>2</ActivityId>"));
-      assert.ok(body.includes("<ActivityId>22</ActivityId>"));
-      assert.equal(body.includes("<ActivityId>5</ActivityId>"), false);
+      assert.ok(body.includes("<ActivityId>5</ActivityId>"));
+      assert.equal(body.includes("<ActivityId>22</ActivityId>"), false);
       assert.ok(body.includes("<NetPriceTotal>198</NetPriceTotal>"));
       assert.ok(body.includes("<MarginUnit>1000.44</MarginUnit>"));
       const close = body.includes("</InvoiceLine>") ? "</InvoiceLine>" : "</CreditNoteLine>";
-      const trainAt = body.indexOf("<ActivityId>22</ActivityId>");
+      const trainAt = body.indexOf("<ActivityId>5</ActivityId>");
       const trainLine = body.slice(trainAt, body.indexOf(close, trainAt) + close.length);
-      assert.equal(trainLine.includes("Commission"), false, trainLine);
+      assert.ok(trainLine.includes("<CommissionNetTotal>1</CommissionNetTotal>"), trainLine);
     }
     const lowCost = linesXml("InvoiceLine", [
       { label: "Low cost", quantity: 1, netPriceUnit: 80, netPriceTotal: 80, activityId: 27 },
@@ -1491,6 +1493,8 @@ describe("règlements MB3M", () => {
     assert.deepEqual(paged.map((piece) => piece.number), ["11", "12"]);
     const invoice = await mb3mGetInvoice("3001", async (_url, init) => {
       assert.equal(new Headers(init?.headers).get("SOAPAction"), '"http://schemas.mb3m.fr/Partners/IPieceService/Get"');
+      assert.equal(String(init?.body).includes(mb3mPieceGetRequest("3001")), true);
+      assert.equal(String(init?.body).includes("PieceGetInvoiceRequest"), false);
       return new Response(
         `<GetInvoiceResponse><ResultCode>1</ResultCode><Invoice><Number>3001</Number><RefCommand>ABC12</RefCommand><Date>2026-11-02T00:00:00</Date><Lines><InvoiceLine><ActivityId>2</ActivityId><NetPriceTotal>400</NetPriceTotal><MarginUnit>20</MarginUnit></InvoiceLine></Lines><Travelers><Traveler><Person><FirstName>Ada</FirstName><Name>Lovelace</Name></Person></Traveler></Travelers></Invoice></GetInvoiceResponse>`
       );
@@ -1555,6 +1559,9 @@ describe("règlements MB3M", () => {
     let calls = 0;
     const detail = await mb3mGetInvoice("2005", async (_url, init) => {
       calls += 1;
+      const body = String(init?.body);
+      assert.equal(body.includes(mb3mPieceGetRequest("2005")), true);
+      assert.equal(body.includes("PieceGetInvoiceRequest"), false);
       const action = String(new Headers(init?.headers).get("SOAPAction"));
       if (calls === 1) {
         assert.equal(action, '"http://schemas.mb3m.fr/Partners/IPieceService/Get"');

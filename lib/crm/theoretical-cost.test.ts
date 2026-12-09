@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
-import { cardTheoreticalCostEur, lineProfitability, profitabilityTotals } from "./theoretical-cost";
+import type { FxBoard } from "./eur-fx";
+import { cardTheoreticalCostEur, lineProfitability, profitabilityTotals, railGroupPurchaseEur } from "./theoretical-cost";
 
 describe("coût théorique de la carte", () => {
   it("lit le net en euros, puis le net en euro, puis le prix d’achat", () => {
@@ -12,6 +13,27 @@ describe("coût théorique de la carte", () => {
     assert.equal(cardTheoreticalCostEur({ supplier_net: "196" }), 196);
     assert.equal(cardTheoreticalCostEur({ document_amount: 105, document_currency: "EUR" }), 105);
     assert.equal(cardTheoreticalCostEur({ document_amount: "80" }), 80);
+  });
+
+  it("lit le prix d’achat SNCF et convertit une devise quand le cours est connu", () => {
+    assert.equal(cardTheoreticalCostEur({ prix_achat_sncf: 698 }), 698);
+    assert.equal(cardTheoreticalCostEur({ prix_achat_sncf: 49, supplier_net: 10, supplier_currency: "EUR" }), 49);
+    const board: FxBoard = { date: "2026-12-01", rates: { USD: 1.1, CHF: 0.95 } };
+    assert.equal(cardTheoreticalCostEur({ supplier_net: 650.7, supplier_currency: "CHF" }, board), 684.95);
+    assert.equal(cardTheoreticalCostEur({ supplier_net_eur: 700, supplier_net: 650.7, supplier_currency: "CHF" }, board), 700);
+  });
+
+  it("additionne l’aller et le retour du même PNR, une seule fois", () => {
+    const outbound = { id: "out", kind: "rail", confirmation_ref: "G54RVX", details: { prix_achat_sncf: 308, pnr: "G54RVX" } };
+    const inbound = { id: "ret", kind: "rail", confirmation_ref: "G54RVX", title: "TGV 6972", details: { prix_achat_sncf: 390, pnr: "G54RVX" } };
+    const cards = [outbound, inbound];
+    assert.equal(railGroupPurchaseEur(outbound, cards, new Set(["out"])), 698);
+    assert.equal(railGroupPurchaseEur(outbound, cards, new Set(["out", "ret"])), 308);
+    assert.equal(railGroupPurchaseEur(inbound, cards, new Set(["out", "ret"])), 390);
+    const other = { id: "other", kind: "rail", confirmation_ref: "RA94CK", details: { prix_achat_sncf: 120 } };
+    assert.equal(railGroupPurchaseEur(outbound, [outbound, inbound, other], new Set(["out"])), 698);
+    const hotel = { id: "hotel", kind: "hotel", confirmation_ref: "G54RVX", details: { supplier_net_eur: 400 } };
+    assert.equal(railGroupPurchaseEur(hotel, [hotel, outbound], new Set(["hotel"])), 400);
   });
 
   it("ignore une devise étrangère sans équivalent en euros, et un montant vide", () => {

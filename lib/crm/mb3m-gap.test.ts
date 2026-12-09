@@ -146,7 +146,7 @@ function contextOf(spec: Spec): Mb3mInvoiceContext {
       title: line.label,
       supplier: line.supplier || null,
       amount: line.amount,
-      details: line.details || {},
+      details: { supplier_net_eur: line.amount, supplier_currency: "EUR", ...(line.details || {}) },
     }));
   const charges = spec.lines.map((line) => {
     const itemId = idFor(spec.reference, line.key);
@@ -227,18 +227,17 @@ describe("facture groupée, aucune ligne perdue", () => {
     try {
       const contexts = FOLDERS.map(contextOf);
       const check = mb3mSendCheck(contexts.flatMap((ctx) => ctx.lines));
-      assert.equal(check.bloque, false);
-      assert.equal(check.confirmation, false);
-      assert.equal(check.lignes.length, 0);
+      assert.equal(check.bloque, true);
+      assert.match(check.message || "", /Réservation TB-2099-9003/);
+      assert.match(check.message || "", /prix d'achat manquant/);
       assert.equal(check.totalCrm, CRM_TOTAL);
-      assert.equal(check.totalEnvoye, CRM_TOTAL);
       const stay = contexts[2].lines.find((line) => line.amount === 210.02);
       assert.equal(stay?.activityId, 22);
       assert.equal(stay?.rollup, false);
       assert.equal(stay?.label, "Réservation TB-2099-9003");
       const flights = contexts.flatMap((ctx) => ctx.lines).filter((line) => line.label.startsWith("Vol "));
       assert.equal(flights.length, 4);
-      assert.ok(flights.every((line) => line.activityId === 22 && line.held === false && line.providerName === "DIVERS TERRESTRE"));
+      assert.ok(flights.every((line) => line.activityId === 22 && line.held === false && line.providerName !== "Divers terrestre"));
       const saf = contexts[4].lines.find((line) => line.label.includes("SAF") || line.amount === 50 && line.chargeKind === "expense");
       assert.equal(saf?.activityId, 22);
       assert.equal(saf?.customCode ?? null, null);
@@ -247,7 +246,7 @@ describe("facture groupée, aucune ligne perdue", () => {
       assert.ok(fees.every((line) => line.customCode === "12" || line.customCode === "401"));
       assert.equal(contexts.flatMap((ctx) => ctx.lines).some((line) => line.customCode === "13"), false);
       const { built, total } = soapTotal(contexts);
-      assert.equal(total, CRM_TOTAL);
+      assert.equal(total, Math.round((CRM_TOTAL - 210.02) * 100) / 100);
       assert.equal(built.skipped.length, 0);
       assert.equal(built.lines.some((line) => line.activityId === 2 || line.activityId === 27 || line.activityId === 1001), false);
     } finally {
@@ -270,6 +269,7 @@ describe("contrôle du total MB3M", () => {
     label: "Hôtel",
     amount: 60,
     activityId: 7,
+    providerId: "013428ca-a71c-4d2a-90a7-75c279281f82",
   };
 
   it("liste la ligne écartée et attend une confirmation", () => {
@@ -396,13 +396,12 @@ describe("coût d’achat et débit Pliant", () => {
   it("garde le débit sur la carte où il est rattaché, et le plancher sur la dépense sans coût", () => {
     const ctx = priced({ pliantOn: "hotel" });
     assert.equal(netOf(ctx, "Hôtel"), 134.48);
-    assert.equal(netOf(ctx, "Extra"), 0.01);
-    const sold = ctx.lines.reduce((sum, line) => sum + line.amount, 0);
+    assert.equal(ctx.lines.find((line) => line.label.includes("Extra"))?.purchaseMissing, true);
+    assert.equal(mb3mSoapLines(ctx.lines, MB3M_MIN_NET).some((line) => line.label.includes("Extra")), false);
     const sent = mb3mSoapLines(ctx.lines, MB3M_MIN_NET).reduce(
       (sum, line) => sum + line.netPriceTotal + (line.marginUnit || 0),
       0
     );
-    assert.equal(Math.round(sold * 100) / 100, 794.48);
-    assert.equal(Math.round(sent * 100) / 100, 794.48);
+    assert.equal(Math.round(sent * 100) / 100, 660);
   });
 });

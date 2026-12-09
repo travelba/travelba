@@ -9,6 +9,7 @@ import { staffStayFacts } from "@/lib/crm/staff-stay";
 import { chargeableTicketingFee } from "@/lib/crm/ticketing-fee";
 import { isActiveItem, type CrmBooking, type CrmCustomer } from "@/lib/crm/types";
 import { expenseCountsForClient } from "@/lib/crm/expense-validation";
+import { loadEcbBoard, parisDay, type FxBoard } from "@/lib/crm/eur-fx";
 
 type PayerCustomer = Pick<
   CrmCustomer,
@@ -41,7 +42,7 @@ import {
   type Mb3mLedgerRow,
 } from "@/lib/crm/mb3m-account";
 import type { DiscountCut } from "@/lib/crm/commercial-discount";
-import { chargesWithoutGdsFlights, finishMb3mGds, readMb3mGdsPlan, type Mb3mGdsPlan } from "@/lib/crm/mb3m-gds";
+import { chargesWithoutGdsFlights, finishMb3mGds, flightsCoveredByRefs, gdsFlightsFromStay, readMb3mGdsPlan, type Mb3mGdsPlan } from "@/lib/crm/mb3m-gds";
 import { mb3mIsPaymentGap, recordMb3mInvoicePayments, type Mb3mReglement } from "@/lib/crm/mb3m-payments";
 import {
   mb3mActorLabel,
@@ -267,11 +268,8 @@ type PiecePatch = {
  * marge s’ajoute dessus. On envoie donc vente − marge en net, et la marge à part, pour que la
  * pièce fasse le prix vendu. Sans marge connue, le prix vendu entier en net.
  *
- * MB3M refuse une ligne à net 0 (-504 « Une erreur s'est produite durant l'enregistrement de la
- * facture »), et ses types Fees / Note ne conviennent pas (non supporté / ligne absente du PDF).
- * Une ligne sans coût pointé ni prix d’achat part donc avec un net plancher
- * d’un centime et la marge qui complète : la pièce imprime le bon montant, la marge varie de 0,01 €.
- * Un frais d’agence (10 %, 7,5 % ou 5 %) part en ligne Custom « Frais agence », sans marge.
+ * Un frais d’agence (10 %, billeterie, petit frais 13) part en ligne Custom, net = montant, sans marge.
+ * Une prestation sans prix d’achat n’est pas envoyée : le message nomme la ligne.
  * Une dépense de dossier part en Standard, activité 22. Un vol garde son activité (2, 1001 ou 27)
  * tant que la commission de 1 € est ouverte. Sinon il part en activité 22, comme un vol forcé.
  * Le train et le maritime partent toujours en 22, tant que CommissionId n’est pas utilisé.
@@ -281,12 +279,7 @@ export const MB3M_MIN_NET = 0.01;
 export function mb3mInvoiceLine(line: Mb3mAccountLine): Mb3mLine {
   if (line.customCode || line.agencyProvider) return mb3mSoapLines([line], MB3M_MIN_NET)[0];
   const raw = line.margin == null || !Number.isFinite(line.margin) ? null : line.margin;
-  let net = raw == null ? line.amount : Math.round((line.amount - raw) * 100) / 100;
-  let margin = raw;
-  if (margin != null && net < MB3M_MIN_NET && line.amount >= MB3M_MIN_NET) {
-    net = MB3M_MIN_NET;
-    margin = Math.round((line.amount - MB3M_MIN_NET) * 100) / 100;
-  }
+  const net = raw == null ? line.amount : Math.round((line.amount - raw) * 100) / 100;
   return {
     label: line.label,
     quantity: 1,
@@ -294,7 +287,7 @@ export function mb3mInvoiceLine(line: Mb3mAccountLine): Mb3mLine {
     netPriceTotal: net,
     activityId: mb3mPrestationActivityId(line.activityId),
     type: "Standard" as const,
-    marginUnit: margin,
+    marginUnit: raw,
     note: (line.note || "").trim().startsWith("Pliant : ") ? (line.note || "").trim() : null,
     providerId: line.providerId ?? null,
     refPiece: line.refPiece ?? null,
@@ -503,6 +496,8 @@ export function buildMb3mInvoiceContext(input: {
   discountEuros?: number;
   /** Une ligne par remise. Présent : remplace le montant unique. */
   discountCuts?: DiscountCut[];
+  /** Tableau BCE pour convertir un prix d’achat saisi hors euros. */
+  fxBoard?: FxBoard | null;
 }): Mb3mInvoiceContext {
   const facts = staffStayFacts({
     items: input.items,
@@ -535,7 +530,7 @@ export function buildMb3mInvoiceContext(input: {
         accountLines(saleLines((input.charges || []) as SaleLedgerRow[], input.booking.id), input.costs).lines
       )
     : null;
-  const posted = mb3mDossierLines(input.charges || [], input.items, margins);
+  const posted = mb3mDossierLines(input.charges || [], input.items, margins, input.fxBoard);
   const inEuros = stayCurrency(input.booking.currency) === "EUR";
   const pricedItems = input.items.map((item) => ({
     ...item,
@@ -1389,6 +1384,7 @@ export async function loadMb3mInvoiceContext(supabase: SupabaseClient, bookingId
     .filter((line) => line.euros > 0)
     .map((line) => ({ id: line.id, label: line.label, euros: line.euros }));
   const discountEuros = pricedDiscounts ? pricedDiscounts.lines.reduce((sum, line) => sum + line.euros, 0) : 0;
+  const fxBoard = await loadEcbBoard(parisDay()).catch(() => null);
   const gdsPlan = await readMb3mGdsPlan(supabase, {
     bookingId,
     payerId,
@@ -1407,11 +1403,20 @@ export async function loadMb3mInvoiceContext(supabase: SupabaseClient, bookingId
       travelers: (travelers.data || []) as { first_name: string | null; last_name: string | null }[],
       payer: (payerResult.data as PayerCustomer | null) || null,
       companies: (companiesResult.data || []) as CompanyRow[],
-      charges: chargesWithoutGdsFlights(inputs.charges, gdsPlan.covered),
+      charges: chargesWithoutGdsFlights(inputs.charges, [
+        ...gdsPlan.covered,
+        ...flightsCoveredByRefs(
+          gdsFlightsFromStay(stayItems, inputs.charges),
+          inputs.printed.flatMap((piece) =>
+            (piece.lines || []).flatMap((line) => [line.refPiece, line.refCommand].filter((value): value is string => Boolean(value)))
+          )
+        ),
+      ]),
       coveredIds: inputs.coveredIds,
       costs: inputs.costs,
       discountEuros,
       ...(discountCuts ? { discountCuts } : {}),
+      fxBoard,
     }),
     gdsPlan,
     reuseFolder: printedFolder?.folderId

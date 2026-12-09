@@ -26,6 +26,8 @@ export type GdsFlight = {
   label: string;
   /** PNR saisis (confirmation et détail), déjà normalisés, sans doublon. */
   pnrs: string[];
+  /** Numéros de billet à 10 chiffres. */
+  tickets?: string[];
   amount: number | null;
   startAt: string | null;
   passengers: { firstName: string; lastName: string }[];
@@ -45,6 +47,8 @@ export type GdsRemoteInvoice = {
   /** Émise dans MB3M (DatePrint). Une pro forma ne s’affiche pas au client. */
   printed?: boolean;
   uid?: string | null;
+  /** Références de ligne (billet ou PNR dans RefPiece). */
+  lineRefs?: string[];
 };
 
 export type GdsCoverage = {
@@ -128,6 +132,26 @@ function namesMatch(flight: GdsFlight["passengers"], invoice: GdsRemoteInvoice["
   return flight.every((person) => invoice.some((traveler) => samePassenger(person, traveler)));
 }
 
+function ticketKey(value: unknown) {
+  const digits = String(value ?? "").replace(/\D/g, "");
+  return digits.length >= 10 ? digits.slice(-10) : "";
+}
+
+/** PNR et billets d’un vol, pour ne pas le renvoyer s’ils sont déjà sur une pièce. */
+export function flightInvoiceKeys(flight: Pick<GdsFlight, "pnrs" | "tickets">) {
+  return [...new Set([...flight.pnrs.map(gdsPnr), ...(flight.tickets || []).map(ticketKey)].filter(Boolean))];
+}
+
+export function invoiceFlightKeys(invoice: Pick<GdsRemoteInvoice, "refCommand" | "lineRefs">) {
+  const keys = new Set<string>();
+  for (const value of [invoice.refCommand, ...(invoice.lineRefs || [])]) {
+    for (const part of gdsPnrList(value)) keys.add(part);
+    const ticket = ticketKey(value);
+    if (ticket) keys.add(ticket);
+  }
+  return keys;
+}
+
 function placement(folderId: string | null, dossierFolderId: string | null): GdsCoverage["placement"] {
   if (!folderId) return "move";
   if (dossierFolderId && folderId === dossierFolderId) return "here";
@@ -148,10 +172,14 @@ export function planGdsFlights(input: {
   const covered: GdsCoverage[] = [];
   const suggestions: GdsSuggestion[] = [];
   for (const flight of input.flights) {
-    const pnrs = [...new Set(flight.pnrs.map(gdsPnr).filter(Boolean))];
-    const hits = pnrs.length
-      ? open.filter((invoice) => gdsPnrList(invoice.refCommand).some((pnr) => pnrs.includes(pnr)))
+    const keys = flightInvoiceKeys(flight);
+    const hits = keys.length
+      ? open.filter((invoice) => {
+          const known = invoiceFlightKeys(invoice);
+          return keys.some((key) => known.has(key));
+        })
       : [];
+    const pnrs = [...new Set(flight.pnrs.map(gdsPnr).filter(Boolean))];
     if (hits.length > 1) {
       const numbers = [...new Set(hits.map((invoice) => invoice.number))].join(", ");
       conflicts.push(`Le PNR ${pnrs.join(" / ")} est sur plusieurs factures MB3M : ${numbers}.`);
@@ -232,6 +260,9 @@ export function gdsFlightsFromStay(items: FlightItem[], charges: FlightCharge[])
     if (item.kind !== "flight" || !item.id) return [];
     const details = item.details || {};
     const pnrs = [...new Set([...gdsPnrList(item.confirmation_ref), ...gdsPnrList(details.pnr)])];
+    const rawTickets = details.ticket_numbers ?? details.tickets ?? details.ticket_number ?? details.e_ticket;
+    const ticketList = Array.isArray(rawTickets) ? rawTickets : rawTickets ? [rawTickets] : [];
+    const tickets = [...new Set(ticketList.map(ticketKey).filter(Boolean))];
     const amount = itemSellingAmount({
       kind: "flight",
       amount: item.amount,
@@ -242,6 +273,7 @@ export function gdsFlightsFromStay(items: FlightItem[], charges: FlightCharge[])
         itemId: item.id,
         label: (item.title || "").trim() || "Vol",
         pnrs,
+        tickets,
         amount,
         startAt: item.start_at || null,
         passengers: passengersFromDetails(details).map((person) => ({
@@ -439,7 +471,34 @@ function summaryInvoice(piece: {
     travelers: [],
     printed: piece.printed,
     uid: piece.uid,
+    lineRefs: [],
   };
+}
+
+/** Vol dont le billet ou le PNR est déjà sur une pièce enregistrée. */
+export function flightsCoveredByRefs(flights: GdsFlight[], refs: string[]): GdsCoverage[] {
+  const known = invoiceFlightKeys({ refCommand: "", lineRefs: refs });
+  if (!known.size) return [];
+  return flights.flatMap((flight) => {
+    const keys = flightInvoiceKeys(flight);
+    if (!keys.some((key) => known.has(key))) return [];
+    return [
+      {
+        itemId: flight.itemId,
+        label: flight.label,
+        pnr: flight.pnrs[0] || keys[0] || "",
+        invoiceNumber: "pièce",
+        transactionId: flight.transactionId,
+        countsInStay: flight.countsInStay,
+        amount: flight.amount,
+        folderId: null,
+        placement: "here" as const,
+        printed: true,
+        pieceUid: null,
+        moveWarning: null,
+      },
+    ];
+  });
 }
 
 /** Factures Amadeus du client, et les vols du séjour qu’elles couvrent déjà. */
@@ -452,6 +511,7 @@ export async function readMb3mGdsPlan(
     items: FlightItem[];
     charges: FlightCharge[];
     folderId: string | null;
+    fetchImpl?: typeof fetch;
   }
 ): Promise<Mb3mGdsPlan> {
   const flights = gdsFlightsFromStay(input.items, input.charges);
@@ -480,7 +540,7 @@ export async function readMb3mGdsPlan(
   }
   let summaries;
   try {
-    summaries = await mb3mFindCustomerPieces(customerUid);
+    summaries = await mb3mFindCustomerPieces(customerUid, input.fetchImpl);
   } catch (err) {
     const message = err instanceof Error ? err.message : "lecture";
     throw new Mb3mError(`Les factures MB3M du client n’ont pas pu être lues. ${message}`, -1);
@@ -488,13 +548,15 @@ export async function readMb3mGdsPlan(
   const open = summaries.filter((piece) => !piece.cancelled);
   const wanted = new Set(pnrs);
   const byNumber = new Map(open.map((piece) => [piece.number, summaryInvoice(piece)]));
+  const readWarnings: string[] = [];
   for (const piece of open) {
     const ref = gdsPnr(piece.refCommand);
     const matched = gdsPnrList(piece.refCommand).some((pnr) => wanted.has(pnr));
-    const needsDetail = !matched && !ref && !piece.folderId && wanted.size > 0;
+    const ticketWanted = flights.some((flight) => (flight.tickets || []).length > 0);
+    const needsDetail = !matched && (ticketWanted || (!ref && !piece.folderId && wanted.size > 0));
     if (!needsDetail) continue;
     try {
-      const detail = await mb3mGetInvoice(piece.number);
+      const detail = await mb3mGetInvoice(piece.number, input.fetchImpl);
       byNumber.set(piece.number, {
         ...detail,
         printed: detail.printed || piece.printed,
@@ -503,7 +565,7 @@ export async function readMb3mGdsPlan(
       });
     } catch (err) {
       const message = err instanceof Error ? err.message : "lecture";
-      throw new Mb3mError(`La facture MB3M n° ${piece.number} n’a pas pu être lue. ${message}`, -1);
+      readWarnings.push(`La facture MB3M n° ${piece.number} n’a pas pu être lue. ${message}`);
     }
   }
   const details = [...byNumber.values()];
@@ -528,7 +590,7 @@ export async function readMb3mGdsPlan(
     }),
     customerUid,
     folderId: input.folderId,
-    warnings: [],
+    warnings: readWarnings,
   };
 }
 
