@@ -28,6 +28,9 @@ type RateRow = {
   eurCents?: number | null;
   commission: { amountCents: number | null; percent: number | null } | null;
   commissionLabel: string | null;
+  jeton?: string | null;
+  reservable?: boolean;
+  reservationMotif?: string | null;
 };
 
 type HotelRow = {
@@ -69,6 +72,108 @@ function durationLabel(ms: number | undefined) {
   if (ms == null || ms < 0) return "";
   const text = new Intl.NumberFormat("fr-FR", { maximumFractionDigits: 1 }).format(ms / 1000);
   return ` · ${text} s`;
+}
+
+function RatehawkReserve({ rate }: { rate: RateRow }) {
+  const [open, setOpen] = useState(false);
+  const [dossier, setDossier] = useState("");
+  const [prenom, setPrenom] = useState("");
+  const [nom, setNom] = useState("");
+  const [telephone, setTelephone] = useState("");
+  const [note, setNote] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [quote, setQuote] = useState("");
+  const [increased, setIncreased] = useState(false);
+  const [priceNote, setPriceNote] = useState("");
+  const [order, setOrder] = useState("");
+
+  if (rate.source !== "ratehawk") return null;
+  if (!rate.reservable || !rate.jeton) {
+    if (!rate.reservationMotif) return null;
+    return (
+      <button type="button" disabled className="rounded-full border border-[var(--border)] px-3 py-1 text-xs text-muted" title={rate.reservationMotif}>
+        Réserver
+      </button>
+    );
+  }
+
+  async function prepare() {
+    setBusy(true);
+    setNote("");
+    try {
+      const response = await fetch("/api/admin/hotels/recherche/prepare", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ jeton: rate.jeton }),
+      });
+      const json = (await response.json().catch(() => null)) as { error?: string; jeton?: string; prix?: { increased?: boolean; after?: number } } | null;
+      if (!response.ok || !json?.jeton) {
+        setNote(json?.error || "La pré-réservation a échoué.");
+        return;
+      }
+      setQuote(json.jeton);
+      setIncreased(Boolean(json.prix?.increased));
+      setPriceNote(json.prix?.increased ? `Le prix est passé à ${json.prix.after} €. Confirmez-le pour réserver.` : "Le prix est inchangé.");
+    } catch {
+      setNote("La pré-réservation a échoué.");
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function book() {
+    setBusy(true);
+    setNote("");
+    try {
+      const response = await fetch("/api/admin/hotels/recherche/book", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ jeton: quote, dossier, prenom, nom, telephone, prixAccepte: increased }),
+      });
+      const json = (await response.json().catch(() => null)) as { error?: string; partner_order_id?: string; status?: string } | null;
+      if (!json?.partner_order_id) {
+        setNote(json?.error || "La réservation a échoué.");
+        return;
+      }
+      setOrder(json.partner_order_id);
+      setNote(json.status === "success" ? "Réservation confirmée. Le prix de vente reste à saisir dans le dossier." : "Réservation lancée. Le prix de vente reste à saisir dans le dossier.");
+    } catch {
+      setNote("La réservation a échoué.");
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  return (
+    <div className="space-y-2">
+      <button type="button" className="rounded-full bg-[var(--admin-navy)] px-3 py-1 text-xs font-semibold text-white" onClick={() => setOpen((value) => !value)}>
+        Réserver
+      </button>
+      {open ? (
+        <div className="space-y-2 rounded-xl border border-[var(--border)] bg-[var(--paper)] p-3">
+          <p className="text-xs text-muted">Paiement sur le dépôt RateHawk. Le prix de vente se saisit dans le dossier.</p>
+          <input className={fieldControlClass} placeholder="Référence du dossier" value={dossier} onChange={(event) => setDossier(event.target.value)} />
+          <div className="grid grid-cols-2 gap-2">
+            <input className={fieldControlClass} placeholder="Prénom" value={prenom} onChange={(event) => setPrenom(event.target.value)} />
+            <input className={fieldControlClass} placeholder="Nom" value={nom} onChange={(event) => setNom(event.target.value)} />
+          </div>
+          <input className={fieldControlClass} placeholder="Téléphone" value={telephone} onChange={(event) => setTelephone(event.target.value)} />
+          {quote ? <p className="text-sm text-[var(--admin-navy)]">{priceNote}</p> : null}
+          {order ? <p className="text-sm text-[var(--admin-navy)]">Commande {order}</p> : null}
+          {note ? <p className="text-sm text-[var(--admin-navy)]">{note}</p> : null}
+          <div className="flex gap-2">
+            <button type="button" disabled={busy} className="rounded-full border border-[var(--admin-navy)] px-3 py-1 text-xs font-semibold" onClick={() => void prepare()}>
+              Pré-réserver
+            </button>
+            <button type="button" disabled={busy || !quote} className="rounded-full bg-[var(--admin-navy)] px-3 py-1 text-xs font-semibold text-white disabled:opacity-50" onClick={() => void book()}>
+              Confirmer
+            </button>
+          </div>
+          {busy ? <BusyBar active label="Réservation…" /> : null}
+        </div>
+      ) : null}
+    </div>
+  );
 }
 
 const STATUS_TONE = {
@@ -316,7 +421,8 @@ function SearchResults({ result, hotels }: { result: SearchResponse; hotels: Hot
                         <th className="py-2 pr-3 font-semibold">Pension</th>
                         <th className="py-2 pr-3 font-semibold">Annulation</th>
                         <th className="py-2 pr-3 font-semibold">Prix net</th>
-                        <th className="py-2 font-semibold">Commission</th>
+                        <th className="py-2 pr-3 font-semibold">Commission</th>
+                        <th className="py-2 font-semibold">Réserver</th>
                       </tr>
                     </thead>
                     <tbody>
@@ -327,7 +433,8 @@ function SearchResults({ result, hotels }: { result: SearchResponse; hotels: Hot
                           <td className="py-2 pr-3">{rate.board.label}</td>
                           <td className="py-2 pr-3">{rate.cancellation.text || (rate.cancellation.refundable ? "Remboursable" : "Non remboursable")}</td>
                           <td className="py-2 pr-3 tabular-nums">{formatComparedNet(rate)}</td>
-                          <td className="py-2">{commissionText(rate)}</td>
+                          <td className="py-2 pr-3">{commissionText(rate)}</td>
+                          <td className="py-2"><RatehawkReserve rate={rate} /></td>
                         </tr>
                       ))}
                     </tbody>

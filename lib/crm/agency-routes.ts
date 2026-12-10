@@ -319,6 +319,26 @@ export function classifyAgencyRoute(method: string, rawPath: string): AgencyRout
     });
   }
 
+  if (path === "/api/admin/hotels/recherche/prepare") {
+    return classify({
+      permission: "edit_dossiers",
+      action: "view",
+      entity: "setting",
+      journal: true,
+      summary: "Pré-réservation RateHawk.",
+    });
+  }
+
+  if (path === "/api/admin/hotels/recherche/book") {
+    return classify({
+      permission: "edit_dossiers",
+      action: "update",
+      entity: "dossier",
+      journal: true,
+      summary: "Réservation RateHawk lancée.",
+    });
+  }
+
   if (path === "/api/admin/hotels/expedia-cache") {
     return classify({
       permission: "edit_dossiers",

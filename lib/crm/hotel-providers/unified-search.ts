@@ -5,7 +5,7 @@ import { expediaSearchEnabled } from "@/lib/crm/expedia/config";
 import { searchPlace } from "@/lib/crm/expedia/places";
 import type { HotelRoomOccupancy } from "@/lib/crm/hotel-search";
 import { littleEmperorsConfigured } from "@/lib/crm/little-emperors";
-import { ratehawkSearchEnabled, loadRatehawkConfig } from "@/lib/crm/ratehawk/config";
+import { ratehawkSearchEnabled, ratehawkBookingEnabled, loadRatehawkConfig } from "@/lib/crm/ratehawk/config";
 import { completeQuery } from "@/lib/crm/ratehawk/search";
 import { resolveCanonical, type CanonicalMemory, type CanonicalRecord, type CatalogHotel, type SupplierLinkRecord } from "./canonical";
 import { applyHotelName, matchCanonicalByName } from "./hotel-name-search";
@@ -14,6 +14,7 @@ import { littleEmperorsRatesEnabled, searchLittleEmperorsRates } from "./little-
 import { chooseMatch, cityMatchKey, matchHotels, type MatchPlace } from "./matching";
 import { hotelCountryCode } from "./country";
 import { loadRatehawkCatalogFacts } from "./ratehawk-catalog";
+import { ratehawkReservationState, signRatehawkSearch } from "./ratehawk-reserve";
 import { searchRatehawkRates, type RatehawkAdapterQuery } from "./ratehawk-search";
 import {
   DESTINATION_EXTRA_HOTEL_CAP,
@@ -103,6 +104,10 @@ export type UnifiedRate = {
   commissionLabel: string | null;
   paymentMode: PaymentMode;
   rapidProfile: NormalizedRate["rapidProfile"];
+  /** Jeton de recherche RateHawk, quand la réservation est ouverte et le tarif est en euros. */
+  jeton?: string | null;
+  reservable?: boolean;
+  reservationMotif?: string | null;
 };
 
 export type UnifiedHotel = {
@@ -364,7 +369,11 @@ function commissionLabelOf(rate: NormalizedRate) {
   return null;
 }
 
-export function toUnifiedRate(rate: NormalizedRate, fx?: NetSortFx | null): UnifiedRate {
+export function toUnifiedRate(
+  rate: NormalizedRate,
+  fx?: NetSortFx | null,
+  reservation?: { jeton: string | null; reservable: boolean; motif: string | null }
+): UnifiedRate {
   const code = (rate.currency || "EUR").trim().toUpperCase() || "EUR";
   const eur = code === "EUR" ? null : eurSortCents(rate.netCents, code, fx);
   return {
@@ -385,6 +394,9 @@ export function toUnifiedRate(rate: NormalizedRate, fx?: NetSortFx | null): Unif
     commissionLabel: commissionLabelOf(rate),
     paymentMode: rate.paymentMode,
     rapidProfile: rate.rapidProfile,
+    jeton: reservation?.jeton ?? null,
+    reservable: reservation?.reservable ?? false,
+    reservationMotif: reservation?.motif ?? null,
   };
 }
 
@@ -400,7 +412,12 @@ type Group = {
  * Un score douteux consigne un lien proposed et laisse l’hôtel seul.
  * Un lien rejeté n’est pas recalculé.
  */
-export function groupRatesByCanonical(rates: NormalizedRate[], source: CanonicalMemory = emptyCanonicalMemory(), fx?: NetSortFx | null) {
+export function groupRatesByCanonical(
+  rates: NormalizedRate[],
+  source: CanonicalMemory = emptyCanonicalMemory(),
+  fx?: NetSortFx | null,
+  reservationOf?: (rate: NormalizedRate) => { jeton: string | null; reservable: boolean; motif: string | null }
+) {
   let memory: CanonicalMemory = {
     canonicals: source.canonicals.slice(),
     links: source.links.slice(),
@@ -493,7 +510,7 @@ export function groupRatesByCanonical(rates: NormalizedRate[], source: Canonical
     return {
       canonical: group.canonical,
       providers: PROVIDER_ORDER.filter((id) => sorted.some((rate) => rate.provider === id)),
-      rates: sorted.map((rate) => toUnifiedRate(rate, fx)),
+      rates: sorted.map((rate) => toUnifiedRate(rate, fx, reservationOf?.(rate))),
       lien: group.lien,
     };
   });
@@ -869,7 +886,22 @@ export async function searchUnifiedHotels(input: UnifiedHotelSearchInput, deps: 
   });
 
   const fx = await fxBoardFor(rates);
-  const grouped = groupRatesByCanonical(rates, memory, fx);
+  function reservationOf(rate: NormalizedRate) {
+    if (!ratehawkBookingEnabled()) return { jeton: null, reservable: false, motif: null };
+    const state = ratehawkReservationState(rate, true);
+    if (!state.reservable) return { jeton: null, reservable: false, motif: state.motif };
+    try {
+      const jeton = signRatehawkSearch(rate, loadRatehawkConfig(), {
+        checkIn: query.checkIn,
+        checkOut: query.checkOut,
+        rooms: query.rooms,
+      });
+      return { jeton, reservable: Boolean(jeton), motif: jeton ? null : "Ce tarif ne peut pas être pré-réservé." };
+    } catch {
+      return { jeton: null, reservable: false, motif: null };
+    }
+  }
+  const grouped = groupRatesByCanonical(rates, memory, fx, reservationOf);
   if (query.restrictToIds && query.hotelName) {
     const present = new Set(grouped.hotels.map((hotel) => hotel.canonical.id));
     const city = query.city || query.destination || "";

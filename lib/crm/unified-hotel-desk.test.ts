@@ -112,11 +112,11 @@ test("les pages agence sont coupées par défaut et le parcours client ne les li
   }
   const search = readFileSync(join(root, "components/admin/UnifiedHotelSearch.tsx"), "utf8");
   const review = readFileSync(join(root, "components/admin/HotelSupplierReview.tsx"), "utf8");
-  for (const src of [search, review]) {
-    assert.equal(src.includes("Réserver"), false);
-    assert.equal(src.toLowerCase().includes("marge"), false);
-    assert.equal(src.includes("prix de vente"), false);
-  }
+  assert.match(search, /Réserver/);
+  assert.equal(search.toLowerCase().includes("marge"), false);
+  assert.equal(review.includes("Réserver"), false);
+  assert.equal(review.toLowerCase().includes("marge"), false);
+  assert.equal(review.includes("prix de vente"), false);
   assert.match(search, /Meilleur prix net/);
   assert.match(review, /Confirmer/);
   assert.match(review, /Rejeter/);
@@ -130,6 +130,12 @@ test("les pages agence sont coupées par défaut et le parcours client ne les li
     assert.equal(src.includes("hotels/recherche"), false, file);
     assert.equal(src.includes("hotels/rapprochements"), false, file);
   }
+  const prepare = classifyAgencyRoute("POST", "/api/admin/hotels/recherche/prepare");
+  const book = classifyAgencyRoute("POST", "/api/admin/hotels/recherche/book");
+  assert.equal(prepare?.permission, "edit_dossiers");
+  assert.equal(prepare?.journal, true);
+  assert.equal(book?.permission, "edit_dossiers");
+  assert.equal(book?.journal, true);
   const recherche = classifyAgencyRoute("POST", "/api/admin/hotels/recherche");
   const decision = classifyAgencyRoute("POST", "/api/admin/hotels/rapprochements");
   assert.equal(recherche?.permission, "edit_dossiers");

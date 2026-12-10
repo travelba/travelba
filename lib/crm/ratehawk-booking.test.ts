@@ -397,6 +397,50 @@ test("les secrets sortent du journal, hotelpage et prebook ne sont pas un cache"
   );
   assert.equal(readQuote(token, { apiKey: "secret", environment: "production" }), null);
   assert.equal(readQuote(token, { apiKey: "secret", environment: "sandbox" })?.hid, 10004834);
+  assert.equal(readQuote(token, { apiKey: "secret", environment: "sandbox" })?.kind, "prereservation");
+  const searchToken = signQuote(
+    {
+      book_hash: "h-64bf9aa1-e848-48f5-a23c-f7732b90b3c8",
+      hid: 10004834,
+      amount: "100.00",
+      currency_code: "EUR",
+      show_amount: "100.00",
+      show_currency_code: "EUR",
+      payment_type: "deposit",
+      price_increased: false,
+    },
+    { apiKey: "secret", environment: "sandbox" }
+  );
+  assert.equal(readQuote(searchToken, { apiKey: "secret", environment: "sandbox" })?.kind, "recherche");
+  const expired = signQuote(
+    {
+      book_hash: "p-64bf9aa1-e848-48f5-a23c-f7732b90b3c8",
+      hid: 1,
+      amount: "10.00",
+      currency_code: "EUR",
+      show_amount: "10.00",
+      show_currency_code: "EUR",
+      payment_type: "deposit",
+      price_increased: false,
+      exp: Date.now() - 1000,
+    },
+    { apiKey: "secret", environment: "sandbox" }
+  );
+  assert.equal(readQuote(expired, { apiKey: "secret", environment: "sandbox" }), null);
+  const dollars = signQuote(
+    {
+      book_hash: "h-64bf9aa1-e848-48f5-a23c-f7732b90b3c8",
+      hid: 1,
+      amount: "10.00",
+      currency_code: "USD",
+      show_amount: "10.00",
+      show_currency_code: "USD",
+      payment_type: "deposit",
+      price_increased: false,
+    },
+    { apiKey: "secret", environment: "sandbox" }
+  );
+  assert.equal(readQuote(dollars, { apiKey: "secret", environment: "sandbox" }), null);
 });
 
 test("la réservation RateHawk est coupée tant que le drapeau n’est pas ouvert", async () => {
