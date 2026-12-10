@@ -3,7 +3,8 @@ import "server-only";
 import { RATEHAWK_BOOKING_CLOSED, ratehawkBookingEnabled, requireBookingConfig } from "@/lib/crm/ratehawk/config";
 import { prebookRate, startBooking } from "@/lib/crm/ratehawk/book";
 import { moneyNumber } from "@/lib/crm/ratehawk/pricing";
-import { RATEHAWK_EUR_ONLY, readQuote, signQuote } from "@/lib/crm/ratehawk/quote";
+import { RATEHAWK_EUR_ONLY, quoteHashPrefix, readQuote, signQuote } from "@/lib/crm/ratehawk/quote";
+import { hotelPage } from "@/lib/crm/ratehawk/search";
 import type { NormalizedRate } from "./types";
 
 export function ratehawkBookHash(rate: NormalizedRate) {
@@ -17,9 +18,8 @@ export function ratehawkBookHash(rate: NormalizedRate) {
 export function ratehawkReservationState(rate: NormalizedRate, bookingOn: boolean) {
   if (rate.provider !== "ratehawk" || !bookingOn) return { reservable: false, motif: null as string | null };
   if ((rate.currency || "EUR").trim().toUpperCase() !== "EUR") return { reservable: false, motif: RATEHAWK_EUR_ONLY };
-  if (!ratehawkBookHash(rate)?.toLowerCase().startsWith("h-")) {
-    return { reservable: false, motif: "Ce tarif ne peut pas être pré-réservé." };
-  }
+  const hid = Number(rate.providerHotelId);
+  if (!Number.isInteger(hid) || hid < 1) return { reservable: false, motif: "Ce tarif ne peut pas être pré-réservé." };
   return { reservable: true, motif: null };
 }
 
@@ -28,9 +28,11 @@ export function signRatehawkSearch(
   config: Parameters<typeof signQuote>[1],
   stay: { checkIn: string; checkOut: string; rooms: { adults: number; children: { age: number }[] }[] }
 ) {
-  const hash = ratehawkBookHash(rate);
   const state = ratehawkReservationState(rate, true);
-  if (!state.reservable || !hash) return null;
+  if (!state.reservable) return null;
+  const hid = Number(rate.providerHotelId);
+  const given = ratehawkBookHash(rate);
+  const hash = given && quoteHashPrefix(given) === "h" ? given : `h-hid-${hid}`;
   const euros = (rate.netCents / 100).toFixed(2);
   const token = rate.providerRateToken as { checkIn?: string; checkOut?: string } | null;
   return signQuote(
@@ -57,13 +59,40 @@ export function signRatehawkSearch(
   );
 }
 
+async function hashFromHotelPage(
+  search: NonNullable<ReturnType<typeof readQuote>>,
+  config: ReturnType<typeof requireBookingConfig>
+) {
+  if (!search.checkin || !search.checkout || !search.guests?.length) return null;
+  const page = await hotelPage(
+    {
+      checkin: search.checkin,
+      checkout: search.checkout,
+      residency: (search.residency || "fr").toLowerCase(),
+      guests: search.guests,
+      currency: "EUR",
+      timeout: config.searchTimeoutSeconds,
+    },
+    search.hid,
+    config
+  );
+  const rates = (page.hotel?.rates || []).filter(
+    (rate) => quoteHashPrefix(rate.book_hash) === "h" && (rate.show_currency_code || rate.currency_code || "").toUpperCase() === "EUR"
+  );
+  const wanted = (search.room_name || "").trim().toLowerCase();
+  const named = rates.find((rate) => rate.room_name.trim().toLowerCase() === wanted);
+  return (named || rates[0])?.book_hash || null;
+}
+
 export async function prepareRatehawkReservation(token: string) {
   if (!ratehawkBookingEnabled()) return { ok: false as const, error: RATEHAWK_BOOKING_CLOSED };
   const config = requireBookingConfig();
   const search = readQuote(token, config);
   if (!search || search.kind !== "recherche") return { ok: false as const, error: "Ce tarif a expiré. Relancez la recherche." };
+  const hash = search.book_hash.startsWith("h-hid-") ? await hashFromHotelPage(search, config) : search.book_hash;
+  if (!hash) return { ok: false as const, error: "Tarif indisponible." };
   const result = await prebookRate(
-    search.book_hash,
+    hash,
     search.hid,
     moneyNumber(search.show_amount) ?? 0,
     config,
