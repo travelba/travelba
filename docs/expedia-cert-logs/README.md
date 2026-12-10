@@ -10,6 +10,8 @@ Rien ici n’a été joué sur `api.ean.com`. Les dossiers sont dans `crm_expedi
 
 Compléments du 1er décembre 2026 : `book-616821-session.json` et `book-616822-session.json` (PUT vide, 200, puis annulation), `cancel-7314313641531.json` (La Maison Favart), `book-two-rooms.json` (deux chambres, un DELETE par lien, pas d’acompte), `book-client-616822.json` (clic voyageur, puis annulation).
 
+Le 10 décembre 2026, ticket 2267726, le même hôtel et les mêmes dates. `additional_handling` (`total_booking_amount`, Travel Business Agency, du 15 au 24 janvier, sans liste de dépenses accessoires) est dans le book de `book-616818-ah.json` (itinerary `7841756852248`) et `book-616819-ah.json` (`7475695931573`). Les non-régressions `book-616820-noreg.json` (`7290232781443`) et `book-616822-noreg.json` (`7726388936365`) n’ont pas cet objet. Les quatre créations ont été annulées, DELETE 204. Le numéro de carte est `***`. Le téléphone du contact carte est masqué en `****1315`.
+
 Clara a confirmé le 1er décembre 2026 (ticket 2267726) deux profils. Le code suit cette confirmation. Ces fichiers, eux, gardent la requête réellement envoyée avant :
 
 - 616822 : le shop a encore `partner_point_of_sale=B2C_HC_SA_MOD_MOB_CORP`. Le POS confirmé est `B2C_HC_SA_MOD_MOB_LEISURE`. Le reste (B2C_CC, hotel_only, leisure, property_collect, customer_card) était déjà celui du mail.

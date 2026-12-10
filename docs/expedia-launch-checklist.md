@@ -120,11 +120,11 @@ Statut lu dans le code et sur le staging. Rien n’est inventé. Les journaux de
 | TR5 | Fait. Téléphone obligatoire | formulaire | `TR5-b2b` |
 | TR6 | Fait. Deux chambres, deux DELETE 204. Itinerary `7848865559676` | `book-two-rooms-replay.json` | — |
 | TR7 | Fait. Le message Rapid s’affiche, rien n’est confirmé, le PAN n’est pas journalisé | formulaire et journaux | — |
-| AH | Fait le 10 décembre 2026 pour l’hôtel collect. `additional_handling` part seulement sur 616818 et 616819 (`total_booking_amount`, société Travel Business Agency ou `EXPEDIA_VCC_AUTHORIZING_COMPANY`, fenêtre jusqu’à J+7). 616820 l’ignore. 616821 et 616822 ne l’envoient pas. `total_plus_incidentals` sans liste est refusé avant l’appel | `lib/crm/expedia/additional-handling.ts` | `book-616818-ah.json`, `book-616819-ah.json` |
+| AH | Fait le 10 décembre 2026 pour l’hôtel collect. `additional_handling` part seulement sur 616818 et 616819 (`total_booking_amount`, société Travel Business Agency, fenêtre jusqu’à J+7, sans dépenses accessoires). 616820 et 616822 ne l’envoient pas. `total_plus_incidentals` sans liste est refusé avant l’appel. Cycles annulés : 616818 `7841756852248`, 616819 `7475695931573` (DELETE 204) | `lib/crm/expedia/additional-handling.ts` | `book-616818-ah.json`, `book-616819-ah.json` |
 
 Cycles rejoués le 2 décembre, e-mail `benjamin@travelba.fr`, puis annulés : 616818 `7587313335307`, 616819 `7456587939643`, 616820 `7165914209338` (477,46 EUR, package), 616821 `7369108704790`, 616822 `7616211731935`.
 
-Le 10 décembre 2026 : lien voyageur `fr_fr`, taxe de vente séparée seulement si `sales_tax` est renvoyé, `additional_handling` sur l’hôtel collect. Les identifiants de ces cycles sont dans les journaux `book-*-ah.json` une fois le staging rejoué.
+Le 10 décembre 2026, sur test.ean.com seulement, puis annulés (DELETE 204) : 616818 `7841756852248` et 616819 `7475695931573` avec `additional_handling`, 616820 `7290232781443` et 616822 `7726388936365` sans cet objet. Le staging France ne renvoie pas `sales_tax` : la ligne « Taxe de vente » est prouvée par le test unitaire.
 
 ## Étape chambre, 2 décembre 2026
 
