@@ -273,7 +273,10 @@ export const FLIGHT_POLL_CAP = 8;
 
 function instant(value: string | null | undefined) {
   if (!value) return null;
-  const parsed = Date.parse(value);
+  const text = value.trim();
+  // Sans décalage, les chiffres sont UTC. Le fuseau du serveur ne rapproche pas un vol.
+  const zoned = /(?:Z|[+-]\d{2}:?\d{2})$/i.test(text) ? text : `${text.replace(" ", "T")}Z`;
+  const parsed = Date.parse(zoned);
   return Number.isFinite(parsed) ? parsed : null;
 }
 

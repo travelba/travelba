@@ -186,6 +186,8 @@ const EXPECTED = [
   "lister_parrainages",
   "gerer_societe_partagee",
   "creer_societe_partagee",
+  "recherche_hotels_unifiee",
+  "decider_rapprochement_hotel",
 ];
 
 const WRITE_TOOLS = [
@@ -328,6 +330,8 @@ const WRITE_TOOLS = [
   "creer_invitation",
   "gerer_societe_partagee",
   "creer_societe_partagee",
+  "recherche_hotels_unifiee",
+  "decider_rapprochement_hotel",
 ];
 
 test("mcp tools stay unique, named, and under the cap", () => {

@@ -128,6 +128,8 @@ Légende : **couvert** = le geste admin a déjà un outil. **ajouté** = outil d
 | Classer (ignorer), doublon, remettre un mail | hors API |
 | Journal (fiche ou agence) | `lire_journal` — ajouté. Pas d’export CSV |
 | Recherches Hôtels de l’espace client | `recherches_hotels` — ajouté. Client et dates. Résumé, heure, lien fiche. Pas de prix net ni de marge |
+| Recherche hôtels unifiée (agence) | `recherche_hotels_unifiee` — ajouté. Destination ou hôtel, dates, occupation. Un hôtel une fois, prix net, commission. Aucun prix de vente, aucune réservation. Coupé si `UNIFIED_HOTEL_SEARCH_ENABLED` est fermé. Sans `confirmer`, le lien n’est pas consigné |
+| Valider un rapprochement douteux | `decider_rapprochement_hotel` — ajouté. Sans `confirmer`, les deux fiches. `confirmer` true pose confirmé ou rejeté |
 | Membres et clés | `lister_membres`, `ajouter_membre`, `changer_role_membre`, `desactiver_membre`, `lister_cles_api`, `creer_cle_api`, `revoquer_cle_api` — couvert |
 | Rouvrir un accès coupé | `reactiver_membre` — ajouté |
 | Départ (réattribuer les dossiers), sessions, matrice des droits | hors API |

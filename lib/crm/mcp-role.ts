@@ -143,6 +143,8 @@ export const MCP_TOOL_GATES: Record<string, McpToolGate> = {
   refuser_encaissement: "edit_finances",
   statut_formalite: "agency",
   recherches_hotels: "agency",
+  recherche_hotels_unifiee: "edit_dossiers",
+  decider_rapprochement_hotel: "edit_dossiers",
   lancer_formalite: "edit_dossiers",
   annuler_mouvement: "edit_finances",
   fusionner_clients: "admin",

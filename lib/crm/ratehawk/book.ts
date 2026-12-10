@@ -1,7 +1,7 @@
 import type { SupabaseClient } from "@supabase/supabase-js";
 import type { SandboxOrderSuffix } from "./catalog";
 import type { RatehawkConfig } from "./config";
-import { requireBookingConfig, requireConfig } from "./config";
+import { RATEHAWK_BOOKING_CLOSED, ratehawkBookingEnabled, requireBookingConfig, requireConfig } from "./config";
 import { etgPost, newPartnerOrderId } from "./client";
 import {
   decideBookingFinish,
@@ -35,18 +35,20 @@ export async function prebookRate(
   hash: string,
   hid: number,
   baselineShow: number,
-  config = requireBookingConfig(),
+  config?: RatehawkConfig,
   baselineCharge: number | null = null
 ) {
+  if (!ratehawkBookingEnabled()) return { ok: false as const, error: RATEHAWK_BOOKING_CLOSED };
+  const resolved = config ?? requireBookingConfig();
   if (!hash.startsWith("h-")) return { ok: false as const, error: "Le pré-réservation attend un book_hash d’hôtel (h-)." };
   const call = await etgPost(
     "/api/b2b/v3/hotel/prebook/",
-    { hash, price_increase_percent: config.priceIncreasePercent },
-    config.prebookTimeoutMs,
+    { hash, price_increase_percent: resolved.priceIncreasePercent },
+    resolved.prebookTimeoutMs,
     null,
-    config
+    resolved
   );
-  const hotels = normalizeHotels(call.data, config, [], 50, true);
+  const hotels = normalizeHotels(call.data, resolved, [], 50, true);
   const rate = hotels.flatMap((hotel) => hotel.rates).find((item) => item.book_hash.startsWith("p-")) || null;
   if (!rate) return { ok: false as const, error: call.error || "no_available_rates", call, rate: null as ShownRate | null };
   const showNext = moneyNumber(rate.show_amount) ?? baselineShow;
@@ -68,7 +70,7 @@ export async function prebookRate(
     ok: true as const,
     call,
     rate,
-    quote: signQuote(quote, config),
+    quote: signQuote(quote, resolved),
     price: {
       ...showDelta,
       increased,
@@ -212,7 +214,10 @@ async function finishSaved(
   };
 }
 
-export async function startBooking(input: BookInput, supabase = ratehawkDb(), config = requireBookingConfig()) {
+export async function startBooking(input: BookInput, supabase?: SupabaseClient, given?: RatehawkConfig) {
+  if (!ratehawkBookingEnabled()) return { ok: false as const, status: "failed" as const, error: RATEHAWK_BOOKING_CLOSED };
+  const db = supabase ?? ratehawkDb();
+  const config = given ?? requireBookingConfig();
   const scenarioError = assertSandboxScenario(config.environment, input.scenario);
   if (scenarioError) return { ok: false as const, status: "failed" as const, error: scenarioError };
   const names = validateBookingGuests(input.rooms, input.searched);
@@ -233,12 +238,12 @@ export async function startBooking(input: BookInput, supabase = ratehawkDb(), co
   }
 
   if (input.partnerOrderId && input.acceptFormPrice) {
-    const { data } = await supabase.from("crm_ratehawk_bookings").select("id, partner_order_id, form_payment, status, environment").eq("partner_order_id", input.partnerOrderId).maybeSingle();
+    const { data } = await db.from("crm_ratehawk_bookings").select("id, partner_order_id, form_payment, status, environment").eq("partner_order_id", input.partnerOrderId).maybeSingle();
     const existing = data as { id: string; partner_order_id: string; form_payment: FormPayment | null; status: string; environment: string } | null;
     if (!existing || existing.environment !== config.environment || existing.status !== "price_review" || !existing.form_payment) {
       return { ok: false as const, status: "failed" as const, error: "Aucune hausse de prix en attente pour cette réservation." };
     }
-    return finishSaved(supabase, config, input, quote, existing, existing.form_payment);
+    return finishSaved(db, config, input, quote, existing, existing.form_payment);
   }
 
   let partnerOrderId = newPartnerOrderId(scenarioOrNull(input.scenario));
@@ -273,7 +278,7 @@ export async function startBooking(input: BookInput, supabase = ratehawkDb(), co
     }
     const quoted = moneyNumber(quote.amount) ?? 0;
     const formAmount = moneyNumber(payment.amount) ?? quoted;
-    const { data, error } = await supabase
+    const { data, error } = await db
       .from("crm_ratehawk_bookings")
       .insert(bookingRow(config, input, quote, partnerOrderId, deadline, formPriceNeedsAcceptance(quoted, formAmount, input.acceptFormPrice) ? "price_review" : "in_progress", payment))
       .select("id, partner_order_id")
@@ -290,7 +295,7 @@ export async function startBooking(input: BookInput, supabase = ratehawkDb(), co
         error: "Le formulaire Ratehawk indique un prix plus élevé. Confirmez-le pour lancer la réservation.",
       };
     }
-    return finishSaved(supabase, config, input, quote, saved, payment);
+    return finishSaved(db, config, input, quote, saved, payment);
   }
   return { ok: false as const, status: "failed" as const, error: "restart_search", frontend: "failed" as const };
 }

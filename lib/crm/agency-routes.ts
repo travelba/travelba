@@ -309,6 +309,36 @@ export function classifyAgencyRoute(method: string, rawPath: string): AgencyRout
     return classify({ permission: "change_settings", action, entity: "setting", journal: true });
   }
 
+  if (path === "/api/admin/hotels/recherche") {
+    return classify({
+      permission: "edit_dossiers",
+      action: "view",
+      entity: "setting",
+      journal: true,
+      summary: "Recherche hôtels unifiée.",
+    });
+  }
+
+  if (path === "/api/admin/hotels/expedia-cache") {
+    return classify({
+      permission: "edit_dossiers",
+      action: "update",
+      entity: "setting",
+      journal: true,
+      summary: "Cache Expedia de test rempli.",
+    });
+  }
+
+  if (path === "/api/admin/hotels/rapprochements") {
+    return classify({
+      permission: "edit_dossiers",
+      action: "update",
+      entity: "setting",
+      journal: true,
+      summary: "Rapprochement d’hôtel confirmé ou rejeté.",
+    });
+  }
+
   if (path === "/api/admin/hotel-links") {
     return classify({
       permission: "change_settings",

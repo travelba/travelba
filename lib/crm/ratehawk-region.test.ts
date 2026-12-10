@@ -5,6 +5,11 @@ import test from "node:test";
 import { ratehawkServerEntries, routePinnedToParis } from "./ratehawk-region";
 
 const PARIS = [
+  "app/admin/hotels/rapprochements/page.tsx",
+  "app/admin/hotels/recherche/page.tsx",
+  "app/api/admin/hotels/expedia-cache/route.ts",
+  "app/api/admin/hotels/rapprochements/route.ts",
+  "app/api/admin/hotels/recherche/route.ts",
   "app/api/admin/ratehawk/book/route.ts",
   "app/api/admin/ratehawk/cancel/route.ts",
   "app/api/admin/ratehawk/hotel/route.ts",

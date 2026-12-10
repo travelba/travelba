@@ -2,7 +2,8 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import test from "node:test";
 import { etgValidationDetail, newPartnerOrderId } from "./ratehawk/client";
-import { loadRatehawkConfig, RatehawkConfigError } from "./ratehawk/config";
+import { RATEHAWK_BOOKING_CLOSED, RatehawkConfigError, loadRatehawkConfig, ratehawkBookingEnabled, ratehawkSearchEnabled } from "./ratehawk/config";
+import { prebookRate, startBooking } from "./ratehawk/book";
 import { collectImageUrls, formatApiDeadline, mealLabel, metapolicyLines, partitionTaxes, penaltyLines, preferHotelImages, publicHotelName, PURCHASE_PRICE_LABEL, rgExtEqual, staffRatePriceLine, taxLabel } from "./ratehawk/display";
 import { assembleFinishGuests, bookingUser, bookingUserIp, guestsPayload, validateBookingGuests, validateStay, validateUserPhone, validPersonName } from "./ratehawk/limits";
 import {
@@ -339,6 +340,11 @@ test("l’identifiant de scénario survit à une régénération, les environnem
   );
   const priced = loadRatehawkConfig({ RATEHAWK_MARGIN_PERCENT: "12", RATEHAWK_PRICE_INCREASE_PERCENT: "10" });
   assert.equal(priced.marginPercent, 0);
+  assert.equal(ratehawkSearchEnabled({ RATEHAWK_KEY_ID: "key", RATEHAWK_API_KEY: "secret" }), false);
+  assert.equal(
+    ratehawkSearchEnabled({ RATEHAWK_SEARCH_ENABLED: "1", RATEHAWK_KEY_ID: "key", RATEHAWK_API_KEY: "secret" }),
+    true
+  );
   assert.equal(priced.priceIncreasePercent, 10);
   const desk = readFileSync(new URL("../../components/admin/RatehawkDesk.tsx", import.meta.url), "utf8");
   assert.match(desk, /staffRatePriceLine/);
@@ -391,4 +397,38 @@ test("les secrets sortent du journal, hotelpage et prebook ne sont pas un cache"
   );
   assert.equal(readQuote(token, { apiKey: "secret", environment: "production" }), null);
   assert.equal(readQuote(token, { apiKey: "secret", environment: "sandbox" })?.hid, 10004834);
+});
+
+test("la réservation RateHawk est coupée tant que le drapeau n’est pas ouvert", async () => {
+  const previous = process.env.RATEHAWK_BOOKING_ENABLED;
+  delete process.env.RATEHAWK_BOOKING_ENABLED;
+  try {
+    assert.equal(ratehawkBookingEnabled(), false);
+    const prebook = await prebookRate("h-test", 1, 100);
+    assert.equal(prebook.ok, false);
+    if (!prebook.ok) assert.equal(prebook.error, RATEHAWK_BOOKING_CLOSED);
+    const booked = await startBooking({
+      quoteToken: "devis",
+      hid: 1,
+      hotelName: "Hôtel",
+      checkin: "2026-12-24",
+      checkout: "2026-12-26",
+      residency: "fr",
+      searched: [{ adults: 2, children: [] }],
+      rooms: [{ guests: [] }],
+      priceAccepted: false,
+      acceptFormPrice: false,
+      scenario: null,
+      dossier: null,
+      userIp: "127.0.0.1",
+      phone: "33600000000",
+    });
+    assert.equal(booked.ok, false);
+    if (!booked.ok) assert.equal(booked.error, RATEHAWK_BOOKING_CLOSED);
+    process.env.RATEHAWK_BOOKING_ENABLED = "1";
+    assert.equal(ratehawkBookingEnabled(), true);
+  } finally {
+    if (previous === undefined) delete process.env.RATEHAWK_BOOKING_ENABLED;
+    else process.env.RATEHAWK_BOOKING_ENABLED = previous;
+  }
 });

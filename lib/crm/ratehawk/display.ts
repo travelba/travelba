@@ -156,6 +156,13 @@ export type Policy = {
   currency?: string;
 };
 
+/** Politique d’annulation reprise telle quelle. `percent` et `nights` sont rares. */
+export type CancellationPolicy = Policy & {
+  currency_code?: string | null;
+  percent?: string | number | null;
+  nights?: string | number | null;
+};
+
 function penaltyMoney(policy: Policy, showCurrency: string, chargeCurrency: string) {
   const show = `${policy.amount_show || policy.amount_charge || "0"} ${showCurrency}`.trim();
   const charge = policy.amount_charge;
@@ -505,12 +512,56 @@ export type PaymentType = {
   is_need_credit_card_data?: boolean;
   is_need_cvc?: boolean;
   tax_data?: { taxes?: unknown };
+  commission_info?: CommissionInfo;
   cancellation_penalties?: { policies?: Policy[]; free_cancellation_before?: string | null };
+};
+
+export type CommissionAmounts = {
+  amount_gross?: string | number;
+  amount_net?: string | number;
+  amount_commission?: string | number;
+};
+
+export type CommissionInfo = {
+  show?: CommissionAmounts;
+  charge?: CommissionAmounts;
 };
 
 /** Contrat B2B : seul `deposit` est payable. `hotel` et `now` ne sont pas proposés. */
 export function pickPaymentType(types: PaymentType[] | null | undefined, _preferred?: string): PaymentType | null {
   return (types || []).find((row) => row.type === "deposit") ?? null;
+}
+
+function positiveMoney(value: unknown): string | null {
+  if (typeof value === "number" && Number.isFinite(value) && value > 0) return value.toFixed(2);
+  if (typeof value === "string" && value.trim()) {
+    const parsed = Number(value);
+    if (Number.isFinite(parsed) && parsed > 0) return value.trim();
+  }
+  return null;
+}
+
+function differentFromRetail(value: string | null, retail: string | null) {
+  if (!value) return false;
+  if (!retail) return true;
+  return Math.abs(Number(value) - Number(retail)) > 0.009;
+}
+
+/** Net agent, dans la devise demandée quand ETG l’y donne. Le prix affiché `show_amount` ne change pas. */
+export function agentNetAmount(payment: PaymentType | null): { amount: string; currency: string } | null {
+  const chargeNet = positiveMoney(payment?.commission_info?.charge?.amount_net);
+  const showNet = positiveMoney(payment?.commission_info?.show?.amount_net);
+  const retail = positiveMoney(payment?.show_amount);
+  const amount = positiveMoney(payment?.amount);
+  const chargeCurrency = payment?.currency_code || "";
+  const showCurrency = (payment?.show_currency_code || chargeCurrency).toUpperCase();
+  if (showCurrency === "EUR" && differentFromRetail(showNet, retail) && showNet) {
+    return { amount: showNet, currency: showCurrency };
+  }
+  if (differentFromRetail(chargeNet, retail) && chargeNet) return { amount: chargeNet, currency: chargeCurrency };
+  if (chargeNet) return { amount: chargeNet, currency: chargeCurrency };
+  if (amount) return { amount, currency: chargeCurrency };
+  return null;
 }
 
 export function shownPrice(payment: PaymentType | null, margin: number) {
