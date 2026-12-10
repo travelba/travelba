@@ -6,6 +6,8 @@ import { unifiedHotelSearchEnabled } from "@/lib/crm/hotel-providers/unified-sea
 
 export const metadata = { title: "Recherche hôtels" };
 export const dynamic = "force-dynamic";
+/** Paris : l’appel sortant RateHawk part d’ici. */
+export const preferredRegion = "cdg1";
 
 export default async function UnifiedHotelSearchPage() {
   await requireStaffPage();

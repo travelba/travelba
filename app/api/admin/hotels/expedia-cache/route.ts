@@ -5,6 +5,8 @@ import { expediaCacheGuard, readParisExpediaContent } from "@/lib/crm/hotel-prov
 import { unifiedHotelSearchEnabled } from "@/lib/crm/hotel-providers/unified-search";
 
 export const runtime = "nodejs";
+/** Paris : l’appel sortant RateHawk part d’ici. */
+export const preferredRegion = "cdg1";
 export const maxDuration = 60;
 
 /**

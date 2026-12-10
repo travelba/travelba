@@ -4,6 +4,8 @@ import { unifiedHotelSearchEnabled } from "@/lib/crm/hotel-providers/unified-sea
 import { decideProposedLink } from "@/lib/crm/hotel-providers/review-store";
 
 export const runtime = "nodejs";
+/** Paris : l’appel sortant RateHawk part d’ici. */
+export const preferredRegion = "cdg1";
 
 /** Confirme ou rejette un lien `proposed`. Coupé avec la recherche unifiée. */
 export async function POST(request: Request) {
