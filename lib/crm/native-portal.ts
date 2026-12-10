@@ -59,6 +59,19 @@ export function portalNavigation(input: { url: string; base?: string }): PortalN
   return "external";
 }
 
+/**
+ * Retour Google de l’agence ouvert par l’application client.
+ * Le vérificateur PKCE est dans Safari : on ne lit pas la session, on ne l’échange pas, on ne la ferme pas.
+ */
+export function nativeStaffGoogleCallbackTarget(
+  staff: string | null | undefined,
+  userAgent: string | null | undefined,
+) {
+  if (staff !== "google") return null;
+  if (!isNativeAppUserAgent(userAgent)) return null;
+  return "/connexion?error=application";
+}
+
 /** Redirection à la place d’un écran agence, seulement pour l’application. */
 export function nativeAdminRedirect(pathname: string, userAgent: string | null | undefined) {
   if (!isNativeAppUserAgent(userAgent)) return null;
