@@ -1,5 +1,4 @@
--- À jouer à la main. Non appliqué par cet envoi.
--- Lecture seule du catalogue le 10 décembre 2026 : les quatre fonctions
+-- Lecture seule du catalogue le 10 décembre 2026 : les fonctions
 -- ci-dessous sont celles de la production. Seul le calcul de auth.uid() change.
 -- Enveloppé dans un select, Postgres le lit une fois par requête (InitPlan)
 -- au lieu de le recalculer sur chaque ligne des policies.
@@ -71,3 +70,8 @@ create index if not exists crm_email_ingest_queue_received_idx
 -- Accueil : liens de paiement et pré-check-in par type, statut et échéance.
 create index if not exists crm_hotel_requests_kind_status_due_idx
   on public.crm_hotel_requests (kind, status, due_on);
+
+-- Traitement d’un e-mail : filtre email_ingest_id. L’index prévu en
+-- 20261024223000 n’est pas en production (seq scan, 173 312 lignes, 368 ms à chaud).
+create index if not exists crm_audit_events_ingest_idx
+  on public.crm_audit_events (email_ingest_id, created_at desc);
