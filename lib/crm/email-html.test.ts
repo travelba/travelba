@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
-import { agencyEmailHtml } from "./email-html";
+import { absoluteMailHref, agencyEmailHtml } from "./email-html";
 
 describe("agencyEmailHtml", () => {
   const html = agencyEmailHtml({
@@ -44,5 +44,35 @@ describe("agencyEmailHtml", () => {
   it("includes a hidden preheader and the address", () => {
     assert.match(html, /display:none/);
     assert.match(html, /Levallois-Perret/);
+  });
+
+  it("ouvre le bouton : lien https, inline-block, carte sans overflow", () => {
+    assert.match(
+      html,
+      /<a href="https:\/\/travelba\.fr\/auth\/callback\?token_hash=abc" target="_blank" style="display:inline-block;/
+    );
+    assert.doesNotMatch(html, /display:block;padding:16px/);
+    const card = html.slice(html.indexOf('width="560"'));
+    assert.doesNotMatch(card, /overflow:\s*hidden/);
+  });
+
+  it("rend absolu un chemin d’admin, et n’émet pas un bouton javascript", () => {
+    const opened = agencyEmailHtml({
+      title: "Dossier",
+      bodyHtml: "<p>Un message est arrivé.</p>",
+      ctaLabel: "Ouvrir le dossier",
+      ctaHref: "/admin/boite?onglet=whatsapp&filtre=non-lus",
+    });
+    assert.match(opened, /href="https:\/\/travelba\.fr\/admin\/boite\?onglet=whatsapp&amp;filtre=non-lus"/);
+    const dead = agencyEmailHtml({
+      title: "Dossier",
+      bodyHtml: "<p>Rien.</p>",
+      ctaLabel: "Ouvrir",
+      ctaHref: "javascript:void(0)",
+    });
+    assert.doesNotMatch(dead, /javascript:/);
+    assert.doesNotMatch(dead, /Ouvrir/);
+    assert.equal(absoluteMailHref("//evil.example"), null);
+    assert.equal(absoluteMailHref(""), null);
   });
 });
