@@ -1,6 +1,7 @@
 import "server-only";
 
 import { createServiceClient } from "@/lib/supabase/admin";
+import { cityMatchKey } from "./matching";
 import type { CanonicalMemory, CanonicalRecord, SupplierLinkRecord } from "./canonical";
 import { supplierLinkCanBeStored } from "./unified-search";
 
@@ -60,30 +61,63 @@ function linkOf(row: Row): SupplierLinkRecord | null {
   };
 }
 
-async function readPages(table: string, columns: string): Promise<Row[]> {
+async function readPages(table: string, columns: string, cityKey = ""): Promise<{ rows: Row[]; truncated: boolean }> {
   const db = createServiceClient();
   const rows: Row[] = [];
   for (let from = 0; from < CAP; from += PAGE) {
-    const { data, error } = await db.from(table).select(columns).order("id").range(from, from + PAGE - 1);
+    let query = db.from(table).select(columns).order("id");
+    if (cityKey) query = query.eq("city_key", cityKey);
+    const { data, error } = await query.range(from, from + PAGE - 1);
     if (error) throw new Error(error.message);
     const page = (data || []) as unknown as Row[];
     rows.push(...page);
-    if (page.length < PAGE) break;
+    if (page.length < PAGE) return { rows, truncated: false };
   }
-  return rows;
+  console.error("[hotels] catalogue tronqué", table, rows.length);
+  return { rows, truncated: true };
 }
 
-/** Fiches et liens déjà écrits. Une table absente remonte : la recherche continue sans eux. */
-export async function loadCanonicalMemory(): Promise<CanonicalMemory> {
-  const [canonicalRows, linkRows] = await Promise.all([
-    readPages("crm_hotels_canonical", "id, name, name_key, city, city_key, country_code, address, latitude, longitude, stars"),
-    readPages("crm_hotel_supplier_links", "canonical_id, provider, provider_hotel_id, provider_name, confidence, method, status"),
-  ]);
+export type CanonicalLoad = CanonicalMemory & { truncated: boolean };
+
+/**
+ * Fiches et liens déjà écrits. Une ville limite la lecture à cette ville.
+ * Une table absente remonte : la recherche continue sans eux.
+ * Le plafond, s’il est atteint, est journalisé et signalé.
+ */
+export async function loadCanonicalMemory(scope?: { city?: string }): Promise<CanonicalLoad> {
+  const cityKey = cityMatchKey(scope?.city || "");
+  const canonicalPage = await readPages(
+    "crm_hotels_canonical",
+    "id, name, name_key, city, city_key, country_code, address, latitude, longitude, stars",
+    cityKey
+  );
+  const canonicals = canonicalPage.rows.map(canonicalOf).filter((row): row is CanonicalRecord => Boolean(row));
+  const linkPage = cityKey
+    ? await readLinksFor(canonicals.map((row) => row.id))
+    : await readPages("crm_hotel_supplier_links", "canonical_id, provider, provider_hotel_id, provider_name, confidence, method, status");
+  const links = linkPage.rows.map(linkOf).filter((row): row is SupplierLinkRecord => Boolean(row));
   return {
-    canonicals: canonicalRows.map(canonicalOf).filter((row): row is CanonicalRecord => Boolean(row)),
-    links: linkRows.map(linkOf).filter((row): row is SupplierLinkRecord => Boolean(row)),
+    canonicals,
+    links,
     hotels: [],
+    truncated: canonicalPage.truncated || linkPage.truncated,
   };
+}
+
+async function readLinksFor(canonicalIds: string[]): Promise<{ rows: Row[]; truncated: boolean }> {
+  if (!canonicalIds.length) return { rows: [], truncated: false };
+  const db = createServiceClient();
+  const rows: Row[] = [];
+  const columns = "canonical_id, provider, provider_hotel_id, provider_name, confidence, method, status";
+  for (let from = 0; from < canonicalIds.length && rows.length < CAP; from += 200) {
+    const slice = canonicalIds.slice(from, from + 200);
+    const { data, error } = await db.from("crm_hotel_supplier_links").select(columns).in("canonical_id", slice);
+    if (error) throw new Error(error.message);
+    rows.push(...((data || []) as unknown as Row[]));
+  }
+  const truncated = rows.length >= CAP;
+  if (truncated) console.error("[hotels] catalogue tronqué", "crm_hotel_supplier_links", rows.length);
+  return { rows: rows.slice(0, CAP), truncated };
 }
 
 /**

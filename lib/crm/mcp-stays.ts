@@ -1,6 +1,7 @@
 import { applyStay, type DirectEffect, type DirectStay, type StayEvent } from "@/lib/crm/hotel-direct";
 import { runIfConfirmed } from "@/lib/crm/mcp-preview";
 import { McpWriteError } from "@/lib/crm/mcp-write";
+import { RATEHAWK_BOOKING_CLOSED, ratehawkBookingEnabled } from "@/lib/crm/ratehawk/config";
 import { validateUserPhone } from "@/lib/crm/ratehawk/limits";
 import { visaResetPatch } from "@/lib/crm/visa-flow";
 import type { VisaCorridor } from "@/lib/crm/visa-fees";
@@ -297,6 +298,9 @@ export function ratehawkPrebookAnswer(result: {
 
 async function liveRatePreview(input: Record<string, unknown>) {
   const action = text(input.action);
+  if (action !== "annuler" && !ratehawkBookingEnabled()) {
+    return { reserve: false, message: RATEHAWK_BOOKING_CLOSED };
+  }
   if (action === "prereserver") {
     return {
       hid: Number(input.hid),

@@ -125,6 +125,15 @@ export function ratehawkConfigured(config = safeConfig()): boolean {
   return Boolean(config?.keyId && config?.apiKey);
 }
 
+export const RATEHAWK_BOOKING_CLOSED =
+  "La réservation RateHawk est coupée. La recherche, le statut, l’annulation et la consultation restent ouverts.";
+
+/** Pré-réservation, réservation et clôture. Coupé tant que RATEHAWK_BOOKING_ENABLED n’est pas 1, true ou on. */
+export function ratehawkBookingEnabled(env: Record<string, string | undefined> = process.env) {
+  const flag = (env.RATEHAWK_BOOKING_ENABLED || "").trim().toLowerCase();
+  return flag === "1" || flag === "true" || flag === "on";
+}
+
 /**
  * Délai de l’adaptateur multi-fournisseurs, en secondes.
  * `loadRatehawkConfig` reste à 30 s : l’écran et la certification ne lisent pas cette variable.
