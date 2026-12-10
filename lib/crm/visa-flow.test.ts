@@ -12,8 +12,15 @@ import {
   canReturnToOffer,
   clientVisaPhase,
   clientVisaProgress,
+  AUTHORIZATIONS_FILED_COPY,
+  clientFormalityCopy,
+  complementFormalityPatch,
   clientVisaStepCopy,
   clientVisaStepNote,
+  coveredAuthorizationsReady,
+  derivedFormalityStep,
+  formalitiesReadyToFile,
+  formalitySendJournalSummary,
   clientVisaTrack,
   confirmAllowed,
   depositAdvancesToPiece,
@@ -31,6 +38,8 @@ import {
   clientVisaStepLabel,
   confirmBlockMessage,
   decideVisaLaunch,
+  etaIlContinuePlan,
+  israelComplementFills,
   estaAnswersFrom,
   formalityName,
   frenchPassportCount,
@@ -388,6 +397,52 @@ test("confirmer lance le même parcours et retient l’auteur dans le statut", (
     offerVisa: true,
   });
   assert.equal(again.kind, "refuse");
+  const parents = decideVisaLaunch({
+    confirm: true,
+    country: "IL",
+    requestedTravelerIds: ["parent", "parent-2"],
+    coveredTravelerIds: ["child"],
+    party: [
+      { id: "child", nom: "Noa" },
+      { id: "parent", nom: "Simon" },
+      { id: "parent-2", nom: "Lisa" },
+    ],
+    alreadyAccepted: true,
+    frenchPassports: 3,
+    answers: {},
+    offerVisa: true,
+    priorStep: "piece",
+    priorStatus: "piece",
+  });
+  assert.equal(parents.kind, "complement");
+  if (parents.kind !== "complement") return;
+  assert.deepEqual(parents.addedIds, ["parent", "parent-2"]);
+  assert.deepEqual(parents.travelerIds, ["child", "parent", "parent-2"]);
+  assert.equal(parents.step, "piece");
+  assert.equal(israelComplementFills("IL", parents.addedIds.length), true);
+  assert.equal(israelComplementFills("US", parents.addedIds.length), false);
+  assert.equal(etaIlContinuePlan({ accepted: true, step: "piece", onlyTravelerIds: parents.addedIds }), "fill-keep-step");
+  assert.equal(etaIlContinuePlan({ accepted: true, step: "preparation", onlyTravelerIds: parents.addedIds }), "fill");
+  assert.equal(etaIlContinuePlan({ accepted: true, step: "piece", onlyTravelerIds: [] }), "stop");
+  assert.equal(etaIlContinuePlan({ accepted: false, step: "preparation", onlyTravelerIds: ["parent"] }), "stop");
+  assert.equal(parents.status, "piece");
+  assert.deepEqual(Object.keys(complementFormalityPatch(parents.travelerIds)), ["traveler_ids"]);
+  assert.match(parents.preview.message, /ne changent pas/);
+  const same = decideVisaLaunch({
+    confirm: true,
+    country: "IL",
+    requestedTravelerIds: ["child"],
+    coveredTravelerIds: ["child"],
+    party: [
+      { id: "child", nom: "Noa" },
+      { id: "parent", nom: "Simon" },
+    ],
+    alreadyAccepted: true,
+    frenchPassports: 2,
+    answers: {},
+    offerVisa: true,
+  });
+  assert.equal(same.kind, "refuse");
   const lines = visaJourneyLines({
     travelers: [{ id: "a", nom: "Ada Martin" }],
     detected: ["US", "IL"],
@@ -409,6 +464,68 @@ test("confirmer lance le même parcours et retient l’auteur dans le statut", (
   assert.equal(lines[1].etape, "Préparation");
   assert.equal(lines[1].lance_par, "Camille Martin");
   assert.deepEqual(lines[1].voyageurs, ["Ada Martin"]);
+});
+
+test("une pièce pour chaque voyageur couvert fait dire que l’autorisation est prête", () => {
+  const documents = [
+    { doc_type: "eta", issuing_country: "IL", traveler_id: "child", booking_id: "stay", storage_path: "customers/a/eta.pdf", expires_on: "2027-01-01" },
+  ];
+  const base = { country: "IL", bookingId: "stay", documents, on: "2026-12-05", travelerIds: ["child"] };
+  assert.equal(coveredAuthorizationsReady(base), true);
+  assert.equal(derivedFormalityStep({ ...base, step: "preparation" }), "piece");
+  assert.equal(
+    clientFormalityCopy({ ...base, step: "preparation", authorization: "ETA-IL" }),
+    "Votre autorisation ETA-IL est prête."
+  );
+  assert.equal(coveredAuthorizationsReady({ ...base, travelerIds: ["child", "simon"] }), false);
+  assert.notEqual(
+    clientFormalityCopy({ ...base, step: "preparation", partyIds: ["child", "simon", "leoh", "ezra"] }),
+    "Votre autorisation ETA-IL est prête."
+  );
+  assert.equal(derivedFormalityStep({ ...base, step: "preparation", travelerIds: ["child", "simon"] }), "preparation");
+  assert.equal(
+    clientFormalityCopy({ ...base, step: "preparation", travelerIds: ["child", "simon"] }),
+    AUTHORIZATIONS_FILED_COPY
+  );
+  assert.match(clientFormalityCopy({ ...base, step: "preparation", travelerIds: ["child", "simon"] }), /autorisations reçues/);
+  assert.doesNotMatch(clientFormalityCopy({ ...base, step: "preparation", travelerIds: ["child", "simon"] }), /réunissons/);
+  assert.match(clientFormalityCopy({ ...base, step: "preparation", documents: [], travelerIds: ["child"] }), /réunissons/);
+  assert.deepEqual(
+    formalitiesReadyToFile({
+      requests: [
+        { id: "req-children", country: "IL", status: "en_cours", step: "preparation", traveler_ids: ["child"] },
+        { id: "req-all", country: "IL", status: "en_cours", step: "preparation", traveler_ids: ["child", "simon"] },
+        { id: "req-done", country: "IL", status: "piece", step: "piece", traveler_ids: ["child"] },
+        { id: "req-no", country: "IL", status: "refuse", step: "preparation", traveler_ids: ["child"] },
+      ],
+      documents,
+      bookingId: "stay",
+      on: "2026-12-05",
+      partyIds: ["child"],
+    }),
+    ["req-children", "req-all"]
+  );
+  assert.deepEqual(
+    formalitiesReadyToFile({
+      requests: [
+        { id: "req-children", country: "IL", status: "en_cours", step: "preparation", traveler_ids: ["child"] },
+      ],
+      documents,
+      bookingId: "stay",
+      on: "2026-12-05",
+      partyIds: ["child", "simon"],
+    }),
+    []
+  );
+  assert.equal(
+    derivedFormalityStep({ ...base, step: "preparation", partyIds: ["child", "simon", "leoh", "ezra"] }),
+    "preparation"
+  );
+  const expired = [{ ...documents[0], expires_on: "2026-01-01" }];
+  assert.equal(coveredAuthorizationsReady({ ...base, documents: expired }), false);
+  assert.equal(formalitySendJournalSummary({ label: "ETA-IL", sent: true }), "WhatsApp ETA-IL envoyé.");
+  assert.equal(formalitySendJournalSummary({ label: "ETA-IL", sent: false, reason: "Hors fenêtre +33601020304" }).includes("+336"), false);
+  assert.match(formalitySendJournalSummary({ label: "ETA-IL", sent: false, reason: "Hors fenêtre" }), /non remis/);
 });
 
 test("le dossier agence propose de lancer la demande avant le parcours", () => {

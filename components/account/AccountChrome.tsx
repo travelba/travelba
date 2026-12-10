@@ -12,6 +12,7 @@ import { AccountNightTabs, type NightTabIcon } from "@/components/account/Accoun
 import { AccountUserMenu } from "@/components/account/AccountUserMenu";
 import { SIGN_OUT_LABEL } from "@/lib/crm/user-menu";
 import { PushSettingsBanner } from "@/components/account/PushSettingsBanner";
+import { ActionNoticeHost } from "@/components/crm/ActionNotice";
 
 const TAB_DEFS = [
   { suffix: "", label: "Accueil", exact: true, icon: "explore", night: "home" },
@@ -323,6 +324,7 @@ export function AccountChrome({
           </div>
         </div>
       ) : null}
+      <ActionNoticeHost />
     </div>
   );
 }

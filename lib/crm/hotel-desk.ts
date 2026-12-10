@@ -2,6 +2,7 @@ import { redactCardLinks } from "./card-link-text";
 import { detailList, hotelCityLine, hotelDisplayName, hotelRooms, itemClock, nightsBetween } from "./carnet";
 import { hotelContact, leHotelIdFromItem, type HotelContact } from "./hotel-contact";
 import {
+  bookedViaLittleEmperors,
   businessDaysBefore,
   emailAddress,
   formatArrivalAmount,
@@ -39,6 +40,8 @@ export const HOTEL_DESK_LABELS: Record<HotelDeskKind, string> = {
 
 const FOUR_HOURS_MS = 4 * 60 * 60 * 1000;
 const FULL_CREDIT_NIGHT_CENTS = 50_000;
+
+export { bookedViaLittleEmperors };
 
 export function hotelDeskChannel(item: CrmBookingItem) {
   const explicit = item.details?.arrival_channel;
@@ -853,7 +856,16 @@ function isSignatoryLine(line: string) {
   return /^[\p{L}][\p{L}'’-]*$/u.test(line.trim());
 }
 
-/** Pose le prénom de l'agent au-dessus de Travel Business Agency. Une formule réécrite reste. */
+/**
+ * Texte parti : celui saisi.
+ * Resend envoie ce corps tel quel. La signature Gmail du compte n’est pas ajoutée ici,
+ * et le prénom au-dessus de Travel Business Agency n’est pas réécrit.
+ */
+export function hotelOutboundText(text: string, max = 8000) {
+  return text.replace(/\r\n/g, "\n").trim().slice(0, max);
+}
+
+/** Pose le prénom sur le brouillon, au-dessus de Travel Business Agency. L’envoi ne rappelle pas cette fonction. */
 export function signHotelLetter(text: string, fullName: string | null | undefined) {
   const name = hotelSignatoryName(fullName);
   if (!name) return text;
@@ -921,7 +933,7 @@ export function hotelDeskDraft(input: HotelDeskDraftInput) {
     recipients: hotelDeskRecipients(contact, input.kind),
     dueOn: due,
     status: (hotelDeskSuggested(input.kind, channel) ? "waiting" : "skipped") as HotelDeskStatus,
-    cardChoice: input.kind === "precheckin" ? ("pliant" as const) : null,
+    cardChoice: null,
     attachPassports: input.kind === "precheckin",
     lang,
   };
@@ -956,6 +968,7 @@ function letterFor(input: {
       relance: input.relance,
       addressee: input.addressee,
       signatory: input.signatory,
+      littleEmperors: bookedViaLittleEmperors(input.item),
     });
   }
   return houseLetter(input);
@@ -1334,6 +1347,42 @@ export function replyMatchesHotel(input: {
   if (!(input.receivedAtMs >= input.sentAtMs)) return false;
   const from = emailAddress(input.from);
   return input.hotelEmails.map((email) => emailAddress(email)).includes(from);
+}
+
+/**
+ * Pré-check-in : la carte en garantie ne part que si on le demande.
+ * `carte_garantie` false l’emporte. Sans le booléen, `carte` pliant ou client l’active encore.
+ * Rien des deux : pas de lien.
+ */
+export function precheckCardChoice(input: {
+  carteGarantie?: boolean | null;
+  carte?: "pliant" | "client" | null;
+}): "pliant" | null {
+  if (input.carteGarantie === false) return null;
+  if (input.carteGarantie === true) return "pliant";
+  if (input.carte === "pliant" || input.carte === "client") return "pliant";
+  return null;
+}
+
+/** Détail de la carte hôtel. Absent : la case reste décochée, même si un ancien courrier forçait la carte. */
+export const PRECHECK_GUARANTEE_KEY = "precheck_carte_garantie";
+
+export function precheckGuaranteeStored(details: unknown) {
+  if (!details || typeof details !== "object" || Array.isArray(details)) return false;
+  return (details as Record<string, unknown>)[PRECHECK_GUARANTEE_KEY] === true;
+}
+
+const CARD_LINK_PARAGRAPH =
+  /lien s[eé]curis[eé]|secure link|carte d[’']enregistrement|check-in card|the guest[’']s card|num[eé]ro de carte n[’']est jamais|card numbers are never/i;
+
+/** Retire le paragraphe du lien carte. Les passeports et le reste du courrier restent. */
+export function withoutCardLinkParagraph(body: string) {
+  return body
+    .replace(/\r\n/g, "\n")
+    .split(/\n{2,}/)
+    .filter((block) => block.trim() && !CARD_LINK_PARAGRAPH.test(block))
+    .join("\n\n")
+    .trim();
 }
 
 export function outboundHotelLetter(body: string, note: string) {

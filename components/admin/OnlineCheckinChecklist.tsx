@@ -2,6 +2,7 @@
 
 import { useState } from "react";
 import { OnlineCheckinBadge } from "@/components/admin/OnlineCheckinMark";
+import { pushActionNotice } from "@/components/crm/ActionNotice";
 import { adminAction } from "@/lib/crm/admin-action";
 import { ONLINE_CHECKIN_LABELS, type FlightCheckinView, type OnlineCheckinStatus } from "@/lib/crm/online-checkin";
 
@@ -25,10 +26,13 @@ export function OnlineCheckinChecklist({ bookingId, lines }: { bookingId: string
     });
     setBusyId(null);
     if (!result.ok) {
-      setNote(result.error || "Enregistrement impossible.");
+      const message = result.error || "Enregistrement impossible.";
+      setNote(message);
+      pushActionNotice("error", message);
       return;
     }
     setOverrides((current) => ({ ...current, [line.itemId]: statut }));
+    pushActionNotice("ok", "Enregistrement mis à jour.");
   }
 
   return (
@@ -70,19 +74,19 @@ export function OnlineCheckinChecklist({ bookingId, lines }: { bookingId: string
                       <button
                         type="button"
                         disabled={busyId === line.itemId}
-                        className="admin-tap rounded-full border border-[#d9d1c3] bg-white px-3 py-1 text-xs font-semibold text-[#0B192C] disabled:opacity-50"
+                        className="admin-tap inline-flex min-h-11 items-center rounded-full border border-[#d9d1c3] bg-white px-4 text-sm font-semibold text-[#0B192C] disabled:opacity-50"
                         onClick={() => void mark(line, "en_cours")}
                       >
-                        Je m’en occupe
+                        {busyId === line.itemId ? "Enregistrement…" : "Je m’en occupe"}
                       </button>
                     )}
                     <button
                       type="button"
                       disabled={busyId === line.itemId}
-                      className="admin-tap rounded-full bg-[#0B192C] px-3 py-1 text-xs font-semibold text-white disabled:opacity-50"
+                      className="admin-tap inline-flex min-h-11 items-center rounded-full bg-[#0B192C] px-4 text-sm font-semibold text-white disabled:opacity-50"
                       onClick={() => void mark(line, "fait")}
                     >
-                      C’est fait
+                      {busyId === line.itemId ? "Enregistrement…" : "C’est fait"}
                     </button>
                   </div>
                 )}

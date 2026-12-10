@@ -40,6 +40,7 @@ const EXPECTED = [
   "mettre_a_jour_dossier",
   "confirmer_service",
   "traiter_email",
+  "rattacher_message",
   "creer_client",
   "mettre_a_jour_client",
   "modifier_titulaire",
@@ -63,11 +64,13 @@ const EXPECTED = [
   "ajouter_vol",
   "modifier_vol",
   "retirer_carte",
+  "retablir_carte",
   "definir_visibilite_carte",
   "preparer_message_carnet",
   "ajouter_hotel",
   "fiche_hotel",
   "enrichir_hotel",
+  "corriger_fiche_hotel",
   "modifier_hotel",
   "ajouter_accueil_vip",
   "classer_courrier_hotel",
@@ -144,7 +147,10 @@ const EXPECTED = [
   "detacher_email",
   "societe_depense",
   "partager_sejour",
+  "partager_dossier_interne",
+  "revoquer_partage_interne",
   "file_whatsapp",
+  "messages_whatsapp",
   "proposition_concierge",
   "envoyer_restaurants",
   "deposer_modeles_train_whatsapp",
@@ -161,6 +167,11 @@ const EXPECTED = [
   "piloter_demande_train",
   "sejour_hotel",
   "reprendre_formalite",
+  "marquer_formalite_prete",
+  "lire_visa_voyageurs",
+  "mettre_a_jour_visa_voyageur",
+  "deposer_autorisation_visa",
+  "relancer_remplissage_visa",
   "ratehawk",
   "carte_arrivee",
   "facture_groupee",
@@ -197,6 +208,7 @@ const WRITE_TOOLS = [
   "mettre_a_jour_dossier",
   "confirmer_service",
   "traiter_email",
+  "rattacher_message",
   "creer_client",
   "mettre_a_jour_client",
   "modifier_titulaire",
@@ -220,10 +232,12 @@ const WRITE_TOOLS = [
   "ajouter_vol",
   "modifier_vol",
   "retirer_carte",
+  "retablir_carte",
   "definir_visibilite_carte",
   "preparer_message_carnet",
   "ajouter_hotel",
   "enrichir_hotel",
+  "corriger_fiche_hotel",
   "modifier_hotel",
   "ajouter_accueil_vip",
   "classer_courrier_hotel",
@@ -285,6 +299,8 @@ const WRITE_TOOLS = [
   "detacher_email",
   "societe_depense",
   "partager_sejour",
+  "partager_dossier_interne",
+  "revoquer_partage_interne",
   "file_whatsapp",
   "proposition_concierge",
   "envoyer_restaurants",
@@ -299,6 +315,10 @@ const WRITE_TOOLS = [
   "piloter_demande_train",
   "sejour_hotel",
   "reprendre_formalite",
+  "marquer_formalite_prete",
+  "mettre_a_jour_visa_voyageur",
+  "deposer_autorisation_visa",
+  "relancer_remplissage_visa",
   "ratehawk",
   "carte_arrivee",
   "facture_groupee",
@@ -410,6 +430,11 @@ test("mcp tools stay unique, named, and under the cap", () => {
   assert.match(titulaire?.description || "", /sans effacer les autres/);
   assert.match(titulaire?.description || "", /lien/);
   assert.match(MCP_TOOLS.find((tool) => tool.name === "fiche_client")?.description || "", /fidelite/);
+  assert.match(MCP_TOOLS.find((tool) => tool.name === "fiche_client")?.description || "", /espace_client/);
+  assert.match(MCP_TOOLS.find((tool) => tool.name === "fiche_client")?.description || "", /compte_active/);
+  assert.match(MCP_TOOLS.find((tool) => tool.name === "fiche_client")?.description || "", /acces_hotels/);
+  assert.match(MCP_TOOLS.find((tool) => tool.name === "fiche_client")?.description || "", /premiere_connexion/);
+  assert.match(MCP_TOOLS.find((tool) => tool.name === "chercher_clients")?.description || "", /acces_hotels/);
   const accompagnant = MCP_TOOLS.find((tool) => tool.name === "mettre_a_jour_accompagnant");
   assert.equal(accompagnant?.write, true);
   assert.equal(accompagnant?.openWorld, undefined);
@@ -490,7 +515,7 @@ test("mcp tools stay unique, named, and under the cap", () => {
   assert.match(message?.description || "", /Rien n’est envoyé/);
   assert.match(message?.description || "", /un clic/);
   assert.match(message?.description || "", /fournisseur/);
-  for (const name of ["creer_dossier", "ajouter_voyageur", "modifier_voyageur", "retirer_voyageur", "fusionner_compagnon", "ajouter_vol", "modifier_vol", "retirer_carte", "definir_visibilite_carte", "preparer_message_carnet", "ajouter_hotel", "modifier_hotel", "ajouter_accueil_vip", "enregistrement_en_ligne"]) {
+  for (const name of ["creer_dossier", "ajouter_voyageur", "modifier_voyageur", "retirer_voyageur", "fusionner_compagnon", "ajouter_vol", "modifier_vol", "retirer_carte", "retablir_carte", "definir_visibilite_carte", "preparer_message_carnet", "ajouter_hotel", "modifier_hotel", "ajouter_accueil_vip", "enregistrement_en_ligne"]) {
     const tool = MCP_TOOLS.find((item) => item.name === name);
     assert.equal(tool?.write, true);
     assert.equal(tool?.openWorld, undefined);
@@ -498,6 +523,11 @@ test("mcp tools stay unique, named, and under the cap", () => {
     assert.equal(tool?.signedUrl, undefined);
     assert.equal(tool?.cardSecrets, undefined);
   }
+  const retablir = MCP_TOOLS.find((tool) => tool.name === "retablir_carte");
+  assert.match(retablir?.description || "", /confirmer/);
+  assert.match(retablir?.description || "", /cachée/);
+  assert.match(retablir?.description || "", /superseded/);
+  assert.match(MCP_TOOLS.find((tool) => tool.name === "fiche_dossier")?.description || "", /superseded/);
   const checkinTool = MCP_TOOLS.find((tool) => tool.name === "enregistrement_en_ligne");
   assert.match(checkinTool?.description || "", /Pas de passeport, pas de MRZ/);
   assert.match(MCP_TOOLS.find((tool) => tool.name === "fiche_dossier")?.description || "", /enregistrement/);
@@ -544,6 +574,12 @@ test("mcp tools stay unique, named, and under the cap", () => {
   assert.equal(lancer?.openWorld, undefined);
   assert.match(lancer?.description || "", /confirmer/);
   assert.match(lancer?.description || "", /remplissage du portail/);
+  assert.match(lancer?.description || "", /quelle que soit l’étape/);
+  assert.match(lancer?.description || "", /relancer_remplissage_visa/);
+  const relance = MCP_TOOLS.find((tool) => tool.name === "relancer_remplissage_visa");
+  assert.equal(relance?.write, true);
+  assert.match(relance?.description || "", /confirmer/);
+  assert.match(relance?.description || "", /Rien n’est envoyé/);
   assert.equal(MCP_TOOLS.find((tool) => tool.name === "statut_formalite")?.write, undefined);
   assert.match(MCP_TOOLS.find((tool) => tool.name === "statut_formalite")?.description || "", /qui a lancé/);
 });
@@ -640,4 +676,14 @@ test("une table de restaurant ne renvoie pas un numéro de carte", () => {
   assert.equal(row.note, "•••");
   assert.match(MCP_TOOLS.find((tool) => tool.name === "tables_restaurant")?.description || "", /quatre derniers chiffres/i);
   assert.match(MCP_TOOLS.find((tool) => tool.name === "choix_restaurant")?.description || "", /16 h/);
+});
+
+test("courrier_hotel documente la carte en garantie, décochée par défaut", () => {
+  const tool = MCP_TOOLS.find((row) => row.name === "courrier_hotel");
+  assert.match(tool?.description || "", /carte_garantie/);
+  assert.match(tool?.description || "", /false par défaut/);
+  assert.match(tool?.description || "", /carte_incluse/);
+  assert.match(tool?.description || "", /3 ouvertures/);
+  const input = tool && "input" in tool ? tool.input : undefined;
+  assert.equal(Boolean(input && "carte_garantie" in input && input.carte_garantie), true);
 });

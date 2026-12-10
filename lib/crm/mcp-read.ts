@@ -1,6 +1,6 @@
 import type { SupabaseClient } from "@supabase/supabase-js";
 import WebSocket from "ws";
-import { formatAgencyFeePercent, loadResolvedAgencyFees, type ResolvedAgencyFee } from "@/lib/crm/agency-fee-rate";
+import { formatAgencyFeePercent, loadResolvedAgencyFees } from "@/lib/crm/agency-fee-rate";
 import { commercialDiscountPublic, discountLineMirror, discountLinePublic } from "@/lib/crm/commercial-discount";
 import { loadAgencyAccounts } from "@/lib/crm/agency-accounts";
 import { attachSearchMatches, attachSearchTokens } from "@/lib/crm/attach-search";
@@ -20,6 +20,7 @@ import { loadAutonomousDesk } from "@/lib/crm/hotel-auto-run";
 import { clientCreditLines } from "@/lib/crm/unmatch-credit";
 import { sharedCompaniesOf } from "@/lib/crm/shared-company-mcp";
 import { dossierFlightStamp } from "@/lib/crm/airport-time";
+import { itemSellingAmount } from "@/lib/crm/bookings";
 import { flightCities, flightIata, hotelDisplayName } from "@/lib/crm/carnet";
 import { ticketTravelerNames } from "@/lib/crm/document-passengers";
 import { mb3mActivityChoiceLabel, readMb3mActivityOverride } from "@/lib/crm/mb3m-activity";
@@ -100,6 +101,7 @@ import { VISA_OFFICIAL, type VisaCorridor } from "@/lib/crm/visa-fees";
 import { reasonLabel, type DeskTask } from "@/lib/crm/visa-desk";
 import { loadAccueilTodoCounts } from "@/lib/crm/admin-todo-load";
 import { createServiceClient } from "@/lib/supabase/admin";
+import { loadClientPortal, loadHotelAccessList } from "@/lib/crm/client-portal-status";
 import { mcpPageMeta, mcpSlice, mcpWindow } from "@/lib/crm/mcp-page";
 
 const LIST_LIMIT = 20;
@@ -186,7 +188,21 @@ async function attachTwins<T extends { id: string }>(admin: SupabaseClient, rows
 }
 
 async function withDossierCounts(admin: SupabaseClient, rows: CustomerListRow[]) {
-  if (!rows.length) return rows.map((row) => ({ ...customerLine(row), dossiers: 0, jumeaux: [] as TwinPerson[], zero_frais: false }));
+  const hotelsVides = {
+    actif: null,
+    mode: null,
+    reservation_api: null,
+    demande_en_attente: null,
+  };
+  if (!rows.length) {
+    return rows.map((row) => ({
+      ...customerLine(row),
+      dossiers: 0,
+      jumeaux: [] as TwinPerson[],
+      zero_frais: false,
+      acces_hotels: { ...hotelsVides },
+    }));
+  }
   const { data, error } = await admin
     .from("crm_bookings")
     .select("customer_id")
@@ -196,10 +212,18 @@ async function withDossierCounts(admin: SupabaseClient, rows: CustomerListRow[])
     );
   if (error) logRead("dossiers", error);
   const counts = countDossiersByCustomer((data || []) as { customer_id: string | null }[]);
-  return attachTwins(
+  const listed = await attachTwins(
     admin,
     rows.map((row) => ({ ...customerLine(row), dossiers: counts.get(row.id) || 0 }))
   );
+  const hotels = await loadHotelAccessList(
+    admin,
+    rows.map((row) => row.id)
+  ).catch(() => new Map());
+  return listed.map((row) => ({
+    ...row,
+    acces_hotels: hotels.get(row.id) || { ...hotelsVides },
+  }));
 }
 
 /** Société facturée, à côté du contact. Particulier si le séjour n’est pas à la société. */
@@ -284,7 +308,21 @@ async function bookingCards(admin: SupabaseClient, bookingId: string) {
     logRead("cartes", error);
     throw new McpReadError("Lecture des cartes impossible.");
   }
-  return ((data || []) as CrmBookingItem[]).filter((item) => isActiveItem(item));
+  return ((data || []) as CrmBookingItem[]).filter((item) => isActiveItem(item) || item.lifecycle === "superseded");
+}
+
+function cardLife(item: Pick<CrmBookingItem, "kind" | "amount" | "details" | "lifecycle">) {
+  const replaced = item.lifecycle === "superseded";
+  const raw = item.amount == null ? null : Number(item.amount);
+  return {
+    lifecycle: replaced ? "superseded" : "active",
+    statut: replaced ? "Remplacée" : "Active",
+    prix: itemSellingAmount({
+      kind: item.kind,
+      amount: raw != null && Number.isFinite(raw) ? raw : null,
+      details: item.details,
+    }),
+  };
 }
 
 function pliantStatusLabel(status: string | null | undefined) {
@@ -425,13 +463,18 @@ export async function readTableauDeBord() {
     (sum, row) => sum + Math.max(0, -Number(row.balance) || 0),
     0
   );
-  let courriers: Awaited<ReturnType<typeof loadDashboardMails>> = [];
-  try {
-    await refreshStaleHotelThreads(admin, { limit: 4, budgetMs: 1500 });
-    courriers = await loadDashboardMails(admin);
-  } catch {
-    courriers = [];
-  }
+  const [courriers, duplicateAlerts, autonomous] = await Promise.all([
+    (async () => {
+      try {
+        await refreshStaleHotelThreads(admin, { limit: 4, budgetMs: 1500 });
+        return await loadDashboardMails(admin);
+      } catch {
+        return [] as Awaited<ReturnType<typeof loadDashboardMails>>;
+      }
+    })(),
+    loadTicketDuplicateAlerts(admin),
+    autonomousLines(admin),
+  ]);
   return {
     a_faire: adminTodoLines({
       whatsapp: whatsappOpen.error ? 0 : whatsappOpen.count ?? 0,
@@ -454,12 +497,12 @@ export async function readTableauDeBord() {
     })),
     departs_sous_7_jours: departSoon.count ?? 0,
     dossiers_actifs: bookingCount.count ?? 0,
-    doublons_billets: (await loadTicketDuplicateAlerts(admin)).map((row) => ({
+    doublons_billets: duplicateAlerts.map((row) => ({
       reference: row.reference,
       message: "Possible doublon de billets.",
       lien: `/admin/reservations/${row.bookingId}`,
     })),
-    reservations_autonomes: await autonomousLines(admin),
+    reservations_autonomes: autonomous,
     courriers_hotel: courriers.map((mail) => ({
       hotel: mail.title,
       reference: mail.reference,
@@ -530,8 +573,10 @@ async function searchCustomers(admin: SupabaseClient, q: string, limit = LIST_LI
   return mcpPageMeta(matched, window);
 }
 
-export async function readChercherClients(input: { q?: string; echeance?: boolean; page?: number; limite?: number }) {
-  const admin = db();
+export async function readChercherClients(
+  input: { q?: string; echeance?: boolean; page?: number; limite?: number },
+  admin = db()
+) {
   if (input.echeance) {
     const { data, error } = await admin
       .from("crm_travel_documents")
@@ -669,7 +714,7 @@ export async function readFicheClient(input: { id?: string; q?: string }, admin 
   if (found.kind === "many") return { choix: await withDossierCounts(admin, found.customers) };
   const customer = found.customer;
   const offAgency = await offAgencyStayAmounts(admin, customer.id);
-  const [{ data: balances }, { data: docs }, companies] = await Promise.all([
+  const [{ data: balances }, { data: docs }, companies, portal] = await Promise.all([
     admin.from("crm_customer_balances").select("currency, balance").eq("customer_id", customer.id),
     admin
       .from("crm_travel_documents")
@@ -681,6 +726,7 @@ export async function readFicheClient(input: { id?: string; q?: string }, admin 
       .order("expires_on")
       .limit(20),
     readBillingCompanies(admin, customer.id),
+    loadClientPortal(admin, { id: customer.id, email: customer.email || null }).catch(() => null),
   ]);
   if ("error" in companies) throw new McpReadError("Lecture des sociétés impossible.");
   const wallets = ((balances || []) as { currency: string; balance: number | string }[]).map((row) => {
@@ -728,6 +774,24 @@ export async function readFicheClient(input: { id?: string; q?: string }, admin 
     pieces_a_echeance: pieces.map((doc) => pieceLine(doc)),
     compagnons: await companionsOfClient(admin, customer.id),
     jumeaux: (await twinsForCustomers(admin, [customer.id]).catch(() => new Map())).get(customer.id) || [],
+    espace_client: portal?.espace_client || {
+      invitation_envoyee: false,
+      invitation_le: null,
+      invitation_canal: null,
+      compte_active: null,
+      active_le: null,
+      activation: null,
+      derniere_connexion: null,
+    },
+    acces_hotels: portal?.acces_hotels || {
+      actif: null,
+      mode: null,
+      reservation_api: null,
+      demande_en_attente: null,
+      demande_le: null,
+      active_le: null,
+      annonce_le: null,
+    },
   };
 }
 
@@ -827,7 +891,10 @@ export async function readChercherDossiers(
 }
 
 function cardLine(
-  item: Pick<CrmBookingItem, "id" | "kind" | "title" | "supplier" | "confirmation_ref" | "start_at" | "end_at" | "details" | "visible_to_client">,
+  item: Pick<
+    CrmBookingItem,
+    "id" | "kind" | "title" | "supplier" | "confirmation_ref" | "start_at" | "end_at" | "amount" | "details" | "lifecycle" | "visible_to_client"
+  >,
   checkin?: FlightCheckinView | null
 ) {
   const full = item as CrmBookingItem;
@@ -863,6 +930,7 @@ function cardLine(
             fait: line.fait,
           }
         : null,
+      ...cardLife(item),
     };
   }
   if (item.kind === "accueil_vip") {
@@ -875,6 +943,7 @@ function cardLine(
       fin: item.end_at,
       reference: item.confirmation_ref,
       montre: item.visible_to_client,
+      ...cardLife(item),
     };
   }
   if (item.kind === "hotel") {
@@ -887,6 +956,7 @@ function cardLine(
       fin: item.end_at,
       reference: item.confirmation_ref,
       montre: item.visible_to_client,
+      ...cardLife(item),
     };
   }
   if (isLedgerExpenseKind(item.kind)) {
@@ -906,6 +976,7 @@ function cardLine(
         ? { commercant: origin.merchant, date: origin.date, montant_pliant: origin.amount, montant_modifie: origin.edited }
         : null,
       modifier: "mettre_a_jour_dossier.depense",
+      ...cardLife(item),
     };
   }
   return {
@@ -917,6 +988,7 @@ function cardLine(
     fin: item.end_at,
     reference: item.confirmation_ref,
     montre: item.visible_to_client,
+    ...cardLife(item),
   };
 }
 
@@ -971,47 +1043,49 @@ export async function readFicheDossier(input: { id?: string; reference?: string 
   const checkinByItem = new Map(viewsFromContext(checkin).map((line) => [line.itemId, line]));
   if (visas.error) logRead("visas", visas.error);
   if (tasks.error) logRead("taches", tasks.error);
-  let commission: ResolvedAgencyFee = { rate: 0.1, source: "defaut" };
-  try {
-    const fees = await loadResolvedAgencyFees(admin, [booking]);
-    commission = fees.get(booking.id) || commission;
-  } catch (err) {
-    logRead("commission", err as { code?: string; message?: string });
-  }
-  let people: DossierPeople = { createdBy: null, owner: null, intervenants: [] };
-  try {
-    people = await loadDossierPeople(admin, booking);
-  } catch (err) {
-    logRead("responsables", err as { code?: string; message?: string });
-  }
-  let remise: ReturnType<typeof commercialDiscountPublic> = null;
-  let remises: ReturnType<typeof discountLinePublic>[] = [];
-  try {
-    const { loadStayPricedDiscounts } = await import("@/lib/crm/displayed-stay");
-    const loaded = await loadStayPricedDiscounts(admin, booking.id);
-    remises = loaded.lines.map(discountLinePublic);
-    if (loaded.source === "columns") {
-      const storedRemise = await admin.from("crm_bookings").select("remise_type, remise_value").eq("id", booking.id);
-      if (storedRemise.error) {
-        if (storedRemise.error.code !== "42703" && storedRemise.error.code !== "PGRST204") logRead("remise", storedRemise.error);
-      } else {
-        const row = Array.isArray(storedRemise.data) ? storedRemise.data[0] : storedRemise.data;
-        remise = commercialDiscountPublic(row as { remise_type?: unknown; remise_value?: unknown } | null);
+  const [commission, people, discountPack, home] = await Promise.all([
+    loadResolvedAgencyFees(admin, [booking])
+      .then((fees) => fees.get(booking.id) || ({ rate: 0.1, source: "defaut" as const }))
+      .catch((err: { code?: string; message?: string }) => {
+        logRead("commission", err);
+        return { rate: 0.1, source: "defaut" as const };
+      }),
+    loadDossierPeople(admin, booking).catch((err: { code?: string; message?: string }) => {
+      logRead("responsables", err);
+      return { createdBy: null, owner: null, intervenants: [] } satisfies DossierPeople;
+    }),
+    (async () => {
+      let remise: ReturnType<typeof commercialDiscountPublic> = null;
+      let remises: ReturnType<typeof discountLinePublic>[] = [];
+      try {
+        const { loadStayPricedDiscounts } = await import("@/lib/crm/displayed-stay");
+        const loaded = await loadStayPricedDiscounts(admin, booking.id);
+        remises = loaded.lines.map(discountLinePublic);
+        if (loaded.source === "columns") {
+          const storedRemise = await admin.from("crm_bookings").select("remise_type, remise_value").eq("id", booking.id);
+          if (storedRemise.error) {
+            if (storedRemise.error.code !== "42703" && storedRemise.error.code !== "PGRST204") logRead("remise", storedRemise.error);
+          } else {
+            const row = Array.isArray(storedRemise.data) ? storedRemise.data[0] : storedRemise.data;
+            remise = commercialDiscountPublic(row as { remise_type?: unknown; remise_value?: unknown } | null);
+          }
+        } else if (remises.length === 1) {
+          remise = discountLineMirror(remises[0]);
+        }
+      } catch (err) {
+        logRead("remise", err as { code?: string; message?: string });
       }
-    } else if (remises.length === 1) {
-      remise = discountLineMirror(remises[0]);
-    }
-  } catch (err) {
-    logRead("remise", err as { code?: string; message?: string });
-  }
-  const home = booking.customer_id
-    ? await admin.from("crm_customers").select("city").eq("id", booking.customer_id).maybeSingle()
-    : { data: null, error: null };
+      return { remise, remises };
+    })(),
+    booking.customer_id
+      ? admin.from("crm_customers").select("city").eq("id", booking.customer_id).maybeSingle()
+      : Promise.resolve({ data: null, error: null }),
+  ]);
   return {
     ...bookingLine(booking, names, amounts, companies),
     ville_domicile: home.error ? null : (home.data as { city?: string | null } | null)?.city || null,
-    remise,
-    remises,
+    remise: discountPack.remise,
+    remises: discountPack.remises,
     en_charge: people.owner?.name ?? null,
     cree_par: people.createdBy?.name ?? null,
     intervenants: people.intervenants.map((person) => person.name),
@@ -1123,8 +1197,33 @@ export async function readServicesAConfirmer(input: { page?: number; limite?: nu
   };
 }
 
-export async function readGrandLivre(input: { id?: string; q?: string; page?: number; limite?: number }, admin = db()) {
-  const found = await oneCustomer(admin, input);
+async function grandLivreBooking(admin: SupabaseClient, input: { dossier_id?: string; reference?: string }) {
+  const raw = (input.dossier_id || input.reference || "").trim();
+  if (!raw) return null;
+  const column = UUID.test(raw) ? "id" : "reference";
+  const { data, error } = await admin
+    .from("crm_bookings")
+    .select("id, reference, customer_id, billing_customer_id")
+    .eq(column, raw)
+    .maybeSingle();
+  if (error) {
+    logRead("grand-livre-dossier", error);
+    throw new Error("Lecture impossible.");
+  }
+  return (data as { id: string; reference: string; customer_id: string; billing_customer_id: string | null } | null) || null;
+}
+
+export async function readGrandLivre(
+  input: { id?: string; q?: string; dossier_id?: string; reference?: string; page?: number; limite?: number },
+  admin = db()
+) {
+  const askedDossier = Boolean((input.dossier_id || input.reference || "").trim());
+  const dossier = await grandLivreBooking(admin, input);
+  if (askedDossier && !dossier) return { introuvable: true, message: "Dossier introuvable." };
+  const found = await oneCustomer(admin, {
+    id: input.id || (!input.q && dossier ? dossier.billing_customer_id || dossier.customer_id : undefined),
+    q: input.q,
+  });
   if (found.kind === "missing" || found.kind === "invalid") {
     return { message: "Indiquez l’identifiant ou le nom du client." };
   }
@@ -1137,7 +1236,7 @@ export async function readGrandLivre(input: { id?: string; q?: string; page?: nu
     .eq("id", customer.id)
     .maybeSingle();
   const ledgerWindow = mcpWindow(input, 15);
-  const creditsPromise = postedClientCredits(admin, customer.id, ledgerWindow.from + ledgerWindow.limite + 1);
+  const creditsPromise = postedClientCredits(admin, customer.id, ledgerWindow.from + ledgerWindow.limite + 1, dossier?.id);
   const role = roleRow as { company_role?: CrmCustomer["company_role"]; stripe_customer_id?: string | null } | null;
   try {
     const { reconcileLedgerSepa } = await import("@/lib/crm/client-ledger-load");
@@ -1187,7 +1286,11 @@ export async function readGrandLivre(input: { id?: string; q?: string; page?: nu
       solde: formatMoney(wallet.balanceValue, wallet.currency),
       solde_valeur: wallet.balanceValue,
     })),
-    mouvements: mcpSlice(ledger.movements, ledgerWindow).rows.map((row) => ({
+    dossier: dossier ? dossier.reference : undefined,
+    mouvements: mcpSlice(
+      dossier ? ledger.movements.filter((row) => row.bookingId === dossier.id) : ledger.movements,
+      ledgerWindow
+    ).rows.map((row) => ({
       id: row.id,
       titre: row.title,
       montant: row.amountLabel,
@@ -1202,23 +1305,28 @@ export async function readGrandLivre(input: { id?: string; q?: string; page?: nu
     credits: mcpSlice(await creditsPromise, ledgerWindow).rows,
     page: ledgerWindow.page,
     limite: ledgerWindow.limite,
-    suite: mcpSlice(ledger.movements, ledgerWindow).suite || mcpSlice(await creditsPromise, ledgerWindow).suite,
+    suite:
+      mcpSlice(dossier ? ledger.movements.filter((row) => row.bookingId === dossier.id) : ledger.movements, ledgerWindow).suite ||
+      mcpSlice(await creditsPromise, ledgerWindow).suite,
     page_suivante:
-      mcpSlice(ledger.movements, ledgerWindow).suite || mcpSlice(await creditsPromise, ledgerWindow).suite
+      mcpSlice(dossier ? ledger.movements.filter((row) => row.bookingId === dossier.id) : ledger.movements, ledgerWindow).suite ||
+      mcpSlice(await creditsPromise, ledgerWindow).suite
         ? ledgerWindow.page + 1
         : null,
   };
 }
 
-async function postedClientCredits(admin: ReturnType<typeof db>, customerId: string, take = 80) {
-  const { data, error } = await admin
+async function postedClientCredits(admin: ReturnType<typeof db>, customerId: string, take = 80, bookingId?: string) {
+  let query = admin
     .from("crm_transactions")
-    .select("id, amount, currency, source, kind, label, occurred_on, external_id, status, direction")
+    .select("id, amount, currency, source, kind, label, occurred_on, external_id, status, direction, booking_id")
     .eq("customer_id", customerId)
     .eq("direction", "credit")
     .eq("status", "posted")
     .order("occurred_on", { ascending: false })
     .limit(take);
+  if (bookingId) query = query.eq("booking_id", bookingId);
+  const { data, error } = await query;
   if (error) {
     logRead("credits", error);
     return [];
@@ -1609,21 +1717,22 @@ export async function readComptabiliteVoyage(input: { id?: string; reference?: s
       .eq("booking_id", booking.id),
     loadDossierAccountingInputs(admin, booking.id),
   ]);
-  const view = await buildTripAccountingView(
-    admin,
-    booking,
-    ((items || []) as { id: string; kind: string | null; details: Record<string, unknown> | null; lifecycle: string | null }[]).filter(
-      (item) => item.lifecycle !== "superseded" && item.lifecycle !== "cancelled"
+  const [view, commission] = await Promise.all([
+    buildTripAccountingView(
+      admin,
+      booking,
+      ((items || []) as { id: string; kind: string | null; details: Record<string, unknown> | null; lifecycle: string | null }[]).filter(
+        (item) => item.lifecycle !== "superseded" && item.lifecycle !== "cancelled"
+      ),
+      inputs
     ),
-    inputs
-  );
-  let commission: ResolvedAgencyFee = { rate: 0.1, source: "defaut" };
-  try {
-    const fees = await loadResolvedAgencyFees(admin, [booking]);
-    commission = fees.get(booking.id) || commission;
-  } catch (err) {
-    logRead("commission", err as { code?: string; message?: string });
-  }
+    loadResolvedAgencyFees(admin, [booking])
+      .then((fees) => fees.get(booking.id) || ({ rate: 0.1, source: "defaut" as const }))
+      .catch((err: { code?: string; message?: string }) => {
+        logRead("commission", err);
+        return { rate: 0.1, source: "defaut" as const };
+      }),
+  ]);
   const eur = (value: number) => formatMoney(value, "EUR");
   const costLine = (cost: TripCost) => mcpTripCost(cost, eur);
   return {

@@ -744,8 +744,8 @@ export function mb3mDefaultProviderId() {
 
 /**
  * Commission fixe de 1 € sur les vols (activités 2, 1001, 27), en attendant CommissionId
- * (API MB3M 1.78.0). Activé par défaut. `MB3M_FLIGHT_EURO_COMMISSION=0` la retire
- * et retient à nouveau les vols. Le train et le maritime restent en activité 22.
+ * (API MB3M 1.78.0). Activé par défaut. `MB3M_FLIGHT_EURO_COMMISSION=0` la retire :
+ * le vol part alors en activité 22, il n’est plus retenu. Le train et le maritime restent en activité 22.
  * Ce n’est pas `MB3M_FLIGHT_COMMISSION` : celui-là enverrait un CommissionId, absent du WSDL.
  */
 export const MB3M_FLIGHT_EURO_COMMISSION_AMOUNT = 1;
@@ -921,7 +921,7 @@ export function mb3mPaymentAccount(
     if (customId) return { mode: "Custom", bank, customModeId: customId, warning: null };
     return { mode: "PaymentCard", bank, customModeId: null, warning: null };
   }
-  if (source === "stripe" || text.includes("stripe") || text.includes("paiement en ligne") || text.includes("en ligne")) {
+  if (source === "stripe" || text.includes("stripe") || text.includes("apple pay") || text.includes("paiement en ligne") || text.includes("en ligne")) {
     // OnlinePaymentCard (« Carte bancaire (paiement en ligne) ») est refusé par MB3M pour un acompte
     // client, donc sur une pro forma non imprimée. PaymentCard (carte simple) est le mode sûr.
     return { mode: "PaymentCard", bank, customModeId: null, warning: null };
@@ -1014,9 +1014,33 @@ export async function mb3mSavePayment(
 }
 
 /**
+ * Pièce de règlement, lue par son numéro (FindAllPieces). Rien n’est écrit.
+ * Sert quand la liste du client ne ramène pas un règlement déjà connu :
+ * le solde (`Balance`) est le reste non lettré.
+ */
+export async function mb3mReadPayment(number: string, fetchImpl?: FetchImpl): Promise<Mb3mRemotePayment | null> {
+  const wanted = number.trim();
+  if (!/^[1-9]\d*$/.test(wanted)) return null;
+  const xml = await mb3mSoap(
+    "FolderService",
+    "IFolderService",
+    "FindAllPieces",
+    mb3mLettragePieceQuery(wanted),
+    fetchImpl
+  );
+  assertOperation(xml);
+  for (const block of paymentBlocks(mb3mLocalNames(xml))) {
+    const payment = paymentFromBlock(block);
+    if (payment?.number === wanted) return payment;
+  }
+  return null;
+}
+
+/**
  * Lettrage du règlement sur la facture, pour le montant qui reste dû.
  * WriteMatching est une opération de PieceService (PieceMatchingRequest), pas de FolderService
- * (ContractFilter). Source : le règlement. Cible : la facture. Les deux sont des PieceIdentity.
+ * (ContractFilter). Source : le règlement. Cible : la facture en cours, jamais une pièce barrée.
+ * Les deux sont des PieceIdentity.
  */
 export async function mb3mWriteMatching(
   input: { paymentNumber: string; invoiceNumber: string; amount: number },
@@ -1038,6 +1062,8 @@ export type Mb3mRemotePayment = {
   invoiceNumber: string | null;
   /** Reste à lettrer. 0 : déjà entièrement lettré. */
   unmatched: number;
+  /** Pièce barrée ou annulée dans MB3M. On ne la réutilise pas. */
+  cancelled?: boolean;
 };
 
 /**
@@ -1147,6 +1173,7 @@ function paymentFromBlock(block: string): Mb3mRemotePayment | null {
     folderId: paymentFolderId(block),
     invoiceNumber,
     unmatched: paymentUnmatched(block, amount),
+    ...(blockCancelled(block) ? { cancelled: true } : {}),
   };
 }
 
@@ -1462,7 +1489,12 @@ function blockAmount(block: string) {
 }
 
 function blockCancelled(block: string) {
-  return /<(?:Cancelled|IsCancelled)>\s*true\s*</i.test(block);
+  if (/<(?:Cancelled|IsCancelled|Canceled|IsCanceled)>\s*true\s*</i.test(block)) return true;
+  const status = ["Status", "State", "PieceStatus", "DocumentStatus"]
+    .map((name) => mb3mXmlText(block, name))
+    .filter(Boolean)
+    .join(" ");
+  return /^(?:cancelled|canceled|annul[eé]e?|barr[eé]e?)$/i.test(status.trim());
 }
 
 function blockPrinted(block: string) {
@@ -1684,11 +1716,21 @@ export async function mb3mRenderPiece(input: { number: string }, fetchImpl?: Fet
   return mb3mPdfBytes(xml);
 }
 
-/** Une pièce filtrée par numéro. DatePrint ou PrintedDate veut dire qu’elle est émise. */
-export function mb3mPieceState(xml: string): "printed" | "open" | "missing" {
+/**
+ * Une pièce filtrée par numéro. DatePrint ou PrintedDate veut dire qu’elle est émise.
+ * Une pièce barrée ou annulée est absente : on n’écrit plus dessus.
+ */
+export function mb3mPieceState(xml: string, number?: string): "printed" | "open" | "missing" {
   if (mb3mXmlText(xml, "TotalCount") === "0") return "missing";
-  if (/<(?:DatePrint|PrintedDate)(?:\s[^>]*)?>\s*[^<\s][^<]*</.test(xml)) return "printed";
-  if (mb3mXmlText(xml, "Number")) return "open";
+  const local = mb3mLocalNames(xml);
+  const blocks = pieceBlocks(local).filter((block) => mb3mXmlText(block, "Number"));
+  const wanted = (number || "").trim();
+  const mine = wanted ? blocks.filter((block) => mb3mXmlText(block, "Number") === wanted) : blocks;
+  if (mine.length && mine.every(blockCancelled)) return "missing";
+  const alive = mine.filter((block) => !blockCancelled(block));
+  const body = (alive.length ? alive : mine).join("") || local;
+  if (blockPrinted(body)) return "printed";
+  if (mb3mXmlText(body, "Number") || mb3mXmlText(local, "Number")) return "open";
   return "missing";
 }
 
@@ -1699,7 +1741,62 @@ export async function mb3mFindPiece(number: string, fetchImpl?: FetchImpl) {
   const xml = await mb3mSoap("FolderService", "IFolderService", "FindAllPieces", inner, fetchImpl);
   const fault = mb3mXmlText(xml, "faultstring");
   if (fault) throw new Mb3mError(fault, -1);
-  return mb3mPieceState(xml);
+  return mb3mPieceState(xml, pieceNumber);
+}
+
+function invoiceBlockNumber(block: string) {
+  const stripped = block
+    .replace(/<CustomerIdentity(?:\s[^>]*)?>[\s\S]*?<\/CustomerIdentity>/g, "")
+    .replace(/<Customer(?:\s[^>]*)?>[\s\S]*?<\/Customer>/g, "")
+    .replace(/<FolderIdentity(?:\s[^>]*)?>[\s\S]*?<\/FolderIdentity>/g, "")
+    .replace(/<Folder(?:\s[^>]*)?>[\s\S]*?<\/Folder>/g, "");
+  const identity = stripped.match(/<Identity(?:\s[^>]*)?>[\s\S]*?<\/Identity>/)?.[0] || "";
+  return (mb3mXmlText(identity, "Number") || mb3mXmlText(stripped, "Number")).replace(/^0+/, "");
+}
+
+function invoiceCustomerUid(block: string) {
+  const identity = block.match(/<CustomerIdentity(?:\s[^>]*)?>[\s\S]*?<\/CustomerIdentity>/)?.[0] || "";
+  const fromIdentity = mb3mXmlText(identity, "Uid");
+  if (fromIdentity) return fromIdentity;
+  const customer = block.match(/<Customer(?:\s[^>]*)?>[\s\S]*?<\/Customer>/)?.[0] || "";
+  return mb3mXmlText(customer, "Uid");
+}
+
+/** Uid du compte MB3M porté par la facture. Une pièce barrée ou un règlement ne compte pas. */
+export function mb3mInvoiceCustomerUid(xml: string, number: string) {
+  const wanted = number.replace(/^0+/, "");
+  if (!wanted) return null;
+  const local = mb3mLocalNames(xml);
+  const blocks =
+    local.match(
+      /<(?:PieceSummary|InvoiceSummary|Piece|Invoice)(?:\s[^>]*)?>[\s\S]*?<\/(?:PieceSummary|InvoiceSummary|Piece|Invoice)>/g
+    ) || [];
+  for (const block of blocks) {
+    if (/^<InvoiceLine[\s>]/.test(block)) continue;
+    if (invoiceBlockNumber(block) !== wanted) continue;
+    if (/<IsPayment>\s*true\s*</i.test(block)) continue;
+    if (/<(?:Cancelled|IsCancelled)>\s*true\s*</i.test(block)) continue;
+    const uid = invoiceCustomerUid(block);
+    if (uid) return uid;
+  }
+  return null;
+}
+
+/**
+ * Lecture seule de la facture (FindAllPieces). Aucune écriture.
+ * Sans accès MB3M, ou si la pièce n’a pas de compte, renvoie null.
+ */
+export async function mb3mReadInvoiceCustomer(number: string, fetchImpl?: FetchImpl): Promise<string | null> {
+  const pieceNumber = number.trim().replace(/^0+/, "");
+  if (!/^[1-9]\d*$/.test(pieceNumber)) return null;
+  if (!mb3mConfigured()) return null;
+  const inner = `<FolderFindPiecesQuery xmlns="http://schemas.mb3m.fr/Partners"><IncludeInvoices>true</IncludeInvoices><Number>${pieceNumber}</Number><PageIndex>0</PageIndex><PageSize>5</PageSize></FolderFindPiecesQuery>`;
+  try {
+    const xml = await mb3mSoap("FolderService", "IFolderService", "FindAllPieces", inner, fetchImpl);
+    return mb3mInvoiceCustomerUid(xml, pieceNumber);
+  } catch {
+    return null;
+  }
 }
 
 /**

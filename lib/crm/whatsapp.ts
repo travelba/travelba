@@ -152,6 +152,20 @@ export async function sendConnexionWhatsapp(input: {
   });
 }
 
+/** URL d’accusé Twilio. Seulement en https : un http local ferait refuser l’envoi. */
+export function twilioStatusCallbackUrl(env: Record<string, string | undefined> = process.env) {
+  const pinned = (env.TWILIO_WHATSAPP_WEBHOOK_URL || "").trim();
+  const site = (env.NEXT_PUBLIC_SITE_URL || "").trim().replace(/\/$/, "");
+  const url = pinned || (site ? `${site}/api/webhooks/twilio/whatsapp` : "https://travelba.fr/api/webhooks/twilio/whatsapp");
+  return url.startsWith("https://") ? url : "";
+}
+
+/** Envoi accepté par Twilio, y compris après l’accusé reçu ou lu. */
+export function whatsappAcceptedStatus(status: string | null | undefined) {
+  const value = (status || "").trim().toLowerCase();
+  return value === "sent" || value === "delivered" || value === "read";
+}
+
 export function twilioFromNumber() {
   const from = process.env.TWILIO_WHATSAPP_FROM?.trim() || "";
   if (!from) return "";
@@ -256,6 +270,8 @@ async function deliverTwilioContent(input: {
     ContentSid: input.contentSid,
     ContentVariables: JSON.stringify(input.variables),
   });
+  const callback = twilioStatusCallbackUrl();
+  if (callback) body.set("StatusCallback", callback);
 
   const fetchImpl = input.fetchImpl ?? fetch;
   let response: Response;

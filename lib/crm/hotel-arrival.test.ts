@@ -26,6 +26,8 @@ import {
   parisIsoDate,
   maskedCardNumber,
   parseMoneyToCents,
+  fitsInt4,
+  omitOverflowingArrivalCents,
   paymentUrlFromText,
   planHotelArrival,
   quotedAmount,
@@ -267,6 +269,7 @@ test("mails : lien avec montant et référence, VIP avec attentions, carte seule
     checkIn: "2026-11-04",
     checkOut: "2026-11-08",
     amount: "2400,00 EUR",
+    littleEmperors: true,
   });
   assert.match(link.subject, /HB-9/);
   assert.match(link.text, /2400,00 EUR/);
@@ -307,6 +310,7 @@ test("mails : lien avec montant et référence, VIP avec attentions, carte seule
     checkIn: "2026-11-04",
     checkOut: "2026-11-08",
     amount: "215,78 EUR",
+    littleEmperors: true,
   });
   assert.match(english.text, /The gross amount of the reservation, as shown on the confirmation, is 215,78 EUR/);
   assert.match(english.text, /gross payment link for this gross amount of 215,78 EUR/);
@@ -318,10 +322,22 @@ test("mails : lien avec montant et référence, VIP avec attentions, carte seule
     checkIn: "2026-11-04",
     checkOut: "2026-11-08",
     amount: null,
+    littleEmperors: true,
   });
   assert.doesNotMatch(quiet.text, /montant/);
   assert.match(quiet.text, /lien de paiement brut de cette réservation/);
   assert.match(quiet.text, /please send us the gross payment link for this booking$/);
+  const direct = linkRequestMail({
+    lang: "en",
+    hotel: "Dolce by Wyndham Versailles",
+    reference: "8472910",
+    checkIn: "2026-11-04",
+    checkOut: "2026-11-08",
+    amount: "215,78 EUR",
+  });
+  assert.match(direct.text, /gross payment link for this gross amount of 215,78 EUR/);
+  assert.doesNotMatch(direct.text, /myLER/);
+  assert.doesNotMatch(direct.text, /Little Emperors/);
   const vip = vipMail({
     lang: "en",
     hotel: "The Leela",
@@ -584,4 +600,24 @@ test("un refus définitif ne se répète pas pour le même montant", () => {
   assert.equal(hotelCardNeedsAlert({ task_open: true, blocked_reason: "pliant", task_note: note }), true);
   assert.equal(hotelCardNeedsAlert({ task_open: true, blocked_reason: "pliant", task_note: "Pliant n'a pas créé la carte." }), false);
   assert.equal(hotelCardNeedsAlert({ task_open: false, blocked_reason: "past", task_note: PAST_STAY_LOG }), false);
+});
+
+test("un montant trop grand pour integer ne part pas avec le suivi d’arrivée", () => {
+  assert.equal(fitsInt4(12_000), true);
+  assert.equal(fitsInt4(2_147_483_647), true);
+  assert.equal(fitsInt4(34_659_576_000), false);
+  assert.equal(fitsInt4(3_940_650_000), false);
+  assert.equal(fitsInt4(9_613_450_000), false);
+  const patch = omitOverflowingArrivalCents({
+    amount_cents: 34_659_576_000,
+    card_limit_cents: 3_940_650_000,
+    net_cents: 9_613_450_000,
+    status: "pending",
+    currency: "EUR",
+  });
+  assert.equal("amount_cents" in patch, false);
+  assert.equal("card_limit_cents" in patch, false);
+  assert.equal("net_cents" in patch, false);
+  assert.equal(patch.status, "pending");
+  assert.equal(patch.currency, "EUR");
 });

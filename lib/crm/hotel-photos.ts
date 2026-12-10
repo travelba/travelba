@@ -1,3 +1,28 @@
+export function hotelPhotoSourceLabel(source: string) {
+  if (source === "catalogue") return "Catalogue";
+  if (source === "fournisseur") return "Fournisseur";
+  if (source === "site") return "Site officiel";
+  if (source === "ajout") return "Ajout de l’agence";
+  if (source === "recherche") return "Recherche";
+  return "";
+}
+
+/** Photo déposée dans le bucket public, ou une image du même site (aperçu). */
+export function isStoredHotelPhoto(url: string) {
+  const value = (url || "").trim();
+  if (value.startsWith("/") && !value.startsWith("//")) return true;
+  try {
+    const parsed = new URL(value);
+    return (
+      parsed.protocol === "https:" &&
+      /(^|\.)supabase\.co$/i.test(parsed.hostname) &&
+      parsed.pathname.includes("/storage/v1/object/public/hotel-photos/")
+    );
+  } catch {
+    return false;
+  }
+}
+
 /** Photos réellement reçues, sans doublon. L’ordre reste celui de la fiche. */
 export function hotelPhotoList(input: { photo?: string | null; images?: readonly (string | null | undefined)[] | null }): string[] {
   const seen = new Set<string>();

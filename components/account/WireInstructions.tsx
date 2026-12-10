@@ -1,3 +1,4 @@
+import { CopyValue } from "@/components/crm/CopyValue";
 import { groupIban } from "@/lib/crm/revolut-wire";
 
 export function WireInstructions({
@@ -23,9 +24,12 @@ export function WireInstructions({
           <dd className="mt-0.5 font-display text-lg font-bold">{amountLabel}</dd>
         </div>
       ) : null}
-      <div>
-        <dt className="text-[10px] font-bold uppercase tracking-[0.14em] text-muted">IBAN</dt>
-        <dd className="mt-0.5 font-semibold tracking-wide">{groupIban(iban)}</dd>
+      <div className="flex items-center justify-between gap-3">
+        <div className="min-w-0">
+          <dt className="text-[10px] font-bold uppercase tracking-[0.14em] text-muted">IBAN</dt>
+          <dd className="mt-0.5 break-all font-semibold tracking-wide">{groupIban(iban)}</dd>
+        </div>
+        <CopyValue value={iban.replace(/\s/g, "")} />
       </div>
       {bic ? (
         <div>
@@ -39,9 +43,12 @@ export function WireInstructions({
           <dd className="mt-0.5">{accountHolder}</dd>
         </div>
       ) : null}
-      <div>
-        <dt className="text-[10px] font-bold uppercase tracking-[0.14em] text-muted">Référence à indiquer</dt>
-        <dd className="mt-0.5 font-semibold">{reference}</dd>
+      <div className="flex items-center justify-between gap-3">
+        <div className="min-w-0">
+          <dt className="text-[10px] font-bold uppercase tracking-[0.14em] text-muted">Référence à indiquer</dt>
+          <dd className="mt-0.5 font-semibold">{reference}</dd>
+        </div>
+        <CopyValue value={reference} />
       </div>
       <p className="text-xs text-muted">
         {partLabel ? `Cette part : ${partLabel}. ` : ""}

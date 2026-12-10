@@ -15,6 +15,14 @@ import {
 import type { BookingExtract } from "@/lib/crm/ingest-types";
 import { readDocumentAmount } from "@/lib/crm/booking-issues";
 import { ticketTravelerFaces } from "@/lib/crm/document-passengers";
+import {
+  flightPassengerDetails,
+  flightPartyShortfall,
+  missingFlightTicketNames,
+  UNREAD_PASSENGER_NAMES,
+  type FlightPartySource,
+} from "@/lib/crm/flight-party";
+import type { TravelerNameContext } from "@/lib/crm/person-match";
 import { TravelerChips } from "@/components/crm/TravelerChips";
 import {
   cardHiddenFromClient,
@@ -37,12 +45,10 @@ import { justificatifsRetiresAvec, mentionRetraitJustificatifs } from "@/lib/crm
 import { DRAFT_STEP_PREFIX, isDraftStepId, stepCommitPlan, type StepSnapshot } from "@/lib/crm/step-draft";
 import { formatMoney } from "@/lib/crm/money";
 import { shortStayDay, shortStayRange } from "@/lib/crm/staff-stay";
-import { localTodayIso } from "@/lib/crm/dates";
-import { hotelStayFromTrip } from "@/lib/crm/hotel-search";
 import { flightCheckinViews, isBoardingPassDocument, type StoredFlightCheckin } from "@/lib/crm/online-checkin";
 import { cardHasOnlineCheckin, removalConfirm, type RemovalSignal } from "@/lib/crm/step-removal-confirm";
 import { OnlineCheckinBadge } from "@/components/admin/OnlineCheckinMark";
-import { hasReviewMark, withoutReviewMark, reviewDoubts } from "@/lib/crm/review-doubt";
+import { hasReviewMark, withoutReviewMark, reviewDoubts, reviewHeadline } from "@/lib/crm/review-doubt";
 import { BrandMark } from "@/components/crm/BrandMark";
 import { brandMarkForItem } from "@/lib/crm/brand-marks";
 import { Icon } from "@/components/crm/icons";
@@ -51,7 +57,7 @@ import { STAY_CURRENCIES } from "@/lib/crm/stay-currency";
 import { documentMoney, leStayAmount, printedStayAmount } from "@/lib/crm/hotel-arrival";
 import { HotelChecklistGlance, HotelDesk } from "@/components/admin/HotelDesk";
 import { ProposedDuplicates } from "@/components/admin/ProposedDuplicates";
-import type { CrmBookingTraveler, CrmHotelArrival, CrmHotelMessage, CrmHotelRequest, CrmHotelThreadMessage, CrmTravelDocument } from "@/lib/crm/types";
+import type { CrmBookingTraveler, CrmCompanion, CrmHotelArrival, CrmHotelMessage, CrmHotelRequest, CrmHotelThreadMessage, CrmTravelDocument } from "@/lib/crm/types";
 import { MovePieceButton } from "@/components/admin/MovePieceButton";
 import { FilePreviewGrid } from "@/components/crm/FilePreview";
 import { attachmentPreviews } from "@/lib/crm/preview-files";
@@ -62,6 +68,8 @@ import { HotelStayFacts } from "@/components/crm/HotelStayFacts";
 import { hotelPhotos } from "@/lib/crm/hotel-gallery";
 import { AccueilVipForm } from "@/components/admin/AccueilVipForm";
 import { ServiceInsert } from "@/components/admin/ServiceInsert";
+import { StepAddDialog } from "@/components/admin/StepAddDialog";
+import type { ExistingStep, StepNeighbor, StepSide } from "@/lib/crm/step-add";
 import { isServiceRequest, serviceRequestStatusLabel } from "@/lib/crm/service-request";
 import { trainAgentHint } from "@/lib/crm/train-progress";
 import { TrainRequestTrack } from "@/components/admin/TrainRequestTrack";
@@ -76,7 +84,7 @@ import type { CrmBookingDocument } from "@/lib/crm/types";
 import type { HouseholdMember } from "@/lib/crm/household";
 
 type ItemDraft = Omit<BookingExtract["items"][number], "kind"> & {
-  kind: BookingExtract["items"][number]["kind"] | "accueil_vip";
+  kind: BookingExtract["items"][number]["kind"] | "accueil_vip" | "other";
 };
 
 function emptyDraft(): ItemDraft {
@@ -161,6 +169,15 @@ function toDraft(item: CrmBookingItem): ItemDraft {
   };
 }
 
+function missingTicketCopy(names: string[]) {
+  if (!names.length) return "";
+  if (names.length === 1 && names[0] === UNREAD_PASSENGER_NAMES) return UNREAD_PASSENGER_NAMES;
+  return names
+    .filter((name) => name !== UNREAD_PASSENGER_NAMES)
+    .map((name) => `billet manquant pour ${name}`)
+    .join(" · ");
+}
+
 function stayCards(list: CrmBookingItem[]) {
   return list.filter((item) => !isLedgerExpenseKind(item.kind));
 }
@@ -200,6 +217,21 @@ function printedPrice(amount: number, currency: string) {
 function detailText(item: CrmBookingItem, key: string) {
   const value = item.details?.[key];
   return typeof value === "string" && value.trim() ? value.trim() : "";
+}
+
+function anchorOf(item: CrmBookingItem): StepNeighbor {
+  const details = item.details || {};
+  const text = (key: string) => (typeof details[key] === "string" ? details[key] : "");
+  return {
+    id: item.id,
+    kind: item.kind,
+    title: item.title,
+    city: text("city") || text("hotel_name"),
+    from: text("city_from"),
+    to: text("city_to"),
+    start_at: item.start_at,
+    end_at: item.end_at,
+  };
 }
 
 function stepTitle(item: CrmBookingItem) {
@@ -305,11 +337,13 @@ export function BookingItemsPanel({
   hotelSignatory = "",
   today = "",
   travelers = [],
+  companions = [],
   identityDocs = [],
   holder = null,
   arrivals = [],
   leStays = [],
   attachedEmails = [],
+  flightSources = null,
   hotelMessages = [],
   hotelThreadMessages = [],
   stayVisible = false,
@@ -342,8 +376,9 @@ export function BookingItemsPanel({
   hotelSignatory?: string;
   today?: string;
   travelers?: CrmBookingTraveler[];
+  companions?: Pick<CrmCompanion, "id" | "first_name" | "last_name" | "usage_name" | "birth_date">[];
   identityDocs?: CrmTravelDocument[];
-  holder?: { first_name: string; last_name: string } | null;
+  holder?: { first_name: string; last_name: string; usage_name?: string | null; birth_date?: string | null } | null;
   arrivals?: CrmHotelArrival[];
   leStays?: { hotel_name: string | null; check_in: string | null; total_cost: string | null; currency: string | null }[];
   attachedEmails?: {
@@ -355,6 +390,8 @@ export function BookingItemsPanel({
     extract?: unknown;
     warnings?: { file?: string | null; message?: string | null }[] | null;
   }[];
+  /** Null : les billets du dossier n’ont pas pu être lus. On ne signale pas de billet manquant. */
+  flightSources?: FlightPartySource[] | null;
   hotelMessages?: CrmHotelMessage[];
   hotelThreadMessages?: CrmHotelThreadMessage[];
   openHotelItemId?: string | null;
@@ -437,6 +474,7 @@ export function BookingItemsPanel({
     };
   }, []);
   const [editingId, setEditingId] = useState<string | "new" | null>(null);
+  const [composer, setComposer] = useState<null | { anchor: StepNeighbor | null; side: StepSide; replaceId: string | null }>(null);
   const [draft, setDraft] = useState<ItemDraft>(emptyDraft());
   const [busy, setBusy] = useState(false);
   const [searchingHotel, setSearchingHotel] = useState(false);
@@ -520,15 +558,6 @@ export function BookingItemsPanel({
   /** Dates proposées à l’ouverture d’une carte hôtel ; l’agence les change librement. */
   const hotelDatesRef = useRef<{ start_at: string; end_at: string } | null>(null);
 
-  function startNew() {
-    const stay = hotelStayFromTrip({ today: localTodayIso(), start: tripStart, end: tripEnd });
-    hotelDatesRef.current = { start_at: stay.checkIn, end_at: stay.checkOut };
-    setEditingId("new");
-    setDraft({ ...emptyDraft(), ...hotelDatesRef.current });
-    setOfferVerify(false);
-    setError(null);
-  }
-
   /** Changer de type retire les dates proposées pour l’hôtel si elles n’ont pas été touchées ; revenir à Hôtel les repropose. */
   function changeNewDraft(next: ItemDraft) {
     const proposed = hotelDatesRef.current;
@@ -576,6 +605,35 @@ export function BookingItemsPanel({
   }
 
   const cardRows = visibleStayCards(stayCards(rows));
+  const nameAliases: TravelerNameContext = { holder, companions, identityDocs };
+  const travelerFaces = travelers.map((traveler) => ({
+    id: traveler.id,
+    partyKey: traveler.is_account_holder
+      ? "holder"
+      : traveler.companion_id
+        ? `companion:${traveler.companion_id}`
+        : `traveler:${traveler.id}`,
+    name: [traveler.first_name, traveler.last_name].filter(Boolean).join(" ") || "Voyageur",
+    first_name: traveler.first_name || "",
+    last_name: traveler.last_name || "",
+  }));
+  const stepLinks = cardRows
+    .filter((row) => (row.kind === "flight" || row.kind === "hotel") && !isDraftStepId(row.id))
+    .map((row) => ({ id: row.id, label: stepTitle(row) }));
+  const existingSteps: ExistingStep[] = cardRows
+    .filter((row) => !isDraftStepId(row.id))
+    .map((row) => ({
+      id: row.id,
+      kind: row.kind,
+      title: row.title,
+      supplier: row.supplier,
+      confirmation_ref: row.confirmation_ref,
+      start_at: row.start_at,
+      end_at: row.end_at,
+      lifecycle: row.lifecycle,
+      sort_order: row.sort_order,
+      details: row.details || {},
+    }));
   const checkinByItem = new Map(
     flightCheckinViews({ items: stayCards(rows), documents, rows: checkins, now: new Date() }).map((line) => [line.itemId, line])
   );
@@ -904,6 +962,26 @@ export function BookingItemsPanel({
     router.refresh();
   }
 
+  async function restoreCard(item: CrmBookingItem) {
+    setBusy(true);
+    setError(null);
+    setNotice(null);
+    const res = await fetch(`/api/admin/bookings/${bookingId}/items/${item.id}/retablir`, { method: "POST" });
+    const json = (await res.json().catch(() => ({}))) as { error?: string; visible_to_client?: boolean };
+    setBusy(false);
+    if (!res.ok) {
+      setError(json.error || "La carte n’a pas été rétablie.");
+      return;
+    }
+    const next = rowsRef.current.map((row) =>
+      row.id === item.id ? { ...row, lifecycle: "active" as const, superseded_by: null } : row
+    );
+    baselineRef.current = stayCards(next);
+    remember(next);
+    setNotice(json.visible_to_client ? "Carte rétablie." : "Carte rétablie. Elle reste cachée au client.");
+    router.refresh();
+  }
+
   async function removeItem(id: string) {
     const ids = new Set([id]);
     if (editingId && ids.has(editingId)) setEditingId(null);
@@ -919,7 +997,14 @@ export function BookingItemsPanel({
             <Icon name={kindIcon("accueil_vip")} className="h-4 w-4" />
             Accueil VIP
           </button>
-          <button type="button" className="admin-af-btn admin-tap rounded-full px-4 py-2 text-sm" onClick={startNew}>
+          <button
+            type="button"
+            className="admin-af-btn admin-tap rounded-full px-4 py-2 text-sm"
+            onClick={() => {
+              const last = cardRows[cardRows.length - 1];
+              setComposer({ anchor: last ? anchorOf(last) : null, side: "fin", replaceId: null });
+            }}
+          >
             Ajouter une étape
           </button>
           <TicketMailForm bookingId={bookingId} />
@@ -990,8 +1075,31 @@ export function BookingItemsPanel({
           const exclusifs = justificatifsRetiresAvec(item.id, rows, documents);
           const subtitle = stepSubtitle(item);
           const reading = readingLine(item);
+          const flightDetails =
+            item.kind === "flight" && flightSources ? flightPassengerDetails(item, flightSources) : null;
           const ticketTravelers =
-            item.kind === "flight" || item.kind === "rail" ? ticketTravelerFaces(item.details) : [];
+            item.kind === "flight" || item.kind === "rail"
+              ? ticketTravelerFaces(flightDetails || item.details)
+              : [];
+          const partyKeys = Array.isArray(item.details?.party_keys)
+            ? item.details.party_keys.map((key) => String(key || "")).filter(Boolean)
+            : [];
+          const missingTickets =
+            item.kind === "flight" && flightSources
+              ? missingFlightTicketNames({
+                  travelers,
+                  passengers: (flightDetails?.passengers as { first_name?: string; last_name?: string }[]) || [],
+                  partyKeys,
+                  aliases: nameAliases,
+                  flight: item,
+                  sources: flightSources,
+                })
+              : [];
+          const shortfall =
+            item.kind === "flight" && flightSources
+              ? flightPartyShortfall(item, flightSources, travelers, { partyKeys, aliases: nameAliases })
+              : null;
+          const missingTicketLine = missingTicketCopy(missingTickets);
           const checkin = checkinByItem.get(item.id);
           const when =
             item.kind === "hotel" ? shortStayRange(item.start_at, item.end_at) : shortStayDay(item.start_at);
@@ -1003,10 +1111,10 @@ export function BookingItemsPanel({
           const concealed = cardHiddenFromClient(item, stayVisible);
           const priceMode = readCardPriceMode(item);
           const price =
-            stayPriceMode === "forfait" || retired || priceMode === "sans" || !flightCountsInStay(item, rows)
+            stayPriceMode === "forfait" || cancelled || priceMode === "sans" || !flightCountsInStay(item, rows)
               ? null
               : itemPriceLabel(item, currency);
-          const sansPrix = !retired && stayPriceMode !== "forfait" && priceMode === "sans";
+          const sansPrix = !cancelled && stayPriceMode !== "forfait" && priceMode === "sans";
           const printed = readDocumentAmount(item.details);
           const stepAmount = item.amount == null ? null : Number(item.amount);
           const priceDiffers =
@@ -1022,18 +1130,14 @@ export function BookingItemsPanel({
           <ReorderStep key={item.id} item={item} locked={locked} onDragEnd={finishCardDrag}>
             {(handle) => (
             <>
-            {item.kind === "hotel" ? (
-              <ServiceInsert
-                bookingId={bookingId}
-                homeCity={homeCity}
-                hotel={item}
-                side="avant"
-                travelers={travelers.map((traveler) => ({
-                  id: traveler.id,
-                  name: [traveler.first_name, traveler.last_name].filter(Boolean).join(" ") || "Voyageur",
-                }))}
-              />
-            ) : null}
+            <ServiceInsert
+              bookingId={bookingId}
+              homeCity={homeCity}
+              hotel={item}
+              side="avant"
+              travelers={travelerFaces}
+              onOpen={() => setComposer({ anchor: anchorOf(item), side: "avant", replaceId: null })}
+            />
             <div
               id={bookingStepAnchor(item.id)}
               className={`relative scroll-mt-40 rounded-2xl border px-3 py-3 lg:scroll-mt-28 ${
@@ -1161,6 +1265,16 @@ export function BookingItemsPanel({
                     className={`mt-0.5 h-4 w-4 shrink-0 text-muted transition ${openStep === item.id ? "rotate-180" : ""}`}
                   />
                 </button>
+                {shortfall ? (
+                  <p className="mt-1 text-xs font-semibold text-accent" data-alerte-billets="">
+                    {shortfall.reason}
+                  </p>
+                ) : null}
+                {missingTicketLine ? (
+                  <p className="mt-1 text-xs font-semibold text-accent" data-billet-manquant="">
+                    {missingTicketLine}
+                  </p>
+                ) : null}
                 </div>
                 </div>
               {openStep === item.id ? (
@@ -1168,7 +1282,7 @@ export function BookingItemsPanel({
                   {typeof item.details?.train_request_id === "string" && item.details.service_kind !== "flight" ? (
                     <TrainRequestTrack bookingId={bookingId} requestId={item.details.train_request_id} />
                   ) : null}
-                  {doubts.length ? <p className="text-xs font-semibold text-accent">{doubts.join(" ")}</p> : null}
+                  {doubts.length ? <p className="break-words text-xs font-semibold text-accent">{reviewHeadline(item)}</p> : null}
                   {retiredLabel ? <p className="text-xs font-semibold text-muted">{retiredLabel}</p> : null}
                   {ticketTravelers.length ? <TravelerChips people={ticketTravelers} /> : null}
                   {subtitle ? <p className="text-xs text-muted">{subtitle}</p> : null}
@@ -1198,6 +1312,16 @@ export function BookingItemsPanel({
                     <button type="button" className={flatBtn} onClick={() => startEdit(item)}>
                       Modifier
                     </button>
+                    {!isDraftStepId(item.id) ? (
+                      <button type="button" className={flatBtn} onClick={() => setComposer({ anchor: anchorOf(item), side: "apres", replaceId: item.id })}>
+                        Remplacer le document
+                      </button>
+                    ) : null}
+                    {item.lifecycle === "superseded" && !isDraftStepId(item.id) ? (
+                      <button type="button" className={flatBtn} disabled={busy} onClick={() => void restoreCard(item)}>
+                        Rétablir la carte
+                      </button>
+                    ) : null}
                     {!retired ? (
                       <button type="button" className={flatBtn} disabled={busy} onClick={() => setCardVisible(item, concealed)}>
                         {concealed ? "Montrer" : "Cacher"}
@@ -1324,18 +1448,14 @@ export function BookingItemsPanel({
             )}
             </div>
             </div>
-            {item.kind === "hotel" ? (
-              <ServiceInsert
-                bookingId={bookingId}
-                homeCity={homeCity}
-                hotel={item}
-                side="apres"
-                travelers={travelers.map((traveler) => ({
-                  id: traveler.id,
-                  name: [traveler.first_name, traveler.last_name].filter(Boolean).join(" ") || "Voyageur",
-                }))}
-              />
-            ) : null}
+            <ServiceInsert
+              bookingId={bookingId}
+              homeCity={homeCity}
+              hotel={item}
+              side="apres"
+              travelers={travelerFaces}
+              onOpen={() => setComposer({ anchor: anchorOf(item), side: "apres", replaceId: null })}
+            />
             </>
             )}
           </ReorderStep>
@@ -1378,6 +1498,26 @@ export function BookingItemsPanel({
         </div>
       ) : null}
       {error ? <p className="mt-2 text-sm text-accent">{error}</p> : null}
+      {composer ? (
+        <StepAddDialog
+          bookingId={bookingId}
+          travelers={travelerFaces}
+          anchor={composer.anchor}
+          side={composer.side}
+          homeCity={homeCity}
+          stayStart={tripStart}
+          stayEnd={tripEnd}
+          existing={existingSteps}
+          links={stepLinks}
+          replaceItemId={composer.replaceId}
+          onClose={() => setComposer(null)}
+          onSaved={(notice) => {
+            setNotice(notice);
+            setComposer(null);
+            router.refresh();
+          }}
+        />
+      ) : null}
       <p className="mt-2 text-xs text-muted">
         Retirer une étape la retire de la liste. Le voyage change à l’enregistrement. Ses justificatifs partent avec elle, sauf s’ils restent sur une autre carte. Le fichier reste stocké.
       </p>

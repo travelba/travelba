@@ -12,6 +12,7 @@ import {
   emailAddress,
   hotelCardOriginNote,
   hotelCardWindow,
+  bookedViaLittleEmperors,
   hotelChannel,
   isoDate,
   leStayAmount,
@@ -24,6 +25,7 @@ import {
   documentMoney,
   exactStayCeiling,
   majorToCents,
+  omitOverflowingArrivalCents,
   planHotelArrival,
   principalGuest,
   quotedAmount,
@@ -265,14 +267,14 @@ export async function issueManualStayCard(
   if (!issued.cardId) throw new Error("Pliant n'a pas créé la carte.");
   const last4 = (await readPliantCardFace(issued.cardId)).last4;
 
-  const patch = {
+  const patch = omitOverflowingArrivalCents({
     pliant_card_id: issued.cardId,
     card_last4: last4,
     card_limit_cents: draft.body.limit.value,
     currency: "EUR",
     task_open: false,
     task_note: MANUAL_CARD_NOTE,
-  };
+  });
   if (existing?.id) {
     await admin.from("crm_hotel_arrivals").update(patch).eq("id", existing.id);
   } else {
@@ -638,7 +640,9 @@ async function save(admin: Admin, id: string, patch: Partial<CrmHotelArrival>) {
   for (const key of allowed) {
     if (key in patch) row[key] = patch[key];
   }
-  await admin.from("crm_hotel_arrivals").update(row).eq("id", id);
+  const safe = omitOverflowingArrivalCents(row);
+  if (!Object.keys(safe).length) return;
+  await admin.from("crm_hotel_arrivals").update(safe).eq("id", id);
 }
 
 export async function runHotelArrivals(admin: Admin, deps: ArrivalDeps = {}, onlyItemId?: string) {
@@ -914,7 +918,7 @@ async function stepArrival(input: {
         lastRelanceAt: row.last_relance_at,
         relanceCount: row.relance_count || 0,
         now: input.now,
-        littleEmperors: channel === "little_emperors",
+        littleEmperors: bookedViaLittleEmperors(input.item),
         deliver: input.deps.deliverPayRequest,
       });
       if (!result.sent) {

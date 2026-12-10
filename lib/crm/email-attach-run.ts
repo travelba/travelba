@@ -1,6 +1,7 @@
 import "server-only";
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { schedulePendingFlightRematch } from "@/lib/crm/email-flight-rematch";
+import { syncAttachedFlightParty } from "@/lib/crm/flight-party";
 import { closeIngestSiblings, noteIngestDecision } from "@/lib/crm/email-ingest";
 import {
   attachmentSha256,
@@ -177,7 +178,7 @@ export async function depositEmailAttachments(
   return { added, skipped, empty: false, fromBody: fromBody && added > 0 };
 }
 
-/** Lie le mail au dossier pour l’historique. Ne touche pas aux cartes. */
+/** Lie le mail au dossier. Les passagers d’un billet rejoignent le vol du même jour, sans doublon. */
 export async function markEmailAttached(
   admin: SupabaseClient,
   row: CrmEmailIngest,
@@ -206,6 +207,11 @@ export async function markEmailAttached(
     summary: opts.summary,
   });
   schedulePendingFlightRematch();
+  try {
+    await syncAttachedFlightParty(admin, opts.bookingId);
+  } catch (error) {
+    console.error("[vol] passagers", error instanceof Error ? error.message : "non enregistrés");
+  }
 }
 
 export function attachFilesSummary(result: DepositOutcome, linked = false) {

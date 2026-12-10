@@ -540,13 +540,10 @@ export async function cancelBookingExtra(
   }
   const rolzoId = textDetail(item.details, "rolzo_booking_id");
   if (opts.kind === "chauffeur" && rolzoId) await cancelChauffeurWithRolzo(rolzoId);
-  const { error } = await supabase
-    .from("crm_booking_items")
-    .delete()
-    .eq("id", item.id)
-    .eq("booking_id", opts.booking.id);
-  if (error) {
-    console.error("[crm] cancel extra:", error.code ?? "?", error.message ?? "");
+  const { deleteItemsKeepingPredecessors } = await import("@/lib/crm/item-succession");
+  const removed = await deleteItemsKeepingPredecessors(supabase, [String(item.id)], opts.booking.id);
+  if (!removed.ok) {
+    console.error("[crm] cancel extra:", removed.error?.code ?? "?", removed.error?.message ?? "");
     throw new BookingIssuesError("Annulation impossible.", [
       { field: "form", message: "Le service n’a pas pu être annulé. Réessayez." },
     ]);

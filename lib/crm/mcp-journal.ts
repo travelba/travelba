@@ -32,6 +32,7 @@ const CREATE = new Set([
   "ajouter_carte",
   "ajouter_societe",
   "deposer_piece_dossier",
+  "partager_dossier_interne",
 ]);
 
 const REMOVE = new Set(["retirer_carte", "retirer_voyageur", "supprimer_client", "supprimer_compagnon", "supprimer_piece_client", "archiver_dossier", "supprimer_dossier", "retirer_piece_dossier", "annuler_mouvement", "fusionner_clients"]);
@@ -70,6 +71,7 @@ const PHRASES: Record<string, string> = {
   mettre_a_jour_dossier: "Dossier modifié",
   confirmer_service: "Service confirmé",
   traiter_email: "E-mail traité",
+  rattacher_message: "Message Gmail rattaché",
   creer_client: "Fiche client créée",
   importer_reservation_little_emperors: "Réservation Little Emperors importée",
   deplacer_etape: "Étape déplacée vers un autre dossier",
@@ -101,9 +103,11 @@ const PHRASES: Record<string, string> = {
   ajouter_vol: "Vol ajouté",
   modifier_vol: "Vol modifié",
   retirer_carte: "Carte retirée",
+  retablir_carte: "Carte rétablie",
   definir_visibilite_carte: "Visibilité de carte modifiée",
   preparer_message_carnet: "Message de carnet préparé",
   ajouter_hotel: "Hôtel ajouté",
+  corriger_fiche_hotel: "Fiche hôtel corrigée",
   modifier_hotel: "Hôtel modifié",
   ajouter_accueil_vip: "Accueil ajouté",
   classer_courrier_hotel: "Courrier hôtel classé",
@@ -145,6 +149,8 @@ const PHRASES: Record<string, string> = {
   valider_lecture: "Lecture douteuse validée",
   reordonner_cartes: "Cartes réordonnées",
   deposer_piece_dossier: "Pièce déposée sur le dossier",
+  partager_dossier_interne: "Partage interne créé",
+  revoquer_partage_interne: "Partage interne révoqué",
   retirer_piece_dossier: "Pièce retirée du dossier",
   rattacher_piece_carte: "Pièce rattachée à une carte",
   changer_visibilite_piece: "Visibilité de pièce modifiée",

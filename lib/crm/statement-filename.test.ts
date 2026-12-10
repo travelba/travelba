@@ -4,12 +4,21 @@ import { statementPdfResponse } from "./statement-send";
 import {
   isStatementDownloadName,
   statementContentDisposition,
+  statementDossierFilename,
   statementExportName,
   statementFilenameFromDisposition,
   statementParisMonth,
 } from "./statement-filename";
 
 const NOVEMBER = { month: 11, year: 2026 };
+
+test("le relevé d’un dossier a son propre nom de fichier", () => {
+  const name = statementDossierFilename("tb-2026-0055");
+  assert.equal(name, "Relevé du dossier TB-2026-0055.pdf");
+  assert.equal(isStatementDownloadName(name || ""), true);
+  assert.equal(statementDossierFilename("n’importe quoi"), null);
+  assert.equal(isStatementDownloadName("Relevé de compte TBA - Khiari - Novembre 2026.pdf"), true);
+});
 
 test("le nom reprend le nom de famille et le mois de la période", () => {
   const name = statementExportName({ lastName: "Khiari", companyName: "Khiari SAS" }, { period: NOVEMBER });

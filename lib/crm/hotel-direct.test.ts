@@ -162,7 +162,8 @@ test("tarif partenaire : le numéro n’encaisse pas avant le prix de l’hôtel
     kind: "request",
   } });
   assert.doesNotMatch(plain.text, /est membre Little Emperors/);
-  assert.match(plain.text, /please send us the gross payment link for this booking$/);
+  assert.match(plain.text, /gross payment link/);
+  assert.doesNotMatch(plain.text, /myLER/);
 });
 
 test("annulation avant paiement, après paiement, hors délai, remboursement immédiat", () => {

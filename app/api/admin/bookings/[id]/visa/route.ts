@@ -12,6 +12,14 @@ import { DEFAULT_PLIANT_TRANSACTIONS } from "@/lib/crm/pliant-controls";
 import { createServiceClient } from "@/lib/supabase/admin";
 import { openAcceptedVisa } from "@/lib/crm/visa-accept";
 import { launchVisaForAgency } from "@/lib/crm/visa-launch";
+import {
+  clearVisaTravelerStatuses,
+  loadVisaTravelerRows,
+  noteAgencyVisaStatus,
+  saveVisaTravelerStatus,
+} from "@/lib/crm/visa-traveler-write";
+import { last4Reference, TRAVELER_FORMALITY_STATUSES, type TravelerFormalityStatus } from "@/lib/crm/visa-traveler";
+import { travelerDisplayName } from "@/lib/crm/trip-documents";
 import { postVisaCharge } from "@/lib/crm/visa-post";
 import { euroRates } from "@/lib/crm/visa-ecb";
 import {
@@ -129,6 +137,11 @@ export async function POST(request: Request, ctx: Ctx) {
     refusedTravelerIds?: string[];
     confirm?: boolean;
     travelerIds?: string[];
+    travelerId?: string;
+    status?: string;
+    sentOn?: string;
+    refusalReason?: string;
+    externalRef?: string;
   };
   const country = corridor(body.country);
   if (!country) return jsonError("Pays non pris en charge.");
@@ -146,7 +159,57 @@ export async function POST(request: Request, ctx: Ctx) {
       .eq("country", country);
     if (error) return jsonError("La demande n’a pas pu être recommencée.");
     await auth.supabase.from("crm_visa_portal_events").delete().eq("booking_id", b.id).eq("country", country);
+    await clearVisaTravelerStatuses(createServiceClient(), b.id, country);
     return NextResponse.json({ reset: true, country, accepted_at: null, step: patch.step });
+  }
+
+  if (body.action === "statut_voyageur") {
+    const travelerId = typeof body.travelerId === "string" ? body.travelerId : "";
+    const status = body.status;
+    if (!travelerId || !status || !(TRAVELER_FORMALITY_STATUSES as readonly string[]).includes(status)) {
+      return jsonError("Indiquez le voyageur et le statut.");
+    }
+    const { data: travelers } = await auth.supabase.from("crm_booking_travelers").select("*").eq("booking_id", b.id);
+    const traveler = ((travelers || []) as CrmBookingTraveler[]).find((row) => row.id === travelerId);
+    if (!traveler) return jsonError("Ce voyageur n’est pas sur le dossier.");
+    const prior = (await loadVisaTravelerRows(createServiceClient(), b.id)).find(
+      (row) => row.traveler_id === travelerId && row.country === country
+    );
+    const sentOn = typeof body.sentOn === "string" && /^\d{4}-\d{2}-\d{2}$/.test(body.sentOn) ? `${body.sentOn}T12:00:00.000Z` : prior?.sent_at || null;
+    const decided =
+      status === "pret" || status === "refuse" || status === "expire"
+        ? prior?.decided_at || new Date().toISOString()
+        : null;
+    const saved = await saveVisaTravelerStatus(createServiceClient(), {
+      bookingId: b.id,
+      travelerId,
+      customerId: b.customer_id,
+      country,
+      status: status as TravelerFormalityStatus,
+      sentAt: sentOn,
+      decidedAt: decided,
+      refusalReason: typeof body.refusalReason === "string" ? body.refusalReason : prior?.refusal_reason,
+      externalRef: typeof body.externalRef === "string" ? body.externalRef : prior?.external_ref_last4,
+      relaunchCount: prior?.relaunch_count || 0,
+      lastRelaunchAt: prior?.last_relaunch_at || null,
+      relaunchedBy: prior?.relaunched_by === "client" || prior?.relaunched_by === "agence" ? prior.relaunched_by : null,
+    });
+    if (!saved) return jsonError("Le suivi par voyageur n’est pas encore en place.");
+    await noteAgencyVisaStatus(createServiceClient(), {
+      staffId: auth.staff.id,
+      bookingId: b.id,
+      country,
+      traveler: travelerDisplayName(traveler),
+      status,
+      path: `/api/admin/bookings/${b.id}/visa`,
+    });
+    return NextResponse.json({
+      ok: true,
+      voyageur: travelerDisplayName(traveler),
+      statut: status,
+      reference_4: last4Reference(typeof body.externalRef === "string" ? body.externalRef : prior?.external_ref_last4),
+      whatsapp: false,
+    });
   }
 
   if (body.action === "lancer") {
@@ -161,7 +224,7 @@ export async function POST(request: Request, ctx: Ctx) {
     });
     if (!result.ok) return jsonError(result.error);
     if (!result.launched) return NextResponse.json(result.preview);
-    if (result.fillIsrael) after(() => continueEtaIlRequest(b.id));
+    if (result.fillIsrael) after(() => continueEtaIlRequest(b.id, result.fillTravelerIds));
     const phase = phaseForSavedStep(result.step);
     return NextResponse.json({
       country,

@@ -91,6 +91,25 @@ export function launchWouldRewind(step: ClientVisaStep | null | undefined) {
   return step === "remplissage" || step === "validation" || step === "paiement" || step === "piece";
 }
 
+export type EtaIlContinueMode = "stop" | "fill" | "fill-keep-step";
+
+/** Préparation : le remplissage peut faire avancer l’étape. Ailleurs, seulement les voyageurs nommés, sans bouger l’étape. */
+export function etaIlContinuePlan(input: {
+  accepted: boolean;
+  step?: string | null;
+  onlyTravelerIds?: readonly string[] | null;
+}): EtaIlContinueMode {
+  if (!input.accepted) return "stop";
+  const only = (input.onlyTravelerIds || []).map((id) => id.trim()).filter(Boolean);
+  if ((input.step || "preparation") === "preparation") return "fill";
+  return only.length ? "fill-keep-step" : "stop";
+}
+
+/** Un complément ETA-IL se remplit quelle que soit l’étape, pour les voyageurs ajoutés seulement. */
+export function israelComplementFills(country: string, addedCount: number) {
+  return country === "IL" && addedCount > 0;
+}
+
 /** Israël reste au remplissage du portail. États-Unis et Royaume-Uni passent au récapitulatif : Astra ne couvre que l’ETA-IL. */
 export function stepAfterPrepare(country: VisaCorridor): ClientVisaStep {
   return country === "IL" ? "remplissage" : "validation";
@@ -155,6 +174,148 @@ export function clientVisaStepNote(
     return `Votre autorisation ${authorization} est prête.`;
   }
   return clientVisaStepCopy(step);
+}
+
+/** Fichier d’autorisation déjà déposé. Le numéro n’entre pas dans ce tampon. */
+export type AuthorizationStamp = {
+  doc_type?: string | null;
+  issuing_country?: string | null;
+  traveler_id?: string | null;
+  booking_id?: string | null;
+  storage_path?: string | null;
+  expires_on?: string | null;
+};
+
+export const AUTHORIZATIONS_FILED_COPY = "Les autorisations reçues sont dans votre espace.";
+
+function sameCountry(left: string | null | undefined, right: string) {
+  return (left || "").trim().toUpperCase() === right.trim().toUpperCase();
+}
+
+function authorizationFileUsable(doc: AuthorizationStamp, input: { country: string; bookingId?: string | null; on: string }) {
+  if (doc.doc_type !== "eta" && doc.doc_type !== "visa") return false;
+  if (!doc.storage_path) return false;
+  if (!sameCountry(doc.issuing_country, input.country)) return false;
+  if (input.bookingId && doc.booking_id && doc.booking_id !== input.bookingId) return false;
+  if (doc.expires_on && doc.expires_on < input.on) return false;
+  return true;
+}
+
+/** Vrai si ce voyageur a une ETA ou un visa encore valable pour le pays. */
+export function authorizationCoversTraveler(
+  doc: AuthorizationStamp,
+  input: { travelerId: string; country: string; bookingId?: string | null; on: string }
+) {
+  return authorizationFileUsable(doc, input) && doc.traveler_id === input.travelerId;
+}
+
+export function authorizationExists(
+  documents: AuthorizationStamp[],
+  input: { country: string; bookingId?: string | null; on: string }
+) {
+  return documents.some((doc) => authorizationFileUsable(doc, input));
+}
+
+/** Tous les voyageurs couverts par la demande ont une pièce valable. Liste vide : non. */
+export function coveredAuthorizationsReady(input: {
+  travelerIds: string[];
+  country: string;
+  bookingId?: string | null;
+  documents: AuthorizationStamp[];
+  on: string;
+}) {
+  if (!input.travelerIds.length) return false;
+  return input.travelerIds.every((travelerId) =>
+    input.documents.some((doc) => authorizationCoversTraveler(doc, { ...input, travelerId }))
+  );
+}
+
+/**
+ * L’étape affichée. Si chaque voyageur couvert a sa pièce, la carte dit que l’autorisation est prête,
+ * même si la demande est encore enregistrée en préparation.
+ */
+export function derivedFormalityStep(input: {
+  step: ClientVisaStep;
+  travelerIds: string[];
+  /** Voyageurs du dossier. S’ils sont indiqués, la pièce n’est prête que lorsqu’ils ont tous la leur. */
+  partyIds?: string[];
+  country: string;
+  bookingId?: string | null;
+  documents: AuthorizationStamp[];
+  on: string;
+}): ClientVisaStep {
+  const travelerIds = input.partyIds?.length ? input.partyIds : input.travelerIds;
+  if (coveredAuthorizationsReady({ ...input, travelerIds })) return "piece";
+  if (input.step === "piece" && authorizationExists(input.documents, input)) return "preparation";
+  return input.step;
+}
+
+/** Le texte de la carte. Une pièce déjà là ne laisse pas « Nous réunissons les pièces ». */
+export function clientFormalityCopy(input: {
+  step: ClientVisaStep;
+  travelerIds: string[];
+  partyIds?: string[];
+  country: string;
+  bookingId?: string | null;
+  documents: AuthorizationStamp[];
+  on: string;
+  paid?: boolean;
+  paymentHeld?: boolean;
+  authorization?: string | null;
+}) {
+  const step = derivedFormalityStep(input);
+  if (step === "piece" && coveredAuthorizationsReady(input)) {
+    return clientVisaStepNote("piece", { authorization: input.authorization }) || clientVisaStepCopy("piece");
+  }
+  if ((input.step === "preparation" || input.step === "piece") && authorizationExists(input.documents, input)) {
+    return AUTHORIZATIONS_FILED_COPY;
+  }
+  return (
+    clientVisaStepNote(input.step, {
+      paid: input.paid,
+      paymentHeld: input.paymentHeld,
+      authorization: input.authorization,
+    }) || clientVisaStepCopy(input.step)
+  );
+}
+
+/**
+ * Demandes à passer en Pièce : tous les voyageurs du dossier ont une pièce valable.
+ * Le refus et la pièce déjà close restent. Une demande qui n’en couvre qu’une partie ne passe pas.
+ */
+export function formalitiesReadyToFile(input: {
+  requests: { id: string; country: string; status?: string | null; step?: string | null; traveler_ids?: string[] | null }[];
+  documents: AuthorizationStamp[];
+  bookingId: string;
+  on: string;
+  partyIds: string[];
+}) {
+  return input.requests
+    .filter((row) => {
+      if (row.status === "refuse" || row.status === "piece" || row.step === "piece") return false;
+      if (!input.partyIds.length) return false;
+      return coveredAuthorizationsReady({
+        travelerIds: input.partyIds,
+        country: row.country,
+        bookingId: input.bookingId,
+        documents: input.documents,
+        on: input.on,
+      });
+    })
+    .map((row) => row.id);
+}
+
+/** Ligne de journal d’un envoi d’autorisation. Pas de numéro de téléphone. */
+export function formalitySendJournalSummary(input: { label: string; sent: boolean; reason?: string | null }) {
+  const name = input.label.replace(/[\r\n]+/g, " ").trim().slice(0, 40) || "autorisation";
+  if (input.sent) return `WhatsApp ${name} envoyé.`;
+  const why = (input.reason || "non remis")
+    .replace(/\+?\d{8,}/g, "")
+    .replace(/https?:\/\/\S+/g, "")
+    .replace(/\s+/g, " ")
+    .trim()
+    .slice(0, 180);
+  return `WhatsApp ${name} non remis. ${why}`.replace(/\s+/g, " ").trim().slice(0, 500);
 }
 
 export function nextPayAttempt(previous: number): "pay" | "retry" | "alert" {
@@ -412,7 +573,21 @@ export type VisaLaunchPreview = {
   pret: boolean;
   offre_visa: boolean;
   message: string;
+  /** Voyageurs ajoutés à une demande déjà lancée. Le parcours des autres ne change pas. */
+  ajoutes?: string[];
 };
+
+/** Voyageurs absents d’une demande déjà lancée. Les déjà couverts restent. */
+export function complementTravelerIds(covered: string[], requested: string[]) {
+  const have = new Set(covered);
+  const added = requested.filter((id) => !have.has(id));
+  return { added, travelerIds: [...covered, ...added] };
+}
+
+/** Correctif d’une demande complémentaire : seulement les voyageurs. Pas l’étape, pas les réponses. */
+export function complementFormalityPatch(travelerIds: string[]) {
+  return { traveler_ids: travelerIds };
+}
 
 export type VisaLaunchDecision =
   | { kind: "refuse"; error: string }
@@ -425,6 +600,14 @@ export type VisaLaunchDecision =
       answers: Partial<EstaAnswers>;
       enableOffer: boolean;
       fillIsrael: boolean;
+      preview: VisaLaunchPreview;
+    }
+  | {
+      kind: "complement";
+      travelerIds: string[];
+      addedIds: string[];
+      step: ClientVisaStep;
+      status: "en_cours" | "paye" | "piece" | "refuse";
       preview: VisaLaunchPreview;
     };
 
@@ -507,6 +690,8 @@ export function decideVisaLaunch(input: {
   requestedTravelerIds: string[] | null;
   party: { id: string; nom: string }[];
   alreadyAccepted: boolean;
+  /** Voyageurs déjà sur la demande. Vide : la demande lancée couvre tout le dossier. */
+  coveredTravelerIds?: string[] | null;
   frenchPassports: number;
   answers: Partial<EstaAnswers>;
   offerVisa: boolean;
@@ -514,8 +699,45 @@ export function decideVisaLaunch(input: {
   priorStatus?: string | null;
   passengers?: number;
 }): VisaLaunchDecision {
-  if (input.alreadyAccepted) return { kind: "refuse", error: "Le parcours est déjà lancé." };
   const partyIds = input.party.map((row) => row.id);
+  if (input.alreadyAccepted) {
+    const covered = input.coveredTravelerIds || [];
+    if (!covered.length) return { kind: "refuse", error: "Le parcours est déjà lancé." };
+    const picked = launchSelection(partyIds, input.requestedTravelerIds);
+    if (picked.error) return { kind: "refuse", error: picked.error };
+    const extra = complementTravelerIds(covered, picked.ids);
+    if (!extra.added.length) return { kind: "refuse", error: "Le parcours est déjà lancé." };
+    const count = extra.added.length;
+    const quote = visaConfirmationQuote({ travelers: count, country: input.country });
+    const names = new Map(input.party.map((row) => [row.id, row.nom]));
+    const preview: VisaLaunchPreview = {
+      lance: false,
+      pays: VISA_OFFICIAL[input.country].countryName,
+      code: input.country,
+      formalite: formalityName(input.country),
+      voyageurs: input.party.map((row) => ({
+        voyageur_id: row.id,
+        nom: row.nom,
+        retenu: extra.travelerIds.includes(row.id),
+      })),
+      ajoutes: extra.added.map((id) => names.get(id) || "Voyageur"),
+      prix_eur: quote.agencyTotalEur,
+      par_passager_eur: quote.perPassengerEur,
+      frais_etat: `${quote.officialAmount} ${quote.officialCurrency}`,
+      manque: [],
+      pret: true,
+      offre_visa: input.offerVisa,
+      message:
+        "Ces voyageurs sont ajoutés à la demande déjà lancée. Le parcours et les pièces de ceux qui y sont déjà ne changent pas. Aucun message.",
+    };
+    if (!input.confirm) return { kind: "preview", preview };
+    const step = input.priorStep || "preparation";
+    const status =
+      input.priorStatus === "paye" || input.priorStatus === "piece" || input.priorStatus === "refuse"
+        ? input.priorStatus
+        : "en_cours";
+    return { kind: "complement", travelerIds: extra.travelerIds, addedIds: extra.added, step, status, preview };
+  }
   const picked = launchSelection(partyIds, input.requestedTravelerIds);
   if (picked.error) return { kind: "refuse", error: picked.error };
   const count = partyIds.length ? picked.ids.length : Math.max(1, input.passengers || 1);

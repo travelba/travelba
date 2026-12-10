@@ -11,7 +11,7 @@ import {
   type IngestWarning,
 } from "./ingest-types";
 import { mergeExtractItems } from "./item-match";
-import { QUOTE_REVIEW_REASON } from "./review-doubt";
+import { QUOTE_REVIEW_REASON, snapshotReview } from "./review-doubt";
 import { completeFlightRoutes } from "./flight-route";
 
 export type FileExtractResult = {
@@ -46,11 +46,14 @@ function markQuoteItems(items: BookingExtract["items"], sourceNames: Set<string>
     if (!sourceNames.has(source)) return item;
     return {
       ...item,
-      details: {
-        ...(item.details || {}),
-        needs_review: true,
-        review_reason: item.details?.review_reason || QUOTE_REVIEW_REASON,
-      },
+      details: snapshotReview({
+        ...item,
+        details: {
+          ...(item.details || {}),
+          needs_review: true,
+          review_reason: item.details?.review_reason || QUOTE_REVIEW_REASON,
+        },
+      }).details,
     };
   });
 }
@@ -189,7 +192,7 @@ export function mergeFileExtracts(results: FileExtractResult[]): {
     [merged.end_date, ...merged.items.map((item) => item.end_at || item.start_at)],
     "max"
   );
-  merged.items = completeFlightRoutes(merged.items);
+  merged.items = completeFlightRoutes(merged.items).map((item) => snapshotReview(item));
 
   return { extract: sanitizeExtractedPrices(merged), warnings };
 }

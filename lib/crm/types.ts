@@ -21,7 +21,7 @@ export const INGEST_ITEM_KINDS = [
   "checkin",
 ] as const;
 
-export const BOOKING_ITEM_KINDS = [...INGEST_ITEM_KINDS, "expense", "accueil_vip"] as const;
+export const BOOKING_ITEM_KINDS = [...INGEST_ITEM_KINDS, "expense", "accueil_vip", "other"] as const;
 
 export type BookingItemKind = (typeof BOOKING_ITEM_KINDS)[number];
 
@@ -41,6 +41,7 @@ export const BOOKING_ITEM_LABELS: Record<BookingItemKind, string> = {
   expense: "Dépense",
   checkin: "Enregistrement",
   accueil_vip: "Accueil VIP",
+  other: "Autre",
 };
 
 /** Cartes hors séjour (total + publication). */
@@ -201,6 +202,8 @@ export type CrmCustomer = {
   /** Le client a demandé l’arrêt. Les messages proactifs s’arrêtent. */
   whatsapp_opt_out_at?: string | null;
   stripe_customer_id: string | null;
+  /** Note interne. « Client à vérifier » : fiche ouverte depuis un mail sans client sûr. */
+  staff_note?: string | null;
   /** Badge / filtre admin — aucun effet côté espace client. */
   on_hold?: boolean;
   /** Espace client : aucun prix, aucun solde, aucune transaction. Défaut faux. L’agence seule l’écrit. */
@@ -591,6 +594,10 @@ export type CrmTransaction = {
   source: "manual" | "revolut" | "stripe" | "pliant";
   external_id: string | null;
   status: "pending" | "posted" | "void";
+  /** Reçu déposé sur l’écriture. Absent tant que la colonne n’est pas là, ou vide. */
+  receipt_storage_path?: string | null;
+  receipt_file_name?: string | null;
+  receipt_mime_type?: string | null;
   /** Société de la ligne. Le solde reste unique ; elle range la part société. */
   billing_company_id?: string | null;
   /** Société ou particulier, quand le règlement n’est pas lié à un seul dossier. */

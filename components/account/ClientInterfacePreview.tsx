@@ -13,7 +13,6 @@ import { ExtrasPanel } from "@/components/crm/ExtrasPanel";
 import { Icon } from "@/components/crm/icons";
 import { ReservationFiles } from "@/components/crm/ReservationFiles";
 import { TripPassportGroup } from "@/components/crm/TripPassportGroup";
-import { ReceivedVisasFold } from "@/components/crm/TripVisaUploads";
 import { VisaSection } from "@/components/crm/VisaSection";
 import { piecesActives } from "@/lib/crm/dossier-piece";
 import { withoutHotelRosterItems } from "@/lib/crm/hotel-contact";
@@ -33,7 +32,7 @@ import { readCommercialDiscount, type DiscountLine } from "@/lib/crm/commercial-
 import { clientStayExpenseLines, clientStayPriceLabel } from "@/lib/crm/ledger-display";
 import { formatDateFr, todayIsoDate } from "@/lib/crm/money";
 import { shownClientNote } from "@/lib/crm/public-booking";
-import { attachmentPreviews, passportPreviewsForStay } from "@/lib/crm/preview-files";
+import { attachmentPreviews, authorizationAttachmentPreviews, passportPreviewsForStay } from "@/lib/crm/preview-files";
 import { stripePublishableKey } from "@/lib/crm/stripe-publishable";
 import {
   CLIENT_MONEY_NOTICE,
@@ -482,17 +481,7 @@ function ClientScreen({
                 />
               ) : null
             }
-            receivedVisas={
-              <ReceivedVisasFold
-                folded
-                variant="client"
-                bookingId={booking.id}
-                reference={booking.reference}
-                travelers={travelers}
-                documents={identityDocs}
-                entries={formalities.entries}
-              />
-            }
+            receivedVisas={null}
             passports={
               <TripPassportGroup
                 rows={passportRows}
@@ -549,7 +538,10 @@ function ClientScreen({
               <>
                 <ReservationFiles
                   showPassports={false}
-                  attachments={attachmentPreviews(docs, items, booking.reference)}
+                  attachments={[
+                    ...attachmentPreviews(docs, items, booking.reference),
+                    ...authorizationAttachmentPreviews(identityDocs, travelers, booking.id, booking.reference),
+                  ]}
                 />
                 {customer.phone ? (
                   <a

@@ -40,7 +40,6 @@ import { groupedBoardingPasses, passportPreviewsForStay } from "@/lib/crm/previe
 import { siteConfig } from "@/lib/site";
 import { TripSharePanel } from "@/components/account/TripSharePanel";
 import { TripPassportGroup } from "@/components/crm/TripPassportGroup";
-import { ReceivedVisasFold } from "@/components/crm/TripVisaUploads";
 import { companionsForShare, tripShareUrl } from "@/lib/crm/trip-share";
 import { passportVaultRows } from "@/lib/crm/passport-vault";
 import { missingPassportCount } from "@/lib/crm/trip-documents";
@@ -265,17 +264,7 @@ export default async function ExampleReservationPage({ params, searchParams }: P
           />
         ) : null
       }
-      receivedVisas={
-        <ReceivedVisasFold
-          folded
-          variant="client"
-          bookingId={b.id}
-          reference={b.reference}
-          travelers={party}
-          documents={session.documents}
-          entries={formalities.entries}
-        />
-      }
+      receivedVisas={null}
       passports={
         <TripPassportGroup
           rows={passportVaultRows(party, session.documents, todayIsoDate(), holder, b, session.companions)}

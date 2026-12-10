@@ -1,6 +1,7 @@
 import { catalogNameAgrees } from "@/lib/crm/hotel-gallery";
+import { snapshotReview } from "@/lib/crm/review-doubt";
 import { namesReferToSamePerson } from "@/lib/crm/person-match";
-import { countRealTickets } from "@/lib/crm/ticket-party";
+import { countRealTickets, passengerIsFareMention } from "@/lib/crm/ticket-party";
 import type { BookingItemKind } from "@/lib/crm/types";
 
 export type MatchableItem = {
@@ -751,6 +752,7 @@ export type FlightPassengerRow = {
   ticket_number?: string;
   seat?: string;
   voiture?: string;
+  cabin?: string;
 };
 
 function passengerTokens(person: { first_name?: string; last_name?: string }) {
@@ -766,6 +768,9 @@ function readPassenger(value: unknown): FlightPassengerRow | null {
     ticket_number?: unknown;
     seat?: unknown;
     voiture?: unknown;
+    cabin?: unknown;
+    classe?: unknown;
+    travel_class?: unknown;
   };
   const first_name = String(record.first_name || "").trim();
   const last_name = String(record.last_name || "").trim();
@@ -774,6 +779,7 @@ function readPassenger(value: unknown): FlightPassengerRow | null {
   const ticket_number = ticket.length === 13 ? ticket : "";
   const seat = String(record.seat || "").trim();
   const voiture = String(record.voiture || "").trim();
+  const cabin = String(record.cabin || record.classe || record.travel_class || "").trim();
   const ticket_last4 = ticket_number ? ticket_number.slice(-4) : String(record.ticket_last4 || "").trim();
   return {
     first_name,
@@ -782,6 +788,7 @@ function readPassenger(value: unknown): FlightPassengerRow | null {
     ...(ticket_last4 ? { ticket_last4 } : {}),
     ...(seat ? { seat } : {}),
     ...(voiture ? { voiture } : {}),
+    ...(cabin ? { cabin } : {}),
   };
 }
 
@@ -797,6 +804,7 @@ function absorbPassenger(current: FlightPassengerRow, incoming: FlightPassengerR
   }
   if (writeTicket && !current.seat && incoming.seat) current.seat = incoming.seat;
   if (!current.voiture && incoming.voiture) current.voiture = incoming.voiture;
+  if (!current.cabin && incoming.cabin) current.cabin = incoming.cabin;
 }
 
 /**
@@ -813,7 +821,7 @@ export function mergeFlightPassengers(
     if (!Array.isArray(list)) continue;
     for (const person of list) {
       const read = readPassenger(person);
-      if (!read) continue;
+      if (!read || passengerIsFareMention(read)) continue;
       const hit = rows.find((row) =>
         namesReferToSamePerson(
           { first_name: row.first_name, last_name: row.last_name },
@@ -1015,14 +1023,14 @@ export function flagMissingHotelCards<T extends MatchableItem>(source: T[], prod
     if ((item.kind || "") !== "hotel") return item;
     const details = { ...(item.details || {}) };
     const current = typeof details.review_reason === "string" ? details.review_reason.trim() : "";
-    return {
+    return snapshotReview({
       ...item,
       details: {
         ...details,
         needs_review: true,
         review_reason: current || HOTEL_CONFIRMATION_GAP,
       },
-    };
+    });
   });
 }
 

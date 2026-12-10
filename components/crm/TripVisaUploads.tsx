@@ -6,7 +6,7 @@ import { CLIENT_PREVIEW_NOTE, useClientPreview } from "@/components/account/clie
 import { FileOpenLink } from "@/components/crm/FileOpen";
 import { BusyBar } from "@/components/crm/BusyBar";
 import { FoldedRow } from "@/components/crm/FoldedRow";
-import { travelerDisplayName, tripDocumentsForTraveler } from "@/lib/crm/trip-documents";
+import { receivedVisasShouldOpen, travelerDisplayName, tripDocumentsForTraveler } from "@/lib/crm/trip-documents";
 import { isTravelAuthorization, type CrmBookingTraveler, type CrmTravelDocument } from "@/lib/crm/types";
 
 const MAX_BYTES = 15 * 1024 * 1024;
@@ -19,6 +19,8 @@ export function TripVisaUploads({
   documents,
   entries,
   hideTitle = false,
+  hideList = false,
+  quiet = false,
 }: {
   variant: "admin" | "client";
   bookingId: string;
@@ -28,6 +30,10 @@ export function TripVisaUploads({
   entries: { iso: string; name: string }[];
   /** Le titre est déjà sur la ligne repliée. */
   hideTitle?: boolean;
+  /** Dépôt seul, sans la liste « En attente ». */
+  hideList?: boolean;
+  /** Sans la phrase d’explication. */
+  quiet?: boolean;
 }) {
   const router = useRouter();
   const preview = useClientPreview();
@@ -70,9 +76,11 @@ export function TripVisaUploads({
         {hideTitle ? null : (
           <p className="text-sm font-semibold text-[var(--admin-navy)]">Visas reçus</p>
         )}
-        <p className="text-xs text-muted">
-          Déposez un ou plusieurs visas, même ceux arrivés par e-mail. Nous les attribuons au voyageur.
-        </p>
+        {quiet ? null : (
+          <p className="text-xs text-muted">
+            Déposez un ou plusieurs visas, même ceux arrivés par e-mail. Nous les attribuons au voyageur.
+          </p>
+        )}
       </div>
       <label className="flex cursor-pointer flex-col items-center justify-center rounded-2xl border border-dashed border-[var(--admin-gold)] bg-[#faf9f6] px-4 py-5 text-center">
         <span className="text-sm font-semibold text-[var(--admin-navy)]">
@@ -92,7 +100,7 @@ export function TripVisaUploads({
           }}
         />
       </label>
-      {!travelers.length ? (
+      {hideList ? null : !travelers.length ? (
         <p className="text-sm text-muted">Ajoutez les voyageurs du séjour pour déposer les visas.</p>
       ) : (
         <ul className="space-y-3">
@@ -122,6 +130,8 @@ export function TripVisaUploads({
                               ) : null
                             )}
                           </span>
+                        ) : variant === "admin" ? (
+                          <span className="font-semibold text-[var(--admin-navy)]">À fournir</span>
                         ) : (
                           <span className="text-muted">En attente</span>
                         )}
@@ -163,7 +173,16 @@ export function ReceivedVisasFold(
   const { folded, ...uploads } = props;
   const hasVisa = uploads.documents.some((doc) => isTravelAuthorization(doc.doc_type));
   if (!uploads.entries.length && !hasVisa) return null;
-  const body = <TripVisaUploads {...uploads} hideTitle={Boolean(folded)} />;
+  const open = receivedVisasShouldOpen(uploads.documents);
+  const body = <TripVisaUploads {...uploads} hideTitle={Boolean(folded) || open} />;
+  if (open) {
+    return (
+      <div className="rounded-[1.35rem] bg-white p-4 ring-2 ring-[var(--admin-gold)]">
+        <p className="text-[10px] font-bold uppercase tracking-[0.14em] text-[var(--admin-gold)]">Visas reçus</p>
+        {body}
+      </div>
+    );
+  }
   if (!props.folded) {
     return <div className="rounded-[1.35rem] bg-white p-4">{body}</div>;
   }

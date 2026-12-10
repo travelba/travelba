@@ -38,7 +38,9 @@ import {
   leStayAmount,
   parisIsoDate,
   printedStayAmount,
+  bookedViaLittleEmperors,
   principalGuest,
+  stripGrossPaymentLinkPs,
   withGrossPaymentLinkPs,
 } from "./hotel-arrival";
 import {
@@ -66,9 +68,10 @@ import {
   nextDeskMark,
   nextLetterStatus,
   outboundHotelLetter,
-  ensureHotelMailIdentity,
+  PRECHECK_GUARANTEE_KEY,
+  withoutCardLinkParagraph,
   ensureHotelMailSubject,
-  signHotelLetter,
+  hotelOutboundText,
   replyWindowStartMs,
   subjectsToFollow,
 } from "./hotel-desk";
@@ -1018,13 +1021,16 @@ export async function saveHotelRequest(
     }
   }
   const status = row.status === "waiting" || row.status === "due" ? "draft" : row.status;
+  const choice = storedCardChoice(input.kind, input.cardChoice);
+  const letterBody = input.kind === "precheckin" && choice == null ? withoutCardLinkParagraph(input.body) : input.body;
+  if (input.kind === "precheckin") await rememberPrecheckGuarantee(admin, input.itemId, choice === "pliant");
   await admin
     .from("crm_hotel_requests")
     .update({
       subject: input.subject.trim(),
-      body: input.body,
+      body: letterBody,
       recipients,
-      card_choice: storedCardChoice(input.kind, input.cardChoice),
+      card_choice: choice,
       ...(input.kind === "precheckin" && input.identityDocumentIds
         ? { identity_document_ids: input.identityDocumentIds, identity_picked: true, attach_passports: input.identityDocumentIds.length > 0 }
         : {}),
@@ -1080,22 +1086,22 @@ export async function sendHotelRequest(
   const item = await loadItem(admin, input.bookingId, input.itemId);
   const lang = hotelLanguage(hotelContact(item).country);
   let note = "";
-  // La carte ne part jamais en pièce jointe (B-04) : un lien /k/CODE, quelques ouvertures journalisées.
+  // La carte ne part jamais en pièce jointe (B-04). Le lien /k/CODE seulement si la garantie est cochée.
   let cardLinkId: string | null = null;
   const attachments: { filename: string; content: Buffer }[] = [];
   const chargePayment = input.kind === "payment_link" && (input.cardChoice || row.card_choice) === "pliant";
-  if (input.kind === "precheckin" || chargePayment) {
+  const guarantee = input.kind === "precheckin" && storedCardChoice("precheckin", input.cardChoice) === "pliant";
+  if (input.kind === "precheckin") {
+    const pieceIds = input.identityDocumentIds ?? (row.identity_picked ? row.identity_document_ids || [] : null);
+    attachments.push(...(await identityFiles(admin, input.bookingId, pieceIds)));
+  }
+  if (guarantee || chargePayment) {
     const today = parisIsoDate(new Date());
     const expiresAt = cardLinkExpiresAt(cardCloseDate((item.end_at || item.start_at || today).slice(0, 10)));
-    const cardId =
-      input.kind === "precheckin"
-        ? (await ensurePliantCheckinCard(admin, input.bookingId, item)).cardId
-        : await stayPliantCardId(admin, input.bookingId, input.itemId);
+    const cardId = guarantee
+      ? (await ensurePliantCheckinCard(admin, input.bookingId, item)).cardId
+      : await stayPliantCardId(admin, input.bookingId, input.itemId);
     if (!cardId) throw new Error("Cette réservation n’a pas encore de carte.");
-    if (input.kind === "precheckin") {
-      const pieceIds = input.identityDocumentIds ?? (row.identity_picked ? row.identity_document_ids || [] : null);
-      attachments.push(...(await identityFiles(admin, input.bookingId, pieceIds)));
-    }
     const link = await createCardLink(admin, {
       origin: input.origin,
       bookingId: input.bookingId,
@@ -1112,9 +1118,15 @@ export async function sendHotelRequest(
   const identity = await loadMailIdentity(admin, input.bookingId, item);
   const followUp = row.status === "follow_up";
   const subject = (followUp ? input.subject.trim() : ensureHotelMailSubject(input.subject, identity)).slice(0, 300);
-  const stampedBody = signHotelLetter(ensureHotelMailIdentity(input.body, identity), await staffFullName(admin, input.staffId));
+  const letterBody = hotelOutboundText(input.body);
+  const stampedBody = input.kind === "precheckin" && !guarantee ? withoutCardLinkParagraph(letterBody) : letterBody;
   const letter = outboundHotelLetter(stampedBody, note);
-  const text = input.kind === "payment_link" ? withGrossPaymentLinkPs(letter) : letter;
+  const text =
+    input.kind === "payment_link"
+      ? bookedViaLittleEmperors(item)
+        ? withGrossPaymentLinkPs(letter)
+        : stripGrossPaymentLinkPs(letter)
+      : letter;
   if (!(await claimHotelSend(admin, row))) throw new Error("Cette demande vient d’être envoyée.");
   try {
     await deliverHotelMail({
@@ -1139,7 +1151,10 @@ export async function sendHotelRequest(
       body: stampedBody,
       recipients: [...to, ...copy],
       sent_subjects: appendSentSubject(row.sent_subjects, subject),
-      card_choice: storedCardChoice(input.kind, input.cardChoice || row.card_choice),
+      card_choice:
+        input.kind === "precheckin"
+          ? storedCardChoice("precheckin", input.cardChoice)
+          : storedCardChoice(input.kind, input.cardChoice || row.card_choice),
       ...(input.kind === "precheckin" && input.identityDocumentIds
         ? { identity_document_ids: input.identityDocumentIds, identity_picked: true, attach_passports: input.identityDocumentIds.length > 0 }
         : {}),
@@ -1150,6 +1165,7 @@ export async function sendHotelRequest(
       last_follow_up_at: followUp ? now : row.last_follow_up_at,
     })
     .eq("id", row.id);
+  if (input.kind === "precheckin") await rememberPrecheckGuarantee(admin, input.itemId, guarantee);
   await recordCrmTurn(admin, {
     bookingId: input.bookingId,
     itemId: input.itemId,
@@ -1164,12 +1180,6 @@ export async function sendHotelRequest(
   });
 }
 
-async function staffFullName(admin: Admin, staffId?: string | null) {
-  if (!staffId) return "";
-  const { data } = await admin.from("crm_staff").select("full_name").eq("id", staffId).maybeSingle();
-  return ((data as { full_name?: string | null } | null)?.full_name || "").trim();
-}
-
 export async function sendHotelMessage(
   admin: Admin,
   input: { bookingId: string; itemId: string; subject: string; body: string; recipients?: string[]; staffId?: string | null }
@@ -1177,7 +1187,7 @@ export async function sendHotelMessage(
   const item = await loadItem(admin, input.bookingId, input.itemId);
   const identity = await loadMailIdentity(admin, input.bookingId, item);
   const subject = ensureHotelMailSubject(input.subject, identity);
-  const text = signHotelLetter(ensureHotelMailIdentity(input.body, identity), await staffFullName(admin, input.staffId)).slice(0, 8000);
+  const text = hotelOutboundText(input.body);
   if (!subject || !text.trim()) throw new Error("Écrivez l'objet et le message.");
   if (containsCardNumber(subject) || containsCardNumber(text)) {
     throw new Error("Le message ne peut pas contenir un numéro de carte.");
@@ -1271,7 +1281,7 @@ export async function sendHotelFollowUp(
   const item = await loadItem(admin, input.bookingId, input.itemId);
   const identity = await loadMailIdentity(admin, input.bookingId, item);
   const subject = ensureHotelMailSubject(input.subject, identity).slice(0, 300);
-  const text = signHotelLetter(ensureHotelMailIdentity(input.body, identity), await staffFullName(admin, input.staffId)).slice(0, 8000);
+  const text = hotelOutboundText(input.body);
   if (!subject || !text.trim()) throw new Error("Écrivez l'objet et le message.");
 
   if (requestId) {
@@ -1444,7 +1454,7 @@ export async function sendHotelReply(
   const item = await loadItem(admin, input.bookingId, input.itemId);
   const identity = await loadMailIdentity(admin, input.bookingId, item);
   const subject = ensureHotelMailSubject(input.subject, identity).slice(0, 300);
-  const text = signHotelLetter(ensureHotelMailIdentity(input.body, identity), await staffFullName(admin, input.staffId)).slice(0, 8000);
+  const text = hotelOutboundText(input.body);
   if (!subject || !text.trim()) throw new Error("Écrivez l'objet et le message.");
 
   const target = await loadReplyTarget(admin, input);
@@ -2157,9 +2167,17 @@ async function identityFiles(admin: Admin, bookingId: string, ids: string[] | nu
 }
 
 function storedCardChoice(kind: HotelDeskKind, choice: "pliant" | "client" | null) {
-  if (kind === "precheckin") return "pliant" as const;
-  if (kind === "payment_link") return choice === "pliant" ? ("pliant" as const) : null;
+  if (kind === "precheckin" || kind === "payment_link") return choice === "pliant" ? ("pliant" as const) : null;
   return null;
+}
+
+async function rememberPrecheckGuarantee(admin: Admin, itemId: string, on: boolean) {
+  const { data: item } = await admin.from("crm_booking_items").select("id, details").eq("id", itemId).maybeSingle();
+  if (!item?.id) return;
+  const details = { ...((item.details || {}) as Record<string, unknown>) };
+  if (details[PRECHECK_GUARANTEE_KEY] === on) return;
+  details[PRECHECK_GUARANTEE_KEY] = on;
+  await admin.from("crm_booking_items").update({ details }).eq("id", item.id);
 }
 
 async function stayPliantCardId(admin: Admin, bookingId: string, itemId: string) {

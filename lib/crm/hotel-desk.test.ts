@@ -4,6 +4,7 @@ import { createRequire } from "node:module";
 import { join } from "node:path";
 import test from "node:test";
 import { HotelThread } from "../../components/admin/HotelThread";
+import { PrecheckPack } from "../../components/admin/PrecheckPack";
 import { cardLinkNote } from "./card-link";
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
@@ -27,6 +28,8 @@ import {
   companionNames,
   hotelSignatoryName,
   signHotelLetter,
+  hotelOutboundText,
+  bookedViaLittleEmperors,
   hotelDeskDraft,
   ensureHotelMailIdentity,
   ensureHotelMailSubject,
@@ -48,6 +51,9 @@ import {
   nextDeskMark,
   nextLetterStatus,
   outboundHotelLetter,
+  precheckCardChoice,
+  precheckGuaranteeStored,
+  withoutCardLinkParagraph,
   replyMatchesHotel,
   replyMatchesRequest,
   subjectsToFollow,
@@ -117,6 +123,45 @@ test("le lien de paiement cite le brut Little Emperors, pas le prix de vente", (
   assert.doesNotMatch(quiet.body, /315/);
   assert.match(quiet.body, /lien de paiement brut de cette réservation/);
   assert.match(quiet.body, /please send us the gross payment link for this booking$/);
+});
+
+test("une réservation directe ne cite pas myLER, une référence Little Emperors si", () => {
+  const synxis = hotel({
+    confirmation_ref: "8472910",
+    supplier: "SynXis",
+    details: {
+      hotel_name: "Dolce by Wyndham Versailles",
+      city: "Versailles",
+      country: "France",
+      email: "reservations@dolcehotelversailles.com",
+      le_hotel_id: 4401,
+    },
+  });
+  const direct = hotelDeskDraft({ ...base, kind: "payment_link", item: synxis });
+  assert.match(direct.body, /lien de paiement brut/);
+  assert.doesNotMatch(direct.body, /myLER/);
+  assert.doesNotMatch(direct.body, /Little Emperors/);
+  assert.equal(bookedViaLittleEmperors(synxis), false);
+  assert.equal(
+    bookedViaLittleEmperors({
+      supplier: "Little Emperors",
+      details: { source_family: "little_emperors", arrival_channel: "direct", le_hotel_id: 15 },
+    }),
+    false
+  );
+  const le = hotel({
+    confirmation_ref: "64570SH046795",
+    supplier: "SynXis",
+    details: { hotel_name: "Dolce by Wyndham Versailles", country: "France", le_hotel_id: 4401 },
+  });
+  const via = hotelDeskDraft({ ...base, kind: "payment_link", item: le });
+  assert.match(via.body, /please send us the gross payment link for this booking$/);
+  assert.equal(bookedViaLittleEmperors(le), true);
+  const family = hotel({
+    supplier: "Little Emperors",
+    details: { hotel_name: "Le Bristol", country: "France", source_family: "little_emperors" },
+  });
+  assert.equal(bookedViaLittleEmperors(family), true);
 });
 
 test("brouillon français : lien, full credit sans numéro, tous les contacts", () => {
@@ -300,7 +345,7 @@ test("l'accueil nomme la personne, la chambre, le vol et signe Benjamin", () => 
   assert.match(otherEn.body, /following request/);
 });
 
-test("la signature est le prénom de l'agent qui envoie", () => {
+test("le brouillon signe du prénom, l’envoi garde le texte édité", () => {
   const named = hotelDeskDraft({ ...base, kind: "upgrade", item: hotel(), signatory: "Camille Rossi" });
   assert.match(named.body, /Camille\nTravel Business Agency$/);
   assert.doesNotMatch(named.body, /Rossi/);
@@ -311,6 +356,36 @@ test("la signature est le prénom de l'agent qui envoie", () => {
   assert.equal(kept, "Chère équipe,\n\nBien à vous,\nTravel Business Agency");
   assert.equal(hotelSignatoryName("  Benjamin Boukris "), "Benjamin");
   assert.equal(hotelSignatoryName(""), "");
+
+  const edited = [
+    "Hello,",
+    "",
+    "Benjamin Boukris, confirmation HB-9. Please send the payment link.",
+    "",
+    "Best regards,",
+    "",
+    "Travel Business Agency",
+  ].join("\n");
+  assert.equal(hotelOutboundText(edited), edited);
+  assert.match(signHotelLetter(edited, "Benjamin Boukris"), /Benjamin\nTravel Business Agency$/);
+  assert.doesNotMatch(hotelOutboundText(edited), /Benjamin\nTravel Business Agency/);
+
+  const renamed = edited.replace("Best regards,\n\nTravel Business Agency", "Best regards,\n\nCamille\nTravel Business Agency");
+  assert.equal(hotelOutboundText(renamed), renamed);
+  assert.match(signHotelLetter(renamed, "Benjamin Boukris"), /Benjamin\nTravel Business Agency$/);
+  assert.doesNotMatch(hotelOutboundText(renamed), /Benjamin\nTravel Business Agency/);
+
+  const unsigned = edited.replace("\n\nBest regards,\n\nTravel Business Agency", "");
+  assert.equal(hotelOutboundText(`  ${unsigned}\r\n`), unsigned);
+  assert.equal(hotelOutboundText(unsigned).includes("Travel Business Agency"), false);
+
+  const src = readFileSync(join(process.cwd(), "lib/crm/hotel-desk-run.ts"), "utf8");
+  assert.match(src, /hotelOutboundText\(input\.body\)/);
+  assert.doesNotMatch(src, /signHotelLetter/);
+  assert.doesNotMatch(src, /ensureHotelMailIdentity/);
+  const desk = readFileSync(join(process.cwd(), "components/admin/HotelDesk.tsx"), "utf8");
+  assert.match(desk, /row\?\.edited \? saluted : signHotelLetter/);
+  assert.match(desk, /followUpLanguage\(\{ body: relanceTurn\.body/);
 });
 
 test("une modification agence n'est pas écrasée", () => {
@@ -577,6 +652,95 @@ test("la carte n'entre pas dans le brouillon : un lien remplace la pièce jointe
   assert.match(cardLinkNote({ choice: "client", lang: "fr", url, expiresAt: new Date() }), /pas encaisser/);
   assert.equal(note.includes("4242"), false);
 });
+
+test("le pré-check-in n’ajoute la carte que si la garantie est demandée", () => {
+  assert.equal(precheckCardChoice({}), null);
+  assert.equal(precheckCardChoice({ carteGarantie: false, carte: "pliant" }), null);
+  assert.equal(precheckCardChoice({ carteGarantie: true }), "pliant");
+  assert.equal(precheckCardChoice({ carte: "pliant" }), "pliant");
+  assert.equal(precheckGuaranteeStored(null), false);
+  assert.equal(precheckGuaranteeStored({ card_choice: "pliant" }), false);
+  assert.equal(precheckGuaranteeStored({ precheck_carte_garantie: true }), true);
+
+  const item = hotel({ details: { hotel_name: "Le Bristol", country: "France", email: "reservations@bristol.test" } });
+  const letter = hotelDeskDraft({
+    kind: "precheckin",
+    item,
+    items: [],
+    reference: "TB-2026-0100",
+    guest: "David Berda",
+    currency: "EUR",
+    holidays: [],
+  });
+  assert.equal(letter.cardChoice, null);
+  assert.equal(/carte/i.test(letter.body), false);
+  assert.match(letter.body, /pièce jointe/);
+
+  const withNote = outboundHotelLetter(letter.body, cardLinkNote({ choice: "pliant", lang: "fr", url: "https://travelba.fr/k/ABCDEFGH2345", expiresAt: new Date("2026-10-12T22:00:00Z") }));
+  assert.match(withNote, /lien sécurisé/);
+  const stripped = withoutCardLinkParagraph(withNote);
+  assert.equal(/lien sécurisé|carte/i.test(stripped), false);
+  assert.match(stripped, /pièce jointe/);
+});
+
+test("la case de garantie est décochée et masque la carte", () => {
+  const party = [
+    {
+      id: "t1",
+      name: "David Berda",
+      pieces: [{ id: "p1", label: "Passeport" as const, path: "customers/x/p.pdf", fileName: "passeport.pdf" }],
+    },
+  ];
+  const off = renderToStaticMarkup(
+    createElement(PrecheckPack, {
+      bookingId: "b1",
+      itemId: "item-hotel",
+      party,
+      selectedIds: ["p1"],
+      last4: "4242",
+      holder: "David Berda",
+      hotel: "Le Bristol",
+      disabled: false,
+      generating: false,
+      guarantee: false,
+      onToggle: () => {},
+      onGuarantee: () => {},
+      onGenerate: () => {},
+    })
+  );
+  assert.match(off, /David Berda/);
+  assert.match(off, /Mettre une carte de crédit en garantie/);
+  assert.equal(off.includes("lien sécurisé"), false);
+  assert.equal(off.includes(">Voir<"), false);
+  assert.equal(guaranteeBox(off).includes("checked"), false);
+
+  const on = renderToStaticMarkup(
+    createElement(PrecheckPack, {
+      bookingId: "b1",
+      itemId: "item-hotel",
+      party,
+      selectedIds: ["p1"],
+      last4: "4242",
+      holder: "David Berda",
+      hotel: "Le Bristol",
+      disabled: false,
+      generating: false,
+      guarantee: true,
+      onToggle: () => {},
+      onGuarantee: () => {},
+      onGenerate: () => {},
+    })
+  );
+  assert.match(on, /lien sécurisé/);
+  assert.match(on, /3 ouvertures/);
+  assert.match(on, />Voir</);
+  assert.match(guaranteeBox(on), /checked/);
+});
+
+function guaranteeBox(html: string) {
+  const at = html.indexOf('aria-label="Mettre une carte de crédit en garantie"');
+  return html.slice(html.lastIndexOf("<input", at), html.indexOf(">", at));
+}
 
 test("une réponse d'hôtel qui cite le courrier perd le lien carte", () => {
   const reply = "Bien reçu, merci.\nhttps://travelba.fr/k/ABCDEFGH2345\nCordialement";

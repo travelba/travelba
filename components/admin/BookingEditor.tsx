@@ -73,9 +73,10 @@ import {
 } from "@/lib/crm/carnet";
 import { bookingCoverPlan, catalogPhotoId } from "@/lib/crm/covers";
 import { ReviewDoubtList } from "@/components/crm/ReviewDoubtList";
-import { reviewDoubts, reviewStepLabel } from "@/lib/crm/review-doubt";
+import { explainReview, reviewStepLabel } from "@/lib/crm/review-doubt";
 import { CoverPickDialog } from "@/components/admin/CoverPickDialog";
 import { useOpenClientSpace } from "@/components/admin/OpenClientSpace";
+import { InternalShareDialog } from "@/components/admin/InternalShareDialog";
 import { AgencyHistoryPanel } from "@/components/admin/AgencyHistoryPanel";
 import { ChargeControl } from "@/components/admin/ChargeControl";
 import { TrainRequestButton } from "@/components/admin/TrainRequestButton";
@@ -98,7 +99,7 @@ import { BookingItemsPanel } from "@/components/admin/BookingItemsPanel";
 import { forfaitPriceError, readForfaitAmount, readStayPriceMode, type StayPriceMode } from "@/lib/crm/card-price";
 import { HiddenCardsCounter } from "@/components/admin/HiddenCards";
 import { BoardingPassSend } from "@/components/admin/BoardingPassSend";
-import { applyExpenseLedgerChange, type ClientLedgerView } from "@/lib/crm/client-ledger";
+import { applyExpenseLedgerChange, clientLedgerForBooking, type ClientLedgerView } from "@/lib/crm/client-ledger";
 import {
   ArchiveBookingButton,
   DuplicateBookingButton,
@@ -136,6 +137,7 @@ import type { FrenchPassportTrip } from "@/lib/crm/visa-trip";
 import { travelersMissingPassport, travelersPassportExpiresBeforeReturn, travelersPassportUncertain } from "@/lib/crm/trip-documents";
 import type { ShareCompanion } from "@/lib/crm/trip-share-types";
 import { ChangeBookingClient } from "@/components/admin/ChangeBookingClient";
+import { DossierBackLink } from "@/components/admin/DossierBackLink";
 import { CustomerPickField } from "@/components/admin/CustomerPickField";
 import {
   customerBillingPickLabel,
@@ -161,6 +163,7 @@ import {
 import { useMirror } from "@/lib/crm/use-mirror";
 import { adminAction } from "@/lib/crm/admin-action";
 import { TITLE_REVIEW_MARK } from "@/lib/crm/import-title";
+import { CLIENT_A_VERIFIER } from "@/lib/crm/client-review";
 
 function panelLoading(label: string) {
   return <p className="rounded-3xl bg-[#faf9f6] px-5 py-4 text-sm text-muted">{label}</p>;
@@ -351,6 +354,7 @@ export function BookingEditor({
   formalities,
   refusals = [],
   visaRequests = [],
+  visaTravelerStatuses = [],
   pliantReady = false,
   pliantBalance = null,
   sepaSchedules = [],
@@ -360,6 +364,7 @@ export function BookingEditor({
   hotelRequests: hotelRequestsIn = [],
   hotelSignatory = "",
   attachedEmails: attachedEmailsIn = [],
+  flightSources = null,
   hotelMessages: hotelMessagesIn = [],
   hotelThreadMessages: hotelThreadMessagesIn = [],
   openHotelItemId = null,
@@ -425,7 +430,9 @@ export function BookingEditor({
     accepted_at?: string | null;
     answers?: Partial<EstaAnswers> | null;
     launched_by_name?: string | null;
+    traveler_ids?: string[] | null;
   }[];
+  visaTravelerStatuses?: import("@/lib/crm/visa-traveler").VisaTravelerRow[];
   pliantReady?: boolean;
   /** Disponible du compte Pliant de l’agence. Null : lecture impossible, le solde reste affiché. */
   pliantBalance?: ReactNode;
@@ -444,6 +451,8 @@ export function BookingEditor({
     extract?: unknown;
     warnings?: { file?: string | null; message?: string | null }[] | null;
   }[];
+  /** Billets déjà déposés. Null : lecture impossible, on ne signale pas de billet manquant. */
+  flightSources?: import("@/lib/crm/flight-party").FlightPartySource[] | null;
   hotelMessages?: CrmHotelMessage[];
   hotelThreadMessages?: CrmHotelThreadMessage[];
   openHotelItemId?: string | null;
@@ -727,8 +736,8 @@ export function BookingEditor({
   );
   const reviewRows = items.flatMap((item) => {
     if (clearedReview.includes(item.id)) return [];
-    const reasons = reviewDoubts(item);
-    return reasons.length ? [{ key: item.id, label: reviewStepLabel(item), reasons }] : [];
+    const findings = explainReview(item);
+    return findings.length ? [{ key: item.id, itemId: item.id, label: reviewStepLabel(item), findings }] : [];
   });
   const [busy, setBusy] = useState<"idle" | "save" | "publish" | "cover" | "invoice">("idle");
   // Champs du formulaire méta : `useMirror` — un champ touché par l’agent gagne, un champ intact suit
@@ -742,6 +751,7 @@ export function BookingEditor({
     void adminAction(`/api/admin/bookings/${booking.id}/vu`, { method: "POST" });
   }, [booking.id]);
   const [more, setMore] = useState(false);
+  const [shareOpen, setShareOpen] = useState(false);
   const clientSpace = useOpenClientSpace(booking.customer_id);
   useEffect(() => {
     if (!more) return;
@@ -1572,6 +1582,16 @@ export function BookingEditor({
       >
         Ouvrir l’espace client
       </button>
+      <button
+        type="button"
+        className={menuItem}
+        onClick={() => {
+          setMore(false);
+          setShareOpen(true);
+        }}
+      >
+        Partager en interne
+      </button>
       {shareUrl ? (
         <a href={shareUrl} target="_blank" rel="noreferrer" className={menuItem}>
           Voir comme le client
@@ -1733,9 +1753,10 @@ export function BookingEditor({
         <div ref={sentinelRef} aria-hidden className="absolute left-0 top-0 h-px w-px" />
         <div className="relative z-20 flex flex-col gap-3 lg:flex-row lg:items-start lg:justify-between">
           <div className="flex min-w-0 flex-1 flex-col gap-2 lg:flex-row lg:items-start lg:gap-3">
-            <Link href="/admin/reservations" className="admin-tap inline-flex shrink-0 items-center text-sm font-semibold text-[var(--admin-navy)] lg:pt-5">
-              ← Dossiers
-            </Link>
+            <DossierBackLink
+              customerId={booking.customer_id}
+              name={customer ? shownPersonName(customer) : null}
+            />
             <div className="min-w-0 flex-1">
               <label className="block min-w-0">
                 <span className="px-1.5 font-label text-[10px] font-bold uppercase tracking-[0.18em] text-[var(--admin-gold-dark)]">
@@ -1760,6 +1781,13 @@ export function BookingEditor({
                 <p className="mt-1 px-1.5">
                   <span className="rounded-full bg-[#C5A880]/30 px-2 py-0.5 text-[10px] font-bold uppercase tracking-wide text-[#0B192C]">
                     Titre à vérifier
+                  </span>
+                </p>
+              ) : null}
+              {(booking.notes_internal || "").includes(CLIENT_A_VERIFIER) || notesInternal.includes(CLIENT_A_VERIFIER) ? (
+                <p className="mt-1 px-1.5">
+                  <span className="rounded-full bg-[#C5A880]/30 px-2 py-0.5 text-[10px] font-bold uppercase tracking-wide text-[#0B192C]">
+                    Client à vérifier
                   </span>
                 </p>
               ) : null}
@@ -1792,7 +1820,7 @@ export function BookingEditor({
           <button
             type="button"
             onClick={openRemises}
-            className="inline-flex items-center rounded-full bg-[#f8f3eb] px-3 py-1 text-sm font-semibold text-[var(--admin-navy)] ring-1 ring-[var(--admin-gold)]"
+            className="admin-tap inline-flex min-h-11 items-center rounded-full bg-[#f8f3eb] px-4 text-sm font-semibold text-[var(--admin-navy)] ring-1 ring-[var(--admin-gold)]"
           >
             {panelLines.length
               ? `${panelLines.length} remise${panelLines.length > 1 ? "s" : ""}`
@@ -1824,7 +1852,7 @@ export function BookingEditor({
             <button
               type="button"
               onClick={() => setTab("todo")}
-              className={`inline-flex items-center rounded-full px-3 py-1 text-sm font-semibold ${
+              className={`admin-tap inline-flex min-h-11 items-center rounded-full px-4 text-sm font-semibold ${
                 checkinBadge.done ? "bg-white text-[#0B192C] ring-1 ring-[#d9d1c3]" : "bg-[#0B192C] text-white"
               }`}
             >
@@ -1904,6 +1932,12 @@ export function BookingEditor({
         <ReviewDoubtList
           rows={reviewRows}
           busy={verifyBusy}
+          onOpen={showStep}
+          onValidate={(itemId) => {
+            void verifyCards([itemId]).then((ok) => {
+              if (!ok) setFlash("La vérification n’a pas été enregistrée.");
+            });
+          }}
           onValidateAll={() => {
             void verifyCards(null).then((ok) => {
               if (!ok) setFlash("La vérification n’a pas été enregistrée.");
@@ -1914,6 +1948,7 @@ export function BookingEditor({
         <IssuesList issues={issues} />
       </header>
       {clientSpace.dialog}
+      {shareOpen ? <InternalShareDialog bookingId={booking.id} onClose={() => setShareOpen(false)} /> : null}
       {passesOpen ? (
         <BoardingPassSend
           bookingId={booking.id}
@@ -2459,6 +2494,7 @@ export function BookingEditor({
         hotelSignatory={hotelSignatory}
         today={todayIsoDate()}
         travelers={travelers}
+        companions={companions}
         identityDocs={identityDocs}
         holder={holderProfile}
         arrivals={arrivals}
@@ -2472,6 +2508,7 @@ export function BookingEditor({
         }}
         stayVisible={booking.visible_to_client}
         attachedEmails={attachedEmails}
+        flightSources={flightSources}
         hotelMessages={hotelMessages}
         hotelThreadMessages={hotelThreadMessages}
         openHotelItemId={openHotelItemId}
@@ -2875,6 +2912,19 @@ export function BookingEditor({
             />
           </div>
 
+          {shownLedger ? (
+            <div className="order-6 max-w-[480px]">
+              <ClientTransactionsPanel
+                view={clientLedgerForBooking(shownLedger, booking.id)}
+                statementEndpoint={`/api/admin/bookings/${booking.id}/releve`}
+                statementAudience="staff"
+                statementDetail="Le relevé de ce dossier seulement. Rien n’est envoyé sans ce clic."
+                schedules={sepaSchedules}
+              />
+            </div>
+          ) : (
+            <p className="order-6 text-sm text-muted">Les transactions ne sont pas lisibles pour le moment.</p>
+          )}
           <details className="order-6 admin-af-card group rounded-3xl">
             <summary className="admin-tap flex cursor-pointer list-none flex-wrap items-baseline justify-between gap-x-4 gap-y-1 px-5 py-4 [&::-webkit-details-marker]:hidden">
               <span className="space-y-0.5">
@@ -2990,6 +3040,8 @@ export function BookingEditor({
                 documents={identityDocs}
                 visaBooked={Boolean(findVisaExtra(items))}
                 pliantReady={pliantReady}
+                returnOn={booking.end_date}
+                travelerStatuses={visaTravelerStatuses}
                 settled={settledAuthorizationCountries({
                   travelerIds: travelers.map((traveler) => traveler.id),
                   estaTones: estaLines,

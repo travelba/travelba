@@ -161,38 +161,96 @@ export function withRevolutPocketName(account: RevolutAccountRow, descriptions: 
   return { ...account, name: "Trésorerie" };
 }
 
+export type HiddenRevolutClue = {
+  descriptions: string[];
+  /** Solde après le mouvement le plus récent. Null si la jambe ne le porte pas. */
+  balance: number | null;
+  currency: string | null;
+};
+
+function finiteAmount(value: unknown) {
+  const amount = typeof value === "number" ? value : typeof value === "string" && value.trim() ? Number(value) : Number.NaN;
+  return Number.isFinite(amount) ? amount : null;
+}
+
 function legsOf(raw: unknown) {
   if (!raw || typeof raw !== "object") return [];
   const legs = (raw as { legs?: unknown }).legs;
   if (!Array.isArray(legs)) return [];
   return legs.flatMap((leg) => {
     if (!leg || typeof leg !== "object") return [];
-    const rec = leg as { account_id?: unknown; description?: unknown };
+    const rec = leg as { account_id?: unknown; description?: unknown; balance?: unknown; currency?: unknown };
     const id = typeof rec.account_id === "string" ? rec.account_id : "";
     if (!isRevolutAccountId(id)) return [];
     const description = typeof rec.description === "string" ? rec.description.trim() : "";
-    return [{ id, description }];
+    const currency = typeof rec.currency === "string" && /^[A-Za-z]{3}$/.test(rec.currency) ? rec.currency.toUpperCase() : null;
+    return [{ id, description, balance: finiteAmount(rec.balance), currency }];
   });
 }
 
 /**
  * Comptes vus dans les mouvements et absents de la liste Revolut.
- * Quatre au plus, dans l’ordre d’apparition. Les descriptions servent au libellé.
+ * Quatre au plus, dans l’ordre d’apparition. Les lignes arrivent de la plus récente
+ * à la plus ancienne : le premier solde lu est celui qu’on garde.
  */
 export function collectHiddenRevolutAccounts(rows: unknown[], knownIds: Iterable<string>) {
   const known = new Set(knownIds);
-  const found = new Map<string, string[]>();
+  const found = new Map<string, HiddenRevolutClue>();
   for (const raw of rows) {
     for (const leg of legsOf(raw)) {
       if (known.has(leg.id)) continue;
-      const descriptions = found.get(leg.id);
-      if (!descriptions) {
+      const clue = found.get(leg.id);
+      if (!clue) {
         if (found.size >= HIDDEN_ACCOUNT_CAP) continue;
-        found.set(leg.id, leg.description ? [leg.description] : []);
+        found.set(leg.id, {
+          descriptions: leg.description ? [leg.description] : [],
+          balance: leg.balance,
+          currency: leg.balance == null ? null : leg.currency,
+        });
         continue;
       }
-      if (leg.description) descriptions.push(leg.description);
+      if (leg.description) clue.descriptions.push(leg.description);
+      if (clue.balance == null && leg.balance != null) {
+        clue.balance = leg.balance;
+        clue.currency = leg.currency;
+      }
     }
   }
   return found;
+}
+
+/**
+ * Poche absente de la liste. L’appel compte par compte prime.
+ * S’il échoue, le solde reste celui de la dernière jambe synchronisée.
+ */
+export function revolutAccountFromHiddenClue(
+  id: string,
+  clue: HiddenRevolutClue,
+  fetched: RevolutAccountRow | null
+): RevolutAccountRow | null {
+  if (fetched) return withRevolutPocketName(fetched, clue.descriptions);
+  if (clue.balance == null || !clue.currency) return null;
+  return withRevolutPocketName(
+    {
+      id,
+      currency: clue.currency,
+      state: "active",
+      balance: clue.balance,
+      account_type: "savings",
+    },
+    clue.descriptions
+  );
+}
+
+/** Comptes listés, plus les poches cachées. Le chargeur des soldes s’appuie là-dessus. */
+export function revolutAccountsForBalances(
+  listed: RevolutAccountRow[],
+  clues: ReadonlyMap<string, HiddenRevolutClue>,
+  fetched: ReadonlyMap<string, RevolutAccountRow | null>
+) {
+  const hidden = [...clues.entries()].flatMap(([id, clue]) => {
+    const row = revolutAccountFromHiddenClue(id, clue, fetched.get(id) ?? null);
+    return row ? [row] : [];
+  });
+  return [...listed.map((account) => withRevolutPocketName(account)), ...hidden];
 }

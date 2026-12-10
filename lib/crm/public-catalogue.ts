@@ -65,6 +65,7 @@ const PRIVATE_ROBOT_PATHS = [
   "/e/",
   "/k/",
   "/v/",
+  "/i/",
   "/exemple",
   "/apercu",
   "/admin",

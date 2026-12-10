@@ -1,4 +1,5 @@
 import { mergeFlightPassengers, type FlightPassengerRow, type MatchableItem } from "@/lib/crm/item-match";
+import { snapshotReview } from "@/lib/crm/review-doubt";
 import { countRealTickets } from "@/lib/crm/ticket-party";
 
 export const TICKET_DUPLICATE_MESSAGE = "Possible doublon de billets.";
@@ -30,6 +31,18 @@ function pnrTokens(item: { confirmation_ref?: string | null; details?: Record<st
 function day(value: string | null | undefined) {
   const match = String(value || "").match(/^(\d{4}-\d{2}-\d{2})/);
   return match?.[1] || "";
+}
+
+function emailIds(current: Record<string, unknown>, incoming: Record<string, unknown>) {
+  const out: string[] = [];
+  for (const details of [current, incoming]) {
+    const raw = details.ticket_email_ids;
+    if (!Array.isArray(raw)) continue;
+    for (const value of raw) {
+      if (typeof value === "string" && value && !out.includes(value)) out.push(value);
+    }
+  }
+  return out;
 }
 
 function ticketNumbers(passengers: FlightPassengerRow[], details: Record<string, unknown>) {
@@ -68,6 +81,8 @@ export function planTicketOnExistingCard(existing: MatchableItem, incoming: Matc
       details.passengers = passengers;
       details.ticket_count = countRealTickets(passengers) ?? passengers.length;
     }
+    const ids = emailIds(current, next);
+    if (ids.length) details.ticket_email_ids = ids;
   } else if (passengers.length) {
     const kept = mergeFlightPassengers(current, { passengers: [] }, false);
     details.passengers = kept.length ? kept : passengers;
@@ -94,5 +109,12 @@ export function planTicketOnExistingCard(existing: MatchableItem, incoming: Matc
   const confirmationRef = conflict || had.length ? had[0] || text(existing.confirmation_ref) || null : want[0] || null;
   if (confirmationRef && !conflict) details.pnr = text(details.pnr) || confirmationRef;
   if (conflict && had[0]) details.pnr = had[0];
-  return { confirmationRef, details, alert: conflict };
+  const snapped = snapshotReview({
+    kind: "flight",
+    title: existing.title,
+    start_at: existing.start_at,
+    confirmation_ref: confirmationRef,
+    details,
+  });
+  return { confirmationRef, details: snapped.details || details, alert: conflict };
 }

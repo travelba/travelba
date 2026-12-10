@@ -138,6 +138,54 @@ describe("dépôt des vols", () => {
     assert.deepEqual(names((dubai?.details as { passengers?: { first_name?: string }[] }).passengers), ["Lea"]);
   });
 
+  it("ajoute le passager nommé seulement sur l’e-mail, sur chaque trajet de ce billet", () => {
+    const existing = {
+      kind: "flight",
+      confirmation_ref: "X453NW",
+      start_at: "2026-12-15T13:10:00",
+      title: "Paris → Cancún",
+      details: {
+        flight_number: "AF650",
+        pnr: "X453NW",
+        cabin: "Economy",
+        passengers: [{ first_name: "Eden", last_name: "Boukris" }],
+        ticket_email_ids: ["mail-eden"],
+      },
+    };
+    const summed = sumFlightTicketCounts(
+      {
+        travelers: [{ first_name: "Victoria", last_name: "Boukris" }],
+        items: [
+          {
+            kind: "flight",
+            title: "Paris → Cancún",
+            confirmation_ref: "X453NW",
+            start_at: "2026-12-15T13:10:00",
+            details: { flight_number: "650", pnr: "X453NW", cabin: "Economy", from: "CDG", to: "CUN" },
+          },
+          {
+            kind: "flight",
+            title: "Cancún → Paris",
+            confirmation_ref: "X453NW",
+            start_at: "2026-12-28T21:00:00",
+            details: { flight_number: "AF651", pnr: "X453NW", cabin: "Economy", from: "CUN", to: "CDG" },
+          },
+        ],
+      },
+      [existing],
+      "mail-victoria"
+    );
+    const aller = summed.items?.find((item) => item.title === "Paris → Cancún");
+    const retour = summed.items?.find((item) => item.title === "Cancún → Paris");
+    const who = (item: { details?: unknown } | undefined) =>
+      ((item?.details as { passengers?: { first_name?: string; cabin?: string }[] } | undefined)?.passengers || []).map(
+        (row) => `${row.first_name}${row.cabin ? `:${row.cabin}` : ""}`
+      );
+    assert.deepEqual(who(aller), ["Eden", "Victoria:Economy"]);
+    assert.deepEqual(who(retour), ["Victoria:Economy"]);
+    assert.deepEqual((aller?.details as { ticket_email_ids?: string[] }).ticket_email_ids, ["mail-eden", "mail-victoria"]);
+  });
+
   it("une confirmation easyJet à 8 passagers retire Lavigne, note le remboursement et garde le prix de vente", () => {
     const nine = ["Camille", "Louis", "Alice", "Hugo", "Léa", "Nina", "Paul", "Emma", "Christophe"].map((first) => ({
       first_name: first,

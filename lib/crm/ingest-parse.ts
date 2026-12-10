@@ -9,11 +9,12 @@ import {
   collectTicketTokens,
   countRealTickets,
   isAirlinePnrPair,
+  passengerIsFareMention,
   passengerIsInvented,
   realTicketList,
 } from "./ticket-party";
 import { tripCityPlan } from "./layover";
-import { TENTATIVE_REVIEW_REASON } from "./review-doubt";
+import { TENTATIVE_REVIEW_REASON, snapshotReview } from "./review-doubt";
 
 export type ParsedAirport = { iata: string; city: string };
 
@@ -435,7 +436,7 @@ function parseTitledPassengers(text: string, out: TicketPassenger[], seen: Set<s
 /** « MARTIN/LEA MRS », « MARTIN/LEAMRS », ou « Passager : MARTIN/LEA ». */
 function parseSlashPassengers(text: string, out: TicketPassenger[], seen: Set<string>) {
   const re =
-    /\b([A-Z]{2,40})\/([A-Z]{2,40})(?![A-Z0-9])(?:\s+(MISS|MSTR|MME|MLLE|MRS|CHD|INF|MR|MS))?(?:\s+(\d{3})[-\s]?(\d{10}))?/g;
+    /\b([A-Z]{2,}(?:[ '\-][A-Z]{2,}){0,3})\/([A-Z]{2,}(?:[ '\-][A-Z]{2,}){0,3})(?![A-Z0-9])(?:\s+(MISS|MSTR|MME|MLLE|MRS|CHD|INF|MR|MS))?(?:\s+(\d{3})[-\s]?(\d{10}))?/g;
   for (const match of text.matchAll(re)) {
     if (isAirlinePnrPair(match[1] || "", match[2] || "")) continue;
     const ticket = match[4] && match[5] ? `${match[4]}${match[5]}` : ticketNumber(match[0]);
@@ -451,7 +452,7 @@ export function parseTicketPassengers(text: string): TicketPassenger[] {
   parseTitledPassengers(text, out, seen);
   parseSlashPassengers(text, out, seen);
   const { locators, airlines } = collectTicketTokens(text);
-  return out.filter((row) => !passengerIsInvented(row, locators, airlines));
+  return out.filter((row) => !passengerIsFareMention(row) && !passengerIsInvented(row, locators, airlines));
 }
 
 function titleCasePerson(value: string) {
@@ -1986,7 +1987,7 @@ function flightToItem(flight: ParsedAmadeusFlight): ExtractItem {
 }
 
 function hotelToItem(hotel: ParsedHotel): ExtractItem {
-  return {
+  const item: ExtractItem = {
     kind: "hotel",
     title: hotel.hotel_name || "Hôtel",
     supplier:
@@ -2013,6 +2014,9 @@ function hotelToItem(hotel: ParsedHotel): ExtractItem {
       review_reason: hotel.needs_review ? TENTATIVE_REVIEW_REASON : undefined,
     },
   };
+  if (!hotel.needs_review) return item;
+  const snapped = snapshotReview(item);
+  return { ...item, details: snapped.details as ExtractItem["details"] };
 }
 
 function maevaExtraToItem(extra: ParsedMaevaExtra): ExtractItem {

@@ -64,19 +64,15 @@ export default async function AdminBookingPage({ params, searchParams }: Props) 
       }
     : null;
 
-  let twinNames: string[] = [];
-  let discounts: DiscountLine[] | null = null;
-  try {
-    twinNames = (await listCustomerTwins(createServiceClient(), booking.customer_id)).map((twin) => twin.nom);
-  } catch {
-    twinNames = [];
-  }
-  try {
-    const loaded = await loadDiscountLines([booking.id]);
-    discounts = loaded ? loaded.get(booking.id) || [] : null;
-  } catch {
-    discounts = null;
-  }
+  const [twinList, discountMap, sepaSchedules] = await Promise.all([
+    listCustomerTwins(createServiceClient(), booking.customer_id).catch(() => []),
+    loadDiscountLines([booking.id]).catch(() => null),
+    loadSepaScheduleViews(createServiceClient(), {
+      customerId: booking.billing_customer_id || booking.customer_id,
+    }),
+  ]);
+  const twinNames = twinList.map((twin) => twin.nom);
+  const discounts: DiscountLine[] | null = discountMap ? discountMap.get(booking.id) || [] : null;
 
   return (
     <BookingEditor
@@ -87,9 +83,7 @@ export default async function AdminBookingPage({ params, searchParams }: Props) 
       deferredLedger={shell.reconcile.then((value) =>
         value ? { ...value, revision: shell.argentStamp, layer: 1 } : null
       )}
-      sepaSchedules={await loadSepaScheduleViews(createServiceClient(), {
-        customerId: booking.billing_customer_id || booking.customer_id,
-      })}
+      sepaSchedules={sepaSchedules}
       pliantBalance={
         <Suspense fallback={<p className="rounded-3xl bg-[#faf9f6] px-5 py-4 text-sm text-muted">Solde Pliant…</p>}>
           <DossierPliantBalance />

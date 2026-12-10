@@ -164,11 +164,56 @@ test("un mineur part avec le représentant adulte, sans numéro dans la vue publ
   });
   assert.equal(draft.phase, "prêt");
   assert.equal(draft.applicants[0]?.minor, true);
+  assert.equal(draft.applicants.some((row) => row.firstName === "Ada" && row.minor === false), true);
   assert.equal(draft.guardian?.firstName, "Ada");
   assert.equal(draft.guardian?.issuingCountry, "FR");
   const pub = JSON.stringify(publicEtaIlDraft(draft));
   assert.equal(pub.includes("FRADULT01"), false);
   assert.equal(pub.includes("FRCHILD1"), false);
+});
+
+test("un adulte qui a déjà son ETA reste représentant, pas une nouvelle demande", () => {
+  const adult = traveler({ id: "adult", first_name: "Ada", last_name: "Martin", is_account_holder: true });
+  const child = traveler({ id: "child", first_name: "Noa", last_name: "Martin", is_account_holder: false });
+  const draft = buildEtaIlDraft({
+    ...stay,
+    items: [{ kind: "flight", details: { to: "TLV" } }],
+    travelers: [adult, child],
+    travelerIds: ["child"],
+    documents: [
+      passport({
+        id: "pa",
+        booking_id: "b1",
+        traveler_id: "adult",
+        number: "FRADULT01",
+        birth_date: "1980-01-02",
+        first_name: "Ada",
+        last_name: "Martin",
+      }),
+      passport({
+        id: "eta",
+        doc_type: "eta",
+        booking_id: "b1",
+        traveler_id: "adult",
+        issuing_country: "IL",
+        storage_path: "customers/a/eta.pdf",
+        expires_on: "2027-01-01",
+        number: null,
+      }),
+      passport({
+        id: "pc",
+        booking_id: "b1",
+        traveler_id: "child",
+        number: "FRCHILD1",
+        birth_date: "2016-04-05",
+        first_name: "Noa",
+        last_name: "Martin",
+      }),
+    ],
+  });
+  assert.equal(draft.phase, "prêt");
+  assert.deepEqual(draft.applicants.map((row) => row.travelerId), ["child"]);
+  assert.equal(draft.guardian?.firstName, "Ada");
 });
 
 test("un mineur sans adulte ne part pas", () => {

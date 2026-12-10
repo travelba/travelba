@@ -7,6 +7,8 @@ import {
   buildStatement,
   formatStatementMoney,
   statementAmountLabel,
+  statementDossierTitle,
+  statementDossierTotals,
   statementHolderLines,
   statementNumber,
   statementObjectPath,
@@ -332,4 +334,71 @@ test("un long relevé tient sur plusieurs pages", async () => {
   assert.match(text, /Ligne 01/);
   assert.match(text, /Ligne 40/);
   assert.match(text, /2 \/ /);
+});
+
+test("le relevé d’un dossier ne reprend que ses lignes et son solde", async () => {
+  const view = shapeClientLedger({
+    companyRole: null,
+    travelerBookingIds: ["b1", "b2"],
+    walletBalance: -900,
+    currency: "EUR",
+    audience: "staff",
+    bookings: [
+      {
+        id: "b1",
+        title: "Madrid",
+        destination: "Madrid",
+        reference: "TB-2026-0055",
+        start_date: "2026-12-07",
+        end_date: "2026-12-12",
+        visible_to_client: true,
+      },
+      {
+        id: "b2",
+        title: "Rome",
+        destination: "Rome",
+        reference: "TB-2026-0099",
+        start_date: "2026-11-01",
+        end_date: "2026-11-04",
+        visible_to_client: true,
+      },
+    ],
+    rows: [
+      tx({ id: "stay", direction: "debit", kind: "booking", amount: 400, booking_id: "b1", label: "Hôtel Madrid" }),
+      tx({ id: "paid", direction: "credit", kind: "transfer", amount: 100, booking_id: "b1", source: "stripe", external_id: "pi_1", label: "Règlement" }),
+      tx({ id: "other", direction: "debit", kind: "booking", amount: 800, booking_id: "b2", label: "Hôtel Rome" }),
+    ],
+  });
+  const { clientLedgerForBooking } = await import("./client-ledger");
+  const scoped = clientLedgerForBooking(view, "b1");
+  const model = buildStatement({
+    view: scoped,
+    holderName: "Camille Morel",
+    holderLines: [],
+    issuedAt: ISSUED,
+    dossier: { reference: "TB-2026-0055" },
+  });
+  assert.equal(model.title, "Relevé du dossier TB-2026-0055");
+  assert.equal(statementDossierTitle("TB-2026-0055"), model.title);
+  assert.deepEqual(statementDossierTotals(scoped.movements), { debits: 400, credits: 100, balance: -300 });
+  assert.equal(model.summaries[0]?.label, "Encours du dossier");
+  assert.equal(model.summaries[0]?.value, "-300,00 EUR");
+  assert.equal(model.summaries[0]?.hint, "Reste à régler");
+  const printed = JSON.stringify(model.sections);
+  assert.equal(printed.includes("Rome"), false);
+  assert.equal(model.summaries[1]?.value, "400,00 EUR");
+  assert.equal(model.summaries[2]?.value, "100,00 EUR");
+  const bytes = await renderStatementPdf(model);
+  const { text } = await pdfPlainText(bytes);
+  assert.match(text, /Relevé du dossier TB-2026-0055|RELEVE DU DOSSIER TB-2026-0055/i);
+  assert.equal(/Rome/.test(text), false);
+  assert.equal(
+    statementWhatsappBody("Camille", false, "TB-2026-0055").includes("Voici le relevé du dossier TB-2026-0055."),
+    true
+  );
+  assert.equal(statementWhatsappBody("Camille", false).includes("Voici votre relevé de compte."), true);
+  assert.equal(
+    statementObjectPath("11111111-1111-4111-8111-111111111111", "22222222-2222-4222-8222-222222222222"),
+    "customers/11111111-1111-4111-8111-111111111111/releves/releve-dossier-22222222-2222-4222-8222-222222222222.pdf"
+  );
 });

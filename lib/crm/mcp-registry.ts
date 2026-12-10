@@ -44,6 +44,7 @@ import {
   createDossier,
   mergeCompagnon,
   removeCarte,
+  retablirCarte,
   removeVoyageur,
   setCarteVisibilite,
   prepareCarnetMessage,
@@ -51,7 +52,7 @@ import {
   updateVol,
   validerLecture,
 } from "@/lib/crm/mcp-trip";
-import { lireFicheHotel } from "@/lib/crm/hotel-enrich";
+import { corrigerFicheHotel, lireFicheHotel } from "@/lib/crm/hotel-enrich";
 import { enrichirHotel } from "@/lib/crm/hotel-web-run";
 import { inviteClientAccess, setCompanyRole, updateCompanionIdentity, updateHolderProfile } from "@/lib/crm/mcp-account";
 import { creerSocietePartagee, gererSocietePartagee } from "@/lib/crm/shared-company-mcp";
@@ -149,11 +150,15 @@ import { mcpWriteJournalDraft } from "@/lib/crm/mcp-journal";
 import { mcpStaffDenial } from "@/lib/crm/mcp-role";
 import { lireRecherchesHotels } from "@/lib/crm/hotel-activity-run";
 import { lancerFormalite, statutFormalite } from "@/lib/crm/visa-launch";
+import { deposerAutorisationVisa, lireVisaVoyageurs, mettreAJourVisaVoyageur, relancerRemplissageVisa } from "@/lib/crm/visa-traveler-mcp";
+import { marquerFormalitePrete } from "@/lib/crm/formality-ready";
 import { setHotelCourrierClass } from "@/lib/crm/hotel-courrier-classify";
 import { moveHotelCourrier } from "@/lib/crm/hotel-courrier-move";
 import { runHotelMail } from "@/lib/crm/mcp-hotel-mail";
 import { deposerBillet, detacherEmail, importerPieces } from "@/lib/crm/mcp-pieces-mail";
 import { envoyerRestaurants, fileWhatsapp, partagerSejour, propositionConcierge } from "@/lib/crm/mcp-messages";
+import { partagerDossierInterne, revoquerPartageInterne } from "@/lib/crm/mcp-internal-share";
+import { messagesWhatsapp } from "@/lib/crm/mcp-whatsapp-messages";
 import { deposerModelesTrainWhatsapp, statutModelesTrainWhatsapp } from "@/lib/crm/mcp-train-templates";
 import {
   annulerDemandeTrain,
@@ -174,7 +179,7 @@ import { societeDepense } from "@/lib/crm/mcp-expense-company";
 import { attachPostedCredit, payerKindFromInput } from "@/lib/crm/attach-credit";
 
 /** Plafond = nombre d’outils. Le relever dans le même changement qu’un outil nouveau. */
-export const MCP_TOOL_CAP = 174;
+export const MCP_TOOL_CAP = 185;
 
 async function attachCreditFromRegistry(args: Record<string, unknown>) {
   const id = [args.id, args.mouvement_id].find((value) => typeof value === "string" && value.trim());
@@ -413,7 +418,7 @@ export const MCP_TOOLS: ToolDef[] = [
   {
     name: "chercher_clients",
     description:
-      "Cherche un client par nom, société, e-mail ou téléphone. echeance vrai : pièces qui expirent dans 90 jours, sans numéro. jumeaux : fiches liées, chacune garde son accès. zero_frais : aucun frais automatique sur les dossiers de cette fiche.",
+      "Cherche un client par nom, société, e-mail ou téléphone. echeance vrai : pièces qui expirent dans 90 jours, sans numéro. jumeaux : fiches liées, chacune garde son accès. zero_frais : aucun frais automatique sur les dossiers de cette fiche. acces_hotels : actif, mode (reel ou demonstration), reservation_api, demande_en_attente. Les dates et l’espace client sont sur fiche_client.",
     input: {
       q,
       echeance: z.boolean().optional().describe("Pièces à échéance, sans numéro de pièce"),
@@ -426,7 +431,7 @@ export const MCP_TOOLS: ToolDef[] = [
   {
     name: "fiche_client",
     description:
-      "Fiche d’un client : coordonnées, ville_domicile (la ville de la fiche, vide si elle n’est pas connue), toutes les sociétés de facturation (societes : identifiant, raison sociale, SIRET, identifiant d’entreprise, TVA ou numéro fiscal, e-mail, adresse, code postal, ville, pays en code ISO, principale ; pas de téléphone sur la société), societe_partagee (raison sociale, rôle, mandat, quatre caractères du RIB au plus, membres et dépenses, sans carnet), encours (signe brut), pièces à échéance (type et date, jamais le numéro), fidelite (programme et numéro du titulaire), compagnons (lien et fidelite), masquer_prix (vrai si l’espace client ne reçoit plus les montants), zero_frais (vrai si cette fiche ne reçoit plus de frais automatiques), jumeaux (id et nom, accès séparés, mêmes dossiers). id ou q.",
+      "Fiche d’un client : coordonnées, ville_domicile (la ville de la fiche, vide si elle n’est pas connue), toutes les sociétés de facturation (societes : identifiant, raison sociale, SIRET, identifiant d’entreprise, TVA ou numéro fiscal, e-mail, adresse, code postal, ville, pays en code ISO, principale ; pas de téléphone sur la société), societe_partagee (raison sociale, rôle, mandat, quatre caractères du RIB au plus, membres et dépenses, sans carnet), encours (signe brut), pièces à échéance (type et date, jamais le numéro), fidelite (programme et numéro du titulaire), compagnons (lien et fidelite), masquer_prix (vrai si l’espace client ne reçoit plus les montants), zero_frais (vrai si cette fiche ne reçoit plus de frais automatiques), jumeaux (id et nom, accès séparés, mêmes dossiers). espace_client : invitation_envoyee, invitation_le (première invitation connue), invitation_canal (email ou whatsapp), compte_active, active_le, activation (mot_de_passe : password_set_at ou l’activité « A enregistré son mot de passe », le plus ancien des deux ; premiere_connexion : première connexion password ou lien magique). derniere_connexion : dernière connexion du client. Une ouverture par l’agence ne compte ni comme activation ni comme connexion. confirmed_at n’est pas une activation. acces_hotels : actif, mode (reel ou demonstration ; un compte de démonstration reste en demonstration), reservation_api (fermée sans le mode réel), demande_en_attente, demande_le, active_le (dernier passage à actif), annonce_le (dernier WhatsApp option_hotel_activee parti). Null si la donnée n’est pas en base. id ou q.",
     input: { id, q },
     run: (args: ToolArgs) => readFicheClient({ id: str(args, "id"), q: str(args, "q") }),
   },
@@ -453,7 +458,7 @@ export const MCP_TOOLS: ToolDef[] = [
   {
     name: "fiche_dossier",
     description:
-      "Un dossier : cartes (carte_id, villes puis code aéroport), voyageurs (voyageur_id et nom), ville_domicile du client, statut non_visible, visible ou annule (statut_libelle : Non visible, Visible, Annulé). Un dossier archivé a etat Archivée. Société facturée (societe, paye_par), commission d’agence (commission_agence, commission_source, commission_appliquee), remises (id, libellé, type, quantité, prix ou pourcentage, montant en euros). qui s’en occupe (en_charge, null = à prendre ; cree_par ; intervenants). Chaque vol porte terminal, porte et enregistrement (statut, ouverture, par, alerte). carte_id sert à modifier_vol, à modifier_hotel et à enregistrement_en_ligne. voyageur_id sert à modifier_voyageur, modifier_vol, ajouter_voyageur et retirer_voyageur. id ou reference. Pas les contacts d’hôtel. Pas de passeport ni de MRZ.",
+      "Un dossier : cartes (carte_id, villes puis code aéroport), voyageurs (voyageur_id et nom), ville_domicile du client, statut non_visible, visible ou annule (statut_libelle : Non visible, Visible, Annulé). Un dossier archivé a etat Archivée. Les cartes remplacées sont listées, avec lifecycle (active ou superseded), statut (Active ou Remplacée) et prix. Société facturée (societe, paye_par), commission d’agence (commission_agence, commission_source, commission_appliquee), remises (id, libellé, type, quantité, prix ou pourcentage, montant en euros). qui s’en occupe (en_charge, null = à prendre ; cree_par ; intervenants). Chaque vol porte terminal, porte et enregistrement (statut, ouverture, par, alerte). carte_id sert à modifier_vol, à modifier_hotel et à enregistrement_en_ligne. voyageur_id sert à modifier_voyageur, modifier_vol, ajouter_voyageur et retirer_voyageur. id ou reference. Pas les contacts d’hôtel. Pas de passeport ni de MRZ.",
     input: {
       id,
       reference: z.string().trim().max(80).optional().describe("Référence du dossier"),
@@ -524,9 +529,23 @@ export const MCP_TOOLS: ToolDef[] = [
   {
     name: "grand_livre",
     description:
-      "Encours et derniers mouvements d’un client. Positif = avoir, négatif = reste à payer. prelevements_sepa liste un prélèvement déjà à la banque : le solde affiché est réduit de ce montant, ce n’est pas un encaissement. societe_partagee donne l’encours de la société, le mandat et quatre caractères du RIB au plus, avec les dépenses par membre, sans le carnet. Un débit de séjour porte voyageurs : les noms cochés sur la carte, sinon les voyageurs du dossier. credits liste les crédits Revolut, Stripe et virements saisis encore rattachés (id, montant, paiement_id) pour remettre_non_rattache. id ou q. Lecture seule.",
-    input: { id, q, page: listPage, limite: listLimit },
-    run: (args: ToolArgs) => readGrandLivre({ id: str(args, "id"), q: str(args, "q"), ...pageOf(args) }),
+      "Encours et derniers mouvements d’un client. Positif = avoir, négatif = reste à payer. prelevements_sepa liste un prélèvement déjà à la banque : le solde affiché est réduit de ce montant, ce n’est pas un encaissement. societe_partagee donne l’encours de la société, le mandat et quatre caractères du RIB au plus, avec les dépenses par membre, sans le carnet. Un débit de séjour porte voyageurs : les noms cochés sur la carte, sinon les voyageurs du dossier. credits liste les crédits Revolut, Stripe et virements saisis encore rattachés (id, montant, paiement_id) pour remettre_non_rattache. dossier_id ou reference ne garde que les mouvements et les crédits de ce dossier. id ou q, ou le dossier seul. Lecture seule.",
+    input: {
+      id,
+      q,
+      dossier_id: z.string().trim().max(80).optional().describe("Dossier : identifiant ou référence TB-…"),
+      reference: z.string().trim().max(80).optional().describe("Référence du dossier, si dossier_id est absent"),
+      page: listPage,
+      limite: listLimit,
+    },
+    run: (args: ToolArgs) =>
+      readGrandLivre({
+        id: str(args, "id"),
+        q: str(args, "q"),
+        dossier_id: str(args, "dossier_id"),
+        reference: str(args, "reference"),
+        ...pageOf(args),
+      }),
   },
   {
     name: "revolut_en_attente",
@@ -618,7 +637,7 @@ export const MCP_TOOLS: ToolDef[] = [
     name: "importer_reservation_little_emperors",
     write: true,
     description:
-      "Importe une réservation Little Emperors sans dossier. reference : référence Little Emperors ou confirmation hôtel. client_id obligatoire. dossier_id ou dossier_reference rattache à un dossier déjà ouvert ; sans dossier, un dossier est créé. regroupement : plusieurs références dans le même dossier. voyageurs : prénom et nom, ajoutés comme voyageurs ou compagnons. La carte hôtel reprend l’hôtel, la ville, les dates, les chambres, le régime, les voyageurs, le coût net, les conditions d’annulation et les confirmations. Le dossier créé reste Non visible : le client ne le voit pas, la carte hôtel ne part pas, aucun message. Un dossier déjà Visible n’est pas recaché. Montrer au client, ou publier_carnet, le passe en Visible et prévient le client. Annulée ou en échec : refus, sauf forcer true. Déjà liée à un autre dossier : refus, en nommant ce dossier. Aucune invitation.",
+      "Importe une réservation Little Emperors sans dossier. reference : référence Little Emperors ou confirmation hôtel. client_id obligatoire. dossier_id ou dossier_reference rattache à un dossier déjà ouvert ; sans dossier, un dossier est créé. regroupement : plusieurs références dans le même dossier. voyageurs : prénom et nom, ajoutés comme voyageurs ou compagnons. La carte hôtel reprend l’hôtel, la ville, les dates, les chambres, le régime, les voyageurs, les conditions d’annulation et les confirmations. Le coût net et le prix de vente sont tous les deux le montant de l’API, dans sa devise, et leur équivalent en euros : cours BCE du jour de la réservation, sinon du jour de l’import. Pour l’AED, le SAR, le QAR et les autres parités fixes sur le dollar, le cours BCE EUR/USD est multiplié par la parité officielle de la banque centrale. Le taux, sa date, sa méthode et sa source sont enregistrés sur la carte. Si le cours est indisponible, l’équivalent en euros reste vide, un avertissement est journalisé et renvoyé : aucun taux n’est inventé. Un prix de vente déjà saisi et différent de 0 n’est pas écrasé, sauf forcer_prix true. Le montant du séjour est recalculé. Un dossier Non visible ne débite pas. Un dossier déjà Visible suit le recalcul habituel du grand livre : la ligne existante est mise à jour, aucune écriture supplémentaire n’est créée. Le dossier créé reste Non visible : le client ne le voit pas, aucun message. Un dossier déjà Visible n’est pas recaché. Montrer au client, ou publier_carnet, le passe en Visible et prévient le client. Annulée ou en échec : refus, sauf forcer true. Déjà liée à un autre dossier : refus, en nommant ce dossier. Aucune invitation.",
     input: {
       reference: z
         .string()
@@ -643,6 +662,10 @@ export const MCP_TOOLS: ToolDef[] = [
         .optional()
         .describe("Prénom et nom, séparés par des virgules ou une liste. Voyageurs ou compagnons"),
       forcer: z.boolean().optional().describe("true pour importer une réservation annulée ou en échec"),
+      forcer_prix: z
+        .boolean()
+        .optional()
+        .describe("true pour remplacer un prix de vente déjà saisi et différent de 0 par le montant Little Emperors"),
     },
     run: (args) => importLittleEmperorsFromMcp(args),
   },
@@ -1107,6 +1130,29 @@ export const MCP_TOOLS: ToolDef[] = [
     run: (args) => settleEmail(args),
   },
   {
+    name: "rattacher_message",
+    write: true,
+    openWorld: true,
+    description:
+      "Rattache à un dossier un e-mail Gmail donné par son identifiant de message, boîte benjamin@travelba.fr ou contact@travelba.fr, même sans le label reservations-tba et même s’il n’est pas dans emails_en_attente. Réutilise la chaîne d’ingest : la pièce est masquée au client, visible_to_client du séjour n’est pas modifié, aucun message n’est envoyé. Sans confirmer, aperçu seulement. confirmer true dépose. cartes false ne dépose que les fichiers. repartir true redépose un mail déjà traité sur un autre dossier. forcer true rejoue le même dossier sans recopier les pièces.",
+    input: {
+      message_id: z.string().trim().max(80).describe("Identifiant du message Gmail"),
+      dossier_id: z.string().trim().max(80).optional().describe("Identifiant du dossier"),
+      reference: z.string().trim().max(80).optional().describe("Référence du dossier"),
+      cartes: z
+        .boolean()
+        .optional()
+        .describe("omis ou true crée ou complète les cartes du mail, cachées. false ne dépose que les fichiers"),
+      repartir: z.boolean().optional().describe("true redépose un mail déjà traité sur un autre dossier"),
+      forcer: z.boolean().optional().describe("true rejoue le même dossier sans recopier les pièces"),
+      confirmer: z.boolean().optional().describe("true pour déposer. Sans true : aperçu"),
+    },
+    run: async (args) => {
+      const { rattacherMessageGmail } = await import("@/lib/crm/mcp-gmail-attach");
+      return rattacherMessageGmail(args);
+    },
+  },
+  {
     name: "creer_client",
     write: true,
     description:
@@ -1342,8 +1388,9 @@ export const MCP_TOOLS: ToolDef[] = [
     name: "notifier_piece",
     write: true,
     openWorld: true,
+    selfJournal: true,
     description:
-      "Renvoie le document du visa ou de l’ETA déjà déposé, joint au WhatsApp. document_id. destinataires : tous (défaut), client ou voyageur. Le modèle est autorisation_validee_document_v2 ou autorisation_validee_image_v2 dès approbation, sinon la v1. Le texte nomme l’autorisation (ESTA, ETA, ETA-IL, eTA Canada, e-Visa…). Sans modèle approuvé, rien ne part. Déjà envoyé compte un envoi v1 ou v2 de ce fichier : une ancienne carte sans pièce jointe ne bloque pas. Deux pièces du même client partent chacune avec son fichier. forcer true renvoie même si le nouveau modèle est déjà parti. Ne redépose pas le fichier. Sans confirmer, aperçu seulement : rien ne part.",
+      "Renvoie le document du visa ou de l’ETA déjà déposé, joint au WhatsApp. document_id. destinataires : tous (défaut), client ou voyageur. Le modèle est autorisation_validee_document_v2 ou autorisation_validee_image_v2 dès approbation, sinon la v1. Le texte nomme l’autorisation (ESTA, ETA, ETA-IL, eTA Canada, e-Visa…). Sans modèle approuvé, rien ne part. Déjà envoyé compte un envoi v1 ou v2 de ce fichier : une ancienne carte sans pièce jointe ne bloque pas. Deux pièces du même client partent chacune avec son fichier. forcer true renvoie même si le nouveau modèle est déjà parti. Ne redépose pas le fichier. L’envoi, y compris l’échec, est au journal d’agence. La réponse donne statut (envoye ou echec) et resume, sans numéro de téléphone. Sans confirmer, aperçu seulement : rien ne part.",
     input: {
       document_id: z.string().trim().max(80).describe("Identifiant de la pièce déjà dans l’espace"),
       destinataires: z
@@ -1648,6 +1695,20 @@ export const MCP_TOOLS: ToolDef[] = [
     run: (args) => removeCarte(args),
   },
   {
+    name: "retablir_carte",
+    write: true,
+    selfJournal: true,
+    description:
+      "Rétablit une carte marquée Remplacée (lifecycle superseded) : elle redevient active et superseded_by redevient vide. dossier_id ou reference, carte_id. Sans confirmer, aperçu. confirmer true écrit. visible_to_client ne change pas. Aucun message. Pas de débit tant que la carte est cachée. Une carte qui n’est pas remplacée est refusée.",
+    input: {
+      dossier_id: z.string().trim().max(80).optional().describe("Identifiant du dossier"),
+      reference: z.string().trim().max(80).optional().describe("Référence du dossier"),
+      carte_id: z.string().trim().describe("Identifiant de la carte remplacée"),
+      confirmer: z.boolean().optional().describe("true pour écrire. Sans cela, aperçu seulement"),
+    },
+    run: (args) => retablirCarte(args),
+  },
+  {
     name: "definir_visibilite_carte",
     write: true,
     description:
@@ -1741,9 +1802,13 @@ export const MCP_TOOLS: ToolDef[] = [
     write: true,
     openWorld: true,
     description:
-      "Recherche les informations publiques d’une carte hôtel et alimente la fiche réutilisable. Ne remplit que les champs vides de la carte. La réponse contient la fiche (contacts, photos, description, sources, statut). Les e-mails restent à vérifier. La visibilité ne change pas. Aucun message. Sans clé Perplexity, la fiche déjà connue est quand même renvoyée.",
+      "Recherche les informations publiques d’une carte hôtel et alimente la fiche réutilisable. Ne remplit que les champs vides de la carte. forcer_photos true relance les photos et remplace celles déjà posées : une image sous 1000 px de large ou 600 px de haut est écartée, la suivante de la page ou du catalogue est essayée. La réponse contient la fiche (contacts, photos, description, sources, statut). Les e-mails restent à vérifier. La visibilité ne change pas. Aucun message. Sans clé Perplexity, la fiche déjà connue est quand même renvoyée.",
     input: {
       carte_id: z.string().trim().max(80).describe("Identifiant de la carte hôtel"),
+      forcer_photos: z
+        .boolean()
+        .optional()
+        .describe("true : remplacer les photos de la carte et de la fiche. Les images trop petites sont ignorées"),
     },
     run: async (args) => {
       const result = await enrichirHotel(args);
@@ -1752,10 +1817,49 @@ export const MCP_TOOLS: ToolDef[] = [
     },
   },
   {
+    name: "corriger_fiche_hotel",
+    write: true,
+    description:
+      "Corrige les contacts de la fiche hôtel réutilisable, par rôle (réception, réservations, concierge : e-mail et téléphone), et peut la passer en Vérifiée. fiche_id, ou dossier_id (ou reference) avec carte_id. valider true est le bouton Valider : mêmes contrôles, la visibilité de la carte ne change pas, aucun message. Un e-mail ou un téléphone invalide n’écrit rien. Sans valider, un e-mail modifié repasse à vérifier.",
+    input: {
+      fiche_id: z.string().trim().max(80).optional().describe("Identifiant de la fiche hôtel"),
+      dossier_id: z.string().trim().max(80).optional().describe("Identifiant du dossier"),
+      reference: z.string().trim().max(80).optional().describe("Référence du dossier"),
+      carte_id: z.string().trim().max(80).optional().describe("Identifiant de la carte hôtel"),
+      hotel: z.string().trim().max(160).optional().describe("Nom de l’hôtel, s’il y en a plusieurs"),
+      contacts: z
+        .union([
+          z
+            .array(
+              z.object({
+                role: z.string().trim().max(40).describe("réception, réservations ou concierge"),
+                email: z.string().trim().max(180).optional().describe("E-mail de ce rôle"),
+                telephone: z.string().trim().max(40).optional().describe("Téléphone international, ex. +33 1 73 95 60 00"),
+              })
+            )
+            .max(3),
+          z.object({
+            reception: z.object({ email: z.string().trim().max(180).optional(), telephone: z.string().trim().max(40).optional() }).optional(),
+            reservations: z.object({ email: z.string().trim().max(180).optional(), telephone: z.string().trim().max(40).optional() }).optional(),
+            concierge: z.object({ email: z.string().trim().max(180).optional(), telephone: z.string().trim().max(40).optional() }).optional(),
+          }),
+        ])
+        .optional()
+        .describe("Contacts à corriger. Les rôles omis ne changent pas"),
+      valider: z.boolean().optional().describe("true : passe la fiche en Vérifiée, comme le bouton Valider"),
+    },
+    run: async (args) => {
+      const { createServiceClient } = await import("@/lib/supabase/admin");
+      const result = await corrigerFicheHotel(createServiceClient(), args);
+      if (!result.ok) throw new McpWriteError(result.message);
+      return result;
+    },
+  },
+  {
     name: "modifier_hotel",
     write: true,
     description:
-      "Corrige une carte hôtel déjà au dossier : hôtel, ville, dates, chambres, régime, confirmations, voyageurs, coût net, conditions d’annulation, avantages, notes. Le prix de vente ne change que si prix est indiqué, y compris égal au coût net, sans marge. Un coût net en devise (MAD) garde son équivalent en euros ; aucun taux n’est inventé. reference_le remplit la carte depuis la réservation Little Emperors, sans changer le prix de vente. effacer_avertissement retire la lecture douteuse (needs_review et review_reason) sans remplacer les autres détails. La visibilité ne change pas. Le séjour caché ne débite pas. Aucun message.",
+      "Corrige une carte hôtel déjà au dossier : hôtel, ville, dates, chambres, régime, confirmations, voyageurs, coût net, conditions d’annulation, avantages, notes. Le prix de vente ne change que si prix est indiqué, y compris égal au coût net, sans marge. Un coût net saisi à la main en devise (MAD) garde l’euro indiqué : aucun taux n’est inventé. reference_le remplit le coût net et le prix de vente avec le montant Little Emperors, dans sa devise, et calcule l’équivalent en euros (cours BCE du jour de la réservation, sinon du jour de l’import ; pour l’AED, le SAR, le QAR et les autres parités fixes sur le dollar, cours BCE EUR/USD multiplié par la parité officielle). Le taux, sa date, sa méthode et sa source sont enregistrés. Cours indisponible : équivalent vide, avertissement journalisé et renvoyé, aucun taux inventé. Un prix de vente déjà différent de 0 est conservé, sauf forcer_prix true. Le dossier Visible suit le recalcul habituel du grand livre : la ligne existante est mise à jour, aucune écriture supplémentaire n’est créée. La visibilité ne change pas. Aucun message. effacer_avertissement retire la lecture douteuse sans remplacer les autres détails.",
     input: {
       dossier_id: z.string().trim().max(80).optional().describe("Identifiant du dossier"),
       reference: z.string().trim().max(80).optional().describe("Référence du dossier"),
@@ -1807,7 +1911,13 @@ export const MCP_TOOLS: ToolDef[] = [
         .trim()
         .max(80)
         .optional()
-        .describe("Référence Little Emperors. Remplit la carte depuis cette réservation, sans changer le prix de vente"),
+        .describe(
+          "Référence Little Emperors. Remplit le coût net et le prix de vente avec le montant de l’API, converti en euros. Un prix de vente déjà différent de 0 est conservé, sauf forcer_prix"
+        ),
+      forcer_prix: z
+        .boolean()
+        .optional()
+        .describe("Avec reference_le : remplace un prix de vente déjà saisi et différent de 0"),
       effacer_avertissement: z
         .boolean()
         .optional()
@@ -1937,11 +2047,15 @@ export const MCP_TOOLS: ToolDef[] = [
     write: true,
     openWorld: true,
     description:
-      "Prépare la facture MB3M du dossier, comme le bouton Préparer la facture ou Reprendre. dossier_id ou reference (TB-…). Même fonction que le bouton : si la pro forma ouverte a déjà ces lignes, ou si la facture imprimée les couvre déjà, aucune seconde pièce n’est créée. Les crédits postés du client partent en règlements MB3M (reglements : date, montant, numero_mb3m, statut envoye, deja_dans_mb3m ou erreur), d’abord sur la facture CRM puis sur les factures Amadeus. Un règlement déjà saisi dans un autre dossier du même client est lettré pour son reste, le dossier de la facture d’abord. Sans lien CRM, l’avertissement nomme ce règlement. Un vol dont le PNR est déjà une facture MB3M (RefCommand) n’est pas refacturé : vols_amadeus dit « déjà dans MB3M via Amadeus (facture n°…) ». Sans PNR identique, la ligne reste ; suggestions_amadeus ne fait que signaler. La réponse donne statut (preparee, deja_en_place, mise_a_jour, imprimee, avertissement, bloque_lettrage, en_cours, echec), numero_mb3m, lignes (libellé, activité, net, marge), reglements, erreur, avertissement et auteur (le jeton). Un avertissement déjà enregistré (facture Amadeus non déplacée) donne statut avertissement, y compris quand la pièce est déjà en place. Un règlement introuvable alors qu’il reste un montant dû n’est pas une liste vide : reglements porte l’erreur et avertissement la reprend. Un échec MB3M reste dans la réponse, il n’efface pas la pièce. Si la pro forma a déjà un règlement lettré, ou si cette lecture échoue, aucune pièce n’est créée ni annulée : statut bloque_lettrage ou avertissement, erreur vide. La pièce du CRM ne passe pas en échec. N’imprime pas la facture dans MB3M. Sans confirmer, aperçu seulement : aucune pièce n’est créée.",
+      "Prépare la facture MB3M du dossier, comme le bouton Préparer la facture ou Reprendre. dossier_id ou reference (TB-…). Même fonction que le bouton : si la pro forma ouverte a déjà ces lignes, ou si la facture imprimée les couvre déjà, aucune seconde pièce n’est créée. Les crédits postés du client partent en règlements MB3M (reglements : date, montant, numero_mb3m, statut envoye, deja_dans_mb3m ou erreur), d’abord sur la facture CRM puis sur les factures Amadeus. Un règlement déjà saisi dans un autre dossier du même client est lettré pour son reste, le dossier de la facture d’abord. Sans lien CRM, l’avertissement nomme ce règlement. Un vol dont le PNR est déjà une facture MB3M (RefCommand) n’est pas refacturé : vols_amadeus dit « déjà dans MB3M via Amadeus (facture n°…) ». Sans PNR identique, la ligne reste ; suggestions_amadeus ne fait que signaler. La réponse donne statut (preparee, deja_en_place, mise_a_jour, imprimee, avertissement, bloque_lettrage, en_cours, echec), numero_mb3m, lignes (libellé, activité, net, marge), reglements, erreur, avertissement et auteur (le jeton). Un avertissement déjà enregistré (facture Amadeus non déplacée) donne statut avertissement, y compris quand la pièce est déjà en place. Un règlement introuvable alors qu’il reste un montant dû n’est pas une liste vide : reglements porte l’erreur et avertissement la reprend. Un échec MB3M reste dans la réponse, il n’efface pas la pièce. Si la pro forma a déjà un règlement lettré, ou si cette lecture échoue, aucune pièce n’est créée ni annulée : statut bloque_lettrage ou avertissement, erreur vide. La pièce du CRM ne passe pas en échec. N’imprime pas la facture dans MB3M. Sans confirmer, aperçu seulement : aucune pièce n’est créée. Si des lignes ne partent pas, la réponse les liste (dossier, libellé, montant, raison) et n’envoie rien tant que accepter_lignes n’est pas vrai. Si le total envoyé diffère du total CRM sans que ces lignes expliquent l’écart, l’envoi est bloqué.",
     input: {
       dossier_id: z.string().trim().max(80).optional().describe("Identifiant du dossier"),
       reference: z.string().trim().max(80).optional().describe("Référence TB-…"),
       confirmer: confirmOpt,
+      accepter_lignes: z
+        .boolean()
+        .optional()
+        .describe("Vrai : envoie quand même les lignes listées comme non envoyées. Un écart inexpliqué reste bloqué."),
     },
     run: (args) =>
       runIfConfirmed(args, { action: "preparer_facture_mb3m", dossier_id: args.dossier_id, reference: args.reference }, () =>
@@ -2607,7 +2721,7 @@ export const MCP_TOOLS: ToolDef[] = [
     write: true,
     openWorld: true,
     description:
-      "Envoie la fiche client dans MB3M, comme Créer dans MB3M. client_id. societe_id n’envoie que cette société. L’adresse de la fiche est requise pour le client. Une société sans code postal est refusée, en la nommant. Ne prépare pas une facture de dossier.",
+      "Envoie la fiche client dans MB3M, comme Créer dans MB3M. client_id. societe_id n’envoie que cette société. L’adresse de la fiche est requise pour le client. Une adresse de facturation sans raison sociale n’est pas une société : seule la fiche personne est créée, avec l’adresse du client, pays étranger compris. Une société sans code postal est refusée, en la nommant. Ne prépare pas une facture de dossier.",
     input: {
       client_id: z.string().trim().max(80).describe("Identifiant du client"),
       societe_id: z.string().trim().max(80).optional().describe("Société à créer, et seulement celle-là"),
@@ -2684,7 +2798,7 @@ export const MCP_TOOLS: ToolDef[] = [
     write: true,
     selfJournal: true,
     description:
-      "Lance une formalité à la place du client (ETA-IL, ESTA, ETA Royaume-Uni), comme le bouton du dossier. dossier_id ou reference, pays, voyageurs (voyageur_id, tous si omis), reponses (adresse, emploi, pays_visites, refus — les mêmes champs que le client ; Israël n’en a pas). Sans confirmer, renvoie le prix, les frais d’État et ce qui manque : rien n’est lancé. confirmer true active le visa si besoin et démarre le même parcours que la confirmation du client. Le client voit le suivi. L’auteur est le membre, ou le jeton. Le remplissage du portail et le paiement restent à l’écran. Aucun message.",
+      "Lance une formalité à la place du client (ETA-IL, ESTA, ETA Royaume-Uni), comme le bouton du dossier. dossier_id ou reference, pays, voyageurs (voyageur_id, tous si omis), reponses (adresse, emploi, pays_visites, refus — les mêmes champs que le client ; Israël n’en a pas). Sans confirmer, renvoie le prix, les frais d’État et ce qui manque : rien n’est lancé. confirmer true active le visa si besoin et démarre le même parcours que la confirmation du client. Si la demande de ce pays est déjà lancée et que voyageurs contient des personnes qu’elle ne couvre pas, elles sont ajoutées : l’étape, les réponses, le paiement et les pièces des voyageurs déjà traités ne changent pas. Le forfait de 25 € ne compte que les voyageurs ajoutés. Aucun nouveau paiement Pliant pour les autres. Pour l’ETA-IL, le remplissage du portail part tout de suite pour ces voyageurs ajoutés, quelle que soit l’étape. Rien n’est envoyé, rien n’est payé : l’envoi et le paiement restent à confirmer à l’écran. Le plafond de la carte n’augmente que pour les ajoutés. Un voyageur déjà ajouté mais jamais rempli se relance avec relancer_remplissage_visa. Aucun message. Les voyageurs déjà couverts restent refusés (« Le parcours est déjà lancé »), sauf refus ou expiration : mettre_a_jour_visa_voyageur. Le client voit le suivi par voyageur, y compris l’état du remplissage. L’auteur est le membre, ou le jeton.",
     input: {
       dossier_id: z.string().trim().max(80).optional().describe("Identifiant du dossier"),
       reference: z.string().trim().max(80).optional().describe("Référence du dossier"),
@@ -2863,7 +2977,7 @@ export const MCP_TOOLS: ToolDef[] = [
   hotelMailTool(
     "courrier_hotel",
     "envoyer",
-    "Prépare un courrier type à l’hôtel du dossier : Lien de paiement, Upgrade et accueil, Pré-check-in, Note de la maison, Transfert, Concierge ou Autre demande. Sans confirmer, aperçu seulement : destinataires, objet, corps. confirmer true envoie. Aucun numéro de carte dans le texte."
+    "Prépare un courrier type à l’hôtel du dossier : Lien de paiement, Upgrade et accueil, Pré-check-in, Note de la maison, Transfert, Concierge ou Autre demande. Pour le pré-check-in, carte_garantie est false par défaut : le mail part avec les passeports seulement, aucun lien sécurisé n’est créé, le corps ne mentionne pas la carte. carte_garantie true joint le lien (3 ouvertures, jusqu’à 3 jours après le départ). Sans confirmer, aperçu seulement : destinataires, objet, corps, carte_incluse. confirmer true envoie. Aucun numéro de carte dans le texte."
   ),
   hotelMailTool(
     "relancer_hotel",
@@ -2992,6 +3106,33 @@ export const MCP_TOOLS: ToolDef[] = [
     run: (args: ToolArgs) => partagerSejour(args),
   },
   {
+    name: "partager_dossier_interne",
+    write: true,
+    selfJournal: true,
+    description:
+      "Crée un lien interne en lecture seule pour qu’un collègue voie l’itinéraire et les prix, même si le dossier est Non visible. dossier_id ou reference. avec_couts false par défaut : prix de vente seulement. true ajoute le coût et la marge de chaque carte. duree_jours 7 par défaut, de 1 à 30. Le jeton est une empreinte, le lien expire et se révoque. Aucun message, aucune notification. visible_to_client, le grand livre et les transactions ne changent pas. La réponse donne url et expire_le.",
+    input: {
+      dossier_id: z.string().trim().max(80).optional().describe("Identifiant du dossier"),
+      reference: z.string().trim().max(80).optional().describe("Référence TB-…"),
+      avec_couts: z.boolean().optional().describe("false par défaut. true : coût et marge de chaque carte"),
+      duree_jours: z.number().int().min(1).max(30).optional().describe("Durée du lien en jours. 7 par défaut, 30 au plus"),
+    },
+    run: (args: ToolArgs) => partagerDossierInterne(args),
+  },
+  {
+    name: "revoquer_partage_interne",
+    write: true,
+    selfJournal: true,
+    description:
+      "Révoque un lien de partage interne. partage_id, ou dossier_id ou reference pour tous les liens encore ouverts de ce dossier. Le dossier, sa visibilité, le grand livre et les transactions ne changent pas. Aucun message.",
+    input: {
+      partage_id: z.string().trim().max(80).optional().describe("Identifiant du lien renvoyé par partager_dossier_interne"),
+      dossier_id: z.string().trim().max(80).optional().describe("Identifiant du dossier"),
+      reference: z.string().trim().max(80).optional().describe("Référence TB-…"),
+    },
+    run: (args: ToolArgs) => revoquerPartageInterne(args),
+  },
+  {
     name: "file_whatsapp",
     write: true,
     openWorld: true,
@@ -3012,6 +3153,29 @@ export const MCP_TOOLS: ToolDef[] = [
       confirmer: confirmOpt,
     },
     run: (args: ToolArgs) => fileWhatsapp(args),
+  },
+  {
+    name: "messages_whatsapp",
+    description:
+      "Lit les messages WhatsApp de la boîte (/admin/boite?onglet=whatsapp), entrants et sortants. Sans client_id, dossier_id, reference ni telephone : la file des fils, à traiter d’abord, puis les plus récents. Chaque fil : client_id, client, téléphone masqué (quatre derniers chiffres), aperçu, date, non_lus, a_traiter, tient (Concierge ou agence). Avec client_id, dossier_id, reference ou telephone : le fil complet, du plus ancien au plus récent. Chaque message : sens (entrant ou sortant), date ISO, texte, auteur (client, Concierge, agence ou modèle), statut Twilio (envoyé, livré, lu, échec) s’il est connu, pièces (type et nom, sans URL). depuis (date ISO), page et limite (100 au plus) paginent comme les autres listes. N’envoie rien, ne marque rien comme lu, ne change pas qui tient le fil. Aucun numéro de passeport ni de carte. Même droit que file_whatsapp.",
+    input: {
+      client_id: z.string().trim().max(80).optional().describe("Identifiant du client"),
+      dossier_id: z.string().trim().max(80).optional().describe("Identifiant du dossier"),
+      reference: z.string().trim().max(40).optional().describe("Référence TB-…"),
+      telephone: z.string().trim().max(40).optional().describe("Téléphone du fil. La réponse le masque"),
+      depuis: z.string().trim().max(40).optional().describe("Date ISO : messages à partir de ce moment"),
+      page: listPage,
+      limite: listLimit,
+    },
+    run: (args: ToolArgs) =>
+      messagesWhatsapp({
+        client_id: str(args, "client_id"),
+        dossier_id: str(args, "dossier_id"),
+        reference: str(args, "reference"),
+        telephone: str(args, "telephone"),
+        depuis: str(args, "depuis"),
+        ...pageOf(args),
+      }),
   },
   {
     name: "proposition_concierge",
@@ -3213,6 +3377,84 @@ export const MCP_TOOLS: ToolDef[] = [
     run: (args: ToolArgs) => reprendreFormalite(args),
   },
   {
+    name: "marquer_formalite_prete",
+    write: true,
+    selfJournal: true,
+    description:
+      "Passe une demande de formalité déjà lancée à l’état Pièce (prête), comme quand l’autorisation est au coffre. demande_id : identifiant de la demande, complet ou préfixe (166a5abd). voyageurs : voyageur_id concernés ; omis, ceux déjà sur la demande. Sans confirmer, aperçu. confirmer true écrit l’étape Pièce et le statut piece. Les réponses, le paiement et l’auteur restent. Ce n’est pas reprendre_formalite : le parcours n’est pas effacé. Aucun WhatsApp, aucun e-mail.",
+    input: {
+      demande_id: z.string().trim().max(80).describe("Identifiant de la demande, ou son préfixe"),
+      voyageurs: z
+        .array(z.string().trim().max(80))
+        .max(20)
+        .optional()
+        .describe("voyageur_id couverts. Omis : ceux déjà enregistrés"),
+      confirmer: confirmOpt,
+    },
+    run: (args: ToolArgs) => marquerFormalitePrete(args),
+  },
+  {
+    name: "lire_visa_voyageurs",
+    description:
+      "Lit le statut de formalité de chaque voyageur d’un dossier (dossier_id ou reference, pays facultatif). Pour chacun : prénom, statut (non_demande, en_cours, pret, refuse, expire, document_manquant), phrase, date d’envoi, relances, qui a relancé, quatre derniers caractères de la référence, remplissage (a_lancer, en_cours, pret, bloque, ou vide). Pas de nationalité, pas de numéro de passeport, pas de numéro complet.",
+    input: {
+      dossier_id: z.string().trim().max(80).optional(),
+      reference: z.string().trim().max(80).optional(),
+      pays: z.string().trim().max(40).optional().describe("Israël, États-Unis, Royaume-Uni, ou IL, US, GB"),
+    },
+    run: (args) => lireVisaVoyageurs(args),
+  },
+  {
+    name: "mettre_a_jour_visa_voyageur",
+    write: true,
+    selfJournal: true,
+    description:
+      "Met à jour le statut d’un voyageur sur une formalité. dossier_id ou reference, pays, voyageur_id, statut (non_demande, en_cours, pret, refuse, expire, document_manquant). envoyee_le (aaaa-mm-jj), reference (seuls les 4 derniers caractères sont gardés), motif si refus, decision (pret, refuse ou expire), payee true marque la demande payée sans nouveau paiement Pliant. Sans confirmer, aperçu. confirmer true écrit. Aucun WhatsApp. Aucun numéro complet n’est renvoyé.",
+    input: {
+      dossier_id: z.string().trim().max(80).optional(),
+      reference: z.string().trim().max(80).optional(),
+      pays: z.string().trim().max(40),
+      voyageur_id: z.string().trim().max(80),
+      statut: z.enum(["non_demande", "en_cours", "pret", "refuse", "expire", "document_manquant"]).optional(),
+      decision: z.enum(["pret", "refuse", "expire"]).optional(),
+      envoyee_le: z.string().trim().max(10).optional(),
+      reference_externe: z.string().trim().max(40).optional().describe("Référence officielle. Seuls les 4 derniers caractères sont gardés"),
+      motif: z.string().trim().max(240).optional(),
+      payee: z.boolean().optional(),
+      confirmer: z.boolean().optional(),
+    },
+    run: (args) => mettreAJourVisaVoyageur(args),
+  },
+  {
+    name: "deposer_autorisation_visa",
+    write: true,
+    description:
+      "Rattache une pièce déjà déposée (document_id) comme autorisation d’un voyageur. dossier_id ou reference, pays, voyageur_id. La pièce reste masquée : visible_to_client n’est pas passé à vrai. Sans confirmer, aperçu. confirmer true écrit le rattachement et le statut prêt, ou expiré si la date est dépassée ou avant le retour. Aucun WhatsApp. Aucun numéro n’est renvoyé.",
+    input: {
+      dossier_id: z.string().trim().max(80).optional(),
+      reference: z.string().trim().max(80).optional(),
+      pays: z.string().trim().max(40),
+      voyageur_id: z.string().trim().max(80),
+      document_id: z.string().trim().max(80),
+      confirmer: z.boolean().optional(),
+    },
+    run: (args) => deposerAutorisationVisa(args),
+  },
+  {
+    name: "relancer_remplissage_visa",
+    write: true,
+    description:
+      "Relance le remplissage ETA-IL d’un voyageur déjà ajouté à une demande lancée, même si l’étape n’est plus Préparation. reference ou dossier_id, pays (Israël ou IL), voyageur_id. Sans confirmer, aperçu : rien n’est lancé. confirmer true ne concerne que ce voyageur. L’étape, les pièces et les paiements des autres ne changent pas. Si le formulaire est déjà prêt ou déjà en cours, rien n’est relancé. Rien n’est envoyé, rien n’est payé, aucun forfait, aucun message.",
+    input: {
+      dossier_id: z.string().trim().max(80).optional().describe("Identifiant du dossier"),
+      reference: z.string().trim().max(80).optional().describe("Référence du dossier"),
+      pays: z.string().trim().max(40).describe("Israël ou IL"),
+      voyageur_id: z.string().trim().max(80).describe("Voyageur déjà sur la demande"),
+      confirmer: z.boolean().optional().describe("true pour lancer le remplissage. Sans cela, aperçu seulement"),
+    },
+    run: (args) => relancerRemplissageVisa(args),
+  },
+  {
     name: "ratehawk",
     write: true,
     openWorld: true,
@@ -3263,7 +3505,7 @@ export const MCP_TOOLS: ToolDef[] = [
     write: true,
     selfJournal: true,
     description:
-      "Prépare une facture pro forma groupée pour plusieurs dossiers d’un même payeur, et une seule pièce pro forma MB3M à son nom. client_id, dossiers (identifiants ou références TB-…). Une section par dossier : référence, destination, dates, voyageurs, lignes de vente, chaque remise commerciale en négatif à son libellé, sous-total, paiements déjà reçus. Total général, total payé, reste à payer. Le total payé compte aussi les crédits du portefeuille du payeur (sans dossier, par exemple un prélèvement SEPA), dans la limite du reste. Un dossier en commission garde sa ligne déjà au livre, sans pourcentage. Le PDF est déposé sur chaque dossier, masqué au client. confirmer true crée aussi la pièce MB3M (AddPieces), sans l’imprimer, puis envoie les règlements reçus de tous les dossiers et du portefeuille (SavePayment, WriteMatching) sur cette seule pièce. Un crédit déjà enregistré n’est pas renvoyé. Le lettrage ne dépasse pas le solde. Un échec de règlement laisse la facture et remonte un avertissement. facture_id met à jour cette facture et remplace la pro forma MB3M si elle n’est pas imprimée et si elle n’a pas de règlement lettré. Une pièce imprimée n’est pas remplacée ; les règlements reçus sont tout de même lettrés. Un règlement lettré, ou une lecture du lettrage impossible, bloque le remplacement : la pièce n’est ni annulée ni réécrite, statut bloque_lettrage ou avertissement, sans erreur. Si le solde est lisible, les règlements encore ouverts sont lettrés dessus. action mb3m, avec facture_id ou numero FG-AAAA-NNNN, pousse une facture déjà générée vers MB3M sans refaire le PDF, règlements compris. action retirer retire les justificatifs sans effacer le fichier ; restaurer les remet, toujours masqués. Sans confirmer, aperçu seulement : MB3M n’est pas appelé en écriture. Aucun e-mail, aucun WhatsApp, aucun avoir.",
+      "Prépare une facture pro forma groupée pour plusieurs dossiers d’un même payeur, et une seule pièce pro forma MB3M à son nom. client_id, dossiers (identifiants ou références TB-…). Une section par dossier : référence, destination, dates, voyageurs, lignes de vente, chaque remise commerciale en négatif à son libellé, sous-total, paiements déjà reçus. Total général, total payé, reste à payer. Le total payé compte aussi les crédits du portefeuille du payeur (sans dossier, par exemple un prélèvement SEPA), dans la limite du reste. Un dossier en commission garde sa ligne déjà au livre, sans pourcentage. Le PDF est déposé sur chaque dossier, masqué au client. confirmer true crée aussi la pièce MB3M (AddPieces), sans l’imprimer, puis envoie les règlements reçus de tous les dossiers et du portefeuille (SavePayment, WriteMatching) sur cette seule pièce. Un crédit déjà enregistré n’est pas renvoyé. Le lettrage ne dépasse pas le solde. Un échec de règlement laisse la facture et remonte un avertissement. facture_id met à jour cette facture et remplace la pro forma MB3M si elle n’est pas imprimée et si elle n’a pas de règlement lettré. Une pièce imprimée n’est pas remplacée ; les règlements reçus sont tout de même lettrés. Un règlement lettré, ou une lecture du lettrage impossible, bloque le remplacement : la pièce n’est ni annulée ni réécrite, statut bloque_lettrage ou avertissement, sans erreur. Si le solde est lisible, les règlements encore ouverts sont lettrés dessus. action mb3m, avec facture_id ou numero FG-AAAA-NNNN, pousse une facture déjà générée vers MB3M sans refaire le PDF, règlements compris. action retirer retire les justificatifs sans effacer le fichier ; restaurer les remet, toujours masqués. Sans confirmer, aperçu seulement : MB3M n’est pas appelé en écriture. Si des lignes ne partent pas, elles sont listées (dossier, libellé, montant, raison) et la pièce n’est pas créée tant que accepter_lignes n’est pas vrai. Un écart de total inexpliqué bloque l’envoi. Aucun e-mail, aucun WhatsApp, aucun avoir.",
     input: {
       client_id: z.string().trim().max(80).describe("Identifiant de la fiche"),
       dossiers: z.array(z.string().trim().max(80)).max(30).optional().describe("Identifiants ou références TB-…, au moins deux"),
@@ -3271,6 +3513,10 @@ export const MCP_TOOLS: ToolDef[] = [
       numero: z.string().trim().max(40).optional().describe("Numéro FG-AAAA-NNNN, pour créer la pièce MB3M sans refaire le PDF"),
       action: z.enum(["generer", "retirer", "restaurer", "mb3m"]).optional().describe("generer par défaut. mb3m ne refait pas le PDF"),
       confirmer: confirmOpt,
+      accepter_lignes: z
+        .boolean()
+        .optional()
+        .describe("Vrai : envoie la pièce même si des lignes CRM sont listées comme non envoyées. Un écart inexpliqué reste bloqué."),
     },
     run: (args: ToolArgs) =>
       factureGroupee({
@@ -3280,6 +3526,7 @@ export const MCP_TOOLS: ToolDef[] = [
         numero: typeof args.numero === "string" ? args.numero : undefined,
         action: typeof args.action === "string" ? args.action : undefined,
         confirmer: args.confirmer === true,
+        accepter_lignes: args.accepter_lignes === true,
       }),
   },
   {
@@ -3534,7 +3781,11 @@ function hotelMailTool(name: string, mode: "envoyer" | "relancer" | "repondre" |
       copie: z.array(z.string().trim().max(180)).max(12).optional(),
       objet: z.string().trim().max(300).optional().describe("Objet. Absent : le modèle"),
       corps: z.string().trim().max(8000).optional().describe("Texte. Absent : le modèle"),
-      carte: z.enum(["pliant", "client"]).optional().describe("Carte du lien de paiement ou du pré-check-in"),
+      carte: z.enum(["pliant", "client"]).optional().describe("Lien de paiement : pliant pour prélever. Pré-check-in : active la carte en garantie, sauf si carte_garantie est false"),
+      carte_garantie: z
+        .boolean()
+        .optional()
+        .describe("Pré-check-in. true joint le lien sécurisé de la carte en garantie : 3 ouvertures, jusqu’à 3 jours après le départ. false par défaut : passeports seulement, aucun lien, le corps ne cite pas la carte. L’aperçu dit carte_incluse."),
       action: z.enum(["pas_besoin", "remettre"]).optional().describe("Pour demande_hotel seulement"),
       confirmer: z.boolean().optional().describe("true pour envoyer ou enregistrer. Sans true : aperçu"),
     },

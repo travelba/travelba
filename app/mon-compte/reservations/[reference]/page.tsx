@@ -3,7 +3,9 @@ import { Suspense } from "react";
 import Link from "next/link";
 import { notFound, redirect } from "next/navigation";
 import { serviceRefusalFromRow, type ServiceRefusal } from "@/lib/crm/extras";
-import { formatDateFr, formatMoney } from "@/lib/crm/money";
+import { formatDateFr, formatMoney, todayIsoDate } from "@/lib/crm/money";
+import { formalitiesReadyToFile } from "@/lib/crm/visa-flow";
+import { fileReadyFormalities } from "@/lib/crm/formality-ready";
 import { piecesActives } from "@/lib/crm/dossier-piece";
 import { carnetVisible, clientVisibleItems, stayHeroPlace } from "@/lib/crm/carnet";
 import { HiddenStayNotice } from "@/components/account/HiddenStayNotice";
@@ -16,6 +18,7 @@ import { stayTransitionName } from "@/lib/crm/account-motion";
 import { withoutHotelRosterItems } from "@/lib/crm/hotel-contact";
 import { createServiceClient } from "@/lib/supabase/admin";
 import { loadClientStay, loadClientStayItems } from "@/lib/crm/client-stay-load";
+import { loadFlightPartySources, withFlightPartyPassengers } from "@/lib/crm/flight-party";
 import { ClientStayRest, StayRestSkeleton } from "@/components/account/ClientStayRest";
 import type { ClientVisaStep } from "@/lib/crm/visa-flow";
 import {
@@ -82,18 +85,53 @@ export default async function ReservationDetailPage({ params, searchParams }: Pr
   }
   if (booking.archived_at) return <HiddenStayNotice reference={booking.reference} />;
 
-  const [items, { data: travelers }, { data: docs }, { data: identityDocs }, { data: companions }, { data: declined }, { data: visaRows }] =
+  const [loadedItems, flightSources, { data: travelers }, { data: docs }, { data: identityDocs }, { data: companions }, { data: declined }, { data: visaRows }] =
     await Promise.all([
       loadClientStayItems(booking.id),
+      Promise.resolve()
+        .then(() => loadFlightPartySources(createServiceClient(), booking.id))
+        .catch(() => null),
       supabase.from("crm_booking_travelers").select("*").eq("booking_id", booking.id),
       supabase.from("crm_booking_documents").select("*").eq("booking_id", booking.id).eq("visible_to_client", true),
       supabase.from("crm_travel_documents").select("*").eq("customer_id", customer.id),
       supabase.from("crm_travel_companions").select("*").eq("customer_id", customer.id),
       supabase.from("crm_declined_services").select("kind, service_leg, place, moment").eq("booking_id", booking.id),
-      supabase.from("crm_visa_requests").select("country, step, status, accepted_at").eq("booking_id", booking.id),
+      supabase.from("crm_visa_requests").select("id, country, step, status, accepted_at, traveler_ids").eq("booking_id", booking.id),
     ]);
 
-  const allItems = items;
+  const identity = (identityDocs || []) as CrmTravelDocument[];
+  const visaList = (visaRows || []) as {
+    id?: string;
+    country: string;
+    step?: ClientVisaStep;
+    status?: string;
+    accepted_at?: string | null;
+    traveler_ids?: string[] | null;
+  }[];
+  const readyFormalities = new Set(
+    formalitiesReadyToFile({
+      requests: visaList.filter((row): row is typeof row & { id: string } => Boolean(row.id)),
+      documents: identity,
+      bookingId: booking.id,
+      on: todayIsoDate(),
+      partyIds: ((travelers || []) as { id: string }[]).map((row) => row.id),
+    })
+  );
+  if (readyFormalities.size) {
+    try {
+      await fileReadyFormalities(createServiceClient(), booking.id, [...readyFormalities]);
+      for (const row of visaList) {
+        if (row.id && readyFormalities.has(row.id)) {
+          row.step = "piece";
+          row.status = "piece";
+        }
+      }
+    } catch {
+      readyFormalities.clear();
+    }
+  }
+
+  const allItems = withFlightPartyPassengers(loadedItems, flightSources);
   const rawItems = clientVisibleItems(allItems);
   if (!carnetVisible(booking, rawItems)) return <HiddenStayNotice reference={booking.reference} />;
 
@@ -179,10 +217,10 @@ export default async function ReservationDetailPage({ params, searchParams }: Pr
             rawItems={rawItems}
             travelers={(travelers || []) as CrmBookingTraveler[]}
             docs={piecesActives((docs || []) as CrmBookingDocument[])}
-            identityDocs={(identityDocs || []) as CrmTravelDocument[]}
+            identityDocs={identity}
             companions={(companions || []) as CrmCompanion[]}
             refusals={refusals}
-            visaRows={(visaRows || []) as { country: string; step?: ClientVisaStep; status?: string; accepted_at?: string | null }[]}
+            visaRows={visaList}
             hidePrices={hideMoney}
           />
           </div>

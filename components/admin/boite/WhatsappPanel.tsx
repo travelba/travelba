@@ -13,6 +13,7 @@ import {
   approvedManualTemplates,
   foldThreads,
   inboxFilterFromParam,
+  deliveryCaption,
   pauseStillActive,
   readStamp,
   schemaMissesColumn,
@@ -161,8 +162,34 @@ export async function WhatsappPanel({ params }: { params: Record<string, SearchP
   const pending = allProposals.filter((row) => row.phone === active?.phone);
   const ready = drafts.filter((row) => row.phone === active?.phone);
 
+  const undelivered = messages.filter((row) => row.direction === "outbound" && row.status === "failed");
+
   return (
     <div className="space-y-4">
+      {undelivered.length ? (
+        <section className="rounded-3xl border border-[#e7c7c7] bg-[#fdf6f6] px-4 py-3 text-sm text-[#0B192C]">
+          <p className="font-semibold">
+            {undelivered.length === 1 ? "Un WhatsApp n’est pas arrivé" : `${undelivered.length} WhatsApp ne sont pas arrivés`}
+          </p>
+          <ul className="mt-2 space-y-1">
+            {undelivered.slice(0, 8).map((row) => (
+              <li key={row.id}>
+                <span className="font-semibold">{row.customerName || "Client"}</span>
+                {` — ${deliveryCaption(row.status, row.error) || "Non remis"}`}
+                {row.bookingId ? (
+                  <>
+                    {" "}
+                    <Link href={`/admin/reservations/${row.bookingId}`} className="font-semibold underline">
+                      Ouvrir le dossier
+                    </Link>
+                  </>
+                ) : null}
+              </li>
+            ))}
+          </ul>
+          <p className="mt-2 text-xs text-[#5c4a3a]">Renvoyer depuis le dossier.</p>
+        </section>
+      ) : null}
       <div className="flex flex-wrap items-center justify-end gap-3 text-sm">
         <Link href="/admin/whatsapp/revue" className="font-semibold text-[var(--admin-navy)] underline">
           Revue du Concierge

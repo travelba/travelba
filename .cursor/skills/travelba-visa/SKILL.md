@@ -38,9 +38,11 @@ L’agence confirme avant l’envoi, depuis le header du dossier. Le paiement s�
 2. Remplir le portail — GPT-6 Astra, uniquement `gpt-6-astra`, hôte officiel. Le navigateur est Chromium empaqueté (`@sparticuz/chromium`) sur Vercel, ou Chrome local. Pas de repli vers un autre modèle. Si le navigateur ne s’ouvre pas, le dire et le réparer. Ne pas laisser « Navigateur indisponible ». Le code à 6 chiffres envoyé à `contact@travelba.fr` est lu dans la boîte Gmail déjà branchée et saisi. Pas de hold pour le demander à l’agent. Le chiffre n’est pas journalisé.
 3. Confirmer — l’agent, avant l’envoi.
 4. Paiement — s’arrête si Pliant n’est pas branché. Aucun débit avant un paiement enregistré.
-5. Pièce — le PDF va dans Pièces.
+5. Pièce — le PDF va dans Pièces, dans le carnet, et le bloc Visas reçus s’ouvre.
 
-Le client voit ces cinq étapes sur son séjour : Préparation, Remplissage, Validation, Paiement, Pièce.
+Une ETA ou un visa lié au séjour montré apparaît dans Pièces et dans le carnet. Le séjour caché les garde masqués : `visible_to_client` ne change pas tout seul. La carte client « Formalités » compte tous les voyageurs du dossier : deux pièces sur quatre ne font pas 100 %. La demande passe à Pièce seulement quand chaque voyageur du dossier a une pièce encore valable. Un voyageur sans pièce, refusé ou expiré avant le retour a sa propre ligne. Le client peut demander, refaire ou renouveler pour ce voyageur : le forfait et le remplissage ne concernent que lui. Une relance après trois jours crée l’alerte du jour et une ligne de journal, sans WhatsApp. `lire_visa_voyageurs`, `mettre_a_jour_visa_voyageur` et `deposer_autorisation_visa` suivent ce statut. La pièce déposée reste masquée. Aucun numéro complet. `marquer_formalite_prete` fait le même passage à la main (`demande_id`, voyageurs, `confirmer`) sans effacer le parcours et sans message. `lancer_formalite` avec `voyageurs` ajoute à une demande déjà lancée les personnes qu’elle ne couvre pas : l’étape, les réponses et les pièces des voyageurs déjà traités restent. Pour l’ETA-IL, le remplissage part tout de suite pour les ajoutés, même si la demande est déjà à Pièce : l’étape du dossier ne recule pas, rien n’est envoyé ni payé, le plafond Pliant n’augmente que pour eux. `relancer_remplissage_visa` refait ce remplissage pour un voyageur déjà ajouté mais jamais rempli. Le bouton client « Demander pour les voyageurs manquants » le fait aussi. Un adulte du dossier sans ETA-IL est demandeur, pas seulement « Someone else ». Une carte Pliant qui n’a plus assez de paiements est remplacée ; une carte qui en a encore est gardée.
+
+Le client voit la carte Formalités, une ligne par voyageur, et non plus un pourcentage unique du pays.
 
 ## Plafond
 

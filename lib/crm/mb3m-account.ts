@@ -1,6 +1,7 @@
 import { COMMERCIAL_DISCOUNT_LABEL, COMMERCIAL_DISCOUNT_LINE_ID, type DiscountCut } from "@/lib/crm/commercial-discount";
 import { MB3M_ACTIVITY, mb3mChooseActivity, type Mb3mFeeCode } from "@/lib/crm/mb3m-conform";
 import { mb3mActivityId, mb3mConfigured, mb3mRealm } from "@/lib/crm/mb3m";
+import { cardTheoreticalCostEur } from "@/lib/crm/theoretical-cost";
 import { isAutoTicketingExpense } from "@/lib/crm/ticketing-fee";
 
 /** Facture MB3M ouverte par compte. Le grand livre reste la source des montants. */
@@ -30,7 +31,10 @@ export type Mb3mAccountLine = {
   label: string;
   amount: number;
   activityId: number | null;
-  /** Marge : vente − coûts rattachés. Sans coût pointé, la vente entière. Nulle sur un frais d’agence. */
+  /**
+   * Marge : vente − net. Le net est le plus élevé entre les coûts pointés et le prix d’achat saisi.
+   * Sans les deux, la vente entière : l’envoi pose alors le plancher 0,01. Nulle sur un frais d’agence.
+   */
   margin?: number | null;
   /** Fournisseurs des coûts, pour la note de la ligne. */
   note?: string | null;
@@ -46,7 +50,7 @@ export type Mb3mAccountLine = {
   /** 401 billetterie, 12 hôtel, 13 tourisme, 4 remise. */
   customCode?: Mb3mFeeCode | null;
   agencyProvider?: boolean;
-  /** Vol 2, 1001 ou 27 : pas envoyé tant que l’API n’accepte pas CommissionId. */
+  /** Ancien drapeau : un vol retenu. La billetterie fermée part maintenant en activité 22. */
   held?: boolean;
   supplierReason?: string | null;
   /** Fournisseur absent du catalogue MB3M : la ligne n’est pas bloquée, la page avertit. */
@@ -125,8 +129,40 @@ function discountAccountId(id: string) {
   return id === COMMERCIAL_DISCOUNT_LINE_ID ? id : `discount:${id}`;
 }
 
+const LEDGER_UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+/** Identifiants de lignes du grand livre. `discount:…` et `remise-commerciale` n’y entrent pas : la colonne est un tableau d’uuid. */
+export function mb3mPieceTransactionIds(ids: string[]) {
+  const seen = new Set<string>();
+  const kept: string[] = [];
+  for (const raw of ids) {
+    const id = raw.trim();
+    if (!LEDGER_UUID.test(id) || seen.has(id)) continue;
+    seen.add(id);
+    kept.push(id);
+  }
+  return kept;
+}
+
 function isDiscountAccountLine(line: Mb3mAccountLine) {
   return line.transactionId === COMMERCIAL_DISCOUNT_LINE_ID || line.transactionId.startsWith("discount:");
+}
+
+export function mb3mUnbilledLines(
+  lines: Mb3mAccountLine[],
+  piece: { transactionIds: string[]; lines: { type?: string | null; netPriceTotal?: number | null }[] }
+) {
+  const covered = new Set(mb3mPieceTransactionIds(piece.transactionIds));
+  const discountNets = new Set(
+    piece.lines
+      .filter((line) => line.type === "Custom" && typeof line.netPriceTotal === "number" && line.netPriceTotal < 0)
+      .map((line) => line.netPriceTotal)
+  );
+  return lines.filter((line) => {
+    if (covered.has(line.transactionId)) return false;
+    if (isDiscountAccountLine(line) && discountNets.has(line.amount)) return false;
+    return true;
+  });
 }
 
 /** Ligne Custom code 4, montant négatif. Les actions SOAP restent celles déjà autorisées. */
@@ -172,13 +208,13 @@ export function withCommercialDiscountLine(lines: Mb3mAccountLine[], euros: numb
   ]);
 }
 
-/** Dépenses postées du dossier, avec l’activité de chaque ligne. */
+/** Dépenses postées du dossier, avec l’activité de chaque ligne. Le net provisoire vient du prix d’achat saisi. */
 export function mb3mDossierLines(
   rows: Mb3mLedgerRow[],
   items: { id?: string | null; kind?: string | null; details?: Record<string, unknown> | null }[],
   margins?: Mb3mMarginMap | null
 ) {
-  return mb3mAccountLines(withChargeKinds(rows, items), null, false, margins);
+  return mb3mAccountLines(withChargeKinds(rows, items), null, false, mb3mMarginsWithPurchase(rows, items, margins));
 }
 
 export function mb3mChargeKind(row: {
@@ -229,6 +265,69 @@ function posted(row: Mb3mLedgerRow) {
   return !row.status || row.status === "posted";
 }
 
+function cents(value: number) {
+  return Math.round(value * 100) / 100;
+}
+
+/**
+ * Net fournisseur d’une prestation, en euros.
+ * Les deux existent : le plus élevé. Un seul : celui-là. Aucun : null, et l’envoi garde le plancher 0,01.
+ * `pointedEur` null = aucun débit pointé. Zéro est un coût pointé.
+ */
+export function mb3mPrestationNet(pointedEur: number | null, purchaseEur: number | null) {
+  const pointed = pointedEur != null && Number.isFinite(pointedEur) ? cents(pointedEur) : null;
+  const purchase = purchaseEur != null && Number.isFinite(purchaseEur) && purchaseEur > 0 ? cents(purchaseEur) : null;
+  if (pointed != null && purchase != null) return cents(Math.max(pointed, purchase));
+  if (pointed != null) return pointed;
+  return purchase;
+}
+
+type PurchaseItem = { id?: string | null; kind?: string | null; details?: Record<string, unknown> | null };
+
+/**
+ * Complète la marge des coûts pointés avec le prix d’achat saisi sur la carte.
+ * Un débit pointé plus bas que ce prix ne le remplace pas. Les frais d’agence ne sont pas touchés.
+ * La carte des marges d’entrée n’est pas modifiée.
+ */
+export function mb3mMarginsWithPurchase(
+  rows: Mb3mLedgerRow[],
+  items: PurchaseItem[],
+  margins?: Mb3mMarginMap | null
+): Mb3mMarginMap | null {
+  const byId = new Map(items.flatMap((item) => (item.id ? [[item.id, item] as const] : [])));
+  const next = new Map(margins ?? []);
+  let touched = false;
+  for (const row of rows) {
+    if (!posted(row) || !euros(row) || row.direction !== "debit") continue;
+    const itemId = row.external_id?.match(ITEM_ID)?.[1];
+    const item = itemId ? byId.get(itemId) : undefined;
+    if (!item) continue;
+    if (
+      mb3mChargeKind({
+        external_id: row.external_id,
+        booking_id: row.booking_id,
+        itemKind: item.kind,
+        ticketing: isAutoTicketingExpense(item),
+      }) === "fee"
+    ) {
+      continue;
+    }
+    const purchase = cardTheoreticalCostEur(item.details);
+    const hit = next.get(row.id);
+    if (!hit && purchase == null) continue;
+    const amount = cents(Number(row.amount));
+    if (!Number.isFinite(amount) || amount <= 0) continue;
+    const pointed = hit ? cents(amount - hit.margin) : null;
+    const net = mb3mPrestationNet(pointed, purchase);
+    if (net == null) continue;
+    const margin = cents(amount - net);
+    if (hit && hit.margin === margin) continue;
+    next.set(row.id, { margin, suppliers: hit?.suppliers ?? [] });
+    touched = true;
+  }
+  return touched ? next : (margins ?? null);
+}
+
 export function rowInMb3mAccount(row: Mb3mLedgerRow, companyId: string | null, split: boolean) {
   if (!split) return true;
   return (row.billing_company_id || null) === companyId;
@@ -265,8 +364,8 @@ export function mb3mAccountLines(
         activityId: mb3mLineActivityId(chargeKind),
         itemId: row.external_id?.match(ITEM_ID)?.[1] || null,
         chargeKind,
-        // Chaque ligne porte sa marge : vente − coûts pointés. Sans coût, la marge est la vente,
-        // comme MB3M le calcule lui-même pour une ligne sans achat. Rattacher un coût la fait baisser.
+        // Marge déjà décidée : coûts pointés, ou prix d’achat s’il est plus élevé. Sans rien, la vente entière.
+        // L’envoi pose alors le plancher 0,01. Un débit plus élevé plus tard change cette marge, donc la signature.
         margin: hit ? Math.round(hit.margin * 100) / 100 : amount,
         note: hit ? mb3mLineNote(hit.suppliers) : null,
       };
@@ -284,7 +383,7 @@ export function mb3mAccountBalance(rows: Mb3mLedgerRow[], companyId: string | nu
   }, 0);
 }
 
-/** La marge entre dans la signature : un coût rattaché remplace une pro forma non imprimée. */
+/** La marge entre dans la signature : un débit pointé qui dépasse le prix d’achat provisoire remplace une pro forma non imprimée. */
 /**
  * Signature des lignes telles qu’elles partent vers MB3M. Avec une marge, le net envoyé
  * (vente − marge) en fait partie : une pièce ouverte émise sous l’ancien découpage est remplacée.

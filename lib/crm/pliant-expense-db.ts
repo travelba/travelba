@@ -119,8 +119,9 @@ export async function removePliantExpenseItem(admin: SupabaseClient, bookingId: 
   const rows = await bookingItems(admin, bookingId);
   const item = findPliantExpenseItem(rows, transactionId);
   if (!item || !pliantExpenseRemovable({ amount: amountOf(item), details: item.details })) return false;
-  const { error } = await admin.from("crm_booking_items").delete().eq("id", item.id).eq("booking_id", bookingId);
-  if (error) throw new Error(error.message);
+  const { deleteItemsKeepingPredecessors } = await import("@/lib/crm/item-succession");
+  const removed = await deleteItemsKeepingPredecessors(admin, [item.id], bookingId);
+  if (!removed.ok) throw new Error(removed.error?.message || "La dépense n’a pas pu être retirée.");
   await refreshBookingLedger(admin, bookingId);
   return true;
 }

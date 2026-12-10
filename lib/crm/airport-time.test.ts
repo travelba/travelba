@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { dossierFlightStamp, localCivilStamp, timezoneForIata } from "@/lib/crm/airport-time";
+import { departureTimezone, dossierFlightStamp, flightDepartureInstant, localCivilStamp, timezoneForIata } from "@/lib/crm/airport-time";
 
 test("le fuseau suit l’aéroport, pas une heure inventée", () => {
   assert.equal(timezoneForIata("cdg"), "Europe/Paris");
@@ -38,4 +38,17 @@ test("fiche_dossier lit l’heure locale même si la base a renvoyé +00", () =>
   );
   assert.equal(dossierFlightStamp("2026-12-25 12:10:00+00", "ABI", null), "2026-12-25T12:10:00");
   assert.equal(dossierFlightStamp(null, "CDG", null), null);
+});
+
+test("l’instant de départ lit les chiffres dans le fuseau de l’aéroport", () => {
+  assert.equal(
+    flightDepartureInstant("2027-01-28T16:50:00+00:00", { from: "TLV", departure_timezone: "Asia/Jerusalem" })?.toISOString(),
+    "2027-01-28T14:50:00.000Z"
+  );
+  assert.equal(flightDepartureInstant("2027-01-31 19:15:00+00", { from: "CDG" })?.toISOString(), "2027-01-31T18:15:00.000Z");
+  assert.equal(flightDepartureInstant("2027-03-28T10:00:00.000Z", { from: "CDG" })?.toISOString(), "2027-03-28T08:00:00.000Z");
+  assert.equal(departureTimezone({ from: "TLV" }), "Asia/Jerusalem");
+  assert.equal(departureTimezone({ from: "CDG", departure_timezone: "Asia/Jerusalem" }), "Asia/Jerusalem");
+  assert.equal(flightDepartureInstant("2026-10-27T09:00:00.000Z", { from: "ZZZ" })?.toISOString(), "2026-10-27T09:00:00.000Z");
+  assert.equal(flightDepartureInstant(null, { from: "CDG" }), null);
 });

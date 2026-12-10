@@ -95,11 +95,18 @@ const detailsObjectLoose = z
     ticket_numbers: z.array(z.string()).optional(),
     needs_review: z.boolean().nullable().optional(),
     review_reason: looseString,
+    review_findings: z.array(z.record(z.string(), z.unknown())).nullable().optional(),
     document_amount: looseNumber,
     document_currency: looseString,
     supplier_net: looseNumber,
     supplier_currency: looseString,
     supplier_net_eur: looseNumber,
+    fx_rate: looseNumber,
+    fx_date: looseString,
+    fx_source: looseString,
+    fx_method: looseString,
+    fx_peg: looseNumber,
+    fx_usd: looseNumber,
     ticket_count: looseNumber,
     party_keys: z.array(z.string()).optional(),
     passengers: z
@@ -249,6 +256,15 @@ const detailsSchemaStrict = z.object({
   source_file_name: strictString,
   needs_review: strictBoolean,
   review_reason: strictString,
+  review_fields: z.array(
+    z.object({
+      champ: z.string(),
+      valeur: strictString,
+      alternative: strictString,
+    })
+  ),
+  review_page: strictNumber,
+  review_excerpt: strictString,
   document_amount: strictNumber,
   document_currency: strictString,
 });

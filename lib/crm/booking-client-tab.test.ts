@@ -54,6 +54,7 @@ test("la barre du dossier n’a qu’un geste, le menu tient le reste", () => {
   assert.match(primary, /: null;/);
   assert.match(menu, /Cartes d’embarquement/);
   assert.match(menu, /Ouvrir l’espace client/);
+  assert.match(menu, /Partager en interne/);
   assert.ok(menu.indexOf("Ouvrir l’espace client") < menu.indexOf("Voir comme le client"));
   assert.match(menu, /clientSpace\.start\(\)/);
   assert.match(menu, /Voir comme le client/);
@@ -71,7 +72,7 @@ test("la barre du dossier n’a qu’un geste, le menu tient le reste", () => {
   const route = readFileSync(join(root, "app/api/admin/bookings/[id]/route.ts"), "utf8");
   assert.match(route, /includeKeptHidden: revealKeptHiddenOnShow\(justShown, announced\)/);
   assert.match(route, /revealDocuments: justShown/);
-  assert.match(editor, /← Dossiers/);
+  assert.match(editor, /<DossierBackLink/);
   assert.equal(editor.includes("← Réservations"), false);
 });
 

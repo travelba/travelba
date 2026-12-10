@@ -2,8 +2,30 @@
 
 import { useEffect, useId, useRef, useState } from "react";
 import { createPortal } from "react-dom";
+import Image from "next/image";
 import { Icon } from "@/components/crm/icons";
 import { photoCountLabel, type HotelPhoto } from "@/lib/crm/hotel-gallery";
+import { isStoredHotelPhoto } from "@/lib/crm/hotel-photos";
+
+function HotelShot({
+  url,
+  alt,
+  className,
+  sizes,
+}: {
+  url: string;
+  alt: string;
+  className: string;
+  sizes: string;
+}) {
+  if (isStoredHotelPhoto(url) && !url.startsWith("/")) {
+    return <Image src={url} alt={alt} fill sizes={sizes} className={className} />;
+  }
+  return (
+    // eslint-disable-next-line @next/next/no-img-element -- catalogue Little Emperors, domaine non ouvert à next/image
+    <img src={url} alt={alt} className={`h-full w-full ${className}`} referrerPolicy="no-referrer" />
+  );
+}
 
 function scrollGallery(el: HTMLDivElement | null, index: number, delta: number, count: number) {
   if (!el || !el.clientWidth) return;
@@ -21,12 +43,11 @@ export function HotelGallery({ photos, title }: { photos: HotelPhoto[]; title: s
   return (
     <div className="bg-[#0B192C]">
       <div className="relative aspect-[16/10]">
-        {/* eslint-disable-next-line @next/next/no-img-element -- photo catalogue Little Emperors, hors next/image */}
-        <img
-          src={photo.url}
+        <HotelShot
+          url={photo.url}
           alt={photo.caption ? `${title}, ${photo.caption}` : title}
-          className="h-full w-full object-cover"
-          referrerPolicy="no-referrer"
+          className="object-cover"
+          sizes="(max-width: 768px) 100vw, 720px"
         />
         <p className="absolute bottom-3 left-3 max-w-[80%] truncate rounded-full bg-[#0B192C]/80 px-3 py-1 text-[10px] font-semibold tracking-wide text-[#C5A880]">
           {badge}
@@ -44,12 +65,11 @@ export function HotelGallery({ photos, title }: { photos: HotelPhoto[]; title: s
                 aria-selected={selected}
                 aria-label={row.caption || `Photo ${photoIndex + 1}`}
                 onClick={() => setIndex(photoIndex)}
-                className={`h-12 w-16 shrink-0 overflow-hidden rounded-md ring-1 ring-offset-1 ring-offset-[#0B192C] ${
+                className={`relative h-12 w-16 shrink-0 overflow-hidden rounded-md ring-1 ring-offset-1 ring-offset-[#0B192C] ${
                   selected ? "ring-[#C5A880]" : "ring-white/20"
                 }`}
               >
-                {/* eslint-disable-next-line @next/next/no-img-element -- vignette catalogue Little Emperors */}
-                <img src={row.thumb || row.url} alt="" className="h-full w-full object-cover" referrerPolicy="no-referrer" />
+                <HotelShot url={row.thumb || row.url} alt="" className="object-cover" sizes="64px" />
               </button>
             );
           })}
@@ -77,7 +97,7 @@ export function HotelPhotoThumb({ photos, title }: { photos: HotelPhoto[]; title
         ref={buttonRef}
         type="button"
         data-card-control=""
-        className="relative block w-full overflow-hidden rounded-xl ring-1 ring-[#e5e3dc] focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--admin-gold)]"
+        className="relative block aspect-square w-full overflow-hidden rounded-xl ring-1 ring-[#e5e3dc] focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--admin-gold)]"
         aria-label={`Voir les ${photos.length} photo${photos.length > 1 ? "s" : ""} de ${title}`}
         onClick={(event) => {
           event.preventDefault();
@@ -85,13 +105,7 @@ export function HotelPhotoThumb({ photos, title }: { photos: HotelPhoto[]; title
           setOpen(true);
         }}
       >
-        {/* eslint-disable-next-line @next/next/no-img-element -- photo catalogue, hors next/image */}
-        <img
-          src={cover.thumb || cover.url}
-          alt=""
-          className="aspect-square w-full object-cover"
-          referrerPolicy="no-referrer"
-        />
+        <HotelShot url={cover.thumb || cover.url} alt="" className="object-cover" sizes="(max-width: 768px) 40vw, 180px" />
         <span className="pointer-events-none absolute bottom-2 left-1/2 -translate-x-1/2 rounded-full bg-[#0B192C]/80 px-2 py-0.5 text-[10px] font-semibold whitespace-nowrap text-white">
           {label}
         </span>
@@ -195,14 +209,14 @@ function HotelLightbox({
               key={`${row.url}-${photoIndex}`}
               className="flex h-full min-w-full shrink-0 snap-center items-center justify-center px-2"
             >
-              {/* eslint-disable-next-line @next/next/no-img-element -- photo catalogue, hors next/image */}
-              <img
-                src={row.url}
-                alt={row.caption ? `${title}, ${row.caption}` : `${title}, photo ${photoIndex + 1}`}
-                className="max-h-full max-w-full object-contain"
-                referrerPolicy="no-referrer"
-                draggable={false}
-              />
+              <div className="relative h-full w-full">
+                <HotelShot
+                  url={row.url}
+                  alt={row.caption ? `${title}, ${row.caption}` : `${title}, photo ${photoIndex + 1}`}
+                  className="object-contain"
+                  sizes="100vw"
+                />
+              </div>
             </div>
           ))}
         </div>

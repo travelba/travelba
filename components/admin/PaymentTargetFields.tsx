@@ -33,7 +33,10 @@ export function PaymentTargetFields({
   onChange,
   disabled = false,
   bookingOptional = false,
+  fixedBooking = null,
   sharedCompany = null,
+  preferredCompanyId = "",
+  companyHint = "",
 }: {
   customerId: string;
   label: string;
@@ -42,8 +45,14 @@ export function PaymentTargetFields({
   disabled?: boolean;
   /** À encaisser : le crédit peut entrer au compte, sans dossier. */
   bookingOptional?: boolean;
+  /** Dossier déjà choisi. La saisie ne peut pas en changer. */
+  fixedBooking?: { id: string; label: string } | null;
   /** Compte société partagé : le payeur est la société, le dossier est facultatif. */
   sharedCompany?: { id: string; legalName: string } | null;
+  /** Société de facturation déjà reconnue (facture ou nom). L’agence confirme. */
+  preferredCompanyId?: string | null;
+  /** Pourquoi cette société est proposée, par exemple Facture. */
+  companyHint?: string | null;
 }) {
   const [bookings, setBookings] = useState<BookingRow[]>([]);
   const [companies, setCompanies] = useState<CompanyRow[]>([]);
@@ -90,13 +99,24 @@ export function PaymentTargetFields({
     () => suggestCreditLink({ label, bookings, companies }),
     [label, bookings, companies]
   );
+  const forcedCompanyId =
+    preferredCompanyId && companies.some((company) => company.id === preferredCompanyId) ? preferredCompanyId : "";
+  const suggestedBooking = fixedBooking
+    ? fixedBooking.id
+    : !forcedCompanyId || !suggestion.companyId || suggestion.companyId === forcedCompanyId
+      ? suggestion.bookingId || ""
+      : "";
+  const suggestedCompanyId = forcedCompanyId || suggestion.companyId || "";
+  const suggestedPayer: PaymentTargetValue["payerKind"] = suggestedCompanyId
+    ? "company"
+    : suggestion.payerKind || "";
 
   useEffect(() => {
     if (touched) return;
     if (sharedCompany) {
       const timer = window.setTimeout(() => {
         onChangeRef.current({
-          bookingId: suggestion.bookingId || "",
+          bookingId: fixedBooking?.id || suggestion.bookingId || "",
           payerKind: "company",
           companyId: "",
           sharedCompanyId: sharedCompany.id,
@@ -104,17 +124,17 @@ export function PaymentTargetFields({
       }, 0);
       return () => window.clearTimeout(timer);
     }
-    if (!suggestion.bookingId && !suggestion.payerKind) return;
+    if (!suggestedBooking && !suggestedPayer) return;
     const timer = window.setTimeout(() => {
       onChangeRef.current({
-        bookingId: suggestion.bookingId || "",
-        payerKind: suggestion.payerKind || "",
-        companyId: suggestion.companyId || "",
+        bookingId: suggestedBooking,
+        payerKind: suggestedPayer,
+        companyId: suggestedCompanyId,
         sharedCompanyId: "",
       });
     }, 0);
     return () => window.clearTimeout(timer);
-  }, [suggestion, touched, sharedCompany]);
+  }, [suggestion, touched, sharedCompany, suggestedBooking, suggestedPayer, suggestedCompanyId, fixedBooking?.id]);
 
   function edit(next: PaymentTargetValue) {
     setTouched(true);
@@ -123,17 +143,19 @@ export function PaymentTargetFields({
 
   const shown = sharedCompany
     ? {
-        bookingId: touched ? value.bookingId : suggestion.bookingId || value.bookingId,
+        bookingId: fixedBooking?.id || (touched ? value.bookingId : suggestion.bookingId || value.bookingId),
         payerKind: "company" as const,
         companyId: "",
         sharedCompanyId: sharedCompany.id,
       }
-    : touched
+      : fixedBooking
+        ? { ...value, bookingId: fixedBooking.id, payerKind: value.payerKind || suggestedPayer, companyId: value.companyId || suggestedCompanyId }
+      : touched
       ? value
       : {
-          bookingId: suggestion.bookingId || value.bookingId,
-          payerKind: suggestion.payerKind || value.payerKind,
-          companyId: suggestion.companyId || value.companyId,
+          bookingId: suggestedBooking || value.bookingId,
+          payerKind: suggestedPayer || value.payerKind,
+          companyId: suggestedCompanyId || value.companyId,
           sharedCompanyId: "",
         };
   const field = "rounded-xl border border-border bg-white px-3 py-2.5 text-sm";
@@ -144,9 +166,10 @@ export function PaymentTargetFields({
         Dossier
         <select
           aria-label="Dossier du paiement"
-          disabled={disabled || (!customerId && !sharedCompany)}
-          value={shown.bookingId}
+          disabled={disabled || Boolean(fixedBooking) || (!customerId && !sharedCompany)}
+          value={fixedBooking?.id || shown.bookingId}
           onChange={(event) => {
+            if (fixedBooking) return;
             const booking = bookings.find((row) => row.id === event.target.value);
             if (sharedCompany) {
               edit({
@@ -173,6 +196,9 @@ export function PaymentTargetFields({
           <option value="">
             {bookingOptional ? (sharedCompany ? COMPANY_ACCOUNT_OPTION : NO_BOOKING_OPTION) : bookings.length ? "Choisir un dossier…" : "Aucun dossier"}
           </option>
+          {fixedBooking && !bookings.some((booking) => booking.id === fixedBooking.id) ? (
+            <option value={fixedBooking.id}>{fixedBooking.label}</option>
+          ) : null}
           {bookings.map((booking) => (
             <option key={booking.id} value={booking.id}>
               {booking.reference} · {booking.label}
@@ -210,8 +236,10 @@ export function PaymentTargetFields({
               ))}
         </select>
       </label>
-      {!touched && suggestion.reason ? (
-        <p className="text-xs text-[#9e7e51] sm:col-span-2">Proposition : {suggestion.reason}. À confirmer avant d’enregistrer.</p>
+      {!touched && (companyHint || suggestion.reason || forcedCompanyId) ? (
+        <p className="text-xs text-[#9e7e51] sm:col-span-2">
+          Proposition : {companyHint || suggestion.reason || "Société"}. À confirmer avant d’enregistrer.
+        </p>
       ) : null}
     </div>
   );

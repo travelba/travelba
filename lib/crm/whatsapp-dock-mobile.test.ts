@@ -130,6 +130,24 @@ test("le fil téléphone joue la note sans la charger avant le clic", async () =
   assert.match(html, /w-\[min\(100%,20rem\)\]/);
 });
 
+test("Fiche, Dossier et Fil complet ont une adresse, et Dossier disparaît sans séjour", async () => {
+  const html = await render({
+    initialPanelOpen: true,
+    initialTabs: [{ key: "+33601020304", expanded: true }],
+  });
+  assert.match(html, /href="\/admin\/clients\/client-camille"/);
+  assert.match(html, /href="\/admin\/reservations\/sejour-exemple\?tab=client"/);
+  assert.match(html, /href="\/admin\/boite\?onglet=whatsapp&amp;fil=%2B33601020304"/);
+  assert.doesNotMatch(html, /onglet=whatsapp"/);
+  const prospect = await render({
+    initialPanelOpen: true,
+    initialTabs: [{ key: "+33611111111", expanded: true }],
+  });
+  assert.match(prospect, /Fil complet/);
+  assert.doesNotMatch(prospect, />Fiche</);
+  assert.doesNotMatch(prospect, />Dossier</);
+});
+
 test("la bulle affiche les non-lus et reste au-dessus de la barre", async () => {
   const html = await render({});
   assert.match(html, /aria-label="Discussions WhatsApp, 1 non lu"/);

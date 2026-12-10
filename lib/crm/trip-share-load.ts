@@ -3,6 +3,7 @@ import "server-only";
 import { cache } from "react";
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { piecesActives } from "@/lib/crm/dossier-piece";
+import { loadFlightPartySources, withFlightPartyPassengers } from "@/lib/crm/flight-party";
 import { carnetVisible } from "@/lib/crm/carnet";
 import { createServiceClient } from "@/lib/supabase/admin";
 import type { CrmBooking, CrmBookingDocument, CrmBookingItem } from "@/lib/crm/types";
@@ -29,17 +30,18 @@ export const loadPublishedTripShare = cache(async (code: string): Promise<Publis
   if (!data) return null;
   const booking = data as CrmBooking;
   if (!booking.visible_to_client || booking.archived_at) return null;
-  const [{ data: itemRows }, { data: docRows }] = await Promise.all([
+  const [{ data: itemRows }, { data: docRows }, hidePrices, partySources] = await Promise.all([
     admin.from("crm_booking_items").select("*").eq("booking_id", booking.id).order("sort_order"),
     admin
       .from("crm_booking_documents")
       .select("*")
       .eq("booking_id", booking.id)
       .eq("visible_to_client", true),
+    customerHidesPrices(booking.customer_id),
+    loadFlightPartySources(admin, booking.id),
   ]);
   const items = (itemRows || []) as CrmBookingItem[];
   if (!carnetVisible(booking, items)) return null;
-  const hidePrices = await customerHidesPrices(booking.customer_id);
   const docs = piecesActives((docRows || []) as CrmBookingDocument[])
     .filter(
       (doc) =>
@@ -48,7 +50,7 @@ export const loadPublishedTripShare = cache(async (code: string): Promise<Publis
         tripShareAllowsPath(doc.storage_path, booking, [doc])
     )
     .filter((doc) => (hidePrices ? !isClientInvoiceDocument(doc) : true));
-  const shared = publicTripItems(items);
+  const shared = withFlightPartyPassengers(publicTripItems(items), partySources);
   return {
     booking,
     items: hidePrices ? shared.map((item) => stripClientMoneyItem(item)) : shared,

@@ -10,6 +10,7 @@ import {
   removeGroupedInvoice,
   restoreGroupedInvoice,
 } from "@/lib/crm/grouped-invoice-run";
+import { Mb3mSendBlocked } from "@/lib/crm/mb3m-conform";
 import { formatMoney } from "@/lib/crm/money";
 
 export const runtime = "nodejs";
@@ -48,12 +49,32 @@ export async function POST(request: Request, ctx: Ctx) {
     action?: string;
     dossier_ids?: string[];
     facture_id?: string;
+    confirmer_lignes?: boolean;
   } | null;
   const action = (body?.action || "").trim();
   const actor = { staffId: auth.staff.id, name: auth.staff.full_name || "Agence" };
   if (action === "mb3m") {
     const factureId = (body?.facture_id || "").trim();
-    const pushed = await pushGroupedInvoiceToMb3m(auth.supabase, id, factureId, actor);
+    let pushed;
+    try {
+      pushed = await pushGroupedInvoiceToMb3m(auth.supabase, id, factureId, actor, {
+        acceptDropped: body?.confirmer_lignes === true,
+      });
+    } catch (error) {
+      if (!(error instanceof Mb3mSendBlocked)) throw error;
+      return NextResponse.json(
+        {
+          error: error.message,
+          confirmation_requise: error.check.confirmation,
+          bloque: error.check.bloque,
+          lignes_non_envoyees: error.check.lignes,
+          total_crm: error.check.totalCrm,
+          total_envoye: error.check.totalEnvoye,
+          ecart: error.check.ecart,
+        },
+        { status: error.check.bloque ? 400 : 409 }
+      );
+    }
     if (!pushed.ok) return jsonError(pushed.error, pushed.status);
     return NextResponse.json({
       ok: true,

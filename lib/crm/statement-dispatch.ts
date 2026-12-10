@@ -1,9 +1,9 @@
 import type { SupabaseClient } from "@supabase/supabase-js";
-import { loadClientLedger } from "./client-ledger";
+import { clientLedgerForBooking, loadClientLedger } from "./client-ledger";
 import { dbErrorMessage, type DbErrorLike } from "./db-error";
 import { RATE_LIMITED_MESSAGE, rateLimit, rateLimitKey } from "./rate-limit";
 import { attachStatementTransfer } from "./statement-wire";
-import { statementExportName } from "./statement-filename";
+import { statementDossierFilename, statementExportName } from "./statement-filename";
 import { buildStatement, STATEMENT_CUSTOMER_COLUMNS, statementHolderLines, type StatementAudience } from "./statement";
 import { renderStatementPdf } from "./statement-pdf";
 import { deliverStatementWhatsapp } from "./statement-send";
@@ -38,13 +38,21 @@ export type AccountStatementResult = {
   canal: StatementSendChannel | "invalid";
 };
 
+export type StatementBooking = { id: string; reference: string };
+
 export type StatementPdfResult =
   | { ok: true; customer: CrmCustomer; pdf: Uint8Array; member: boolean; filename: string }
   | { ok: false; httpStatus: number; message: string; code: "not_found" | "read" | "prepare" };
 
 export type StatementSendDeps = {
   readCustomer?: (supabase: SupabaseClient, customerId: string) => Promise<StatementCustomerRead>;
-  buildPdf?: (supabase: SupabaseClient, customer: CrmCustomer, audience: StatementAudience, now: Date) => Promise<StatementPdfBuilt>;
+  buildPdf?: (
+    supabase: SupabaseClient,
+    customer: CrmCustomer,
+    audience: StatementAudience,
+    now: Date,
+    booking?: StatementBooking | null
+  ) => Promise<StatementPdfBuilt>;
   deliver?: (input: Parameters<typeof deliverStatementWhatsapp>[0]) => Promise<StatementDeliveryResult>;
   findRecent?: (customerId: string, sinceIso: string) => Promise<RecentStatementSend | null>;
   limit?: (customerId: string) => Promise<boolean>;
@@ -127,15 +135,20 @@ export async function buildCustomerStatementPdf(
   supabase: SupabaseClient,
   customer: CrmCustomer,
   audience: StatementAudience,
-  now: Date
+  now: Date,
+  booking?: StatementBooking | null,
+  options?: { reconcile?: boolean }
 ): Promise<StatementPdfBuilt> {
-  try {
-    const { reconcileLedgerSepa } = await import("@/lib/crm/client-ledger-load");
-    await reconcileLedgerSepa(customer);
-  } catch (error) {
-    console.error("[sepa]", error instanceof Error ? error.message : "rapprochement");
+  if (options?.reconcile !== false) {
+    try {
+      const { reconcileLedgerSepa } = await import("@/lib/crm/client-ledger-load");
+      await reconcileLedgerSepa(customer);
+    } catch (error) {
+      console.error("[sepa]", error instanceof Error ? error.message : "rapprochement");
+    }
   }
-  const view = await loadClientLedger(supabase, customer, audience);
+  const loaded = await loadClientLedger(supabase, customer, audience);
+  const view = booking ? clientLedgerForBooking(loaded, booking.id) : loaded;
   const pdf = await renderStatementPdf(
     await attachStatementTransfer(
       buildStatement({
@@ -143,10 +156,14 @@ export async function buildCustomerStatementPdf(
         holderName: customerFullName(customer),
         holderLines: statementHolderLines(customer),
         issuedAt: now,
+        dossier: booking ? { reference: booking.reference } : null,
       })
     )
   );
-  return { pdf, member: view.member, filename: statementExportName(customer, { issuedAt: now }) };
+  const filename = booking
+    ? statementDossierFilename(booking.reference) || statementExportName(customer, { issuedAt: now })
+    : statementExportName(customer, { issuedAt: now });
+  return { pdf, member: view.member, filename };
 }
 
 /** PDF du relevé, la même lecture que le bouton admin. */
@@ -155,12 +172,21 @@ export async function customerStatementPdf(
   customerId: string,
   audience: StatementAudience = "staff",
   now = new Date(),
-  deps?: Pick<StatementSendDeps, "readCustomer" | "buildPdf">
+  deps?: Pick<StatementSendDeps, "readCustomer" | "buildPdf">,
+  booking?: StatementBooking | null,
+  options?: { reconcile?: boolean }
 ): Promise<StatementPdfResult> {
   const read = await (deps?.readCustomer ?? readStatementCustomer)(supabase, customerId);
   if (!read.ok) return read;
   try {
-    const built = await (deps?.buildPdf ?? buildCustomerStatementPdf)(supabase, read.customer, audience, now);
+    const built = await (deps?.buildPdf ?? buildCustomerStatementPdf)(
+      supabase,
+      read.customer,
+      audience,
+      now,
+      booking,
+      options
+    );
     return {
       ok: true,
       customer: read.customer,
@@ -221,6 +247,8 @@ export async function sendAccountStatement(
     channel?: string | null;
     audience: StatementAudience;
     actor: StatementActor;
+    /** Présent : le PDF et le message ne portent que ce dossier. */
+    booking?: StatementBooking | null;
     force?: boolean;
     repeatWindowMs?: number;
     now?: Date;
@@ -269,7 +297,13 @@ export async function sendAccountStatement(
 
   let built: StatementPdfBuilt;
   try {
-    built = await (deps?.buildPdf ?? buildCustomerStatementPdf)(input.supabase, read.customer, input.audience, now);
+    built = await (deps?.buildPdf ?? buildCustomerStatementPdf)(
+      input.supabase,
+      read.customer,
+      input.audience,
+      now,
+      input.booking
+    );
   } catch (err) {
     console.error("[releve]", err instanceof Error ? err.message : "error");
     return {
@@ -292,6 +326,8 @@ export async function sendAccountStatement(
     pdf: built.pdf,
     filename: built.filename || statementExportName(read.customer, { issuedAt: now }),
     audience: input.audience,
+    bookingId: input.booking?.id,
+    dossierReference: input.booking?.reference,
     optOutAt: read.customer.whatsapp_opt_out_at,
     staffId: actor.staffId,
     botId: actor.botId,

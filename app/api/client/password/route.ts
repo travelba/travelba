@@ -10,6 +10,7 @@ import {
   withOnboardingPending,
 } from "@/lib/crm/session";
 import { passwordErrorMessage } from "@/lib/crm/db-error";
+import { passwordAccessMessage } from "@/lib/crm/password-access";
 import { createClient } from "@/lib/supabase/server";
 import { createServiceClient } from "@/lib/supabase/admin";
 import { appOrigin } from "@/lib/crm/invite";
@@ -31,12 +32,20 @@ export async function POST(request: Request) {
   const change = body?.change === true;
   const { data: staffEarly } = await supabase
     .from("crm_staff")
-    .select("role")
+    .select("role, active")
     .eq("auth_user_id", user.id)
     .maybeSingle();
   const partner = staffEarly?.role === "partner" || user.app_metadata?.crm_role === "partner";
   const ratehawkCert = staffEarly?.role === "ratehawk_cert" || user.app_metadata?.crm_role === "ratehawk_cert";
   const admin = createServiceClient({ allowPreview: true });
+  const lang = partner ? "en" : "fr";
+  const { data: authRow } = await admin.auth.admin.getUserById(user.id).catch(() => ({ data: null }));
+  const blocked = passwordAccessMessage({
+    bannedUntil: authRow?.user?.banned_until,
+    staffActive: staffEarly ? staffEarly.active !== false : null,
+    lang,
+  });
+  if (blocked) return jsonError(blocked, 403);
   if (password.length < MIN_PASSWORD_LENGTH) {
     return jsonError(
       partner
@@ -51,7 +60,7 @@ export async function POST(request: Request) {
   const { error } = await supabase.auth.updateUser({ password });
   if (error) {
     console.error("[client/password]", error.code ?? "?", error.message);
-    return jsonError(passwordErrorMessage(error, partner ? "en" : "fr"), 400);
+    return jsonError(passwordErrorMessage(error, lang, { recovery: !change }), 400);
   }
   const { data: customerRow } = await admin
     .from("crm_customers")

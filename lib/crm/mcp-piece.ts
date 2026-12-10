@@ -5,6 +5,8 @@ import { dbErrorMessage, type DbErrorLike } from "@/lib/crm/db-error";
 import { DOC_TYPE_LABELS, isTravelAuthorization, type CrmBooking, type TravelDocType } from "@/lib/crm/types";
 import { resolveNationality } from "@/lib/crm/countries";
 import { notifyFormalitiesReady, type FormalityAudience, type FormalityNotice, type FormalityRecipient } from "@/lib/crm/concierge-send";
+import { authorizationDisplayName } from "@/lib/crm/visa-fr";
+import { formalitySendJournalSummary } from "@/lib/crm/visa-flow";
 import { reconcileCustomerParty } from "@/lib/crm/reconcile-party";
 import { safeFileName, uploadCrmFile } from "@/lib/crm/files";
 import { insertBookingDocument, placeWalletPass } from "@/lib/crm/booking-document-write";
@@ -855,6 +857,7 @@ export async function notifyTravelPiece(
     notifie: notice.notifie,
     raison: notice.raison,
     destinataires: notice.destinataires,
+    ...(notice.statut ? { statut: notice.statut, resume: notice.resume || null } : {}),
   };
 }
 
@@ -877,7 +880,13 @@ async function notifyLinkedPiece(
     audience: FormalityAudience;
   },
   notify: PieceNotify
-): Promise<{ notifie: boolean; raison: string | null; destinataires: FormalityRecipient[] }> {
+): Promise<{
+  notifie: boolean;
+  raison: string | null;
+  destinataires: FormalityRecipient[];
+  statut?: "envoye" | "echec";
+  resume?: string;
+}> {
   const quiet = (raison: string) => ({ notifie: false, raison, destinataires: [] as FormalityRecipient[] });
   if (!input.notifier) return quiet("Notification non demandée.");
   if (!input.bookingId) return quiet("La pièce n’est pas liée à un séjour.");
@@ -892,10 +901,28 @@ async function notifyLinkedPiece(
       forcer: input.forcer,
     });
     if (!row) return quiet("Message non parti.");
+    const label = authorizationDisplayName({ country: iso, docType: input.docType });
+    const resume = formalitySendJournalSummary({
+      label: label || "autorisation",
+      sent: row.notifie,
+      reason: row.raison,
+    });
+    const { recordAgencyJournal } = await import("@/lib/crm/agency-log");
+    const { currentMcpAccess } = await import("@/lib/crm/mcp-auth");
+    await recordAgencyJournal({
+      staffId: currentMcpAccess().staff?.id || null,
+      action: "send",
+      entityType: "dossier",
+      entityId: input.bookingId,
+      summary: resume,
+      path: "/api/mcp",
+    });
     return {
       notifie: row.notifie,
       raison: row.notifie ? null : row.raison,
       destinataires: row.destinataires || [],
+      statut: row.notifie ? ("envoye" as const) : ("echec" as const),
+      resume,
     };
   } catch (err) {
     console.error("[mcp] piece", err instanceof Error ? err.message : "error");

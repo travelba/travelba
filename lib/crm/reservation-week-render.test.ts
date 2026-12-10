@@ -68,6 +68,9 @@ test("un jour sans séjour se replie, les autres restent des cartes du projet", 
   assert.match(html, /20 oct\./);
   assert.doesNotMatch(html, /Plus tard, aucun séjour/);
   assert.equal(html.split('data-folded="true"').length - 1, 4);
+  assert.match(html, /flex-col/);
+  assert.match(html, /lg:flex-row/);
+  assert.doesNotMatch(html, /w-\[min\(20rem/);
   assert.doesNotMatch(html, /#f1f2f4/);
   assert.doesNotMatch(html, /#e6e0d4/);
   assert.doesNotMatch(html, /w-\[272px\]/);

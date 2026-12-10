@@ -3,7 +3,21 @@ import test from "node:test";
 import type { SupabaseClient } from "@supabase/supabase-js";
 import type { EtgCall } from "./ratehawk/client";
 import type { RatehawkConfig } from "./ratehawk/config";
-import { CONTENT_SELECTION, cursorFor, fillMissingCoordinates, hotelRecord, planCoordinateBackfill, productionCountries, syncRatehawkContent, type ContentCursor } from "./ratehawk/content";
+import {
+  CONTENT_SELECTION,
+  cursorFor,
+  fillMissingCoordinates,
+  hotelContentHash,
+  hotelRecord,
+  hotelsToWrite,
+  planCoordinateBackfill,
+  PRODUCTION_HOTELS_PER_RUN,
+  PRODUCTION_SYNC_CHUNK,
+  productionCountries,
+  syncRatehawkContent,
+  TIMEOUT_PAUSE_MS,
+  type ContentCursor,
+} from "./ratehawk/content";
 import { runRatehawkLookup, parseRatehawkLookup } from "./ratehawk/lookup";
 
 const base = {
@@ -288,7 +302,8 @@ test("production : filter_values en GET, pays réels, reprise par offset, pas d�
       }
       if (path === "/api/content/v1/hotel_content_by_ids/") {
         assert.equal(sent.language, "fr");
-        assert.ok((sent.hids as number[]).length <= 100);
+        assert.ok((sent.hids as number[]).length <= PRODUCTION_SYNC_CHUNK);
+        assert.ok((sent.hids as number[]).length > 0);
         return content(sent.hids as number[]);
       }
       if (path === "/api/b2b/v3/hotel/region/dump/") return call({});
@@ -298,17 +313,19 @@ test("production : filter_values en GET, pays réels, reprise par offset, pas d�
       throw new Error("download");
     },
     now: () => 1_000,
+    sleep: async () => {},
   };
   const first = await syncRatehawkContent(db, production, deps);
   assert.equal(first.ok, true);
   assert.deepEqual(gets, ["/api/content/v1/filter_values"]);
-  assert.equal(first.hotels, 3_000);
+  assert.equal(first.hotels, PRODUCTION_HOTELS_PER_RUN);
+  assert.equal(first.examined, PRODUCTION_HOTELS_PER_RUN);
   assert.deepEqual(first.certification, []);
   assert.deepEqual(bodies[0].star_rating, [4, 5]);
   assert.equal(bodies[0].preferable, undefined);
   assert.equal(bodies[0].serp_filter, undefined);
   assert.equal(bodies[0].updated_since, undefined);
-  assert.ok(state.hotels.has(1) && state.hotels.has(3_000) && !state.hotels.has(3_001));
+  assert.ok(state.hotels.has(1) && state.hotels.has(PRODUCTION_HOTELS_PER_RUN) && !state.hotels.has(PRODUCTION_HOTELS_PER_RUN + 1));
   assert.equal((state.hotels.get(1)?.images as unknown[]).length, 12);
   assert.equal((state.hotels.get(1)?.raw as { email?: string }).email, undefined);
   assert.ok(!state.hotels.has(10004834) && !state.hotels.has(8819557));
@@ -318,10 +335,14 @@ test("production : filter_values en GET, pays réels, reprise par offset, pas d�
   assert.equal(cursor.lane, "stars");
   assert.deepEqual(cursor.countries, [59, 107]);
   assert.equal(cursor.country_index, 0);
-  assert.equal(cursor.hid_offset, 3_000);
+  assert.equal(cursor.hid_offset, PRODUCTION_HOTELS_PER_RUN);
 
-  const second = await syncRatehawkContent(db, production, deps);
-  assert.equal(second.ok, true);
+  let wrapped = cursor;
+  for (let pass = 0; pass < 20 && wrapped.updated_since == null; pass += 1) {
+    const next = await syncRatehawkContent(db, production, deps);
+    assert.equal(next.ok, true);
+    wrapped = state.sync?.cursor as ContentCursor;
+  }
   assert.equal(gets.length, 1);
   // France 4–5, puis 3 étoiles ski (le 2 étoiles est écarté), puis l’Italie, puis fin de cycle.
   assert.equal(state.hotels.size, 4_503);
@@ -334,7 +355,6 @@ test("production : filter_values en GET, pays réels, reprise par offset, pas d�
   );
   assert.deepEqual(skiBodies[0].star_rating, [3]);
   assert.deepEqual(skiBodies[0].serp_filter, ["has_ski"]);
-  const wrapped = state.sync?.cursor as ContentCursor;
   assert.equal(wrapped.country_index, 0);
   assert.equal(wrapped.lane, "stars");
   assert.equal(wrapped.countries, undefined);
@@ -412,4 +432,67 @@ test("la recherche du connecteur complète les hôtels affichés avant de les li
   assert.deepEqual(order, ["fill", "load"]);
   assert.deepEqual(filled, [1, 2, 3, 4, 5, 6, 7, 8]);
   assert.equal(result.marge, 12);
+});
+
+test("une fiche identique n’est pas réécrite, un texte changé l’est", () => {
+  const row = hotelRecord({ hid: 10, name: "Alpina", address: "Piste", star_rating: 4, images: [] }, "fr");
+  assert.ok(row);
+  const stored = { ...row, updated_at: "2026-12-01T00:00:00.000Z" };
+  const same = { ...row, updated_at: "2026-12-09T00:00:00.000Z" };
+  assert.equal(hotelContentHash(stored), hotelContentHash(same));
+  assert.deepEqual(hotelsToWrite([stored], [same]), []);
+  const renamed = { ...row, name: "Alpina Palace" };
+  assert.equal(hotelsToWrite([stored], [renamed]).length, 1);
+  assert.equal(hotelsToWrite([], [row]).length, 1);
+});
+
+test("un timeout suspend le passage suivant, puis le curseur reprend", async () => {
+  const { db, state } = fakeDb({
+    environment: "production",
+    selection: CONTENT_SELECTION,
+    countries: [59],
+    country_index: 0,
+    hid_offset: 0,
+    lane: "stars",
+  });
+  const now = { t: 1_000 };
+  let posts = 0;
+  const fail = await syncRatehawkContent(db, production, {
+    post: async (path) => {
+      posts += 1;
+      if (path.includes("hotel_content_by_ids")) throw new Error("canceling statement due to statement timeout");
+      return call({ hids: [1, 2, 3] });
+    },
+    now: () => now.t,
+    sleep: async () => {},
+  });
+  assert.equal(fail.ok, false);
+  assert.match(fail.error || "", /timeout/);
+  const cursor = state.sync?.cursor as ContentCursor;
+  assert.equal(Date.parse(cursor.pause_until || "") - now.t, TIMEOUT_PAUSE_MS);
+  posts = 0;
+  const skipped = await syncRatehawkContent(db, production, {
+    post: async () => {
+      posts += 1;
+      return call({ hids: [] });
+    },
+    now: () => now.t,
+    sleep: async () => {},
+  });
+  assert.equal(skipped.ok, true);
+  assert.equal("skipped" in skipped && skipped.skipped, true);
+  assert.equal(posts, 0);
+  now.t = Date.parse(cursor.pause_until || "") + 1_000;
+  const again = await syncRatehawkContent(db, production, {
+    post: async (path) => {
+      posts += 1;
+      if (path.includes("hotel_ids_by_filter")) return call({ hids: [] });
+      return call({});
+    },
+    now: () => now.t,
+    sleep: async () => {},
+  });
+  assert.equal(again.ok, true);
+  assert.ok(posts > 0);
+  assert.equal((state.sync?.cursor as ContentCursor).pause_until, undefined);
 });

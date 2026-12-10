@@ -54,13 +54,10 @@ describe("création automatique d’un séjour", () => {
     const created = decideStayAutoCreate(flight() as never, [client], { receivedAt: "2027-04-01" });
     assert.deepEqual(created, { customerId: "c-raphael" });
     const stay = decideStayAutoCreate(hotel() as never, [client], { receivedAt: "2027-04-01" });
-    assert.equal(stay?.customerId, "c-raphael");
+    assert.equal(stay && "customerId" in stay ? stay.customerId : "", "c-raphael");
   });
 
-  it("ne crée pas si le client est ambigu, inconnu, annulé, passé ou d’exemple", () => {
-    const other = { ...client, customer_id: "c-autre", label: "Autre" };
-    assert.equal(decideStayAutoCreate(flight() as never, [client, other], { receivedAt: "2027-04-01" }), null);
-    assert.equal(decideStayAutoCreate(flight() as never, [], { receivedAt: "2027-04-01" }), null);
+  it("ne crée pas un séjour annulé, passé, d’exemple ou déjà annulé chez Little Emperors", () => {
     assert.equal(
       decideStayAutoCreate({ ...flight(), document_status: "cancelled" } as never, [client], { receivedAt: "2027-04-01" }),
       null
@@ -73,6 +70,18 @@ describe("création automatique d’un séjour", () => {
     const le = hotel();
     le.items[0].details = { ...le.items[0].details, source_family: "little_emperors", state: "cancelled" } as never;
     assert.equal(decideStayAutoCreate(le as never, [client], { receivedAt: "2027-04-01" }), null);
+  });
+
+  it("ouvre une fiche à vérifier si le client est inconnu ou si deux fiches sûres se disputent", () => {
+    const other = { ...client, customer_id: "c-autre", label: "Autre Personne" };
+    const ambiguous = decideStayAutoCreate(flight() as never, [client, other], { receivedAt: "2027-04-01" });
+    assert.equal(ambiguous && "customerId" in ambiguous, false);
+    assert.equal(ambiguous && "provisional" in ambiguous ? ambiguous.provisional.firstName : "", "Raphaël");
+    assert.equal(ambiguous && "provisional" in ambiguous ? ambiguous.provisional.lastName : "", "Boukris");
+    assert.equal(ambiguous && "provisional" in ambiguous ? ambiguous.provisional.suggestion : "x", null);
+    const unknown = decideStayAutoCreate(flight() as never, [], { receivedAt: "2027-04-01" });
+    assert.equal(unknown && "provisional" in unknown ? unknown.provisional.verify : false, true);
+    assert.equal(unknown && "customerId" in unknown, false);
   });
 
   it("rattache au dossier du même séjour au lieu d’en ouvrir un second", () => {
@@ -167,7 +176,7 @@ describe("création automatique d’un séjour", () => {
     );
   });
 
-  it("crée pour un prénom exact malgré un nom partagé, et rien pour un homonyme complet", () => {
+  it("crée pour un prénom exact malgré un nom partagé, et une fiche à vérifier pour un homonyme", () => {
     const family = [
       { id: "amin", first_name: "Amin", last_name: "Khiari", company_name: null, email: "amin@example.com" },
       { id: "tahar", first_name: "Tahar", last_name: "Khiari", company_name: null, email: "tahar@example.com" },
@@ -176,17 +185,20 @@ describe("création automatique d’un séjour", () => {
     amin.travelers = [{ first_name: "Amin", last_name: "Khiari" }];
     const shared = suggestCustomerFromExtract(family, amin as never);
     assert.equal(shared.candidates.find((row) => row.customer_id === "amin")?.score, 92);
-    assert.equal(
-      decideStayAutoCreate(amin as never, shared.candidates, { receivedAt: "2027-04-01" })?.customerId,
-      "amin"
-    );
+    const known = decideStayAutoCreate(amin as never, shared.candidates, { receivedAt: "2027-04-01" });
+    assert.equal(known && "customerId" in known ? known.customerId : "", "amin");
     const twins = [
       { id: "a", first_name: "Amin", last_name: "Khiari", company_name: null, email: "a@example.com" },
       { id: "b", first_name: "Amin", last_name: "Khiari", company_name: null, email: "b@example.com" },
     ];
     const homonym = suggestCustomerFromExtract(twins, amin as never);
     assert.equal(homonym.autoCustomerId, null);
-    assert.equal(decideStayAutoCreate(amin as never, homonym.candidates, { receivedAt: "2027-04-01" }), null);
+    const opened = decideStayAutoCreate(amin as never, homonym.candidates, { receivedAt: "2027-04-01" });
+    assert.equal(opened && "customerId" in opened, false);
+    assert.equal(opened && "provisional" in opened ? opened.provisional.verify : false, true);
+    assert.equal(opened && "provisional" in opened ? opened.provisional.suggestion : "x", null);
+    assert.equal(opened && "provisional" in opened ? opened.provisional.firstName : "", "Amin");
+    assert.equal(opened && "provisional" in opened ? opened.provisional.lastName : "", "Khiari");
   });
 
   it("rattache le second billet du même PNR, une carte par trajet avec les deux voyageurs", () => {

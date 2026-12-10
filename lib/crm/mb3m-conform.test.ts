@@ -4,7 +4,6 @@ import { linesXml } from "./mb3m";
 import {
   MB3M_ACTIVITY,
   MB3M_ALLOWED_SUPPLIER_GAPS,
-  MB3M_FLIGHT_HOLD_MESSAGE,
   MB3M_HOTEL_DIVERS_PROVIDER_NAME,
   MB3M_RATEHAWK_PROVIDER_ID,
   conformMb3mAccountLines,
@@ -144,7 +143,7 @@ describe("fournisseur MB3M", () => {
     assert.equal(mb3mInvoiceBlocker(invoiceContext(lines)), null);
   });
 
-  it("TB-2026-0107 : un vol TUI fly absent du catalogue ne bloque plus la facture, il reste retenu", () => {
+  it("billetterie fermée : un vol TUI fly part en divers terrestres, la facture n’est pas bloquée", () => {
     const previous = process.env.MB3M_FLIGHT_EURO_COMMISSION;
     process.env.MB3M_FLIGHT_EURO_COMMISSION = "0";
     try {
@@ -161,18 +160,19 @@ describe("fournisseur MB3M", () => {
         ]
       );
       const tui = lines.find((line) => line.transactionId === "tx-tb");
-      assert.equal(tui?.held, true);
+      assert.equal(tui?.held, false);
+      assert.equal(tui?.activityId, MB3M_ACTIVITY.land);
+      assert.equal(tui?.providerName, "DIVERS TERRESTRE");
       assert.equal(tui?.supplierReason ?? null, null);
-      assert.match(tui?.supplierWarning || "", /Compagnie introuvable dans MB3M : TUI fly/);
       assert.equal(mb3mSupplierBlock(lines), null);
+      assert.equal(mb3mInvoiceNotice(lines), null);
       assert.equal(mb3mInvoiceBlocker(invoiceContext(lines)), null);
-      const warning = mb3mSupplierWarnings(lines) || "";
-      assert.match(warning, /TUI fly/);
-      assert.match(warning, /retenue/);
-      assert.match(mb3mInvoiceNotice(lines) || "", new RegExp(MB3M_FLIGHT_HOLD_MESSAGE));
       const soap = mb3mSoapLines(lines, 0.01);
-      assert.equal(soap.length, 1);
-      assert.equal(soap[0]?.activityId, 7);
+      assert.equal(soap.length, 3);
+      assert.equal(soap.filter((line) => line.activityId === 22).length, 2);
+      assert.equal(soap.find((line) => line.activityId === 7)?.label, "Hôtel");
+      const sent = Math.round(soap.reduce((sum, line) => sum + line.netPriceTotal + (line.marginUnit || 0), 0) * 100) / 100;
+      assert.equal(sent, 4788.79);
     } finally {
       if (previous === undefined) delete process.env.MB3M_FLIGHT_EURO_COMMISSION;
       else process.env.MB3M_FLIGHT_EURO_COMMISSION = previous;
@@ -414,9 +414,11 @@ describe("lignes de facture", () => {
         [{ transactionId: "tx-flight", label: "Vol Air France", amount: 400, activityId: 2, itemId: "flight-1", chargeKind: "flight" }],
         [{ id: "flight-1", kind: "flight", supplier: "Air France", details: { airline_iata: "AF", sale_channel: "amadeus" } }]
       );
-      assert.equal(heldLines[0]?.held, true);
-      assert.equal(mb3mSoapLines(heldLines, 0.01).length, 0);
-      assert.match(mb3mInvoiceNotice(heldLines) || "", new RegExp(MB3M_FLIGHT_HOLD_MESSAGE));
+      assert.equal(heldLines[0]?.held, false);
+      assert.equal(heldLines[0]?.activityId, MB3M_ACTIVITY.land);
+      assert.equal(heldLines[0]?.providerName, "DIVERS TERRESTRE");
+      assert.equal(mb3mSoapLines(heldLines, 0.01)[0]?.activityId, 22);
+      assert.equal(mb3mInvoiceNotice(heldLines), null);
       const off = linesXml("InvoiceLine", [{ label: "Vol", quantity: 1, netPriceUnit: 10, netPriceTotal: 10, activityId: 2 }]);
       assert.equal(off.includes("Commission"), false);
       const railOff = linesXml("InvoiceLine", [{ label: "Train", quantity: 1, netPriceUnit: 10, netPriceTotal: 10, activityId: 5 }]);
@@ -556,9 +558,9 @@ describe("lignes de facture", () => {
         [{ transactionId: "tx-flight", label: "Vol Air France", amount: 400, activityId: 2, itemId: "flight-off", chargeKind: "flight" }],
         [{ id: "flight-off", kind: "flight", supplier: "Air France", details: { airline_iata: "AF", sale_channel: "amadeus" } }]
       );
-      assert.equal(flightHeld[0]?.held, true);
-      assert.equal(flightHeld[0]?.activityId, MB3M_ACTIVITY.air);
-      assert.equal(mb3mSoapLines(flightHeld, 0.01).length, 0);
+      assert.equal(flightHeld[0]?.held, false);
+      assert.equal(flightHeld[0]?.activityId, MB3M_ACTIVITY.land);
+      assert.equal(mb3mSoapLines(flightHeld, 0.01)[0]?.activityId, MB3M_ACTIVITY.land);
       const flightXml = linesXml("InvoiceLine", [
         { label: "Vol", quantity: 1, netPriceUnit: 400, netPriceTotal: 400, activityId: 2 },
       ]);
@@ -744,10 +746,12 @@ describe("lignes de facture", () => {
     process.env.MB3M_FLIGHT_EURO_COMMISSION = "0";
     try {
       const held = conformMb3mAccountLines([line], [flight]);
-      assert.equal(held[0]?.held, true);
-      assert.equal(held[0]?.activityId, 2);
-      assert.equal(mb3mSoapLines(held, 0.01).length, 0);
-      assert.match(mb3mInvoiceNotice(held) || "", new RegExp(MB3M_FLIGHT_HOLD_MESSAGE));
+      assert.equal(held[0]?.held, false);
+      assert.equal(held[0]?.activityId, MB3M_ACTIVITY.land);
+      assert.equal(held[0]?.providerName, "DIVERS TERRESTRE");
+      assert.equal(held[0]?.label, "Paris → Tel Aviv");
+      assert.equal(mb3mSoapLines(held, 0.01)[0]?.activityId, 22);
+      assert.equal(mb3mInvoiceNotice(held), null);
       const forced = conformMb3mAccountLines(
         [line],
         [{ ...flight, details: { ...flight.details, mb3m_activity: "land" } }]
@@ -870,8 +874,9 @@ describe("frais de billetterie saisi et contrôle de pièce", () => {
       [{ id: "hotel", kind: "hotel" }, { id: "flight", kind: "flight" }],
       "TB-2026-0152"
     );
-    assert.equal(tourism[0]?.label, "Frais Agence Tourisme");
-    assert.equal(tourism[0]?.customCode, "13");
+    assert.equal(tourism[0]?.activityId, 22);
+    assert.equal(tourism[0]?.customCode ?? null, null);
+    assert.match(tourism[0]?.label || "", /Frais de séjour/);
     const tourismSignature = mb3mLineSignature(tourism);
     assert.equal(mb3mPieceStale({ transactionIds: ["tx-tour"], signature: tourismSignature }, [{ ...tourism[0], label: "Frais de séjour", margin: 40 }]), true);
     assert.equal(mb3mPieceStale({ transactionIds: ["tx-tour"], signature: tourismSignature }, tourism), false);

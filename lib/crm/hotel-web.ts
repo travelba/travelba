@@ -3,6 +3,7 @@ import { z } from "zod";
 import { CITY_ALIASES } from "./city-names";
 import { foldHotelLabel, matchHotelLabel } from "./hotel-catalog";
 import { catalogNameAgrees, clockStorage } from "./hotel-gallery";
+import { rememberHotelWebReview } from "./review-doubt";
 
 /**
  * sonar-pro : quelques secondes, environ 0,02 USD par hôtel
@@ -71,9 +72,11 @@ export type HotelWebFacts = {
   reception: HotelDeskSlot;
   reservations: HotelDeskSlot;
   concierge: HotelDeskSlot;
-  photos: { url: string; caption: string }[];
+  photos: { url: string; caption: string; source?: HotelPhotoOrigin }[];
   sources: string[];
 };
+
+export type HotelPhotoOrigin = "catalogue" | "fournisseur" | "site" | "recherche" | "ajout";
 
 export type HotelWebItem = {
   kind?: string | null;
@@ -314,7 +317,8 @@ function cleanFacts(data: z.infer<typeof hotelWebPayloadSchema>): HotelWebFacts 
     if (!url || seenPhotos.has(url) || !imageOnOfficialSite(url, website)) continue;
     seenPhotos.add(url);
     const caption = typeof entry === "string" ? "" : text(entry.caption ?? entry.legende).slice(0, 120);
-    photos.push({ url, caption });
+    const source = typeof entry === "string" ? undefined : photoOrigin(entry.source);
+    photos.push({ url, caption, ...(source ? { source } : {}) });
     if (photos.length >= PHOTO_CAP) break;
   }
   const sources: string[] = [];
@@ -459,13 +463,43 @@ function mergeSources(current: unknown, incoming: string[]) {
 export function mergeHotelWebFacts(
   details: Record<string, unknown> | null | undefined,
   facts: HotelWebFacts,
-  opts?: { markReview?: boolean; cacheKey?: string; model?: string; remember?: boolean }
+  opts?: {
+    markReview?: boolean;
+    cacheKey?: string;
+    model?: string;
+    remember?: boolean;
+    confirmationRef?: string | null;
+    startAt?: string | null;
+    title?: string | null;
+  }
 ) {
   const next: Record<string, unknown> = { ...(details || {}) };
   const filled: string[] = [];
+  const filledFacts: { key: string; value: string }[] = [];
   const mark = (key: string) => {
     const label = FILLED_LABEL[key];
     if (label && !filled.includes(label)) filled.push(label);
+    const value =
+      key === "photos"
+        ? facts.photos.length
+          ? `${facts.photos.length} photo${facts.photos.length > 1 ? "s" : ""}`
+          : ""
+        : key === "reception" || key === "reservations" || key === "concierge"
+          ? [facts[key].phone, facts[key].email].filter(Boolean).join(" · ")
+          : text(
+              key === "address"
+                ? facts.address
+                : key === "website"
+                  ? facts.website
+                  : key === "description"
+                    ? facts.description
+                    : key === "check_in_time"
+                      ? facts.check_in_time
+                      : key === "check_out_time"
+                        ? facts.check_out_time
+                        : ""
+            );
+    if (value && !filledFacts.some((row) => row.key === key)) filledFacts.push({ key, value });
   };
   if (!text(next.address) && facts.address) {
     next.address = facts.address;
@@ -540,8 +574,11 @@ export function mergeHotelWebFacts(
     if (opts.model) next.web_model = opts.model;
   }
   if (opts?.markReview && filled.length) {
-    next.needs_review = true;
-    if (!text(next.review_reason)) next.review_reason = HOTEL_WEB_REVIEW_REASON;
+    rememberHotelWebReview(next, filledFacts, facts.sources, {
+      confirmation_ref: opts?.confirmationRef,
+      start_at: opts?.startAt,
+      title: opts?.title || text(next.hotel_name),
+    });
   }
   const changed = JSON.stringify(details || {}) !== JSON.stringify(next);
   return { details: next, filled, changed };
@@ -646,6 +683,11 @@ function pushSource(sources: string[], seen: Set<string>, value: unknown) {
   if (sources.length < SOURCE_CAP) sources.push(url);
 }
 
+function photoOrigin(value: unknown): HotelPhotoOrigin | undefined {
+  if (value === "catalogue" || value === "fournisseur" || value === "site" || value === "recherche" || value === "ajout") return value;
+  return undefined;
+}
+
 function imageCaption(value: unknown) {
   const row = asRecord(value);
   return text(row?.caption ?? row?.title ?? row?.legende).slice(0, 120);
@@ -683,6 +725,101 @@ export function readPerplexityHotelMedia(payload: unknown, website: string) {
   const citations = Array.isArray(root?.citations) ? root.citations : [];
   for (const entry of citations) pushSource(sources, seenSources, entry);
   return { photos, sources };
+}
+
+const DECOR_IMAGE = /(logo|icon|favicon|avatar|sprite|badge|michelin|placeholder|pixel|spinner|emoji|flag)/i;
+const ASSET_PATH = /\/(plugins|themes|flags|wp-includes)\//i;
+const WP_THUMB = /-(\d+)x(\d+)(?=\.(?:jpe?g|png|webp|avif)(?:[?#]|$))/i;
+
+function declaredIcons(html: string, site: string) {
+  const icons = new Set<string>();
+  for (const match of html.matchAll(/<link\b[^>]*rel=["'][^"']*icon[^"']*["'][^>]*>/gi)) {
+    const href = match[0].match(/\bhref=["']([^"']+)["']/i)?.[1];
+    if (!href) continue;
+    try {
+      const path = decodeURIComponent(new URL(href, site).pathname).replace(WP_THUMB, "");
+      if (path) icons.add(path);
+    } catch {
+      continue;
+    }
+  }
+  return icons;
+}
+
+/**
+ * Images publiées par la page du site officiel.
+ * og:image d’abord, puis les balises img du même domaine. Logos, pastilles et vignettes écartés.
+ */
+export function readOfficialPageImages(html: string, website: string) {
+  const site = acceptHotelWebsite(website);
+  if (!site || !html) return [];
+  const slice = html.slice(0, 400_000);
+  const found: string[] = [];
+  const push = (value: string) => {
+    const trimmed = value.trim();
+    if (!trimmed || /^data:/i.test(trimmed)) return;
+    found.push(trimmed);
+  };
+  for (const match of slice.matchAll(/\b(?:src|data-src|data-lazy-src|data-original)\s*=\s*["']([^"']+)["']/gi)) {
+    push(match[1]);
+  }
+  for (const match of slice.matchAll(/\b(?:srcset|data-srcset)\s*=\s*["']([^"']+)["']/gi)) {
+    for (const part of match[1].split(",")) {
+      const url = part.trim().split(/\s+/)[0];
+      if (url) push(url);
+    }
+  }
+  const urls: string[] = [];
+  const seen = new Set<string>();
+  const add = (absolute: string) => {
+    if (!absolute || seen.has(absolute)) return;
+    seen.add(absolute);
+    urls.push(absolute);
+  };
+  const og = readOfficialOgImage(slice, site);
+  if (og) add(og);
+  const icons = declaredIcons(slice, site);
+  for (const candidate of found) {
+    let absolute = "";
+    try {
+      absolute = new URL(candidate, site).toString();
+    } catch {
+      continue;
+    }
+    const safe = acceptHotelPhotoUrl(absolute);
+    if (!safe || !imageOnOfficialSite(safe, site)) continue;
+    let path = "";
+    try {
+      path = decodeURIComponent(new URL(safe).pathname);
+    } catch {
+      continue;
+    }
+    if (DECOR_IMAGE.test(path) || ASSET_PATH.test(path) || icons.has(path.replace(WP_THUMB, ""))) continue;
+    const sized = path.match(WP_THUMB);
+    if (sized && Math.min(Number(sized[1]), Number(sized[2])) < 480) continue;
+    add(safe);
+  }
+  const full = new Set(
+    urls
+      .map((url) => {
+        try {
+          return decodeURIComponent(new URL(url).pathname);
+        } catch {
+          return "";
+        }
+      })
+      .filter((path) => path && !WP_THUMB.test(path))
+  );
+  const kept = urls.filter((url) => {
+    try {
+      const path = decodeURIComponent(new URL(url).pathname);
+      if (!WP_THUMB.test(path)) return true;
+      return !full.has(path.replace(WP_THUMB, ""));
+    } catch {
+      return false;
+    }
+  });
+  return kept.slice(0, PHOTO_CAP).map((url) => ({ url, caption: "" }));
 }
 
 /** og:image (ou twitter:image) déclaré par la page du site officiel. */
@@ -737,9 +874,12 @@ function sameOfficialHost(url: string, website: string) {
   return next === host || next.endsWith(`.${host}`) || host.endsWith(`.${next}`);
 }
 
-async function officialOgImage(website: string, fetchImpl: FetchLike) {
+/** Page du site officiel : og:image, puis les photos publiées sur ce domaine. */
+export async function loadOfficialHotelPhotos(website: string, fetchImpl: FetchLike) {
+  const site = acceptHotelWebsite(website);
+  if (!site) return [];
   try {
-    let target = website;
+    let target = site;
     let response = await fetchImpl(target, {
       redirect: "manual",
       signal: AbortSignal.timeout(8_000),
@@ -747,9 +887,9 @@ async function officialOgImage(website: string, fetchImpl: FetchLike) {
     });
     if (response.status >= 300 && response.status < 400) {
       const next = response.headers.get("location");
-      if (!next) return "";
+      if (!next) return [];
       const resolved = acceptHttpsUrl(new URL(next, target).toString());
-      if (!resolved || !sameOfficialHost(resolved, website)) return "";
+      if (!resolved || !sameOfficialHost(resolved, site)) return [];
       target = resolved;
       response = await fetchImpl(target, {
         redirect: "manual",
@@ -757,11 +897,11 @@ async function officialOgImage(website: string, fetchImpl: FetchLike) {
         headers: { Accept: "text/html" },
       });
     }
-    if (!response.ok) return "";
+    if (!response.ok) return [];
     const html = (await response.text()).slice(0, 400_000);
-    return readOfficialOgImage(html, website);
+    return readOfficialPageImages(html, site);
   } catch {
-    return "";
+    return [];
   }
 }
 
@@ -809,9 +949,13 @@ export async function loadPerplexityHotel(
     if ("error" in parsed) return { error: "reponse_invalide" };
     let facts = mergeWebMedia(parsed.facts, readPerplexityHotelMedia(payload, parsed.facts.website || ""));
     if (!facts.photos.length && facts.website) {
-      const og = await officialOgImage(facts.website, fetchImpl);
-      if (og) facts = { ...facts, photos: [{ url: og, caption: "" }] };
+      const page = await loadOfficialHotelPhotos(facts.website, fetchImpl);
+      if (page.length) facts = { ...facts, photos: page };
     }
+    facts = {
+      ...facts,
+      photos: facts.photos.map((photo) => ({ ...photo, source: photo.source || "site" })),
+    };
     if (!hotelWebFactsUseful(facts)) return { error: "reponse_invalide" };
     return { facts, model: PERPLEXITY_HOTEL_MODEL };
   } catch {
@@ -876,9 +1020,10 @@ export function factsFromCatalogueHotel(row: CatalogueHotelRow | null): HotelWeb
   const images = Array.isArray(row.images) ? row.images : [];
   const photos: HotelWebFacts["photos"] = [];
   for (const image of images) {
-    const url = acceptHotelPhotoUrl(typeof image === "string" ? image : asRecord(image)?.url);
+    const template = typeof image === "string" ? image : text(asRecord(image)?.url);
+    const url = acceptHotelPhotoUrl(template.replaceAll("{size}", "640x400"));
     if (!url || photos.some((photo) => photo.url === url)) continue;
-    photos.push({ url, caption: "" });
+    photos.push({ url, caption: "", source: "fournisseur" });
     if (photos.length >= PHOTO_CAP) break;
   }
   const facts: HotelWebFacts = {

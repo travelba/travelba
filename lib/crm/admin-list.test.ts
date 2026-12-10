@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import {
   ADMIN_PAGE_SIZE,
+  LIST_SEARCH_DEBOUNCE_MS,
   listHref,
   orSearchFilter,
   pageCount,
@@ -22,6 +23,10 @@ import {
   parsePage,
   searchPattern,
 } from "./admin-list";
+
+test("la recherche de liste attend avant de relancer le serveur", () => {
+  assert.equal(LIST_SEARCH_DEBOUNCE_MS, 400);
+});
 
 test("la page se lit dans l’URL et borne la plage Supabase", () => {
   assert.equal(parsePage(undefined), 1);

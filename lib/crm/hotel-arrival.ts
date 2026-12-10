@@ -482,6 +482,24 @@ export function majorToCents(amount: number | null | undefined) {
   return parseMoneyToCents(amount);
 }
 
+/** Entier signé Postgres. Au-delà, l’écriture de la ligne d’arrivée est refusée. */
+export const INT4_MAX = 2_147_483_647;
+
+export function fitsInt4(value: unknown) {
+  return typeof value === "number" && Number.isSafeInteger(value) && Math.abs(value) <= INT4_MAX;
+}
+
+const ARRIVAL_CENT_KEYS = ["net_cents", "amount_cents", "card_limit_cents"] as const;
+
+/** Retire un montant qui ne tient pas dans integer. Le reste du suivi part quand même. */
+export function omitOverflowingArrivalCents<T extends Record<string, unknown>>(patch: T): T {
+  const next = { ...patch };
+  for (const key of ARRIVAL_CENT_KEYS) {
+    if (key in next && !fitsInt4(next[key]) && next[key] != null) delete next[key];
+  }
+  return next;
+}
+
 export function provisionCeilingCents(baseCents: number) {
   if (!(baseCents > 0) || !Number.isFinite(baseCents)) return null;
   return Math.ceil((baseCents * 13) / 10);
@@ -793,10 +811,63 @@ export function welcomeRequest(lang: "fr" | "en") {
 export const GROSS_PAYMENT_LINK_PS =
   "PS: We are a myLER, the booking was made through Little Emperors platform (in copy), please send us the gross payment link for this booking";
 
+const LE_ROOM_REFERENCE = /^\d{4,}SH\d+$/i;
+
+function referenceTokens(value: string) {
+  return value.split(/[;,\s/|]+/).map((token) => token.trim()).filter(Boolean);
+}
+
+/** Numéro de chambre Little Emperors (`64570SH046795`), pas l’identifiant catalogue de l’hôtel. */
+export function littleEmperorsReferencePresent(item: {
+  confirmation_ref?: string | null;
+  details?: Record<string, unknown> | null;
+}) {
+  const details = item.details || {};
+  const chunks: string[] = [item.confirmation_ref || ""];
+  for (const key of ["le_reference", "little_emperors_ref", "le_confirmation"]) {
+    const value = details[key];
+    if (typeof value === "string") chunks.push(value);
+  }
+  if (Array.isArray(details.confirmations)) {
+    for (const value of details.confirmations) if (typeof value === "string") chunks.push(value);
+  }
+  if (Array.isArray(details.rooms)) {
+    for (const room of details.rooms) {
+      if (!room || typeof room !== "object") continue;
+      const ref = (room as { confirmation_ref?: unknown }).confirmation_ref;
+      if (typeof ref === "string") chunks.push(ref);
+    }
+  }
+  return chunks.some((value) => referenceTokens(value).some((token) => LE_ROOM_REFERENCE.test(token)));
+}
+
+/**
+ * Réservation passée par Little Emperors.
+ * L’identifiant catalogue (`le_hotel_id`) ne suffit pas : un séjour SynXis du même hôtel reste direct.
+ */
+export function bookedViaLittleEmperors(item: {
+  supplier?: string | null;
+  confirmation_ref?: string | null;
+  details?: Record<string, unknown> | null;
+}) {
+  if (littleEmperorsReferencePresent(item)) return true;
+  const explicit = item.details?.arrival_channel;
+  if (explicit === "direct" || explicit === "expedia") return false;
+  const family = String(item.details?.source_family || "").toLowerCase();
+  if (family.includes("little")) return true;
+  return String(item.supplier || "").toLowerCase().includes("little emperor");
+}
+
 /** Le PS exact, une seule fois, en dernière ligne. */
 export function withGrossPaymentLinkPs(text: string) {
   if (text.includes(GROSS_PAYMENT_LINK_PS)) return text.trim();
   return `${text.replace(/\s+$/, "")}\n\n${GROSS_PAYMENT_LINK_PS}`;
+}
+
+/** Retire le PS myLER. La demande de lien brut reste. */
+export function stripGrossPaymentLinkPs(text: string) {
+  if (!text.includes(GROSS_PAYMENT_LINK_PS)) return text.trim();
+  return text.replaceAll(GROSS_PAYMENT_LINK_PS, "").replace(/\n{3,}/g, "\n\n").trim();
 }
 
 export function paymentLinkAsk(lang: "fr" | "en", amount?: string | null) {
@@ -905,6 +976,8 @@ export function linkRequestMail(input: {
   charge?: boolean;
   addressee?: string;
   signatory?: string;
+  /** Vrai seulement si la réservation est passée par Little Emperors. */
+  littleEmperors?: boolean;
 }): ArrivalMail {
   const from = formatStayDate(input.checkIn, input.lang);
   const to = formatStayDate(input.checkOut, input.lang);
@@ -937,7 +1010,8 @@ export function linkRequestMail(input: {
   const lines = [...frame.open, "", stay];
   if (input.amount) lines.push(grossAmountLine(input.lang, input.amount));
   lines.push("", request, "", ...frame.close);
-  return { subject, text: withGrossPaymentLinkPs(lines.join("\n")) };
+  const body = lines.join("\n");
+  return { subject, text: input.littleEmperors ? withGrossPaymentLinkPs(body) : body };
 }
 
 function showGuestName(guest: string | null | undefined) {

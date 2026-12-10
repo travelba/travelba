@@ -3,10 +3,10 @@
 import Link from "next/link";
 import { useEffect, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
-import { listHref, type ClientFilter } from "@/lib/crm/admin-list";
+import { LIST_SEARCH_DEBOUNCE_MS, listHref, type ClientFilter } from "@/lib/crm/admin-list";
 import { smartSearchMatch } from "@/lib/crm/smart-search";
 
-const APPLY_MS = 160;
+const APPLY_MS = LIST_SEARCH_DEBOUNCE_MS;
 
 /** La saisie filtre tout de suite, puis l’URL aligne la liste serveur. */
 export function ClientsFilters({

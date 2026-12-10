@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { ECB_SNAPSHOT, centsToEur, corridorCeilingCents } from "./visa-fees";
-import { ensureIlPliantCard, type VisaCardDb } from "./visa-card";
+import { ensureIlPliantCard, ilCardHasRoom, stackedIlCeiling, type VisaCardDb } from "./visa-card";
 
 function memory(card: { pliant_card_id?: string | null; ceiling_cents?: number } | null = null): VisaCardDb & {
   saved: Record<string, unknown> | null;
@@ -109,4 +109,63 @@ test("une carte déjà ouverte n’est pas recréée", async () => {
   assert.equal(raised, 1);
   assert.equal(card.cardId, "card-existante");
   assert.equal(card.issued, true);
+});
+
+test("une carte presque épuisée est remplacée par une carte dédiée", async () => {
+  assert.equal(ilCardHasRoom({ maxTransactions: 2, usedTransactions: 2, needed: 2 }), false);
+  assert.equal(ilCardHasRoom({ maxTransactions: 4, usedTransactions: 1, needed: 2 }), true);
+  assert.equal(ilCardHasRoom({ maxTransactions: null, usedTransactions: null, needed: 2 }), true);
+  let issued = 0;
+  let raised = 0;
+  const db = memory({ pliant_card_id: "card-epuisee" });
+  const card = await ensureIlPliantCard({
+    ...input,
+    db,
+    configured: true,
+    maxTransactions: 2,
+    usedTransactions: 2,
+    issue: async () => {
+      issued += 1;
+      return { cardId: "card-nouvelle" };
+    },
+    raise: async () => {
+      raised += 1;
+    },
+  });
+  assert.equal(raised, 0);
+  assert.equal(issued, 1);
+  assert.equal(card.cardId, "card-nouvelle");
+  assert.equal(card.issued, true);
+  assert.match(card.journal, /n’a plus assez de paiements/);
+  assert.equal(db.saved?.pliant_card_id, "card-nouvelle");
+});
+
+test("le plafond des voyageurs ajoutés s’ajoute à la carte déjà ouverte", async () => {
+  const previous = corridorCeilingCents("IL", 2, ECB_SNAPSHOT.rates) || 0;
+  const added = corridorCeilingCents("IL", 1, ECB_SNAPSHOT.rates) || 0;
+  const stacked = stackedIlCeiling({ previousCents: previous, addedCents: added, addedCount: 1, addedTransactions: 2 });
+  assert.equal(stacked.cents, previous + added);
+  assert.ok(stacked.cents > previous);
+  assert.ok(stacked.transactions >= 3);
+  let limit = 0;
+  let count = 0;
+  const db = memory({ pliant_card_id: "card-existante", ceiling_cents: previous });
+  const card = await ensureIlPliantCard({
+    ...input,
+    travelerCount: 1,
+    db,
+    configured: true,
+    stackAdded: true,
+    issue: async () => ({ cardId: "card-2" }),
+    raise: async (_id, money, transactions) => {
+      limit = money.value;
+      count = transactions;
+    },
+  });
+  assert.equal(card.issued, true);
+  assert.equal(card.cardId, "card-existante");
+  assert.equal(limit, previous + added);
+  assert.equal(count, stacked.transactions);
+  assert.equal(db.saved?.ceiling_cents, previous + added);
+  assert.match(card.journal, /déjà ouverte/);
 });

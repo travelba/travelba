@@ -1,6 +1,8 @@
 import assert from "node:assert/strict";
 import test from "node:test";
+import { planTravelerInsert } from "./document-passengers";
 import {
+  anyVariantMatches,
   firstNameOnlyMatches,
   firstNamesMatch,
   isDerivedOccupancyTraveler,
@@ -15,6 +17,7 @@ import {
   sameAddedTraveler,
   sameRecordedIdentity,
   sameRecordedTraveler,
+  travelerNameVariants,
 } from "./person-match";
 
 test("un prénom parmi plusieurs et un nom à deux caractères près désignent la même personne", () => {
@@ -448,5 +451,132 @@ test("John et Jonathan, Yanik et Yannick, sont la même personne", () => {
       { first_name: "Jonathan David", last_name: "Amar" }
     ),
     false
+  );
+});
+
+test("le nom d’usage et les particules rapprochent Lisa pour l’alerte, pas pour fusionner", () => {
+  const variants = travelerNameVariants(
+    { id: "t-lisa", first_name: "Lisa Sabine", last_name: "Garnek", companion_id: "d354bcaa" },
+    {
+      companions: [
+        { id: "d354bcaa", first_name: "Lisa Sabine", last_name: "Garnek ep ALBILIA", usage_name: "Albilia" },
+      ],
+      identityDocs: [
+        {
+          doc_type: "passport",
+          companion_id: "d354bcaa",
+          first_name: "Lisa Sabine",
+          last_name: "Garnek",
+          usage_name: "Albilia",
+        },
+      ],
+    }
+  );
+  assert.equal(anyVariantMatches(variants, { first_name: "Lisa", last_name: "Albilia" }), true);
+  assert.equal(anyVariantMatches(variants, { first_name: "Lisa Sabine", last_name: "Albilia" }), true);
+  for (const last of ["Garnek ép. Albilia", "GARNEK EPOUSE ALBILIA", "Albilia née Garnek"]) {
+    assert.equal(
+      anyVariantMatches([{ first_name: "Lisa", last_name: last }], { first_name: "Lisa", last_name: "Albilia" }),
+      true,
+      last
+    );
+    assert.equal(
+      anyVariantMatches([{ first_name: "Lisa", last_name: last }], { first_name: "Lisa", last_name: "Garnek" }),
+      true,
+      last
+    );
+  }
+  const particle = { first_name: "Lisa", last_name: "Garnek ep ALBILIA" };
+  const ticket = { first_name: "Lisa", last_name: "Albilia" };
+  assert.equal(holderMatchesAddedTraveler(particle, ticket), false);
+  const typed = { first_name: "Meryl", last_name: "Levy" };
+  const slip = { first_name: "Meryl", last_name: "Lavy" };
+  assert.equal(anyVariantMatches([typed], slip), true);
+  assert.equal(namesReferToSamePerson(typed, slip), false);
+  assert.equal(sameRecordedTraveler(typed, slip), false);
+  assert.equal(holderMatchesAddedTraveler(typed, slip), false);
+  assert.equal(
+    matchTravelerToParty(slip, { first_name: "Paul", last_name: "Martin" }, [{ id: "meryl", ...typed }]),
+    null
+  );
+  assert.deepEqual(planTravelerInsert([{ id: "meryl", ...typed }], slip), { action: "insert" });
+});
+
+test("une civilité collée, un nom composé et un nom d’usage comptent pour l’alerte", () => {
+  assert.equal(
+    anyVariantMatches(
+      [{ first_name: "Benjaminmr", last_name: "Cymerman" }],
+      { first_name: "Benjamin", last_name: "Cymerman" }
+    ),
+    true
+  );
+  assert.equal(
+    namesReferToSamePerson(
+      { first_name: "Benjaminmr", last_name: "Cymerman" },
+      { first_name: "Benjamin", last_name: "Cymerman" }
+    ),
+    false
+  );
+  assert.equal(
+    anyVariantMatches(
+      travelerNameVariants(
+        { first_name: "Maya", last_name: "Sidou", companion_id: "maya" },
+        {
+          companions: [
+            { id: "maya", first_name: "Maya", last_name: "SIDOU CANDASSAMY MAIDERY", usage_name: "Khiari" },
+          ],
+        }
+      ),
+      { first_name: "Maya", last_name: "Khiari" }
+    ),
+    true
+  );
+  assert.equal(
+    anyVariantMatches(
+      [{ first_name: "Maya", last_name: "SIDOU CANDASSAMY MAIDERY" }],
+      { first_name: "Maya", last_name: "Maidery" }
+    ),
+    true
+  );
+  assert.equal(
+    anyVariantMatches(
+      travelerNameVariants(
+        { first_name: "Meryl", last_name: "Levy", is_account_holder: true },
+        { holder: { first_name: "Meryl", last_name: "Levy", usage_name: "Toledano" } }
+      ),
+      { first_name: "Méryl", last_name: "Toledano" }
+    ),
+    true
+  );
+});
+
+test("l’alerte ne confond pas les prénoms proches ni deux dates de naissance", () => {
+  const different = [
+    ["Jean", "Jeanne"],
+    ["Patrick", "Patricia"],
+    ["Ali", "Alice"],
+    ["Benjamin", "Jonathan"],
+  ] as const;
+  for (const [left, right] of different) {
+    assert.equal(
+      anyVariantMatches([{ first_name: left, last_name: "Amar" }], { first_name: right, last_name: "Amar" }),
+      false,
+      `${left}/${right}`
+    );
+  }
+  assert.equal(
+    anyVariantMatches(
+      [{ first_name: "Jonathan", last_name: "Amar", birth_date: "1980-04-01" }],
+      { first_name: "Jonathan David", last_name: "Amar", birth_date: "2012-06-02" }
+    ),
+    false
+  );
+  assert.equal(
+    matchTravelerToParty(
+      { first_name: "Benjaminmr", last_name: "Cymerman" },
+      { first_name: "Paul", last_name: "Martin" },
+      [{ id: "b", first_name: "Benjamin", last_name: "Cymerman" }]
+    ),
+    null
   );
 });

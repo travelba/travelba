@@ -19,7 +19,7 @@ import { brandMarkForItem } from "@/lib/crm/brand-marks";
 import { applyRoomGuestLabels, guestsLabelFromKeys, type HouseholdMember } from "@/lib/crm/household";
 import { stampRailPassengerSeats, ticketPartyKeys } from "@/lib/crm/document-passengers";
 import { Trash2 } from "lucide-react";
-import { reviewDoubts } from "@/lib/crm/review-doubt";
+import { reviewHeadline } from "@/lib/crm/review-doubt";
 import { cardPriceError, readCardPriceMode, withCardPriceMode, type CardPriceMode } from "@/lib/crm/card-price";
 import { hotelSupplierFieldValue, hotelSupplierToStore } from "@/lib/crm/hotel-card-supplier";
 
@@ -184,7 +184,7 @@ export function IngestItemCard({
         <p className="text-xs text-muted">Fichier : {d.source_file_name}</p>
       ) : null}
       {d.needs_review ? (
-        <p className="text-xs font-semibold text-accent">{reviewDoubts(item).join(" ")}</p>
+        <p className="text-xs font-semibold text-accent">{reviewHeadline(item)}</p>
       ) : null}
 
       <div className="grid gap-2 sm:grid-cols-2">

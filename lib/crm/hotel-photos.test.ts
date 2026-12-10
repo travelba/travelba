@@ -1,6 +1,13 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { hotelImageLoader, hotelPhotoList, photoGesture } from "./hotel-photos";
+import { hotelImageLoader, hotelPhotoList, isStoredHotelPhoto, photoGesture } from "./hotel-photos";
+
+test("seules les photos du bucket hôtel sont affichées", () => {
+  assert.equal(isStoredHotelPhoto("https://proj.supabase.co/storage/v1/object/public/hotel-photos/awa/a.jpg"), true);
+  assert.equal(isStoredHotelPhoto("https://www.awaholbox.com/wp-content/uploads/2026/07/awa-3.png"), false);
+  assert.equal(isStoredHotelPhoto("https://images.unsplash.com/photo.jpg"), false);
+  assert.equal(isStoredHotelPhoto("/fiche-preview/awa.png"), true);
+});
 
 test("les photos reçues restent, sans doublon et sans photo inventée", () => {
   assert.deepEqual(hotelPhotoList({ photo: null, images: [] }), []);

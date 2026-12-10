@@ -1,7 +1,7 @@
 import { civilClock, timezoneForIata, zoneOffsetMinutes } from "@/lib/crm/airport-time";
+import { balanceNoticeBody, balanceNoticeKey } from "@/lib/crm/balance-notice";
 import { flightClockLabel, flightNumberLabel, flightRouteLabel } from "@/lib/crm/flight-watch";
 import { flightNoticeKey, flightPushCopy } from "@/lib/crm/push-copy";
-import { formatMoney } from "@/lib/crm/money";
 import { stayToday } from "@/lib/crm/stay-moment";
 
 const HOUR = 60 * 60 * 1000;
@@ -276,15 +276,14 @@ export function planTravelNotices(input: {
       if (!reference.startsWith("TB-") || !row.customerId) continue;
       if (!(row.owed >= 0.5) || !row.departsOn || row.departsOn < today || row.departsOn > horizon) continue;
       if (quiet) continue;
-      const cents = Math.round(row.owed * 100);
       notices.push({
         customerId: row.customerId,
         bookingId: row.bookingId,
         kind: "payment",
         title: "Reste à régler",
-        body: clean(`Il reste ${formatMoney(row.owed, row.currency)} à régler avant le départ.`, 180),
+        body: balanceNoticeBody(row.owed, row.currency),
         url: "/mon-compte/transactions",
-        idempotencyKey: `travel:balance:${row.customerId}:${row.bookingId}:${cents}`.slice(0, 180),
+        idempotencyKey: balanceNoticeKey(row.customerId, row.bookingId),
       });
     }
   }

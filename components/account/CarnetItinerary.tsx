@@ -46,6 +46,7 @@ import {
   hotelNightFace,
   hotelStayLabel,
   itemClock,
+  itemFirstDayKey,
   vehicleDisplayName,
   itemPriceLabel,
   undatedTimeline,
@@ -106,7 +107,7 @@ function AgendaLink({
     <AddToPhoneCalendar
       href={href}
       googleHref={phone?.google}
-      className="inline-flex items-center gap-1 text-xs font-semibold text-[var(--admin-navy)] underline-offset-2 hover:underline"
+      className="inline-flex min-h-11 items-center gap-1 text-sm font-semibold text-[var(--admin-navy)] underline-offset-2 hover:underline"
     >
       <Icon name="event" className="h-4 w-4" />
       {children}
@@ -135,6 +136,7 @@ function CardBody({
   boarding = null,
   walletReady = false,
   guestLabel = null,
+  footnote = null,
 }: {
   item: CrmBookingItem;
   currency: string;
@@ -156,7 +158,14 @@ function CardBody({
   boarding?: ReactNode;
   walletReady?: boolean;
   guestLabel?: string | null;
+  /** Ligne discrète sous la carte. Absente du carnet client. */
+  footnote?: string | null;
 }) {
+  const firstDay = itemFirstDayKey(item);
+  const showFootnote = Boolean(footnote) && (!day || !firstDay || firstDay === day);
+  const footnoteLine = showFootnote ? (
+    <p className="whitespace-pre-line px-3.5 pb-3 text-[11px] leading-snug text-muted">{footnote}</p>
+  ) : null;
   const price = returnLeg && stayItems
     ? roundTripPriceLabel(item, returnLeg, stayItems, currency, pricesVisible)
     : showPrice
@@ -337,6 +346,7 @@ function CardBody({
 
   if (showGallery) {
     return (
+      <div>
       <HotelReservationCard
         photos={photos}
         title={hotelName || item.title}
@@ -348,6 +358,8 @@ function CardBody({
       >
         {panel}
       </HotelReservationCard>
+      {footnoteLine}
+    </div>
     );
   }
 
@@ -447,6 +459,7 @@ function CardBody({
       </summary>
       {panel}
     </details>
+    {footnoteLine}
     {boarding}
     {item.kind === "accueil_vip" && (clientInfo || hotline || providerMail || party) ? (
       <div className="space-y-2 border-t border-[#e5e3dc] px-3.5 py-3">
@@ -507,6 +520,7 @@ export function CarnetItinerary({
   walletReady = false,
   guestLabel = null,
   messagesHref = null,
+  cardFootnotes = null,
 }: {
   booking: PublicBooking;
   items: CrmBookingItem[];
@@ -533,6 +547,8 @@ export function CarnetItinerary({
   guestLabel?: string | null;
   /** Lien vers la messagerie, sur la page du séjour. */
   messagesHref?: string | null;
+  /** Lignes internes, par carte. Le carnet client ne les passe pas. */
+  cardFootnotes?: Record<string, string> | null;
   services?: {
     variant: "admin" | "client";
     travelers: CrmBookingTraveler[];
@@ -708,6 +724,7 @@ export function CarnetItinerary({
                     boarding={boardingFor(row.item, null)}
                     walletReady={walletReady}
                     guestLabel={guestLabel}
+                    footnote={cardFootnotes?.[row.item.id] || null}
                   />
               );
             })}
@@ -736,6 +753,7 @@ export function CarnetItinerary({
                 boarding={boardingFor(item, null)}
                 walletReady={walletReady}
                 guestLabel={guestLabel}
+                footnote={cardFootnotes?.[item.id] || null}
               />
             ))}
           </div>

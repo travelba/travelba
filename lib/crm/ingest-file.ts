@@ -25,6 +25,7 @@ import {
 } from "@/lib/crm/ingest-parse";
 import { mergeFileExtracts, type FileExtractResult } from "@/lib/crm/ingest-merge";
 import { completeFlightRoutes } from "@/lib/crm/flight-route";
+import { absorbModelReview, snapshotReview } from "@/lib/crm/review-doubt";
 import { redactIngestText } from "@/lib/crm/ingest-redact";
 import {
   aiGatewayConfigured,
@@ -70,6 +71,8 @@ Règles d’honnêteté :
 - Un PDF peut produire PLUSIEURS cartes.
 - details.source_file_name = nom exact du fichier source.
 - details.needs_review = true si lecture douteuse. Dans ce cas details.review_reason = une phrase courte en français qui nomme le champ douteux (ex. « Le nom de l’hôtel n’est pas imprimé. »). Sinon review_reason = null.
+- Si needs_review est true : review_fields liste seulement les champs vraiment douteux, { champ, valeur, alternative }. valeur est le texte lu, ou null. alternative est une autre valeur du même document qui contredit la première, ou null. review_page est le numéro de page, ou null. review_excerpt est un court extrait du document, ou null. N’invente ni champ, ni valeur, ni extrait.
+- Si needs_review est false : review_fields = [], review_page = null, review_excerpt = null.
 - amount des items : toujours null (pas le net client).
 - details.document_amount = montant imprimé sur CE fichier (total visible). Absent = null. Pas une ligne « NET » fournisseur seule.
 - total_amount : somme des prix vendus saisis sur les cartes. Ne pas le remplir avec le total PDF.
@@ -299,10 +302,17 @@ function familyPrompt(family: IngestFamily, name: string) {
 }
 
 function finalizeExtract(extract: BookingExtract, texts: string[], name: string): BookingExtract {
-  const next = sanitizeExtractedPrices(applyStructuredHints(extract, texts));
+  const absorbed: BookingExtract = {
+    ...extract,
+    items: (extract.items || []).map((item) => ({
+      ...item,
+      details: absorbModelReview({ ...(item.details || {}) }, name),
+    })),
+  };
+  const next = sanitizeExtractedPrices(applyStructuredHints(absorbed, texts));
   return {
     ...next,
-    items: completeFlightRoutes(tagSourceFileName(next.items || [], name)),
+    items: completeFlightRoutes(tagSourceFileName(next.items || [], name)).map((item) => snapshotReview(item)),
   };
 }
 
@@ -456,7 +466,7 @@ async function reconcileExtract(extract: BookingExtract): Promise<BookingExtract
       type: "text",
       text: `${PROMPT_COMMON}
 
-Voici les cartes déjà extraites (JSON compact). Complète UNIQUEMENT les champs vides (title, destination, voyageurs s’ils sont imprimés dans les libellés). Ne jamais inventer d’horaire, d’inclus, de prix, de PNR. Si un champ est douteux : details.needs_review=true et details.review_reason = une phrase courte qui nomme ce champ. Ne fusionne pas un aller et un retour. Ne change pas source_file_name. notes_client reste null. Une réserve d’agence va dans notes_internal.`,
+Voici les cartes déjà extraites (JSON compact). Complète UNIQUEMENT les champs vides (title, destination, voyageurs s’ils sont imprimés dans les libellés). Ne jamais inventer d’horaire, d’inclus, de prix, de PNR. Si un champ est douteux : details.needs_review=true, details.review_reason = une phrase courte qui nomme ce champ, et review_fields ne cite que ce champ (valeur lue, alternative seulement si le document se contredit). Sinon review_fields = [], review_page = null, review_excerpt = null. Ne fusionne pas un aller et un retour. Ne change pas source_file_name. notes_client reste null. Une réserve d’agence va dans notes_internal.`,
     },
     { type: "text", text: JSON.stringify(compactForReconcile(extract)) },
   ];
@@ -464,7 +474,14 @@ Voici les cartes déjà extraites (JSON compact). Complète UNIQUEMENT les champ
     const key = openaiApiKey();
     const result = await generateExtract(content, !key);
     if (!result.output) return extract;
-    const next = sanitizeExtractedPrices(result.output as BookingExtract);
+    const read = result.output as BookingExtract;
+    const next = sanitizeExtractedPrices({
+      ...read,
+      items: (read.items || []).map((item) => ({
+        ...item,
+        details: absorbModelReview({ ...(item.details || {}) }, item.details?.source_file_name),
+      })),
+    });
     const parked = parkAgencyNotes({
       notes_client: next.notes_client,
       notes_internal: joinAgencyNotes(extract.notes_internal, extract.notes_client, next.notes_internal),
@@ -486,6 +503,7 @@ Voici les cartes déjà extraites (JSON compact). Complète UNIQUEMENT les champ
             ...(item.details || {}),
             needs_review: item.details?.needs_review || incoming.details?.needs_review,
             review_reason: item.details?.review_reason || incoming.details?.review_reason,
+            review_findings: item.details?.review_findings || incoming.details?.review_findings,
           },
         };
       }),

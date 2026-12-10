@@ -380,10 +380,13 @@ export async function getThread(threadId: string, mailbox?: string): Promise<Par
 
 export async function getAttachmentBytes(
   messageId: string,
-  attachmentId: string
+  attachmentId: string,
+  mailbox?: string
 ): Promise<Uint8Array> {
   const res = await gmailApi(
-    `/messages/${messageId}/attachments/${attachmentId}`
+    `/messages/${messageId}/attachments/${attachmentId}`,
+    undefined,
+    mailbox
   );
   const json = (await res.json()) as { data?: string };
   return new Uint8Array(Buffer.from(String(json.data || ""), "base64url"));

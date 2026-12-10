@@ -2,6 +2,7 @@
 
 import Link from "next/link";
 import { whatsappThreadHref } from "@/lib/crm/boite-tabs";
+import { bookingTabHref } from "@/lib/crm/booking-tabs";
 import { useEffect, useMemo, useRef, useState, useSyncExternalStore, type CSSProperties, type PointerEvent as ReactPointerEvent } from "react";
 import { useRouter } from "next/navigation";
 import { WhatsappHoldButton } from "@/components/admin/WhatsappHoldButton";
@@ -234,13 +235,28 @@ export function WhatsappDock({
         })
         .catch(() => undefined);
     };
-    const timer = window.setInterval(pull, PAGE_POLL_MS.whatsappDock);
-    const onVisible = () => {
-      if (pollRunsWhileVisible(document.visibilityState)) pull();
+    let timer: number | null = null;
+    const stop = () => {
+      if (timer != null) window.clearInterval(timer);
+      timer = null;
     };
+    const start = () => {
+      stop();
+      if (!pollRunsWhileVisible(document.visibilityState)) return;
+      timer = window.setInterval(pull, PAGE_POLL_MS.whatsappDock);
+    };
+    const onVisible = () => {
+      if (!pollRunsWhileVisible(document.visibilityState)) {
+        stop();
+        return;
+      }
+      pull();
+      start();
+    };
+    start();
     document.addEventListener("visibilitychange", onVisible);
     return () => {
-      window.clearInterval(timer);
+      stop();
       document.removeEventListener("visibilitychange", onVisible);
       if (supabase && channel) void supabase.removeChannel(channel);
     };
@@ -674,6 +690,14 @@ function ChatPane({
     onHeldChange(result.status === "agency");
   }
   const linkClass = sheet ? "inline-flex min-h-11 items-center underline" : "underline";
+  function releaseSheet(event: { metaKey: boolean; ctrlKey: boolean; shiftKey: boolean; altKey: boolean; button: number; target: EventTarget | null }) {
+    if (!sheet || !onMinimise) return;
+    const target = event.target instanceof Element ? event.target : null;
+    if (!target?.closest("a")) return;
+    if (event.metaKey || event.ctrlKey || event.shiftKey || event.altKey || event.button !== 0) return;
+    const close = onMinimise;
+    queueMicrotask(close);
+  }
   const inboundAt = latestInboundAt(messages);
   const choices = withFreeMessageChoice(templates);
   const stay = adminReplyKind({ windowOpen, template }) === "sejour";
@@ -736,9 +760,12 @@ function ChatPane({
           ) : null}
         </header>
       )}
-      <div className={sheet ? "flex shrink-0 gap-3 px-3 text-sm" : "flex gap-2 px-3 py-1 text-[10px]"}>
+      <div
+        className={sheet ? "relative z-10 flex shrink-0 gap-3 bg-[#efe7da] px-3 text-sm" : "relative z-10 flex shrink-0 gap-2 bg-[#efe7da] px-3 py-1 text-[10px]"}
+        onClick={releaseSheet}
+      >
         {thread.customerId ? <Link className={linkClass} href={`/admin/clients/${thread.customerId}`}>Fiche</Link> : null}
-        {thread.bookingId ? <Link className={linkClass} href={`/admin/reservations/${thread.bookingId}?onglet=whatsapp`}>Dossier</Link> : null}
+        {thread.bookingId ? <Link className={linkClass} href={bookingTabHref(thread.bookingId, "client")}>Dossier</Link> : null}
         {thread.phone ? <Link className={linkClass} href={whatsappThreadHref(thread.phone)}>Fil complet</Link> : null}
       </div>
       <div className={sheet ? "min-h-0 flex-1 space-y-2 overflow-y-auto overscroll-contain px-2 py-2" : "min-h-0 flex-1 space-y-2 overflow-y-auto px-2 py-2"}>

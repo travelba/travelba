@@ -1,19 +1,40 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import type { SupabaseClient } from "@supabase/supabase-js";
-import { hotelBackfillLine, planHotelBackfill, runHotelEnrichment, validerFicheHotel } from "./hotel-enrich";
-import { mergeHotelProfile, sniffHotelImage, verifyHotelProfile, type HotelProfile } from "./hotel-profile";
-import { emptyHotelWebFacts } from "./hotel-web";
+import {
+  HOTEL_PHOTO_BACKFILL_CONFIRM,
+  corrigerFicheHotel,
+  detecterFichesVerifieesSansPhoto,
+  hotelBackfillLine,
+  hotelPhotoBackfillDecision,
+  planHotelBackfill,
+  planVerifiedHotelPhotoBackfill,
+  runHotelEnrichment,
+  validerFicheHotel,
+  verifiedHotelPhotoBackfillBlocked,
+} from "./hotel-enrich";
+import { mergeHotelProfile, sniffHotelImage, splitHotelKey, verifyHotelProfile, type HotelProfile } from "./hotel-profile";
+import { emptyHotelWebFacts, hotelCacheKey, hotelCityKey, hotelNameKey } from "./hotel-web";
 
 const DESCRIPTION =
   "Palace au cœur de Paris, face à la place Vendôme, avec un salon et un jardin intérieur.";
 
-function jpeg() {
+function jpeg(width = 1200, height = 800) {
   const bytes = new Uint8Array(64);
   bytes[0] = 0xff;
   bytes[1] = 0xd8;
   bytes[2] = 0xff;
-  bytes[3] = 0xd9;
+  bytes[3] = 0xc0;
+  bytes[4] = 0x00;
+  bytes[5] = 11;
+  bytes[6] = 8;
+  bytes[7] = (height >> 8) & 255;
+  bytes[8] = height & 255;
+  bytes[9] = (width >> 8) & 255;
+  bytes[10] = width & 255;
+  bytes[11] = 1;
+  bytes[15] = 0xff;
+  bytes[16] = 0xd9;
   return bytes;
 }
 
@@ -39,6 +60,10 @@ function memoryAdmin(tables: Record<string, Record<string, unknown>[]>) {
       ilike(col: string, pattern: string) {
         const token = pattern.replace(/%/g, "").toLowerCase();
         filters.push((row) => String(row[col] || "").toLowerCase().includes(token));
+        return api;
+      },
+      in(col: string, values: unknown[]) {
+        filters.push((row) => values.includes(row[col]));
         return api;
       },
       contains(col: string, value: Record<string, unknown>) {
@@ -284,6 +309,105 @@ test("le fournisseur Little Emperors ne suffit pas, le catalogue oui", async () 
     },
   });
   assert.equal(byId.statut, "ignore");
+});
+
+test("valider une fiche sans photo prend les images du site officiel et ne montre pas la carte", async () => {
+  const html = '<img src="https://www.ritzparis.com/wp-content/uploads/2026/07/facade.png" alt="Façade"><img src="https://www.ritzparis.com/wp-content/uploads/logo.png">';
+  const admin = memoryAdmin({
+    crm_booking_items: [card({ hotel_name: "Ritz", city: "Paris", visible_to_client: false, website: "https://www.ritzparis.com/" })],
+    crm_hotel_profiles: [{ ...fullProfile, photos: [], status: "auto" }],
+    crm_ratehawk_hotels: [],
+  });
+  const result = await validerFicheHotel(admin as unknown as SupabaseClient, "carte-1", {
+    supabaseUrl: "https://proj.supabase.co",
+    fetchImpl: async (input) => {
+      const url = String(input);
+      if (url.includes(".png")) return new Response(jpeg(), { status: 200 });
+      return new Response(html, { status: 200 });
+    },
+  });
+  assert.equal(result.ok, true);
+  assert.equal(result.fiche?.statut, "verified");
+  assert.equal(result.fiche?.raison_photos, "");
+  assert.equal(result.fiche?.photos.length, 1);
+  assert.match(result.fiche?.photos[0]?.url || "", /hotel-photos/);
+  assert.equal(result.fiche?.photos[0]?.source, "site");
+  const saved = savedDetails(admin);
+  assert.equal(saved.visible_to_client, false);
+  assert.equal(saved.hotel_profile_status, "verified");
+  const photos = saved.photos as { url: string }[];
+  assert.equal(photos.length, 1);
+  assert.match(photos[0].url, /hotel-photos/);
+});
+
+test("valider sans photo avertit l’agent et ne montre pas la carte", async () => {
+  const admin = memoryAdmin({
+    crm_booking_items: [card({ hotel_name: "Ritz", city: "Paris", visible_to_client: false, website: "https://www.ritzparis.com/" })],
+    crm_hotel_profiles: [{ ...fullProfile, photos: [], status: "auto" }],
+    crm_ratehawk_hotels: [],
+  });
+  const result = await validerFicheHotel(admin as unknown as SupabaseClient, "carte-1", {
+    supabaseUrl: "https://proj.supabase.co",
+    fetchImpl: async () => new Response("", { status: 404 }),
+  });
+  assert.equal(result.ok, true);
+  assert.equal(result.fiche?.statut, "verified");
+  assert.equal(result.fiche?.photos.length, 0);
+  assert.match(result.avertissement || "", /Aucune photo/);
+  assert.match(result.message, /sans photo/);
+  assert.match(result.message, /Aucun message/);
+  assert.match(result.message, /visibilité/);
+  const saved = savedDetails(admin);
+  assert.equal(saved.visible_to_client, false);
+  assert.equal(saved.hotel_profile_status, "verified");
+});
+
+test("le rattrapage des fiches vérifiées sans photo n’écrit en production qu’avec la phrase exacte", () => {
+  assert.equal(verifiedHotelPhotoBackfillBlocked({ supabaseUrl: "https://fsmfozxgujskluxakeoq.supabase.co" }), "base de production");
+  assert.equal(verifiedHotelPhotoBackfillBlocked({ siteUrl: "https://travelba.fr" }), "site de production");
+  assert.equal(verifiedHotelPhotoBackfillBlocked({ vercelEnv: "production" }), "environnement de production");
+  assert.equal(verifiedHotelPhotoBackfillBlocked({ supabaseUrl: "https://exemple.supabase.co", siteUrl: "http://localhost:3000" }), "");
+  const prod = { write: true, siteUrl: "https://travelba.fr", supabaseUrl: "https://fsmfozxgujskluxakeoq.supabase.co" };
+  assert.equal(hotelPhotoBackfillDecision({ ...prod, confirm: "" }).ecrire, false);
+  assert.equal(hotelPhotoBackfillDecision({ ...prod, confirm: "oui" }).ecrire, false);
+  assert.equal(hotelPhotoBackfillDecision({ ...prod, write: false, confirm: HOTEL_PHOTO_BACKFILL_CONFIRM }).ecrire, false);
+  assert.equal(hotelPhotoBackfillDecision({ ...prod, confirm: HOTEL_PHOTO_BACKFILL_CONFIRM }).ecrire, true);
+  assert.equal(
+    hotelPhotoBackfillDecision({ write: true, confirm: "", supabaseUrl: "https://exemple.supabase.co" }).ecrire,
+    true
+  );
+  assert.deepEqual(
+    planVerifiedHotelPhotoBackfill([
+      { hotel_name: "AWA Holbox", city: "Isla Holbox", status: "verified", website: "https://www.awaholbox.com/", photos: [] },
+      {
+        hotel_name: "Ritz",
+        city: "Paris",
+        status: "verified",
+        photos: [{ url: "https://proj.supabase.co/storage/v1/object/public/hotel-photos/ritz/a.jpg" }],
+      },
+      { hotel_name: "Vide", city: "Lyon", status: "auto", photos: [] },
+    ]).map((line) => line.nom),
+    ["AWA Holbox"]
+  );
+});
+
+test("le contrôle lit les fiches vérifiées sans photo et ignore les autres", async () => {
+  const admin = memoryAdmin({
+    crm_hotel_profiles: [
+      { hotel_name: "AWA Holbox", city: "Isla Holbox", status: "verified", website: "https://www.awaholbox.com/", photos: [] },
+      {
+        hotel_name: "Ritz",
+        city: "Paris",
+        status: "verified",
+        photos: [{ url: "https://proj.supabase.co/storage/v1/object/public/hotel-photos/ritz/a.jpg" }],
+      },
+      { hotel_name: "Vide", city: "Lyon", status: "auto", photos: [] },
+    ],
+  });
+  const found = await detecterFichesVerifieesSansPhoto(admin as unknown as SupabaseClient);
+  assert.equal(found.erreur, "");
+  assert.equal(found.nombre, 1);
+  assert.equal(found.fiches[0]?.nom, "AWA Holbox");
 });
 
 test("valider la fiche ne publie pas la carte et ne prépare aucun envoi", async () => {
@@ -644,4 +768,143 @@ test("une carte sans ville est cherchée par le nom seul", async () => {
   assert.match(prompt, /Kyriad Blois Nord/);
   assert.match(prompt, /inconnue/);
   assert.match(prompt, /nom seul/);
+});
+
+test("corrige les réservations et valide la fiche sans montrer la carte", async () => {
+  const parts = splitHotelKey(hotelCacheKey("Dolce by Wyndham Versailles", "Versailles"));
+  assert.ok(parts);
+  const admin = memoryAdmin({
+    crm_booking_items: [
+      card(
+        {
+          hotel_name: "Dolce by Wyndham Versailles",
+          city: "Versailles",
+          country: "France",
+          visible_to_client: true,
+          needs_review: true,
+          review_reason: "Infos hôtel trouvées par recherche web",
+        },
+        { id: "carte-dolce", booking_id: "11111111-1111-4111-8111-111111111111" }
+      ),
+    ],
+    crm_hotel_profiles: [
+      {
+        ...fullProfile,
+        id: "fiche-dolce",
+        name_key: parts.name_key,
+        city_key: parts.city_key,
+        hotel_name: "Dolce by Wyndham Versailles",
+        city: "Versailles",
+      },
+    ],
+  });
+  const refused = await corrigerFicheHotel(admin as unknown as SupabaseClient, {
+    dossier_id: "11111111-1111-4111-8111-111111111111",
+    carte_id: "carte-dolce",
+    contacts: [{ role: "réservations", email: "pas-un-email", telephone: "+33 1 73 95 60 00" }],
+    valider: true,
+  });
+  assert.equal(refused.ok, false);
+  assert.equal(admin.tables.crm_hotel_profiles[0]?.status, "auto");
+
+  const result = await corrigerFicheHotel(admin as unknown as SupabaseClient, {
+    dossier_id: "11111111-1111-4111-8111-111111111111",
+    carte_id: "carte-dolce",
+    contacts: [
+      { role: "réservations", email: "reservations@dolcehotelversailles.com", telephone: "+33 1 73 95 60 00" },
+    ],
+    valider: true,
+  });
+  assert.equal(result.ok, true);
+  assert.match(result.message, /Aucun message/);
+  assert.match(result.message, /visibilité/);
+  assert.equal(result.fiche?.statut, "verified");
+  assert.equal(result.fiche?.contacts.reservations.email, "reservations@dolcehotelversailles.com");
+  assert.equal(result.fiche?.contacts.reservations.phone, "+33173956000");
+  assert.equal(result.fiche?.contacts.reservations.email_status, "verifie");
+  assert.equal(result.fiche?.contacts.reception.email, "desk@ritzparis.com");
+  const saved = admin.tables.crm_booking_items[0];
+  const details = saved?.details as Record<string, unknown>;
+  assert.equal(details.visible_to_client, true);
+  assert.equal(details.hotel_profile_status, "verified");
+  assert.equal("needs_review" in details, false);
+  assert.equal(admin.updates.every((update) => update.values.visible_to_client === undefined), true);
+
+  const elsewhere = await corrigerFicheHotel(admin as unknown as SupabaseClient, {
+    dossier_id: "22222222-2222-4222-8222-222222222222",
+    carte_id: "carte-dolce",
+    valider: true,
+  });
+  assert.equal(elsewhere.ok, false);
+
+  const byId = await corrigerFicheHotel(admin as unknown as SupabaseClient, {
+    fiche_id: "fiche-dolce",
+    contacts: { reception: { telephone: "+33 1 73 95 60 00" } },
+  });
+  assert.equal(byId.ok, true);
+  assert.equal(byId.fiche?.contacts.reception.phone, "+33173956000");
+  assert.equal(byId.validee, true);
+});
+
+test("forcer_photos remplace une photo trop petite sur la carte et la fiche", async () => {
+  const nameKey = hotelNameKey("Dan Carmel");
+  const cityKey = hotelCityKey("Haifa");
+  const smallUrl = "https://proj.supabase.co/storage/v1/object/public/hotel-photos/dan-carmel/small.jpg";
+  const admin = memoryAdmin({
+    crm_booking_items: [
+      card(
+        {
+          hotel_name: "Dan Carmel",
+          city: "Haifa",
+          le_hotel_id: 501,
+          photos: [{ url: smallUrl, thumb: smallUrl, caption: "bandeau", kind: "hotel" }],
+        },
+        { supplier: "Little Emperors", title: "Dan Carmel" }
+      ),
+    ],
+    crm_le_hotels: [{ le_hotel_id: 501, hotel_name: "Dan Carmel", city: "Haifa", country: "Israel" }],
+    crm_hotel_contacts: [],
+    crm_hotel_profiles: [
+      {
+        ...fullProfile,
+        id: "fiche-dan",
+        name_key: nameKey,
+        city_key: cityKey,
+        hotel_name: "Dan Carmel",
+        city: "Haifa",
+        photos: [{ path: "dan-carmel/small.jpg", url: smallUrl, caption: "bandeau" }],
+      },
+    ],
+  });
+  const payload = {
+    ...lePayload(501, "Dan Carmel"),
+    images_gallery: [
+      { image_url: "https://d13bre0qp8legl.cloudfront.net/small.jpg", description: "Lobby" },
+      { image_url: "https://d13bre0qp8legl.cloudfront.net/large.jpg", description: "Façade" },
+    ],
+  };
+  const result = await runHotelEnrichment(admin as unknown as SupabaseClient, "carte-1", {
+    forcePhotos: true,
+    env: { NEXT_PUBLIC_SUPABASE_URL: "https://proj.supabase.co" },
+    fetchImpl: async (input) => {
+      const url = String(input);
+      if (url.includes("/hotels/501")) return new Response(JSON.stringify(payload), { status: 200 });
+      if (url.endsWith("/small.jpg")) return new Response(jpeg(640, 240), { status: 200 });
+      if (url.endsWith("/large.jpg")) return new Response(jpeg(1400, 900), { status: 200 });
+      return new Response("{}", { status: 404 });
+    },
+  });
+  assert.equal(result.statut, "complete");
+  assert.equal(result.rempli.includes("photos"), true);
+  const photos = savedDetails(admin).photos as { url: string; caption: string }[];
+  assert.equal(photos.length, 1);
+  assert.match(photos[0].url, /hotel-photos/);
+  assert.equal(photos[0].caption, "Façade");
+  assert.equal(photos[0].url.includes("small"), false);
+  const fiche = admin.tables.crm_hotel_profiles[0];
+  const fichePhotos = fiche.photos as { caption: string; url: string }[];
+  assert.equal(fichePhotos.length, 1);
+  assert.equal(fichePhotos[0].caption, "Façade");
+  assert.match(fichePhotos[0].url, /hotel-photos/);
+  assert.equal(savedDetails(admin).visible_to_client, undefined);
 });

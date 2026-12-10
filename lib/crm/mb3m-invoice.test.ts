@@ -1,7 +1,8 @@
 import assert from "node:assert/strict";
 import { afterEach, describe, it } from "node:test";
-import { mb3mLineSignature } from "./mb3m-account";
+import { mb3mInvoiceAction, mb3mLineSignature, mb3mPieceTransactionIds, mb3mUnbilledLines } from "./mb3m-account";
 import { mb3mSoapLines } from "./mb3m-conform";
+import type { TripCost } from "./trip-costs";
 import { Mb3mError, MB3M_CREDIT_NOTE_REFUSAL, linesXml, mb3mAddInvoice, mb3mCancelInvoice, mb3mFindPiece, mb3mReadLettrage } from "./mb3m";
 import {
   buildMb3mInvoiceContext,
@@ -9,6 +10,7 @@ import {
   mb3mInvoiceLine,
   mb3mLettrageWarning,
   mb3mReplacementHold,
+  mb3mStoreErrorMessage,
   reissueMb3mInvoice,
   runMb3mInvoice,
   storeMb3mPdf,
@@ -213,6 +215,227 @@ function blankPiece(patch: Partial<Mb3mStoredPiece> = {}): Mb3mStoredPiece {
     ...patch,
   };
 }
+
+const hotelItemId = "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb";
+
+function pliantCost(amountEur: number, patch: Partial<TripCost> = {}): TripCost {
+  return {
+    id: "cost-1",
+    bookingId,
+    bookingItemId: hotelItemId,
+    source: "pliant",
+    sourceId: "pliant-1",
+    amountEur,
+    originalAmount: amountEur,
+    originalCurrency: "EUR",
+    supplier: "Sporthotel Victoria",
+    occurredOn: "2026-12-01",
+    instrument: "pliant_card",
+    instrumentDetail: "4242",
+    ...patch,
+  };
+}
+
+function gstaadContext(input: { sale?: number; details?: Record<string, unknown>; costs?: TripCost[] }) {
+  const sale = input.sale ?? 4320;
+  return buildMb3mInvoiceContext({
+    booking: booking({ reference: "TB-2026-0280", destination: "Gstaad", title: "Gstaad" }),
+    items: [
+      {
+        id: hotelItemId,
+        kind: "hotel",
+        title: "Sporthotel Victoria Gstaad",
+        amount: sale,
+        lifecycle: "active",
+        supplier: "Sporthotel Victoria",
+        details: input.details ?? {},
+      },
+    ],
+    travelers: [{ first_name: "Ada", last_name: "Lovelace" }],
+    payer: payer(),
+    companies: [],
+    costs: input.costs,
+    charges: [
+      {
+        id: "hotel-debit",
+        direction: "debit",
+        status: "posted",
+        currency: "EUR",
+        amount: sale,
+        label: "Sporthotel Victoria Gstaad",
+        external_id: `booking:${bookingId}:item:${hotelItemId}`,
+        booking_id: bookingId,
+      },
+    ],
+  });
+}
+
+function sentHotel(ctx: Mb3mInvoiceContext) {
+  const line = ctx.lines.find((row) => row.transactionId === "hotel-debit");
+  if (!line) throw new Error("ligne hôtel absente");
+  const soap = mb3mSoapLines(ctx.lines, 0.01).find((row) => row.label.includes("Sporthotel"));
+  if (!soap) throw new Error("ligne hôtel non envoyée");
+  return { account: line, soap };
+}
+
+describe("net provisoire MB3M", () => {
+  it("sans débit pointé, le prix d’achat saisi fait le net : 4 006,11 et marge 313,89", () => {
+    arm();
+    const { account, soap } = sentHotel(
+      gstaadContext({
+        details: { supplier_net: 3639.6, supplier_currency: "CHF", supplier_net_eur: 4006.11 },
+      })
+    );
+    assert.equal(account.activityId, 7);
+    assert.equal(account.customCode ?? null, null);
+    assert.equal(account.margin, 313.89);
+    assert.equal(soap.netPriceUnit, 4006.11);
+    assert.equal(soap.netPriceTotal, 4006.11);
+    assert.equal(soap.marginUnit, 313.89);
+    assert.equal(Math.round(((soap.netPriceUnit || 0) + (soap.marginUnit || 0)) * 100) / 100, 4320);
+    assert.equal(soap.note ?? null, null);
+  });
+
+  it("un débit pointé plus haut que le prix d’achat l’emporte", () => {
+    arm();
+    const { soap } = sentHotel(
+      gstaadContext({
+        details: { supplier_net_eur: 4006.11 },
+        costs: [pliantCost(1800, { id: "cost-a", sourceId: "pliant-a" }), pliantCost(2400, { id: "cost-b", sourceId: "pliant-b" })],
+      })
+    );
+    assert.equal(soap.netPriceUnit, 4200);
+    assert.equal(soap.marginUnit, 120);
+  });
+
+  it("un débit pointé plus bas que le prix d’achat laisse le prix d’achat", () => {
+    arm();
+    const { soap } = sentHotel(
+      gstaadContext({
+        details: { supplier_net_eur: 4006.11 },
+        costs: [pliantCost(1800, { id: "cost-a", sourceId: "pliant-a" }), pliantCost(1800, { id: "cost-b", sourceId: "pliant-b" })],
+      })
+    );
+    assert.equal(soap.netPriceUnit, 4006.11);
+    assert.equal(soap.marginUnit, 313.89);
+  });
+
+  it("ni débit ni prix d’achat : plancher 0,01", () => {
+    arm();
+    const { account, soap } = sentHotel(gstaadContext({ details: { supplier_net: 3639.6, supplier_currency: "CHF" } }));
+    assert.equal(account.margin, 4320);
+    assert.equal(soap.netPriceUnit, 0.01);
+    assert.equal(soap.marginUnit, 4319.99);
+    assert.equal(Math.round(((soap.netPriceUnit || 0) + (soap.marginUnit || 0)) * 100) / 100, 4320);
+  });
+
+  it("vol, train et transfert lisent le prix d’achat en euros déjà saisi", () => {
+    arm();
+    const ctx = buildMb3mInvoiceContext({
+      booking: booking({ reference: "TB-2026-0280" }),
+      items: [
+        {
+          id: "flight-1",
+          kind: "flight",
+          title: "Paris → Genève",
+          amount: 400,
+          lifecycle: "active",
+          supplier: "Air France",
+          details: { airline: "Air France", airline_iata: "AF", flight_number: "AF 123", document_amount: 198, document_currency: "EUR" },
+        },
+        {
+          id: "rail-1",
+          kind: "rail",
+          title: "Paris → Gstaad",
+          amount: 120,
+          lifecycle: "active",
+          supplier: "SNCF",
+          details: { supplier_net: 80, supplier_currency: "EUR" },
+        },
+        {
+          id: "transfer-1",
+          kind: "transfer",
+          title: "Transfert gare",
+          amount: 90,
+          lifecycle: "active",
+          supplier: "Transfert",
+          details: { document_amount: "70" },
+        },
+      ],
+      travelers: [{ first_name: "Ada", last_name: "Lovelace" }],
+      payer: payer(),
+      companies: [],
+      charges: [
+        {
+          id: "flight-debit",
+          direction: "debit",
+          status: "posted",
+          currency: "EUR",
+          amount: 400,
+          label: "Vol Air France",
+          external_id: `booking:${bookingId}:item:flight-1`,
+          booking_id: bookingId,
+        },
+        {
+          id: "rail-debit",
+          direction: "debit",
+          status: "posted",
+          currency: "EUR",
+          amount: 120,
+          label: "Train SNCF",
+          external_id: `booking:${bookingId}:item:rail-1`,
+          booking_id: bookingId,
+        },
+        {
+          id: "transfer-debit",
+          direction: "debit",
+          status: "posted",
+          currency: "EUR",
+          amount: 90,
+          label: "Transfert gare",
+          external_id: `booking:${bookingId}:item:transfer-1`,
+          booking_id: bookingId,
+        },
+      ],
+    });
+    const netOf = (id: string) => {
+      const line = ctx.lines.find((row) => row.transactionId === id);
+      if (!line) throw new Error(id);
+      return mb3mInvoiceLine(line);
+    };
+    assert.equal(netOf("flight-debit").netPriceUnit, 198);
+    assert.equal(netOf("flight-debit").marginUnit, 202);
+    assert.equal(netOf("rail-debit").netPriceUnit, 80);
+    assert.equal(netOf("rail-debit").marginUnit, 40);
+    assert.equal(netOf("transfer-debit").netPriceUnit, 70);
+    assert.equal(netOf("transfer-debit").marginUnit, 20);
+  });
+
+  it("une autorisation en attente ne remplace pas le prix d’achat", () => {
+    arm();
+    const { soap } = sentHotel(
+      gstaadContext({
+        details: { supplier_net_eur: 4006.11 },
+        costs: [pliantCost(5000, { state: "pending" })],
+      })
+    );
+    assert.equal(soap.netPriceUnit, 4006.11);
+    assert.equal(soap.marginUnit, 313.89);
+  });
+
+  it("un débit pointé plus haut que le net provisoire change la signature et remplace la pro forma ouverte", () => {
+    arm();
+    const provisional = gstaadContext({ details: { supplier_net_eur: 4006.11 } });
+    const higher = gstaadContext({ details: { supplier_net_eur: 4006.11 }, costs: [pliantCost(4200)] });
+    const lower = gstaadContext({ details: { supplier_net_eur: 4006.11 }, costs: [pliantCost(3500)] });
+    const same = gstaadContext({ details: { supplier_net_eur: 4006.11 }, costs: [pliantCost(4006.11)] });
+    assert.equal(mb3mInvoiceAction(provisional.lines, higher.lines), "replace");
+    assert.notEqual(mb3mLineSignature(provisional.lines), mb3mLineSignature(higher.lines));
+    assert.equal(mb3mInvoiceAction(provisional.lines, lower.lines), "keep");
+    assert.equal(mb3mLineSignature(provisional.lines), mb3mLineSignature(lower.lines));
+    assert.equal(mb3mInvoiceAction(provisional.lines, same.lines), "keep");
+  });
+});
 
 describe("facture MB3M", () => {
   it("prépare une ligne par dépense déjà au grand livre", () => {
@@ -1078,6 +1301,168 @@ describe("facture MB3M", () => {
     assert.equal(result.replaced, false);
     assert.equal(added, 0);
     assert.equal(cancelled, 0);
+  });
+
+  it("relance le lettrage sur la pro forma 2297 sans en créer une autre", async () => {
+    const lines = context().lines;
+    const open = blankPiece({
+      customerUid: "customer-uid",
+      folderId: "01-0002027",
+      folderUid: "folder-uid",
+      pieceNumber: "2297",
+      amount: 2327.09,
+      signature: mb3mLineSignature(lines),
+      transactionIds: lines.map((line) => line.transactionId),
+    });
+    let added = 0;
+    const payments: string[] = [];
+    const result = await runMb3mInvoice(context(), {
+      now: () => Date.now(),
+      claim: async () => ({ piece: { ...open }, created: false, owned: true }),
+      save: async () => undefined,
+      remove: async () => undefined,
+      savePerson: async () => ({ uid: "customer-uid", partnerId: "11111111222243" }),
+      saveCompany: async () => {
+        throw new Error("fiche société");
+      },
+      saveFolder: async () => ({ id: "01-0002027", uid: "folder-uid" }),
+      addInvoice: async () => {
+        added += 1;
+        return { number: "2298", uid: "autre" };
+      },
+      findPiece: async () => "open",
+      cancelInvoice: async () => {
+        throw new Error("ne pas annuler");
+      },
+      renderPiece: async () => ({ bytes: Buffer.from("%PDF-1.4") }),
+      putPdf: async () => "doc-1",
+      recordPayments: async (input) => {
+        payments.push(input.invoiceNumber);
+        return [];
+      },
+    });
+    assert.equal(result.number, "2297");
+    assert.equal(result.created, false);
+    assert.equal(result.replaced, false);
+    assert.equal(added, 0);
+    assert.deepEqual(payments, ["2297"]);
+  });
+
+  it("une pro forma barrée est absente : nouvelle pièce, sans annuler ni effacer l’ancienne", async () => {
+    const lines = context().lines;
+    const barred = blankPiece({
+      customerUid: "customer-uid",
+      folderId: "01-0002027",
+      folderUid: "folder-uid",
+      pieceNumber: "2291",
+      amount: 2339.59,
+      signature: mb3mLineSignature(lines),
+      transactionIds: lines.map((line) => line.transactionId),
+    });
+    let removed = 0;
+    let cancelled = 0;
+    const payments: string[] = [];
+    const saved: string[] = [];
+    const result = await runMb3mInvoice(context(), {
+      now: () => Date.now(),
+      claim: async () => ({ piece: { ...barred }, created: false, owned: true }),
+      save: async (_id, patch) => {
+        if (patch.pieceNumber) saved.push(patch.pieceNumber);
+      },
+      remove: async () => {
+        removed += 1;
+      },
+      savePerson: async () => ({ uid: "customer-uid", partnerId: "11111111222243" }),
+      saveCompany: async () => {
+        throw new Error("fiche société");
+      },
+      saveFolder: async () => ({ id: "01-0002027", uid: "folder-uid" }),
+      addInvoice: async () => ({ number: "2300", uid: "nouvelle" }),
+      findPiece: async () => "missing",
+      cancelInvoice: async () => {
+        cancelled += 1;
+      },
+      renderPiece: async () => ({ bytes: Buffer.from("%PDF-1.4") }),
+      putPdf: async () => "doc-1",
+      recordPayments: async (input) => {
+        payments.push(input.invoiceNumber);
+        return [];
+      },
+    });
+    assert.equal(result.number, "2300");
+    assert.equal(result.created, false);
+    assert.deepEqual(saved, ["2300"]);
+    assert.deepEqual(payments, ["2300"]);
+    assert.equal(cancelled, 0);
+    assert.equal(removed, 0);
+  });
+
+  it("envoie la remise négative et n’écrit pas son identifiant dans les uuid", async () => {
+    const hotel = "6bf6dead-a7aa-4cbc-9ca1-2633e0af87cb";
+    const discount = "discount:ca3332b9-8190-48ac-9610-5b72b18ed95f";
+    const lines = [
+      { transactionId: hotel, label: "Vol YM6NIK", amount: 1000, activityId: 22, margin: 999.99 },
+      {
+        transactionId: discount,
+        label: "Ajustement de la commission d'agence",
+        amount: -12.5,
+        activityId: null,
+        customCode: "4" as const,
+      },
+    ];
+    const open = blankPiece({
+      customerUid: "customer-uid",
+      folderId: "01-0002027",
+      folderUid: "folder-uid",
+      pieceNumber: "2291",
+      amount: 2339.59,
+    });
+    let storedIds: string[] | null = null;
+    let sent: { label: string; netPriceTotal: number; type?: string }[] = [];
+    await runMb3mInvoice(context({ lines, amount: 987.5 }), {
+      now: () => Date.now(),
+      claim: async () => ({ piece: { ...open }, created: false, owned: true }),
+      save: async (_id, patch) => {
+        if (patch.transactionIds) storedIds = patch.transactionIds;
+      },
+      remove: async () => undefined,
+      savePerson: async () => ({ uid: "customer-uid", partnerId: "11111111222243" }),
+      saveCompany: async () => {
+        throw new Error("fiche société");
+      },
+      saveFolder: async () => ({ id: "01-0002027", uid: "folder-uid" }),
+      addInvoice: async (input) => {
+        sent = input.lines.map((line) => ({
+          label: line.label,
+          netPriceTotal: line.netPriceTotal,
+          type: line.type,
+        }));
+        return { number: "2301", uid: "nouvelle" };
+      },
+      findPiece: async () => "missing",
+      cancelInvoice: async () => {
+        throw new Error("ne pas annuler");
+      },
+      renderPiece: async () => ({ bytes: Buffer.from("%PDF-1.4") }),
+      putPdf: async () => "doc-1",
+      recordPayments: async () => [],
+    });
+    assert.deepEqual(storedIds, [hotel]);
+    assert.equal(mb3mPieceTransactionIds([hotel, discount, "remise-commerciale"]).join(","), hotel);
+    assert.equal(sent.some((line) => line.type === "Custom" && line.netPriceTotal === -12.5), true);
+    assert.equal(sent.some((line) => line.label === "Vol YM6NIK" && line.netPriceTotal === 0.01), true);
+    const stillThere = mb3mUnbilledLines(lines, {
+      transactionIds: [hotel],
+      lines: sent.map((line) => ({ type: line.type, netPriceTotal: line.netPriceTotal })),
+    });
+    assert.equal(stillThere.length, 0);
+    assert.match(
+      mb3mStoreErrorMessage(
+        { message: 'invalid input syntax for type uuid: "discount:ca3332b9-8190-48ac-9610-5b72b18ed95f"' },
+        "La facture n’a pas pu être enregistrée."
+      ),
+      /invalid input syntax for type uuid/
+    );
   });
 
   it("facture imprimée sans nouvelle ligne : n’échoue pas et envoie les règlements en attente", async () => {

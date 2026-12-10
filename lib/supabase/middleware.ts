@@ -32,6 +32,7 @@ import {
   isOnboardingReplay,
   needsClientOnboarding,
 } from "@/lib/crm/session";
+import { applyAdminReturn, adminReturnTarget } from "@/lib/crm/admin-return";
 import { isNativeAppUserAgent } from "@/lib/crm/native-portal";
 import { publicSupabaseEnv } from "@/lib/supabase/env";
 import { readVerifiedUser } from "@/lib/crm/verified-user";
@@ -144,6 +145,12 @@ export async function updateSession(request: NextRequest) {
   }
 
   if (isAdmin) {
+    if (user && showPasswordSetup) {
+      const url = request.nextUrl.clone();
+      url.pathname = SET_PASSWORD_PATH;
+      url.search = "";
+      return seal(NextResponse.redirect(url));
+    }
     if (user && partner) {
       const dest = partnerAdminDestination(pathname);
       if (dest) {
@@ -165,21 +172,19 @@ export async function updateSession(request: NextRequest) {
     if (!user && !isAdminLogin) {
       const url = request.nextUrl.clone();
       url.pathname = "/admin/login";
-      url.searchParams.set("next", pathname);
+      url.search = "";
       if (pathname === "/admin/little-emperors" || pathname.startsWith("/admin/little-emperors/")) {
         url.searchParams.set("espace", "myler");
       }
+      url.searchParams.set("next", adminReturnTarget(pathname, request.nextUrl.search));
       return seal(NextResponse.redirect(url));
     }
     if (user && isAdminLogin) {
       if (!staff) return seal(supabaseResponse);
       const url = request.nextUrl.clone();
-      const next = request.nextUrl.searchParams.get("next");
-      url.pathname =
-        next && next.startsWith("/admin") && !next.startsWith("/admin/login")
-          ? next
-          : "/admin";
-      url.search = "";
+      const dest = applyAdminReturn(request.nextUrl.searchParams.get("next"));
+      url.pathname = dest.pathname;
+      url.search = dest.search;
       return NextResponse.redirect(url);
     }
     if (user && !staff) {

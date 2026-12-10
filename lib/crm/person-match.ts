@@ -2,6 +2,7 @@ export type PersonName = {
   first_name: string | null;
   last_name: string | null;
   usage_name?: string | null;
+  birth_date?: string | null;
 };
 
 export function foldName(value: string | null | undefined) {
@@ -425,4 +426,205 @@ export function matchTravelerToParty(
   if (holderHit && companionHits.length === 0) return { kind: "holder" };
   if (!holderHit && companionHits.length === 1) return { kind: "companion", id: companionHits[0].id };
   return null;
+}
+
+/**
+ * Particules qui séparent deux noms de famille.
+ * « Garnek ep ALBILIA », « Garnek ép. Albilia », « Albilia née Garnek ».
+ */
+const FAMILY_PARTICLE = new Set(["ep", "epouse", "epse", "nee", "ne", "veuve", "vve", "dite", "dit", "born"]);
+
+/**
+ * Noms de famille comparables.
+ * Une particule donne chaque nom et les deux collés (garnek, albilia, garnekalbilia).
+ * Sans particule, chaque mot d’au moins trois lettres (Sidou, Candassamy, Maidery).
+ */
+export function splitFamilyName(value: string | null | undefined): string[] {
+  const folded = foldName(value);
+  if (!folded) return [];
+  const tokens = folded.split(" ").filter(Boolean);
+  let particle = false;
+  const kept: string[] = [];
+  for (const token of tokens) {
+    if (FAMILY_PARTICLE.has(token)) {
+      particle = true;
+      continue;
+    }
+    kept.push(token);
+  }
+  const long = kept.filter((token) => token.length >= 3);
+  const parts = long.length ? long : kept.filter((token) => token.length >= 2);
+  if (!parts.length) {
+    const compact = folded.replace(/ /g, "");
+    return compact ? [compact] : [];
+  }
+  if (particle && parts.length >= 2) return [...parts, parts.join("")];
+  return parts;
+}
+
+/** « BENJAMINMR » → Benjamin. Un vrai prénom qui finit par ces lettres (« Thomas ») reste. */
+export function stripGluedCivility(value: string | null | undefined): string | null {
+  const raw = (value || "").trim();
+  if (!raw) return null;
+  const parts = raw.split(/\s+/);
+  const last = parts[parts.length - 1] || "";
+  const folded = foldName(last).replace(/ /g, "");
+  const match = folded.match(/^(.*?)(?:miss|mstr|mrs|mme|chd|inf|mr|ms)$/);
+  if (!match) return raw;
+  const stem = match[1] || "";
+  if (stem.length < 4) return raw;
+  parts[parts.length - 1] = `${stem.charAt(0).toUpperCase()}${stem.slice(1)}`;
+  return parts.join(" ");
+}
+
+function cleanedAlertPerson(person: PersonName): PersonName {
+  return {
+    ...person,
+    first_name: stripGluedCivility(person.first_name),
+  };
+}
+
+function familyAlertTokens(person: PersonName) {
+  const out = new Set<string>();
+  for (const value of [person.last_name, person.usage_name]) {
+    for (const token of splitFamilyName(value)) out.add(token);
+  }
+  return [...out];
+}
+
+/** 1 lettre dès 4, 2 dès 7. Réservé à l’alerte : le rapprochement des fiches ne s’en sert pas. */
+function familyTokensClose(a: string, b: string) {
+  if (!a || !b) return false;
+  if (a === b) return true;
+  const span = Math.max(a.length, b.length);
+  if (span < 4) return false;
+  const distance = editDistance(a, b);
+  if (distance <= 1) return true;
+  return span >= 7 && distance <= 2;
+}
+
+function familiesAlertMatch(a: PersonName, b: PersonName) {
+  const left = familyAlertTokens(a);
+  const right = familyAlertTokens(b);
+  if (!left.length || !right.length) return false;
+  return left.some((token) => right.some((other) => familyTokensClose(token, other)));
+}
+
+/**
+ * Même personne pour décider une alerte de billet.
+ * Civilité collée, particule, nom composé. Le prénom doit correspondre.
+ * Ne pas s’en servir pour fusionner ou créer un voyageur.
+ */
+function alertNamesMatch(a: PersonName, b: PersonName) {
+  const left = cleanedAlertPerson(a);
+  const right = cleanedAlertPerson(b);
+  if (namesReferToSamePerson(left, right)) return true;
+  if (!givenNamesClose(left.first_name, right.first_name)) return false;
+  return familiesAlertMatch(left, right);
+}
+
+function knownBirthDays(variants: PersonName[]) {
+  const days: string[] = [];
+  for (const variant of variants) {
+    const day = birthDay(variant.birth_date);
+    if (day && !days.includes(day)) days.push(day);
+  }
+  return days;
+}
+
+export type TravelerNameSource = {
+  id?: string | null;
+  companion_id?: string | null;
+  is_account_holder?: boolean | null;
+  first_name?: string | null;
+  last_name?: string | null;
+  usage_name?: string | null;
+  birth_date?: string | null;
+};
+
+export type TravelerNameContext = {
+  holder?: PersonName | null;
+  companions?: (PersonName & { id: string })[];
+  identityDocs?: {
+    doc_type?: string | null;
+    companion_id?: string | null;
+    traveler_id?: string | null;
+    first_name?: string | null;
+    last_name?: string | null;
+    usage_name?: string | null;
+    birth_date?: string | null;
+  }[];
+};
+
+function pushVariant(
+  variants: PersonName[],
+  seen: Set<string>,
+  person:
+    | {
+        first_name?: string | null;
+        last_name?: string | null;
+        usage_name?: string | null;
+        birth_date?: string | null;
+      }
+    | null
+    | undefined
+) {
+  if (!person) return;
+  const first = (person.first_name || "").trim();
+  const last = (person.last_name || "").trim();
+  const usage = (person.usage_name || "").trim();
+  if (!first && !last && !usage) return;
+  const birth = birthDay(person.birth_date);
+  const key = `${foldName(first)}|${foldName(last)}|${foldName(usage)}|${birth}`;
+  if (seen.has(key)) return;
+  seen.add(key);
+  variants.push({
+    first_name: first || null,
+    last_name: last || null,
+    usage_name: usage || null,
+    ...(birth ? { birth_date: birth } : {}),
+  });
+}
+
+function identityDocForTraveler(
+  doc: NonNullable<TravelerNameContext["identityDocs"]>[number],
+  traveler: TravelerNameSource
+) {
+  const type = doc.doc_type || "passport";
+  if (type !== "passport" && type !== "id_card") return false;
+  if (doc.traveler_id && traveler.id && doc.traveler_id === traveler.id) return true;
+  if (doc.companion_id && traveler.companion_id && doc.companion_id === traveler.companion_id) return true;
+  return Boolean(traveler.is_account_holder && !doc.companion_id);
+}
+
+/**
+ * Nom du séjour, fiche compagnon ou titulaire, passeport.
+ * Chaque forme sert à l’alerte « billet manquant », pas à créer un voyageur.
+ */
+export function travelerNameVariants(traveler: TravelerNameSource, context: TravelerNameContext = {}) {
+  const variants: PersonName[] = [];
+  const seen = new Set<string>();
+  pushVariant(variants, seen, traveler);
+  if (traveler.companion_id) {
+    const companion = (context.companions || []).find((row) => row.id === traveler.companion_id);
+    pushVariant(variants, seen, companion);
+  }
+  if (traveler.is_account_holder && context.holder) pushVariant(variants, seen, context.holder);
+  for (const doc of context.identityDocs || []) {
+    if (!identityDocForTraveler(doc, traveler)) continue;
+    pushVariant(variants, seen, doc);
+  }
+  return variants;
+}
+
+/**
+ * Vrai dès qu’une variante désigne l’autre personne.
+ * Deux dates de naissance différentes écartent le rapprochement.
+ */
+export function anyVariantMatches(variants: PersonName[], other: PersonName) {
+  if (!variants.length) return false;
+  const otherDay = birthDay(other.birth_date);
+  const known = knownBirthDays(variants);
+  if (otherDay && known.length && !known.includes(otherDay)) return false;
+  return variants.some((variant) => alertNamesMatch(variant, other));
 }

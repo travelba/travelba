@@ -3,7 +3,7 @@
 import { useState } from "react";
 import { BusyBar } from "@/components/crm/BusyBar";
 import { Icon } from "@/components/crm/icons";
-import { statementFilenameFromDisposition } from "@/lib/crm/statement-filename";
+import { statementFilenameFromDisposition, statementViewHref } from "@/lib/crm/statement-filename";
 
 type Audience = "client" | "staff";
 
@@ -25,9 +25,12 @@ function saveBlob(blob: Blob, filename: string) {
 export function StatementRequest({
   endpoint = null,
   audience = "client",
+  detail = null,
 }: {
   endpoint?: string | null;
   audience?: Audience;
+  /** Précision sous le bouton. Vide : le texte du compte entier. */
+  detail?: string | null;
 }) {
   const [open, setOpen] = useState(false);
   const [busy, setBusy] = useState<"download" | "whatsapp" | null>(null);
@@ -112,8 +115,21 @@ export function StatementRequest({
     }
   }
 
+  const viewHref = endpoint ? statementViewHref(endpoint) : "";
+
   return (
     <div className="mt-2">
+      {viewHref ? (
+        <a
+          href={viewHref}
+          target="_blank"
+          rel="noopener noreferrer"
+          className="mb-2 inline-flex h-11 w-full items-center justify-center gap-1.5 rounded-full border border-[#e5e3dc] bg-white text-[12px] font-semibold uppercase tracking-[0.06em] text-[var(--admin-navy)]"
+        >
+          <Icon name="description" className="h-[18px] w-[18px] text-[#9c7c4e]" />
+          Voir le relevé
+        </a>
+      ) : null}
       <button
         type="button"
         aria-expanded={open}
@@ -132,9 +148,10 @@ export function StatementRequest({
       {open ? (
         <div className="mt-2 space-y-2 rounded-xl bg-[#faf9f6] px-3 py-3">
           <p className="text-[13px] text-muted">
-            {audience === "staff"
-              ? "Le même relevé que dans l’espace du client."
-              : "Le relevé reprend votre encours et les mouvements comptabilisés."}
+            {detail ||
+              (audience === "staff"
+                ? "Le même relevé que dans l’espace du client."
+                : "Le relevé reprend votre encours et les mouvements comptabilisés.")}
           </p>
           <button
             type="button"

@@ -51,8 +51,8 @@ export function CompanyDossierPrompt({
                   onClick={() => onChoose(dossier.id, "personal")}
                   className={
                     choices[dossier.id] === "personal"
-                      ? "rounded-full bg-[var(--admin-navy)] px-3 py-1.5 text-sm font-semibold text-white"
-                      : "rounded-full border border-[#e5e3dc] bg-white px-3 py-1.5 text-sm font-semibold text-[var(--admin-navy)]"
+                      ? "admin-tap inline-flex min-h-11 items-center rounded-full bg-[var(--admin-navy)] px-4 text-sm font-semibold text-white"
+                      : "admin-tap inline-flex min-h-11 items-center rounded-full border border-[#e5e3dc] bg-white px-4 text-sm font-semibold text-[var(--admin-navy)]"
                   }
                 >
                   Rester en particulier
@@ -65,8 +65,8 @@ export function CompanyDossierPrompt({
                     onClick={() => onChoose(dossier.id, company.key)}
                     className={
                       choices[dossier.id] === company.key
-                        ? "rounded-full bg-[var(--admin-navy)] px-3 py-1.5 text-sm font-semibold text-white"
-                        : "rounded-full border border-[#e5e3dc] bg-white px-3 py-1.5 text-sm font-semibold text-[var(--admin-navy)]"
+                        ? "admin-tap inline-flex min-h-11 items-center rounded-full bg-[var(--admin-navy)] px-4 text-sm font-semibold text-white"
+                        : "admin-tap inline-flex min-h-11 items-center rounded-full border border-[#e5e3dc] bg-white px-4 text-sm font-semibold text-[var(--admin-navy)]"
                     }
                   >
                     Passer sur {company.name || "la société"}

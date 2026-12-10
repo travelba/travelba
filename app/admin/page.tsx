@@ -18,6 +18,7 @@ import { loadDisplayedStayAmounts } from "@/lib/crm/displayed-stay";
 import { PageEyebrow, PageTitle } from "@/components/crm/ui";
 import { cachedAdminBadges } from "@/lib/crm/admin-badges";
 import { adminTodoLines } from "@/lib/crm/admin-todo";
+import { visaRelaunchTodos } from "@/lib/crm/visa-traveler-write";
 import { loadAccueilTodoCounts } from "@/lib/crm/admin-todo-load";
 import { ADMIN_ROUTES } from "@/lib/crm/admin-nav";
 import { CUSTOMER_NAME_SELECT, type CustomerNameRow } from "@/lib/crm/customer-search";
@@ -101,20 +102,26 @@ export default async function AdminHomePage() {
     places: places.arrival[row.id],
     countries: places.countries[row.id],
   }));
-  const covers = await resolveListCovers(coverRows, { geocode: false });
+  const [covers, autonomous, relaunches] = await Promise.all([
+    resolveListCovers(coverRows, { geocode: false }),
+    loadAutonomousDesk(createServiceClient()).catch(() => []),
+    visaRelaunchTodos(supabase, today).catch(() => []),
+  ]);
   console.timeEnd("[accueil] vague 2");
   after(() => {
     void resolveListCovers(coverRows).catch(() => undefined);
   });
-  const autonomous = await loadAutonomousDesk(createServiceClient()).catch(() => []);
-  const todo = adminTodoLines({
-    whatsapp: whatsappOpen.error ? 0 : whatsappOpen.count ?? 0,
-    unread: badges.whatsapp,
-    hotels: badges.hotels,
-    paymentLinks: tripTodo.paymentLinks,
-    visas: tripTodo.visas,
-    checkins: tripTodo.checkins,
-  });
+  const todo = [
+    ...adminTodoLines({
+      whatsapp: whatsappOpen.error ? 0 : whatsappOpen.count ?? 0,
+      unread: badges.whatsapp,
+      hotels: badges.hotels,
+      paymentLinks: tripTodo.paymentLinks,
+      visas: tripTodo.visas,
+      checkins: tripTodo.checkins,
+    }),
+    ...relaunches,
+  ];
   const staffFirst = (staff.full_name || "l’agence").split(" ")[0];
 
   return (

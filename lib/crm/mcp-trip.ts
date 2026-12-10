@@ -21,13 +21,20 @@ import {
 } from "@/lib/crm/bookings";
 import { toAuditRow } from "@/lib/crm/audit-events";
 import { noteCarnetAdditions } from "@/lib/crm/carnet-addition";
+import { recordAgencyJournal } from "@/lib/crm/agency-log";
 import { cardVisibilityUpdate, keptHiddenFromClient } from "@/lib/crm/carnet";
+import { restoreSupersededCard } from "@/lib/crm/item-succession";
+import { mcpActingStaff } from "@/lib/crm/mcp-auth";
+import { holdUnlessConfirmed } from "@/lib/crm/mcp-preview";
 import { resolveBillingCustomerId } from "@/lib/crm/company-role";
 import { customerEmailError, normalizeCustomerEmail } from "@/lib/crm/customer-email";
 import { addIsoDays } from "@/lib/crm/dates";
 import { resolveNationality } from "@/lib/crm/countries";
 import { companionKey, holderKey } from "@/lib/crm/household";
 import { joinConfirmationRefs, statedTicketCount } from "@/lib/crm/item-match";
+import { leRateDay, quoteForeignToEur, type LeFxQuote } from "@/lib/crm/eur-fx";
+import { LE_LEDGER_NOTE, planLeApiHotelPrice } from "@/lib/crm/le-hotel-price";
+import { journalLeRateWarning } from "@/lib/crm/le-import";
 import { leCardFill, loadLeReservation } from "@/lib/crm/mcp-le";
 import { McpReadError } from "@/lib/crm/mcp-passport";
 import { parseMoney } from "@/lib/crm/money";
@@ -1225,6 +1232,7 @@ export async function updateVol(input: Record<string, unknown>, admin?: Admin) {
   if (flag(input.effacer_avertissement, "Effacer l’avertissement")) {
     delete details.needs_review;
     delete details.review_reason;
+    delete details.review_findings;
   }
   const sold = Number("amount" in patch ? patch.amount : item.amount) > 0;
   if (input.avec_prix === true && !sold) throw new McpWriteError("Indiquez le prix de vente.");
@@ -1365,6 +1373,18 @@ function priceFromHotel(item: Record<string, unknown>, details: Record<string, u
   const dossierDevise = booking.currency || "EUR";
   const documentCurrency = detailText(details, "document_currency");
   const documentAmount = typeof details.document_amount === "number" ? details.document_amount : null;
+  const amount = typeof item.amount === "number" ? item.amount : item.amount == null ? null : Number(item.amount);
+  if (amount != null && Number.isFinite(amount) && amount > 0) {
+    const foreign = Boolean(documentCurrency && documentCurrency !== dossierDevise);
+    return {
+      amount,
+      ticketCount: null,
+      documentAmount: foreign ? documentAmount : null,
+      documentCurrency: foreign ? documentCurrency : null,
+      devise: dossierDevise,
+      amountIsTotal: false,
+    };
+  }
   if (documentCurrency && documentCurrency !== dossierDevise) {
     return {
       amount: null,
@@ -1375,7 +1395,6 @@ function priceFromHotel(item: Record<string, unknown>, details: Record<string, u
       amountIsTotal: false,
     };
   }
-  const amount = typeof item.amount === "number" ? item.amount : item.amount == null ? null : Number(item.amount);
   return {
     amount: amount != null && Number.isFinite(amount) ? amount : null,
     ticketCount: null,
@@ -1443,11 +1462,24 @@ function hotelReply(
     prix_net: net,
     devise_net: net != null ? detailText(details, "supplier_currency") : null,
     prix_net_eur: netEur,
+    ...(typeof details.fx_rate === "number"
+      ? {
+          taux: details.fx_rate,
+          taux_date: detailText(details, "fx_date"),
+          taux_source: detailText(details, "fx_source"),
+          taux_methode: detailText(details, "fx_method"),
+        }
+      : {}),
+    grand_livre: LE_LEDGER_NOTE,
   };
 }
 
-/** Corrige une carte hôtel. Le prix de vente ne change que si `prix` est indiqué. */
-export async function updateHotel(input: Record<string, unknown>, admin?: Admin) {
+/** Corrige une carte hôtel. Le prix de vente ne change que si `prix` est indiqué, ou s’il est encore vide et que `reference_le` le remplit. */
+export async function updateHotel(
+  input: Record<string, unknown>,
+  admin?: Admin,
+  deps?: { quote?: (input: { amount: number; currency: string; day: string }) => Promise<LeFxQuote> }
+) {
   const target = dossierTarget(input);
   const carteId = uuid(input.carte_id, "Carte");
   const db = client(admin);
@@ -1591,27 +1623,53 @@ export async function updateHotel(input: Record<string, unknown>, admin?: Admin)
   const prixNet = optionalMoney(input.prix_net, "Coût net");
   const prixNetEur = optionalMoney(input.prix_net_eur, "Coût net en euros");
   const deviseNet = input.devise_net == null || input.devise_net === "" ? null : currencyOf(input.devise_net);
-  const net = planSupplierNet({
-    prixNet,
-    devise: deviseNet,
-    prixNetEur,
-    leNet: fill && fill.prixNet != null ? { amount: fill.prixNet, currency: fill.deviseNet } : null,
-  });
-  if (net) {
-    if (prixNet == null && prixNetEur != null && !deviseNet && !fill?.prixNet && typeof details.supplier_net === "number") {
-      details.supplier_net_eur = prixNetEur;
-      if (detailText(details, "supplier_currency") === "EUR") details.supplier_net = prixNetEur;
-    } else {
-      const sameNet =
-        details.supplier_net === net.supplier_net && detailText(details, "supplier_currency") === net.supplier_currency;
-      details.supplier_net = net.supplier_net;
-      details.supplier_currency = net.supplier_currency;
-      if (net.supplier_net_eur != null) details.supplier_net_eur = net.supplier_net_eur;
-      else if (!sameNet) delete details.supplier_net_eur;
+  const forcePrice = flag(input.forcer_prix, "Forcer le prix");
+  const hasPrix = input.prix != null && input.prix !== "";
+  let fxWarning: string | null = null;
+  const leNet = fill && fill.prixNet != null && prixNet == null && prixNetEur == null && !deviseNet ? fill : null;
+  if (leNet && leNet.prixNet != null) {
+    const currency = (leNet.deviseNet || "EUR").trim().toUpperCase() || "EUR";
+    const day = leRateDay(leNet.reserveeLe);
+    const quote = deps?.quote
+      ? await deps.quote({ amount: leNet.prixNet, currency, day })
+      : await quoteForeignToEur(leNet.prixNet, currency, day);
+    const planned = planLeApiHotelPrice({
+      net: leNet.prixNet,
+      currency,
+      quote,
+      currentAmount: parseMoney(typeof item.amount === "number" || typeof item.amount === "string" ? item.amount : null),
+      currentDetails: details,
+      forcePrice: forcePrice && !hasPrix,
+    });
+    fxWarning = planned.warning;
+    Object.assign(details, planned.details);
+    if (!hasPrix && planned.writeAmount) patch.amount = planned.amount;
+    if (fxWarning) {
+      console.warn("[le-fx]", fxWarning);
+      await journalLeRateWarning(db, booking.id, fxWarning);
+    }
+  } else {
+    const net = planSupplierNet({
+      prixNet,
+      devise: deviseNet,
+      prixNetEur,
+      leNet: fill && fill.prixNet != null ? { amount: fill.prixNet, currency: fill.deviseNet } : null,
+    });
+    if (net) {
+      if (prixNet == null && prixNetEur != null && !deviseNet && !fill?.prixNet && typeof details.supplier_net === "number") {
+        details.supplier_net_eur = prixNetEur;
+        if (detailText(details, "supplier_currency") === "EUR") details.supplier_net = prixNetEur;
+      } else {
+        const sameNet =
+          details.supplier_net === net.supplier_net && detailText(details, "supplier_currency") === net.supplier_currency;
+        details.supplier_net = net.supplier_net;
+        details.supplier_currency = net.supplier_currency;
+        if (net.supplier_net_eur != null) details.supplier_net_eur = net.supplier_net_eur;
+        else if (!sameNet) delete details.supplier_net_eur;
+      }
     }
   }
 
-  const hasPrix = input.prix != null && input.prix !== "";
   let price = priceFromHotel(item, details, booking);
   if (hasPrix) {
     const prix = optionalMoney(input.prix, "Prix");
@@ -1628,6 +1686,7 @@ export async function updateHotel(input: Record<string, unknown>, admin?: Admin)
   if (eraseWarning) {
     delete details.needs_review;
     delete details.review_reason;
+    delete details.review_findings;
   }
   const asked = [
     "reference_le",
@@ -1661,7 +1720,8 @@ export async function updateHotel(input: Record<string, unknown>, admin?: Admin)
   if ("error" in saved) throw new McpWriteError(saved.error);
   const savedDetails =
     saved.item.details && typeof saved.item.details === "object" ? (saved.item.details as Record<string, unknown>) : details;
-  return hotelReply(saved.item, booking, hasPrix ? price : priceFromHotel(saved.item, savedDetails, booking), saved.ledgerWarning);
+  const note = [fxWarning, saved.ledgerWarning].filter(Boolean).join(" ") || null;
+  return hotelReply(saved.item, booking, hasPrix ? price : priceFromHotel(saved.item, savedDetails, booking), note);
 }
 
 /** Lève la lecture douteuse d’une carte ou de toutes les cartes marquées. Aucun message, visibilité inchangée. */
@@ -2192,6 +2252,73 @@ export async function prepareCarnetMessage(input: Record<string, unknown>, admin
     message: draft.message,
     suivi_id: draft.suivi_id,
     prestations: draft.prestations,
+  };
+}
+
+/**
+ * Remet une carte Remplacée en active. La visibilité ne change pas.
+ * Aucun message. Pas de débit tant que la carte est cachée.
+ */
+export async function retablirCarte(input: Record<string, unknown>, admin?: Admin) {
+  const db = client(admin);
+  const booking = await loadBooking(db, dossierTarget(input));
+  const carteId = uuid(input.carte_id, "Carte");
+  const { data, error } = await db
+    .from("crm_booking_items")
+    .select("id, kind, title, amount, details, lifecycle, visible_to_client")
+    .eq("id", carteId)
+    .eq("booking_id", booking.id)
+    .maybeSingle();
+  if (error || !data) throw new McpWriteError("Carte introuvable sur ce dossier.");
+  const item = data as {
+    id: string;
+    kind: string | null;
+    title: string | null;
+    amount: number | string | null;
+    details: Record<string, unknown> | null;
+    lifecycle: string | null;
+    visible_to_client: boolean | null;
+  };
+  if (item.lifecycle !== "superseded") throw new McpWriteError("Cette carte n’est pas remplacée.");
+  const raw = item.amount == null || item.amount === "" ? null : Number(item.amount);
+  const prix = itemSellingAmount({
+    kind: item.kind,
+    amount: raw != null && Number.isFinite(raw) ? raw : null,
+    details: item.details,
+  });
+  const apercu = {
+    carte_id: carteId,
+    dossier_id: booking.id,
+    reference: booking.reference,
+    titre: (item.title || "").trim() || "Carte",
+    lifecycle: "active",
+    superseded_by: null,
+    visible_to_client: item.visible_to_client === true,
+    prix,
+    notifie: false,
+    debite: false,
+  };
+  const held = holdUnlessConfirmed(input, apercu);
+  if (held) return held;
+  const restored = await restoreSupersededCard(db, { bookingId: booking.id, itemId: carteId });
+  if (!restored.ok) throw new McpWriteError(restored.message);
+  await recordAgencyJournal({
+    staffId: mcpActingStaff()?.id ?? null,
+    action: "update",
+    entityType: "dossier",
+    entityId: booking.id,
+    summary: `Carte rétablie : ${restored.titre}`.slice(0, 500),
+    path: "/api/mcp",
+  });
+  return {
+    ...apercu,
+    visible_to_client: restored.visible_to_client,
+    prix: restored.prix,
+    debite: restored.debite,
+    ...(restored.avertissement ? { avertissement: restored.avertissement } : {}),
+    ecrit: true,
+    apercu: false,
+    envoye: false,
   };
 }
 

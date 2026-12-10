@@ -116,4 +116,6 @@ test("la route Vérifié est classée et n’envoie rien", () => {
   assert.match(panel, /Marquer comme vérifiée/);
   assert.match(banner, /Tout valider/);
   assert.match(banner, /Lecture douteuse/);
+  assert.match(banner, /Valider/);
+  assert.match(banner, /Ouvrir la carte/);
 });

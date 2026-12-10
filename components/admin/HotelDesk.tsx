@@ -11,10 +11,10 @@ import { PrecheckPack } from "@/components/admin/PrecheckPack";
 import { hotelDisplayName } from "@/lib/crm/carnet";
 import { shownPersonName } from "@/lib/crm/identity";
 import { classificationStillHolds } from "@/lib/crm/hotel-courrier-board";
-import { applyHotelSalutation, bookingToken, ensureHotelMailIdentity, followUpSubject, hotelDeskChannel, hotelMailSubjectKey, hotelSendDefaults, hotelSendPeople, hotelStayChecklist, hotelThread, signHotelLetter, type DeskRosterPerson, type HotelMailPiece, type HotelThreadTurn } from "@/lib/crm/hotel-desk";
-import { applyPaymentLinkChoice, formatArrivalAmount, hotelLanguage, principalGuest } from "@/lib/crm/hotel-arrival";
+import { applyHotelSalutation, bookingToken, ensureHotelMailIdentity, followUpSubject, hotelMailSubjectKey, hotelSendDefaults, hotelSendPeople, hotelStayChecklist, hotelThread, precheckGuaranteeStored, signHotelLetter, type DeskRosterPerson, type HotelMailPiece, type HotelThreadTurn } from "@/lib/crm/hotel-desk";
+import { applyPaymentLinkChoice, bookedViaLittleEmperors, formatArrivalAmount, hotelLanguage, principalGuest } from "@/lib/crm/hotel-arrival";
 import { hotelContact } from "@/lib/crm/hotel-contact";
-import { followUpBody } from "@/lib/crm/mail-followup";
+import { followUpBody, followUpLanguage } from "@/lib/crm/mail-followup";
 import { isMylerCopyAddress, mylerAlreadyInThread, mylerRoster, partiesFromThreadRows, replyAddresses, replyDraftBody, threadPartyAddresses, type ThreadParty } from "@/lib/crm/mail-reply";
 import { precheckParty } from "@/lib/crm/hotel-precheck";
 import { HOTEL_DESK_KINDS, type CrmBookingItem, type CrmBookingTraveler, type CrmHotelMessage, type CrmHotelRequest, type CrmHotelThreadMessage, type CrmTravelDocument, type HotelDeskKind } from "@/lib/crm/types";
@@ -364,7 +364,10 @@ export function HotelDesk({
           ccRecipients={relanceParties.cc}
           subject={followUpSubject(relanceTurn.subject)}
           body={signHotelLetter(
-            ensureHotelMailIdentity(followUpBody({ body: relanceTurn.body, sentAt: relanceTurn.at }), relanceIdentity),
+            ensureHotelMailIdentity(followUpBody({ body: relanceTurn.body, sentAt: relanceTurn.at, lang: relanceIdentity.lang }), {
+              ...relanceIdentity,
+              lang: followUpLanguage({ body: relanceTurn.body, fallback: relanceIdentity.lang }),
+            }),
             signatory
           )}
           onClose={() => setRelanceKey(null)}
@@ -429,13 +432,15 @@ function HotelDeskEditor({
   const people = hotelSendPeople(item, row ? [row] : []);
   const letterLang = hotelLanguage(hotelContact(item).country);
   const initialRecipients = row ? hotelSendDefaults(item, [row]) : [];
-  const littleEmperors = Boolean(row && row.kind === "payment_link" && hotelDeskChannel(item) === "little_emperors");
+  const littleEmperors = Boolean(row && row.kind === "payment_link" && bookedViaLittleEmperors(item));
   const storedCopy = initialRecipients.filter((email) => isMylerCopyAddress(email));
   const storedTo = initialRecipients.filter((email) => !isMylerCopyAddress(email));
   const [subject, setSubject] = useState(row?.subject || "");
-  const [body, setBody] = useState(() =>
-    signHotelLetter(applyHotelSalutation(row?.body || "", letterLang, people, initialRecipients), signatory)
-  );
+  const [body, setBody] = useState(() => {
+    const saluted = applyHotelSalutation(row?.body || "", letterLang, people, initialRecipients);
+    // Un courrier déjà modifié garde le prénom écrit. Le modèle, lui, propose celui de l’agent.
+    return row?.edited ? saluted : signHotelLetter(saluted, signatory);
+  });
   const [picked, setPicked] = useState<string[] | null>(null);
   const recipients = picked ?? storedTo;
   const [copied, setCopied] = useState<string[] | null>(null);
@@ -443,6 +448,7 @@ function HotelDeskEditor({
     copied ??
     (littleEmperors && !row?.edited ? mylerRoster().map((person) => person.email) : storedCopy);
   const [chargeCard, setChargeCard] = useState(row?.card_choice === "pliant");
+  const [guaranteeCard, setGuaranteeCard] = useState(() => precheckGuaranteeStored(item.details));
   const paymentAmount =
     printedAmount && printedAmount.cents > 0
       ? formatArrivalAmount(printedAmount.cents, printedAmount.currency || "EUR")
@@ -454,7 +460,8 @@ function HotelDeskEditor({
   const [busy, setBusy] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   if (!row) return null;
-  const cardChoice = row.kind === "payment_link" ? (chargeCard ? "pliant" : null) : "pliant";
+  const cardChoice =
+    row.kind === "payment_link" ? (chargeCard ? "pliant" : null) : row.kind === "precheckin" ? (guaranteeCard ? "pliant" : null) : null;
 
   async function run(action: "save" | "send" | "skip", next = recipients, pieces = pieceIds) {
     setBusy(action);
@@ -465,6 +472,7 @@ function HotelDeskEditor({
       recipients: next,
       cc: row!.kind === "payment_link" ? copy : [],
       cardChoice,
+      carte_garantie: row!.kind === "precheckin" ? guaranteeCard : undefined,
       identityDocumentIds: row!.kind === "precheckin" ? pieces : undefined,
     });
     setBusy(null);
@@ -511,6 +519,8 @@ function HotelDeskEditor({
           hotel={hotelDisplayName(item) || item.title}
           disabled={Boolean(busy)}
           generating={busy === "card"}
+          guarantee={guaranteeCard}
+          onGuarantee={setGuaranteeCard}
           onToggle={(id) => {
             const next = pieceIds.includes(id) ? pieceIds.filter((value) => value !== id) : [...pieceIds, id];
             setPieceIds(next);
@@ -707,6 +717,7 @@ async function post(
     recipients: string[];
     cc?: string[];
     cardChoice: "pliant" | "client" | null;
+    carte_garantie?: boolean;
     identityDocumentIds?: string[];
     clientCard?: File | null;
   }
@@ -720,6 +731,7 @@ async function post(
     recipients: extra?.recipients ?? row.recipients,
     cc: extra?.cc ?? [],
     cardChoice: extra?.cardChoice ?? row.card_choice,
+    carte_garantie: extra?.carte_garantie,
     identityDocumentIds: extra?.identityDocumentIds,
   };
   const res = extra?.clientCard
@@ -735,6 +747,7 @@ async function post(
           form.set("recipients", JSON.stringify(fields.recipients));
           form.set("cc", JSON.stringify(fields.cc));
           form.set("cardChoice", fields.cardChoice || "");
+          if (typeof fields.carte_garantie === "boolean") form.set("carte_garantie", fields.carte_garantie ? "true" : "false");
           form.set("identityDocumentIds", JSON.stringify(fields.identityDocumentIds || []));
           form.set("clientCard", extra.clientCard as File);
           return form;

@@ -34,6 +34,9 @@ import {
   mb3mSaveFolder,
   mb3mChangeFolder,
   mb3mFindCustomerPayments,
+  mb3mInvoiceCustomerUid,
+  mb3mReadInvoiceCustomer,
+  mb3mReadPayment,
   mb3mFindCustomerPieces,
   mb3mLettrageFromXml,
   mb3mReadLettrage,
@@ -1044,6 +1047,20 @@ describe("état d’une pièce MB3M", () => {
       "printed"
     );
     assert.equal(mb3mPieceState(`<FolderFindPiecesResult><TotalCount>0</TotalCount></FolderFindPiecesResult>`), "missing");
+    assert.equal(
+      mb3mPieceState(
+        `<FindAllPiecesResponse><TotalCount>1</TotalCount><Piece><Identity><Number>2291</Number></Identity><Cancelled>true</Cancelled></Piece></FindAllPiecesResponse>`,
+        "2291"
+      ),
+      "missing"
+    );
+    assert.equal(
+      mb3mPieceState(
+        `<Piece><Number>2292</Number><IsPayment>true</IsPayment><IsCanceled>true</IsCanceled></Piece>`,
+        "2292"
+      ),
+      "missing"
+    );
   });
 });
 
@@ -1084,6 +1101,8 @@ describe("règlements MB3M", () => {
     assert.equal(emitted[1]?.mode, "BankTransfer");
     assert.equal(emitted[1]?.bank, "QONTO");
     assert.equal(emitted[2]?.mode, "PaymentCard");
+    assert.equal(mb3mPaymentAccount("stripe", "Règlement Particulier · Apple Pay").mode, "PaymentCard");
+    assert.equal(mb3mPaymentAccount("stripe", "Apple Pay").bank, "STRIPE");
     assert.equal(emitted[3]?.mode, "PaymentCard");
     assert.equal(emitted[4]?.mode, "Check");
     assert.equal(emitted[5]?.mode, "Cash");
@@ -1334,6 +1353,29 @@ describe("règlements MB3M", () => {
     assert.equal(rows[0]?.amount, 2767.61);
     assert.equal(rows[0]?.unmatched, 2767.61);
     assert.equal(rows[0]?.date, "2026-11-17");
+  });
+
+  it("relit un règlement par son numéro, solde compris, sans écriture", async () => {
+    arm();
+    const actions: string[] = [];
+    const payment = await mb3mReadPayment("2289", async (_url, init) => {
+      const action = String(new Headers(init?.headers).get("SOAPAction"));
+      actions.push(action);
+      const body = String(init?.body || "");
+      assert.match(body, /<Number>2289<\/Number>/);
+      assert.equal(body.includes("SavePayment"), false);
+      assert.equal(body.includes("WriteMatching"), false);
+      return new Response(
+        `<FindAllPiecesResponse><ResultCode>1</ResultCode><Piece><Amount>2339.59</Amount><Balance>1899.17</Balance><Identity><Number>2291</Number></Identity><IsPayment>false</IsPayment><Cancelled>false</Cancelled></Piece><Piece><Amount>1886.67</Amount><Balance>1886.67</Balance><DateCreation>2026-10-06T00:00:00</DateCreation><Folder><Id>01-0002027</Id></Folder><Identity><Number>2289</Number></Identity><IsPayment>true</IsPayment><RefCommand>CRM credit</RefCommand></Piece><Piece><Amount>1886.67</Amount><Balance>0</Balance><Identity><Number>2288</Number></Identity><IsPayment>false</IsPayment><Cancelled>true</Cancelled></Piece></FindAllPiecesResponse>`
+      );
+    });
+    assert.equal(payment?.number, "2289");
+    assert.equal(payment?.amount, 1886.67);
+    assert.equal(payment?.unmatched, 1886.67);
+    assert.equal(payment?.date, "2026-10-06");
+    assert.equal(payment?.folderId, "01-0002027");
+    assert.equal(actions.every((action) => action.includes("FindAllPieces")), true);
+    assert.equal(await mb3mReadPayment("pas-un-numero", async () => new Response("")), null);
   });
 
   it("reconnaît un lettrage au solde de la facture ou au reste d’un règlement du dossier", () => {
@@ -1661,5 +1703,29 @@ describe("règlements MB3M", () => {
       (error: unknown) => error instanceof Mb3mError && error.message === MB3M_CREDIT_NOTE_REFUSAL
     );
     assert.equal(sent, false);
+  });
+
+  it("lit le compte d’une facture sans rien écrire", async () => {
+    arm();
+    const uid = "88c34835-4023-4af7-b18c-7124bffe8144";
+    const xml = `<FindAllPiecesResponse><ResultCode>1</ResultCode><Piece><Customer><Identity><Uid>${uid}</Uid><Number>41</Number></Identity></Customer><Identity><Number>2296</Number><Uid>piece-2296</Uid></Identity><IsPayment>false</IsPayment><Amount>20429</Amount></Piece><Piece><Customer><Uid>autre-compte</Uid></Customer><Identity><Number>2296</Number></Identity><IsPayment>true</IsPayment></Piece></FindAllPiecesResponse>`;
+    assert.equal(mb3mInvoiceCustomerUid(xml, "002296"), uid);
+    assert.equal(
+      mb3mInvoiceCustomerUid(
+        `<FindAllPiecesResponse><Piece><Customer><Uid>${uid}</Uid></Customer><Identity><Number>2296</Number></Identity><Cancelled>true</Cancelled></Piece></FindAllPiecesResponse>`,
+        "2296"
+      ),
+      null
+    );
+    const actions: string[] = [];
+    const found = await mb3mReadInvoiceCustomer("002296", async (_url, init) => {
+      const body = String(init?.body);
+      actions.push(new Headers(init?.headers).get("SOAPAction") || "");
+      assert.match(body, /<Number>2296<\/Number>/);
+      assert.equal(/AddPieces|SavePayment|CancelInvoice|WriteMatching|<CreditNote/.test(body), false);
+      return new Response(xml);
+    });
+    assert.equal(found, uid);
+    assert.deepEqual(actions, ['"http://schemas.mb3m.fr/Partners/IFolderService/FindAllPieces"']);
   });
 });

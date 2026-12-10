@@ -364,6 +364,15 @@ export function withLiveAccueilVip<T extends LiveItem>(items: T[]): T[] {
           ...(item.details || {}),
           needs_review: true,
           review_reason: composed.error,
+          review_findings: [
+            {
+              code: "accueil",
+              reason: composed.error.endsWith(".") ? composed.error : `${composed.error}.`,
+              fields: [],
+              source: null,
+              action: "Vérifier le vol relié à cet accueil.",
+            },
+          ],
         },
       };
     }
@@ -371,6 +380,7 @@ export function withLiveAccueilVip<T extends LiveItem>(items: T[]): T[] {
     const details = { ...previous, ...composed.card.details };
     delete details.needs_review;
     delete details.review_reason;
+    delete details.review_findings;
     if (previous.client_hidden) details.client_hidden = previous.client_hidden;
     return {
       ...item,

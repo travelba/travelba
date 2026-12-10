@@ -9,9 +9,12 @@ import { McpWriteError } from "@/lib/crm/mcp-write";
 import { travelerDisplayName } from "@/lib/crm/trip-documents";
 import type { CrmBooking, CrmBookingItem, CrmBookingTraveler, CrmCompanion, CrmCustomer, CrmTravelDocument } from "@/lib/crm/types";
 import { openAcceptedVisa } from "@/lib/crm/visa-accept";
+import { chargeAddedVisaTravelers, markTravelersInProgress } from "@/lib/crm/visa-traveler-write";
 import {
+  formalityName,
   clientVisaStepLabel,
   decideVisaLaunch,
+  israelComplementFills,
   estaAnswersFrom,
   frenchPassportCount,
   parseVisaCorridor,
@@ -24,7 +27,9 @@ import {
 } from "@/lib/crm/visa-flow";
 import type { VisaCorridor } from "@/lib/crm/visa-fees";
 import { frenchPassportTrip } from "@/lib/crm/visa-trip";
+import { continueEtaIlRequest } from "@/lib/crm/eta-il-continue";
 import { createServiceClient } from "@/lib/supabase/admin";
+import { after } from "next/server";
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
@@ -79,7 +84,7 @@ export async function launchVisaForAgency(
       supabase.from("crm_travel_documents").select("doc_type, issuing_country, number").eq("customer_id", b.customer_id),
       supabase
         .from("crm_visa_requests")
-        .select("step, status, answers, accepted_at")
+        .select("step, status, answers, accepted_at, traveler_ids")
         .eq("booking_id", b.id)
         .eq("country", input.country)
         .maybeSingle(),
@@ -108,6 +113,7 @@ export async function launchVisaForAgency(
     requestedTravelerIds: input.travelerIds,
     party: party.map((row) => ({ id: row.id, nom: travelerDisplayName(row) })),
     alreadyAccepted: Boolean(priorRow?.accepted_at),
+    coveredTravelerIds: priorRow?.traveler_ids || [],
     frenchPassports: frenchPassportCount(documents as Pick<CrmTravelDocument, "doc_type" | "issuing_country" | "number">[]),
     answers,
     offerVisa: b.offer_visa === true,
@@ -117,6 +123,54 @@ export async function launchVisaForAgency(
   });
   if (decision.kind === "refuse") return { ok: false as const, error: decision.error };
   if (decision.kind === "preview") return { ok: true as const, launched: false as const, preview: decision.preview };
+
+  if (decision.kind === "complement") {
+    const { error } = await supabase
+      .from("crm_visa_requests")
+      .update({ traveler_ids: decision.travelerIds })
+      .eq("booking_id", b.id)
+      .eq("country", input.country);
+    if (error) return { ok: false as const, error: "Les voyageurs n’ont pas pu être ajoutés." };
+    const added = party.filter((row) => decision.addedIds.includes(row.id));
+    try {
+      await chargeAddedVisaTravelers(supabase, {
+        booking: b,
+        items: (items || []) as CrmBookingItem[],
+        travelers: party,
+        holder: customer as CrmCustomer,
+        companions: (companions || []) as CrmCompanion[],
+        added,
+      });
+      await markTravelersInProgress(supabase, {
+        bookingId: b.id,
+        customerId: b.customer_id,
+        country: input.country,
+        travelerIds: decision.addedIds,
+      });
+    } catch (err) {
+      return { ok: false as const, error: readableFailure(err) };
+    }
+    const authorName = input.author.name.trim() || "l’agence";
+    await recordAgencyJournal({
+      staffId: input.author.staffId,
+      action: "update",
+      entityType: "dossier",
+      entityId: b.id,
+      summary: `${formalityName(input.country)} : voyageurs ajoutés. Le parcours déjà lancé n’est pas réinitialisé. Le forfait ne compte que les voyageurs ajoutés.`.slice(0, 500),
+      path: input.path,
+    });
+    return {
+      ok: true as const,
+      launched: true as const,
+      complement: true as const,
+      country: input.country,
+      step: decision.step,
+      fillIsrael: israelComplementFills(input.country, decision.addedIds.length),
+      fillTravelerIds: decision.addedIds,
+      author: authorName,
+      preview: decision.preview,
+    };
+  }
 
   try {
     const stay = await openStayForVisa(supabase, b);
@@ -140,6 +194,12 @@ export async function launchVisaForAgency(
       enforceWindow: false,
       launchedBy: { staffId: input.author.staffId, name: authorName },
     });
+    await markTravelersInProgress(supabase, {
+      bookingId: b.id,
+      customerId: b.customer_id,
+      country: input.country,
+      travelerIds: decision.travelerIds,
+    });
     await recordAgencyJournal({
       staffId: input.author.staffId,
       action: "create",
@@ -152,9 +212,11 @@ export async function launchVisaForAgency(
     return {
       ok: true as const,
       launched: true as const,
+      complement: false as const,
       country: input.country,
       step: decision.step,
       fillIsrael: decision.fillIsrael,
+      fillTravelerIds: decision.travelerIds,
       author: authorName,
       preview,
     };
@@ -257,6 +319,11 @@ export async function lancerFormalite(args: Record<string, unknown>) {
   }
   if (!result.ok) throw new McpWriteError(result.error);
   if (!result.launched) return result.preview;
+  if (result.complement && result.fillIsrael && result.fillTravelerIds.length) {
+    const bookingId = rows[0].id;
+    const added = result.fillTravelerIds;
+    after(() => continueEtaIlRequest(bookingId, added));
+  }
   return {
     lance: true,
     pays: result.preview.pays,
@@ -268,8 +335,14 @@ export async function lancerFormalite(args: Record<string, unknown>) {
     prix_eur: result.preview.prix_eur,
     par_passager_eur: result.preview.par_passager_eur,
     frais_etat: result.preview.frais_etat,
-    message: "La demande est lancée. Le client voit le suivi dans son espace.",
-    suite: "Le remplissage du portail et le paiement restent à l’écran.",
+    message: result.complement
+      ? "Les voyageurs manquants sont ajoutés. Le parcours et les pièces déjà traités ne changent pas. Aucun message."
+      : "La demande est lancée. Le client voit le suivi dans son espace.",
+    suite: result.complement
+      ? "Le remplissage des voyageurs ajoutés est lancé. Rien n’est envoyé ni payé."
+      : "Le remplissage du portail et le paiement restent à l’écran.",
+    complement: result.complement === true,
+    ajoutes: result.preview.ajoutes || [],
   };
 }
 

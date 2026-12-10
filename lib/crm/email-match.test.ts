@@ -220,6 +220,34 @@ describe("referenceTokens / extractReferences", () => {
     assert.equal(isSupplierReference("ABC123"), false);
     assert.equal(isSupplierReference("WFPMHG"), true);
     assert.equal(isSupplierReference("KDQ68JS"), true);
+    for (const word of [
+      "securise",
+      "sécurisé",
+      "Sécurisé",
+      "SECURISE",
+      "bonjour",
+      "Bonjour",
+      "flight",
+      "FLIGHT",
+      "please",
+      "merci",
+      "madame",
+      "paiement",
+      "secure",
+      "billet",
+      "émettre",
+      "commande",
+      "dossier",
+      "voyage",
+      "thanks",
+      "message",
+    ]) {
+      assert.equal(isSupplierReference(word), false, word);
+    }
+    for (const pnr of ["XKGMY2", "YEQ5XE", "ZDROWC", "XNOVPS", "zdrowc", "xnovps"]) {
+      assert.equal(isSupplierReference(pnr), true, pnr);
+    }
+    assert.equal(isSupplierReference("Zdrowc"), false);
     const expedia = extractWith({
       travelers: [
         { first_name: "Leo", last_name: "Periol" },

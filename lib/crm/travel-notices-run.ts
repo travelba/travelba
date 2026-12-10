@@ -1,8 +1,9 @@
 import "server-only";
 
+import { reconcileBalanceNotice, type BalanceNoticeDb, type StoredBalanceNotice } from "@/lib/crm/balance-notice";
 import { readFlightWatch } from "@/lib/crm/flight-watch";
 import { sendCustomerPush } from "@/lib/crm/push-notices";
-import { planTravelNotices, type TravelBalance, type TravelFlight, type TravelPrefs, type TravelTransfer } from "@/lib/crm/travel-notices";
+import { planTravelNotices, type TravelBalance, type TravelFlight, type TravelNotice, type TravelPrefs, type TravelTransfer } from "@/lib/crm/travel-notices";
 import { createServiceClient } from "@/lib/supabase/admin";
 import type { SupabaseClient } from "@supabase/supabase-js";
 
@@ -53,7 +54,75 @@ async function rowsOf<T>(query: PromiseLike<{ data: T[] | null; error: { code?: 
   return result.data || [];
 }
 
-/** Cron horaire. Rien n’est envoyé deux fois : la clé est dans crm_notifications. */
+type BalanceRow = {
+  id: string;
+  idempotency_key?: string | null;
+  title?: string | null;
+  message?: string | null;
+  action_url?: string | null;
+  created_at?: string | null;
+};
+
+function balanceDb(admin: SupabaseClient): BalanceNoticeDb {
+  return {
+    async list(customerId, keyPrefix) {
+      const { data, error: readError } = await admin
+        .from("crm_notifications")
+        .select("id, idempotency_key, title, message, action_url, created_at")
+        .eq("customer_id", customerId)
+        .like("idempotency_key", `${keyPrefix}%`)
+        .order("created_at", { ascending: false })
+        .limit(20);
+      if (readError) {
+        quiet(readError);
+        return null;
+      }
+      return ((data || []) as BalanceRow[]).map(
+        (row): StoredBalanceNotice => ({
+          id: row.id,
+          idempotencyKey: row.idempotency_key || null,
+          title: row.title || "",
+          message: row.message || "",
+          url: row.action_url || null,
+          createdAt: row.created_at || "",
+        })
+      );
+    },
+    async save(id, patch) {
+      const { error: writeError } = await admin
+        .from("crm_notifications")
+        .update({
+          title: patch.title,
+          message: patch.message,
+          action_url: patch.url,
+          idempotency_key: patch.key,
+          booking_id: patch.bookingId,
+        })
+        .eq("id", id);
+      if (writeError) quiet(writeError);
+    },
+    async remove(ids) {
+      if (!ids.length) return;
+      const { error: dropError } = await admin.from("crm_notifications").delete().in("id", ids);
+      if (dropError) quiet(dropError);
+    },
+  };
+}
+
+/** Le solde a déjà un rappel : on réécrit la carte, sans second envoi. */
+async function refreshBalanceNotice(admin: SupabaseClient, notice: TravelNotice) {
+  if (!notice.idempotencyKey.startsWith("travel:balance:")) return "insert" as const;
+  return reconcileBalanceNotice(balanceDb(admin), {
+    customerId: notice.customerId,
+    bookingId: notice.bookingId,
+    title: notice.title,
+    body: notice.body,
+    url: notice.url,
+    key: notice.idempotencyKey,
+  });
+}
+
+/** Cron horaire. Rien n’est envoyé deux fois : la clé est dans crm_notifications. Le solde réécrit la même carte. */
 export async function runTravelNotices(admin: SupabaseClient = createServiceClient(), now = new Date()) {
   const today = new Intl.DateTimeFormat("en-CA", { timeZone: "Europe/Paris" }).format(now);
   const from = shiftDay(today, -2);
@@ -191,6 +260,10 @@ export async function runTravelNotices(admin: SupabaseClient = createServiceClie
       if (gate.silent) gateWrites.set(gate.itemId, gate.gate);
     }
     for (const notice of plan.notices) {
+      if (notice.kind === "payment") {
+        const state = await refreshBalanceNotice(admin, notice);
+        if (state === "refreshed") continue;
+      }
       const result = await sendCustomerPush({
         customerId: notice.customerId,
         kind: notice.kind,

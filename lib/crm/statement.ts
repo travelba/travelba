@@ -145,10 +145,20 @@ export function statementNumber(date: Date) {
   return `REL-${year}${month}${day}`;
 }
 
+const STATEMENT_ID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
 /** Fichier privé du relevé envoyé à WhatsApp. Vide si l’identifiant n’est pas un compte. */
-export function statementObjectPath(customerId: string) {
-  if (!/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(customerId)) return null;
+export function statementObjectPath(customerId: string, bookingId?: string | null) {
+  if (!STATEMENT_ID.test(customerId)) return null;
+  if (bookingId && STATEMENT_ID.test(bookingId)) {
+    return `customers/${customerId}/releves/releve-dossier-${bookingId.toLowerCase()}.pdf`;
+  }
   return `customers/${customerId}/releves/releve-de-compte.pdf`;
+}
+
+export function statementDossierTitle(reference: string) {
+  const ref = reference.replace(/[\r\n]+/g, " ").trim().slice(0, 40);
+  return ref ? `Relevé du dossier ${ref}` : "Relevé du dossier";
 }
 
 function roundMoney(amount: number) {
@@ -233,6 +243,31 @@ function stayBlock(card: SpendingCard): StatementStay {
   };
 }
 
+function statementLines(view: ClientLedgerView): LedgerMovementRow[] {
+  if (view.spending) {
+    return [...view.spending.cards.flatMap((card) => card.movements), ...view.spending.otherMovements];
+  }
+  return view.movements;
+}
+
+/** Encours du dossier : règlements comptabilisés moins les dépenses. Un prélèvement en cours ne compte pas. */
+export function statementDossierTotals(rows: LedgerMovementRow[]) {
+  let debits = 0;
+  let credits = 0;
+  for (const row of rows) {
+    if (row.badge === "En cours" || row.badge === "Refusé") continue;
+    const amount = Math.abs(Number(row.amountValue));
+    if (!Number.isFinite(amount)) continue;
+    if (row.credit) credits += amount;
+    else debits += amount;
+  }
+  return {
+    debits: roundMoney(debits),
+    credits: roundMoney(credits),
+    balance: roundMoney(credits - debits),
+  };
+}
+
 /** Même lecture que Transactions : mouvements comptabilisés, solde signé. */
 export function buildStatement(input: {
   view: ClientLedgerView;
@@ -240,11 +275,14 @@ export function buildStatement(input: {
   holderLines: string[];
   issuedAt: Date;
   transfer?: StatementTransfer | null;
+  /** Présent : le PDF ne porte que ce dossier, avec son solde. */
+  dossier?: { reference: string } | null;
 }): StatementModel {
   const { view } = input;
+  const dossierRef = input.dossier?.reference?.trim() || "";
   const member = view.member;
   const spending = view.spending;
-  const title = member ? "Relevé de frais" : "Relevé de compte";
+  const title = dossierRef ? statementDossierTitle(dossierRef) : member ? "Relevé de frais" : "Relevé de compte";
   const wallets = view.wallets?.length
     ? view.wallets
     : [
@@ -259,7 +297,19 @@ export function buildStatement(input: {
       ];
 
   let summaries: StatementSummary[];
-  if (member && spending?.own) {
+  if (dossierRef) {
+    const totals = statementDossierTotals(statementLines(view));
+    const currency = view.currency || "EUR";
+    summaries = [
+      {
+        label: "Encours du dossier",
+        value: formatStatementMoney(totals.balance, currency),
+        hint: encoursCaption(totals.balance),
+      },
+      { label: "Dépenses", value: formatStatementMoney(totals.debits, currency), hint: null },
+      { label: "Règlements", value: formatStatementMoney(totals.credits, currency), hint: null },
+    ];
+  } else if (member && spending?.own) {
     const currency = spending.currency || view.currency;
     summaries = [
       { label: "Reste", value: formatStatementMoney(spending.own.remaining, currency), hint: null },
@@ -307,7 +357,7 @@ export function buildStatement(input: {
   }
 
   const allowances: StatementAllowance[] =
-    !member && spending?.accounts.length
+    !dossierRef && !member && spending?.accounts.length
       ? spending.accounts.map((account) => ({
           name: account.name,
           remaining: formatStatementMoney(account.remaining, spending.currency),
@@ -352,10 +402,19 @@ export function buildStatement(input: {
   };
 }
 
-export function statementWhatsappBody(firstName: string | null | undefined, member: boolean) {
+export function statementWhatsappBody(
+  firstName: string | null | undefined,
+  member: boolean,
+  dossierReference?: string | null
+) {
   const name = (firstName || "").replace(/[\r\n]+/g, " ").trim().slice(0, 40);
   const hello = name ? `Bonjour ${name},` : "Bonjour,";
-  const line = member ? "Voici le relevé des frais de vos voyages." : "Voici votre relevé de compte.";
+  const reference = (dossierReference || "").replace(/[\r\n]+/g, " ").trim().slice(0, 40);
+  const line = reference
+    ? `Voici le relevé du dossier ${reference}.`
+    : member
+      ? "Voici le relevé des frais de vos voyages."
+      : "Voici votre relevé de compte.";
   return [hello, "", line, "", "Travel Business Agency"].join("\n");
 }
 

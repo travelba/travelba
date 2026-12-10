@@ -3,6 +3,7 @@ import { readFileSync } from "node:fs";
 import test from "node:test";
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { flightCardTitle, flightIata, hotelDisplayName, itemClock, itemPriceLabel } from "@/lib/crm/carnet";
+import { quoteFromBoard } from "@/lib/crm/eur-fx";
 import { itemSellingAmount } from "@/lib/crm/bookings";
 import { ticketTravelerNames } from "@/lib/crm/document-passengers";
 import { createClient, McpWriteError, updateBooking, updateClient } from "@/lib/crm/mcp-write";
@@ -1738,7 +1739,11 @@ test("modifier_hotel garde le prix de vente, et l’aligne seulement si prix est
   ];
   const fromLe = await updateHotel(
     { dossier_id: dossier.id, carte_id: hotel.id, reference_le: "64570" },
-    client
+    client,
+    {
+      quote: async () =>
+        quoteFromBoard(12000, "MAD", "2026-12-02", { date: "2026-12-02", rates: { USD: 1.08 } }),
+    }
   );
   assert.equal(fromLe.prix_vendu, 1160);
   assert.equal(fromLe.prix_net, 12000);
@@ -1757,6 +1762,74 @@ test("modifier_hotel garde le prix de vente, et l’aligne seulement si prix est
   assert.equal(String(filled?.confirmation_ref).includes("OLD100"), true);
   assert.equal(filledDetails.document_amount, undefined);
   assert.equal(JSON.stringify(filledDetails).includes("15000"), false);
+  assert.match(String(fromLe.avertissement), /MAD/);
+
+  const empty = await addHotel(
+    {
+      dossier_id: dossier.id,
+      nom: "Jumeirah Beach Hotel",
+      ville: "Dubaï",
+      arrivee: "2026-04-01",
+      depart: "2026-04-04",
+    },
+    client
+  );
+  assert.equal(empty.prix_vendu, null);
+  db.tables.crm_le_bookings.push({
+    le_booking_id: 91,
+    confirmation_number: "CI66B2HU",
+    state: "booked",
+    hotel_id: 70,
+    hotel_name: "Jumeirah Beach Hotel",
+    city: "Dubaï",
+    check_in: "2026-04-02",
+    check_out: "2026-04-06",
+    currency: "AED",
+    total_cost: "15496.25",
+    guest_names: ["Camille Martin"],
+    crm_booking_id: dossier.id,
+    status: "linked",
+    raw: { id: 91, created_at: "2026-03-01T08:00:00Z" },
+  });
+  const aedQuote = quoteFromBoard(15496.25, "AED", "2026-03-01", { date: "2026-03-01", rates: { USD: 1.08 } });
+  const fromAed = await updateHotel(
+    { dossier_id: dossier.id, carte_id: empty.id, reference_le: "CI66B2HU" },
+    client,
+    { quote: async () => aedQuote }
+  );
+  assert.equal(fromAed.prix_net, 15496.25);
+  assert.equal(fromAed.devise_net, "AED");
+  assert.equal(fromAed.prix_net_eur, aedQuote.eur);
+  assert.equal(fromAed.prix_vendu, aedQuote.eur);
+  assert.equal(fromAed.taux_methode, "bce_usd_peg");
+  const aedRow = db.tables.crm_booking_items.find((item) => item.id === empty.id);
+  const aedDetails = aedRow?.details as Record<string, unknown>;
+  assert.equal(aedRow?.amount, aedQuote.eur);
+  assert.equal(aedDetails.supplier_net, 15496.25);
+  assert.equal(aedDetails.document_amount, 15496.25);
+  assert.equal(aedDetails.document_currency, "AED");
+  assert.equal(aedDetails.fx_peg, 3.6725);
+
+  const keptSale = await updateHotel(
+    { dossier_id: dossier.id, carte_id: empty.id, reference_le: "CI66B2HU" },
+    client,
+    {
+      quote: async () =>
+        quoteFromBoard(15496.25, "AED", "2026-03-01", { date: "2026-03-01", rates: { USD: 1.2 } }),
+    }
+  );
+  assert.equal(keptSale.prix_vendu, aedQuote.eur);
+  const forced = await updateHotel(
+    { dossier_id: dossier.id, carte_id: empty.id, reference_le: "CI66B2HU", forcer_prix: true },
+    client,
+    {
+      quote: async () =>
+        quoteFromBoard(15496.25, "AED", "2026-03-01", { date: "2026-03-01", rates: { USD: 1.2 } }),
+    }
+  );
+  const forcedQuote = quoteFromBoard(15496.25, "AED", "2026-03-01", { date: "2026-03-01", rates: { USD: 1.2 } });
+  assert.equal(forced.prix_vendu, forcedQuote.eur);
+  assert.notEqual(forced.prix_vendu, aedQuote.eur);
 
   const flight = await addVol(
     {

@@ -10,7 +10,8 @@ import {
 } from "@/lib/crm/email-match";
 import type { BookingExtract } from "@/lib/crm/ingest-types";
 import { isPlaceholderReference } from "@/lib/crm/ingest-samples";
-import { countRealTickets, guardAutoFlightTravelers } from "@/lib/crm/ticket-party";
+import { isPlaceholderTraveler } from "@/lib/crm/person-match";
+import { countRealTickets, guardAutoFlightTravelers, ticketNumberDigits } from "@/lib/crm/ticket-party";
 
 export { guardAutoFlightTravelers };
 
@@ -156,7 +157,14 @@ function passengerKey(person: { first_name?: string | null; last_name?: string |
   return `${text(person.first_name).toLocaleLowerCase("fr")}|${text(person.last_name).toLocaleLowerCase("fr")}`;
 }
 
-type FlightPerson = { first_name?: string | null; last_name?: string | null; ticket_last4?: string | null };
+type FlightPerson = {
+  first_name?: string | null;
+  last_name?: string | null;
+  ticket_last4?: string | null;
+  ticket_number?: string | null;
+  seat?: string | null;
+  cabin?: string | null;
+};
 
 function namedPeople(value: unknown): FlightPerson[] {
   if (!Array.isArray(value)) return [];
@@ -166,12 +174,34 @@ function namedPeople(value: unknown): FlightPerson[] {
     if (!person || typeof person !== "object") continue;
     const row = person as FlightPerson;
     if (!text(row.first_name) && !text(row.last_name)) continue;
+    if (isPlaceholderTraveler(row.first_name, row.last_name)) continue;
     const key = passengerKey(row);
     if (seen.has(key)) continue;
     seen.add(key);
     rows.push(row);
   }
   return rows;
+}
+
+/** Le passager est souvent sur l’e-mail, pas sur le trajet. On le pose sur chaque segment de ce billet. */
+function segmentPassengers(item: MatchableItem, travelers: FlightPerson[]): FlightPerson[] {
+  const details = item.details || {};
+  const revisedEmpty =
+    details.passengers_revised === true && Array.isArray(details.passengers) && details.passengers.length === 0;
+  if (revisedEmpty) return [];
+  const named = namedPeople(details.passengers);
+  const people = named.length ? named : travelers;
+  const cabin = text(detail(item, "cabin") || detail(item, "classe") || detail(item, "travel_class"));
+  const seat = text(detail(item, "seat") || detail(item, "siege") || detail(item, "place"));
+  const ticket = ticketNumberDigits(details.ticket_number);
+  const alone = people.length === 1;
+  return people.map((person) => {
+    const next = { ...person };
+    if (!text(next.cabin) && cabin) next.cabin = cabin;
+    if (alone && !text(next.seat) && seat) next.seat = seat;
+    if (alone && !text(next.ticket_number) && ticket) next.ticket_number = ticket;
+    return next;
+  });
 }
 
 function personLabel(person: FlightPerson) {
@@ -303,10 +333,16 @@ export function sumFlightTicketCounts<T extends FlightExtract>(
       : countedTickets(item, 1) + extras.reduce((sum, other) => sum + countedTickets(other, 1), 0);
     const ids = new Set([...(hit ? seenEmailIds(hit) : []), emailId]);
     const currentPeople = namedPeople(hit?.details?.passengers);
-    const incomingPeople = [
-      ...namedPeople(item.details?.passengers),
-      ...extras.flatMap((extra) => namedPeople(extra.details?.passengers)),
-    ];
+    const incomingPeople = already
+      ? []
+      : [
+          ...segmentPassengers(item, namedPeople(extract.travelers)),
+          ...folded.flatMap((extra) =>
+            (extra.items || [])
+              .filter((other) => flightSameSegment(item, other))
+              .flatMap((other) => segmentPassengers(other, namedPeople(extra.travelers)))
+          ),
+        ];
     const removedNamed = namedPeople(item.details?.removed_passengers);
     const revision = reviseFlightParty(currentPeople, incomingPeople, removedNamed);
     const passengers = revision.passengers;

@@ -1,11 +1,13 @@
 import type { BookingExtract, IngestWarning } from "@/lib/crm/ingest-types";
 import { foldName } from "@/lib/crm/person-match";
+import { detailsAfterMailReview } from "@/lib/crm/confirmed-reading";
+import { MAIL_REVIEW_PHRASE, snapshotReview } from "@/lib/crm/review-doubt";
 
 /** Une carte datée plus tôt que ça, par rapport à la réception du mail, n’est pas créée. */
 export const STALE_CARD_DAYS = 30;
 
 /** Toute carte née d’un mail reste à vérifier, et cachée au client. */
-export const MAIL_REVIEW_REASON = "À vérifier avant de montrer au client.";
+export const MAIL_REVIEW_REASON = MAIL_REVIEW_PHRASE;
 
 export function preparedLooksLikeImage(file: { name?: string | null; type?: string | null; text?: string | null }) {
   if (typeof file.text === "string") return false;
@@ -176,18 +178,15 @@ function textCorroborates(source: string, extract: BookingExtract) {
 }
 
 function stampMailCard(item: BookingExtract["items"][number]): BookingExtract["items"][number] {
-  const details = { ...(item.details || {}) } as Record<string, unknown>;
-  const reason = typeof details.review_reason === "string" ? details.review_reason.trim() : "";
-  details.needs_review = true;
-  details.review_reason = reason || MAIL_REVIEW_REASON;
-  details.client_hidden = true;
-  return { ...item, details: details as BookingExtract["items"][number]["details"] };
+  const details = detailsAfterMailReview(item);
+  const snapped = snapshotReview({ ...item, details });
+  return { ...item, details: (snapped.details || details) as BookingExtract["items"][number]["details"] };
 }
 
 /**
  * Retire les cartes et les voyageurs d’exemple, les dates trop anciennes,
  * les lectures d’image sans texte, et toute valeur absente du texte source.
- * Les cartes qui restent sont à vérifier et cachées au client. N’écrit rien.
+ * Un e-ticket ou une confirmation d’hôtel lus ne sont pas marqués douteux. Les autres cartes incomplètes le sont, avec la raison du manque. Elles restent cachées. N’écrit rien.
  */
 export function screenInboundExtract(
   extract: BookingExtract,

@@ -22,6 +22,8 @@ import { dossierTitleFromImport } from "@/lib/crm/ingest-title";
 import { routeMailExtract, type ImportTask } from "@/lib/crm/import-routing";
 import { importTitleGuard, TITLE_REVIEW_MARK } from "@/lib/crm/import-title";
 import { bookingCurrencyFromReview } from "@/lib/crm/stay-currency";
+import { supersedeUpdate } from "@/lib/crm/item-succession";
+import { leSellingIsSet } from "@/lib/crm/le-hotel-price";
 import { parseMoney } from "@/lib/crm/money";
 import { extractBookingFromFiles } from "@/lib/crm/ingest-file";
 import {
@@ -82,7 +84,8 @@ import {
   attachTravelerToHousehold,
   householdMembers,
 } from "@/lib/crm/household";
-import { MAIL_REVIEW_REASON } from "@/lib/crm/ingest-samples";
+import { detailsAfterMailReview } from "@/lib/crm/confirmed-reading";
+import { snapshotReview } from "@/lib/crm/review-doubt";
 import { isPlaceholderTraveler } from "@/lib/crm/person-match";
 import { reconcileCustomerParty } from "@/lib/crm/reconcile-party";
 import { foldLetters } from "@/lib/crm/text";
@@ -207,7 +210,7 @@ export function matchCustomerId(
 }
 
 const FORBIDDEN_DETAIL_KEY =
-  /cancel|annul|franchise|cgv|net_rate|net_price|supplier_net|penalit/i;
+  /cancel|annul|franchise|cgv|net_rate|net_price|penalit/i;
 
 function cleanDetails(details: BookingExtract["items"][number]["details"] | undefined) {
   const raw = details || {};
@@ -354,6 +357,8 @@ async function upsertItemsAndTravelers(
     recordTravelers?: { first_name?: string | null; last_name?: string | null }[];
     /** Ne pas écrire `visible_to_client`. Une carte nouvelle reste masquée. */
     freezeClientVisibility?: boolean;
+    /** Little Emperors : remplir un prix de vente vide, ou l’écraser si `force`. */
+    leSelling?: "fill" | "force";
   }
 ) {
   const remaining = [...existingItems];
@@ -440,6 +445,19 @@ async function upsertItemsAndTravelers(
     if (match && isServiceKind(kind) && !confirmationRef) {
       confirmationRef = emptyToNull(match.confirmation_ref);
     }
+    const incomingAmount = parseMoney(item.amount);
+    const currentAmount = match ? parseMoney(match.amount) : null;
+    const currentDetails =
+      match?.details && typeof match.details === "object" && !Array.isArray(match.details)
+        ? (match.details as Record<string, unknown>)
+        : null;
+    const sellingLocked =
+      opts?.leSelling !== "force" &&
+      leSellingIsSet({ amount: currentAmount, details: currentDetails });
+    if (opts?.leSelling && sellingLocked) {
+      delete details.document_amount;
+      delete details.document_currency;
+    }
     const serviceDetails =
       match && isServiceKind(kind)
         ? mergeFilledDetails(
@@ -449,25 +467,29 @@ async function upsertItemsAndTravelers(
             details
           )
         : details;
-    const incomingAmount = parseMoney(item.amount);
     const replacing =
       !match && opts?.replacements
         ? opts.replacements.find((row) => row.kind === kind && !consumedReplacements.has(row.itemId))
         : undefined;
     if (replacing) consumedReplacements.add(replacing.itemId);
-    const amount = opts?.keepSellingPrice
-      ? match
-        ? parseMoney(match.amount)
-        : replacing
-          ? parseMoney(replacing.amount)
-          : incomingAmount === 0
-            ? 0
-            : null
-      : incomingAmount != null
+    const amount =
+      opts?.leSelling === "force"
         ? incomingAmount
-        : match
-          ? parseMoney(match.amount)
-          : null;
+        : opts?.leSelling === "fill"
+          ? sellingLocked
+            ? currentAmount
+            : incomingAmount
+          : opts?.keepSellingPrice
+            ? match
+              ? currentAmount
+              : replacing
+                ? parseMoney(replacing.amount)
+                : incomingAmount === 0
+                  ? 0
+                  : null
+            : incomingAmount != null
+              ? incomingAmount
+              : currentAmount;
     const kept = sameBooking && match ? keptHotelStayFields(match, {
       title,
       confirmation_ref: emptyToNull(item.confirmation_ref),
@@ -477,17 +499,15 @@ async function upsertItemsAndTravelers(
       details,
     }) : null;
     const fromMail = Boolean(emailIngestId) && !match;
-    const mailDetails = fromMail
-      ? {
-          ...serviceDetails,
-          needs_review: true,
-          review_reason:
-            typeof serviceDetails.review_reason === "string" && serviceDetails.review_reason.trim()
-              ? serviceDetails.review_reason
-              : MAIL_REVIEW_REASON,
-          client_hidden: true,
-        }
-      : serviceDetails;
+    const mailCard = {
+      kind,
+      title,
+      confirmation_ref: emptyToNull(item.confirmation_ref),
+      start_at: emptyToNull(item.start_at),
+      end_at: emptyToNull(item.end_at),
+      details: serviceDetails,
+    };
+    const mailDetails = fromMail ? detailsAfterMailReview(mailCard) : serviceDetails;
     const freeze = Boolean(opts?.freezeClientVisibility);
     const visible = freeze ? (match ? null : false) : fromMail ? false : cardStaysShown(match, Boolean(opts?.keepSellingPrice));
     const payload = {
@@ -504,7 +524,14 @@ async function upsertItemsAndTravelers(
         ? kept.end_at
         : emptyToNull(item.end_at) || (match && isServiceKind(kind) ? emptyToNull(match.end_at) : null),
       amount,
-      details: kept?.details || flightDetails || mailDetails,
+      details: snapshotReview({
+        kind,
+        title: kept?.title || title,
+        start_at: kept?.start_at || emptyToNull(item.start_at),
+        end_at: kept?.end_at || emptyToNull(item.end_at),
+        confirmation_ref: kept ? kept.confirmation_ref : confirmationRef,
+        details: kept?.details || flightDetails || mailDetails,
+      }).details,
       ...(visible === null ? {} : { visible_to_client: visible }),
       source_document_id: sourceDocId(details, docs),
       ...(replacing
@@ -553,12 +580,12 @@ async function upsertItemsAndTravelers(
               console.warn("[hotel-web]", scheduleError instanceof Error ? scheduleError.message : "planification");
             }
           }
-          if (replacing) {
+          const succession = supersedeUpdate(String(inserted.id), replacing?.itemId);
+          if (replacing && succession) {
             const { error: retireError } = await supabase
               .from("crm_booking_items")
               .update({
-                lifecycle: "superseded",
-                superseded_by: inserted.id,
+                ...succession,
                 ...(freeze ? {} : { visible_to_client: false }),
                 include_in_ledger: false,
               })
@@ -815,6 +842,8 @@ export async function applyExtractToBooking(opts: {
   importTasks?: ImportTask[];
   /** Le montant du mail ne remplace pas le prix vendu. */
   keepSellingPrice?: boolean;
+  /** Little Emperors : remplir un prix de vente vide, ou l’écraser si `force`. */
+  leSelling?: "fill" | "force";
   /** Dépôt d’un billet : ne pas créer les frais de billeterie automatiques. */
   skipTicketingFee?: boolean;
   /** Rattachement automatique : voyageurs autorisés. Absent : la liste lue. Vide : personne. */
@@ -890,6 +919,7 @@ export async function applyExtractToBooking(opts: {
     opts.emailIngestId,
     {
       keepSellingPrice: opts.keepSellingPrice,
+      leSelling: opts.leSelling,
       replacements: opts.replacements,
       recordTravelers: opts.recordTravelers,
       freezeClientVisibility: opts.freezeClientVisibility,

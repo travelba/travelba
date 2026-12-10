@@ -230,6 +230,34 @@ const CARDS_79 = [
   { id: "fee", kind: "expense", title: "Frais de billeterie", supplier: null, confirmation_ref: null, start_at: null, end_at: null, details: { auto_fee: "ticketing" }, lifecycle: "active", visible_to_client: false, sort_order: 4 },
   { id: "f3", kind: "flight", title: "Segment", supplier: null, confirmation_ref: null, start_at: null, end_at: null, details: {}, lifecycle: "active", visible_to_client: true, sort_order: 5 },
   { id: "f4", kind: "flight", title: "Segment 2", supplier: null, confirmation_ref: null, start_at: null, end_at: null, details: {}, lifecycle: "active", visible_to_client: true, sort_order: 6 },
+  {
+    id: "h-old",
+    kind: "hotel",
+    title: "Six Senses",
+    supplier: null,
+    confirmation_ref: "24829335",
+    start_at: null,
+    end_at: null,
+    amount: 3737.22,
+    details: { hotel_name: "Six Senses" },
+    lifecycle: "superseded",
+    visible_to_client: false,
+    sort_order: 7,
+  },
+  {
+    id: "gone",
+    kind: "hotel",
+    title: "Annulé",
+    supplier: null,
+    confirmation_ref: null,
+    start_at: null,
+    end_at: null,
+    amount: 10,
+    details: {},
+    lifecycle: "cancelled",
+    visible_to_client: false,
+    sort_order: 8,
+  },
 ];
 
 const AMOUNT_ITEMS = [
@@ -339,9 +367,15 @@ test("fiche et recherche montrent la société, les cartes et le même montant",
   assert.ok("cartes" in fiche79);
   assert.equal(fiche79.societe, "NILOS FRANCE");
   assert.equal(fiche79.paye_par, "société");
-  assert.equal(fiche79.cartes.length, 7);
+  assert.equal(fiche79.cartes.length, 8);
   assert.equal(fiche79.cartes[0]?.carte_id, "f1");
+  assert.equal(fiche79.cartes[0]?.lifecycle, "active");
   assert.ok(fiche79.cartes.every((carte) => carte.carte_id));
+  const replaced = fiche79.cartes.find((carte) => carte.carte_id === "h-old");
+  assert.equal(replaced?.lifecycle, "superseded");
+  assert.equal(replaced?.statut, "Remplacée");
+  assert.equal(replaced?.prix, 3737.22);
+  assert.equal(fiche79.cartes.some((carte) => carte.carte_id === "gone"), false);
   assert.equal(fiche79.montant, formatMoney(3774.17, "EUR"));
   assert.equal(fiche79.voyageurs[0]?.voyageur_id, "trav-camille");
   assert.equal(fiche79.voyageurs[0]?.nom, "Camille Martin");
