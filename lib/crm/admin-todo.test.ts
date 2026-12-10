@@ -147,7 +147,7 @@ test("l’enregistrement ouvert ou en cours compte, pas celui déjà fait ni cel
 });
 
 test("l’accueil n’alimente plus la liste avec les files retirées", () => {
-  const page = readFileSync(join(root, "app/admin/page.tsx"), "utf8");
+  const page = readFileSync(join(root, "app/admin/accueil-blocks.tsx"), "utf8");
   assert.match(page, /loadAccueilTodoCounts/);
   assert.equal(page.includes("badges.emails"), false);
   assert.equal(page.includes("badges.le"), false);

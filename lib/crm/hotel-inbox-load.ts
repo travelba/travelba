@@ -112,13 +112,15 @@ async function idsIn<T>(
   ids: string[],
   size = 60
 ) {
-  const rows: T[] = [];
-  for (const slice of chunks([...new Set(ids)], size)) {
-    const { data, error } = await load(slice);
-    if (error) throw new Error(error.message || "Lecture impossible");
-    rows.push(...(data || []));
-  }
-  return rows;
+  const slices = chunks([...new Set(ids)], size);
+  const loaded = await Promise.all(
+    slices.map(async (slice) => {
+      const { data, error } = await load(slice);
+      if (error) throw new Error(error.message || "Lecture impossible");
+      return data || [];
+    })
+  );
+  return loaded.flat();
 }
 
 /** Séjours dont le départ n’est pas encore passé, filtre en SQL. */

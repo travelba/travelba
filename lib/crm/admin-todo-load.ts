@@ -73,11 +73,10 @@ function quiet(scope: string, error: { code?: string | null } | null) {
 
 async function inSlices<T>(ids: string[], load: (slice: string[]) => Promise<T[]>) {
   const unique = [...new Set(ids.filter(Boolean))];
-  const out: T[] = [];
-  for (let index = 0; index < unique.length; index += 80) {
-    out.push(...(await load(unique.slice(index, index + 80))));
-  }
-  return out;
+  const slices: string[][] = [];
+  for (let index = 0; index < unique.length; index += 80) slices.push(unique.slice(index, index + 80));
+  const batches = await Promise.all(slices.map((slice) => load(slice)));
+  return batches.flat();
 }
 
 function departureStillAhead(startAt: string | null, now: Date) {
