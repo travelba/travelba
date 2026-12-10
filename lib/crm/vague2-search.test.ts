@@ -53,6 +53,15 @@ test("une page de recherche se lit, et l’ancienne base se reconnaît", () => {
   assert.equal(searchSurfaceMissing({ code: "42501", message: "refusé" }), false);
 });
 
+test("la recherche staff passe par l’index, et le filtre veille ne heurte pas la colonne", () => {
+  const fix = readFileSync("supabase/migrations/20261210170000_search_index_plan.sql", "utf8");
+  assert.equal(fix.includes("security invoker"), false);
+  assert.match(fix, /security definer/);
+  assert.match(fix, /not hold_only or c\.on_hold/);
+  assert.match(fix, /hold_only := coalesce\(on_hold, false\)/);
+  assert.match(fix, /if not crm_private\.is_staff\(\)/);
+});
+
 test("RateHawk ne supprime pas le JSON et ne le recopie pas en entier", () => {
   assert.equal(/drop column\s+(if exists\s+)?raw/i.test(ratehawkSql), false);
   assert.match(ratehawkSql, /images_ext/);
