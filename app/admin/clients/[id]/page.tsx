@@ -502,7 +502,11 @@ export default async function AdminClientDetailPage({ params }: Props) {
           ]}
         />
       ) : null}
-      <CustomerLoginLog logins={logins} activity={activity} />
+      <CustomerLoginLog
+        logins={logins}
+        activity={activity}
+        name={[c.first_name, c.last_name].filter(Boolean).join(" ") || "Le client"}
+      />
       <WhatsappThread
         messages={threadMessages}
         requests={whatsappRequests.error ? [] : whatsappRequests.data || []}

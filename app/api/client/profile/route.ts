@@ -1,5 +1,7 @@
 import { NextResponse } from "next/server";
+import { after } from "next/server";
 import { dbError, jsonError, requireCustomer } from "@/lib/crm/auth";
+import { activityDevice, profileFieldChanges } from "@/lib/crm/activity-story";
 import { saveCustomerBillingCompanies } from "@/lib/crm/billing-companies";
 import { isCompanyMember } from "@/lib/crm/company-role";
 import { customerPatchFromBody } from "@/lib/crm/customer-patch";
@@ -43,16 +45,24 @@ export async function PATCH(request: Request) {
         .single()
     : await auth.supabase.from("crm_customers").select("*").eq("id", auth.customer.id).single();
   if (error) return dbError(error, 400);
-  await recordCustomerActivity({
-    customerId: auth.customer.id,
-    authUserId: auth.user.id,
-    action: "profile",
-    summary: profileActivitySummary(
-      [...Object.keys(patch), ...(ibanTouched ? ["iban"] : [])],
-      "billing_companies" in body
-    ),
-    detail: profileActivityDetail(patch, ibanTouched),
+  const changes = profileFieldChanges(auth.customer as unknown as Record<string, unknown>, {
+    ...patch,
+    ...(ibanTouched ? { iban: "modifié" } : {}),
   });
+  const device = activityDevice(request.headers.get("user-agent"));
+  after(() =>
+    recordCustomerActivity({
+      customerId: auth.customer.id,
+      authUserId: auth.user.id,
+      action: "profile",
+      summary: profileActivitySummary(
+        [...Object.keys(patch), ...(ibanTouched ? ["iban"] : [])],
+        "billing_companies" in body
+      ),
+      detail: changes.length ? null : profileActivityDetail(patch, ibanTouched),
+      context: { role: "client", surface: "espace_client", device, changes },
+    })
+  );
   if ("billing_companies" in body) {
     if (isCompanyMember(auth.customer)) {
       return jsonError("Pour modifier la facturation société, contactez l’agence.");

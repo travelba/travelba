@@ -2698,7 +2698,11 @@ export function BookingEditor({
         </div>
       ) : null}
       <div className="order-6">
-        <CustomerLoginLog logins={customerLogins} activity={customerActivity} />
+        <CustomerLoginLog
+          logins={customerLogins}
+          activity={customerActivity}
+          name={customer ? [customer.first_name, customer.last_name].filter(Boolean).join(" ") : "Le client"}
+        />
       </div>
         </>
       ) : null}

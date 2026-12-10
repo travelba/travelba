@@ -1,3 +1,8 @@
+import {
+  activityDetailWithContext,
+  sanitizeActivityContext,
+  type ActivityContext,
+} from "./activity-story";
 import { countryName } from "./countries";
 import { formatDateFr } from "./dates";
 import { filledLoyaltyLabels, type LoyaltyMap } from "./loyalty";
@@ -497,6 +502,10 @@ export type CustomerActivityInput = {
   documentTable?: "crm_booking_documents" | "crm_travel_documents" | null;
   documentKind?: string | null;
   documentName?: string | null;
+  /** Rôle, surface, appareil, avant/après, recherche. Jamais un secret. */
+  context?: ActivityContext | null;
+  /** Déjà lu : l’écriture différée ne rappelle pas les cookies. */
+  knownDesk?: boolean;
 };
 
 const DOCUMENT_TABLES = new Set(["crm_booking_documents", "crm_travel_documents"]);
@@ -529,15 +538,19 @@ function documentInsert(input: CustomerActivityInput) {
 export async function recordCustomerActivity(input: CustomerActivityInput) {
   const raw = input.summary.replace(/\s+/g, " ").trim();
   const summary = (input.action === "download" ? stripDownloadSecrets(raw) : raw).slice(0, 180);
-  const detail = input.detail?.replace(/\s+/g, " ").trim().slice(0, 400) || null;
+  const context = sanitizeActivityContext(input.context);
+  const detail = activityDetailWithContext(input.detail, context);
   const customerId = input.customerId.trim();
   const authUserId = input.authUserId.trim();
   if (!summary || !customerId || !authUserId) return;
   try {
-    const { cookies } = await import("next/headers");
-    const { DESK_COOKIE, deskBypass } = await import("./desk-mode");
-    const jar = await cookies();
-    if (deskBypass(jar.get(DESK_COOKIE)?.value, authUserId)) return;
+    if (input.knownDesk === true) return;
+    if (input.knownDesk !== false) {
+      const { cookies } = await import("next/headers");
+      const { DESK_COOKIE, deskBypass } = await import("./desk-mode");
+      const jar = await cookies();
+      if (deskBypass(jar.get(DESK_COOKIE)?.value, authUserId)) return;
+    }
 
     const { createServiceClient } = await import("@/lib/supabase/admin");
     const admin = createServiceClient();
@@ -562,6 +575,7 @@ export async function recordCustomerActivity(input: CustomerActivityInput) {
       detail,
       path: input.path || null,
       booking_id: input.bookingId || null,
+      ...(context ? { context } : {}),
       ...(documentInsert(input) || {}),
     };
     const { error } = await admin.from("crm_customer_activity").insert(row);
@@ -569,12 +583,18 @@ export async function recordCustomerActivity(input: CustomerActivityInput) {
       error &&
       (error.code === "42703" ||
         error.code === "PGRST204" ||
-        /document_id|document_table|document_kind|document_name/.test(error.message || ""));
-    if (missingColumn && "document_id" in row) {
-      delete row.document_id;
-      delete row.document_table;
-      delete row.document_kind;
-      delete row.document_name;
+        /document_id|document_table|document_kind|document_name|context/.test(error.message || ""));
+    const message = error?.message || "";
+    const mentionsContext = /context/.test(message);
+    const mentionsDocument = /document_/.test(message);
+    if (missingColumn && ("document_id" in row || "context" in row)) {
+      if (mentionsContext || !mentionsDocument) delete row.context;
+      if (mentionsDocument || !mentionsContext) {
+        delete row.document_id;
+        delete row.document_table;
+        delete row.document_kind;
+        delete row.document_name;
+      }
       const retry = await admin.from("crm_customer_activity").insert(row);
       if (retry.error) throw new Error(retry.error.message || "insert");
     } else if (error) {

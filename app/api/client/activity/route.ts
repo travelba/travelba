@@ -1,5 +1,7 @@
 import { NextResponse } from "next/server";
+import { after } from "next/server";
 import { requireCustomer } from "@/lib/crm/auth";
+import { activityDevice } from "@/lib/crm/activity-story";
 import {
   cleanClientPath,
   clientPathSummary,
@@ -15,13 +17,18 @@ export async function POST(request: Request) {
   const auth = await requireCustomer();
   if (auth instanceof NextResponse) return auth;
   const body = await request.json().catch(() => null);
+  const device = activityDevice(request.headers.get("user-agent"));
+  const context = { role: "client" as const, surface: "espace_client" as const, device };
   if (body?.action === "sign-out") {
-    await recordCustomerActivity({
-      customerId: auth.customer.id,
-      authUserId: auth.user.id,
-      action: "sign-out",
-      summary: "S’est déconnecté",
-    });
+    after(() =>
+      recordCustomerActivity({
+        customerId: auth.customer.id,
+        authUserId: auth.user.id,
+        action: "sign-out",
+        summary: "S’est déconnecté",
+        context,
+      })
+    );
     return NextResponse.json({ ok: true });
   }
   const path = cleanClientPath(body?.path);
@@ -49,15 +56,21 @@ export async function POST(request: Request) {
         });
       }
     }
-    await recordCustomerActivity({
-      customerId: auth.customer.id,
-      authUserId: auth.user.id,
-      action: "view",
-      summary,
-      detail,
-      path,
-      bookingId,
-    });
+    const text = summary;
+    const note = detail;
+    const stayId = bookingId;
+    after(() =>
+      recordCustomerActivity({
+        customerId: auth.customer.id,
+        authUserId: auth.user.id,
+        action: "view",
+        summary: text,
+        detail: note,
+        path,
+        bookingId: stayId,
+        context,
+      })
+    );
   }
   return NextResponse.json({ ok: true });
 }
