@@ -7,6 +7,8 @@ import { hotelPage } from "@/lib/crm/ratehawk/search";
 import { ratehawkDb } from "@/lib/crm/ratehawk/store";
 
 export const dynamic = "force-dynamic";
+/** Paris : l’appel sortant RateHawk part d’ici. */
+export const preferredRegion = "cdg1";
 export const revalidate = 0;
 export const maxDuration = 90;
 

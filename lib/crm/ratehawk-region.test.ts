@@ -1,0 +1,25 @@
+import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
+import test from "node:test";
+import { ratehawkServerEntries, routePinnedToParis } from "./ratehawk-region";
+
+const PARIS = [
+  "app/api/admin/ratehawk/book/route.ts",
+  "app/api/admin/ratehawk/cancel/route.ts",
+  "app/api/admin/ratehawk/hotel/route.ts",
+  "app/api/admin/ratehawk/prebook/route.ts",
+  "app/api/admin/ratehawk/search/route.ts",
+  "app/api/admin/ratehawk/status/route.ts",
+  "app/api/cron/ratehawk-content/route.ts",
+  "app/api/mcp/route.ts",
+];
+
+test("chaque appel sortant RateHawk part d’une fonction épinglée à Paris", () => {
+  const entries = ratehawkServerEntries();
+  assert.deepEqual(entries, PARIS);
+  for (const entry of entries) {
+    const source = readFileSync(join(process.cwd(), entry), "utf8");
+    assert.equal(routePinnedToParis(source), true, entry);
+  }
+});

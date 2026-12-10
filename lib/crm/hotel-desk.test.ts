@@ -1185,13 +1185,13 @@ test("un 429 Gmail répond 429, pas 500", () => {
   assert.equal(limited.includes("status: 500"), false);
 });
 
-test("les fonctions sont à Dublin, à côté de la base en Irlande", () => {
+test("le layout est à Dublin, le MCP reste à Paris parce qu’il appelle RateHawk", () => {
   const vercel = JSON.parse(readFileSync(join(process.cwd(), "vercel.json"), "utf8")) as { regions?: string[] };
-  assert.deepEqual(vercel.regions, ["dub1"]);
+  assert.deepEqual(vercel.regions, ["dub1", "cdg1"]);
   const layout = readFileSync(join(process.cwd(), "app/layout.tsx"), "utf8");
   const mcp = readFileSync(join(process.cwd(), "app/api/mcp/route.ts"), "utf8");
   assert.match(layout, /preferredRegion = "dub1"/);
-  assert.match(mcp, /preferredRegion = "dub1"/);
+  assert.match(mcp, /preferredRegion = "cdg1"/);
 });
 
 test("la synchro des réponses relit aussi un séjour en préparation", () => {

@@ -1,6 +1,6 @@
 # Ratehawk egress — static IP
 
-ETG whitelists source IPs. Vercel functions use dynamic egress unless Static IPs are enabled. Travel BA production project is `prj_NAEfKYyndp7T68G2wKOguSCgtPUr` (team `team_bTvGnpMBL2dVrz8vXQ6vb3eZ`, region `dub1`, à côté de Supabase `eu-west-1`).
+ETG whitelists source IPs. Vercel functions use dynamic egress unless Static IPs are enabled. Travel BA production project is `prj_NAEfKYyndp7T68G2wKOguSCgtPUr` (team `team_bTvGnpMBL2dVrz8vXQ6vb3eZ`). Les fonctions courantes sont à `dub1` (à côté de Supabase `eu-west-1`). Les routes qui appellent RateHawk restent à `cdg1`, au cas où des IP fixes y sont déclarées.
 
 ## Option A — Vercel Static IPs
 
