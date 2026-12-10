@@ -19,6 +19,7 @@ import {
   extractEmailAddress,
   gmailLabelMatchKey,
   headerAddresses,
+  gmailRetryAfterSeconds,
   headerValue,
   htmlToText,
   matchGmailLabelIds,
@@ -398,5 +399,23 @@ describe("labels Gmail billet-avion", () => {
       headOnly: false,
     });
     assert.equal(done.cursor, BILLET_BACKFILL_DONE);
+  });
+});
+
+describe("Retry-After Gmail", () => {
+  it("lit un nombre de secondes", () => {
+    assert.equal(gmailRetryAfterSeconds("12"), 12);
+    assert.equal(gmailRetryAfterSeconds(" 0 "), 0);
+    assert.equal(gmailRetryAfterSeconds("99999"), 3600);
+  });
+
+  it("lit une date HTTP", () => {
+    const now = Date.parse("2026-12-10T08:00:00.000Z");
+    assert.equal(gmailRetryAfterSeconds("Wed, 10 Dec 2026 08:00:30 GMT", now), 30);
+  });
+
+  it("ignore un en-tête vide ou illisible", () => {
+    assert.equal(gmailRetryAfterSeconds(null), null);
+    assert.equal(gmailRetryAfterSeconds("plus tard"), null);
   });
 });

@@ -40,6 +40,15 @@ export async function POST(request: Request) {
     const { captured } = await captureGmailHistory(decoded.historyId);
     return NextResponse.json({ ok: true, captured });
   } catch (err) {
+    const status = err && typeof err === "object" && "status" in err ? Number((err as { status?: number }).status) : 0;
+    if (status === 429) {
+      const retryAfter =
+        err && typeof err === "object" && "retryAfter" in err ? (err as { retryAfter?: number | null }).retryAfter : null;
+      const headers: Record<string, string> = {};
+      if (retryAfter != null) headers["Retry-After"] = String(retryAfter);
+      console.error("[webhooks/gmail]", "limite Gmail");
+      return NextResponse.json({ error: "gmail_rate_limit" }, { status: 429, headers });
+    }
     console.error("[webhooks/gmail]", err instanceof Error ? err.message : err);
     // 500 → Pub/Sub réessaiera la notification.
     return NextResponse.json({ error: "capture_failed" }, { status: 500 });
