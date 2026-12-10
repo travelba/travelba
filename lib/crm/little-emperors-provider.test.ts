@@ -2,7 +2,8 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import test from "node:test";
-import { leCancellationText, ratesFromLeAvailability, searchLittleEmperorsRates } from "./hotel-providers/little-emperors-provider";
+import { assignCatalogCountries, leCancellationText, ratesFromLeAvailability, searchLittleEmperorsRates } from "./hotel-providers/little-emperors-provider";
+import { pairedLittleEmperorsIds } from "./hotel-providers/search-bounds";
 import { activeHotelRateProviders } from "./hotel-providers/registry";
 import type { CanonicalMemory } from "./hotel-providers/canonical";
 import type { NormalizedRate } from "./hotel-providers/types";
@@ -282,6 +283,18 @@ test("le même tarif Little Emperors n’apparaît qu’une fois, et le nom de p
   assert.equal(rates[0]?.hotel.country, "FR");
   assert.equal(rates[0]?.hotel.address, "15 place Vendôme");
   assert.equal(leCancellationText({ policy: "Free cancellation until 18:00 on 12 Mar 2026", refundable: true, freeUntil: null }).text, "Annulation gratuite jusqu’au 12 mars 2026, 18 h");
+  const bare = rates[0];
+  if (bare) bare.hotel = { ...bare.hotel, country: undefined };
+  assignCatalogCountries(rates, [{ le_hotel_id: 15, country: "France" }]);
+  assert.equal(rates[0]?.hotel.country, "FR");
+  assert.deepEqual(
+    pairedLittleEmperorsIds([
+      { canonicalId: "a", provider: "ratehawk", providerHotelId: "9", providerName: null, confidence: 1, method: "import", status: "confirmed" },
+      { canonicalId: "a", provider: "little_emperors", providerHotelId: "7395", providerName: null, confidence: 1, method: "import", status: "confirmed" },
+      { canonicalId: "b", provider: "little_emperors", providerHotelId: "1", providerName: null, confidence: 1, method: "import", status: "confirmed" },
+    ]),
+    [7395]
+  );
 });
 
 test("l’indicateur fermé n’appelle pas Little Emperors", async () => {

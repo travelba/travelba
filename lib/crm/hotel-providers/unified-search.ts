@@ -24,8 +24,10 @@ import {
   LE_CITY_RATE_CAP,
   RATEHAWK_DESTINATION_TIMEOUT_SECONDS,
   RATEHAWK_EXTRA_TIMEOUT_SECONDS,
+  dedupeRateRows,
   linkedNumericIds,
   mergeBoundedRates,
+  pairedLittleEmperorsIds,
 } from "./search-bounds";
 import { loadEcbBoard, parisDay } from "@/lib/crm/eur-fx";
 import { eurSortCents, ratesSortedApart, sortRatesByNet, type NetSortFx } from "./rates";
@@ -544,6 +546,15 @@ async function runBounded(runner: UnifiedProviderRunner, input: UnifiedHotelSear
   }
 }
 
+function mergeLeResults(
+  city: Awaited<ReturnType<typeof searchLittleEmperorsRates>>,
+  paired: Awaited<ReturnType<typeof searchLittleEmperorsRates>> | null
+) {
+  const found = [city, paired].filter((row): row is Extract<typeof city, { ok: true }> => Boolean(row?.ok));
+  if (!found.length) return city;
+  return { ok: true as const, rates: dedupeRateRows(found.flatMap((row) => row.rates)), memory: found[0].memory };
+}
+
 function placeText(input: UnifiedHotelSearchInput) {
   return (input.hotelName || input.destination || "").trim();
 }
@@ -554,24 +565,33 @@ async function searchLittle(input: UnifiedHotelSearchInput): Promise<ProviderSea
   }
   const named = (input.leHotelIds || []).some((id) => Number.isInteger(id) && id > 0);
   const destination = !input.restrictToIds && !named;
-  const result = await searchLittleEmperorsRates({
-    destination: placeText(input),
+  const paired = destination ? pairedLittleEmperorsIds(input.memory?.links || []) : [];
+  const shared = {
     city: input.city || input.destination || "",
-    hotelIds: input.leHotelIds,
     checkIn: input.checkIn,
     checkOut: input.checkOut,
     rooms: input.rooms,
     currency: input.currency,
     timeoutMs: input.timeoutMs,
     signal: input.signal,
+  };
+  const cityCall = searchLittleEmperorsRates({
+    ...shared,
+    destination: placeText(input),
+    hotelIds: input.leHotelIds,
     bounds: destination
-      ? {
-          hotelCap: LE_CITY_HOTEL_CAP,
-          rateCap: LE_CITY_RATE_CAP,
-          preferHotelIds: linkedNumericIds(input.memory?.links || [], "little_emperors", LE_CITY_HOTEL_CAP),
-        }
+      ? { hotelCap: LE_CITY_HOTEL_CAP, rateCap: LE_CITY_RATE_CAP, preferHotelIds: paired }
       : undefined,
   });
+  const pairedCall = paired.length
+    ? searchLittleEmperorsRates({
+        ...shared,
+        hotelIds: paired,
+        bounds: { hotelCap: paired.length, rateCap: DESTINATION_RATE_CAP },
+      })
+    : null;
+  const [cityResult, pairedResult] = await Promise.all([cityCall, pairedCall]);
+  const result = mergeLeResults(cityResult, pairedResult);
   if (result.ok) return { rates: result.rates };
   if (result.reason === "disabled" || result.reason === "unconfigured") return { rates: [], disabled: true };
   if (result.reason === "timeout") return { rates: [], timedOut: true, error: "Délai dépassé." };

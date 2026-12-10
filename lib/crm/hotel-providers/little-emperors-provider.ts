@@ -16,6 +16,7 @@ import {
   littleEmperorsJson,
 } from "@/lib/crm/little-emperors";
 import { safeHotelPhoto, supplierRoomOccupancy, type HotelRoomOccupancy } from "@/lib/crm/hotel-search";
+import { createServiceClient } from "@/lib/supabase/admin";
 import { resolveCanonical, type CanonicalMemory, type CatalogHotel } from "./canonical";
 import { hotelCountryCode } from "./country";
 import { boardFromText, decimalToCents, sortRatesByNet } from "./rates";
@@ -552,8 +553,53 @@ function callSignal(parent: AbortSignal | undefined, timeoutMs: number) {
   return parent;
 }
 
-function hotelIdsOf(ids: number[] | undefined) {
-  return [...new Set((ids || []).filter((id) => Number.isInteger(id) && id > 0))].slice(0, HOTEL_CAP);
+function hotelIdsOf(ids: number[] | undefined, cap = HOTEL_CAP) {
+  return [...new Set((ids || []).filter((id) => Number.isInteger(id) && id > 0))].slice(0, Math.max(0, cap));
+}
+
+/** Le catalogue porte le nom du pays. On le pose sur les tarifs qui n’en ont pas. */
+export function assignCatalogCountries(
+  rates: NormalizedRate[],
+  rows: { le_hotel_id: number; country: string | null }[]
+) {
+  const codes = new Map<number, string>();
+  for (const row of rows) {
+    const code = hotelCountryCode(row.country);
+    if (code) codes.set(row.le_hotel_id, code);
+  }
+  for (const rate of rates) {
+    if (rate.provider !== "little_emperors" || rate.hotel.country) continue;
+    const code = codes.get(Number(rate.providerHotelId));
+    if (!code) continue;
+    rate.hotel = { ...rate.hotel, country: code };
+  }
+  return rates;
+}
+
+async function fillCatalogCountries(rates: NormalizedRate[]) {
+  const ids = [
+    ...new Set(
+      rates
+        .filter((rate) => rate.provider === "little_emperors" && !rate.hotel.country)
+        .map((rate) => Number(rate.providerHotelId))
+        .filter((id) => Number.isInteger(id) && id > 0)
+    ),
+  ].slice(0, 200);
+  if (!ids.length) return;
+  try {
+    const db = createServiceClient();
+    const { data, error } = await db.from("crm_le_hotels").select("le_hotel_id, country").in("le_hotel_id", ids);
+    if (error || !data) return;
+    assignCatalogCountries(
+      rates,
+      data.map((row) => ({
+        le_hotel_id: Number(row.le_hotel_id),
+        country: typeof row.country === "string" ? row.country : null,
+      }))
+    );
+  } catch {
+    /* Le catalogue illisible laisse le pays vide. */
+  }
 }
 
 function availabilityBody(input: LeRateSearchInput, target: { hotelId?: number; locationId?: number }) {
@@ -635,7 +681,7 @@ export async function searchLittleEmperorsRates(input: LeRateSearchInput): Promi
   if (!littleEmperorsRatesEnabled()) return { ok: false, reason: "disabled", rates: [] };
   if (!littleEmperorsConfigured()) return { ok: false, reason: "unconfigured", rates: [] };
   if (!input.checkIn || !input.checkOut || !input.rooms?.length) return { ok: false, reason: "empty", rates: [] };
-  const hotelIds = hotelIdsOf(input.hotelIds);
+  const hotelIds = hotelIdsOf(input.hotelIds, input.bounds?.hotelCap ?? HOTEL_CAP);
   const budget = input.timeoutMs && input.timeoutMs > 0 ? Math.min(input.timeoutMs, SEARCH_TIMEOUT_MS) : SEARCH_TIMEOUT_MS;
   const timeoutMs = input.timeoutMs ? Math.max(1_000, budget - 2_000) : budget;
   if (hotelIds.length) {
@@ -648,9 +694,9 @@ export async function searchLittleEmperorsRates(input: LeRateSearchInput): Promi
         slots[index] = await readHotel(input, hotelIds[index], timeoutMs);
       }
     }
-    const workers = Math.min(3, hotelIds.length);
+    const workers = Math.min(6, hotelIds.length);
     await Promise.all(Array.from({ length: workers }, () => worker()));
-    return foldSlots(slots, input);
+    return finish(foldSlots(slots, input));
   }
 
   try {
@@ -670,7 +716,7 @@ export async function searchLittleEmperorsRates(input: LeRateSearchInput): Promi
       target.kind === "hotel" ? { hotelId: target.id } : { locationId: target.id },
       callSignal(input.signal, timeoutMs)
     );
-    return {
+    return finish({
       ok: true,
       ...ratesFromLeAvailability(payload, {
         city: input.city || input.destination || "",
@@ -680,12 +726,17 @@ export async function searchLittleEmperorsRates(input: LeRateSearchInput): Promi
         rateCap: input.bounds?.rateCap,
         preferHotelIds: input.bounds?.preferHotelIds,
       }),
-    };
+    });
   } catch (err) {
     const reason = failureOf(err);
     console.error("[hotels] tarifs little emperors", reason);
     return { ok: false, reason, rates: [] };
   }
+}
+
+async function finish(result: LeRateSearchResult): Promise<LeRateSearchResult> {
+  if (result.ok && result.rates.length) await fillCatalogCountries(result.rates);
+  return result;
 }
 
 /** Inscrit dans le registre seulement lorsque l’indicateur et la clé sont présents. */
