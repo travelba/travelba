@@ -25,7 +25,12 @@ export async function POST(request: Request, ctx: Ctx) {
   if (!isUuid(id)) return jsonError(STAFF_COPY.notFound, 404);
   try {
     const result = await resendColleagueAccess(id, appOrigin(request));
-    return NextResponse.json({ ok: true, delivered: result.delivered, link: result.link });
+    return NextResponse.json({
+      ok: true,
+      delivered: result.delivered,
+      link: result.link,
+      google: "google" in result ? result.google : false,
+    });
   } catch (err) {
     return teamError(err);
   }

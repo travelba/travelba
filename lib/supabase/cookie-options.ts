@@ -1,14 +1,21 @@
-/** Durée maximale acceptée par Chrome. Au-delà, le navigateur raccourcit. */
+/** Session client : durée maximale acceptée par Chrome (400 jours). Au-delà, le navigateur raccourcit. */
 export const AUTH_COOKIE_MAX_AGE = 400 * 24 * 60 * 60;
 
 /**
- * Cookies Auth de l’agence : 400 jours, SameSite=Lax, lisibles par le navigateur.
- * Ne pas durcir ici : le rafraîchissement staff reste celui du client Supabase.
+ * Session agence (TB-04) : 12 heures sans activité. Le client Supabase réécrit le cookie
+ * à chaque renouvellement du jeton : un onglet ouvert reste connecté, un poste oublié se ferme.
+ * En mode `AGENCY_GOOGLE_ONLY=enforce`, le serveur coupe aussi une session Google de plus de 12 h.
+ */
+export const AGENCY_AUTH_COOKIE_MAX_AGE = 12 * 60 * 60;
+
+/**
+ * Cookies Auth de l’agence (et du partenaire, du relecteur Ratehawk) : 12 heures, SameSite=Lax,
+ * lisibles par le navigateur (le client Supabase du navigateur les lit).
  */
 export const AUTH_COOKIE_OPTIONS = {
   path: "/",
   sameSite: "lax" as const,
-  maxAge: AUTH_COOKIE_MAX_AGE,
+  maxAge: AGENCY_AUTH_COOKIE_MAX_AGE,
 };
 
 /**
