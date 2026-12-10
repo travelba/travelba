@@ -4,7 +4,6 @@ import { requireStaff } from "@/lib/crm/auth";
 import { bookRatehawkReservation } from "@/lib/crm/hotel-providers/ratehawk-reserve";
 import { RatehawkConfigError } from "@/lib/crm/ratehawk/config";
 import { ratehawkJson, requestIp } from "@/lib/crm/ratehawk/http";
-import { createServiceClient } from "@/lib/supabase/admin";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -37,10 +36,9 @@ export async function POST(request: Request) {
       prixAccepte: Boolean(body.prixAccepte),
       partnerOrderId: body.partnerOrderId,
       userIp: requestIp(request),
-    });
+    }, auth.supabase);
     if ("partner_order_id" in result && result.partner_order_id) {
-      const db = createServiceClient();
-      await db.from("crm_audit_events").insert(
+      await auth.supabase.from("crm_audit_events").insert(
         toAuditRow({
           actorKind: "human",
           actorId: auth.user.id,

@@ -1,5 +1,6 @@
 import "server-only";
 
+import type { SupabaseClient } from "@supabase/supabase-js";
 import { RATEHAWK_BOOKING_CLOSED, ratehawkBookingEnabled, requireBookingConfig } from "@/lib/crm/ratehawk/config";
 import { prebookRate, startBooking } from "@/lib/crm/ratehawk/book";
 import { moneyNumber } from "@/lib/crm/ratehawk/pricing";
@@ -127,7 +128,7 @@ export async function bookRatehawkReservation(input: {
   prixAccepte: boolean;
   partnerOrderId?: string | null;
   userIp: string;
-}) {
+}, supabase?: SupabaseClient) {
   if (!ratehawkBookingEnabled()) return { ok: false as const, status: "failed" as const, error: RATEHAWK_BOOKING_CLOSED };
   const config = requireBookingConfig();
   const quote = readQuote(input.jeton, config);
@@ -153,5 +154,5 @@ export async function bookRatehawkReservation(input: {
     userIp: input.userIp,
     phone: input.telephone,
     partnerOrderId: input.partnerOrderId,
-  });
+  }, supabase);
 }
