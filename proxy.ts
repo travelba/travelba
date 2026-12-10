@@ -4,7 +4,7 @@ import { routing } from "./i18n/routing";
 import { gateAgencyApi } from "./lib/crm/agency-gate";
 import { IN_APP_STAY_COOKIE, IN_APP_STAY_MAX_AGE, IN_APP_STAY_PARAM, inAppHandoffDecision, inAppHandoffHtml } from "./lib/crm/in-app-browser";
 import { catalogueCrawlerDecision } from "./lib/crm/public-catalogue";
-import { isNativeAppUserAgent, isNativeBlockedPath } from "./lib/crm/native-portal";
+import { isNativeAppUserAgent, isNativeBlockedPath, nativeStaffGoogleCallbackTarget } from "./lib/crm/native-portal";
 import { updateSession } from "./lib/supabase/middleware";
 
 const intlMiddleware = createMiddleware(routing);
@@ -83,6 +83,20 @@ export default async function proxy(request: NextRequest) {
 
 async function route(request: NextRequest) {
   const path = request.nextUrl.pathname;
+  // Avant updateSession : ce retour Google ne doit ni relire ni rafraîchir la session client.
+  if (path === "/auth/callback") {
+    const nativeStaff = nativeStaffGoogleCallbackTarget(
+      request.nextUrl.searchParams.get("staff"),
+      request.headers.get("user-agent"),
+    );
+    if (nativeStaff) {
+      const url = request.nextUrl.clone();
+      const target = new URL(nativeStaff, url.origin);
+      url.pathname = target.pathname;
+      url.search = target.search;
+      return NextResponse.redirect(url);
+    }
+  }
   if (isNativeAppUserAgent(request.headers.get("user-agent")) && isNativeBlockedPath(path)) {
     if (path.startsWith("/api/")) {
       return NextResponse.json(

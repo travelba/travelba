@@ -23,6 +23,9 @@ export function GET() {
             { "/": "/connexion/*" },
             { "/": "/mon-compte" },
             { "/": "/mon-compte/*" },
+            // Avant /auth/* : le premier composant qui correspond gagne.
+            // Le lien magique client, sans staff=google, continue d’ouvrir l’application.
+            { "/": "/auth/callback", "?": { staff: "google" }, exclude: true },
             { "/": "/auth/*" },
             { "/": "/e/*", comment: "lien court" },
             { "/": "/acces/*" },

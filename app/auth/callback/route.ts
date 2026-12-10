@@ -8,6 +8,7 @@ import { ensureCustomerForUser, ensureStaff } from "@/lib/crm/auth";
 import { recordAgencyJournal } from "@/lib/crm/agency-log";
 import { isGoogleUser, rejectGoogleStaffLogin, verifyGoogleStaffLogin } from "@/lib/crm/google-staff";
 import { loginMethodFromCallback, recordCustomerLogin } from "@/lib/crm/customer-login";
+import { nativeStaffGoogleCallbackTarget } from "@/lib/crm/native-portal";
 import { safeInternalPath } from "@/lib/crm/safe-path";
 import {
   PASSWORD_SETUP_COOKIE,
@@ -32,6 +33,16 @@ function asOtpType(value: string | null): EmailOtpType | null {
 
 export async function GET(request: Request) {
   const url = new URL(request.url);
+  // L’application client (TBA-iOS) intercepte parfois ce retour : le vérificateur PKCE
+  // est dans Safari. On renvoie vers le message déjà connu, sans lire ni fermer la session.
+  const nativeStaff = nativeStaffGoogleCallbackTarget(
+    url.searchParams.get("staff"),
+    request.headers.get("user-agent"),
+  );
+  if (nativeStaff) {
+    return NextResponse.redirect(new URL(nativeStaff, url.origin));
+  }
+
   const code = url.searchParams.get("code");
   const tokenHash = url.searchParams.get("token_hash");
   const type = asOtpType(url.searchParams.get("type"));
