@@ -55,6 +55,22 @@ describe("page-load-perf", () => {
     );
   });
 
+  it("les compteurs du menu et de l’accueil partent en quatre lectures", () => {
+    const badges = readFileSync(join(root, "lib/crm/admin-badges.ts"), "utf8");
+    const fast = badges.slice(badges.indexOf("async function loadSharedBadgeParts"), badges.indexOf("async function legacyBadgeCounts"));
+    assert.equal((fast.match(/\.from\(/g) || []).length, 0);
+    assert.equal((fast.match(/\.rpc\(/g) || []).length, 1);
+    assert.match(fast, /emailInboxCount/);
+    assert.match(fast, /loadRecentWhatsappRows/);
+    assert.match(fast, /countHotelRepliesToTreat/);
+    assert.equal(badges.includes("ADMIN_BADGE_ROUND_TRIPS = 4"), true);
+    const inbox = readFileSync(join(root, "lib/crm/hotel-inbox-load.ts"), "utf8");
+    const loader = inbox.slice(inbox.indexOf("async function hotelInboxFromBundle"), inbox.indexOf("export async function loadHotelInbox"));
+    assert.match(loader, /crm_hotel_desk_bundle/);
+    assert.equal((loader.match(/\.from\(/g) || []).length, 0);
+    assert.match(inbox.slice(inbox.indexOf("export async function loadHotelInbox"), inbox.indexOf("const activeIds")), /hotelInboxFromBundle/);
+  });
+
   it("l’accueil peint le titre avant les blocs lourds", () => {
     const page = readFileSync(join(root, "app/admin/page.tsx"), "utf8");
     const blocks = readFileSync(join(root, "app/admin/accueil-blocks.tsx"), "utf8");
