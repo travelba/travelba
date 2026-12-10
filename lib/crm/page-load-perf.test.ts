@@ -44,7 +44,7 @@ describe("page-load-perf", () => {
     assert.equal(page.includes("reconcileCustomerSepa"), false);
     assert.match(page, /geocode: false/);
     assert.match(page, /console\.time\("\[fiche\] vague 1"\)/);
-    assert.match(readFileSync(join(root, "app/admin/page.tsx"), "utf8"), /geocode: false/);
+    assert.match(readFileSync(join(root, "app/admin/accueil-blocks.tsx"), "utf8"), /geocode: false/);
     assert.match(readFileSync(join(root, "app/admin/reservations/page.tsx"), "utf8"), /geocode: false/);
     assert.match(readFileSync(join(root, "app/mon-compte/reservations/page.tsx"), "utf8"), /geocode: false/);
     assert.match(readFileSync(join(root, "app/mon-compte/transactions/page.tsx"), "utf8"), /reconcile: false/);
@@ -53,6 +53,23 @@ describe("page-load-perf", () => {
       sepa.slice(sepa.indexOf("export async function loadCustomerSepaState")),
       /reconcileCustomerSepa/
     );
+  });
+
+  it("l’accueil peint le titre avant les blocs lourds", () => {
+    const page = readFileSync(join(root, "app/admin/page.tsx"), "utf8");
+    const blocks = readFileSync(join(root, "app/admin/accueil-blocks.tsx"), "utf8");
+    const feed = readFileSync(join(root, "lib/crm/client-activity-feed.ts"), "utf8");
+    const inbox = readFileSync(join(root, "lib/crm/hotel-inbox-load.ts"), "utf8");
+    assert.ok((page.match(/<Suspense/g) || []).length >= 4);
+    assert.equal(page.includes("loadClientActivityFeed"), false);
+    assert.equal(page.includes("loadAccueilTodoCounts"), false);
+    assert.equal(page.includes("loadAgencyAccounts"), false);
+    assert.equal(page.includes('.select("*")'), false);
+    assert.match(blocks, /WEEK_BOOKING_SELECT/);
+    assert.match(blocks, /console\.time\("\[accueil\] semaine"\)/);
+    assert.match(blocks, /console\.time\("\[accueil\] a-faire"\)/);
+    assert.equal(feed.includes("repairCustomerDownloads"), false);
+    assert.match(inbox, /Promise\.all\(\s*slices\.map/);
   });
 
   it("le sélecteur typeahead n’expose pas l’IBAN", () => {

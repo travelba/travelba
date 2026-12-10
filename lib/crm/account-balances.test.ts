@@ -269,7 +269,7 @@ describe("soldes des comptes", () => {
   });
 
   it("l’accueil et l’onglet Comptes d’Argent affichent ces soldes", () => {
-    const home = readFileSync(join(root, "app/admin/page.tsx"), "utf8");
+    const home = readFileSync(join(root, "app/admin/accueil-blocks.tsx"), "utf8");
     const comptes = readFileSync(join(root, "components/admin/argent/ComptesPanel.tsx"), "utf8");
     assert.match(home, /AgencyAccountBalances/);
     assert.match(home, /loadAgencyAccounts/);

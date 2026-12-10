@@ -21,7 +21,7 @@ test("accueil client : le bloc Encours ouvre les transactions", () => {
 });
 
 test("accueil agence : les encours négatifs ouvrent le grand livre", () => {
-  const src = source("app/admin/page.tsx");
+  const src = source("app/admin/accueil-blocks.tsx");
   assert.match(src, /Somme des comptes débiteurs/);
   assert.match(src, /Reste à encaisser/);
   assert.match(src, /\$\{ADMIN_ROUTES\.argent\}\?onglet=grand-livre/);
