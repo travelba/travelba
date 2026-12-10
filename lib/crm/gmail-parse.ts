@@ -68,6 +68,16 @@ export function decodeBase64Url(data: string | null | undefined): string {
   return Buffer.from(data, "base64url").toString("utf8");
 }
 
+/** Secondes à attendre après un 429. Nombre, ou date HTTP. Plafond une heure. */
+export function gmailRetryAfterSeconds(value: string | null | undefined, now = Date.now()): number | null {
+  const raw = (value || "").trim();
+  if (!raw) return null;
+  if (/^\d+(\.\d+)?$/.test(raw)) return Math.min(3600, Math.max(0, Math.ceil(Number(raw))));
+  const at = Date.parse(raw);
+  if (!Number.isFinite(at)) return null;
+  return Math.min(3600, Math.max(0, Math.ceil((at - now) / 1000)));
+}
+
 export function headerValue(
   headers: GmailHeader[] | undefined,
   name: string
