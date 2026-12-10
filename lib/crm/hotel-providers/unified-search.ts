@@ -12,8 +12,21 @@ import { applyHotelName, matchCanonicalByName } from "./hotel-name-search";
 import { searchExpediaCatalog } from "./expedia-search";
 import { littleEmperorsRatesEnabled, searchLittleEmperorsRates } from "./little-emperors-provider";
 import { chooseMatch, cityMatchKey, matchHotels, type MatchPlace } from "./matching";
+import { hotelCountryCode } from "./country";
 import { loadRatehawkCatalogFacts } from "./ratehawk-catalog";
-import { searchRatehawkRates } from "./ratehawk-search";
+import { searchRatehawkRates, type RatehawkAdapterQuery } from "./ratehawk-search";
+import {
+  DESTINATION_EXTRA_HOTEL_CAP,
+  DESTINATION_EXTRA_RADIUS_M,
+  DESTINATION_LINKED_CAP,
+  DESTINATION_RATE_CAP,
+  LE_CITY_HOTEL_CAP,
+  LE_CITY_RATE_CAP,
+  RATEHAWK_DESTINATION_TIMEOUT_SECONDS,
+  RATEHAWK_EXTRA_TIMEOUT_SECONDS,
+  linkedNumericIds,
+  mergeBoundedRates,
+} from "./search-bounds";
 import { loadEcbBoard, parisDay } from "@/lib/crm/eur-fx";
 import { eurSortCents, ratesSortedApart, sortRatesByNet, type NetSortFx } from "./rates";
 import {
@@ -33,7 +46,7 @@ export function unifiedHotelSearchEnabled(env: Record<string, string | undefined
 }
 
 /** Délai d’un fournisseur. Les autres ne l’attendent pas. */
-export const UNIFIED_PROVIDER_TIMEOUT_MS = 20_000;
+export const UNIFIED_PROVIDER_TIMEOUT_MS = 25_000;
 
 const PROVIDER_ORDER: ProviderId[] = ["little_emperors", "ratehawk", "expedia"];
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
@@ -58,6 +71,8 @@ export type UnifiedHotelSearchInput = {
   restrictToIds?: boolean;
   timeoutMs?: number;
   signal?: AbortSignal;
+  /** Fiches déjà lues. Sert à interroger d’abord les hôtels reliés. */
+  memory?: CanonicalMemory;
 };
 
 export type ProviderSearchStatus = {
@@ -65,6 +80,8 @@ export type ProviderSearchStatus = {
   status: "ok" | "desactive" | "erreur" | "delai";
   message: string | null;
   rateCount: number;
+  /** Durée de cet appel, en millisecondes. Les fournisseurs partent ensemble. */
+  durationMs: number;
 };
 
 export type UnifiedRate = {
@@ -115,6 +132,7 @@ export type ProviderSearchHit = {
   disabled?: boolean;
   error?: string | null;
   timedOut?: boolean;
+  durationMs?: number;
 };
 
 export type UnifiedProviderRunner = {
@@ -243,7 +261,7 @@ export function fillSearchCoords(query: UnifiedHotelSearchInput): {
 }
 
 function countryOf(value: string | null | undefined) {
-  return value && /^[A-Z]{2}$/.test(value) ? value : null;
+  return hotelCountryCode(value);
 }
 
 function starsOf(value: number | null | undefined) {
@@ -401,31 +419,40 @@ export function groupRatesByCanonical(rates: NormalizedRate[], source: Canonical
     (a, b) => PROVIDER_ORDER.indexOf(a.facts.supplier) - PROVIDER_ORDER.indexOf(b.facts.supplier) || a.facts.id.localeCompare(b.facts.id)
   );
 
-  function push(key: string, canonical: CanonicalRecord, bucketRates: NormalizedRate[], lien: UnifiedHotel["lien"]) {
+  function fillCanonical(canonical: CanonicalRecord, hotel: CatalogHotel): CanonicalRecord {
+    const country = canonical.countryCode || countryOf(hotel.countryCode);
+    const address = canonical.address || (hotel.address ? hotel.address.slice(0, 240) : null);
+    if (country === canonical.countryCode && address === canonical.address) return canonical;
+    return { ...canonical, countryCode: country, address };
+  }
+
+  function push(key: string, canonical: CanonicalRecord, bucketRates: NormalizedRate[], lien: UnifiedHotel["lien"], hotel: CatalogHotel) {
+    const shown = fillCanonical(canonical, hotel);
     const group = groups.get(key);
     if (group) {
       group.rates.push(...bucketRates);
+      group.canonical = fillCanonical(group.canonical, hotel);
       if (lien === "confirme") group.lien = "confirme";
       return;
     }
-    groups.set(key, { canonical, rates: [...bucketRates], lien });
+    groups.set(key, { canonical: shown, rates: [...bucketRates], lien });
   }
 
   for (const bucket of ordered) {
     const hotel = bucket.facts;
     const prev = memory.links.find((link) => link.provider === hotel.supplier && link.providerHotelId === hotel.id);
     if (prev?.status === "rejected") {
-      push(`seul:${hotel.supplier}:${hotel.id}`, soloCanonical(hotel), bucket.rates, "aucun");
+      push(`seul:${hotel.supplier}:${hotel.id}`, soloCanonical(hotel), bucket.rates, "aucun", hotel);
       continue;
     }
     if (prev?.status === "proposed") {
-      push(`seul:${hotel.supplier}:${hotel.id}`, soloCanonical(hotel), bucket.rates, "propose");
+      push(`seul:${hotel.supplier}:${hotel.id}`, soloCanonical(hotel), bucket.rates, "propose", hotel);
       continue;
     }
     if (prev?.status === "confirmed") {
       const canonical = memory.canonicals.find((row) => row.id === prev.canonicalId);
       if (canonical) {
-        push(canonical.id, canonical, bucket.rates, "confirme");
+        push(canonical.id, canonical, bucket.rates, "confirme", hotel);
         continue;
       }
     }
@@ -439,24 +466,24 @@ export function groupRatesByCanonical(rates: NormalizedRate[], source: Canonical
       const link = linkFor(best.canonical.id, hotel, best.score, best.method, "confirmed");
       memory = { ...memory, links: [...memory.links, link] };
       confirmedLinks.push(link);
-      push(best.canonical.id, best.canonical, bucket.rates, "confirme");
+      push(best.canonical.id, best.canonical, bucket.rates, "confirme", hotel);
       continue;
     }
     if (best && best.status === "proposed") {
       const link = linkFor(best.canonical.id, hotel, best.score, best.method, "proposed");
       memory = { ...memory, links: [...memory.links, link] };
       proposedLinks.push(link);
-      push(`seul:${hotel.supplier}:${hotel.id}`, soloCanonical(hotel), bucket.rates, "propose");
+      push(`seul:${hotel.supplier}:${hotel.id}`, soloCanonical(hotel), bucket.rates, "propose", hotel);
       continue;
     }
 
     const resolved = resolveCanonical(hotel.supplier, hotel.id, memory, hotel);
     memory = resolved.memory;
     if (!resolved.resolution.ok) {
-      push(`seul:${hotel.supplier}:${hotel.id}`, soloCanonical(hotel), bucket.rates, "aucun");
+      push(`seul:${hotel.supplier}:${hotel.id}`, soloCanonical(hotel), bucket.rates, "aucun", hotel);
       continue;
     }
-    push(resolved.resolution.canonical.id, resolved.resolution.canonical, bucket.rates, "confirme");
+    push(resolved.resolution.canonical.id, resolved.resolution.canonical, bucket.rates, "confirme", hotel);
   }
 
   const hotels: UnifiedHotel[] = [...groups.values()].map((group) => {
@@ -481,18 +508,21 @@ class ProviderTimeout extends Error {
 
 function statusOf(provider: ProviderId, hit: ProviderSearchHit): ProviderSearchStatus {
   const rateCount = hit.rates.length;
-  if (hit.disabled) return { provider, status: "desactive", message: null, rateCount: 0 };
-  if (hit.timedOut) return { provider, status: "delai", message: hit.error || "Délai dépassé.", rateCount };
-  if (hit.error && rateCount === 0) return { provider, status: "erreur", message: hit.error, rateCount: 0 };
-  if (hit.error) return { provider, status: "erreur", message: hit.error, rateCount };
-  return { provider, status: "ok", message: null, rateCount };
+  const durationMs = hit.durationMs ?? 0;
+  if (hit.disabled) return { provider, status: "desactive", message: null, rateCount: 0, durationMs };
+  if (hit.timedOut) return { provider, status: "delai", message: hit.error || "Délai dépassé.", rateCount, durationMs };
+  if (hit.error && rateCount === 0) return { provider, status: "erreur", message: hit.error, rateCount: 0, durationMs };
+  if (hit.error) return { provider, status: "erreur", message: hit.error, rateCount, durationMs };
+  return { provider, status: "ok", message: null, rateCount, durationMs };
 }
 
 async function runBounded(runner: UnifiedProviderRunner, input: UnifiedHotelSearchInput, timeoutMs: number): Promise<ProviderSearchHit> {
+  const started = Date.now();
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), timeoutMs);
   const signal = input.signal ? AbortSignal.any([input.signal, controller.signal]) : controller.signal;
   let timeout: ReturnType<typeof setTimeout> | undefined;
+  const stamp = (hit: ProviderSearchHit): ProviderSearchHit => ({ ...hit, durationMs: Date.now() - started });
   try {
     const hit = await Promise.race([
       runner.search({ ...input, signal, timeoutMs }),
@@ -500,14 +530,14 @@ async function runBounded(runner: UnifiedProviderRunner, input: UnifiedHotelSear
         timeout = setTimeout(() => reject(new ProviderTimeout()), timeoutMs);
       }),
     ]);
-    return hit;
+    return stamp(hit);
   } catch (err) {
     const timedOut = err instanceof ProviderTimeout || (err instanceof Error && (err.name === "AbortError" || err.name === "TimeoutError"));
-    return {
+    return stamp({
       rates: [],
       timedOut,
       error: timedOut ? "Délai dépassé." : "La recherche a échoué.",
-    };
+    });
   } finally {
     clearTimeout(timer);
     if (timeout) clearTimeout(timeout);
@@ -522,6 +552,8 @@ async function searchLittle(input: UnifiedHotelSearchInput): Promise<ProviderSea
   if (input.restrictToIds && !(input.leHotelIds || []).some((id) => Number.isInteger(id) && id > 0)) {
     return { rates: [] };
   }
+  const named = (input.leHotelIds || []).some((id) => Number.isInteger(id) && id > 0);
+  const destination = !input.restrictToIds && !named;
   const result = await searchLittleEmperorsRates({
     destination: placeText(input),
     city: input.city || input.destination || "",
@@ -532,6 +564,13 @@ async function searchLittle(input: UnifiedHotelSearchInput): Promise<ProviderSea
     currency: input.currency,
     timeoutMs: input.timeoutMs,
     signal: input.signal,
+    bounds: destination
+      ? {
+          hotelCap: LE_CITY_HOTEL_CAP,
+          rateCap: LE_CITY_RATE_CAP,
+          preferHotelIds: linkedNumericIds(input.memory?.links || [], "little_emperors", LE_CITY_HOTEL_CAP),
+        }
+      : undefined,
   });
   if (result.ok) return { rates: result.rates };
   if (result.reason === "disabled" || result.reason === "unconfigured") return { rates: [], disabled: true };
@@ -540,44 +579,190 @@ async function searchLittle(input: UnifiedHotelSearchInput): Promise<ProviderSea
   return { rates: [], error: "Little Emperors est indisponible." };
 }
 
+type RatehawkLeg = { rates: NormalizedRate[]; error: string | null; disabled?: boolean; timedOut?: boolean };
+
+function ratehawkTimeoutSeconds(timeoutMs: number | undefined) {
+  return Math.min(100, Math.max(1, Math.ceil((timeoutMs ?? UNIFIED_PROVIDER_TIMEOUT_MS) / 1000)));
+}
+
+async function searchRatehawkOnce(query: RatehawkAdapterQuery, timeoutSeconds: number): Promise<RatehawkLeg> {
+  const result = await searchRatehawkRates(query, {
+    timeoutSeconds,
+    loadCatalogFacts: loadRatehawkCatalogFacts,
+  });
+  if (!result.ok) return { rates: [], error: result.error, timedOut: /pas répondu/.test(result.error) };
+  if (!result.enabled) return { rates: [], error: null, disabled: true };
+  return { rates: result.rates, error: null };
+}
+
+/**
+ * Recherche de destination : d’abord les hôtels déjà reliés, puis un lot borné.
+ * Chaque lot a son propre délai. L’un n’empêche pas l’autre de revenir.
+ */
+export async function collectRatehawkDestination(
+  input: {
+    linkedHids: number[];
+    regionId: number | null;
+    coords: { lat: number; lng: number } | null;
+    checkIn: string;
+    checkOut: string;
+    rooms: UnifiedHotelSearchInput["rooms"];
+    city: string;
+    residency?: string;
+    currency?: string;
+    signal?: AbortSignal;
+    memory?: CanonicalMemory;
+  },
+  search: (query: RatehawkAdapterQuery, timeoutSeconds: number) => Promise<RatehawkLeg> = searchRatehawkOnce,
+  options?: { guardMs?: (seconds: number) => number }
+): Promise<RatehawkLeg> {
+  const guardMs = options?.guardMs ?? ((seconds: number) => (seconds + 6) * 1000);
+  const base: RatehawkAdapterQuery = {
+    checkIn: input.checkIn,
+    checkOut: input.checkOut,
+    rooms: input.rooms,
+    city: input.city,
+    residency: input.residency,
+    currency: input.currency,
+    signal: input.signal,
+    memory: input.memory,
+  };
+  async function leg(query: RatehawkAdapterQuery, seconds: number): Promise<RatehawkLeg> {
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const timeout = new Promise<RatehawkLeg>((resolve) => {
+      timer = setTimeout(() => resolve({ rates: [], error: "RateHawk n’a pas répondu à temps." }), guardMs(seconds));
+    });
+    try {
+      return await Promise.race([
+        search(query, seconds).catch(() => ({ rates: [], error: "La recherche RateHawk a échoué." }) satisfies RatehawkLeg),
+        timeout,
+      ]);
+    } finally {
+      if (timer) clearTimeout(timer);
+    }
+  }
+  const tasks: Promise<RatehawkLeg & { primary: boolean }>[] = [];
+  if (input.linkedHids.length) {
+    tasks.push(
+      leg(
+        {
+          ...base,
+          hids: input.linkedHids,
+          hotelCap: input.linkedHids.length,
+          rateLimit: DESTINATION_RATE_CAP,
+        },
+        RATEHAWK_DESTINATION_TIMEOUT_SECONDS
+      ).then((row) => ({ ...row, primary: true }))
+    );
+  }
+  const extra = input.coords
+    ? { coords: input.coords, radius: DESTINATION_EXTRA_RADIUS_M }
+    : input.regionId
+      ? { regionId: input.regionId }
+      : null;
+  if (extra) {
+    tasks.push(
+      leg(
+        { ...base, ...extra, hotelCap: DESTINATION_EXTRA_HOTEL_CAP, rateLimit: DESTINATION_RATE_CAP },
+        RATEHAWK_EXTRA_TIMEOUT_SECONDS
+      ).then((row) => ({ ...row, primary: false }))
+    );
+  }
+  if (!tasks.length) return { rates: [], error: "Recherche incomplète." };
+  const legs = await Promise.all(tasks);
+  const primary = legs.find((row) => row.primary)?.rates || [];
+  const rest = legs.filter((row) => !row.primary).flatMap((row) => row.rates);
+  const rates = mergeBoundedRates(primary, rest, input.linkedHids.length + DESTINATION_EXTRA_HOTEL_CAP);
+  if (rates.length) return { rates, error: null };
+  if (legs.every((row) => row.disabled)) return { rates: [], error: null, disabled: true };
+  return { rates: [], error: legs.find((row) => row.error)?.error || "La recherche RateHawk a échoué." };
+}
+
 async function searchRatehawk(input: UnifiedHotelSearchInput): Promise<ProviderSearchHit> {
   let regionId = input.regionId ?? null;
   let hids = (input.hids || []).filter((id) => Number.isInteger(id) && id > 0);
   const coords = input.coords && Number.isFinite(input.coords.lat) && Number.isFinite(input.coords.lng) ? input.coords : null;
   if (input.restrictToIds && !hids.length) return { rates: [] };
-  if (regionId == null && !hids.length && !coords) {
+  const destination = !input.restrictToIds && !hids.length;
+  if (!destination) {
+    if (regionId == null && !hids.length && !coords) {
+      const text = placeText(input);
+      if (!text) return { rates: [], error: "Recherche incomplète." };
+      try {
+        const done = await completeQuery(text, loadRatehawkConfig());
+        if (!done.choice) return { rates: [], error: "Destination introuvable." };
+        if (done.choice.kind === "hotel") hids = [done.choice.hid];
+        else regionId = done.choice.id;
+      } catch {
+        return { rates: [], error: "La recherche RateHawk a échoué." };
+      }
+    }
+    return searchRatehawkOnce(
+      {
+        checkIn: input.checkIn,
+        checkOut: input.checkOut,
+        rooms: input.rooms,
+        city: input.city || input.destination || "",
+        residency: input.residency,
+        currency: input.currency,
+        regionId,
+        coords,
+        hids,
+        signal: input.signal,
+        memory: input.memory,
+      },
+      ratehawkTimeoutSeconds(input.timeoutMs)
+    );
+  }
+
+  const linked = linkedNumericIds(input.memory?.links || [], "ratehawk", DESTINATION_LINKED_CAP);
+  if (regionId == null && !coords) {
     const text = placeText(input);
-    if (!text) return { rates: [], error: "Recherche incomplète." };
-    try {
-      const done = await completeQuery(text, loadRatehawkConfig());
-      if (!done.choice) return { rates: [], error: "Destination introuvable." };
-      if (done.choice.kind === "hotel") hids = [done.choice.hid];
-      else regionId = done.choice.id;
-    } catch {
-      return { rates: [], error: "La recherche RateHawk a échoué." };
+    if (!text && !linked.length) return { rates: [], error: "Recherche incomplète." };
+    if (text) {
+      try {
+        const done = await completeQuery(text, loadRatehawkConfig());
+        if (!done.choice && !linked.length) return { rates: [], error: "Destination introuvable." };
+        if (done.choice?.kind === "hotel" && !linked.length) {
+          return searchRatehawkOnce(
+            {
+              checkIn: input.checkIn,
+              checkOut: input.checkOut,
+              rooms: input.rooms,
+              city: input.city || input.destination || "",
+              residency: input.residency,
+              currency: input.currency,
+              hids: [done.choice.hid],
+              signal: input.signal,
+              memory: input.memory,
+            },
+            ratehawkTimeoutSeconds(input.timeoutMs)
+          );
+        }
+        if (done.choice && done.choice.kind !== "hotel") regionId = done.choice.id;
+      } catch {
+        if (!linked.length) return { rates: [], error: "La recherche RateHawk a échoué." };
+      }
     }
   }
-  const result = await searchRatehawkRates(
-    {
-      checkIn: input.checkIn,
-      checkOut: input.checkOut,
-      rooms: input.rooms,
-      city: input.city || input.destination || "",
-      residency: input.residency,
-      currency: input.currency,
-      regionId,
-      coords,
-      hids,
-      signal: input.signal,
-    },
-    {
-      timeoutSeconds: Math.min(100, Math.max(1, Math.ceil((input.timeoutMs ?? UNIFIED_PROVIDER_TIMEOUT_MS) / 1000))),
-      loadCatalogFacts: loadRatehawkCatalogFacts,
-    }
-  );
-  if (!result.ok) return { rates: [], error: result.error };
-  if (!result.enabled) return { rates: [], disabled: true };
-  return { rates: result.rates };
+  const collected = await collectRatehawkDestination({
+    linkedHids: linked,
+    regionId,
+    coords,
+    checkIn: input.checkIn,
+    checkOut: input.checkOut,
+    rooms: input.rooms,
+    city: input.city || input.destination || "",
+    residency: input.residency,
+    currency: input.currency,
+    signal: input.signal,
+    memory: input.memory,
+  });
+  if (collected.disabled) return { rates: [], disabled: true };
+  if (!collected.rates.length && collected.error) {
+    return { rates: [], error: collected.error, timedOut: collected.timedOut || /pas répondu/.test(collected.error) };
+  }
+  return { rates: collected.rates };
 }
 
 async function searchExpedia(input: UnifiedHotelSearchInput): Promise<ProviderSearchHit> {
@@ -634,7 +819,7 @@ export async function searchUnifiedHotels(input: UnifiedHotelSearchInput, deps: 
     return {
       enabled: false,
       hotels: [],
-      providers: runners.map((runner) => ({ provider: runner.id, status: "desactive" as const, message: null, rateCount: 0 })),
+      providers: runners.map((runner) => ({ provider: runner.id, status: "desactive" as const, message: null, rateCount: 0, durationMs: 0 })),
       proposedLinks: [],
       confirmedLinks: [],
       consignation: null,
@@ -643,20 +828,20 @@ export async function searchUnifiedHotels(input: UnifiedHotelSearchInput, deps: 
   }
 
   const memory = deps.memory ?? emptyCanonicalMemory();
-  const query = applyHotelName(input, memory);
+  const query = { ...applyHotelName(input, memory), memory };
   const timeoutMs = deps.timeoutMs ?? query.timeoutMs ?? UNIFIED_PROVIDER_TIMEOUT_MS;
   const active = runners.filter((runner) => runner.enabled());
   const settled = await Promise.allSettled(active.map((runner) => runBounded(runner, query, timeoutMs)));
   const byId = new Map<ProviderId, ProviderSearchStatus>();
   const rates: NormalizedRate[] = [];
   for (const runner of runners) {
-    if (!runner.enabled()) byId.set(runner.id, { provider: runner.id, status: "desactive", message: null, rateCount: 0 });
+    if (!runner.enabled()) byId.set(runner.id, { provider: runner.id, status: "desactive", message: null, rateCount: 0, durationMs: 0 });
   }
   settled.forEach((result, index) => {
     const runner = active[index];
     if (!runner) return;
     if (result.status === "rejected") {
-      byId.set(runner.id, { provider: runner.id, status: "erreur", message: "La recherche a échoué.", rateCount: 0 });
+      byId.set(runner.id, { provider: runner.id, status: "erreur", message: "La recherche a échoué.", rateCount: 0, durationMs: 0 });
       return;
     }
     byId.set(runner.id, statusOf(runner.id, result.value));

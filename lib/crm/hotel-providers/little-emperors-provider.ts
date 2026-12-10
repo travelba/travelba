@@ -2,6 +2,7 @@ import "server-only";
 
 import { foldHotelLabel } from "@/lib/crm/hotel-catalog";
 import { hotelStars } from "@/lib/crm/hotel-map";
+import { frenchCancellation } from "@/lib/crm/hotel-fr";
 import { frenchLeBenefitLine } from "@/lib/crm/ingest-parse";
 import {
   coordsOf,
@@ -16,6 +17,7 @@ import {
 } from "@/lib/crm/little-emperors";
 import { safeHotelPhoto, supplierRoomOccupancy, type HotelRoomOccupancy } from "@/lib/crm/hotel-search";
 import { resolveCanonical, type CanonicalMemory, type CatalogHotel } from "./canonical";
+import { hotelCountryCode } from "./country";
 import { boardFromText, decimalToCents, sortRatesByNet } from "./rates";
 import type { NormalizedRate, PaymentMode, ProviderId, RateCommission } from "./types";
 
@@ -23,7 +25,21 @@ const SEARCH_TIMEOUT_MS = 25_000;
 const SUGGEST_TIMEOUT_MS = 8_000;
 const HOTEL_CAP = 8;
 const RATE_TTL_MS = 15 * 60 * 1000;
-const CANCEL_TEXT = /free cancellation|annulation gratuite/i;
+const CANCEL_TEXT = /free cancellation|annulation gratuite|fully refundable/i;
+const MONTHS = [
+  "janvier",
+  "février",
+  "mars",
+  "avril",
+  "mai",
+  "juin",
+  "juillet",
+  "août",
+  "septembre",
+  "octobre",
+  "novembre",
+  "décembre",
+];
 
 /**
  * Recherche multi-tarifs Little Emperors.
@@ -51,6 +67,8 @@ export type LeRateSearchInput = {
   memory?: CanonicalMemory;
   signal?: AbortSignal;
   now?: Date;
+  /** Plafonds d’une recherche de ville. Une liste d’hôtels nommés ne les applique pas. */
+  bounds?: { hotelCap?: number; rateCap?: number; preferHotelIds?: number[] };
 };
 
 export type LeRateFailure = "disabled" | "unconfigured" | "timeout" | "unavailable" | "empty";
@@ -137,6 +155,40 @@ function imageList(value: unknown) {
 function cityFrom(location: string, fallback: string) {
   const head = location.split(",")[0]?.trim() || "";
   return head || fallback;
+}
+
+function countryFromLocation(location: string) {
+  const parts = location.split(",").map((part) => part.trim()).filter(Boolean);
+  if (parts.length < 2) return null;
+  return hotelCountryCode(parts[parts.length - 1]);
+}
+
+/** Date écrite dans le délai fournisseur, sans en inventer une. */
+export function frenchDeadline(iso: string | null | undefined) {
+  const match = /^(\d{4})-(\d{2})-(\d{2})(?:[T ](\d{2}):(\d{2}))?/.exec((iso || "").trim());
+  if (!match) return null;
+  const month = MONTHS[Number(match[2]) - 1];
+  const day = Number(match[3]);
+  if (!month || day < 1 || day > 31) return null;
+  const date = `${day} ${month} ${match[1]}`;
+  return match[4] ? `${date} à ${match[4]}:${match[5]}` : date;
+}
+
+/**
+ * Conditions Little Emperors en français, structurées.
+ * Gratuite jusqu’au délai connu, ou non remboursable. Le texte anglais n’est pas recopié.
+ */
+export function leCancellationText(input: { policy: string; refundable: boolean; freeUntil: string | null }) {
+  const translated = input.policy ? frenchCancellation(input.policy) : "";
+  const nonRefundable = !input.refundable || translated === "Non remboursable";
+  if (nonRefundable) return { refundable: false, freeUntil: null, text: "Non remboursable" };
+  const when = frenchDeadline(input.freeUntil);
+  if (when) return { refundable: true, freeUntil: input.freeUntil, text: `Annulation gratuite jusqu’au ${when}` };
+  if (/^gratuite jusqu/i.test(translated)) {
+    const phrase = `Annulation ${translated.charAt(0).toLocaleLowerCase("fr")}${translated.slice(1)}`;
+    return { refundable: true, freeUntil: input.freeUntil, text: phrase };
+  }
+  return { refundable: true, freeUntil: input.freeUntil, text: "Annulation gratuite" };
 }
 
 function percentOf(value: unknown) {
@@ -249,12 +301,19 @@ function rateKeyOf(rate: Record<string, unknown>, title: string, amount: number)
  */
 export function ratesFromLeAvailability(
   payload: unknown,
-  options?: { city?: string; memory?: CanonicalMemory; now?: Date }
+  options?: {
+    city?: string;
+    memory?: CanonicalMemory;
+    now?: Date;
+    hotelCap?: number;
+    rateCap?: number;
+    preferHotelIds?: number[];
+  }
 ): { rates: NormalizedRate[]; memory: CanonicalMemory } {
   let memory = options?.memory ?? emptyMemory();
   const cityHint = options?.city || "";
   const expiresAt = new Date((options?.now ?? new Date()).getTime() + RATE_TTL_MS).toISOString();
-  const rates: NormalizedRate[] = [];
+  const parsed: { id: string; rates: NormalizedRate[] }[] = [];
 
   for (const row of hotelsFrom(payload)) {
     const hotel = record(row);
@@ -267,8 +326,8 @@ export function ratesFromLeAvailability(
     const hotelId = integer(hotel.hotel_id);
     const coords = coordsOf(info?.coords);
     const stars = hotelStars(info?.star_rating ?? info?.stars ?? hotel.star_rating ?? hotel.stars);
-    const address = text(info?.address) || null;
-    const country = text(info?.country_code).toUpperCase();
+    const address = text(info?.address) || text(info?.address_line) || null;
+    const country = hotelCountryCode(text(info?.country_code) || text(info?.country)) || countryFromLocation(location);
     const gallery = imageList(info?.images);
     const hotelBenefits = stringList(info?.benefits);
     const sessionId = text(hotel.session_id) || null;
@@ -280,7 +339,7 @@ export function ratesFromLeAvailability(
         id: String(hotelId),
         name,
         city,
-        countryCode: /^[A-Z]{2}$/.test(country) ? country : null,
+        countryCode: country,
         address,
         latitude: coords?.lat ?? null,
         longitude: coords?.lng ?? null,
@@ -292,6 +351,7 @@ export function ratesFromLeAvailability(
     }
 
     const rooms = Array.isArray(hotel.room_types) ? hotel.room_types : [];
+    const hotelRates: NormalizedRate[] = [];
     let emitted = false;
     for (const roomRow of rooms) {
       const room = record(roomRow);
@@ -314,20 +374,23 @@ export function ratesFromLeAvailability(
           coords,
           stars,
           address,
-          country: /^[A-Z]{2}$/.test(country) ? country : null,
+          country,
           benefits: benefitLines([...hotelBenefits, ...stringList(rate.benefits), ...stringList(rate.additional_benefits)]),
           footnotes: benefitLines([...footnotes, ...stringList(rate.benefits_footnotes)]),
           sessionId,
           expiresAt,
         });
         if (!built) continue;
-        rates.push(built);
+        hotelRates.push(built);
         emitted = true;
       }
     }
-    if (emitted) continue;
+    if (emitted) {
+      parsed.push({ id: hotelId == null ? "" : String(hotelId), rates: hotelRates });
+      continue;
+    }
     const lowest = record(hotel.lowest_rate);
-    const built = lowest
+    const lowestBuilt = lowest
       ? rateFromRow({
           hotel,
           rate: lowest,
@@ -340,17 +403,44 @@ export function ratesFromLeAvailability(
           coords,
           stars,
           address,
-          country: /^[A-Z]{2}$/.test(country) ? country : null,
+          country,
           benefits: benefitLines(hotelBenefits),
           footnotes,
           sessionId,
           expiresAt,
         })
       : null;
-    if (built) rates.push(built);
+    if (lowestBuilt) parsed.push({ id: hotelId == null ? "" : String(hotelId), rates: [lowestBuilt] });
   }
 
+  const prefer = new Set((options?.preferHotelIds || []).map(String));
+  parsed.sort((a, b) => Number(prefer.has(b.id)) - Number(prefer.has(a.id)));
+  const kept = options?.hotelCap != null && options.hotelCap >= 0 ? parsed.slice(0, options.hotelCap) : parsed;
+  const rates = kept.flatMap((hotel) => {
+    const unique = dedupeLeRates(sortRatesByNet(hotel.rates));
+    return options?.rateCap != null && options.rateCap >= 0 ? unique.slice(0, options.rateCap) : unique;
+  });
   return { rates: sortRatesByNet(rates), memory };
+}
+
+function dedupeLeRates(rates: NormalizedRate[]) {
+  const seen = new Set<string>();
+  const out: NormalizedRate[] = [];
+  for (const rate of rates) {
+    const key = [
+      rate.providerHotelId,
+      foldHotelLabel(rate.roomName),
+      rate.netCents,
+      rate.currency.toUpperCase(),
+      rate.board.code,
+      rate.cancellation.refundable ? "1" : "0",
+      rate.cancellation.freeUntil || "",
+    ].join("|");
+    if (seen.has(key)) continue;
+    seen.add(key);
+    out.push(rate);
+  }
+  return out;
 }
 
 function rateFromRow(input: {
@@ -381,6 +471,7 @@ function rateFromRow(input: {
   const policy = text(input.rate.cancellation_policy);
   const deadline = text(input.rate.cancellation_deadline) || null;
   const refundable = input.rate.can_cancel === true || CANCEL_TEXT.test(policy);
+  const cancellation = leCancellationText({ policy, refundable, freeUntil: deadline });
   const requiresCvc = typeof input.rate.requires_cvc === "boolean" ? input.rate.requires_cvc : null;
   const paymentDescription = text(input.rate.payment_description);
   const mode = paymentMode(paymentDescription, requiresCvc);
@@ -400,10 +491,10 @@ function rateFromRow(input: {
     roomName,
     board,
     cancellation: {
-      refundable,
-      freeUntil: deadline,
+      refundable: cancellation.refundable,
+      freeUntil: cancellation.freeUntil,
       penalties: [],
-      text: policy || (refundable ? "Annulation gratuite." : "Non remboursable."),
+      text: cancellation.text,
     },
     netCents,
     currency,
@@ -526,6 +617,9 @@ function foldSlots(slots: Slot[], input: LeRateSearchInput): LeRateSearchResult 
       city: input.city || input.destination || "",
       memory,
       now: input.now,
+      hotelCap: input.bounds?.hotelCap,
+      rateCap: input.bounds?.rateCap,
+      preferHotelIds: input.bounds?.preferHotelIds,
     });
     memory = mapped.memory;
     rates.push(...mapped.rates);
@@ -542,7 +636,8 @@ export async function searchLittleEmperorsRates(input: LeRateSearchInput): Promi
   if (!littleEmperorsConfigured()) return { ok: false, reason: "unconfigured", rates: [] };
   if (!input.checkIn || !input.checkOut || !input.rooms?.length) return { ok: false, reason: "empty", rates: [] };
   const hotelIds = hotelIdsOf(input.hotelIds);
-  const timeoutMs = input.timeoutMs && input.timeoutMs > 0 ? Math.min(input.timeoutMs, SEARCH_TIMEOUT_MS) : SEARCH_TIMEOUT_MS;
+  const budget = input.timeoutMs && input.timeoutMs > 0 ? Math.min(input.timeoutMs, SEARCH_TIMEOUT_MS) : SEARCH_TIMEOUT_MS;
+  const timeoutMs = input.timeoutMs ? Math.max(1_000, budget - 2_000) : budget;
   if (hotelIds.length) {
     const slots: Slot[] = new Array(hotelIds.length);
     let cursor = 0;
@@ -577,7 +672,14 @@ export async function searchLittleEmperorsRates(input: LeRateSearchInput): Promi
     );
     return {
       ok: true,
-      ...ratesFromLeAvailability(payload, { city: input.city || input.destination || "", memory: input.memory, now: input.now }),
+      ...ratesFromLeAvailability(payload, {
+        city: input.city || input.destination || "",
+        memory: input.memory,
+        now: input.now,
+        hotelCap: input.bounds?.hotelCap,
+        rateCap: input.bounds?.rateCap,
+        preferHotelIds: input.bounds?.preferHotelIds,
+      }),
     };
   } catch (err) {
     const reason = failureOf(err);

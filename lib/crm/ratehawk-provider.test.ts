@@ -6,6 +6,7 @@ import { planCanonicalSeed, type CatalogHotel } from "./hotel-providers/canonica
 import { activeHotelProviders, ratehawkHotelProvider } from "./hotel-providers/registry";
 import {
   RATEHAWK_ADAPTER_RATE_LIMIT,
+  limitRatehawkCards,
   searchRatehawkRates,
   type RatehawkAdapterQuery,
   type RatehawkSearchPost,
@@ -510,6 +511,31 @@ test("un nom absent est repris du catalogue RateHawk", async () => {
   assert.equal(named.rates[0]?.hotel.address, "15 Place Vendôme");
   assert.equal(named.rates[0]?.hotel.city, "Paris");
   assert.equal(named.rates[0]?.hotel.coords?.lat, 48.868);
+});
+
+test("un plafond de destination garde les hôtels demandés et peu de tarifs", async () => {
+  const kept = limitRatehawkCards(
+    [
+      { hid: 2, name: "B", address: null, star_rating: null, region_id: null, rates: [], images: [] },
+      { hid: 1, name: "A", address: null, star_rating: null, region_id: null, rates: [], images: [] },
+    ],
+    [1],
+    1
+  );
+  assert.deepEqual(kept.map((hotel) => hotel.hid), [1]);
+  const result = await searchRatehawkRates(
+    { ...stay, hids: [902], rateLimit: 1, hotelCap: 1 },
+    {
+      enabled: () => true,
+      config,
+      timeoutSeconds: 7,
+      post: async () => ok({ hotels: [crillonHotel(), { ...crillonHotel(), hid: 903, name: "Autre" }] }),
+    }
+  );
+  assert.equal(result.ok, true);
+  if (!result.ok) return;
+  assert.equal(result.rates.length, 1);
+  assert.equal(result.rates[0]?.providerHotelId, "902");
 });
 
 test("l’écran, la certification et le parcours client ne prennent pas l’adaptateur", () => {

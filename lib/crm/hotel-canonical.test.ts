@@ -3,6 +3,7 @@ import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import test from "node:test";
 import { chooseMatch } from "./hotel-providers/matching";
+import { hotelCountryCode } from "./hotel-providers/country";
 import {
   planCanonicalSeed,
   resolveCanonical,
@@ -36,6 +37,21 @@ function pair(partial: Partial<StoredPair> & Pick<StoredPair, "hotelIdA" | "hote
 function empty(): CanonicalMemory {
   return { canonicals: [], links: [], hotels: [] };
 }
+
+test("un nom de pays du catalogue devient un code ISO", () => {
+  assert.equal(hotelCountryCode("France"), "FR");
+  assert.equal(hotelCountryCode("Morocco"), "MA");
+  assert.equal(hotelCountryCode("United Kingdom"), "GB");
+  assert.equal(hotelCountryCode("FR"), "FR");
+  assert.equal(hotelCountryCode("nulle part"), null);
+  const plan = planCanonicalSeed({
+    pairs: [],
+    hotels: [hotel({ supplier: "little_emperors", id: "1", name: "Ritz Paris", countryCode: "France", address: "15 place Vendôme" })],
+    existing: { canonicals: [], links: [] },
+  });
+  assert.equal(plan.canonicals[0]?.countryCode, "FR");
+  assert.equal(plan.canonicals[0]?.address, "15 place Vendôme");
+});
 
 test("deux confirmations dans le rayon redeviennent à revoir", () => {
   const picked = chooseMatch([

@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import test from "node:test";
-import { ratesFromLeAvailability, searchLittleEmperorsRates } from "./hotel-providers/little-emperors-provider";
+import { leCancellationText, ratesFromLeAvailability, searchLittleEmperorsRates } from "./hotel-providers/little-emperors-provider";
 import { activeHotelRateProviders } from "./hotel-providers/registry";
 import type { CanonicalMemory } from "./hotel-providers/canonical";
 import type { NormalizedRate } from "./hotel-providers/types";
@@ -154,6 +154,8 @@ test("chaque chambre et chaque tarif restent, triés par le prix demandé", () =
   assert.equal(suite.dueAtPropertyCents, 550);
   assert.equal(suite.cancellation.refundable, true);
   assert.equal(suite.cancellation.freeUntil, "2026-11-01T18:00:00Z");
+  assert.equal(suite.cancellation.text, "Annulation gratuite jusqu’au 1 novembre 2026 à 18:00");
+  assert.equal(suite.cancellation.text.includes("Free cancellation"), false);
   assert.equal(suite.paymentMode, "client_card_frame");
   assert.equal(suite.payment.needsCard, true);
   assert.equal(suite.rapidProfile, null);
@@ -170,6 +172,7 @@ test("chaque chambre et chaque tarif restent, triés par le prix demandé", () =
   assert.equal(suite.hotel.coords?.lat, 48.8717);
   assert.equal(suite.room.images?.[0], "https://cdn.example/bristol.jpg");
   const deluxe = rates.find((rate) => rate.roomName === "Deluxe");
+  assert.equal(deluxe?.cancellation.text, "Non remboursable");
   assert.equal(deluxe?.room.images?.[0], "https://cdn.example/deluxe.jpg");
   assert.equal(deluxe?.room.images?.includes("http://insecure.example/x.jpg"), false);
   assert.match(suite.perks.join(" "), /Petit-déjeuner/);
@@ -232,6 +235,53 @@ test("sans chambres, le tarif le plus bas reste une ligne, et un lien rejeté ne
   assert.equal(rates[0]?.canonicalId, null);
   assert.equal(rates[0]?.roomName, "Chambre");
   assert.equal(rates[0]?.commission, null);
+  assert.equal(rates[0]?.hotel.country, "FR");
+});
+
+test("le même tarif Little Emperors n’apparaît qu’une fois, et le nom de pays devient un code", () => {
+  const { rates } = ratesFromLeAvailability(
+    [
+      {
+        hotel_id: 15,
+        hotel_name: "Ritz Paris",
+        is_available: true,
+        hotel_info: { location: "Paris, France", country: "France", address: "15 place Vendôme" },
+        room_types: [
+          {
+            name: "Chambre supérieure",
+            rates: [
+              { rate_index: "a", title: "Flexible", total_to_book: 900, currency_code: "EUR", can_cancel: false, cancellation_policy: "Non refundable" },
+              { rate_index: "b", title: "Flexible", total_to_book: 900, currency_code: "EUR", can_cancel: false, cancellation_policy: "Non-refundable" },
+              {
+                rate_index: "c",
+                title: "Flexible",
+                total_to_book: 900,
+                currency_code: "EUR",
+                can_cancel: true,
+                cancellation_deadline: "2026-12-20T18:00:00Z",
+                cancellation_policy: "Free cancellation before 18:00",
+              },
+            ],
+          },
+        ],
+      },
+      {
+        hotel_id: 8,
+        hotel_name: "La Mamounia",
+        is_available: true,
+        hotel_info: { location: "Marrakech, Morocco", country: "Morocco" },
+        room_types: [{ name: "Jardin", rates: [{ rate_index: "m", total_to_book: 400, currency_code: "EUR", can_cancel: false }] }],
+      },
+    ],
+    { city: "Paris", now: NOW, hotelCap: 1, rateCap: 6, preferHotelIds: [15] }
+  );
+  assert.equal(rates.length, 2);
+  assert.equal(rates.every((rate) => rate.providerHotelId === "15"), true);
+  assert.equal(rates.filter((rate) => rate.cancellation.refundable).length, 1);
+  assert.equal(rates.filter((rate) => !rate.cancellation.refundable).length, 1);
+  assert.equal(rates[0]?.hotel.country, "FR");
+  assert.equal(rates[0]?.hotel.address, "15 place Vendôme");
+  assert.equal(leCancellationText({ policy: "Free cancellation until 18:00 on 12 Mar 2026", refundable: true, freeUntil: null }).text, "Annulation gratuite jusqu’au 12 mars 2026, 18 h");
 });
 
 test("l’indicateur fermé n’appelle pas Little Emperors", async () => {
