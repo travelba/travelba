@@ -262,6 +262,15 @@ export const CLIENT_SPACE_ACTIONS: ClientSpaceAction[] = [
     rule: "La carte se confirme dans l’espace (Stripe). Sans offre choisie : même refus.",
   },
   {
+    id: "confirmer_hotel_essai",
+    page: "/mon-compte/hotels",
+    route: "/api/client/hotels/expedia",
+    method: "POST",
+    client: "Confirme le tarif retenu, en essai.",
+    concierge: "confirmer_hotel_essai",
+    rule: "Ouvert seulement sur l’environnement d’essai. Le concierge ne confirme pas à la place du client.",
+  },
+  {
     id: "recherche_hotel",
     page: "/mon-compte/hotels",
     route: "/api/client/hotels/search",

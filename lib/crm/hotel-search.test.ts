@@ -660,7 +660,8 @@ test("l’accueil montre la recherche seulement à l’allowlist, sans nom de fo
   assert.match(night, /text-\[10px\]/);
   assert.doesNotMatch(night, /gradient/);
   const ui = readFileSync(join(root, "components/account/HotelSearch.tsx"), "utf8");
-  assert.doesNotMatch(ui, /little emperors|expedia|ratehawk|amadeus|\btaap\b/i);
+  const visible = ui.replace(/^import\s.+;$/gm, "").replace(/<\/?ExpediaClientBook\b/g, "");
+  assert.doesNotMatch(visible, /little emperors|expedia|ratehawk|amadeus|\btaap\b/i);
   assert.match(ui, /data-t-client/);
   assert.match(ui, /data-t-server/);
   assert.match(ui, /eager=\{first\}/);
