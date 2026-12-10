@@ -1,4 +1,5 @@
 import type { SupabaseClient } from "@supabase/supabase-js";
+import { toAuditRow } from "@/lib/crm/audit-events";
 import type { SandboxOrderSuffix } from "./catalog";
 import type { RatehawkConfig } from "./config";
 import { RATEHAWK_BOOKING_CLOSED, ratehawkBookingEnabled, requireBookingConfig, requireConfig } from "./config";
@@ -12,7 +13,7 @@ import {
   type EtgHttp,
 } from "./machine";
 import { formPriceNeedsAcceptance, moneyNumber, priceDelta, sellFromNet } from "./pricing";
-import { readQuote, signQuote, type RateQuote } from "./quote";
+import { quoteHashPrefix, readQuote, signQuote, type RateQuote } from "./quote";
 import { normalizeHotels, type ShownRate } from "./search";
 import { ratehawkDb } from "./store";
 import {
@@ -36,11 +37,21 @@ export async function prebookRate(
   hid: number,
   baselineShow: number,
   config?: RatehawkConfig,
-  baselineCharge: number | null = null
+  baselineCharge: number | null = null,
+  extra?: {
+    commission_cents?: number | null;
+    commission_percent?: number | null;
+    room_name?: string | null;
+    hotel_name?: string | null;
+    checkin?: string;
+    checkout?: string;
+    residency?: string;
+    guests?: { adults: number; children: number[] }[];
+  }
 ) {
   if (!ratehawkBookingEnabled()) return { ok: false as const, error: RATEHAWK_BOOKING_CLOSED };
   const resolved = config ?? requireBookingConfig();
-  if (!hash.startsWith("h-")) return { ok: false as const, error: "Le pré-réservation attend un book_hash d’hôtel (h-)." };
+  if (quoteHashPrefix(hash) !== "h") return { ok: false as const, error: "Le pré-réservation attend un book_hash d’hôtel (h-)." };
   const call = await etgPost(
     "/api/b2b/v3/hotel/prebook/",
     { hash, price_increase_percent: resolved.priceIncreasePercent },
@@ -49,14 +60,14 @@ export async function prebookRate(
     resolved
   );
   const hotels = normalizeHotels(call.data, resolved, [], 50, true);
-  const rate = hotels.flatMap((hotel) => hotel.rates).find((item) => item.book_hash.startsWith("p-")) || null;
+  const rate = hotels.flatMap((hotel) => hotel.rates).find((item) => quoteHashPrefix(item.book_hash) === "p") || null;
   if (!rate) return { ok: false as const, error: call.error || "no_available_rates", call, rate: null as ShownRate | null };
   const showNext = moneyNumber(rate.show_amount) ?? baselineShow;
   const chargeNext = moneyNumber(rate.amount) ?? baselineCharge ?? 0;
   const showDelta = priceDelta(baselineShow, showNext);
   const chargeDelta = baselineCharge == null ? null : priceDelta(baselineCharge, chargeNext);
   const increased = showDelta.increased || Boolean(chargeDelta?.increased);
-  const quote: RateQuote = {
+  const quote = {
     book_hash: rate.book_hash,
     hid,
     amount: rate.amount,
@@ -65,6 +76,14 @@ export async function prebookRate(
     show_currency_code: rate.show_currency_code,
     payment_type: rate.payment_type,
     price_increased: increased,
+    commission_cents: extra?.commission_cents ?? null,
+    commission_percent: extra?.commission_percent ?? null,
+    room_name: extra?.room_name ?? null,
+    hotel_name: extra?.hotel_name ?? null,
+    checkin: extra?.checkin,
+    checkout: extra?.checkout,
+    residency: extra?.residency,
+    guests: extra?.guests,
   };
   return {
     ok: true as const,
@@ -152,7 +171,14 @@ function bookingRow(
     book_hash: quote.book_hash,
     price_increased: quote.price_increased,
     etg_order_id: payment?.orderId ?? null,
-    form_payment: payment,
+    form_payment: payment
+      ? {
+          ...payment,
+          commission_cents: quote.commission_cents ?? null,
+          commission_percent: quote.commission_percent ?? null,
+          room_name: quote.room_name ?? null,
+        }
+      : null,
     booking_started_at: new Date().toISOString(),
     deadline_at: deadline,
     dossier_ref: input.dossier,
@@ -227,8 +253,30 @@ export async function startBooking(input: BookInput, supabase?: SupabaseClient, 
   const userIp = bookingUserIp(input.userIp);
   if (!userIp) return { ok: false as const, status: "failed" as const, error: "L’adresse IP envoyée à Ratehawk doit être une IPv4 ou une IPv6." };
   const quote = readQuote(input.quoteToken, config);
-  if (!quote || quote.hid !== input.hid) {
+  if (!quote || quote.kind !== "prereservation" || quote.hid !== input.hid) {
     return { ok: false as const, status: "failed" as const, error: "Le tarif pré-réservé a expiré. Reprenez la fiche hôtel." };
+  }
+  if ((quote.show_currency_code || "").toUpperCase() !== "EUR") {
+    return { ok: false as const, status: "failed" as const, error: "Ce tarif n’est pas en euros. La réservation RateHawk se fait en euros." };
+  }
+  if (input.dossier) {
+    const { data: prior } = await db
+      .from("crm_ratehawk_bookings")
+      .select("partner_order_id, status")
+      .eq("environment", config.environment)
+      .eq("book_hash", quote.book_hash)
+      .eq("dossier_ref", input.dossier)
+      .in("status", ["price_review", "in_progress", "success"])
+      .limit(1);
+    const again = (prior as { partner_order_id: string; status: string }[] | null)?.[0];
+    if (again) {
+      return {
+        ok: true as const,
+        status: again.status === "success" ? ("success" as const) : again.status === "price_review" ? ("price_increase" as const) : ("in_progress" as const),
+        partner_order_id: again.partner_order_id,
+        idempotent: true as const,
+      };
+    }
   }
   if (quote.price_increased && !input.priceAccepted) {
     return { ok: false as const, status: "failed" as const, error: "Le prix a augmenté. Confirmez-le avant de réserver." };
@@ -320,6 +368,7 @@ type BookingRow = {
   currency: string | null;
   net_amount: number | null;
   environment: string;
+  form_payment?: { commission_cents?: number | null; commission_percent?: number | null; room_name?: string | null } | null;
 };
 
 export async function pollBooking(
@@ -445,7 +494,7 @@ async function linkDossier(supabase: SupabaseClient, row: BookingRow) {
       confirmation_ref: row.partner_order_id,
       start_at: row.checkin,
       end_at: row.checkout,
-      amount: row.sell_amount,
+      amount: null,
       visible_to_client: false,
       include_in_ledger: false,
       details: {
@@ -454,6 +503,10 @@ async function linkDossier(supabase: SupabaseClient, row: BookingRow) {
         hid: row.hid,
         net_amount: row.net_amount,
         currency: row.currency,
+        commission_cents: row.form_payment?.commission_cents ?? null,
+        commission_percent: row.form_payment?.commission_percent ?? null,
+        room_name: row.form_payment?.room_name ?? null,
+        prix_vente: null,
         environment: row.environment,
       },
     })
@@ -473,6 +526,21 @@ async function linkDossier(supabase: SupabaseClient, row: BookingRow) {
     .from("crm_ratehawk_bookings")
     .update({ crm_booking_id: bookingId, crm_booking_item_id: (inserted.data as { id: string }).id, link_error: null })
     .eq("id", row.id);
+  await supabase.from("crm_audit_events").insert(
+    toAuditRow({
+      actorKind: "auto",
+      action: "ratehawk_reserver",
+      bookingId,
+      summary: `Réservation RateHawk : ${row.hotel_name || "Hôtel"}. Commande ${row.partner_order_id}. Prix de vente à saisir.`,
+      detail: {
+        partner_order_id: row.partner_order_id,
+        hid: row.hid,
+        net_amount: row.net_amount,
+        currency: row.currency,
+        environment: row.environment,
+      },
+    })
+  );
 }
 
 export type { SandboxOrderSuffix };
