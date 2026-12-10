@@ -7,6 +7,7 @@ import {
   BOOKING_SORTS,
   bookingSortParam,
   DEFAULT_BOOKING_SORT,
+  LIST_SEARCH_DEBOUNCE_MS,
   listHref,
   type BookingSort,
   type BookingStateFilter,
@@ -27,7 +28,7 @@ const STATE_LABELS: Record<BookingStateFilter, string> = {
   archive: "Archivée",
 };
 
-const APPLY_MS = 160;
+const APPLY_MS = LIST_SEARCH_DEBOUNCE_MS;
 
 /** La saisie filtre tout de suite, puis l’URL aligne la liste serveur. */
 export function BookingsFilters({
