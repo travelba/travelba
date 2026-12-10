@@ -14,7 +14,8 @@ import { littleEmperorsRatesEnabled, searchLittleEmperorsRates } from "./little-
 import { chooseMatch, cityMatchKey, matchHotels, type MatchPlace } from "./matching";
 import { loadRatehawkCatalogFacts } from "./ratehawk-catalog";
 import { searchRatehawkRates } from "./ratehawk-search";
-import { sortRatesByNet } from "./rates";
+import { loadEcbBoard, parisDay } from "@/lib/crm/eur-fx";
+import { eurSortCents, ratesSortedApart, sortRatesByNet, type NetSortFx } from "./rates";
 import {
   COMMISSION_NON_COMMUNIQUEE,
   type BoardPlan,
@@ -72,9 +73,11 @@ export type UnifiedRate = {
   roomName: string;
   board: BoardPlan;
   cancellation: Pick<NormalizedCancellation, "refundable" | "freeUntil" | "text" | "penalties">;
-  /** Prix fournisseur, en centimes. Seul montant comparé. */
+  /** Prix fournisseur, en centimes, dans `currency`. */
   netCents: number;
   currency: string;
+  /** Équivalent en euros pour le tri. Null si le cours manque ou si le tarif est déjà en euros. */
+  eurCents: number | null;
   /** Null : le fournisseur ne la communique pas. Expedia Rapid : toujours null. */
   commission: RateCommission | null;
   /** « non communiquée » quand `commission` est null. */
@@ -103,6 +106,8 @@ export type UnifiedSearchResult = {
   proposedLinks: SupplierLinkRecord[];
   confirmedLinks: SupplierLinkRecord[];
   consignation: string | null;
+  /** Vrai quand une devise n’a pas de cours : ces tarifs ne sont pas mélangés aux euros. */
+  devisesSeparees: boolean;
 };
 
 export type ProviderSearchHit = {
@@ -313,6 +318,25 @@ function linkFor(
   };
 }
 
+function hotelSortKey(hotel: UnifiedHotel) {
+  const rate = hotel.rates[0];
+  if (!rate) return { group: 2, currency: "EUR", cents: 0 };
+  const eur = rate.eurCents ?? (rate.currency === "EUR" ? rate.netCents : null);
+  if (eur != null) return { group: 0, currency: rate.currency, cents: eur };
+  return { group: 1, currency: rate.currency, cents: rate.netCents };
+}
+
+function compareHotels(a: UnifiedHotel, b: UnifiedHotel) {
+  const left = hotelSortKey(a);
+  const right = hotelSortKey(b);
+  return (
+    left.group - right.group ||
+    (left.group === 1 ? left.currency.localeCompare(right.currency) : 0) ||
+    left.cents - right.cents ||
+    a.canonical.name.localeCompare(b.canonical.name, "fr")
+  );
+}
+
 function commissionLabelOf(rate: NormalizedRate) {
   if (rate.commission == null || (rate.commission.amountCents == null && rate.commission.percent == null)) {
     return COMMISSION_NON_COMMUNIQUEE;
@@ -320,7 +344,9 @@ function commissionLabelOf(rate: NormalizedRate) {
   return null;
 }
 
-export function toUnifiedRate(rate: NormalizedRate): UnifiedRate {
+export function toUnifiedRate(rate: NormalizedRate, fx?: NetSortFx | null): UnifiedRate {
+  const code = (rate.currency || "EUR").trim().toUpperCase() || "EUR";
+  const eur = code === "EUR" ? null : eurSortCents(rate.netCents, code, fx);
   return {
     source: rate.provider,
     providerHotelId: rate.providerHotelId,
@@ -333,7 +359,8 @@ export function toUnifiedRate(rate: NormalizedRate): UnifiedRate {
       penalties: rate.cancellation.penalties,
     },
     netCents: rate.netCents,
-    currency: rate.currency,
+    currency: code,
+    eurCents: eur,
     commission: rate.commission,
     commissionLabel: commissionLabelOf(rate),
     paymentMode: rate.paymentMode,
@@ -353,7 +380,7 @@ type Group = {
  * Un score douteux consigne un lien proposed et laisse l’hôtel seul.
  * Un lien rejeté n’est pas recalculé.
  */
-export function groupRatesByCanonical(rates: NormalizedRate[], source: CanonicalMemory = emptyCanonicalMemory()) {
+export function groupRatesByCanonical(rates: NormalizedRate[], source: CanonicalMemory = emptyCanonicalMemory(), fx?: NetSortFx | null) {
   let memory: CanonicalMemory = {
     canonicals: source.canonicals.slice(),
     links: source.links.slice(),
@@ -433,19 +460,15 @@ export function groupRatesByCanonical(rates: NormalizedRate[], source: Canonical
   }
 
   const hotels: UnifiedHotel[] = [...groups.values()].map((group) => {
-    const sorted = sortRatesByNet(group.rates);
+    const sorted = sortRatesByNet(group.rates, fx);
     return {
       canonical: group.canonical,
       providers: PROVIDER_ORDER.filter((id) => sorted.some((rate) => rate.provider === id)),
-      rates: sorted.map(toUnifiedRate),
+      rates: sorted.map((rate) => toUnifiedRate(rate, fx)),
       lien: group.lien,
     };
   });
-  hotels.sort(
-    (a, b) =>
-      (a.rates[0]?.netCents ?? Number.POSITIVE_INFINITY) - (b.rates[0]?.netCents ?? Number.POSITIVE_INFINITY) ||
-      a.canonical.name.localeCompare(b.canonical.name, "fr")
-  );
+  hotels.sort((a, b) => compareHotels(a, b));
   return { hotels, memory, proposedLinks, confirmedLinks };
 }
 
@@ -615,6 +638,7 @@ export async function searchUnifiedHotels(input: UnifiedHotelSearchInput, deps: 
       proposedLinks: [],
       confirmedLinks: [],
       consignation: null,
+      devisesSeparees: false,
     };
   }
 
@@ -639,7 +663,8 @@ export async function searchUnifiedHotels(input: UnifiedHotelSearchInput, deps: 
     if (!result.value.disabled) rates.push(...result.value.rates);
   });
 
-  const grouped = groupRatesByCanonical(rates, memory);
+  const fx = await fxBoardFor(rates);
+  const grouped = groupRatesByCanonical(rates, memory, fx);
   if (query.restrictToIds && query.hotelName) {
     const present = new Set(grouped.hotels.map((hotel) => hotel.canonical.id));
     const city = query.city || query.destination || "";
@@ -666,5 +691,17 @@ export async function searchUnifiedHotels(input: UnifiedHotelSearchInput, deps: 
     proposedLinks: grouped.proposedLinks,
     confirmedLinks: grouped.confirmedLinks,
     consignation,
+    devisesSeparees: ratesSortedApart(rates, fx),
   };
+}
+
+async function fxBoardFor(rates: NormalizedRate[]): Promise<NetSortFx | null> {
+  const foreign = rates.some((rate) => (rate.currency || "EUR").trim().toUpperCase() !== "EUR");
+  if (!foreign) return null;
+  const day = parisDay();
+  try {
+    return { board: await loadEcbBoard(day), day };
+  } catch {
+    return { board: null, day };
+  }
 }

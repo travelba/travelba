@@ -1,3 +1,4 @@
+import { quoteFromBoard, type FxBoard } from "@/lib/crm/eur-fx";
 import { EXPEDIA_PROFILES, type ExpediaProfileId } from "@/lib/crm/expedia/profiles";
 import { foldHotelLabel } from "@/lib/crm/hotel-catalog";
 import type { HotelOffer } from "@/lib/crm/hotel-search";
@@ -354,10 +355,51 @@ export function rateFromHotelOffer(
   };
 }
 
-/** Du moins cher au plus cher, sur le prix net. À net égal, l’ordre d’entrée reste. */
-export function sortRatesByNet<T extends { netCents: number }>(rates: T[]): T[] {
-  return rates
-    .map((rate, index) => ({ rate, index }))
-    .sort((a, b) => a.rate.netCents - b.rate.netCents || a.index - b.index)
-    .map((row) => row.rate);
+export type NetSortFx = {
+  board: FxBoard | null;
+  day: string;
+};
+
+function currencyOf(rate: { currency?: string }) {
+  const code = (rate.currency || "EUR").trim().toUpperCase();
+  return /^[A-Z]{3}$/.test(code) ? code : "EUR";
+}
+
+/** Centimes d’euro pour comparer. Null si la devise n’a pas de cours. */
+export function eurSortCents(netCents: number, currency: string, fx?: NetSortFx | null): number | null {
+  const code = currency.trim().toUpperCase() || "EUR";
+  if (code === "EUR") return netCents;
+  if (!fx?.board) return null;
+  const quote = quoteFromBoard(netCents / 100, code, fx.day, fx.board);
+  if (quote.eur == null) return null;
+  return Math.round(quote.eur * 100);
+}
+
+/**
+ * Du moins cher au plus cher. Les devises différentes passent par l’euro.
+ * Sans cours, chaque devise reste dans son groupe : l’euro d’abord, puis l’ordre alphabétique.
+ * À prix égal, l’ordre d’entrée reste.
+ */
+export function sortRatesByNet<T extends { netCents: number; currency?: string }>(rates: T[], fx?: NetSortFx | null): T[] {
+  const tagged = rates.map((rate, index) => {
+    const currency = currencyOf(rate);
+    return { rate, index, currency, eur: eurSortCents(rate.netCents, currency, fx) };
+  });
+  const separated = tagged.some((row) => row.eur == null);
+  tagged.sort((a, b) => {
+    if (separated && a.currency !== b.currency) {
+      if (a.currency === "EUR") return -1;
+      if (b.currency === "EUR") return 1;
+      return a.currency.localeCompare(b.currency) || a.rate.netCents - b.rate.netCents || a.index - b.index;
+    }
+    const left = a.eur ?? a.rate.netCents;
+    const right = b.eur ?? b.rate.netCents;
+    return left - right || a.index - b.index;
+  });
+  return tagged.map((row) => row.rate);
+}
+
+/** Vrai quand au moins une devise n’a pas pu être ramenée en euros. */
+export function ratesSortedApart(rates: { netCents: number; currency?: string }[], fx?: NetSortFx | null) {
+  return rates.some((rate) => eurSortCents(rate.netCents, currencyOf(rate), fx) == null);
 }

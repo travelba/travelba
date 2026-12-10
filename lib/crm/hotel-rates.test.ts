@@ -184,6 +184,27 @@ test("Little Emperors : l’offre existante devient un tarif net, sans prix de v
   assert.equal(half?.commission?.percent, null);
 });
 
+test("des devises différentes ne se trient pas comme des euros", () => {
+  const board = { date: "2026-12-01", rates: { USD: 1.1, EUR: 1 } };
+  const fx = { board, day: "2026-12-01" };
+  const converted = sortRatesByNet(
+    [
+      { id: "eur", netCents: 10_000, currency: "EUR" },
+      { id: "usd", netCents: 10_000, currency: "USD" },
+    ],
+    fx
+  );
+  assert.deepEqual(converted.map((rate) => rate.id), ["usd", "eur"]);
+  const apart = sortRatesByNet(
+    [
+      { id: "usd", netCents: 100, currency: "USD" },
+      { id: "eur", netCents: 50_000, currency: "EUR" },
+    ],
+    { board: null, day: "2026-12-01" }
+  );
+  assert.deepEqual(apart.map((rate) => rate.id), ["eur", "usd"]);
+});
+
 test("les tarifs se trient par prix net", () => {
   const rates = sortRatesByNet([
     { id: "c", netCents: 300 },

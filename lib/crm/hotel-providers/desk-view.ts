@@ -40,6 +40,14 @@ export function formatNet(cents: number, currency: string) {
   return formatMoney(amount, currency || "EUR");
 }
 
+/** Devise d’origine, et l’équivalent en euros marqué comme approximatif. */
+export function formatComparedNet(rate: { netCents: number; currency: string; eurCents?: number | null }) {
+  const own = formatNet(rate.netCents, rate.currency);
+  const code = (rate.currency || "EUR").trim().toUpperCase();
+  if (code === "EUR" || rate.eurCents == null) return own;
+  return `${own} · environ ${formatNet(rate.eurCents, "EUR")}`;
+}
+
 export function commissionText(input: {
   commission: { amountCents: number | null; percent: number | null } | null;
   commissionLabel: string | null;

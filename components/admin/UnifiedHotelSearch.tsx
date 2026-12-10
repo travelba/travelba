@@ -8,7 +8,7 @@ import { StatusChip } from "@/components/crm/ui";
 import { parisTodayIso } from "@/lib/crm/dates";
 import {
   commissionText,
-  formatNet,
+  formatComparedNet,
   providerLabel,
   providerStatusLabel,
   reviewBadge,
@@ -24,6 +24,7 @@ type RateRow = {
   cancellation: { text: string; refundable: boolean; freeUntil: string | null };
   netCents: number;
   currency: string;
+  eurCents?: number | null;
   commission: { amountCents: number | null; percent: number | null } | null;
   commissionLabel: string | null;
 };
@@ -42,6 +43,7 @@ type SearchResponse = {
   providers?: ProviderRow[];
   consignation?: string | null;
   catalogue?: { ok: boolean; message?: string };
+  devisesSeparees?: boolean;
   coords?: { lat: number; lng: number } | null;
   coordsSource?: string;
   error?: string;
@@ -251,6 +253,9 @@ function SearchResults({ result, hotels }: { result: SearchResponse; hotels: Hot
         </ul>
       ) : null}
       {result.catalogue && !result.catalogue.ok ? <p className="text-sm text-[var(--admin-navy)]">{result.catalogue.message}</p> : null}
+      {result.devisesSeparees ? (
+        <p className="text-sm text-[var(--admin-navy)]">Certaines devises n’ont pas de cours. Elles ne sont pas mélangées aux euros.</p>
+      ) : null}
       {result.consignation ? <p className="text-sm text-[var(--admin-navy)]">{result.consignation}</p> : null}
       {coords ? <p className="text-sm text-muted">{coords}</p> : null}
       {!hotels.length ? <p className="text-sm text-muted">Aucun hôtel pour ces dates.</p> : null}
@@ -280,7 +285,7 @@ function SearchResults({ result, hotels }: { result: SearchResponse; hotels: Hot
                 {best ? (
                   <p className="text-right">
                     <span className="block text-xs uppercase tracking-wide text-muted">Meilleur prix net</span>
-                    <span className="font-display text-xl font-bold text-[var(--admin-navy)]">{formatNet(best.netCents, best.currency)}</span>
+                    <span className="font-display text-xl font-bold text-[var(--admin-navy)]">{formatComparedNet(best)}</span>
                   </p>
                 ) : null}
               </div>
@@ -307,7 +312,7 @@ function SearchResults({ result, hotels }: { result: SearchResponse; hotels: Hot
                           <td className="py-2 pr-3">{rate.roomName}</td>
                           <td className="py-2 pr-3">{rate.board.label}</td>
                           <td className="py-2 pr-3">{rate.cancellation.text || (rate.cancellation.refundable ? "Remboursable" : "Non remboursable")}</td>
-                          <td className="py-2 pr-3 tabular-nums">{formatNet(rate.netCents, rate.currency)}</td>
+                          <td className="py-2 pr-3 tabular-nums">{formatComparedNet(rate)}</td>
                           <td className="py-2">{commissionText(rate)}</td>
                         </tr>
                       ))}
