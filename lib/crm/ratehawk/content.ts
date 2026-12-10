@@ -207,22 +207,24 @@ export const COORD_BACKFILL_LIMIT = 3_000;
 const COORD_BACKFILL_BUDGET_MS = 45_000;
 const COORD_BACKFILL_CALL_MS = 20_000;
 
-export function planCoordinateBackfill(rows: { hid: number; raw: unknown }[]) {
+export function planCoordinateBackfill(
+  rows: { hid: number; raw?: unknown; latitude?: unknown; longitude?: unknown; coord_absent?: unknown }[]
+) {
   const copied: { hid: number; latitude: number; longitude: number }[] = [];
   const read: number[] = [];
   for (const row of rows) {
     if (!Number.isInteger(row.hid) || row.hid <= 0) continue;
     const raw = row.raw && typeof row.raw === "object" ? (row.raw as Record<string, unknown>) : {};
-    if (raw.coord_absent === true) continue;
-    const latitude = coordinate(raw.latitude, 90);
-    const longitude = coordinate(raw.longitude, 180);
+    if (row.coord_absent === true || raw.coord_absent === true) continue;
+    const latitude = coordinate(row.latitude != null ? row.latitude : raw.latitude, 90);
+    const longitude = coordinate(row.longitude != null ? row.longitude : raw.longitude, 180);
     if (latitude != null && longitude != null) copied.push({ hid: row.hid, latitude, longitude });
     else read.push(row.hid);
   }
   return { copied, read };
 }
 
-type MissingRow = { hid: number; raw: unknown };
+type MissingRow = { hid: number; raw?: unknown; latitude?: unknown; longitude?: unknown; coord_absent?: unknown };
 
 type MissingDb = {
   from(table: string): {
@@ -242,7 +244,7 @@ type MissingDb = {
   };
 };
 
-/** Copie le point déjà dans `raw`, puis relit le contenu des autres, au plus 3 000. */
+/** Relit les fiches sans point. Les colonnes suffisent : le JSON n’est plus chargé. */
 export async function fillMissingCoordinates(
   supabase: SupabaseClient,
   post: typeof etgPost,
@@ -253,7 +255,7 @@ export async function fillMissingCoordinates(
   const db = supabase as unknown as MissingDb;
   const { data, error } = await db
     .from("crm_ratehawk_hotels")
-    .select("hid, raw")
+    .select("hid, latitude, longitude, coord_absent")
     .is("latitude", null)
     .eq("coord_absent", false)
     .order("hid")
@@ -515,6 +517,7 @@ export async function syncRatehawkContent(supabase = ratehawkDb(), config = requ
     points_copied: 0,
     points_read: 0,
     points_error: null as string | null,
+    images_ext_copied: 0,
     error: null as string | null,
   };
   let cursor: ContentCursor = { environment: config.environment };
@@ -534,6 +537,13 @@ export async function syncRatehawkContent(supabase = ratehawkDb(), config = requ
     const pauseUntil = Date.parse(cursor.pause_until || "");
     if (!sandbox && Number.isFinite(pauseUntil) && pauseUntil > now()) {
       return { ok: true as const, ...report, skipped: true as const, reason: "timeout" as const };
+    }
+    const copier = supabase as unknown as {
+      rpc?: (fn: string, args: { batch_size: number }) => Promise<{ data: unknown; error: { message?: string } | null }>;
+    };
+    if (typeof copier.rpc === "function") {
+      const copied = await copier.rpc("crm_ratehawk_copy_images_ext", { batch_size: 200 });
+      if (!copied.error && typeof copied.data === "number") report.images_ext_copied = copied.data;
     }
     if (cursor.pause_until) {
       const { pause_until: _pause, ...rest } = cursor;

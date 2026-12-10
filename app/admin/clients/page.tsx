@@ -8,6 +8,7 @@ import { requireStaffPage } from "@/lib/crm/auth";
 import { customerFullName, DOC_TYPE_LABELS, type CrmBalance, type CrmTravelDocument } from "@/lib/crm/types";
 import { CUSTOMER_LIST_SELECT, CUSTOMER_NAME_SELECT, type CustomerListRow, type CustomerNameRow } from "@/lib/crm/customer-search";
 import { customerSearchBlob, sortByDirectoryRank } from "@/lib/crm/directory-search";
+import { loadCustomerDirectory, type DirectoryDb } from "@/lib/crm/directory-query";
 import { formatDateFr, isoDateInDays } from "@/lib/crm/money";
 import {
   ADMIN_PAGE_SIZE,
@@ -114,6 +115,27 @@ export default async function AdminClientsPage({
   let count: number | null = null;
   let customersError: { code?: string; message?: string } | null = null;
   if (q) {
+    let indexed: { rows: CustomerListRow[]; count: number } | null = null;
+    try {
+      indexed = await loadCustomerDirectory<CustomerListRow>(supabase as unknown as DirectoryDb, {
+        q,
+        onHold: filter === "veille",
+        from,
+        to,
+        columns: CUSTOMER_LIST_SELECT,
+      });
+    } catch (error) {
+      customersError = error as { code?: string; message?: string };
+    }
+    if (customersError) {
+      rows = [];
+      count = 0;
+    } else if (indexed) {
+      rows = indexed.rows;
+      count = indexed.count;
+    }
+  }
+  if (q && !rows.length && count == null && !customersError) {
     const [listed, companies, companions] = await Promise.all([
       supabase.from("crm_customers").select(`${CUSTOMER_LIST_SELECT}, phone_secondary`).limit(2000),
       supabase.from("crm_billing_companies").select("customer_id, company_name").limit(2000),
@@ -153,7 +175,7 @@ export default async function AdminClientsPage({
     );
     count = ranked.length;
     rows = ranked.slice(from, to + 1);
-  } else {
+  } else if (!q) {
     let query = supabase.from("crm_customers").select(CUSTOMER_LIST_SELECT, { count: "exact" });
     if (filter === "veille") query = query.eq("on_hold", true);
     const listed = await query
