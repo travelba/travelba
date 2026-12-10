@@ -5,7 +5,9 @@ import test from "node:test";
 import type { CanonicalMemory, CanonicalRecord, SupplierLinkRecord } from "./hotel-providers/canonical";
 import { rateFromExpediaNormalized, rateFromShownRate, type ShownRateLike } from "./hotel-providers/rates";
 import { applyHotelName, matchCanonicalByName } from "./hotel-providers/hotel-name-search";
+import { linkedNumericIds, mergeBoundedRates } from "./hotel-providers/search-bounds";
 import {
+  collectRatehawkDestination,
   groupRatesByCanonical,
   parseUnifiedHotelSearch,
   searchUnifiedHotels,
@@ -282,9 +284,74 @@ test("un fournisseur trop lent n’empêche pas les autres", async () => {
       runner("expedia", async () => ({ rates: [] }), false),
     ],
   });
-  assert.equal(result.providers.find((row) => row.provider === "little_emperors")?.status, "delai");
+  const little = result.providers.find((row) => row.provider === "little_emperors");
+  const hawk = result.providers.find((row) => row.provider === "ratehawk");
+  assert.equal(little?.status, "delai");
+  assert.ok((little?.durationMs || 0) >= 25);
+  assert.ok((hawk?.durationMs || 0) < (little?.durationMs || 0));
   assert.equal(result.hotels.length, 1);
   assert.equal(result.hotels[0]?.providers[0], "ratehawk");
+});
+
+test("une ville interroge d’abord les hôtels reliés, et le lot lent n’efface pas l’autre", async () => {
+  const links = [
+    link({ provider: "ratehawk", providerHotelId: "7", status: "confirmed" }),
+    link({ provider: "ratehawk", providerHotelId: "8", status: "rejected" }),
+    link({ provider: "ratehawk", providerHotelId: "9", status: "proposed" }),
+    link({ provider: "little_emperors", providerHotelId: "15", status: "confirmed" }),
+  ];
+  assert.deepEqual(linkedNumericIds(links, "ratehawk", 80), [7, 9]);
+  const merged = mergeBoundedRates(
+    [{ providerHotelId: "7", room: "a" }],
+    [
+      { providerHotelId: "7", room: "doublon" },
+      { providerHotelId: "3", room: "b" },
+    ],
+    10
+  );
+  assert.deepEqual(merged, [
+    { providerHotelId: "7", room: "a" },
+    { providerHotelId: "3", room: "b" },
+  ]);
+
+  const calls: string[] = [];
+  const started = Date.now();
+  const collected = await collectRatehawkDestination(
+    {
+      linkedHids: [7],
+      regionId: null,
+      coords: { lat: 48.86, lng: 2.35 },
+      checkIn: "2027-06-10",
+      checkOut: "2027-06-12",
+      rooms: [{ adults: 2, children: [] }],
+      city: "Paris",
+    },
+    async (query) => {
+      calls.push(query.hids?.length ? "lies" : "lot");
+      if (query.hids?.length) {
+        assert.equal(query.rateLimit, 4);
+        assert.equal(query.hotelCap, 1);
+        return { rates: [rate({ provider: "ratehawk", id: "7", name: "Ritz", net: "180.00" })], error: null };
+      }
+      assert.equal(query.radius, 2_000);
+      assert.equal(query.hotelCap, 40);
+      await new Promise(() => {});
+      return { rates: [], error: null };
+    },
+    { guardMs: () => 40 }
+  );
+  assert.ok(Date.now() - started < 1_000);
+  assert.deepEqual(calls.sort(), ["lies", "lot"]);
+  assert.equal(collected.rates[0]?.providerHotelId, "7");
+});
+
+test("l’adresse et le pays d’un fournisseur complètent la fiche", () => {
+  const stored = canonical({ address: null, countryCode: null });
+  const built = rate({ provider: "little_emperors", id: "15", name: "Ritz Paris", net: "900.00", lat: 48.868, lng: 2.329 });
+  built.hotel = { ...built.hotel, address: "15 place Vendôme", country: "France" };
+  const grouped = groupRatesByCanonical([built], memory({ canonicals: [stored], links: [link({ provider: "little_emperors", providerHotelId: "15", status: "confirmed" })] }));
+  assert.equal(grouped.hotels[0]?.canonical.address, "15 place Vendôme");
+  assert.equal(grouped.hotels[0]?.canonical.countryCode, "FR");
 });
 
 test("la commission Expedia reste nulle et se lit « non communiquée »", () => {

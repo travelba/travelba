@@ -1,4 +1,5 @@
 import { foldHotelLabel } from "@/lib/crm/hotel-catalog";
+import { hotelCountryCode } from "./country";
 import { chooseMatch, cityMatchKey, matchHotels, type MatchPlace } from "./matching";
 
 export const CANONICAL_SUPPLIERS = ["little_emperors", "ratehawk", "expedia"] as const;
@@ -73,7 +74,7 @@ function hotelKey(supplier: string, id: string) {
 }
 
 function countryOf(value: string | null | undefined) {
-  return value && /^[A-Z]{2}$/.test(value) ? value : null;
+  return hotelCountryCode(value);
 }
 
 function starsOf(value: number | null | undefined) {

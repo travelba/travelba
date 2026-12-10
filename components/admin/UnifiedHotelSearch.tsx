@@ -5,6 +5,7 @@ import Link from "next/link";
 import { BusyBar } from "@/components/crm/BusyBar";
 import { DateFrInput, Field, fieldControlClass } from "@/components/crm/fields";
 import { StatusChip } from "@/components/crm/ui";
+import { countryName } from "@/lib/crm/countries";
 import { parisTodayIso } from "@/lib/crm/dates";
 import {
   commissionText,
@@ -30,13 +31,13 @@ type RateRow = {
 };
 
 type HotelRow = {
-  canonical: { id: string; name: string; city: string };
+  canonical: { id: string; name: string; city: string; address?: string | null; countryCode?: string | null };
   providers: string[];
   rates: RateRow[];
   lien: string;
 };
 
-type ProviderRow = { provider: string; status: string; message: string | null; rateCount: number };
+type ProviderRow = { provider: string; status: string; message: string | null; rateCount: number; durationMs?: number };
 
 type SearchResponse = {
   hotels?: HotelRow[];
@@ -57,6 +58,17 @@ function plusDays(iso: string, days: number) {
 
 function emptyRoom(): SearchRoomDraft {
   return { adults: 2, ages: [] };
+}
+
+function hotelPlace(hotel: HotelRow) {
+  const country = hotel.canonical.countryCode ? countryName(hotel.canonical.countryCode) : "";
+  return [hotel.canonical.address, hotel.canonical.city, country].filter(Boolean).join(", ");
+}
+
+function durationLabel(ms: number | undefined) {
+  if (ms == null || ms < 0) return "";
+  const text = new Intl.NumberFormat("fr-FR", { maximumFractionDigits: 1 }).format(ms / 1000);
+  return ` · ${text} s`;
 }
 
 const STATUS_TONE = {
@@ -238,6 +250,7 @@ function SearchResults({ result, hotels }: { result: SearchResponse; hotels: Hot
           <StatusChip key={row.provider} tone={STATUS_TONE[row.status as keyof typeof STATUS_TONE] || "navy"}>
             {providerLabel(row.provider)} · {providerStatusLabel(row.status)}
             {row.rateCount ? ` · ${row.rateCount}` : ""}
+            {durationLabel(row.durationMs)}
           </StatusChip>
         ))}
       </div>
@@ -263,12 +276,13 @@ function SearchResults({ result, hotels }: { result: SearchResponse; hotels: Hot
         {hotels.map((hotel) => {
           const best = hotel.rates[0];
           const badge = reviewBadge(hotel.lien);
+          const place = hotelPlace(hotel);
           return (
             <li key={hotel.canonical.id} className="rounded-2xl border border-[var(--border)] bg-white p-4">
               <div className="flex flex-wrap items-start justify-between gap-3">
                 <div>
                   <h2 className="font-display text-lg font-bold text-[var(--admin-navy)]">{hotel.canonical.name}</h2>
-                  {hotel.canonical.city ? <p className="text-sm text-muted">{hotel.canonical.city}</p> : null}
+                  {place ? <p className="text-sm text-muted">{place}</p> : null}
                   <div className="mt-2 flex flex-wrap gap-2">
                     {hotel.providers.map((provider) => (
                       <StatusChip key={provider} tone="navy">

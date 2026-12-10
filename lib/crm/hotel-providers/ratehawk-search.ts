@@ -51,6 +51,10 @@ export type RatehawkAdapterQuery = {
   memory?: CanonicalMemory;
   signal?: AbortSignal;
   facts?: ReadonlyMap<number, RatehawkListedFact>;
+  /** Plafond de tarifs par hôtel. Absent : tous les tarifs. */
+  rateLimit?: number;
+  /** Plafond d’hôtels gardés, après priorité aux identifiants demandés. */
+  hotelCap?: number;
 };
 
 export type RatehawkSearchPost = (
@@ -214,44 +218,65 @@ type Found =
   | { ok: true; hotels: HotelCard[]; raw: Map<number, RatehawkListedFact> }
   | { ok: false; error: string };
 
+function rateLimitOf(value: number | undefined) {
+  if (value == null || !Number.isFinite(value)) return RATEHAWK_ADAPTER_RATE_LIMIT;
+  return Math.max(1, Math.trunc(value));
+}
+
+/** Les identifiants demandés passent devant. Le plafond, s’il est posé, coupe ensuite. */
+export function limitRatehawkCards(hotels: HotelCard[], priority: number[] | undefined, cap: number | undefined) {
+  if (!priority?.length && cap == null) return hotels;
+  const rank = new Map((priority || []).map((id, index) => [id, index]));
+  const sorted = [...hotels].sort((a, b) => {
+    const left = rank.get(a.hid);
+    const right = rank.get(b.hid);
+    if (left == null && right == null) return 0;
+    if (left == null) return 1;
+    if (right == null) return -1;
+    return left - right;
+  });
+  return cap != null ? sorted.slice(0, Math.max(0, cap)) : sorted;
+}
+
 async function runSearch(
   input: RatehawkAdapterQuery,
   body: SearchInput,
   config: RatehawkConfig,
   post: RatehawkSearchPost | undefined
 ): Promise<Found> {
+  const limit = rateLimitOf(input.rateLimit);
   const chunks = hidChunks(input.hids);
   if (chunks.length) {
     const hotels: HotelCard[] = [];
     const raw = new Map<number, RatehawkListedFact>();
     for (const slice of chunks) {
       const found = post
-        ? await searchHids(body, slice, config, RATEHAWK_ADAPTER_RATE_LIMIT, post)
-        : await searchHids(body, slice, config, RATEHAWK_ADAPTER_RATE_LIMIT);
+        ? await searchHids(body, slice, config, limit, post)
+        : await searchHids(body, slice, config, limit);
       const failed = failureOf(found.call);
       if (failed && !failed.ok) return failed;
       hotels.push(...found.hotels);
       for (const [hid, fact] of listedFacts(found.call.data)) raw.set(hid, fact);
     }
-    return { ok: true, hotels, raw };
+    return { ok: true, hotels: limitRatehawkCards(hotels, input.hids, input.hotelCap), raw };
   }
   if (Number.isInteger(input.regionId) && (input.regionId as number) > 0) {
     const regionId = input.regionId as number;
     const found = post
-      ? await searchRegion(body, regionId, config, RATEHAWK_ADAPTER_RATE_LIMIT, post)
-      : await searchRegion(body, regionId, config, RATEHAWK_ADAPTER_RATE_LIMIT);
+      ? await searchRegion(body, regionId, config, limit, post)
+      : await searchRegion(body, regionId, config, limit);
     const failed = failureOf(found.call);
     if (failed && !failed.ok) return failed;
-    return { ok: true, hotels: found.hotels, raw: listedFacts(found.call.data) };
+    return { ok: true, hotels: limitRatehawkCards(found.hotels, undefined, input.hotelCap), raw: listedFacts(found.call.data) };
   }
   const coords = coordsOf(input.coords);
   if (!coords) return { ok: false, error: "Recherche incomplète." };
   const found = post
-    ? await searchGeo(body, coords.lat, coords.lng, radiusOf(input.radius), config, RATEHAWK_ADAPTER_RATE_LIMIT, post)
-    : await searchGeo(body, coords.lat, coords.lng, radiusOf(input.radius), config, RATEHAWK_ADAPTER_RATE_LIMIT);
+    ? await searchGeo(body, coords.lat, coords.lng, radiusOf(input.radius), config, limit, post)
+    : await searchGeo(body, coords.lat, coords.lng, radiusOf(input.radius), config, limit);
   const failed = failureOf(found.call);
   if (failed && !failed.ok) return failed;
-  return { ok: true, hotels: found.hotels, raw: listedFacts(found.call.data) };
+  return { ok: true, hotels: limitRatehawkCards(found.hotels, undefined, input.hotelCap), raw: listedFacts(found.call.data) };
 }
 
 function usableName(value: string | null | undefined, hid: number) {
