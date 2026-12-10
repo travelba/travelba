@@ -14,6 +14,45 @@ function escapeHtml(value: string) {
     .replace(/"/g, "&quot;");
 }
 
+/**
+ * Adresse absolue d’un bouton d’e-mail.
+ * Un chemin relatif (`/admin/…`) n’a pas de site dans Gmail ni Apple Mail : le clic n’ouvre rien.
+ * `javascript:` et les adresses sans http(s) ne deviennent pas un bouton.
+ */
+export function absoluteMailHref(href: string | null | undefined, origin = siteConfig.url) {
+  const raw = (href || "").trim();
+  if (!raw || raw.startsWith("#") || /^javascript:/i.test(raw)) return null;
+  const base = (origin || siteConfig.url).trim().replace(/\/$/, "") || siteConfig.url;
+  try {
+    const url = /^https?:\/\//i.test(raw)
+      ? new URL(raw)
+      : raw.startsWith("/") && !raw.startsWith("//")
+        ? new URL(raw, `${base}/`)
+        : null;
+    if (!url || (url.protocol !== "https:" && url.protocol !== "http:")) return null;
+    if (url.username || url.password) return null;
+    return url.toString();
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Bouton cliquable dans Gmail (web et mobile) et Apple Mail.
+ * Le fond et le padding sont sur le lien (`inline-block`), pas sur une cellule
+ * en `display:block`. Une carte en `overflow:hidden` avale le clic : le bouton
+ * s’affiche, rien ne s’ouvre.
+ */
+function mailButton(label: string, href: string) {
+  return `<table role="presentation" align="center" cellpadding="0" cellspacing="0" border="0" style="margin:24px auto 0;">
+              <tr>
+                <td align="center" bgcolor="${NAVY}" style="background:${NAVY};border-radius:12px;">
+                  <a href="${href}" target="_blank" style="display:inline-block;padding:16px 22px;font-family:${FONT};font-size:15px;font-weight:600;line-height:20px;color:${GOLD};text-decoration:none;background:${NAVY};border-radius:12px;">${label}</a>
+                </td>
+              </tr>
+            </table>`;
+}
+
 /** E-mail transactionnel — Sovereign Horizon (pas le rouge Aura). */
 export function agencyEmailHtml(opts: {
   title: string;
@@ -27,17 +66,8 @@ export function agencyEmailHtml(opts: {
 }) {
   const title = escapeHtml(opts.title);
   const ctaLabel = opts.ctaLabel ? escapeHtml(opts.ctaLabel) : "";
-  const ctaHref = opts.ctaHref ? escapeHtml(opts.ctaHref) : "";
-  const cta =
-    ctaLabel && ctaHref
-      ? `<table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="margin:24px 0 0;">
-              <tr>
-                <td align="center" bgcolor="${NAVY}" style="background:${NAVY};border-radius:12px;">
-                  <a href="${ctaHref}" style="display:block;padding:16px 22px;font-family:${FONT};font-size:15px;font-weight:600;color:${GOLD};text-decoration:none;">${ctaLabel}</a>
-                </td>
-              </tr>
-            </table>`
-      : "";
+  const href = absoluteMailHref(opts.ctaHref);
+  const cta = ctaLabel && href ? mailButton(ctaLabel, escapeHtml(href)) : "";
   const logo = escapeHtml(`${siteConfig.url}${siteConfig.logoSrc}`);
   const preheader = escapeHtml(opts.preheader || opts.title);
   const phone = escapeHtml(siteConfig.phoneDisplay);
@@ -62,9 +92,9 @@ export function agencyEmailHtml(opts: {
 <table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="background:${CREAM};">
   <tr>
     <td align="center" style="padding:32px 16px;">
-      <table role="presentation" width="560" cellpadding="0" cellspacing="0" style="width:100%;max-width:560px;background:#ffffff;border-radius:16px;overflow:hidden;">
+      <table role="presentation" width="560" cellpadding="0" cellspacing="0" style="width:100%;max-width:560px;background:#ffffff;border-radius:16px;">
         <tr>
-          <td style="background:${NAVY};padding:22px 28px;">
+          <td style="background:${NAVY};padding:22px 28px;border-radius:16px 16px 0 0;">
             <table role="presentation" cellpadding="0" cellspacing="0">
               <tr>
                 <td style="width:64px;height:64px;line-height:0;font-size:0;" valign="middle">
@@ -84,7 +114,7 @@ export function agencyEmailHtml(opts: {
           </td>
         </tr>
         <tr>
-          <td style="padding:18px 28px 22px;border-top:1px solid ${GOLD};font-family:${FONT};font-size:12px;line-height:1.6;color:${MUTED};">
+          <td style="padding:18px 28px 22px;border-top:1px solid ${GOLD};border-radius:0 0 16px 16px;font-family:${FONT};font-size:12px;line-height:1.6;color:${MUTED};">
             <p style="margin:0;color:${MUTED};">${name}</p>
             <p style="margin:0;color:${MUTED};">${address}</p>
             <p style="margin:0;">
