@@ -347,8 +347,172 @@ async function loadSpends(
  * Fils d’hôtel groupés. Aucun appel Gmail, aucune écriture.
  * Le client est le service role : les liens de carte et les coûts ne sont pas lisibles par la session agence.
  */
+function bundleMissing(error: { code?: string; message?: string } | null) {
+  if (!error) return false;
+  const message = (error.message || "").toLowerCase();
+  return error.code === "PGRST202" || error.code === "42883" || message.includes("crm_hotel_desk_bundle");
+}
+
+function asRows<T>(value: unknown): T[] {
+  return Array.isArray(value) ? (value as T[]) : [];
+}
+
+/** Une lecture du bureau hôtel. Null si la fonction n’est pas encore en base : l’ancien chemin reprend. */
+async function hotelInboxFromBundle(supabase: SupabaseClient, nowMs: number): Promise<HotelInbox | null> {
+  const rpc = (supabase as unknown as { rpc?: (fn: string, args: { today: string }) => Promise<{ data: unknown; error: { code?: string; message?: string } | null }> }).rpc;
+  if (typeof rpc !== "function") return null;
+  const today = parisIsoDate(new Date(nowMs));
+  const { data, error } = await rpc("crm_hotel_desk_bundle", { today }).catch(() => ({ data: null, error: { message: "lecture" } }));
+  if (error) {
+    const failure = error as { code?: string; message?: string };
+    if (!bundleMissing(failure)) console.error("[hotel-inbox]", failure.message || failure.code || "lecture");
+    return null;
+  }
+  if (!data || typeof data !== "object" || Array.isArray(data)) return null;
+  const body = data as Record<string, unknown>;
+  if (!Array.isArray(body.requests)) return null;
+  const requests = asRows<RequestRow>(body.requests);
+  if (!requests.length) return EMPTY;
+  const items = asRows<ItemRow>(body.items);
+  const bookings = asRows<BookingRow>(body.bookings);
+  const messages = asRows<MessageRow>(body.messages);
+  const customers = asRows<{ id: string; first_name: string | null; last_name: string | null }>(body.customers);
+  const cards = asRows<{
+    id: string;
+    booking_id: string;
+    pliant_card_id: string;
+    label: string | null;
+    last4: string | null;
+    limit_cents: number | null;
+    currency: string | null;
+    status: string | null;
+    created_at: string | null;
+  }>(body.cards);
+  const arrivals = asRows<ArrivalRow>(body.arrivals);
+  const cardLinks = asRows<CardLinkRow>(body.links);
+  const costs = asRows<CostRow>(body.costs);
+  const transactions = asRows<TxRow>(body.transactions);
+  const requestIds = requests.map((row) => row.id);
+  const usedItems = [...new Set(requests.map((row) => row.booking_item_id))];
+  const bookingIds = [...new Set(requests.map((row) => row.booking_id))];
+  const spends = {
+    spends: pliantSpendsForHotels({
+      itemIds: usedItems,
+      requestIds,
+      arrivals,
+      links: cardLinks,
+      costs,
+      transactions,
+    }),
+    known: true,
+  };
+  const byItem = new Map(items.map((row) => [row.id, row]));
+  const byBooking = new Map(bookings.map((row) => [row.id, row]));
+  const byCustomer = new Map(customers.map((row) => [row.id, row]));
+  const turnsByRequest = new Map<string, HotelInboxTurn[]>();
+  const looseByItem = new Map<string, HotelInboxTurn[]>();
+  for (const row of messages) {
+    if (!row.id || !row.received_at || (row.direction !== "in" && row.direction !== "out")) continue;
+    const turn: HotelInboxTurn = {
+      id: row.id,
+      at: row.received_at,
+      direction: row.direction,
+      body: row.body || "",
+      from: row.from_email || "",
+      link: row.link,
+      countsAsReply: Boolean(row.counts_as_reply),
+    };
+    if (row.request_id) {
+      const list = turnsByRequest.get(row.request_id) || [];
+      list.push(turn);
+      turnsByRequest.set(row.request_id, list);
+    } else if (row.booking_item_id) {
+      const list = looseByItem.get(row.booking_item_id) || [];
+      list.push(turn);
+      looseByItem.set(row.booking_item_id, list);
+    }
+  }
+  const sources: HotelInboxRequest[] = requests.map((row) => {
+    const item = byItem.get(row.booking_item_id);
+    const booking = byBooking.get(row.booking_id);
+    const customer = booking?.customer_id ? byCustomer.get(booking.customer_id) : undefined;
+    const turns = [...(turnsByRequest.get(row.id) || []), ...(looseByItem.get(row.booking_item_id) || [])];
+    if (!turns.some((turn) => turn.direction === "out") && row.sent_at) {
+      turns.push({ id: `out:${row.id}`, at: row.sent_at, direction: "out", body: "", from: "", link: null, countsAsReply: false });
+    }
+    if (!turns.some((turn) => turn.direction === "in") && row.replied_at) {
+      turns.push({
+        id: row.id,
+        at: row.replied_at,
+        direction: "in",
+        body: row.reply_body || "",
+        from: "",
+        link: null,
+        countsAsReply: true,
+      });
+    }
+    const first = text(customer?.first_name);
+    const last = text(customer?.last_name);
+    return {
+      id: row.id,
+      bookingId: row.booking_id,
+      itemId: row.booking_item_id,
+      kind: row.kind,
+      status: row.status,
+      sentAt: row.sent_at,
+      lastFollowUpAt: row.last_follow_up_at,
+      followUpCount: row.follow_up_count || 0,
+      classifiedAt: row.classified_at || null,
+      hotelName: text(item?.details?.hotel_name) || text(item?.title) || "Hôtel",
+      city: text(item?.details?.city),
+      reference: text(booking?.reference),
+      clientName: [first, last].filter(Boolean).join(" "),
+      clientFirst: first,
+      clientLast: last,
+      stayStart: item?.start_at || null,
+      itemEnd: item?.end_at || null,
+      bookingEnd: booking?.end_date || null,
+      bookingStatus: booking?.status || "",
+      bookingArchived: Boolean(booking?.archived_at),
+      itemLifecycle: item?.lifecycle || null,
+      turns,
+    };
+  });
+  const inboxCards: HotelInboxCard[] = cards.map((row) => ({
+    id: row.id,
+    bookingId: row.booking_id,
+    pliantCardId: row.pliant_card_id,
+    label: text(row.label),
+    last4: row.last4,
+    limitCents: row.limit_cents || 0,
+    currency: row.currency || "EUR",
+    status: row.status || "",
+    createdAt: row.created_at || "",
+  }));
+  const inboxLinks: HotelInboxLink[] = [
+    ...cardLinks.map((row) => ({
+      itemId: row.booking_item_id,
+      requestId: row.hotel_request_id,
+      pliantCardId: row.pliant_card_id || "",
+    })),
+    ...arrivals.map((row) => ({
+      itemId: row.booking_item_id,
+      requestId: null,
+      pliantCardId: row.pliant_card_id || "",
+    })),
+  ];
+  const evidence = await loadPaymentEvidence(supabase, {
+    bookingIds,
+    hotelItems: sources.map((row) => ({ bookingId: row.bookingId, hotelName: row.hotelName, itemId: row.itemId })),
+    cards: inboxCards,
+  });
+  return buildHotelInbox(sources, spends.spends, spends.known || evidence.known, inboxCards, inboxLinks, nowMs, evidence.rows);
+}
+
 export async function loadHotelInbox(supabase: SupabaseClient, nowMs = Date.now()): Promise<HotelInbox> {
   try {
+    const bundled = await hotelInboxFromBundle(supabase, nowMs);
+    if (bundled) return bundled;
     const activeIds = await activeItemIds(supabase, nowMs);
     const hinted = await hintedItemIds(supabase);
     const extraIds = hinted.filter((id) => !activeIds.includes(id));

@@ -192,7 +192,7 @@ test("les fils restent affichés si les liens de carte sont refusés, et le badg
       assert.match(select, /hotel_request_id/);
       assert.match(select, /pliant_card_id/);
     }
-    assert.equal(state.rpc, 0);
+    assert.equal(state.rpc, 1);
     assert.match(errors.join("\n"), /permission denied for table crm_card_links/);
   } finally {
     console.error = original;
