@@ -11,9 +11,11 @@ function money(cents: number, currency: string) {
 export function ProviderRates({
   rates,
   onBook,
+  audience,
 }: {
   rates: ClientCompareRate[];
   onBook?: (rate: ClientCompareRate & { hold?: string }) => void;
+  audience: "client" | "agent";
 }) {
   const ordered = [...rates].sort((left, right) => left.sellCents - right.sellCents);
   const cheapest = ordered[0]?.sellCents;
@@ -67,11 +69,13 @@ export function ProviderRates({
           {rate.label === "Expedia" ? (
             <div className="mt-2">
               <ExpediaFacts
+                audience={audience}
                 facts={stayFacts({
                   total: money(rate.sellCents, rate.currency),
                   currency: rate.currency,
                   baseCents: rate.baseCents,
                   taxesCents: rate.taxesCents,
+                  salesTaxCents: rate.salesTaxCents,
                   dueCents: rate.dueAtPropertyCents,
                   bed: rate.bed,
                   checkIn: rate.checkIn,

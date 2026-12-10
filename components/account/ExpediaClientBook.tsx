@@ -2,7 +2,7 @@
 
 import { useState, type FormEvent } from "react";
 import type { ClientCompareRate } from "@/lib/crm/hotel-search";
-import { EXPEDIA_AGENT_TERMS_URL } from "@/lib/crm/expedia/legal";
+import { EXPEDIA_CUSTOMER_TERMS_URL } from "@/lib/crm/expedia/legal";
 
 type Booked = {
   itineraryId: string;
@@ -121,7 +121,7 @@ export function ExpediaClientBook({
       <h2 className="text-sm font-semibold text-[#0B192C]">Réserver — Expedia</h2>
       <p className="mt-1 text-sm text-[#5c5348]">
         Paiement de test. Aucun numéro de carte n’est saisi ici. En confirmant, vous acceptez les{" "}
-        <a className="underline" href={EXPEDIA_AGENT_TERMS_URL} target="_blank" rel="noreferrer">
+        <a className="underline" href={EXPEDIA_CUSTOMER_TERMS_URL} target="_blank" rel="noreferrer">
           conditions du fournisseur
         </a>
         .

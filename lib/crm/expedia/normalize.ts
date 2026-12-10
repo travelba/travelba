@@ -27,22 +27,31 @@ function record(value: unknown): Record<string, unknown> | null {
   return value && typeof value === "object" ? (value as Record<string, unknown>) : null;
 }
 
-function nightlyTaxCents(pricing: Record<string, unknown>, rooms: number): number | null {
+function nightlyOf(pricing: Record<string, unknown>, rooms: number, types: string[]): number | null {
   const nights = pricing.nightly;
   if (!Array.isArray(nights)) return null;
+  const wanted = new Set(types);
   const parts: number[] = [];
   for (const night of nights) {
     if (!Array.isArray(night)) continue;
     for (const row of night) {
       const line = record(row);
       const type = typeof line?.type === "string" ? line.type : "";
-      if (type !== "tax_and_service_fee" && type !== "property_fee") continue;
+      if (!wanted.has(type)) continue;
       const cents = typeof line?.value === "string" ? decimalStringToCents(line.value) : null;
       if (cents == null) return null;
       parts.push(cents * rooms);
     }
   }
-  return sumCents(parts);
+  return parts.length ? sumCents(parts) : null;
+}
+
+function nightlyTaxCents(pricing: Record<string, unknown>, rooms: number): number | null {
+  return nightlyOf(pricing, rooms, ["tax_and_service_fee", "property_fee"]);
+}
+
+function nightlySalesTaxCents(pricing: Record<string, unknown>, rooms: number): number | null {
+  return nightlyOf(pricing, rooms, ["sales_tax"]);
 }
 
 function dueAtPropertyCents(pricing: Record<string, unknown>, rooms: number): number | null {
@@ -63,6 +72,7 @@ type PricedOccupancy = {
   text: string;
   baseCents: number | null;
   taxCents: number | null;
+  salesTaxCents: number | null;
   dueCents: number | null;
   strikeCents: number | null;
 };
@@ -74,14 +84,16 @@ function priceOccupancy(pricing: Record<string, unknown>, roomCount: number): Pr
   const exclusive = requestMoney(totals?.exclusive);
   const strike = requestMoney(totals?.inclusive_strikethrough) || requestMoney(totals?.strikethrough);
   const taxFromNights = nightlyTaxCents(pricing, roomCount);
-  const taxFromTotals =
-    exclusive && inclusive.currency === exclusive.currency ? (inclusive.cents - exclusive.cents) * roomCount : null;
+  const salesTaxCents = nightlySalesTaxCents(pricing, roomCount);
+  const gap = exclusive && inclusive.currency === exclusive.currency ? (inclusive.cents - exclusive.cents) * roomCount : null;
+  const taxFromTotals = gap != null && salesTaxCents != null ? gap - salesTaxCents : gap;
   return {
     cents: inclusive.cents * roomCount,
     currency: inclusive.currency,
     text: roomCount === 1 ? inclusive.text : "",
     baseCents: exclusive ? exclusive.cents * roomCount : null,
     taxCents: taxFromNights != null ? taxFromNights : taxFromTotals,
+    salesTaxCents,
     dueCents: dueAtPropertyCents(pricing, roomCount),
     strikeCents: strike ? strike.cents * roomCount : null,
   };
@@ -113,6 +125,7 @@ function sumOccupancies(
     text: parts.length === 1 ? parts[0].text : "",
     baseCents: sumCents(parts.map((part) => part.baseCents)),
     taxCents: sumCents(parts.map((part) => part.taxCents)),
+    salesTaxCents: sumCents(parts.map((part) => part.salesTaxCents)),
     dueCents: sumCents(parts.map((part) => part.dueCents)),
     strikeCents: sumCents(parts.map((part) => part.strikeCents)),
   };
@@ -276,6 +289,7 @@ export function normalizeExpediaProperty(input: {
       currency: picked.price.currency,
       baseRateCents: picked.price.baseCents,
       taxesAndServiceFeesCents: picked.price.taxCents,
+      salesTaxCents: picked.price.salesTaxCents,
       dueAtPropertyCents: due,
       strikethroughCents: picked.price.strikeCents,
       payNowCents: payNow,

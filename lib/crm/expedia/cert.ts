@@ -1,4 +1,5 @@
 import { randomUUID } from "node:crypto";
+import { buildAdditionalHandling, type AdditionalHandling } from "./additional-handling";
 import { absoluteExpediaTestHref } from "./hold";
 import { expediaCancelLinks, expediaDepositFigures, expediaRoomCount } from "./itinerary";
 import { eanAuthorization } from "./signature";
@@ -179,26 +180,22 @@ export async function shopProfilePrice(input: {
   return { profile, best, priceCheck: best?.priceCheck || null, exchange };
 }
 
-function bookBody(profile: ExpediaProfile, guests: { given_name: string; family_name: string }[] = [{ given_name: "Test", family_name: "Booking" }]) {
+function bookBody(
+  profile: ExpediaProfile,
+  guests: { given_name: string; family_name: string }[] = [{ given_name: "Test", family_name: "Booking" }],
+  stay?: { total: string; currency: string; checkIn: string; checkOut: string },
+) {
   const pan = documentedTestPan();
-  const payment =
-    profile.paymentType === "virtual_card"
-      ? {
-          type: "virtual_card",
-          number: pan,
-          security_code: "123",
-          expiration_month: "12",
-          expiration_year: "2028",
-          billing_contact: billing(),
-        }
-      : {
-          type: "customer_card",
-          number: pan,
-          security_code: "123",
-          expiration_month: "12",
-          expiration_year: "2028",
-          billing_contact: billing(),
-        };
+  const handling: AdditionalHandling | undefined = stay ? buildAdditionalHandling(profile, stay) : undefined;
+  const payment = {
+    type: profile.paymentType,
+    number: pan,
+    security_code: "123",
+    expiration_month: "12",
+    expiration_year: "2028",
+    billing_contact: billing(),
+    ...(handling ? { additional_handling: handling } : {}),
+  };
   return {
     affiliate_reference_id: `tb${randomUUID().replace(/-/g, "").slice(0, 20)}`,
     hold: false,
@@ -273,7 +270,11 @@ export async function runProfileBookCycle(input: { profileId: ExpediaProfileId; 
   if (!bookLink) {
     return { profileId: profile.id, ok: false, reason: "pas de lien book", exchanges, itineraryId: null, affiliate: null };
   }
-  const payload = bookBody(profile);
+  const payload = bookBody(
+    profile,
+    [{ given_name: "Test", family_name: "Booking" }],
+    shop.best?.text ? { total: shop.best.text, currency: shop.best.currency, checkIn: input.checkIn, checkOut: input.checkOut } : undefined,
+  );
   if (input.email) payload.email = input.email;
   const testHeader = profile.paymentType === "customer_card" ? "complete_payment_session" : "standard";
   const booked = await callExpedia({
@@ -410,6 +411,10 @@ export async function bookFromPriceCheck(input: {
   phone?: { country_code: string; number: string } | null;
   country?: string;
   postal?: string;
+  total?: string;
+  currency?: string;
+  checkIn?: string;
+  checkOut?: string;
 }) {
   const priceCheck = absoluteExpediaTestHref(input.priceCheck);
   if (!priceCheck) {
@@ -422,7 +427,13 @@ export async function bookFromPriceCheck(input: {
   if (!bookHref) {
     return { ok: false as const, reason: "Le tarif n’est plus disponible.", itineraryId: null, cancelHref: null, cancellation: "" };
   }
-  const payload = bookBody(input.profile);
+  const payload = bookBody(
+    input.profile,
+    [{ given_name: input.givenName, family_name: input.familyName }],
+    input.total && input.checkIn && input.checkOut
+      ? { total: input.total, currency: input.currency || "EUR", checkIn: input.checkIn, checkOut: input.checkOut }
+      : undefined,
+  );
   payload.email = input.email;
   payload.rooms = [{ given_name: input.givenName, family_name: input.familyName, smoking: false }];
   const iso = /^[A-Za-z]{2}$/.test(input.country || "") ? (input.country || "FR").toUpperCase() : "FR";
@@ -573,10 +584,14 @@ export async function runTwoRoomCycle(input: { customerIp: string; checkIn: stri
   const bookLink = checkBody.links && typeof checkBody.links === "object" ? (checkBody.links as { book?: { href?: string } }).book?.href : null;
   const bookHref = absoluteExpediaTestHref(bookLink || "");
   if (!bookHref) return { ok: false as const, reason: "pas de lien book", profileId: profile.id, itineraryId: null, etapes };
-  const payload = bookBody(profile, [
-    { given_name: "Ada", family_name: "Revue" },
-    { given_name: "Bea", family_name: "Revue" },
-  ]);
+  const payload = bookBody(
+    profile,
+    [
+      { given_name: "Ada", family_name: "Revue" },
+      { given_name: "Bea", family_name: "Revue" },
+    ],
+    shop.best?.text ? { total: shop.best.text, currency: shop.best.currency, checkIn: input.checkIn, checkOut: input.checkOut } : undefined,
+  );
   const booked = await callExpedia({ method: "POST", href: bookHref, body: payload, customerIp: input.customerIp, testHeader: "standard" });
   const bookedBody = booked.data && typeof booked.data === "object" ? (booked.data as Record<string, unknown>) : {};
   const itineraryId = typeof bookedBody.itinerary_id === "string" ? bookedBody.itinerary_id : null;

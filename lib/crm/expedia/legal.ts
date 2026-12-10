@@ -1,7 +1,8 @@
 /**
- * Conditions Rapid pour un voyageur qui réserve depuis la France.
- * Le tableau officiel n’a pas de lien fr_fr (zh_cn, en_us, it_it, pt_br, es_es).
+ * Conditions Rapid. Le voyageur en France utilise fr_fr (tableau Expedia, ligne France).
+ * Les conditions agents n’ont pas de page française : en_us en attendant le lien que Benoît confirmera.
  */
+export const EXPEDIA_CUSTOMER_TERMS_URL = "https://developers.expediagroup.com/terms/fr_fr";
 export const EXPEDIA_AGENT_TERMS_URL = "https://developers.expediagroup.com/terms/agent/en_us";
 
 /** Mention exigée sur la ligne unique « Taxes et frais ». */

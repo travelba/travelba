@@ -1,4 +1,4 @@
-import { EXPEDIA_AGENT_TERMS_URL, EXPEDIA_TAX_LEGAL_FR } from "./legal";
+import { EXPEDIA_CUSTOMER_TERMS_URL, EXPEDIA_TAX_LEGAL_FR } from "./legal";
 
 export type StayMerchant = "property" | "supplier" | "unknown";
 
@@ -7,7 +7,7 @@ export type StayFacts = {
   currency: string;
   base: string;
   taxes: string;
-  salesTax: string;
+  salesTax: string | null;
   partner: string;
   due: string;
   deposit: string;
@@ -29,6 +29,7 @@ export function stayFacts(input: {
   currency: string;
   baseCents?: number | null;
   taxesCents?: number | null;
+  salesTaxCents?: number | null;
   dueCents?: number | null;
   bed?: string | null;
   checkIn?: string | null;
@@ -45,7 +46,7 @@ export function stayFacts(input: {
     currency,
     base: packaged ? "Compris dans le prix package." : input.baseCents != null ? money(input.baseCents, currency) : "Compris dans le total.",
     taxes: packaged ? "Comprises dans le prix package." : taxes || "Comprises dans le total.",
-    salesTax: "Comprise dans les taxes et frais.",
+    salesTax: input.salesTaxCents != null ? money(input.salesTaxCents, currency) : null,
     partner: due || "Aucun frais partenaire en plus du total.",
     due: due || "Aucun frais à régler sur place.",
     deposit: "Aucun acompte indiqué par le fournisseur.",
@@ -69,19 +70,21 @@ export function cardRuleSentence(merchant: StayMerchant) {
   return "L’hôtel est le marchand. La carte est présentée à l’hôtel. Authentification 3DS / DSP2 lorsque la banque la demande.";
 }
 
-export function factRows(facts: StayFacts) {
-  const rows = [
+export function factRows(facts: StayFacts): Array<[string, string]> {
+  const rows: Array<[string, string]> = [
     ["Total TTC", `${facts.total} ${facts.currency}`.trim()],
     ["Prix de base", facts.base],
     ["Taxes et frais", facts.taxes],
-    ["Taxe de vente", facts.salesTax],
+  ];
+  if (facts.salesTax) rows.push(["Taxe de vente", facts.salesTax]);
+  rows.push(
     ["Frais partenaire", facts.partner],
     ["À régler sur place", facts.due],
     ["Acompte", facts.deposit],
     ["Type de lit", facts.bed],
     ["Arrivée", facts.checkIn],
     ["Débit", chargeSentence(facts.merchant)],
-  ];
+  );
   if (facts.packaged) rows.splice(1, 0, ["Tarif", "Tarif package"]);
   if (facts.cancellation) rows.push(["Annulation", facts.cancellation]);
   return rows;
@@ -108,6 +111,6 @@ export function confirmationHtml(input: StayFacts & { hotel: string; room: strin
 <p>${EXPEDIA_TAX_LEGAL_FR}</p>
 <p>${cardRuleSentence(input.merchant)}</p>
 <p>Pour annuler, répondez à ce message ou écrivez à <a href="mailto:reservations@travelba.fr">reservations@travelba.fr</a>.</p>
-<p><a href="${EXPEDIA_AGENT_TERMS_URL}">Conditions du fournisseur</a> · <a href="https://travelba.fr">travelba.fr</a></p>
+<p><a href="${EXPEDIA_CUSTOMER_TERMS_URL}">Conditions du fournisseur</a> · <a href="https://travelba.fr">travelba.fr</a></p>
 </body></html>`;
 }

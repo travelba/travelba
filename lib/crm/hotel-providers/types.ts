@@ -41,6 +41,8 @@ export type NormalizedMoney = {
   currency: string;
   baseRateCents: number | null;
   taxesAndServiceFeesCents: number | null;
+  /** Présent seulement si le nightly contient des lignes `sales_tax`. */
+  salesTaxCents?: number | null;
   dueAtPropertyCents: number | null;
   strikethroughCents: number | null;
   payNowCents: number;

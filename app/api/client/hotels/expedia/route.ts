@@ -72,6 +72,10 @@ export async function POST(request: Request) {
     phone,
     country: pays,
     postal: codePostal,
+    total: hold.total,
+    currency: hold.currency,
+    checkIn: hold.checkIn,
+    checkOut: hold.checkOut,
   });
   if (!booked.ok || !booked.itineraryId) return jsonError(booked.reason || "La réservation n’a pas abouti.", 502);
   const cancel = booked.cancelHref
@@ -101,6 +105,7 @@ export async function POST(request: Request) {
         currency: hold.currency,
         baseCents: centsOf(hold.base),
         taxesCents: centsOf(hold.taxes),
+        salesTaxCents: hold.salesTax ? centsOf(hold.salesTax) : null,
         dueCents: centsOf(hold.due),
         bed: hold.bed,
         checkIn: hold.arrival,

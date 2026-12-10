@@ -1604,7 +1604,7 @@ function HotelCard({
           {hotel.city ? <p className="mt-0.5 text-sm text-white/80">{hotel.city}</p> : null}
         </div>
       </div>
-      {showRates ? <ProviderRates rates={compares} onBook={onBook} /> : null}
+      {showRates ? <ProviderRates rates={compares} onBook={onBook} audience="client" /> : null}
       <button type="button" onClick={onOpen} className="block w-full text-left">
         {showRates ? (
           <span className="mx-4 mb-3 inline-flex rounded-full border border-[#C5A880] px-3 py-1.5 text-sm font-semibold text-[#8c7352]">

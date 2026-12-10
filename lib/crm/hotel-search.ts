@@ -99,6 +99,7 @@ export type ClientCompareRate = {
   perNightCents: number;
   currency: string;
   taxesCents: number | null;
+  salesTaxCents?: number | null;
   dueAtPropertyCents: number | null;
   cancellation: string;
   refundable: boolean;

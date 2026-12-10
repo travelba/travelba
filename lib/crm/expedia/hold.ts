@@ -17,6 +17,7 @@ export type ExpediaHold = {
   bed?: string;
   arrival?: string;
   taxes?: string;
+  salesTax?: string;
   due?: string;
   base?: string;
   packaged?: boolean;

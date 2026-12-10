@@ -23,16 +23,6 @@ function centsOf(value: string | undefined) {
   return Number.isFinite(amount) ? Math.round(amount * 100) : null;
 }
 
-function voucherHtml(input: { hotel: string; itineraryId: string; total: string; currency: string; cancellation: string; checkIn: string; checkOut: string }) {
-  return `<!doctype html><html lang="fr"><body style="font-family:Helvetica,Arial,sans-serif;color:#0B192C">
-  <p>Votre réservation de test Expedia est confirmée.</p>
-  <p><strong>${input.hotel}</strong><br>${input.checkIn} → ${input.checkOut}</p>
-  <p>Itinerary ID ${input.itineraryId}<br>${input.total} ${input.currency}</p>
-  <p>${input.cancellation || "Conditions d’annulation sur la confirmation."}</p>
-  <p>Travel Business Agency — reservations@travelba.fr</p>
-  </body></html>`;
-}
-
 export async function POST(request: Request) {
   const auth = await requireStaff();
   if (auth instanceof NextResponse) return auth;
@@ -88,6 +78,10 @@ export async function POST(request: Request) {
     phone,
     country: pays,
     postal: codePostal,
+    total: hold.total,
+    currency: hold.currency,
+    checkIn: hold.checkIn,
+    checkOut: hold.checkOut,
   });
   if (!booked.ok || !booked.itineraryId) return jsonError(booked.reason || "La réservation n’a pas abouti.", 502);
   const cancel = booked.cancelHref
@@ -114,6 +108,7 @@ export async function POST(request: Request) {
       currency: hold.currency,
       baseCents: centsOf(hold.base),
       taxesCents: centsOf(hold.taxes),
+      salesTaxCents: hold.salesTax ? centsOf(hold.salesTax) : null,
       dueCents: centsOf(hold.due),
       bed: hold.bed,
       checkIn: hold.arrival,

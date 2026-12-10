@@ -106,6 +106,7 @@ function memberRate(stay: PricedStay, nights: number): AgentCompareRate {
     perNightCents: perNightCents(stay.sellCents, nights),
     currency: stay.currency,
     taxesCents: null,
+    salesTaxCents: null,
     dueAtPropertyCents: null,
     cancellation: stay.cancellation || (stay.perks.freeCancellation ? "Annulation gratuite" : ""),
     refundable: stay.perks.freeCancellation,

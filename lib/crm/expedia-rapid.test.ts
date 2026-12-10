@@ -163,6 +163,7 @@ test("normalisation Expedia : total exact, taxes groupées, annulation, sans maj
   assert.equal(rate.price.totalInclusiveCents, 24000);
   assert.equal(rate.price.totalInclusive, "240.00");
   assert.equal(rate.price.taxesAndServiceFeesCents, 2500);
+  assert.equal(rate.price.salesTaxCents, null);
   assert.equal(rate.price.dueAtPropertyCents, 1000);
   assert.equal(rate.price.strikethroughCents, 26000);
   assert.equal(rate.price.payNowCents, 24000);
@@ -187,4 +188,64 @@ test("les instructions d’arrivée du contenu rejoignent la carte", () => {
     },
   })[0];
   assert.equal(content.checkInText, "Arrivée à partir de 15:00. Pièce d’identité exigée. Consigne : Code 12.");
+});
+
+test("sales_tax est une ligne à part et sort du repli inclusive moins exclusive", () => {
+  const content = parseExpediaContent({ "1": { property_id: "1", name: "Hôtel Taxe" } })[0];
+  const nightly = [
+    { type: "base_rate", value: "200.00", currency: "EUR" },
+    { type: "tax_and_service_fee", value: "20.00", currency: "EUR" },
+    { type: "property_fee", value: "5.00", currency: "EUR" },
+    { type: "sales_tax", value: "4.00", currency: "EUR" },
+  ];
+  const priced = normalizeExpediaProperty({
+    rooms: [{ adults: 2, children: [] }, { adults: 2, children: [] }],
+    content,
+    property: {
+      property_id: "1",
+      rooms: [{
+        room_name: "Double",
+        rates: [{
+          status: "available",
+          merchant_of_record: "property",
+          occupancy_pricing: {
+            "2": {
+              nightly: [nightly],
+              totals: {
+                inclusive: { request_currency: { value: "229.00", currency: "EUR" } },
+                exclusive: { request_currency: { value: "200.00", currency: "EUR" } },
+              },
+            },
+          },
+        }],
+      }],
+    },
+  });
+  assert.equal(priced?.price.taxesAndServiceFeesCents, 5000);
+  assert.equal(priced?.price.salesTaxCents, 800);
+
+  const fallback = normalizeExpediaProperty({
+    rooms: [{ adults: 2, children: [] }],
+    content,
+    property: {
+      property_id: "1",
+      rooms: [{
+        room_name: "Double",
+        rates: [{
+          status: "available",
+          occupancy_pricing: {
+            "2": {
+              nightly: [[{ type: "sales_tax", value: "4.00", currency: "EUR" }]],
+              totals: {
+                inclusive: { request_currency: { value: "229.00", currency: "EUR" } },
+                exclusive: { request_currency: { value: "200.00", currency: "EUR" } },
+              },
+            },
+          },
+        }],
+      }],
+    },
+  });
+  assert.equal(fallback?.price.salesTaxCents, 400);
+  assert.equal(fallback?.price.taxesAndServiceFeesCents, 2500);
 });

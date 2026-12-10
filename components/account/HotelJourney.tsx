@@ -510,19 +510,19 @@ export function HotelJourney({
     scrollerRef.current?.scrollTo({ top: 0 });
   }, [step]);
 
-  useEffect(() => {
-    if (!file) return;
-    setRoom((current) => {
-      if (!current) return current;
-      const next = file.rooms.find((item) => item.name === current.name) || file.rooms[0] || null;
-      return next && next !== current ? next : current;
-    });
-  }, [file]);
-
-  useEffect(() => {
-    if (!room) return;
-    setRate((current) => (current && rateBookable(current) ? current : initialRate(room.rates, { demo: trial })));
-  }, [room, trial]);
+  const [seenFile, setSeenFile] = useState(file);
+  if (file !== seenFile) {
+    setSeenFile(file);
+    if (file && room) {
+      const next = file.rooms.find((item) => item.name === room.name) || file.rooms[0] || null;
+      if (next && next !== room) setRoom(next);
+    }
+  }
+  const [seenRate, setSeenRate] = useState({ room, trial });
+  if (seenRate.room !== room || seenRate.trial !== trial) {
+    setSeenRate({ room, trial });
+    if (room && !(rate && rateBookable(rate))) setRate(initialRate(room.rates, { demo: trial }));
+  }
 
   useEffect(() => {
     const controller = new AbortController();
@@ -1231,11 +1231,13 @@ export function HotelJourney({
               ) : null}
               {rate?.hold ? (
                 <ExpediaFacts
+                  audience="client"
                   facts={stayFacts({
                     total: euros(rate.sellCents, rate.currency),
                     currency: "",
                     baseCents: rate.baseCents,
                     taxesCents: rate.taxesCents,
+                    salesTaxCents: rate.salesTaxCents,
                     dueCents: rate.dueCents,
                     bed: rate.bed,
                     checkIn: rate.checkIn,
@@ -1382,11 +1384,13 @@ export function HotelJourney({
               <p className="pt-2 text-2xl font-semibold h-ink">{euros(rate.sellCents, rate.currency)} TTC</p>
               {rate.hold ? (
                 <ExpediaFacts
+                  audience="client"
                   facts={stayFacts({
                     total: euros(rate.sellCents, rate.currency),
                     currency: "",
                     baseCents: rate.baseCents,
                     taxesCents: rate.taxesCents,
+                    salesTaxCents: rate.salesTaxCents,
                     dueCents: rate.dueCents,
                     bed: rate.bed,
                     checkIn: rate.checkIn,
@@ -1408,11 +1412,13 @@ export function HotelJourney({
               {expediaRef ? <p className="h-ink">Pour annuler, utilisez le bouton ou écrivez à reservations@travelba.fr.</p> : null}
               {rate.hold ? (
                 <ExpediaFacts
+                  audience="client"
                   facts={stayFacts({
                     total: euros(rate.sellCents, rate.currency),
                     currency: "",
                     baseCents: rate.baseCents,
                     taxesCents: rate.taxesCents,
+                    salesTaxCents: rate.salesTaxCents,
                     dueCents: rate.dueCents,
                     bed: rate.bed,
                     checkIn: rate.checkIn,

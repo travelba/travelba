@@ -32,6 +32,7 @@ export function attachExpediaHolds(
         bed: compare.bed,
         arrival: compare.checkIn,
         taxes: compare.taxesCents != null ? (compare.taxesCents / 100).toFixed(2) : "",
+        salesTax: compare.salesTaxCents != null ? (compare.salesTaxCents / 100).toFixed(2) : "",
         due: compare.dueAtPropertyCents ? (compare.dueAtPropertyCents / 100).toFixed(2) : "",
         base: compare.baseCents != null ? (compare.baseCents / 100).toFixed(2) : "",
         packaged: compare.packaged,

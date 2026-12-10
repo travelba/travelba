@@ -2,6 +2,7 @@ import { HotelCompareDesk } from "@/components/admin/HotelCompareDesk";
 import { PageEyebrow, PageTitle } from "@/components/crm/ui";
 import { requireStaffPage } from "@/lib/crm/auth";
 import { expediaSearchEnabled } from "@/lib/crm/expedia/config";
+import { EXPEDIA_AGENT_TERMS_URL } from "@/lib/crm/expedia/legal";
 
 export const metadata = { title: "Hôtels" };
 export const dynamic = "force-dynamic";
@@ -30,7 +31,7 @@ export default async function AdminHotelSearchPage() {
       />
       <p className="mt-3 text-sm text-[#5c5348]">
         Les agents acceptent les{" "}
-        <a className="underline" href="https://developers.expediagroup.com/rapid/setup/agent-terms-links">
+        <a className="underline" href={EXPEDIA_AGENT_TERMS_URL}>
           conditions agents
         </a>{" "}
         avant une réservation Expedia. Le type de lit n’est pas garanti. Support : reservations@travelba.fr.

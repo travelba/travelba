@@ -27,6 +27,7 @@ export type ClientRate = {
   checkIn?: string;
   baseCents?: number | null;
   taxesCents?: number | null;
+  salesTaxCents?: number | null;
   dueCents?: number | null;
   packaged?: boolean;
   merchant?: "property" | "supplier" | "unknown";
@@ -300,6 +301,7 @@ export function withHoldRates(rooms: ClientRoom[], compares?: ClientCompareRate[
       checkIn: item.checkIn,
       baseCents: item.baseCents,
       taxesCents: item.taxesCents,
+      salesTaxCents: item.salesTaxCents,
       dueCents: item.dueAtPropertyCents,
       packaged: item.packaged,
       merchant: item.merchant,

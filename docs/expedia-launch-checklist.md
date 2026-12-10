@@ -66,8 +66,8 @@ La carte du book test est l’exemple public de la doc Rapid (Visa de test, 12/2
 | Id | Où | État | Capture |
 |---|---|---|---|
 | GR1 | Client : le tarif Expedia porte le nom Expedia | Fait | — |
-| GR2 | Lien conditions du fournisseur dans les mentions et sur l’écran de réservation | Fait. Le tableau Rapid n’a pas de lien fr_fr : le lien posé est en_us | `/legal` |
-| GR3 | Lien conditions agents sur Hôtels | Fait | `staging-admin-hotels-bar.png` |
+| GR2 | Lien conditions du fournisseur dans les mentions et sur l’écran de réservation | Fait. Voyageur : `fr_fr` (tableau Expedia, ligne France). Agent : `en_us` | `/legal` |
+| GR3 | Lien conditions agents sur Hôtels | Fait. `en_us`. Benoît confirmera le lien définitif | `staging-admin-hotels-bar.png` |
 | GR6 | `reservations@travelba.fr` sur la page et la confirmation | Fait à l’écran, à confirmer par Expedia | les deux captures agence |
 | GR10 | Recherche derrière login | Fait | captures agence et client |
 | SP1 | Âges des enfants dans l’occupancy | Partiel | — |
@@ -80,7 +80,7 @@ La carte du book test est l’exemple public de la doc Rapid (Visa de test, 12/2
 | BP6 | Prix package opaque | Fait, phrase sur la barre | `staging-admin-hotels-bar.png` |
 | BP9 | 3DS / DSP2 | PUT 616821 et 616822 en 200, sans corps. Le bouton client enchaîne cette session. L’iframe du navigateur n’est pas à l’écran | `book-616821-session.json` |
 | BP11 | Case transport avant un package | Fait sur `/admin/hotels` | `staging-admin-hotels-bar.png` |
-| CP1 | Texte « Taxes et frais » | Fait | cartes de résultat |
+| CP1 | Taxes et frais, et taxe de vente seulement si `sales_tax` est renvoyé | Fait | cartes de résultat |
 | ER1 | Itinerary ID sur la confirmation | Fait | `staging-admin-hotels-confirmation.png` |
 | ER2 | `reservations@travelba.fr` sur la confirmation | Fait | même capture |
 | TR1 | `affiliate_reference_id` | Fait, préfixe `tb` | journaux |
@@ -92,10 +92,10 @@ Statut lu dans le code et sur le staging. Rien n’est inventé. Les journaux de
 
 | Code | Statut | Où | Capture |
 |---|---|---|---|
-| GR2 | Fait. Lien `en_us`, pas de `fr_fr` au tableau Rapid | `/legal` et la carte | — |
-| GR3 | Fait. La confirmation agent est éteinte tant que la case des conditions agents n’est pas cochée | formulaire Réserver | `GR3-b2b` |
+| GR2 | Fait. Voyageur : https://developers.expediagroup.com/terms/fr_fr. Le tableau Expedia a bien une ligne France | `/legal`, carte voyageur, e-mail | — |
+| GR3 | Fait. Lien agent `en_us` (pas de page française). Benoît confirmera le lien définitif. La confirmation reste éteinte tant que la case n’est pas cochée | formulaire Réserver et `/admin/hotels` | `GR3-b2b` |
 | GR4 | Fait. Phrase marchand hôtel ou Expedia, et 3DS / DSP2 | carte Expedia | `GR4-b2b` |
-| GR5 | Note. Carte d’exemple Rapid côté serveur, jamais enregistrée. Cartes client = références Stripe. Pas d’AOC dans le dépôt | cette note | — |
+| GR5 | En cours. L’AOC PCI DSS est exigée pour le B2C. Aucune pièce n’est dans le dépôt. La carte d’exemple Rapid n’est pas enregistrée ; les cartes client restent des références Stripe | cette note | — |
 | GR6 | Fait sur le test. Annuler sur la confirmation, sinon `reservations@travelba.fr`. Les cinq cycles et les deux chambres sont annulés | confirmation et journaux | journaux `book-6168*` |
 | GR10 | Fait. `rate_option=member`, après connexion | profils | journaux |
 | AP1 | Fait. Type de lit du tarif, plus « non garanti » si le fournisseur ne le donne pas | carte | `AP1-b2b` |
@@ -105,13 +105,13 @@ Statut lu dans le code et sur le staging. Rien n’est inventé. Les journaux de
 | BP2 | Fait. Même texte d’arrivée que AP3 | carte et e-mail | `AP3-b2b` |
 | BP3 | Fait. Badge et phrase d’annulation | carte | `BP5-b2b` |
 | BP4 | Fait. « À régler sur place » avec le montant, ou la phrase s’il n’y en a pas | carte | `BP4-b2b` |
-| BP5 | Fait. Total, base, taxes et frais, taxe de vente (comprise dans les taxes), frais partenaire, acompte. Package : le détail hôtel est remplacé par « compris dans le prix package » | carte | `BP5-b2b` |
+| BP5 | Fait. Total, base, taxes et frais (tax_and_service_fee + property_fee), frais partenaire, acompte. La taxe de vente n’est une ligne que si `sales_tax` est renvoyé. Package : le détail hôtel est remplacé par « compris dans le prix package » | carte | `BP5-b2b` |
 | BP7 | Fait. L’âge est demandé et répété au récapitulatif (`data-hotel-child-age`). Un enfant n’ouvre qu’une chambre | récapitulatif | — |
 | BP8 | Fait. « Le paiement sera pris par l’hôtel… » ou « prélevé à la confirmation » si Expedia encaisse | carte | `BP8-b2b` |
 | BP9 | Fait pour le test. PUT vide, 200, pas d’iframe : la session de test n’a pas de défi à afficher | journaux 616821 et 616822 | `book-616821-benjamin.json` |
 | BP10 | Fait. Hôtel collect : traité par l’hôtel. 616820 : traité par Expedia | carte et e-mail | `BP10-b2b` |
 | BP11 | Fait. La case package bloque la confirmation d’un tarif package | barre et formulaire | `BP11-b2b` |
-| CP1 | Fait. Les mêmes lignes sont sur la confirmation | confirmation | `CP1` via le bloc de la carte, repris à la confirmation |
+| CP1 | Fait. Mêmes lignes que BP5. CP1C / ER6c : « Taxe de vente » seulement si `sales_tax` est dans le nightly. Le libellé Rapid « Taxes » est rendu « Taxe de vente ». Le staging France ne le renvoie en général pas : la preuve est le test unitaire | confirmation et e-mail | `BP5-b2b` |
 | ER1–ER8 | Fait. L’e-mail reprend l’itinéraire, le support, les conditions, le lit, l’arrivée, les frais, le total, les taxes, l’acompte et qui encaisse | `confirmationHtml` | journaux, e-mail `benjamin@travelba.fr` |
 | TR1 | Fait | journaux | — |
 | TR2 | Fait. Pays ISO du payeur, défaut FR, sur l’adresse de facturation | formulaire | `TR5-b2b` |
@@ -120,8 +120,11 @@ Statut lu dans le code et sur le staging. Rien n’est inventé. Les journaux de
 | TR5 | Fait. Téléphone obligatoire | formulaire | `TR5-b2b` |
 | TR6 | Fait. Deux chambres, deux DELETE 204. Itinerary `7848865559676` | `book-two-rooms-replay.json` | — |
 | TR7 | Fait. Le message Rapid s’affiche, rien n’est confirmé, le PAN n’est pas journalisé | formulaire et journaux | — |
+| AH | Fait le 10 décembre 2026 pour l’hôtel collect. `additional_handling` part seulement sur 616818 et 616819 (`total_booking_amount`, société Travel Business Agency ou `EXPEDIA_VCC_AUTHORIZING_COMPANY`, fenêtre jusqu’à J+7). 616820 l’ignore. 616821 et 616822 ne l’envoient pas. `total_plus_incidentals` sans liste est refusé avant l’appel | `lib/crm/expedia/additional-handling.ts` | `book-616818-ah.json`, `book-616819-ah.json` |
 
 Cycles rejoués le 2 décembre, e-mail `benjamin@travelba.fr`, puis annulés : 616818 `7587313335307`, 616819 `7456587939643`, 616820 `7165914209338` (477,46 EUR, package), 616821 `7369108704790`, 616822 `7616211731935`.
+
+Le 10 décembre 2026 : lien voyageur `fr_fr`, taxe de vente séparée seulement si `sales_tax` est renvoyé, `additional_handling` sur l’hôtel collect. Les identifiants de ces cycles sont dans les journaux `book-*-ah.json` une fois le staging rejoué.
 
 ## Étape chambre, 2 décembre 2026
 
@@ -142,13 +145,15 @@ Clara a répondu le 1er décembre 2026 (ticket 2267726) :
 
 Les journaux `docs/expedia-cert-logs/` ont été pris avant cette confirmation. Le shop 616822 y envoie encore le POS `…_CORP`. Le shop 616820 y envoie `travel_purpose=leisure`.
 
-Reste ouvert :
+Reste ouvert au 10 décembre 2026 :
 
-3. Qui émet la VCC réelle (Pliant, Conferma, autre) ? Quels champs `additional_handling` sont obligatoires ? L’exemple Visa de la doc suffit-il pour le test ?
-4. `reservations@travelba.fr` est-il le contact surveillé à enregistrer ?
-5. Le drapeau `mobile_promotion` reste faux sur `mobile_web` et `mobile_app` pour cet hôtel. Est-ce attendu sur l’inventaire de test ?
-6. La revue du site peut-elle se faire sur l’alias Vercel protégé, sans DNS `staging.travelba.fr` ?
-7. Le tableau des conditions Rapid n’a pas de lien `fr_fr`. Le site pointe `en_us`. Quel lien pour un voyageur qui réserve depuis la France ?
-8. Sur un séjour à deux chambres (hôtel collect, 616819), la lecture ne contient pas d’acompte. Après l’annulation d’une chambre, il reste deux chambres et un seul lien. Est-ce la forme attendue, et un acompte doit-il apparaître sur un autre tarif ?
+3. `reservations@travelba.fr` est-il le contact surveillé à enregistrer ?
+4. Le drapeau `mobile_promotion` reste faux sur `mobile_web` et `mobile_app` pour cet hôtel. Est-ce attendu sur l’inventaire de test ?
+5. La revue du site peut-elle se faire sur l’alias Vercel, sans DNS `staging.travelba.fr` ?
+6. Sur un séjour à deux chambres (hôtel collect, 616819), la lecture ne contient pas d’acompte. Après l’annulation d’une chambre, il reste deux chambres et un seul lien. Est-ce la forme attendue ?
+7. Le lien définitif des conditions agents : aujourd’hui `en_us`, Benoît confirmera.
+8. L’AOC PCI DSS du B2C est en cours. Aucune pièce n’est déposée ici.
+
+Tranché le 10 décembre : le voyageur utilise `fr_fr`. La taxe de vente n’est une ligne que si `sales_tax` est renvoyé. La société qui autorise la carte virtuelle est Travel Business Agency (`EXPEDIA_VCC_AUTHORIZING_COMPANY` si elle est posée). `additional_handling` ne part pas sur 616820, 616821 ni 616822.
 
 Le PUT `complete_payment_session` est tranché : corps vide, sans en-tête Test. Rapid répond 200 et donne le lien de lecture. L’en-tête Test et `encoded_challenge_result` restent sur le POST de création, pas sur le PUT.

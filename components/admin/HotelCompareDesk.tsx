@@ -296,11 +296,13 @@ export function HotelCompareDesk({ expediaEnabled }: { expediaEnabled: boolean }
             </label>
           </div>
           <ExpediaFacts
+            audience="agent"
             facts={stayFacts({
               total: (hold.sellCents / 100).toFixed(2),
               currency: hold.currency,
               baseCents: hold.baseCents,
               taxesCents: hold.taxesCents,
+              salesTaxCents: hold.salesTaxCents,
               dueCents: hold.dueAtPropertyCents,
               bed: hold.bed,
               checkIn: hold.checkIn,
@@ -355,11 +357,13 @@ export function HotelCompareDesk({ expediaEnabled }: { expediaEnabled: boolean }
           {hold ? (
             <div className="mt-2">
               <ExpediaFacts
+                audience="agent"
                 facts={stayFacts({
                   total: confirmation.total,
                   currency: confirmation.currency,
                   baseCents: hold.baseCents,
                   taxesCents: hold.taxesCents,
+                  salesTaxCents: hold.salesTaxCents,
                   dueCents: hold.dueAtPropertyCents,
                   bed: hold.bed,
                   checkIn: hold.checkIn,
@@ -404,6 +408,7 @@ export function HotelCompareDesk({ expediaEnabled }: { expediaEnabled: boolean }
               </div>
             </div>
             <ProviderRates
+              audience="agent"
               rates={hotel.compares}
               onBook={(rate) => {
                 setConfirmation(null);
