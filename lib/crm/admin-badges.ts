@@ -111,14 +111,34 @@ export function cachedAdminBadges(): Promise<AdminBadges> {
   return pending;
 }
 
-/** Une carte par fil. Si les colonnes de regroupement manquent encore, le décompte brut. */
+/** Champs du compteur. Pas le JSON `extract` : il pesait le cache pour un simple badge. */
+export const EMAIL_INBOX_COUNT_SELECT =
+  "id, gmail_thread_id, confirmation_refs, grouped_into, received_at, subject, passenger_keys, has_flight";
+
+/** Avant la colonne des passagers : le sujet et les références suffisent, toujours sans le JSON. */
+export const EMAIL_INBOX_COUNT_SELECT_BASE =
+  "id, gmail_thread_id, confirmation_refs, grouped_into, received_at, subject";
+
+function inboxColumnMissing(error: { code?: string; message?: string } | null) {
+  if (!error) return false;
+  const message = error.message || "";
+  return error.code === "42703" || error.code === "PGRST204" || /passenger_keys|has_flight/.test(message);
+}
+
+/** Une carte par fil. Le JSON du mail n’est pas chargé. */
 async function emailInboxCount(admin: ReturnType<typeof createServiceClient>) {
   const grouped = await admin
     .from("crm_email_ingest")
-    .select("id, gmail_thread_id, confirmation_refs, grouped_into, extract, received_at")
-    .in("status", [...EMAIL_INBOX_QUEUE_STATUSES])
-    .limit(800);
+    .select(EMAIL_INBOX_COUNT_SELECT)
+    .in("status", [...EMAIL_INBOX_QUEUE_STATUSES]);
   if (!grouped.error) return countInboxCards(grouped.data || []);
+  if (inboxColumnMissing(grouped.error)) {
+    const slim = await admin
+      .from("crm_email_ingest")
+      .select(EMAIL_INBOX_COUNT_SELECT_BASE)
+      .in("status", [...EMAIL_INBOX_QUEUE_STATUSES]);
+    if (!slim.error) return countInboxCards(slim.data || []);
+  }
   const head = await admin
     .from("crm_email_ingest")
     .select("id", { count: "exact", head: true })

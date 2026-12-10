@@ -14,7 +14,8 @@ import { customerFullName, type CrmBooking } from "@/lib/crm/types";
 import { todayIsoDate } from "@/lib/crm/money";
 import type { CustomerNameRow } from "@/lib/crm/customer-search";
 import { bookingListSearchText } from "@/lib/crm/booking-search";
-import { directoryRank } from "@/lib/crm/directory-search";
+import { directoryRank, directoryTokens } from "@/lib/crm/directory-search";
+import { directoryIlike, loadBookingDirectory, searchSurfaceMissing, type DirectoryDb } from "@/lib/crm/directory-query";
 import { bookingPayerLabel, type FundingCompany } from "@/lib/crm/funding-wallet";
 import { smartSearchMatch } from "@/lib/crm/smart-search";
 import {
@@ -277,10 +278,63 @@ export default async function AdminReservationsPage({ searchParams }: Props) {
       archived: [] as CrmBooking[],
       count: count ?? rows.length,
       error,
+      paged: false,
+      archivedCount: 0,
     };
   }
 
-  const listResult = q
+  const textPage = q
+    ? await (async () => {
+        try {
+          const indexed = await loadBookingDirectory<CrmBooking>(supabase as unknown as DirectoryDb, {
+            q,
+            archived: state === "archive",
+            state,
+            ownerId: charge.kind === "mine" ? staff.id : charge.kind === "staff" ? charge.id : null,
+            unassigned: charge.kind === "none",
+            today: todayIsoDate(),
+            from,
+            to,
+            columns: "*",
+          });
+          if (indexed) return indexed;
+        } catch (error) {
+          console.error("[admin/reservations]", error instanceof Error ? error.message : error);
+          throw new Error("Dossiers indisponibles");
+        }
+        if (!directoryTokens(q).length) return { rows: [] as CrmBooking[], count: 0, archivedCount: 0 };
+        const main = await directoryIlike(filtered(state === "archive", true), "list_text", q)
+          .order("start_date", { ascending: false, nullsFirst: false })
+          .order("id")
+          .range(from, to);
+        if (main.error) {
+          if (searchSurfaceMissing(main.error)) return null;
+          console.error("[admin/reservations]", main.error.code ?? "?", main.error.message ?? "");
+          throw new Error("Dossiers indisponibles");
+        }
+        let archivedCount = 0;
+        if (state !== "archive") {
+          const archived = await directoryIlike(filtered(true, true), "list_text", q).order("id").range(0, 0);
+          if (!archived.error) archivedCount = archived.count ?? 0;
+        }
+        return {
+          rows: (main.data || []) as CrmBooking[],
+          count: main.count ?? (main.data || []).length,
+          archivedCount,
+        };
+      })()
+    : null;
+
+  const listResult = textPage
+    ? {
+        scanned: textPage.rows,
+        archived: [] as CrmBooking[],
+        count: textPage.count,
+        error: null,
+        paged: true,
+        archivedCount: textPage.archivedCount,
+      }
+    : q
     ? await (async () => {
         const [main, archived] = await Promise.all([
           ordered(state === "archive", false).limit(SEARCH_SCAN),
@@ -293,6 +347,8 @@ export default async function AdminReservationsPage({ searchParams }: Props) {
           archived: (archived.data || []) as CrmBooking[],
           count: null as number | null,
           error: main.error || archived.error,
+          paged: false,
+          archivedCount: 0,
         };
       })()
     : order.proximity
@@ -304,6 +360,8 @@ export default async function AdminReservationsPage({ searchParams }: Props) {
             archived: [] as CrmBooking[],
             count: main.count,
             error: main.error,
+            paged: false,
+            archivedCount: 0,
           };
         })();
   // Lecture en échec : la page d’erreur (« Réessayer ») plutôt qu’un faux « Aucune réservation trouvée ».
@@ -311,7 +369,7 @@ export default async function AdminReservationsPage({ searchParams }: Props) {
     console.error("[admin/reservations]", listResult.error.code ?? "?", listResult.error.message ?? "");
     throw new Error("Dossiers indisponibles");
   }
-  const pool = q ? [...listResult.scanned, ...listResult.archived] : listResult.scanned;
+  const pool = q && !listResult.paged ? [...listResult.scanned, ...listResult.archived] : listResult.scanned;
   const customerIds = [...new Set(pool.map((row) => row.customer_id).filter(Boolean))];
   const walletIds = [
     ...new Set(pool.flatMap((row) => [row.billing_customer_id, row.customer_id].filter(Boolean))),
@@ -416,8 +474,8 @@ export default async function AdminReservationsPage({ searchParams }: Props) {
     const text = searchText.get(id) || "";
     return directoryRank(q, text) != null || smartSearchMatch(q, text);
   };
-  const matchedRaw = q ? listResult.scanned.filter((row) => matchesSearch(row.id)) : listResult.scanned;
-  const matched = q
+  const matchedRaw = q && !listResult.paged ? listResult.scanned.filter((row) => matchesSearch(row.id)) : listResult.scanned;
+  const matched = q && !listResult.paged
     ? matchedRaw.slice().sort((a, b) => {
         const left = directoryRank(q, searchText.get(a.id) || "") ?? 3;
         const right = directoryRank(q, searchText.get(b.id) || "") ?? 3;
@@ -425,13 +483,13 @@ export default async function AdminReservationsPage({ searchParams }: Props) {
         return order.proximity ? compareBookingsByProximity(a, b, today) : 0;
       })
     : matchedRaw;
-  const total = q ? matched.length : (listResult.count ?? matched.length);
+  const total = listResult.paged ? (listResult.count ?? matched.length) : q ? matched.length : (listResult.count ?? matched.length);
   // `?page=999` : on renvoie sur la dernière page plutôt qu’un résumé « 301-312 » au-dessus d’une liste vide.
   const lastPage = pageOverflow(page, total);
   if (lastPage != null) {
     redirect(listHref("/admin/reservations", { q, etat: state, tri: bookingSortParam(sort), qui }, lastPage));
   }
-  const rows = q || order.proximity ? matched.slice(from, to + 1) : matched;
+  const rows = listResult.paged ? matched : q || order.proximity ? matched.slice(from, to + 1) : matched;
   const coverRows = rows.map((row) => ({ id: row.id, booking: row, places: maps.arrival[row.id] }));
   console.time("[dossiers] liste");
   const covers = await resolveListCovers(coverRows, { geocode: false });
@@ -439,8 +497,9 @@ export default async function AdminReservationsPage({ searchParams }: Props) {
   after(() => {
     void resolveListCovers(coverRows).catch(() => undefined);
   });
-  const hiddenArchiveHits =
-    q && state !== "archive"
+  const hiddenArchiveHits = listResult.paged
+    ? listResult.archivedCount
+    : q && state !== "archive"
       ? listResult.archived.filter((row) => matchesSearch(row.id)).length
       : 0;
   const rowIds = new Set(rows.map((row) => row.id));

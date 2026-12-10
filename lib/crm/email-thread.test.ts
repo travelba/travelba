@@ -56,6 +56,27 @@ test("deux billets du même PNR, deux passagers, restent deux mails", () => {
     extract: { items: [{ kind: "flight", confirmation_ref: "ZU5TCO" }], travelers: [{ first_name: "Elon", last_name: "Boukris" }] },
   };
   assert.equal(collapseInboxRows([raphael, elon]).length, 2);
+  const withoutJson = [
+    {
+      id: "raphael",
+      gmail_thread_id: "t-raphael",
+      subject: "Votre reçu de billet électronique : BOUKRIS/RAPHAEL 13APR2027 NICE DUBAI",
+      received_at: "2026-11-16T14:38:45Z",
+      confirmation_refs: ["zu5tco", "kdp4as"],
+      passenger_keys: ["BOUKRIS/RAPHAEL"],
+      has_flight: true,
+    },
+    {
+      id: "elon",
+      gmail_thread_id: "t-elon",
+      subject: "Votre reçu de billet électronique : BOUKRIS/ELON 13APR2027 NICE DUBAI",
+      received_at: "2026-11-16T14:38:45Z",
+      confirmation_refs: ["zu5tco", "kdp4as"],
+      passenger_keys: ["BOUKRIS/ELON"],
+      has_flight: true,
+    },
+  ];
+  assert.equal(collapseInboxRows(withoutJson).length, 2);
   assert.equal(openThreadParent(elon, [raphael]), null);
 });
 

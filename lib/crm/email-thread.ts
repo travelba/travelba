@@ -11,6 +11,9 @@ export type ThreadRow = {
   grouped_into?: string | null;
   confirmation_refs?: string[] | null;
   extract?: unknown;
+  /** Passagers déjà extraits. Le compteur de la boîte s’en sert et ne relit pas le JSON. */
+  passenger_keys?: string[] | null;
+  has_flight?: boolean | null;
 };
 
 export function confirmationTokens(row: ThreadRow): string[] {
@@ -46,6 +49,13 @@ function passengerKeys(row: ThreadRow): string[] {
   for (const match of subject.matchAll(/\b([A-Z][A-Z' -]{1,40})\/([A-Z][A-Z' -]{1,40})\b/g)) {
     keys.add(`${match[1].replace(/[^A-Z]/g, "")}/${match[2].replace(/[^A-Z]/g, "")}`);
   }
+  if (row.extract == null && Array.isArray(row.passenger_keys)) {
+    for (const key of row.passenger_keys) {
+      const name = String(key || "");
+      if (name.length > 2 && name.includes("/")) keys.add(name);
+    }
+    return [...keys];
+  }
   const extract =
     row.extract && typeof row.extract === "object"
       ? (row.extract as {
@@ -65,6 +75,7 @@ function passengerKeys(row: ThreadRow): string[] {
 }
 
 function hasFlight(row: ThreadRow) {
+  if (row.extract == null && typeof row.has_flight === "boolean") return row.has_flight;
   const extract =
     row.extract && typeof row.extract === "object"
       ? (row.extract as { items?: { kind?: string | null }[] })
