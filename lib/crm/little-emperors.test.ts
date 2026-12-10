@@ -34,7 +34,7 @@ import {
   LittleEmperorsError,
 } from "./little-emperors";
 import { createServiceClient } from "../supabase/admin";
-import { PRODUCTION_SUPABASE_REF } from "./preview-secrets";
+import { PRODUCTION_SUPABASE_REF, STAGING_SUPABASE_REF } from "./preview-secrets";
 
 const sample = {
   id: 88,
@@ -654,8 +654,10 @@ describe("little emperors staging client", () => {
     process.env.SUPABASE_SERVICE_ROLE_KEY = "preview-service-role";
     assert.throws(() => createServiceClient(), /SUPABASE_SERVICE_ROLE_KEY manquant/);
     assert.doesNotThrow(() => createServiceClient({ allowPreview: true }));
-    process.env.NEXT_PUBLIC_SUPABASE_URL = "https://example.supabase.co";
+    process.env.NEXT_PUBLIC_SUPABASE_URL = `https://${STAGING_SUPABASE_REF}.supabase.co`;
     assert.doesNotThrow(() => createServiceClient());
+    process.env.NEXT_PUBLIC_SUPABASE_URL = "https://example.supabase.co";
+    assert.throws(() => createServiceClient(), /SUPABASE_SERVICE_ROLE_KEY manquant/);
     if (previousEnv === undefined) delete process.env.VERCEL_ENV;
     else process.env.VERCEL_ENV = previousEnv;
     if (previousKey === undefined) delete process.env.SUPABASE_SERVICE_ROLE_KEY;

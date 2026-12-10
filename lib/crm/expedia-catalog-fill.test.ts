@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { PRODUCTION_SUPABASE_REF } from "./preview-secrets";
+import { PRODUCTION_SUPABASE_REF, STAGING_SUPABASE_REF } from "./preview-secrets";
 import { expediaCacheGuard, expediaPropertyRows, readParisExpediaContent } from "./hotel-providers/expedia-catalog-fill";
 
 test("le cache Expedia refuse la production et un environnement qui n’est pas le test", () => {
@@ -18,6 +18,30 @@ test("le cache Expedia refuse la production et un environnement qui n’est pas 
       EXPEDIA_RAPID_ENV: "test",
     }),
     null
+  );
+  assert.match(
+    expediaCacheGuard({
+      VERCEL_ENV: "preview",
+      NEXT_PUBLIC_SUPABASE_URL: "https://example.supabase.co",
+      EXPEDIA_RAPID_ENV: "test",
+    }) || "",
+    /test/
+  );
+  assert.equal(
+    expediaCacheGuard({
+      VERCEL_ENV: "preview",
+      NEXT_PUBLIC_SUPABASE_URL: `https://${STAGING_SUPABASE_REF}.supabase.co`,
+      EXPEDIA_RAPID_ENV: "test",
+    }),
+    null
+  );
+  assert.match(
+    expediaCacheGuard({
+      VERCEL_ENV: "production",
+      NEXT_PUBLIC_SUPABASE_URL: `https://${PRODUCTION_SUPABASE_REF}.supabase.co`,
+      EXPEDIA_RAPID_ENV: "test",
+    }) || "",
+    /production/
   );
 });
 

@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { cronSecret } from "./cron-auth";
-import { PRODUCTION_SUPABASE_REF, productionOnlySecret, serviceRoleOnPreview } from "./preview-secrets";
+import { PRODUCTION_SUPABASE_REF, STAGING_SUPABASE_REF, productionOnlySecret, serviceRoleOnPreview } from "./preview-secrets";
 
 function withVercelEnv(value: string | undefined, run: () => void) {
   const previous = process.env.VERCEL_ENV;
@@ -31,15 +31,18 @@ test("la production et le local conservent le secret", () => {
   });
 });
 
-test("une preview ne garde la clé service que hors de la production", () => {
+test("une preview ne garde la clé service que sur le staging", () => {
   withVercelEnv("preview", () => {
     const production = `https://${PRODUCTION_SUPABASE_REF}.supabase.co`;
+    const staging = `https://${STAGING_SUPABASE_REF}.supabase.co`;
     assert.equal(serviceRoleOnPreview("secret", production), "");
-    assert.equal(serviceRoleOnPreview("secret", "https://example.supabase.co"), "secret");
-    assert.equal(serviceRoleOnPreview("  ", "https://example.supabase.co"), "");
+    assert.equal(serviceRoleOnPreview("secret", "https://example.supabase.co"), "");
+    assert.equal(serviceRoleOnPreview("secret", staging), "secret");
+    assert.equal(serviceRoleOnPreview("  ", staging), "");
   });
   withVercelEnv("production", () => {
     assert.equal(serviceRoleOnPreview("secret", `https://${PRODUCTION_SUPABASE_REF}.supabase.co`), "secret");
+    assert.equal(productionOnlySecret("secret"), "secret");
   });
 });
 

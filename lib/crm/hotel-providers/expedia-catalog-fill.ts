@@ -1,7 +1,7 @@
 import { foldHotelLabel } from "@/lib/crm/hotel-catalog";
 import { eanGet } from "@/lib/crm/expedia/client";
 import { parseExpediaContent, parseExpediaRegions, type ExpediaPropertyContent } from "@/lib/crm/expedia/content-parse";
-import { PRODUCTION_SUPABASE_REF } from "@/lib/crm/preview-secrets";
+import { PRODUCTION_SUPABASE_REF, supabaseProjectIsStaging } from "@/lib/crm/preview-secrets";
 
 const PARIS = { lat: 48.85341, lng: 2.3488 };
 const BATCH = 250;
@@ -24,9 +24,14 @@ type Get = (
   options?: { journal?: boolean; timeoutMs?: number; customerIp?: string | null }
 ) => Promise<{ data: unknown }>;
 
-/** La production et un Expedia hors test sont refusés. */
+/**
+ * En preview, le cache n’est écrit que sur le projet de staging.
+ * Hors preview, la production reste refusée. Un Expedia qui n’est pas le test est refusé.
+ */
 export function expediaCacheGuard(env: Record<string, string | undefined> = process.env) {
   const url = (env.NEXT_PUBLIC_SUPABASE_URL || env.SUPABASE_URL || "").trim();
+  const preview = env.VERCEL_ENV === "preview";
+  if (preview && !supabaseProjectIsStaging(url)) return "Refusé : cette preview ne pointe pas la base de test.";
   if (!url || url.includes(PRODUCTION_SUPABASE_REF)) return "Refusé : la base de production n’est pas écrite.";
   if ((env.EXPEDIA_RAPID_ENV || "").trim().toLowerCase() !== "test") return "Expedia de test seulement.";
   return null;
