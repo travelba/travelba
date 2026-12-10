@@ -4,6 +4,9 @@ import { NativeApp } from "@/components/native/NativeApp";
 import { brandShareImages, siteConfig } from "@/lib/site";
 import "./globals.css";
 
+/** Dublin, à côté de Supabase en Irlande (eu-west-1). Sans ça, le segment vaut `auto` et suit l’appelant. */
+export const preferredRegion = "dub1";
+
 // Connexion et CRM peignent Plus Jakarta. Space Grotesk ne sert que la vitrine : pas de preload,
 // sinon la carte de /connexion se décale quand la police utile arrive trop tard.
 const spaceGrotesk = Space_Grotesk({

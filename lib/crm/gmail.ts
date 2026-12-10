@@ -5,6 +5,7 @@ import {
   buildGmailHistorySearchParams,
   collectHistoryMessageIds,
   collectHistoryThreadMessages,
+  gmailRetryAfterSeconds,
   headerValue,
   mailboxSubjects,
   matchGmailLabelIds,
@@ -129,8 +130,9 @@ async function gmailApi(path: string, init?: RequestInit, mailbox?: string): Pro
     const detail = await res.text().catch(() => "");
     const err = new Error(
       `Gmail ${res.status} ${path.split("?")[0]} ${detail.slice(0, 200)}`
-    ) as Error & { status?: number };
+    ) as Error & { status?: number; retryAfter?: number | null };
     err.status = res.status;
+    if (res.status === 429) err.retryAfter = gmailRetryAfterSeconds(res.headers.get("retry-after"));
     throw err;
   }
   return res;

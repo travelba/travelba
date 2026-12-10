@@ -4,6 +4,8 @@ import { ratehawkJson, staffOrResponse } from "@/lib/crm/ratehawk/http";
 import { moneyNumber } from "@/lib/crm/ratehawk/pricing";
 
 export const dynamic = "force-dynamic";
+/** Paris : l’appel sortant RateHawk part d’ici. */
+export const preferredRegion = "cdg1";
 export const revalidate = 0;
 export const maxDuration = 70;
 

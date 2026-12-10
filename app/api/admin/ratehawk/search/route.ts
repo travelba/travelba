@@ -7,6 +7,8 @@ import { ratehawkDb } from "@/lib/crm/ratehawk/store";
 import type { SupabaseClient } from "@supabase/supabase-js";
 
 export const dynamic = "force-dynamic";
+/** Paris : l’appel sortant RateHawk part d’ici. */
+export const preferredRegion = "cdg1";
 export const revalidate = 0;
 export const maxDuration = 60;
 

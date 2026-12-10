@@ -355,6 +355,36 @@ export async function syncRecentHotelReplies(admin: Admin, nowMs = Date.now()) {
   return { ran: true, replied };
 }
 
+export type HotelDeskSnapshot = {
+  requests: CrmHotelRequest[];
+  messages: CrmHotelMessage[];
+  threads: CrmHotelThreadMessage[];
+};
+
+/** Trois lectures pour tout le lot, pas trois `select *` par dossier. */
+export async function loadHotelDeskSnapshot(admin: Admin, bookingIds: string[]): Promise<HotelDeskSnapshot> {
+  const ids = [...new Set(bookingIds.filter(Boolean))];
+  if (!ids.length) return { requests: [], messages: [], threads: [] };
+  const [{ data: requests }, { data: messages }, { data: threads }] = await Promise.all([
+    admin.from("crm_hotel_requests").select("*").in("booking_id", ids),
+    admin.from("crm_hotel_messages").select("*").in("booking_id", ids),
+    admin.from("crm_hotel_thread_messages").select("*").in("booking_id", ids),
+  ]);
+  return {
+    requests: (requests || []) as CrmHotelRequest[],
+    messages: (messages || []) as CrmHotelMessage[],
+    threads: (threads || []) as CrmHotelThreadMessage[],
+  };
+}
+
+function deskRowsFor(snapshot: HotelDeskSnapshot, bookingId: string) {
+  return {
+    requests: snapshot.requests.filter((row) => row.booking_id === bookingId),
+    messages: snapshot.messages.filter((row) => row.booking_id === bookingId),
+    threads: snapshot.threads.filter((row) => row.booking_id === bookingId),
+  };
+}
+
 /** Relit les titres partis des dossiers ouverts. Les plus anciens d'abord, par paquets. */
 export async function syncOpenHotelThreads(admin: Admin, bookingIds: string[], limit = 30) {
   if (!bookingIds.length) return 0;
@@ -366,8 +396,9 @@ export async function syncOpenHotelThreads(admin: Admin, bookingIds: string[], l
     .order("thread_synced_at", { ascending: true, nullsFirst: true })
     .limit(limit);
   const ids = [...new Set(((data || []) as { booking_id: string }[]).map((row) => row.booking_id))];
+  const snapshot = await loadHotelDeskSnapshot(admin, ids);
   let replied = 0;
-  for (const bookingId of ids) replied += await syncHotelDeskThreads(admin, bookingId);
+  for (const bookingId of ids) replied += await syncHotelDeskThreads(admin, bookingId, snapshot);
   return replied;
 }
 
@@ -400,24 +431,21 @@ export async function refreshStaleHotelThreads(
     ids.push(row.booking_id);
     if (ids.length >= limit) break;
   }
-  const pending = ids.map((bookingId) => syncHotelDeskThreads(admin, bookingId).catch(() => 0));
+  const snapshot = await loadHotelDeskSnapshot(admin, ids);
+  const pending = ids.map((bookingId) => syncHotelDeskThreads(admin, bookingId, snapshot).catch(() => 0));
   await Promise.race([Promise.all(pending), new Promise((resolve) => setTimeout(resolve, budgetMs))]);
   return ids.length;
 }
 
 /** Tous les messages Gmail qui ont le titre d'un envoi de ce dossier. */
-export async function syncHotelDeskThreads(admin: Admin, bookingId: string) {
+export async function syncHotelDeskThreads(admin: Admin, bookingId: string, preloaded?: HotelDeskSnapshot) {
   const named: { itemId: string; email: string; name?: string }[] = [];
   let replied = 0;
   try {
-    const [{ data: requests }, { data: messages }, { data: stored }] = await Promise.all([
-      admin.from("crm_hotel_requests").select("*").eq("booking_id", bookingId),
-      admin.from("crm_hotel_messages").select("*").eq("booking_id", bookingId),
-      admin.from("crm_hotel_thread_messages").select("*").eq("booking_id", bookingId),
-    ]);
-    const letters = (requests || []) as CrmHotelRequest[];
-    const notes = (messages || []) as CrmHotelMessage[];
-    const existing = (stored || []) as CrmHotelThreadMessage[];
+    const loaded = preloaded ? deskRowsFor(preloaded, bookingId) : await loadHotelDeskSnapshot(admin, [bookingId]);
+    const letters = loaded.requests;
+    const notes = loaded.messages;
+    const existing = loaded.threads;
     const anchors = threadAnchors(letters, notes);
     const nowMs = Date.now();
     const dueAnchors = anchors.filter((anchor) => anchor.stamps.some((stamp) => threadStampDue(stamp.syncedAt, nowMs)));

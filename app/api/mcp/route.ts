@@ -7,6 +7,7 @@ import { requestIp, runWithBookingUserIp } from "@/lib/crm/ratehawk/http";
 
 export const runtime = "nodejs";
 export const maxDuration = 60;
+/** Paris : cette route appelle aussi RateHawk, dont les IP fixes sont déclarées là. */
 export const preferredRegion = "cdg1";
 
 const INSTRUCTIONS =

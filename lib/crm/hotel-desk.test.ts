@@ -1164,6 +1164,36 @@ test("la recherche d’une réponse ne se limite pas à l’objet exact", () => 
   assert.match(send, /claimHotelSend/);
 });
 
+test("la synchro des fils lit le lot en un in, pas un select par dossier", () => {
+  const src = readFileSync(join(process.cwd(), "lib/crm/hotel-desk-run.ts"), "utf8");
+  const loader = src.slice(src.indexOf("export async function loadHotelDeskSnapshot"), src.indexOf("function deskRowsFor"));
+  assert.match(loader, /\.in\("booking_id", ids\)/);
+  assert.equal((loader.match(/\.select\("\*"\)/g) || []).length, 3);
+  assert.equal(loader.includes('.eq("booking_id"'), false);
+  const open = src.slice(src.indexOf("export async function syncOpenHotelThreads"), src.indexOf("const HOTEL_THREAD_STALE_MS"));
+  assert.match(open, /loadHotelDeskSnapshot\(admin, ids\)/);
+  assert.match(open, /syncHotelDeskThreads\(admin, bookingId, snapshot\)/);
+  const stale = src.slice(src.indexOf("export async function refreshStaleHotelThreads"), src.indexOf("export async function syncHotelDeskThreads"));
+  assert.match(stale, /loadHotelDeskSnapshot\(admin, ids\)/);
+});
+
+test("un 429 Gmail répond 429, pas 500", () => {
+  const route = readFileSync(join(process.cwd(), "app/api/webhooks/gmail/route.ts"), "utf8");
+  assert.match(route, /status: 429/);
+  assert.match(route, /Retry-After/);
+  const limited = route.slice(route.indexOf("status === 429"), route.indexOf("capture_failed"));
+  assert.equal(limited.includes("status: 500"), false);
+});
+
+test("le layout est à Dublin, le MCP reste à Paris parce qu’il appelle RateHawk", () => {
+  const vercel = JSON.parse(readFileSync(join(process.cwd(), "vercel.json"), "utf8")) as { regions?: string[] };
+  assert.deepEqual(vercel.regions, ["dub1", "cdg1"]);
+  const layout = readFileSync(join(process.cwd(), "app/layout.tsx"), "utf8");
+  const mcp = readFileSync(join(process.cwd(), "app/api/mcp/route.ts"), "utf8");
+  assert.match(layout, /preferredRegion = "dub1"/);
+  assert.match(mcp, /preferredRegion = "cdg1"/);
+});
+
 test("la synchro des réponses relit aussi un séjour en préparation", () => {
   const src = readFileSync(join(process.cwd(), "lib/crm/hotel-desk-run.ts"), "utf8");
   const start = src.indexOf("export async function syncRecentHotelReplies");

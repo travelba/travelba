@@ -1,6 +1,6 @@
 {
   "installCommand": "npm ci --include=optional",
-  "regions": ["cdg1"],
+  "regions": ["dub1", "cdg1"],
   "crons": [
     {
       "path": "/api/cron/revolut-sync",

@@ -4,6 +4,8 @@ import { ratehawkJson, requestIp, staffOrResponse } from "@/lib/crm/ratehawk/htt
 import type { FinishGuest, RoomGuests } from "@/lib/crm/ratehawk/limits";
 
 export const dynamic = "force-dynamic";
+/** Paris : l’appel sortant RateHawk part d’ici. */
+export const preferredRegion = "cdg1";
 export const revalidate = 0;
 export const maxDuration = 300;
 
