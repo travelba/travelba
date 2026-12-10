@@ -179,17 +179,21 @@ function resultOf(
 async function loadStoredHotels(hids: number[]): Promise<StoredHotelFacts[]> {
   if (!hids.length) return [];
   try {
-    const { data } = await ratehawkDb()
-      .from("crm_ratehawk_hotels")
-      .select("hid, name, address, star_rating, images, room_groups, images_ext:raw->images_ext")
-      .in("hid", hids);
+    const columns = "hid, name, address, star_rating, images, room_groups";
+    const db = ratehawkDb();
+    const withExt = await db.from("crm_ratehawk_hotels").select(`${columns}, images_ext`).in("hid", hids);
+    const selected =
+      withExt.error && /images_ext/.test(withExt.error.message || "")
+        ? await db.from("crm_ratehawk_hotels").select(columns).in("hid", hids)
+        : withExt;
+    const { data } = selected;
     return (data || []).map((row) => ({
       hid: Number(row.hid),
       name: typeof row.name === "string" ? row.name : null,
       address: typeof row.address === "string" ? row.address : null,
       star_rating: row.star_rating == null ? null : Number(row.star_rating),
       images: row.images,
-      images_ext: row.images_ext,
+      images_ext: (row as { images_ext?: unknown }).images_ext ?? null,
       room_groups: (Array.isArray(row.room_groups) ? row.room_groups : []) as RoomGroupStatic[],
     }));
   } catch {
