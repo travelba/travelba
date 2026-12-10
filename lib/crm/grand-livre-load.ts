@@ -62,15 +62,17 @@ export async function loadGrandLivre(
         .filter(Boolean)
     ),
   ];
-  const { data: customers } = customerIds.length
-    ? await supabase.from("crm_customers").select(CUSTOMER_NAME_SELECT).in("id", customerIds)
-    : { data: [] as CustomerNameRow[] };
-  const names = (customers || []) as CustomerNameRow[];
   const payerId = booking?.billing_customer_id || booking?.customer_id || "";
-  const payer = payerId ? await loadPayer(supabase, payerId) : null;
-  const documents = booking ? await loadDocuments(supabase, booking.id) : [];
-  const items = booking ? await loadItems(supabase, booking.id) : [];
-  const pieces = booking ? await loadPieces([...credits, ...debits].map((row) => row.id)) : [];
+  const [customers, payer, documents, items, pieces] = await Promise.all([
+    customerIds.length
+      ? supabase.from("crm_customers").select(CUSTOMER_NAME_SELECT).in("id", customerIds)
+      : Promise.resolve({ data: [] as CustomerNameRow[] }),
+    payerId ? loadPayer(supabase, payerId) : Promise.resolve(null),
+    booking ? loadDocuments(supabase, booking.id) : Promise.resolve([]),
+    booking ? loadItems(supabase, booking.id) : Promise.resolve([]),
+    booking ? loadPieces([...credits, ...debits].map((row) => row.id)) : Promise.resolve([]),
+  ]);
+  const names = (customers.data || []) as CustomerNameRow[];
   const files: Record<string, FilePreviewModel[]> = {};
   const used = new Set<string>();
   for (const row of [...credits, ...debits]) {

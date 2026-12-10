@@ -343,11 +343,35 @@ export async function loadAdminBookingCritical(input: {
   const party = (first.relatedCustomers.data || []) as CrmCustomer[];
   const customer = party.find((row) => row.id === b.customer_id) || null;
   const billingCustomer = party.find((row) => row.id === (b.billing_customer_id || b.customer_id)) || customer;
+  const allIdentity = (first.identityDocs.data || []) as CrmTravelDocument[];
+  const bookingTravelers = (first.travelers.data || []) as CrmBookingTraveler[];
+  const visaRows = (first.visaRows.data || []) as {
+    id?: string;
+    country: string;
+    step?: ClientVisaStep;
+    status?: string;
+    answers?: unknown;
+    accepted_at?: string | null;
+    launched_by_name?: string | null;
+    traveler_ids?: string[] | null;
+  }[];
+  const mb3mPromise = createServiceClient()
+    .from("crm_mb3m_parties")
+    .select("id, billing_company_id")
+    .eq("customer_id", b.customer_id)
+    .eq("realm", mb3mRealm())
+    .then((result) => (result.error ? [] : result.data || []));
+  const visaRequestsPromise = filedVisaRequests(
+    supabase,
+    id,
+    bookingTravelers.map((traveler) => traveler.id),
+    visaRows,
+    allIdentity
+  );
+  const visaStatusPromise = loadVisaTravelerRows(supabase, id);
   const bookingItems = await loadHotelContacts(id, rawItems, { live: false });
   console.timeEnd("[dossier] vague 1");
   const costFacePromise = loadDossierCostFace(b, bookingItems);
-  const allIdentity = (first.identityDocs.data || []) as CrmTravelDocument[];
-  const bookingTravelers = (first.travelers.data || []) as CrmBookingTraveler[];
   const billingCompanyRows = (first.billingCompanies.data || []) as {
     id: string;
     company_name: string | null;
@@ -388,13 +412,12 @@ export async function loadAdminBookingCritical(input: {
   const refusals = ((first.declined.data || []) as { kind?: string | null; service_leg?: string | null; place?: string | null; moment?: string | null }[])
     .map(serviceRefusalFromRow)
     .filter((row): row is ServiceRefusal => Boolean(row));
-  const mb3mLinks = await createServiceClient()
-    .from("crm_mb3m_parties")
-    .select("id, billing_company_id")
-    .eq("customer_id", b.customer_id)
-    .eq("realm", mb3mRealm())
-    .then((result) => (result.error ? [] : result.data || []));
-  const costFace = await costFacePromise;
+  const [mb3mLinks, costFace, visaRequests, visaTravelerStatuses] = await Promise.all([
+    mb3mPromise,
+    costFacePromise,
+    visaRequestsPromise,
+    visaStatusPromise,
+  ]);
 
   return {
     booking: b,
@@ -428,23 +451,8 @@ export async function loadAdminBookingCritical(input: {
     aiConfigured: aiGatewayConfigured(),
     formalities: frenchPassportTrip(bookingItems, bookingTravelers.length),
     refusals,
-    visaRequests: await filedVisaRequests(
-      supabase,
-      id,
-      bookingTravelers.map((traveler) => traveler.id),
-      (first.visaRows.data || []) as {
-        id?: string;
-        country: string;
-        step?: ClientVisaStep;
-        status?: string;
-        answers?: unknown;
-        accepted_at?: string | null;
-        launched_by_name?: string | null;
-        traveler_ids?: string[] | null;
-      }[],
-      allIdentity
-    ),
-    visaTravelerStatuses: await loadVisaTravelerRows(supabase, id),
+    visaRequests,
+    visaTravelerStatuses,
     pliantReady: pliantConfigured(),
     shareUrl,
     shareCompanions: companionsForShare(bookingTravelers, (first.companions.data || []) as CrmCompanion[]),

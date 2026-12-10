@@ -213,26 +213,28 @@ async function loadStayItemRows(supabase: SupabaseClient, ids: string[], columns
 export async function loadDisplayedStayAmounts(supabase: SupabaseClient, bookings: StayRow[]) {
   const itemsByBooking = new Map<string, StayItemRow[]>();
   const travelers = new Map<string, number>();
-  if (bookings.length) {
-    const ids = bookings.map((booking) => booking.id);
-    const loaded = await loadStayItemRows(supabase, ids, "booking_id, kind, amount, lifecycle, details, start_at");
-    for (const row of loaded.items) {
-      const list = itemsByBooking.get(row.booking_id) || [];
-      list.push({
-        kind: row.kind,
-        amount: row.amount,
-        start_at: row.start_at,
-        lifecycle: row.lifecycle,
-        details: row.details,
-      });
-      itemsByBooking.set(row.booking_id, list);
-    }
-    for (const row of loaded.travelers) {
-      travelers.set(row.booking_id, (travelers.get(row.booking_id) || 0) + 1);
-    }
+  const ids = bookings.map((booking) => booking.id);
+  const [loaded, fees, discounts] = await Promise.all([
+    bookings.length
+      ? loadStayItemRows(supabase, ids, "booking_id, kind, amount, lifecycle, details, start_at")
+      : Promise.resolve({ items: [] as ItemQueryRow[], travelers: [] as { booking_id: string }[] }),
+    loadResolvedAgencyFees(supabase, bookings),
+    loadStoredDiscounts(supabase, ids),
+  ]);
+  for (const row of loaded.items) {
+    const list = itemsByBooking.get(row.booking_id) || [];
+    list.push({
+      kind: row.kind,
+      amount: row.amount,
+      start_at: row.start_at,
+      lifecycle: row.lifecycle,
+      details: row.details,
+    });
+    itemsByBooking.set(row.booking_id, list);
   }
-  const fees = await loadResolvedAgencyFees(supabase, bookings);
-  const discounts = await loadStoredDiscounts(supabase, bookings.map((booking) => booking.id));
+  for (const row of loaded.travelers) {
+    travelers.set(row.booking_id, (travelers.get(row.booking_id) || 0) + 1);
+  }
   const amounts = new Map<string, number>();
   for (const booking of bookings) {
     const rows = itemsByBooking.get(booking.id) || [];
@@ -259,24 +261,26 @@ export async function loadLedgerCountedStayAmounts(
 ) {
   const itemsByBooking = new Map<string, StayItemRow[]>();
   const travelers = new Map<string, number>();
-  if (bookings.length) {
-    const ids = bookings.map((booking) => booking.id);
-    const loaded = await loadStayItemRows(
-      supabase,
-      ids,
-      "booking_id, kind, amount, lifecycle, details, start_at, include_in_ledger"
-    );
-    for (const row of loaded.items) {
-      const list = itemsByBooking.get(row.booking_id) || [];
-      list.push(row);
-      itemsByBooking.set(row.booking_id, list);
-    }
-    for (const row of loaded.travelers) {
-      travelers.set(row.booking_id, (travelers.get(row.booking_id) || 0) + 1);
-    }
+  const ids = bookings.map((booking) => booking.id);
+  const [loaded, fees, discounts] = await Promise.all([
+    bookings.length
+      ? loadStayItemRows(
+          supabase,
+          ids,
+          "booking_id, kind, amount, lifecycle, details, start_at, include_in_ledger"
+        )
+      : Promise.resolve({ items: [] as ItemQueryRow[], travelers: [] as { booking_id: string }[] }),
+    loadResolvedAgencyFees(supabase, bookings),
+    loadStoredDiscounts(supabase, ids),
+  ]);
+  for (const row of loaded.items) {
+    const list = itemsByBooking.get(row.booking_id) || [];
+    list.push(row);
+    itemsByBooking.set(row.booking_id, list);
   }
-  const fees = await loadResolvedAgencyFees(supabase, bookings);
-  const discounts = await loadStoredDiscounts(supabase, bookings.map((booking) => booking.id));
+  for (const row of loaded.travelers) {
+    travelers.set(row.booking_id, (travelers.get(row.booking_id) || 0) + 1);
+  }
   const amounts = new Map<string, number>();
   for (const booking of bookings) {
     amounts.set(

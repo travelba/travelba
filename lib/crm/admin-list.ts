@@ -4,6 +4,12 @@ import { BOOKING_STATUSES, type BookingStatus } from "./types";
 /** Listes agence paginées côté serveur : 50 lignes par page, filtres dans l’URL. */
 export const ADMIN_PAGE_SIZE = 50;
 
+/**
+ * La saisie filtre la page déjà affichée tout de suite.
+ * L’URL attend : chaque frappe relance une lecture serveur (dossiers ou fiches).
+ */
+export const LIST_SEARCH_DEBOUNCE_MS = 400;
+
 export type SearchParamValue = string | string[] | undefined;
 
 export function firstParam(value: SearchParamValue) {
