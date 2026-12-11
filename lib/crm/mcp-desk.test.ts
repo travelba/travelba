@@ -99,6 +99,60 @@ test("modifier_carte pose divers terrestres sans changer le type de carte", asyn
   assert.equal(details.needs_review, undefined);
   assert.equal(details.review_reason, undefined);
   assert.equal(merged.body ? "visible_to_client" in merged.body : true, false);
+
+  const phoneOnly: { body: Record<string, unknown> | null } = { body: null };
+  await modifierCarte(
+    { dossier_id: DOSSIER, carte_id: CARTE, details: { phone: "+359884493924" } },
+    {
+      admin: fakeAdmin(),
+      findBooking: async () => booking,
+      readCard: async () => ({
+        id: CARTE,
+        visible_to_client: true,
+        details: {
+          hotel_name: "Regnum Bansko Mountain Resort",
+          city: "Bansko",
+          address: "2770, Asanitsa 2770, Bansko",
+          website: "https://www.regnumbansko.com/",
+          hotel: { name: "Regnum", phone: "+359 1" },
+        },
+      }),
+      patchCard: async (_client, _bookingId, _itemId, body: Record<string, unknown>) => {
+        phoneOnly.body = body;
+        return { item: { id: CARTE }, ledgerWarning: null };
+      },
+    }
+  );
+  const kept = phoneOnly.body?.details as Record<string, unknown>;
+  assert.equal(kept.hotel_name, "Regnum Bansko Mountain Resort");
+  assert.equal(kept.city, "Bansko");
+  assert.equal(kept.address, "2770, Asanitsa 2770, Bansko");
+  assert.equal(kept.website, "https://www.regnumbansko.com/");
+  assert.equal(kept.phone, "+359884493924");
+  assert.equal((kept.hotel as { name?: string; phone?: string }).name, "Regnum");
+  assert.equal((kept.hotel as { phone?: string }).phone, "+359 1");
+
+  const cleared: { body: Record<string, unknown> | null } = { body: null };
+  await modifierCarte(
+    { dossier_id: DOSSIER, carte_id: CARTE, details: { phone: null }, effacer: ["website"] },
+    {
+      admin: fakeAdmin(),
+      findBooking: async () => booking,
+      readCard: async () => ({
+        id: CARTE,
+        visible_to_client: true,
+        details: { hotel_name: "Regnum", phone: "+359884493924", website: "https://www.regnumbansko.com/" },
+      }),
+      patchCard: async (_client, _bookingId, _itemId, body: Record<string, unknown>) => {
+        cleared.body = body;
+        return { item: { id: CARTE }, ledgerWarning: null };
+      },
+    }
+  );
+  const after = cleared.body?.details as Record<string, unknown>;
+  assert.equal(after.hotel_name, "Regnum");
+  assert.equal("phone" in after, false);
+  assert.equal("website" in after, false);
   await assert.rejects(
     () =>
       modifierCarte(

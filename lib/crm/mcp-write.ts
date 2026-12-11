@@ -32,6 +32,7 @@ import { customerPatchFromBody } from "@/lib/crm/customer-patch";
 import { applyCustomerZeroFees } from "@/lib/crm/zero-fees";
 import { dbErrorMessage, type DbErrorLike } from "@/lib/crm/db-error";
 import { extraMomentOf, extraPlaceOf, extraServiceLeg } from "@/lib/crm/extras";
+import { hotelsACompleter } from "@/lib/crm/hotel-card-completeness";
 import { isCancellationExtract } from "@/lib/crm/ingest-types";
 import { bookingBelongsToCustomer, revolutExpenseError } from "@/lib/crm/revolut-debit";
 import { applyRevolutToCustomer } from "@/lib/crm/revolut-match";
@@ -742,6 +743,25 @@ export async function creditStripePayment(input: Record<string, unknown>, admin?
   };
 }
 
+async function hotelsACompleterOf(db: SupabaseClient, bookingId: string) {
+  const { data, error } = await db
+    .from("crm_booking_items")
+    .select("id, kind, title, start_at, end_at, lifecycle, details")
+    .eq("booking_id", bookingId);
+  if (error) {
+    console.error("[mcp] hotels", error.code ?? "?");
+    return null;
+  }
+  return hotelsACompleter((data || []) as Parameters<typeof hotelsACompleter>[0]);
+}
+
+export async function readHotelsACompleter(input: Record<string, unknown>, admin?: McpAdmin) {
+  const target = prepareCarnetTarget(input);
+  const db = client(admin);
+  const booking = await loadBooking(db, target);
+  return (await hotelsACompleterOf(db, booking.id)) || [];
+}
+
 export async function publishCarnet(input: Record<string, unknown>, admin?: McpAdmin) {
   const target = prepareCarnetTarget(input);
   const db = client(admin);
@@ -753,7 +773,13 @@ export async function publishCarnet(input: Record<string, unknown>, admin?: McpA
   if (itemsError) failDb(itemsError, "Publication impossible.");
   const decision = publishBlock(booking, (items || []) as { kind: string; lifecycle?: string | null }[]);
   if (decision.deja_montre) {
-    return { deja_montre: true, id: booking.id, reference: booking.reference };
+    const gaps = await hotelsACompleterOf(db, booking.id);
+    return {
+      deja_montre: true,
+      id: booking.id,
+      reference: booking.reference,
+      ...(gaps ? { hotels_a_completer: gaps } : {}),
+    };
   }
   try {
     await setCarnetPublished(db, booking.id, true);
@@ -780,7 +806,8 @@ export async function publishCarnet(input: Record<string, unknown>, admin?: McpA
     console.error("[mcp] livre", err instanceof Error ? err.message : "error");
     throw new McpWriteError("Le carnet est montré, mais le grand livre n’a pas pu être mis à jour.");
   }
-  return { montre: true, id: booking.id, reference: booking.reference };
+  const gaps = await hotelsACompleterOf(db, booking.id);
+  return { montre: true, id: booking.id, reference: booking.reference, ...(gaps ? { hotels_a_completer: gaps } : {}) };
 }
 
 function coverPhotoId(booking: CrmBooking, items: { kind?: string | null; title?: string | null; start_at?: string | null; end_at?: string | null; sort_order?: number | null; details?: Record<string, unknown> | null }[]) {
@@ -1062,7 +1089,7 @@ export async function updateBooking(input: Record<string, unknown>, admin?: McpA
   }
   const seule = remises?.length === 1 ? remises[0] : null;
   const remise = discountLineMirror(seule);
-  return {
+  const savedFace = {
     id: row.id,
     reference: row.reference,
     titre: row.title,
@@ -1088,6 +1115,9 @@ export async function updateBooking(input: Record<string, unknown>, admin?: McpA
     societe: factureSociete ? societe : null,
     societe_id: factureSociete ? row.billing_company_id || null : null,
   };
+  if (!faceVisible) return savedFace;
+  const gaps = await hotelsACompleterOf(db, booking.id);
+  return gaps ? { ...savedFace, hotels_a_completer: gaps } : savedFace;
 }
 
 export async function confirmService(input: Record<string, unknown>, admin?: McpAdmin) {

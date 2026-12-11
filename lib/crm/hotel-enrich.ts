@@ -21,6 +21,7 @@ import {
   hotelNameKey,
   hotelSearchIdentity,
   hotelWebGaps,
+  verifyChosenHotelPhoto,
   loadOfficialHotelPhotos,
   loadPerplexityHotel,
   mergeHotelWebFacts,
@@ -1043,8 +1044,12 @@ export async function corrigerFicheHotel(admin: SupabaseClient, input: Record<st
   }
   const patches = contactPatches(input);
   if ("error" in patches) return { ok: false as const, message: patches.error };
+  const pays = inputText(input.pays).slice(0, 80);
+  if ("pays" in input && input.pays != null && input.pays !== "" && !pays) {
+    return { ok: false as const, message: "Pays vide." };
+  }
   const hasContact = HOTEL_CONTACT_ROLES.some((role) => patches[role]);
-  if (!hasContact && !valider) return { ok: false as const, message: "Rien à modifier." };
+  if (!hasContact && !valider && !pays) return { ok: false as const, message: "Rien à modifier." };
 
   const ficheId = inputText(input.fiche_id);
   const carteId = inputText(input.carte_id);
@@ -1109,7 +1114,7 @@ export async function corrigerFicheHotel(admin: SupabaseClient, input: Record<st
     contacts[role] = applyContact(contacts[role], patch);
     if (contacts[role].email !== before) emailChanged = true;
   }
-  let next: HotelProfile = { ...profile, contacts };
+  let next: HotelProfile = { ...profile, contacts, ...(pays ? { country: pays } : {}) };
   if (emailChanged && profile.status === "verified" && !valider) next = { ...next, status: "auto" };
   if (valider && item) {
     const identity = hotelSearchIdentity(item);
@@ -1127,7 +1132,72 @@ export async function corrigerFicheHotel(admin: SupabaseClient, input: Record<st
     avertissement: notice?.avertissement ?? null,
     message: notice
       ? notice.message
-      : "Contacts enregistrés. Aucun message n’est envoyé. La visibilité ne change pas.",
+      : pays && !hasContact
+        ? "Pays enregistré. Aucun message n’est envoyé. La visibilité ne change pas."
+        : "Contacts enregistrés. Aucun message n’est envoyé. La visibilité ne change pas.",
+  };
+}
+
+function photoAlreadyListed(list: unknown, url: string) {
+  if (!Array.isArray(list)) return false;
+  return list.some((entry) => {
+    if (typeof entry === "string") return entry === url;
+    return Boolean(entry && typeof entry === "object" && (entry as { url?: unknown }).url === url);
+  });
+}
+
+/**
+ * Pose une photo choisie, URL https qui répond 200 avec une image.
+ * carte_id écrit la carte. fiche_id écrit la fiche réutilisable. Les deux peuvent être indiqués.
+ * La visibilité ne change pas. Aucun message.
+ */
+export async function poserPhotoHotel(
+  admin: SupabaseClient,
+  input: Record<string, unknown>,
+  fetchImpl?: (input: string, init?: RequestInit) => Promise<Response>
+) {
+  const verified = await verifyChosenHotelPhoto(input.url ?? input.photo, fetchImpl);
+  if ("error" in verified) return { ok: false as const, message: verified.error };
+  const url = verified.url;
+  const carteId = inputText(input.carte_id);
+  const ficheId = inputText(input.fiche_id);
+  if (!carteId && !ficheId) return { ok: false as const, message: "Indiquez la carte ou la fiche." };
+  const booking = await resolveBookingId(admin, input);
+  if (booking.error) return { ok: false as const, message: booking.error };
+
+  const item = carteId ? await loadItem(admin, carteId) : null;
+  if (carteId && (!item || item.kind !== "hotel")) return { ok: false as const, message: "Carte hôtel introuvable." };
+  if (item && booking.id && item.booking_id && item.booking_id !== booking.id) {
+    return { ok: false as const, message: "Cet hôtel n’est pas sur le dossier." };
+  }
+  const profile = ficheId ? await readHotelProfileById(admin, ficheId) : null;
+  if (ficheId && !profile) return { ok: false as const, message: "Pas de fiche pour cet hôtel." };
+
+  let added = false;
+  if (item) {
+    const details = { ...(item.details || {}) };
+    if (!photoAlreadyListed(details.photos, url)) {
+      const photos = Array.isArray(details.photos) ? [...details.photos] : [];
+      photos.push({ url, thumb: url, caption: "", kind: "hotel", source: "ajout" });
+      details.photos = photos.slice(0, 12);
+      const saved = await admin.from("crm_booking_items").update({ details }).eq("id", item.id);
+      if (saved.error) return { ok: false as const, message: "La photo n’a pas été enregistrée." };
+      added = true;
+    }
+  }
+  if (profile && !photoAlreadyListed(profile.photos, url)) {
+    const photos = [...profile.photos, { path: "", url, caption: "", source: "ajout" as const }].slice(0, 8);
+    await saveHotelProfile(admin, { ...profile, photos });
+    added = true;
+  }
+  return {
+    ok: true as const,
+    url,
+    carte_id: item?.id || null,
+    fiche_id: profile?.id || null,
+    message: added
+      ? "Photo posée. Aucun message n’est envoyé. La visibilité ne change pas."
+      : "Cette photo est déjà en place. Aucun message n’est envoyé. La visibilité ne change pas.",
   };
 }
 

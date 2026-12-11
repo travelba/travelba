@@ -3,6 +3,7 @@
 import { useEffect, useId, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { hotelContact, withoutHotelRoster } from "@/lib/crm/hotel-contact";
+import { hotelPopupMedia } from "@/lib/crm/hotel-popup";
 import type { CrmBookingItem } from "@/lib/crm/types";
 import { Icon } from "@/components/crm/icons";
 
@@ -66,6 +67,35 @@ export function HotelContactButton({
       ) : null}
       {open ? <HotelContactDialog item={sheet} roster={roster} onClose={() => setOpen(false)} /> : null}
     </>
+  );
+}
+
+export function HotelPlace({ item, name }: { item: CrmBookingItem; name: string }) {
+  const [photoBroken, setPhotoBroken] = useState(false);
+  const media = hotelPopupMedia(item, { photoBroken });
+  if (!media) return null;
+  if (media.kind === "photo") {
+    return (
+      <div className="overflow-hidden rounded-2xl border border-[#e5e3dc] bg-[#f7f4ee]">
+        {/* eslint-disable-next-line @next/next/no-img-element -- photo déjà sur la carte, hors optimiseur */}
+        <img
+          src={media.url}
+          alt={media.alt || name}
+          className="h-64 w-full object-cover sm:h-80"
+          referrerPolicy="no-referrer"
+          onError={() => setPhotoBroken(true)}
+        />
+      </div>
+    );
+  }
+  return (
+    <iframe
+      title={`Carte de ${name}`}
+      src={media.src}
+      loading="lazy"
+      referrerPolicy="no-referrer-when-downgrade"
+      className="h-64 w-full rounded-2xl border border-[#e5e3dc] bg-[#f7f4ee] sm:h-80"
+    />
   );
 }
 
@@ -149,6 +179,7 @@ export function HotelContactDialog({
           </button>
         </div>
         <div className="space-y-3 overflow-auto px-4 py-4">
+          <HotelPlace item={roster ? item : withoutHotelRoster(item)} name={contact.name} />
           {contact.city ? <Row label="Ville">{contact.city}</Row> : null}
           {contact.country ? <Row label="Pays">{contact.country}</Row> : null}
           {contact.address ? <Row label="Adresse">{contact.address}</Row> : null}
@@ -200,15 +231,16 @@ export function HotelContactDialog({
             </div>
           ) : null}
           {contact.website ? (
-            <div className="space-y-2">
+            <div>
               <p className="text-[10px] font-bold uppercase tracking-[0.14em] text-[#C5A880]">Site internet</p>
-              <p className="break-all text-sm text-[#0B192C]">{contact.website}</p>
-              <iframe
-                title={`Site de ${contact.name}`}
-                src={contact.website}
-                sandbox="allow-scripts allow-forms allow-popups"
-                className="h-64 w-full rounded-2xl border border-[#e5e3dc] bg-white sm:h-80"
-              />
+              <a
+                href={contact.website}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="break-all text-sm font-semibold text-[#0B192C] underline decoration-[#C5A880] underline-offset-4"
+              >
+                {contact.website}
+              </a>
             </div>
           ) : null}
           {!hasDetails ? (

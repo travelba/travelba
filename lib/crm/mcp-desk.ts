@@ -10,6 +10,7 @@ import {
 } from "@/lib/crm/billing-companies";
 import { addStaffBookingCard, patchStaffBookingCard } from "@/lib/crm/booking-item-write";
 import { parseMb3mActivityInput } from "@/lib/crm/mb3m-activity";
+import { detailKeysToErase, eraseDetailKeys, mergeCardDetails } from "@/lib/crm/card-details-merge";
 import { withoutReviewMark } from "@/lib/crm/review-doubt";
 import { setCarnetPublished, syncBookingLedger, syncBookingTotalFromItems } from "@/lib/crm/bookings";
 import { customerDeleteConfirmed, DELETE_CUSTOMER_CONFIRM_ERROR } from "@/lib/crm/delete-confirm";
@@ -577,18 +578,21 @@ export async function modifierCarte(input: Record<string, unknown>, deps: DeskDe
   if (input.type && !kind) throw new McpWriteError("Type de carte inconnu.");
   const body = cardBody(input, kind || "fee");
   delete body.kind;
-  const erase = boolFlag(input.effacer_avertissement, "Effacer l’avertissement");
-  if (erase) {
+  const eraseWarning = boolFlag(input.effacer_avertissement, "Effacer l’avertissement");
+  const eraseKeys = detailKeysToErase(input.effacer);
+  if ("error" in eraseKeys) throw new McpWriteError(eraseKeys.error);
+  const incoming =
+    body.details && typeof body.details === "object" && !Array.isArray(body.details)
+      ? (body.details as Record<string, unknown>)
+      : null;
+  if (incoming || eraseKeys.length || eraseWarning) {
     const stored = await storedCard(deps, booking.id, carteId);
-    const incoming =
-      body.details && typeof body.details === "object" && !Array.isArray(body.details)
-        ? (body.details as Record<string, unknown>)
-        : {};
     const base =
-      stored.details && typeof stored.details === "object" && !Array.isArray(stored.details)
-        ? stored.details
-        : {};
-    body.details = withoutReviewMark({ ...base, ...incoming });
+      stored.details && typeof stored.details === "object" && !Array.isArray(stored.details) ? stored.details : {};
+    let details = mergeCardDetails(base, incoming || {});
+    if (eraseKeys.length) details = eraseDetailKeys(details, eraseKeys);
+    if (eraseWarning) details = withoutReviewMark(details);
+    body.details = details;
   }
   if ("categorie_mb3m" in input) {
     const chosen = parseMb3mActivityInput(input.categorie_mb3m);
