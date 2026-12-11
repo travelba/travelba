@@ -163,7 +163,7 @@ Légende : **couvert** = le geste admin a déjà un outil. **ajouté** = outil d
 - **Ouvrir l’espace client à la place du client.** Cela crée une session sur le poste de l’agence. Ce n’est pas un outil. Le renvoi des accès au client, lui, est `renvoyer_acces_whatsapp`.
 - **Export CSV du journal.** Le droit d’export et le volume de données restent sur l’écran.
 
-`renvoyer_acces_whatsapp` ajoute `crm_access_resend_tokens` : empreinte du jeton seulement, 30 jours, usage unique, révoqué par un nouvel envoi du même geste. `annoncer_option_hotel` ouvre la rubrique Hôtels avec le même jeton.
+`renvoyer_acces_whatsapp` ajoute `crm_access_resend_tokens` : empreinte du jeton seulement, 30 jours, plusieurs ouvertures. Un nouvel envoi laisse les jetons encore valables. `annoncer_option_hotel` ouvre la rubrique Hôtels avec le même jeton.
 
 ## Facture pro forma
 

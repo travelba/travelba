@@ -37,8 +37,17 @@ const OTP_TYPES = new Set(["magiclink", "invite", "recovery"]);
 const HOUR_MS = 60 * 60 * 1000;
 const DAY_MS = 24 * HOUR_MS;
 
-/** Durée de vie du lien court : 24 h pour un lien magique, 30 jours pour une invitation ou une réinitialisation. */
-export function entryLinkTtlMs(otpType: string | null | undefined) {
+/** Durée d’un lien parti par WhatsApp : le client rouvre le message des jours plus tard. */
+export const WHATSAPP_ENTRY_TTL_MS = 30 * DAY_MS;
+
+/**
+ * Durée de vie du lien court.
+ * WhatsApp (notices, connexion) : 30 jours.
+ * Lien magique par e-mail : 24 h.
+ * Invitation ou réinitialisation : 30 jours.
+ */
+export function entryLinkTtlMs(otpType: string | null | undefined, channel?: string | null) {
+  if (channel === "whatsapp") return WHATSAPP_ENTRY_TTL_MS;
   return safeOtpType(otpType) === "magiclink" ? 24 * HOUR_MS : 30 * DAY_MS;
 }
 
@@ -61,14 +70,24 @@ function asDate(value: Date | string | null | undefined) {
   return Number.isNaN(d.getTime()) ? null : d;
 }
 
-/** Expiration effective d’une ligne, même sans colonne `expires_at`. */
+/**
+ * Expiration effective d’une ligne, même sans colonne `expires_at`.
+ * Un lien WhatsApp déjà écrit pour 24 h reste ouvrable 30 jours après sa création.
+ * Un lien révoqué reste refusé ailleurs : cette date ne lève pas `revoked_at`.
+ */
 export function entryLinkExpiresAt(row: {
   expires_at?: string | Date | null;
   created_at?: string | Date | null;
+  channel?: string | null;
 }) {
   const explicit = asDate(row.expires_at);
-  if (explicit) return explicit;
   const created = asDate(row.created_at);
+  if (row.channel === "whatsapp" && created) {
+    const floor = new Date(created.getTime() + WHATSAPP_ENTRY_TTL_MS);
+    if (!explicit || explicit.getTime() < floor.getTime()) return floor;
+    return explicit;
+  }
+  if (explicit) return explicit;
   if (created) return new Date(created.getTime() + ENTRY_LEGACY_TTL_MS);
   return new Date(0);
 }
@@ -311,7 +330,7 @@ export const ENTRY_DOOR_CLIENT: EntryDoor = {
   title: ENTRY_PREVIEW_TITLE,
   description: ENTRY_PREVIEW_DESCRIPTION,
   button: "Ouvrir mon espace",
-  expired: "Ce lien ne s'ouvre plus. Demandez-en un nouveau à l'agence.",
+  expired: "Ce lien ne s'ouvre plus.",
   loginLabel: "Se connecter",
   loginPath: "/connexion",
 };
@@ -498,6 +517,20 @@ ${shareIconLinks(base)}
 </html>`;
 }
 
+/** Lien mort : un bouton envoie un nouveau lien par e-mail. Aucun script, le robot ne le poste pas. */
+function clientRenewHtml(origin: string, code: string) {
+  const action = escapeHtml(`${origin.replace(/\/$/, "")}/api/auth/lien-neuf`);
+  const login = escapeHtml(`${origin.replace(/\/$/, "")}${ENTRY_DOOR_CLIENT.loginPath}`);
+  return `<p class="note">${escapeHtml(ENTRY_DOOR_CLIENT.expired)}</p>
+<form method="post" action="${action}">
+<input type="hidden" name="origine" value="entree">
+<input type="hidden" name="code" value="${escapeHtml(code)}">
+<button type="submit">Recevoir un nouveau lien</button>
+</form>
+<p class="note">Il part par e-mail, vers l'adresse de votre espace.</p>
+<p class="note"><a class="login" href="${login}">${escapeHtml(ENTRY_DOOR_CLIENT.loginLabel)}</a></p>`;
+}
+
 export function entryPreviewHtml(
   origin: string,
   code: string,
@@ -537,7 +570,9 @@ export function entryPreviewHtml(
 <input type="hidden" name="ouvrir" value="1">
 <button type="submit">${escapeHtml(door.button)}</button>
 </form>`
-    : `<p class="note">${escapeHtml(door.expired)}</p>
+    : door.lang === "fr"
+      ? clientRenewHtml(base, code)
+      : `<p class="note">${escapeHtml(door.expired)}</p>
 <p class="note"><a class="login" href="${login}">${escapeHtml(door.loginLabel)}</a></p>`;
   return `<!DOCTYPE html>
 <html lang="${door.lang}">
@@ -678,12 +713,12 @@ export async function createEntryLink(
   const otpType = safeOtpType(input.otpType);
   const nextPath = safeNextPath(input.nextPath);
   const email = storedEntryEmail(input.email);
+  const channel = isEntryChannel(input.channel) ? input.channel : null;
   const ttlMs =
     typeof input.ttlMs === "number" && Number.isFinite(input.ttlMs) && input.ttlMs > 0
       ? input.ttlMs
-      : entryLinkTtlMs(otpType);
+      : entryLinkTtlMs(otpType, channel);
   const expiresAt = new Date(Date.now() + ttlMs).toISOString();
-  const channel = isEntryChannel(input.channel) ? input.channel : null;
   // Un lien desk sans sa date, son canal ou son agent deviendrait un lien ordinaire de 30 jours : jamais.
   const strict = channel === "desk";
   let withExtras = true;

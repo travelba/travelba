@@ -90,7 +90,7 @@ export function HotelAccessCard({
           <ConfirmAction
             label="Annoncer par WhatsApp"
             question="Annoncer l’accès Hôtels par WhatsApp ?"
-            hint="Un lien personnel, à usage unique, valable 30 jours, vers la rubrique Hôtels. Aucun mot de passe."
+            hint="Un lien personnel, valable 30 jours, ouvrable plusieurs fois, vers la rubrique Hôtels. Aucun mot de passe."
             confirmLabel="Envoyer"
             busyLabel="Envoi…"
             disabled={busy || preview}

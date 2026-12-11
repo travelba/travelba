@@ -8,6 +8,7 @@ import {
   entryButtonSuffix,
   entryCoverAllowed,
   entryLinkExpiresAt,
+  WHATSAPP_ENTRY_TTL_MS,
   entryLinkTtlMs,
   entryLinkUrl,
   entryOpenRequested,
@@ -341,10 +342,15 @@ test("l’e-mail du lien est celui du titulaire, et l’entrée n’ouvre pas la
   const held = entryPreviewHtml("https://travelba.fr", "K7MQ2PX4", null, false);
   assert.equal(held.includes("<script"), false);
   assert.equal(held.includes("Ouvrir mon espace"), false);
-  assert.equal(held.includes("<form"), false);
-  assert.match(held, /Demandez-en un nouveau à l'agence/);
-  // Lien mort : on propose la connexion ordinaire, sans rien d’autre.
+  assert.equal(held.includes("Demandez-en un nouveau"), false);
+  assert.match(held, /Ce lien ne s'ouvre plus/);
+  assert.match(held, /method="post" action="https:\/\/travelba\.fr\/api\/auth\/lien-neuf"/);
+  assert.match(held, /name="origine" value="entree"/);
+  assert.match(held, /name="code" value="K7MQ2PX4"/);
+  assert.match(held, /Recevoir un nouveau lien/);
   assert.match(held, /<a class="login" href="https:\/\/travelba\.fr\/connexion">Se connecter<\/a>/);
+  assert.equal(held.includes("IATA"), false);
+  assert.equal(held.includes("APST"), false);
   const partner = entryPreviewHtml("https://review.vercel.app", "K7MQ2PX4", null, true, ENTRY_DOOR_PARTNER);
   assert.equal(entryDoorForPath("/admin/little-emperors"), ENTRY_DOOR_PARTNER);
   assert.equal(entryDoorForPath("/mon-compte"), entryDoorForPath(null));
@@ -377,13 +383,17 @@ test("l’e-mail du lien est celui du titulaire, et l’entrée n’ouvre pas la
   assert.equal(entryRequestOrigin(otherHost, "https://travelba.fr"), "https://travelba.fr");
 });
 
-test("le lien court vit 24 h en magique, 30 jours en invitation ou réinitialisation", () => {
+test("le lien court vit 24 h en magique, 30 jours en invitation, réinitialisation ou WhatsApp", () => {
   const hour = 60 * 60 * 1000;
   assert.equal(entryLinkTtlMs("magiclink"), 24 * hour);
+  assert.equal(entryLinkTtlMs("magiclink", "email"), 24 * hour);
+  assert.equal(entryLinkTtlMs("magiclink", "whatsapp"), WHATSAPP_ENTRY_TTL_MS);
+  assert.equal(entryLinkTtlMs("invite", "whatsapp"), 30 * 24 * hour);
   assert.equal(entryLinkTtlMs("invite"), 30 * 24 * hour);
   assert.equal(entryLinkTtlMs("recovery"), 30 * 24 * hour);
   assert.equal(entryLinkTtlMs(null), 24 * hour);
   assert.equal(entryLinkTtlMs("signup"), 24 * hour);
+  assert.equal(WHATSAPP_ENTRY_TTL_MS, 30 * 24 * hour);
 });
 
 test("une ligne sans expires_at expire 30 jours après sa création", () => {
@@ -397,6 +407,51 @@ test("une ligne sans expires_at expire 30 jours après sa création", () => {
     "2026-10-02T10:00:00.000Z"
   );
   assert.equal(entryLinkExpiresAt({}).getTime(), 0);
+  const whatsappCreated = "2026-11-26T08:00:00.000Z";
+  const stamped = "2026-11-27T08:00:00.000Z";
+  assert.equal(
+    entryLinkExpiresAt({ channel: "whatsapp", created_at: whatsappCreated, expires_at: stamped }).toISOString(),
+    "2026-12-26T08:00:00.000Z"
+  );
+  assert.equal(
+    entryLinkExpiresAt({ channel: "email", created_at: whatsappCreated, expires_at: stamped }).toISOString(),
+    stamped
+  );
+  const afterDay = new Date("2026-11-28T08:00:00.000Z");
+  const whatsappExpiry = entryLinkExpiresAt({ channel: "whatsapp", created_at: whatsappCreated, expires_at: stamped });
+  assert.equal(
+    entryReopenDecision({
+      now: afterDay,
+      expiresAt: whatsappExpiry,
+      revokedAt: null,
+      openCount: 1,
+      hasSession: false,
+      tokenValid: false,
+    }),
+    "regenerate"
+  );
+  assert.equal(
+    entryReopenDecision({
+      now: afterDay,
+      expiresAt: whatsappExpiry,
+      revokedAt: null,
+      openCount: 2,
+      hasSession: true,
+      tokenValid: false,
+    }),
+    "session"
+  );
+  assert.equal(
+    entryReopenDecision({
+      now: new Date("2026-12-27T08:00:00.000Z"),
+      expiresAt: whatsappExpiry,
+      revokedAt: null,
+      openCount: 0,
+      hasSession: false,
+      tokenValid: true,
+    }),
+    "refuse"
+  );
 });
 
 const NOW = new Date("2026-10-04T12:00:00.000Z");

@@ -1265,7 +1265,7 @@ export function conciergeContentDrafts() {
               "Enchanté {{1}},",
               "Je suis Le Concierge de chez TBA.",
               "Votre séjour {{2}} est dans votre espace.",
-              "Ce lien vous y conduit, il reste valable 24 heures.",
+              "Ce lien vous y conduit, il reste valable 30 jours.",
             ].join("\n")
           ),
           "Ouvrir mon espace",
@@ -1287,7 +1287,7 @@ export function conciergeContentDrafts() {
               "Enchanté {{1}},",
               "Je suis Le Concierge de chez TBA.",
               "Votre séjour {{2}} est dans votre espace.",
-              "Ce lien vous y conduit, il reste valable 24 heures.",
+              "Ce lien vous y conduit, il reste valable 30 jours.",
             ].join("\n")
           ),
           "Ouvrir mon espace",

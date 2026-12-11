@@ -178,17 +178,6 @@ async function sendAccessLink(
       okSummary: hotel ? `Accès Hôtels annoncé par WhatsApp (${input.actor}).` : undefined,
     },
     {
-      async revokeActive(customerId) {
-        const { error } = await admin
-          .from("crm_access_resend_tokens")
-          .update({ revoked_at: new Date().toISOString() })
-          .eq("customer_id", customerId)
-          .eq("next_path", nextPath)
-          .is("revoked_at", null)
-          .is("used_at", null);
-        if (error) console.error("[acces] révocation");
-        return !error;
-      },
       async insertToken(row) {
         const { error } = await admin.from("crm_access_resend_tokens").insert({
           customer_id: row.customerId,

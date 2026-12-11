@@ -20,7 +20,7 @@ test("le message de connexion se présente et signe Le Concierge", () => {
   assert.match(text, /^Enchanté Simon,/);
   assert.match(text, /Je suis Le Concierge de chez TBA\./);
   assert.match(text, /Votre espace personnel vous attend\./);
-  assert.match(text, /Ce lien vous y conduit, il reste valable 24 heures\./);
+  assert.match(text, /Ce lien vous y conduit, il reste valable 30 jours\./);
   assert.equal(text.trimEnd().endsWith(CONCIERGE_SIGNATURE), true);
   assert.equal(text.includes("http"), false);
 });
