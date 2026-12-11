@@ -26,6 +26,7 @@ import {
   UPLOAD_SIZE_ERROR,
   UploadPolicyError,
 } from "@/lib/crm/upload-policy";
+import { missingDbColumn } from "@/lib/crm/optional-column";
 import { createServiceClient } from "@/lib/supabase/admin";
 import { McpWriteError } from "./mcp-write";
 
@@ -417,6 +418,28 @@ async function bindTraveler(db: SupabaseClient, target: PieceTarget): Promise<Pi
   return { ...target, companionId: null, travelerId: traveler.id, vault: "none" };
 }
 
+const IDENTITY_FACE = ["usage_name", "birth_date", "sex", "nationality", "place_of_birth"];
+
+async function travelerFace(db: SupabaseClient, travelerId: string | null) {
+  if (!travelerId) return null;
+  const extra = "usage_name, birth_date, sex, nationality, place_of_birth";
+  const full = await db.from("crm_booking_travelers").select(`id, first_name, last_name, ${extra}`).eq("id", travelerId).maybeSingle();
+  const row = full.error && IDENTITY_FACE.some((column) => missingDbColumn(full.error, column))
+    ? (await db.from("crm_booking_travelers").select("id, first_name, last_name").eq("id", travelerId).maybeSingle()).data
+    : full.data;
+  if (!row) return null;
+  const record = row as Record<string, unknown>;
+  return {
+    first_name: textOrNull(record.first_name),
+    last_name: textOrNull(record.last_name),
+    usage_name: textOrNull(record.usage_name),
+    birth_date: textOrNull(record.birth_date),
+    sex: textOrNull(record.sex),
+    nationality: resolveNationality(textOrNull(record.nationality)),
+    place_of_birth: textOrNull(record.place_of_birth),
+  };
+}
+
 async function loadPassports(db: SupabaseClient, customerId: string) {
   const { data, error } = await db
     .from("crm_travel_documents")
@@ -509,6 +532,9 @@ async function storePassport(
     rows.filter((row) => sameVaultPerson(row, target)),
     country
   );
+  const face = await travelerFace(db, target.travelerId);
+  const inherited = richest(rows.filter((row) => target.travelerId && row.traveler_id === target.travelerId));
+  const personNationality = face?.nationality && (!country || face.nationality === country) ? face.nationality : null;
   const document = await saveUploadedTravelDocument(
     db,
     {
@@ -521,15 +547,15 @@ async function storePassport(
       issuingCountry: draft.issuingCountry ?? donor?.issuing_country ?? null,
       issuedOn: issuedOn ?? donor?.issued_on ?? null,
       expiresOn: draft.expiresOn ?? donor?.expires_on ?? null,
-      placeOfBirth: donor?.place_of_birth ?? null,
+      placeOfBirth: donor?.place_of_birth ?? face?.place_of_birth ?? inherited?.place_of_birth ?? null,
       authority: donor?.authority ?? null,
       personalNumber: donor?.personal_number ?? null,
-      first_name: donor?.first_name ?? null,
-      last_name: donor?.last_name ?? null,
-      usage_name: donor?.usage_name ?? null,
-      birth_date: donor?.birth_date ?? null,
-      nationality: donor?.nationality ?? null,
-      sex: sexOf(donor?.sex),
+      first_name: donor?.first_name ?? face?.first_name ?? inherited?.first_name ?? null,
+      last_name: donor?.last_name ?? face?.last_name ?? inherited?.last_name ?? null,
+      usage_name: donor?.usage_name ?? face?.usage_name ?? inherited?.usage_name ?? null,
+      birth_date: donor?.birth_date ?? face?.birth_date ?? inherited?.birth_date ?? null,
+      nationality: donor?.nationality ?? personNationality,
+      sex: sexOf(donor?.sex) ?? sexOf(face?.sex) ?? sexOf(inherited?.sex),
       formalities: false,
     },
     { name: draft.fileName, type: draft.mimeType, bytes: draft.bytes },

@@ -313,6 +313,57 @@ test("a passport deposit writes the issue date when it is provided or read", asy
   assert.equal(stayRow?.payload.first_name, "Maëlle Louise");
 });
 
+test("a traveller without a companion keeps both passports under the corrected name", async () => {
+  const { admin, writes } = fakeCrm({
+    travelers: [
+      {
+        id: TRAVELER,
+        booking_id: BOOKING,
+        companion_id: null,
+        is_account_holder: false,
+        first_name: "John",
+        last_name: "Alman",
+        birth_date: "1992-04-03",
+        sex: "M",
+        nationality: "IL",
+        place_of_birth: "Lyon",
+      },
+    ],
+  });
+  const quiet = { upload: async () => {}, reconcile: async () => {}, extractIssueDate: async () => null };
+  await addTravelPiece(
+    passportScan({ dossier_id: BOOKING, voyageur_id: TRAVELER, pays: "Israël", numero: "AA1111111", nom_fichier: "il.pdf" }),
+    admin,
+    quiet
+  );
+  await addTravelPiece(
+    passportScan({ dossier_id: BOOKING, voyageur_id: TRAVELER, pays: "France", numero: "BB2222222", nom_fichier: "fr.pdf" }),
+    admin,
+    quiet
+  );
+  const inserted = writes.filter((row) => row.op === "insert" && row.table === "crm_travel_documents");
+  assert.equal(inserted.length, 2);
+  assert.equal(inserted[0].payload.issuing_country, "IL");
+  assert.equal(inserted[0].payload.first_name, "John");
+  assert.equal(inserted[0].payload.last_name, "Alman");
+  assert.equal(inserted[0].payload.birth_date, "1992-04-03");
+  assert.equal(inserted[0].payload.traveler_id, TRAVELER);
+  assert.equal(inserted[0].payload.companion_id, null);
+  assert.equal(inserted[1].payload.issuing_country, "FR");
+  assert.equal(inserted[1].payload.first_name, "John");
+  assert.equal(inserted[1].payload.number, "BB2222222");
+  assert.equal(inserted[1].payload.nationality ?? null, null);
+  assert.equal(inserted[0].payload.number, "AA1111111");
+  const wiped = writes.filter((row) => row.op === "update" && row.table === "crm_travel_documents");
+  assert.equal(wiped.length, 0);
+  const removed = writes.filter((row) => row.op === "delete");
+  assert.equal(removed.every((row) => row.eqs.some(([column, value]) => column === "issuing_country" && (value === "IL" || value === "FR"))), true);
+  assert.equal(
+    removed.some((row) => row.eqs.some(([column, value]) => column === "issuing_country" && value === "IL") && row.eqs.some(([column, value]) => column === "issuing_country" && value === "FR")),
+    false
+  );
+});
+
 test("a second nationality does not replace the passport already on file", async () => {
   const { admin, writes } = fakeCrm({ documents: [{ ...PASSPORT }] });
   const result = await addTravelPiece(passportScan({ pays: "Israël", numero: "IL998877", expiration: "2035-06-01" }), admin, {

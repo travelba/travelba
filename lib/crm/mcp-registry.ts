@@ -1337,7 +1337,7 @@ export const MCP_TOOLS: ToolDef[] = [
     write: true,
     openWorld: true,
     description:
-      "Dépose une pièce (visa, ETA, passeport, assurance) dans l’espace client, comme le formulaire Pièces. client_id, ou dossier_id / reference. voyageur_id : voyageur du séjour, ou accompagnateur déjà lié au client sans dossier. Fichier en base64. Sur un séjour, la pièce du même type déjà liée à ce voyageur est remplacée : une ETA ne remplace pas un visa. Un passeport déjà enregistré est complété : le fichier et les champs fournis (numéro, expiration, pays, délivrance) sont écrits. La délivrance est aussi posée quand elle est lue sur le fichier. Autorité, noms, naissance, nationalité, sexe et lieu restent. Le pays émetteur n’est pas recopié dans la nationalité. Par défaut, une formalité (visa ou ETA) liée au séjour envoie le fichier du visa par WhatsApp au client et au voyageur concerné s’il a un autre numéro. Le modèle est autorisation_validee_document_v2 (PDF) ou autorisation_validee_image_v2 (JPEG ou PNG) dès qu’il est approuvé, sinon la v1. Le texte v2 est « Bonne nouvelle ! Votre autorisation {{3}} a été validée. Vous la trouverez ci-jointe. » {{3}} est le nom réel : ESTA, ETA, ETA-IL, eTA Canada, NZeTA, ETIAS, e-Visa et le pays, sinon Visa ou ETA. Sans modèle approuvé, rien ne part et la raison le dit. Le client déjà prévenu n’est pas renvoyé. Un passeport, ou une pièce sans séjour, n’envoie rien. notifier false coupe l’envoi. carte_embarquement dépose un PDF sur le dossier, type carte d’embarquement, le même que le bouton Cartes d’embarquement : aucun WhatsApp. Le numéro n’est pas renvoyé. Sans confirmer, aperçu seulement : la pièce n’est pas déposée et rien ne part.",
+      "Dépose une pièce (visa, ETA, passeport, assurance) dans l’espace client, comme le formulaire Pièces. client_id, ou dossier_id / reference. voyageur_id : voyageur du séjour, ou accompagnateur déjà lié au client sans dossier. Fichier en base64. Sur un séjour, la pièce du même type déjà liée à ce voyageur est remplacée : une ETA ne remplace pas un visa. Un passeport déjà enregistré est complété : le fichier et les champs fournis (numéro, expiration, pays, délivrance) sont écrits. La délivrance est aussi posée quand elle est lue sur le fichier. Autorité, noms, naissance, nationalité, sexe et lieu restent. Un voyageur sans compagnon reçoit le fichier sur son voyageur_id, au nom déjà corrigé sur le séjour. Un second pays (Israël, puis France) ajoute un livret : il ne remplace pas le premier. Le pays émetteur n’est pas recopié dans la nationalité. Par défaut, une formalité (visa ou ETA) liée au séjour envoie le fichier du visa par WhatsApp au client et au voyageur concerné s’il a un autre numéro. Le modèle est autorisation_validee_document_v2 (PDF) ou autorisation_validee_image_v2 (JPEG ou PNG) dès qu’il est approuvé, sinon la v1. Le texte v2 est « Bonne nouvelle ! Votre autorisation {{3}} a été validée. Vous la trouverez ci-jointe. » {{3}} est le nom réel : ESTA, ETA, ETA-IL, eTA Canada, NZeTA, ETIAS, e-Visa et le pays, sinon Visa ou ETA. Sans modèle approuvé, rien ne part et la raison le dit. Le client déjà prévenu n’est pas renvoyé. Un passeport, ou une pièce sans séjour, n’envoie rien. notifier false coupe l’envoi. carte_embarquement dépose un PDF sur le dossier, type carte d’embarquement, le même que le bouton Cartes d’embarquement : aucun WhatsApp. Le numéro n’est pas renvoyé. Sans confirmer, aperçu seulement : la pièce n’est pas déposée et rien ne part.",
     input: {
       client_id: z.string().trim().max(80).optional().describe("Identifiant du client"),
       dossier_id: z.string().trim().max(80).optional().describe("Identifiant du dossier"),
@@ -1529,7 +1529,7 @@ export const MCP_TOOLS: ToolDef[] = [
     name: "modifier_voyageur",
     write: true,
     description:
-      "Modifie un voyageur déjà sur le dossier, par voyageur_id (crm_booking_travelers, celui de fiche_dossier). Téléphone, e-mail, date de naissance, sexe, nationalité, prénoms, nom, nom d’usage, lien, programme de fidélité. Ce n’est pas compagnon_id : ajouter_voyageur refuse un voyageur_id. L’e-mail d’un accompagnateur est un contact, il n’ouvre pas de compte. L’e-mail du titulaire ne change pas ici (mettre_a_jour_client). Aucun message, aucun numéro de passeport.",
+      "Modifie un voyageur déjà sur le dossier, par voyageur_id (crm_booking_travelers, celui de fiche_dossier), même s’il n’est pas un compagnon de la fiche. Prénoms, nom, nom d’usage, date de naissance, lieu de naissance, sexe, nationalité, téléphone, e-mail, lien, fidélité. Le nom est recopié sur les cartes hôtel et vol où ce voyageur apparaît : les autres voyageurs, les clés, les sièges et les numéros de billet restent. pays_passeport choisit le livret (IL, FR). Un second pays ajoute un passeport, il ne remplace pas le premier. Plusieurs livrets : le numéro, la délivrance ou l’expiration exigent pays_passeport. Le numéro n’est pas renvoyé. rattacher_fiche true l’ajoute comme accompagnateur. Si un homonyme est déjà sur la fiche, ou si le nom est celui du titulaire, la réponse cite les compagnons et n’en crée pas : compagnon_id lie celui-là, nouveau true en crée un autre. Rien n’est fusionné tout seul. Ce n’est pas compagnon_id à la place de voyageur_id : ajouter_voyageur refuse un voyageur_id. L’e-mail d’un accompagnateur est un contact, il n’ouvre pas de compte. L’e-mail du titulaire ne change pas ici (mettre_a_jour_client). Sans compagnon, le téléphone, l’e-mail et la fidélité attendent rattacher_fiche. Aucun message.",
     input: {
       voyageur_id: z.string().trim().describe("Identifiant du voyageur sur le séjour"),
       dossier_id: z.string().trim().max(80).optional().describe("Identifiant du dossier, pour vérifier"),
@@ -1546,6 +1546,25 @@ export const MCP_TOOLS: ToolDef[] = [
       email: z.string().trim().max(200).optional().describe("E-mail de contact d’un accompagnateur. Pas celui du titulaire"),
       programme: z.string().trim().max(40).optional().describe("Programme : Flying Blue, Marriott Bonvoy, ALL Accor…"),
       numero_fidelite: z.string().trim().max(40).optional().describe("Numéro du programme. Il n’est pas un numéro de passeport"),
+      lieu_naissance: z.string().trim().max(120).optional().describe("Lieu de naissance"),
+      pays_passeport: z.string().trim().max(80).optional().describe("Pays émetteur du livret (IL, FR). Pas la nationalité. Un autre pays ajoute un livret"),
+      delivrance: z.string().trim().max(40).optional().describe("Délivrance du passeport, AAAA-MM-JJ"),
+      expiration: z.string().trim().max(40).optional().describe("Expiration du passeport, AAAA-MM-JJ"),
+      numero: z.string().trim().max(40).optional().describe("Numéro du passeport. Il n’est ni lu ni renvoyé"),
+      rattacher_fiche: z
+        .boolean()
+        .optional()
+        .describe("true : ajoute ce voyageur comme accompagnateur de la fiche. Un homonyme est cité, pas fusionné"),
+      compagnon_id: z
+        .string()
+        .trim()
+        .max(80)
+        .optional()
+        .describe("Accompagnateur déjà en fiche à lier. Pas un voyageur_id"),
+      nouveau: z
+        .boolean()
+        .optional()
+        .describe("true : crée un accompagnateur même si un homonyme est déjà sur la fiche"),
     },
     run: (args) => updateVoyageur(args),
   },

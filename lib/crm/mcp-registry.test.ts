@@ -409,6 +409,9 @@ test("mcp tools stay unique, named, and under the cap", () => {
   assert.match(MCP_TOOLS.find((tool) => tool.name === "ajouter_voyageur")?.description || "", /compagnon_id/);
   assert.match(MCP_TOOLS.find((tool) => tool.name === "modifier_voyageur")?.description || "", /voyageur_id/);
   assert.match(MCP_TOOLS.find((tool) => tool.name === "modifier_voyageur")?.description || "", /passeport/);
+  assert.match(MCP_TOOLS.find((tool) => tool.name === "modifier_voyageur")?.description || "", /rattacher_fiche/);
+  assert.match(MCP_TOOLS.find((tool) => tool.name === "modifier_voyageur")?.description || "", /compagnon/);
+  assert.match(MCP_TOOLS.find((tool) => tool.name === "ajouter_piece")?.description || "", /second pays/);
   assert.match(MCP_TOOLS.find((tool) => tool.name === "mettre_a_jour_dossier")?.description || "", /societe_id/);
   assert.match(MCP_TOOLS.find((tool) => tool.name === "mettre_a_jour_dossier")?.description || "", /titre/);
   assert.match(MCP_TOOLS.find((tool) => tool.name === "mettre_a_jour_dossier")?.description || "", /couverture/);

@@ -553,6 +553,15 @@ export type CrmBookingTraveler = {
   is_account_holder: boolean;
   first_name: string | null;
   last_name: string | null;
+  /**
+   * Identité du voyageur sur le séjour, y compris sans compagnon.
+   * Absentes tant que la migration `booking_traveler_identity` n’est pas jouée.
+   */
+  usage_name?: string | null;
+  birth_date?: string | null;
+  place_of_birth?: string | null;
+  sex?: string | null;
+  nationality?: string | null;
   created_at: string;
   /** Conjoint : infos voyage WhatsApp de ce dossier. Vrai par défaut. Absent tant que la migration n’est pas jouée. */
   whatsapp_travel_updates?: boolean | null;

@@ -16,6 +16,7 @@ type Row = Record<string, unknown>;
 
 function memoryAdmin(seed: Record<string, Row[]>) {
   const tables: Record<string, Row[]> = {};
+  let seq = 1;
   for (const [name, rows] of Object.entries(seed)) tables[name] = rows.map((row) => ({ ...row }));
   function from(table: string) {
     if (!tables[table]) tables[table] = [];
@@ -42,6 +43,10 @@ function memoryAdmin(seed: Record<string, Row[]>) {
       },
       eq(column: string, value: unknown) {
         filters.push((row) => row[column] === value);
+        return api;
+      },
+      neq(column: string, value: unknown) {
+        filters.push((row) => row[column] !== value);
         return api;
       },
       in(column: string, values: unknown[]) {
@@ -73,7 +78,10 @@ function memoryAdmin(seed: Record<string, Row[]>) {
     }
     function apply() {
       if (op === "insert") {
-        const row = { ...payload, id: payload.id || "00000000-0000-4000-8000-000000000099" };
+        const row = {
+          ...payload,
+          id: payload.id || `00000000-0000-4000-8000-${String(seq++).padStart(12, "0")}`,
+        };
         tables[table].push(row);
         return [row];
       }
@@ -220,4 +228,234 @@ test("hors concierge, la date de naissance du voyageur s’écrit encore", async
   );
   assert.equal(saved.champs.includes("date_naissance"), true);
   assert.equal(db.tables.crm_travel_companions[0].birth_date, "1991-05-06");
+});
+
+const ORPHAN = "dddddddd-dddd-4ddd-8ddd-dddddddddddd";
+const FLIGHT = "eeeeeeee-eeee-4eee-8eee-eeeeeeeeeeee";
+const HOTEL = "ffffffff-ffff-4fff-8fff-ffffffffffff";
+const IL_NUMBER = "AA1111111";
+const FR_NUMBER = "BB2222222";
+
+test("un voyageur sans compagnon se corrige, et les cartes suivent sans perdre les liens", async () => {
+  const db = seed();
+  db.tables.crm_booking_travelers.push({
+    id: ORPHAN,
+    booking_id: BOOKING,
+    companion_id: null,
+    is_account_holder: false,
+    first_name: "Jonh",
+    last_name: "Alman",
+  });
+  db.tables.crm_booking_items = [
+    {
+      id: FLIGHT,
+      booking_id: BOOKING,
+      details: {
+        passengers: [
+          { first_name: "Jonh", last_name: "Alman", ticket_number: "0570000000001", seat: "12A" },
+          { first_name: "Camille", last_name: "Martin", seat: "12B" },
+        ],
+        party_keys: ["", "holder"],
+        ticket_count: 2,
+      },
+    },
+    {
+      id: HOTEL,
+      booking_id: BOOKING,
+      details: {
+        guests: "Jonh Alman, Camille Martin",
+        rooms: [{ guests: "Jonh Alman, 2 adultes", party_keys: ["holder"], confirmation_ref: "CONF-1" }],
+      },
+    },
+  ];
+  const saved = await updateVoyageur(
+    {
+      voyageur_id: ORPHAN,
+      prenoms: "John",
+      nom: "Alman",
+      date_naissance: "1992-04-03",
+      lieu_naissance: "Lyon",
+      sexe: "homme",
+      nationalite: "française",
+      pays_passeport: "Israël",
+      numero: IL_NUMBER,
+    },
+    db as unknown as SupabaseClient
+  );
+  assert.equal(saved.prenom, "John");
+  assert.equal(saved.nom, "Alman");
+  assert.equal(saved.ecrit, true);
+  assert.equal(saved.passeport, true);
+  assert.equal(saved.cartes, 2);
+  assert.equal(saved.compagnon_id, null);
+  assert.equal(JSON.stringify(saved).includes(IL_NUMBER), false);
+  const stay = db.tables.crm_booking_travelers.find((row) => row.id === ORPHAN);
+  assert.equal(stay?.first_name, "John");
+  assert.equal(stay?.last_name, "Alman");
+  assert.equal(stay?.birth_date, "1992-04-03");
+  assert.equal(stay?.place_of_birth, "Lyon");
+  assert.equal(stay?.sex, "M");
+  assert.equal(stay?.nationality, "FR");
+  assert.equal(stay?.companion_id, null);
+  const flight = db.tables.crm_booking_items.find((row) => row.id === FLIGHT);
+  const passengers = (flight?.details as { passengers: Record<string, string>[]; party_keys: string[] }).passengers;
+  assert.equal(passengers[0].first_name, "John");
+  assert.equal(passengers[0].ticket_number, "0570000000001");
+  assert.equal(passengers[0].seat, "12A");
+  assert.equal(passengers[1].first_name, "Camille");
+  assert.deepEqual((flight?.details as { party_keys: string[] }).party_keys, ["", "holder"]);
+  const hotel = db.tables.crm_booking_items.find((row) => row.id === HOTEL);
+  const details = hotel?.details as { guests: string; rooms: { guests: string; party_keys: string[]; confirmation_ref: string }[] };
+  assert.equal(details.guests, "John Alman, Camille Martin");
+  assert.equal(details.rooms[0].guests, "John Alman, 2 adultes");
+  assert.deepEqual(details.rooms[0].party_keys, ["holder"]);
+  assert.equal(details.rooms[0].confirmation_ref, "CONF-1");
+  const il = db.tables.crm_travel_documents.find((row) => row.issuing_country === "IL");
+  assert.equal(il?.first_name, "John");
+  assert.equal(il?.number, IL_NUMBER);
+  assert.equal(il?.traveler_id, ORPHAN);
+
+  const second = await updateVoyageur(
+    { voyageur_id: ORPHAN, pays_passeport: "France", numero: FR_NUMBER, nationalite: "FR" },
+    db as unknown as SupabaseClient
+  );
+  assert.equal(JSON.stringify(second).includes(FR_NUMBER), false);
+  assert.equal(JSON.stringify(second).includes(IL_NUMBER), false);
+  const booklets = db.tables.crm_travel_documents.filter((row) => row.doc_type === "passport" && row.traveler_id === ORPHAN);
+  assert.deepEqual(
+    booklets.map((row) => row.issuing_country).sort(),
+    ["FR", "IL"]
+  );
+  assert.equal(booklets.find((row) => row.issuing_country === "IL")?.number, IL_NUMBER);
+  assert.equal(booklets.find((row) => row.issuing_country === "FR")?.number, FR_NUMBER);
+  assert.equal(booklets.find((row) => row.issuing_country === "FR")?.first_name, "John");
+  assert.equal(booklets.find((row) => row.issuing_country === "IL")?.nationality ?? null, null);
+  assert.equal(booklets.find((row) => row.issuing_country === "FR")?.nationality, "FR");
+  assert.equal(stay?.nationality, "FR");
+});
+
+test("une clé de carte renomme le bon passager et garde le siège", async () => {
+  const db = seed();
+  db.tables.crm_booking_items = [
+    {
+      id: FLIGHT,
+      booking_id: BOOKING,
+      details: {
+        passengers: [
+          { first_name: "Victoria", last_name: "Martin", seat: "14A", ticket_number: "0570000000002" },
+          { first_name: "Camille", last_name: "Martin", seat: "14B" },
+        ],
+        party_keys: [`companion:${COMPANION}`, "holder"],
+      },
+    },
+  ];
+  await updateVoyageur({ voyageur_id: VOYAGEUR, prenoms: "Victoria Marie" }, db as unknown as SupabaseClient);
+  const flight = db.tables.crm_booking_items[0];
+  const details = flight.details as { passengers: { first_name: string; seat?: string; ticket_number?: string }[]; party_keys: string[] };
+  assert.equal(details.passengers[0].first_name, "Victoria Marie");
+  assert.equal(details.passengers[0].seat, "14A");
+  assert.equal(details.passengers[0].ticket_number, "0570000000002");
+  assert.equal(details.passengers[1].first_name, "Camille");
+  assert.deepEqual(details.party_keys, [`companion:${COMPANION}`, "holder"]);
+});
+
+test("rattacher_fiche crée un accompagnateur, demande si un homonyme existe, et ne fusionne pas", async () => {
+  const db = seed();
+  db.tables.crm_booking_travelers.push({
+    id: ORPHAN,
+    booking_id: BOOKING,
+    companion_id: null,
+    is_account_holder: false,
+    first_name: "Jonh",
+    last_name: "Alman",
+  });
+  await assert.rejects(
+    () => updateVoyageur({ voyageur_id: ORPHAN, telephone: "0612345678" }, db as unknown as SupabaseClient),
+    /rattacher_fiche/
+  );
+  db.tables.crm_travel_documents.push({
+    id: "doc-orphan",
+    customer_id: CLIENT,
+    traveler_id: ORPHAN,
+    companion_id: null,
+    doc_type: "passport",
+    issuing_country: "IL",
+    number: IL_NUMBER,
+  });
+  const created = await updateVoyageur(
+    { voyageur_id: ORPHAN, prenoms: "John", nom: "Alman", date_naissance: "1992-04-03", rattacher_fiche: true },
+    db as unknown as SupabaseClient
+  );
+  assert.equal(created.rattache, true);
+  assert.equal(created.a_confirmer, false);
+  assert.equal(db.tables.crm_travel_companions.filter((row) => row.last_name === "Alman").length, 1);
+  const companionId = created.compagnon_id;
+  assert.equal(db.tables.crm_booking_travelers.find((row) => row.id === ORPHAN)?.companion_id, companionId);
+  assert.equal(db.tables.crm_travel_documents.find((row) => row.id === "doc-orphan")?.companion_id, companionId);
+  assert.equal(db.tables.crm_travel_documents.find((row) => row.id === "doc-orphan")?.number, IL_NUMBER);
+  const again = await updateVoyageur({ voyageur_id: ORPHAN, rattacher_fiche: true }, db as unknown as SupabaseClient);
+  assert.equal(again.deja, true);
+  assert.equal(db.tables.crm_travel_companions.filter((row) => row.last_name === "Alman").length, 1);
+
+  const other = "abababab-abab-4aba-8aba-abababababab";
+  db.tables.crm_booking_travelers.push({
+    id: other,
+    booking_id: BOOKING,
+    companion_id: null,
+    is_account_holder: false,
+    first_name: "Jonh",
+    last_name: "Alman",
+    birth_date: "1992-04-03",
+  });
+  const asked = await updateVoyageur(
+    { voyageur_id: other, prenoms: "John", rattacher_fiche: true },
+    db as unknown as SupabaseClient
+  );
+  assert.equal(asked.a_confirmer, true);
+  assert.equal(asked.rattache, false);
+  assert.equal(db.tables.crm_booking_travelers.find((row) => row.id === other)?.companion_id, null);
+  assert.equal(db.tables.crm_travel_companions.filter((row) => row.last_name === "Alman").length, 1);
+  const linked = await updateVoyageur(
+    { voyageur_id: other, compagnon_id: companionId },
+    db as unknown as SupabaseClient
+  );
+  assert.equal(linked.rattache, true);
+  assert.equal(linked.compagnon_id, companionId);
+  assert.equal(db.tables.crm_travel_companions.filter((row) => row.last_name === "Alman").length, 1);
+
+  const twin = "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbc";
+  db.tables.crm_booking_travelers.push({
+    id: twin,
+    booking_id: BOOKING,
+    companion_id: null,
+    is_account_holder: false,
+    first_name: "John",
+    last_name: "Alman",
+    birth_date: "2010-01-02",
+  });
+  const separate = await updateVoyageur(
+    { voyageur_id: twin, rattacher_fiche: true },
+    db as unknown as SupabaseClient
+  );
+  assert.equal(separate.a_confirmer, false);
+  assert.notEqual(separate.compagnon_id, companionId);
+  assert.equal(db.tables.crm_travel_companions.filter((row) => row.last_name === "Alman").length, 2);
+
+  const copy = "cccccccc-cccc-4ccc-8ccc-cccccccccccd";
+  db.tables.crm_booking_travelers.push({
+    id: copy,
+    booking_id: BOOKING,
+    companion_id: null,
+    is_account_holder: false,
+    first_name: "John",
+    last_name: "Alman",
+    birth_date: "1992-04-03",
+  });
+  const askedAgain = await updateVoyageur({ voyageur_id: copy, rattacher_fiche: true }, db as unknown as SupabaseClient);
+  assert.equal(askedAgain.a_confirmer, true);
+  assert.equal(db.tables.crm_booking_travelers.find((row) => row.id === copy)?.companion_id, null);
+  const forced = await updateVoyageur({ voyageur_id: copy, nouveau: true }, db as unknown as SupabaseClient);
+  assert.equal(forced.a_confirmer, false);
+  assert.notEqual(forced.compagnon_id, companionId);
+  assert.equal(db.tables.crm_travel_companions.filter((row) => row.last_name === "Alman").length, 3);
 });
