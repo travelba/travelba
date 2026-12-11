@@ -118,13 +118,24 @@ export type WhatsappSendResult =
   | { ok: true; sid: string }
   | { ok: false; reason: "not_configured" | "no_phone" | "rejected"; detail?: string };
 
-export function inviteWhatsappNotice(result: WhatsappSendResult) {
-  if (result.ok) return "Invitation envoyée par e-mail et sur WhatsApp.";
-  if (result.reason === "no_phone") {
-    return "E-mail envoyé. Ce client n’a pas de téléphone valide pour WhatsApp.";
+/** `whatsapp` null : ce canal n’était pas demandé. */
+export function inviteDeliveryNotice(input: { emailSent: boolean; whatsapp: WhatsappSendResult | null }) {
+  const wa = input.whatsapp;
+  if (input.emailSent) {
+    if (!wa) return "E-mail envoyé.";
+    if (wa.ok) return "Invitation envoyée par e-mail et sur WhatsApp.";
+    if (wa.reason === "no_phone") return "E-mail envoyé. Ce client n’a pas de téléphone valide pour WhatsApp.";
+    if (wa.reason === "not_configured") return "E-mail envoyé. WhatsApp n’est pas configuré.";
+    return "E-mail envoyé. WhatsApp a refusé le message.";
   }
-  if (result.reason === "not_configured") return "E-mail envoyé. WhatsApp n’est pas configuré.";
-  return "E-mail envoyé. WhatsApp a refusé le message.";
+  if (wa?.ok) return "Invitation envoyée par WhatsApp. Aucun e-mail n’est parti.";
+  if (!wa || wa.reason === "rejected") return "Compte préparé. WhatsApp a refusé le message.";
+  if (wa.reason === "not_configured") return "Compte préparé. WhatsApp n’est pas configuré : aucun message n’est parti.";
+  return "Compte préparé. Ce client n’a pas de téléphone valide pour WhatsApp.";
+}
+
+export function inviteWhatsappNotice(result: WhatsappSendResult) {
+  return inviteDeliveryNotice({ emailSent: true, whatsapp: result });
 }
 
 /**

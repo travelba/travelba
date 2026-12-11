@@ -3,6 +3,7 @@ import { NextResponse } from "next/server";
 import type { User } from "@supabase/supabase-js";
 import { createClient } from "@/lib/supabase/server";
 import { readVerifiedUser } from "@/lib/crm/verified-user";
+import { isPortalAuthEmail } from "@/lib/crm/invite-channel";
 import { createServiceClient } from "@/lib/supabase/admin";
 import type { CrmCustomer, CrmStaff } from "@/lib/crm/types";
 import { isAgencyRole } from "@/lib/crm/agency-access";
@@ -202,6 +203,7 @@ export const ensureCustomerForUser = cache(async (user: User): Promise<CrmCustom
       .eq("auth_user_id", user.id)
       .maybeSingle();
     if (byAuth) return byAuth as CrmCustomer;
+    if (isPortalAuthEmail(email)) return null;
 
     const { data: byEmail } = await admin
       .from("crm_customers")

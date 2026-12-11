@@ -401,7 +401,7 @@ test("l’invitation part une fois, par le flux de la fiche, et le lien ne sort 
       notice: "E-mail envoyé.",
     };
   };
-  const first = await inviteClientAccess({ id: CLIENT }, asAdmin(db), {
+  const first = await inviteClientAccess({ id: CLIENT, confirmer: true }, asAdmin(db), {
     invite,
     portal: async () => status,
     origin: "https://travelba.fr",
@@ -414,7 +414,7 @@ test("l’invitation part une fois, par le flux de la fiche, et le lien ne sort 
   assert.equal(first.notifie, true);
   assert.equal(JSON.stringify(first).includes("SECRET"), false);
   assert.equal(JSON.stringify(db.tables.crm_audit_events).includes("SECRET"), false);
-  const second = await inviteClientAccess({ id: CLIENT }, asAdmin(db), {
+  const second = await inviteClientAccess({ id: CLIENT, confirmer: true }, asAdmin(db), {
     invite,
     portal: async () => status,
   });
@@ -425,7 +425,7 @@ test("l’invitation part une fois, par le flux de la fiche, et le lien ne sort 
   assert.equal(second.canal, null);
 
   const whatsapp = seed();
-  const sent = await inviteClientAccess({ client_id: CLIENT }, asAdmin(whatsapp), {
+  const sent = await inviteClientAccess({ client_id: CLIENT, confirmer: true }, asAdmin(whatsapp), {
     portal: async () => "none",
     invite: async (customer) => ({
       customer,
@@ -441,7 +441,7 @@ test("l’invitation part une fois, par le flux de la fiche, et le lien ne sort 
   const silent = seed();
   await assert.rejects(
     () =>
-      inviteClientAccess({ id: CLIENT }, asAdmin(silent), {
+      inviteClientAccess({ id: CLIENT, confirmer: true }, asAdmin(silent), {
         portal: async () => "none",
         invite: async () => {
           throw new Error("ne doit pas partir");
@@ -454,19 +454,42 @@ test("l’invitation part une fois, par le flux de la fiche, et le lien ne sort 
   );
 });
 
-test("sans e-mail, ou pour un compte agence, l’invitation ne part pas", async () => {
-  const noMail = seed();
-  noMail.tables.crm_customers.find((row) => row.id === CLIENT)!.email = "";
+test("sans e-mail ni téléphone, ou pour un compte agence, l’invitation ne part pas", async () => {
+  const noContact = seed();
+  const row = noContact.tables.crm_customers.find((item) => item.id === CLIENT)!;
+  row.email = "";
+  row.phone = "";
   let called = false;
   await assert.rejects(
     () =>
-      inviteClientAccess({ id: CLIENT }, asAdmin(noMail), {
+      inviteClientAccess({ id: CLIENT, confirmer: true }, asAdmin(noContact), {
         portal: async () => "none",
         invite: async (customer) => {
           called = true;
           return {
             customer,
             delivered: true,
+            link: "https://travelba.fr/e/SECRET",
+            whatsapp: { ok: false as const, reason: "no_phone" as const },
+            notice: "",
+          };
+        },
+      }),
+    /téléphone|e-mail/
+  );
+  assert.equal(called, false);
+
+  const emailOnly = seed();
+  emailOnly.tables.crm_customers.find((item) => item.id === CLIENT)!.email = "";
+  await assert.rejects(
+    () =>
+      inviteClientAccess({ id: CLIENT, confirmer: true, canal: "email" }, asAdmin(emailOnly), {
+        portal: async () => "none",
+        invite: async (customer) => {
+          called = true;
+          return {
+            customer,
+            delivered: false,
             link: "https://travelba.fr/e/SECRET",
             whatsapp: { ok: false as const, reason: "no_phone" as const },
             notice: "",
@@ -497,6 +520,94 @@ test("sans e-mail, ou pour un compte agence, l’invitation ne part pas", async 
     /client/
   );
   assert.equal(called, false);
+});
+
+test("sans e-mail, l’aperçu et la confirmation partent par WhatsApp seul", async () => {
+  const db = seed();
+  db.tables.crm_customers.find((row) => row.id === CLIENT)!.email = "";
+  const preview = await inviteClientAccess({ id: CLIENT, canal: "whatsapp" }, asAdmin(db), {
+    portal: async () => "none",
+    whatsappPret: true,
+    invite: async () => {
+      throw new Error("ne doit pas partir");
+    },
+  });
+  assert.equal(preview.apercu, true);
+  assert.equal(preview.ecrit, false);
+  assert.equal(preview.envoye, false);
+  assert.equal(preview.email, false);
+  assert.equal(preview.whatsapp, true);
+  assert.deepEqual(preview.canaux, ["whatsapp"]);
+  assert.deepEqual(preview.partent, ["whatsapp"]);
+  assert.match(String(preview.message), /WhatsApp seulement/);
+  assert.equal(JSON.stringify(preview).includes("@"), false);
+  assert.equal(db.tables.crm_audit_events.length, 0);
+
+  const seen: { canal?: string | null }[] = [];
+  const sent = await inviteClientAccess({ id: CLIENT, confirmer: true }, asAdmin(db), {
+    portal: async () => "none",
+    whatsappPret: true,
+    invite: async (customer, _origin, options) => {
+      seen.push({ canal: options?.canal ?? null });
+      assert.equal(customer.email, "");
+      customer.auth_user_id = AUTH;
+      db.tables.crm_customers.find((row) => row.id === CLIENT)!.auth_user_id = AUTH;
+      return {
+        customer,
+        delivered: false,
+        link: "https://travelba.fr/e/c/K7MQ2PX4",
+        whatsapp: { ok: true as const, sid: "SM1" },
+        notice: "Invitation envoyée par WhatsApp. Aucun e-mail n’est parti.",
+      };
+    },
+  });
+  assert.equal(seen[0]?.canal, null);
+  assert.equal(sent.envoye, true);
+  assert.equal(sent.email, false);
+  assert.equal(sent.whatsapp, true);
+  assert.equal(sent.canal, "whatsapp");
+  assert.equal(sent.deja, false);
+  assert.equal(JSON.stringify(sent).includes("K7MQ2PX4"), false);
+  assert.equal(JSON.stringify(sent).includes("@"), false);
+
+  const forced = seed();
+  const channels: { canal?: string | null }[] = [];
+  const both = await inviteClientAccess({ id: CLIENT, confirmer: true, canal: "whatsapp" }, asAdmin(forced), {
+    portal: async () => "none",
+    invite: async (customer, _origin, options) => {
+      channels.push({ canal: options?.canal });
+      assert.match(customer.email, /@/);
+      return {
+        customer,
+        delivered: false,
+        link: "https://travelba.fr/e/c/K7MQ2PX4",
+        whatsapp: { ok: true as const, sid: "SM2" },
+        notice: "WhatsApp seul.",
+      };
+    },
+  });
+  assert.equal(channels[0]?.canal, "whatsapp");
+  assert.equal(both.email, false);
+  assert.equal(both.whatsapp, true);
+  assert.deepEqual(both.canaux, ["whatsapp"]);
+
+  const emailChoice = await inviteClientAccess({ id: CLIENT, confirmer: true, canal: "email" }, asAdmin(seed()), {
+    portal: async () => "none",
+    invite: async (customer, _origin, options) => {
+      assert.equal(options?.canal, "email");
+      return {
+        customer,
+        delivered: true,
+        link: "https://travelba.fr/e/c/K7MQ2PX4",
+        whatsapp: { ok: false as const, reason: "no_phone" as const },
+        notice: "E-mail envoyé.",
+      };
+    },
+  });
+  assert.equal(emailChoice.email, true);
+  assert.equal(emailChoice.whatsapp, false);
+  assert.equal(emailChoice.canal, "email");
+  assert.deepEqual(emailChoice.canaux, ["email"]);
 });
 
 test("le passeport d’un accompagnateur prend le numéro, la délivrance et l’expiration", async () => {

@@ -1299,12 +1299,16 @@ export const MCP_TOOLS: ToolDef[] = [
     write: true,
     openWorld: true,
     description:
-      "Crée l’accès à l’espace du client et envoie l’invitation, le même flux que le bouton de la fiche. L’e-mail part, et WhatsApp avec le même lien si le message part : le canal du lien suit. Un accès déjà invité ou déjà ouvert n’est pas renvoyé. Le lien n’est pas renvoyé. Un compte de l’agence est refusé. Sans confirmer, aperçu seulement : rien ne part.",
+      "Crée l’accès à l’espace du client et envoie l’invitation, le même flux que le bouton de la fiche. canal : whatsapp, email ou les_deux. Sans canal, une fiche avec e-mail part par e-mail et par WhatsApp si le téléphone est valide ; une fiche sans e-mail mais avec un téléphone part par WhatsApp seul. Le lien n’est pas renvoyé. Un accès déjà invité ou déjà ouvert n’est pas renvoyé. Un compte de l’agence est refusé. Sans confirmer, aperçu des canaux qui partent, rien n’est écrit.",
     input: {
       id: z.string().trim().describe("Identifiant du client"),
+      canal: z
+        .enum(["whatsapp", "email", "les_deux"])
+        .optional()
+        .describe("whatsapp, email ou les_deux. Sans valeur : e-mail et WhatsApp si la fiche a un e-mail ; WhatsApp seul s’il n’y a qu’un téléphone"),
       confirmer: confirmOpt,
     },
-    run: (args) => runIfConfirmed(args, { action: "inviter_client", id: args.id }, () => inviteClientAccess(args)),
+    run: (args) => inviteClientAccess(args),
   },
   {
     name: "renvoyer_acces_whatsapp",

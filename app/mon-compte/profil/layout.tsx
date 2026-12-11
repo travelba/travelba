@@ -1,5 +1,6 @@
 import { redirect } from "next/navigation";
 import { ensureCustomerForUser, getSessionUser } from "@/lib/crm/auth";
+import { clientFacingEmail } from "@/lib/crm/invite-channel";
 import { customerFullName } from "@/lib/crm/types";
 import { ProfileHeader } from "@/components/account/ProfileHeader";
 
@@ -12,7 +13,7 @@ export default async function ProfilLayout({ children }: { children: React.React
 
   return (
     <div className="space-y-4 pb-6">
-      <ProfileHeader name={customerFullName(customer)} email={customer.email} />
+      <ProfileHeader name={customerFullName(customer)} email={clientFacingEmail(customer.email) || null} />
       {children}
     </div>
   );

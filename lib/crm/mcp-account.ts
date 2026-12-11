@@ -14,7 +14,14 @@ import {
   normalizeLoyaltyNumber,
   type LoyaltyKey,
 } from "@/lib/crm/loyalty";
-import { getPortalAccess, inviteCustomer, type InviteResult, type PortalAccess } from "@/lib/crm/invite";
+import { getPortalAccess, inviteCustomer, type InviteOptions, type InviteResult, type PortalAccess } from "@/lib/crm/invite";
+import {
+  inviteChannelsThatLeave,
+  invitePreviewMessage,
+  parseInviteCanal,
+  planInviteChannels,
+} from "@/lib/crm/invite-channel";
+import { whatsappConfigured } from "@/lib/crm/whatsapp";
 import { currentMcpAccess } from "@/lib/crm/mcp-auth";
 import { McpWriteError } from "@/lib/crm/mcp-write";
 import { isStaffRole, mustSetPassword } from "@/lib/crm/session";
@@ -104,9 +111,11 @@ export type CompanyRoleDraft = {
 };
 
 export type AccountDeps = {
-  invite?: (customer: CrmCustomer, origin: string) => Promise<InviteResult>;
+  invite?: (customer: CrmCustomer, origin: string, options?: InviteOptions) => Promise<InviteResult>;
   portal?: (customer: CrmCustomer) => Promise<PortalAccess["status"]>;
   origin?: string;
+  /** Aperçu : le modèle WhatsApp est-il prêt ? Absent : la configuration réelle. */
+  whatsappPret?: boolean;
 };
 
 function client(admin?: Admin) {
@@ -783,18 +792,40 @@ export async function setCompanyRole(input: Record<string, unknown>, admin?: Adm
 
 /**
  * Crée l’accès de l’espace client et envoie l’invitation, le même flux que la fiche.
- * Le canal du lien est l’e-mail, ou WhatsApp si ce message part. Un second appel
- * ne renvoie rien. Le lien n’est pas renvoyé.
+ * Sans canal : e-mail et WhatsApp si la fiche a un e-mail ; WhatsApp seul s’il n’y a qu’un téléphone.
+ * Le lien n’est pas renvoyé. Sans confirmer, aperçu des canaux, rien n’est écrit.
  */
 export async function inviteClientAccess(input: Record<string, unknown>, admin?: Admin, deps?: AccountDeps) {
+  if (input.confirmer != null && input.confirmer !== false && input.confirmer !== true) {
+    throw new McpWriteError("confirmer est vrai ou faux.");
+  }
+  const canalDemande = parseInviteCanal(input.canal);
+  if (canalDemande === "invalid") throw new McpWriteError("canal : whatsapp, email ou les_deux.");
   const id = clientId(input);
   const db = client(admin);
   const holder = await loadHolder(db, id);
   if (!holder) throw new McpWriteError("Client introuvable.");
-  if (!holder.email?.trim()) throw new McpWriteError("Cette fiche n'a pas d'e-mail.");
   if (await staffLinked(db, holder.auth_user_id)) throw new McpWriteError("Réservé à un client.");
+  const plan = planInviteChannels({ email: holder.email, phone: holder.phone, canal: canalDemande });
+  if (plan.erreur) throw new McpWriteError(plan.erreur);
   const status = await portalStatus(holder, db, deps);
+  const confirmed = input.confirmer === true;
   if (!inviteAgain(status)) {
+    if (!confirmed) {
+      return {
+        id,
+        apercu: true,
+        ecrit: false,
+        envoye: false,
+        email: false,
+        whatsapp: false,
+        canaux: [],
+        partent: [],
+        deja: true,
+        message: "Un accès existe déjà. Rien ne part.",
+        notifie: false,
+      };
+    }
     await journal(db, "invitation_client", id, "Invitation déjà envoyée", { deja: true });
     return {
       id,
@@ -807,15 +838,32 @@ export async function inviteClientAccess(input: Record<string, unknown>, admin?:
       notifie: false,
     };
   }
+  const pret = deps?.whatsappPret ?? whatsappConfigured();
+  const partent = inviteChannelsThatLeave(plan.canaux, pret);
+  if (!confirmed) {
+    return {
+      id,
+      apercu: true,
+      ecrit: false,
+      envoye: false,
+      email: partent.includes("email"),
+      whatsapp: partent.includes("whatsapp"),
+      canaux: plan.canaux,
+      partent,
+      deja: false,
+      message: invitePreviewMessage(plan.canaux, pret),
+      notifie: false,
+    };
+  }
   const origin = (deps?.origin || process.env.NEXT_PUBLIC_SITE_URL || "https://travelba.fr").replace(/\/$/, "");
   let result: InviteResult;
   try {
-    result = await (deps?.invite ?? inviteCustomer)(holder, origin);
+    result = await (deps?.invite ?? inviteCustomer)(holder, origin, { canal: canalDemande });
   } catch (err) {
     const message = err instanceof Error ? err.message : "";
     throw new McpWriteError(message || "Invitation impossible.");
   }
-  const canal = result.whatsapp.ok ? "whatsapp" : "email";
+  const canal = result.whatsapp.ok ? "whatsapp" : result.delivered ? "email" : (plan.canaux[0] ?? null);
   await journal(db, "invitation_client", id, "Invitation envoyée", {
     deja: false,
     canal,
@@ -827,6 +875,7 @@ export async function inviteClientAccess(input: Record<string, unknown>, admin?:
     envoye: result.delivered || result.whatsapp.ok,
     email: result.delivered,
     whatsapp: result.whatsapp.ok,
+    canaux: plan.canaux,
     deja: false,
     acces: "invite" as const,
     canal,
