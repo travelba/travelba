@@ -33,6 +33,7 @@ import { resolveNationality } from "@/lib/crm/countries";
 import { companionKey, holderKey } from "@/lib/crm/household";
 import { joinConfirmationRefs, statedTicketCount } from "@/lib/crm/item-match";
 import { leRateDay, quoteForeignToEur, type LeFxQuote } from "@/lib/crm/eur-fx";
+import { acceptHotelPhone } from "@/lib/crm/hotel-web";
 import { LE_LEDGER_NOTE, planLeApiHotelPrice } from "@/lib/crm/le-hotel-price";
 import { journalLeRateWarning } from "@/lib/crm/le-import";
 import { leCardFill, loadLeReservation } from "@/lib/crm/mcp-le";
@@ -1456,6 +1457,8 @@ function hotelReply(
     ...cardReply(item, booking, price, warning),
     hotel: detailText(details, "hotel_name") || (typeof item.title === "string" ? item.title : null),
     ville: detailText(details, "city"),
+    pays: detailText(details, "country") || null,
+    telephone: detailText(details, "phone") || null,
     arrivee: dayPrefix(item.start_at) || null,
     depart: dayPrefix(item.end_at) || null,
     confirmation: typeof item.confirmation_ref === "string" ? item.confirmation_ref : null,
@@ -1542,6 +1545,11 @@ export async function updateHotel(
   if (ville) details.city = ville;
   const pays = optionalText(input.pays, "Pays", 80);
   if (pays) details.country = pays;
+  if (input.telephone != null && input.telephone !== "") {
+    const phone = acceptHotelPhone(input.telephone);
+    if (!phone) throw new McpWriteError("Téléphone invalide.");
+    details.phone = phone;
+  }
   const adresse = optionalText(input.adresse, "Adresse", 240);
   if (adresse) details.address = adresse;
   const arrivee = input.arrivee != null && input.arrivee !== "" ? isoDay(input.arrivee, "Arrivée") : null;
@@ -1693,6 +1701,7 @@ export async function updateHotel(
     "nom",
     "ville",
     "pays",
+    "telephone",
     "adresse",
     "arrivee",
     "depart",

@@ -84,6 +84,7 @@ export const MCP_TOOL_GATES: Record<string, McpToolGate> = {
   enrichir_hotel: "edit_dossiers",
   corriger_fiche_hotel: "edit_dossiers",
   modifier_hotel: "edit_dossiers",
+  poser_photo_hotel: "edit_dossiers",
   ajouter_accueil_vip: "edit_dossiers",
   classer_courrier_hotel: "edit_dossiers",
   deplacer_courrier_hotel: "edit_dossiers",

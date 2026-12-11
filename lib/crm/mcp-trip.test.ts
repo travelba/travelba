@@ -1700,6 +1700,26 @@ test("modifier_hotel garde le prix de vente, et l’aligne seulement si prix est
   assert.equal(JSON.stringify(details).includes("total_cost"), false);
   assert.equal(db.tables.crm_transactions?.length || 0, 0);
 
+  const located = await updateHotel(
+    { dossier_id: dossier.id, carte_id: hotel.id, pays: "Maroc", telephone: "+212 5244 38800" },
+    client
+  );
+  assert.equal(located.pays, "Maroc");
+  assert.equal(located.telephone, "+212524438800");
+  const locatedDetails = db.tables.crm_booking_items.find((item) => item.id === hotel.id)?.details as Record<string, unknown>;
+  assert.equal(locatedDetails.hotel_name, "La Mamounia");
+  assert.equal(locatedDetails.city, "Marrakech");
+  assert.equal(locatedDetails.country, "Maroc");
+  assert.equal(locatedDetails.phone, "+212524438800");
+  await assert.rejects(
+    () => updateHotel({ dossier_id: dossier.id, carte_id: hotel.id, telephone: "le standard" }, client),
+    /Téléphone invalide/
+  );
+  assert.equal(
+    (db.tables.crm_booking_items.find((item) => item.id === hotel.id)?.details as Record<string, unknown>).phone,
+    "+212524438800"
+  );
+
   const sold = await updateHotel(
     { dossier_id: dossier.id, carte_id: hotel.id, prix: 1160 },
     client

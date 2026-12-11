@@ -22,6 +22,9 @@ import { sharedCompaniesOf } from "@/lib/crm/shared-company-mcp";
 import { dossierFlightStamp } from "@/lib/crm/airport-time";
 import { itemSellingAmount } from "@/lib/crm/bookings";
 import { flightCities, flightIata, hotelDisplayName } from "@/lib/crm/carnet";
+import { hotelCardCompleteness } from "@/lib/crm/hotel-card-completeness";
+import { hotelContact } from "@/lib/crm/hotel-contact";
+import { hotelPhotos, hotelRoomLine } from "@/lib/crm/hotel-gallery";
 import { ticketTravelerNames } from "@/lib/crm/document-passengers";
 import { mb3mActivityChoiceLabel, readMb3mActivityOverride } from "@/lib/crm/mb3m-activity";
 import { flightGate, flightTerminal } from "@/lib/crm/flight-watch";
@@ -947,11 +950,26 @@ function cardLine(
     };
   }
   if (item.kind === "hotel") {
+    const contact = hotelContact(full);
+    const photos = hotelPhotos(full);
+    const photo = photos.find((row) => row.kind === "hotel") || photos[0];
+    const room = hotelRoomLine(full, photos);
+    const board = typeof item.details?.board === "string" ? item.details.board.trim() : "";
+    const phone = typeof item.details?.phone === "string" ? item.details.phone.trim() : "";
+    const completude = hotelCardCompleteness(full);
     return {
       carte_id: item.id,
       kind: "hôtel",
       titre: hotelDisplayName(full),
       ville: city,
+      pays: contact.country || null,
+      adresse: contact.address || null,
+      telephone: phone || null,
+      site: contact.website || null,
+      chambre: room || null,
+      regime: board || null,
+      photo: photo?.url || null,
+      ...(completude ? { completude } : {}),
       debut: item.start_at,
       fin: item.end_at,
       reference: item.confirmation_ref,

@@ -207,6 +207,64 @@ export function acceptHttpsUrl(value: unknown) {
   return url.toString();
 }
 
+type PhotoFetch = (input: string, init?: RequestInit) => Promise<Response>;
+
+function imageMagic(bytes: Uint8Array) {
+  if (bytes.length >= 3 && bytes[0] === 0xff && bytes[1] === 0xd8 && bytes[2] === 0xff) return true;
+  if (bytes.length >= 8 && bytes[0] === 0x89 && bytes[1] === 0x50 && bytes[2] === 0x4e && bytes[3] === 0x47) return true;
+  if (bytes.length >= 12 && bytes[0] === 0x52 && bytes[1] === 0x49 && bytes[2] === 0x46 && bytes[3] === 0x46) return true;
+  return false;
+}
+
+/** URL https qui répond 200 avec une image. Les redirections restent en https. */
+export async function verifyChosenHotelPhoto(
+  raw: unknown,
+  fetchImpl: PhotoFetch = fetch
+): Promise<{ url: string } | { error: string }> {
+  const start = acceptHttpsUrl(raw);
+  if (!start) return { error: "L’adresse de la photo doit être une URL https." };
+  let current = start;
+  for (let hop = 0; hop < 3; hop += 1) {
+    let response: Response;
+    try {
+      response = await fetchImpl(current, { redirect: "manual", signal: AbortSignal.timeout(12_000) });
+    } catch {
+      return { error: "La photo ne répond pas." };
+    }
+    if (response.status >= 300 && response.status < 400) {
+      const next = response.headers.get("location");
+      await response.body?.cancel().catch(() => undefined);
+      if (!next) return { error: "La photo ne répond pas." };
+      let resolved = "";
+      try {
+        resolved = acceptHttpsUrl(new URL(next, current).toString());
+      } catch {
+        resolved = "";
+      }
+      if (!resolved) return { error: "La photo ne répond pas en https." };
+      current = resolved;
+      continue;
+    }
+    if (response.status !== 200) {
+      await response.body?.cancel().catch(() => undefined);
+      return { error: "La photo ne répond pas." };
+    }
+    const type = (response.headers.get("content-type") || "").split(";")[0].trim().toLowerCase();
+    if (type.startsWith("image/")) {
+      await response.body?.cancel().catch(() => undefined);
+      return { url: current };
+    }
+    if (type && type !== "application/octet-stream" && type !== "binary/octet-stream") {
+      await response.body?.cancel().catch(() => undefined);
+      return { error: "Cette adresse ne renvoie pas une image." };
+    }
+    const bytes = new Uint8Array(await response.arrayBuffer());
+    if (!imageMagic(bytes)) return { error: "Cette adresse ne renvoie pas une image." };
+    return { url: current };
+  }
+  return { error: "La photo ne répond pas." };
+}
+
 export function acceptHotelPhotoUrl(value: unknown) {
   const url = acceptHttpsUrl(value);
   if (!url) return "";

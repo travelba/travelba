@@ -4,6 +4,7 @@ import type { SupabaseClient } from "@supabase/supabase-js";
 import {
   HOTEL_PHOTO_BACKFILL_CONFIRM,
   corrigerFicheHotel,
+  poserPhotoHotel,
   detecterFichesVerifieesSansPhoto,
   hotelBackfillLine,
   hotelPhotoBackfillDecision,
@@ -844,6 +845,62 @@ test("corrige les réservations et valide la fiche sans montrer la carte", async
   assert.equal(byId.ok, true);
   assert.equal(byId.fiche?.contacts.reception.phone, "+33173956000");
   assert.equal(byId.validee, true);
+
+  const country = await corrigerFicheHotel(admin as unknown as SupabaseClient, {
+    fiche_id: "fiche-dolce",
+    pays: "France",
+  });
+  assert.equal(country.ok, true);
+  assert.equal(country.fiche?.pays, "France");
+  assert.match(country.message, /Pays enregistré/);
+  assert.equal(country.fiche?.contacts.reception.phone, "+33173956000");
+});
+
+test("pose une photo https vérifiée sur la carte ou la fiche", async () => {
+  const parts = splitHotelKey(hotelCacheKey("Regnum Bansko Mountain Resort", "Bansko"));
+  assert.ok(parts);
+  const admin = memoryAdmin({
+    crm_booking_items: [
+      card(
+        { hotel_name: "Regnum Bansko Mountain Resort", city: "Bansko", address: "2770, Asanitsa 2770, Bansko" },
+        { id: "carte-regnum", booking_id: "11111111-1111-4111-8111-111111111111" }
+      ),
+    ],
+    crm_hotel_profiles: [
+      {
+        ...fullProfile,
+        id: "fiche-regnum",
+        name_key: parts.name_key,
+        city_key: parts.city_key,
+        hotel_name: "Regnum Bansko Mountain Resort",
+        city: "Bansko",
+        country: "",
+        photos: [],
+      },
+    ],
+  });
+  const url = "https://cdn.example/regnum.jpg";
+  const image = async (input: string) => {
+    if (input === url) return new Response(new Uint8Array([0xff, 0xd8, 0xff]), { status: 200, headers: { "content-type": "image/jpeg" } });
+    return new Response("page", { status: 200, headers: { "content-type": "text/html" } });
+  };
+  const refused = await poserPhotoHotel(admin as unknown as SupabaseClient, { carte_id: "carte-regnum", url: "http://cdn.example/regnum.jpg" }, image);
+  assert.equal(refused.ok, false);
+  const html = await poserPhotoHotel(admin as unknown as SupabaseClient, { carte_id: "carte-regnum", url: "https://cdn.example/page" }, image);
+  assert.equal(html.ok, false);
+  const placed = await poserPhotoHotel(
+    admin as unknown as SupabaseClient,
+    { carte_id: "carte-regnum", fiche_id: "fiche-regnum", url },
+    image
+  );
+  assert.equal(placed.ok, true, placed.ok ? "" : placed.message);
+  assert.equal(placed.url, url);
+  const details = admin.tables.crm_booking_items[0]?.details as { address?: string; photos?: { url: string }[] };
+  assert.equal(details.address, "2770, Asanitsa 2770, Bansko");
+  assert.equal(details.photos?.[0]?.url, url);
+  const profile = admin.tables.crm_hotel_profiles[0];
+  assert.equal((profile?.photos as { url: string }[])[0]?.url, url);
+  assert.equal(admin.updates.every((update) => update.values.visible_to_client === undefined), true);
 });
 
 test("forcer_photos remplace une photo trop petite sur la carte et la fiche", async () => {

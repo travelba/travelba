@@ -109,6 +109,7 @@ const PHRASES: Record<string, string> = {
   ajouter_hotel: "Hôtel ajouté",
   corriger_fiche_hotel: "Fiche hôtel corrigée",
   modifier_hotel: "Hôtel modifié",
+  poser_photo_hotel: "Photo d’hôtel posée",
   ajouter_accueil_vip: "Accueil ajouté",
   classer_courrier_hotel: "Courrier hôtel classé",
   deplacer_courrier_hotel: "Courrier hôtel déplacé",

@@ -27,6 +27,7 @@ import {
   matchRevolutExpense,
   McpWriteError,
   publishCarnet,
+  readHotelsACompleter,
   reconcilePliantDebit,
   settleEmail,
   updateBooking,
@@ -52,7 +53,7 @@ import {
   updateVol,
   validerLecture,
 } from "@/lib/crm/mcp-trip";
-import { corrigerFicheHotel, lireFicheHotel } from "@/lib/crm/hotel-enrich";
+import { corrigerFicheHotel, lireFicheHotel, poserPhotoHotel } from "@/lib/crm/hotel-enrich";
 import { enrichirHotel } from "@/lib/crm/hotel-web-run";
 import { inviteClientAccess, setCompanyRole, updateCompanionIdentity, updateHolderProfile } from "@/lib/crm/mcp-account";
 import { creerSocietePartagee, gererSocietePartagee } from "@/lib/crm/shared-company-mcp";
@@ -173,13 +174,13 @@ import {
   signalerTrainIndisponible,
 } from "@/lib/crm/mcp-trains";
 import { carteArrivee, ratehawk, reprendreFormalite, sejourHotel } from "@/lib/crm/mcp-stays";
-import { runIfConfirmed } from "@/lib/crm/mcp-preview";
+import { holdUnlessConfirmed, runIfConfirmed } from "@/lib/crm/mcp-preview";
 import { cloturerCartePliant, modifierPlafondPliant } from "@/lib/crm/mcp-pliant-ops";
 import { societeDepense } from "@/lib/crm/mcp-expense-company";
 import { attachPostedCredit, payerKindFromInput } from "@/lib/crm/attach-credit";
 
 /** Plafond = nombre d’outils. Le relever dans le même changement qu’un outil nouveau. */
-export const MCP_TOOL_CAP = 185;
+export const MCP_TOOL_CAP = 186;
 
 async function attachCreditFromRegistry(args: Record<string, unknown>) {
   const id = [args.id, args.mouvement_id].find((value) => typeof value === "string" && value.trim());
@@ -458,7 +459,7 @@ export const MCP_TOOLS: ToolDef[] = [
   {
     name: "fiche_dossier",
     description:
-      "Un dossier : cartes (carte_id, villes puis code aéroport), voyageurs (voyageur_id et nom), ville_domicile du client, statut non_visible, visible ou annule (statut_libelle : Non visible, Visible, Annulé). Un dossier archivé a etat Archivée. Les cartes remplacées sont listées, avec lifecycle (active ou superseded), statut (Active ou Remplacée) et prix. Société facturée (societe, paye_par), commission d’agence (commission_agence, commission_source, commission_appliquee), remises (id, libellé, type, quantité, prix ou pourcentage, montant en euros). qui s’en occupe (en_charge, null = à prendre ; cree_par ; intervenants). Chaque vol porte terminal, porte et enregistrement (statut, ouverture, par, alerte). carte_id sert à modifier_vol, à modifier_hotel et à enregistrement_en_ligne. voyageur_id sert à modifier_voyageur, modifier_vol, ajouter_voyageur et retirer_voyageur. id ou reference. Pas les contacts d’hôtel. Pas de passeport ni de MRZ.",
+      "Un dossier : cartes (carte_id, villes puis code aéroport), voyageurs (voyageur_id et nom), ville_domicile du client, statut non_visible, visible ou annule (statut_libelle : Non visible, Visible, Annulé). Un dossier archivé a etat Archivée. Les cartes remplacées sont listées, avec lifecycle (active ou superseded), statut (Active ou Remplacée) et prix. Société facturée (societe, paye_par), commission d’agence (commission_agence, commission_source, commission_appliquee), remises (id, libellé, type, quantité, prix ou pourcentage, montant en euros). qui s’en occupe (en_charge, null = à prendre ; cree_par ; intervenants). Chaque vol porte terminal, porte et enregistrement (statut, ouverture, par, alerte). Chaque carte hôtel porte adresse, pays, telephone, site, chambre, regime, photo et completude (complet, champs : nom, adresse, ville, pays, dates, photo). Un code postal répété dans l’adresse est signalé. carte_id sert à modifier_vol, à modifier_hotel et à enregistrement_en_ligne. voyageur_id sert à modifier_voyageur, modifier_vol, ajouter_voyageur et retirer_voyageur. id ou reference. Pas les contacts d’hôtel. Pas de passeport ni de MRZ.",
     input: {
       id,
       reference: z.string().trim().max(80).optional().describe("Référence du dossier"),
@@ -962,19 +963,28 @@ export const MCP_TOOLS: ToolDef[] = [
     name: "publier_carnet",
     write: true,
     description:
-      "Passe le dossier en Visible : le client le voit, le séjour est confirmé, la carte hôtel peut partir. Il faut au moins une carte. Un dossier archivé reste caché. Un carnet déjà montré n’est pas renvoyé. Sans confirmer, aperçu seulement : rien n’est montré et aucun message ne part.",
+      "Passe le dossier en Visible : le client le voit, le séjour est confirmé, la carte hôtel peut partir. Il faut au moins une carte. Un dossier archivé reste caché. Un carnet déjà montré n’est pas renvoyé. Sans confirmer, aperçu seulement : rien n’est montré et aucun message ne part. L’aperçu et la réponse portent hotels_a_completer, les cartes hôtel incomplètes ou mal saisies. Rien n’est bloqué pour autant.",
     input: {
       id: z.string().trim().optional().describe("Identifiant du dossier"),
       reference: z.string().trim().max(80).optional().describe("Référence du dossier"),
       confirmer: confirmOpt,
     },
-    run: (args) => runIfConfirmed(args, { action: "publier_carnet", id: args.id, reference: args.reference }, () => publishCarnet(args)),
+    run: async (args) => {
+      const held = holdUnlessConfirmed(args, { action: "publier_carnet", id: args.id, reference: args.reference });
+      if (!held) return publishCarnet(args);
+      try {
+        return { ...held, hotels_a_completer: await readHotelsACompleter(args) };
+      } catch (err) {
+        console.error("[mcp] hotels apercu", err instanceof Error ? err.message : "error");
+        return held;
+      }
+    },
   },
   {
     name: "mettre_a_jour_dossier",
     write: true,
     description:
-      "Met à jour les notes, les dates, le titre, la couverture, le statut, la commission d’agence, les remises commerciales, la société de facturation ou une dépense (depense : carte_id, libelle, quantite, prix_unitaire, montant, valider ; le montant vaut quantité × prix unitaire, le montant seul recalcule le prix unitaire ; valider affiche au client une dépense automatique « à valider ») d’un dossier, puis le grand livre. titre est le nom du séjour. statut : non_visible, visible ou annule. Les anciens mots restent acceptés : brouillon et devis deviennent non_visible, confirme devient visible. visible montre le séjour et le confirme, sans prévenir le client : publier_carnet envoie le message. Un séjour visible peut recevoir la carte hôtel. non_visible le cache. annule l’annule ; non_visible le rouvre, caché. couverture : « catalogue », un lieu, ou un identifiant photo-… retire la photo importée et affiche la photo du catalogue de ce séjour. Une URL https, ou une image JPEG, PNG ou WebP en base64 (5 Mo maximum), dépose cette image. credit est la mention affichée, « Image générée par IA » par défaut. commission_agence : 10, 7,5, 5, ou compte pour suivre le compte. remise : { type: montant ou pourcentage, valeur } retire des euros du total TTC après commissions et frais, ou null pour l’effacer. Un pourcentage est entre 0 et 100. Le total ne devient pas négatif. societe_id facture une société déjà sur la fiche. particulier : true retire la société du dossier. La réponse renvoie statut non_visible, visible ou annule.",
+      "Met à jour les notes, les dates, le titre, la couverture, le statut, la commission d’agence, les remises commerciales, la société de facturation ou une dépense (depense : carte_id, libelle, quantite, prix_unitaire, montant, valider ; le montant vaut quantité × prix unitaire, le montant seul recalcule le prix unitaire ; valider affiche au client une dépense automatique « à valider ») d’un dossier, puis le grand livre. titre est le nom du séjour. statut : non_visible, visible ou annule. Les anciens mots restent acceptés : brouillon et devis deviennent non_visible, confirme devient visible. visible montre le séjour et le confirme, sans prévenir le client : publier_carnet envoie le message. Quand le statut passe à visible, la réponse porte hotels_a_completer (cartes hôtel incomplètes). Rien n’est bloqué. Un séjour visible peut recevoir la carte hôtel. non_visible le cache. annule l’annule ; non_visible le rouvre, caché. couverture : « catalogue », un lieu, ou un identifiant photo-… retire la photo importée et affiche la photo du catalogue de ce séjour. Une URL https, ou une image JPEG, PNG ou WebP en base64 (5 Mo maximum), dépose cette image. credit est la mention affichée, « Image générée par IA » par défaut. commission_agence : 10, 7,5, 5, ou compte pour suivre le compte. remise : { type: montant ou pourcentage, valeur } retire des euros du total TTC après commissions et frais, ou null pour l’effacer. Un pourcentage est entre 0 et 100. Le total ne devient pas négatif. societe_id facture une société déjà sur la fiche. particulier : true retire la société du dossier. La réponse renvoie statut non_visible, visible ou annule.",
     input: {
       id: z.string().trim().optional().describe("Identifiant du dossier"),
       reference: z.string().trim().max(80).optional().describe("Référence du dossier"),
@@ -1843,7 +1853,7 @@ export const MCP_TOOLS: ToolDef[] = [
     name: "corriger_fiche_hotel",
     write: true,
     description:
-      "Corrige les contacts de la fiche hôtel réutilisable, par rôle (réception, réservations, concierge : e-mail et téléphone), et peut la passer en Vérifiée. fiche_id, ou dossier_id (ou reference) avec carte_id. valider true est le bouton Valider : mêmes contrôles, la visibilité de la carte ne change pas, aucun message. Un e-mail ou un téléphone invalide n’écrit rien. Sans valider, un e-mail modifié repasse à vérifier.",
+      "Corrige les contacts de la fiche hôtel réutilisable, par rôle (réception, réservations, concierge : e-mail et téléphone), le pays, et peut la passer en Vérifiée. fiche_id, ou dossier_id (ou reference) avec carte_id. pays remplit le pays de la fiche. valider true est le bouton Valider : mêmes contrôles, la visibilité de la carte ne change pas, aucun message. Un e-mail ou un téléphone invalide n’écrit rien. Sans valider, un e-mail modifié repasse à vérifier.",
     input: {
       fiche_id: z.string().trim().max(80).optional().describe("Identifiant de la fiche hôtel"),
       dossier_id: z.string().trim().max(80).optional().describe("Identifiant du dossier"),
@@ -1869,6 +1879,7 @@ export const MCP_TOOLS: ToolDef[] = [
         ])
         .optional()
         .describe("Contacts à corriger. Les rôles omis ne changent pas"),
+      pays: z.string().trim().max(80).optional().describe("Pays de la fiche réutilisable"),
       valider: z.boolean().optional().describe("true : passe la fiche en Vérifiée, comme le bouton Valider"),
     },
     run: async (args) => {
@@ -1882,7 +1893,7 @@ export const MCP_TOOLS: ToolDef[] = [
     name: "modifier_hotel",
     write: true,
     description:
-      "Corrige une carte hôtel déjà au dossier : hôtel, ville, dates, chambres, régime, confirmations, voyageurs, coût net, conditions d’annulation, avantages, notes. Le prix de vente ne change que si prix est indiqué, y compris égal au coût net, sans marge. Un coût net saisi à la main en devise (MAD) garde l’euro indiqué : aucun taux n’est inventé. reference_le remplit le coût net et le prix de vente avec le montant Little Emperors, dans sa devise, et calcule l’équivalent en euros (cours BCE du jour de la réservation, sinon du jour de l’import ; pour l’AED, le SAR, le QAR et les autres parités fixes sur le dollar, cours BCE EUR/USD multiplié par la parité officielle). Le taux, sa date, sa méthode et sa source sont enregistrés. Cours indisponible : équivalent vide, avertissement journalisé et renvoyé, aucun taux inventé. Un prix de vente déjà différent de 0 est conservé, sauf forcer_prix true. Le dossier Visible suit le recalcul habituel du grand livre : la ligne existante est mise à jour, aucune écriture supplémentaire n’est créée. La visibilité ne change pas. Aucun message. effacer_avertissement retire la lecture douteuse sans remplacer les autres détails.",
+      "Corrige une carte hôtel déjà au dossier : hôtel, ville, pays, téléphone, dates, chambres, régime, confirmations, voyageurs, coût net, conditions d’annulation, avantages, notes. Le prix de vente ne change que si prix est indiqué, y compris égal au coût net, sans marge. Un coût net saisi à la main en devise (MAD) garde l’euro indiqué : aucun taux n’est inventé. reference_le remplit le coût net et le prix de vente avec le montant Little Emperors, dans sa devise, et calcule l’équivalent en euros (cours BCE du jour de la réservation, sinon du jour de l’import ; pour l’AED, le SAR, le QAR et les autres parités fixes sur le dollar, cours BCE EUR/USD multiplié par la parité officielle). Le taux, sa date, sa méthode et sa source sont enregistrés. Cours indisponible : équivalent vide, avertissement journalisé et renvoyé, aucun taux inventé. Un prix de vente déjà différent de 0 est conservé, sauf forcer_prix true. Le dossier Visible suit le recalcul habituel du grand livre : la ligne existante est mise à jour, aucune écriture supplémentaire n’est créée. La visibilité ne change pas. Aucun message. effacer_avertissement retire la lecture douteuse sans remplacer les autres détails.",
     input: {
       dossier_id: z.string().trim().max(80).optional().describe("Identifiant du dossier"),
       reference: z.string().trim().max(80).optional().describe("Référence du dossier"),
@@ -1890,6 +1901,7 @@ export const MCP_TOOLS: ToolDef[] = [
       nom: z.string().trim().max(160).optional().describe("Nom de l’hôtel"),
       ville: z.string().trim().max(80).optional().describe("Ville"),
       pays: z.string().trim().max(80).optional().describe("Pays"),
+      telephone: z.string().trim().max(40).optional().describe("Téléphone international de l’hôtel, ex. +359 88 449 3924"),
       adresse: z.string().trim().max(240).optional().describe("Adresse"),
       arrivee: z.string().trim().max(10).optional().describe("Arrivée, AAAA-MM-JJ"),
       depart: z.string().trim().max(10).optional().describe("Départ, AAAA-MM-JJ"),
@@ -1947,6 +1959,25 @@ export const MCP_TOOLS: ToolDef[] = [
         .describe("Retire la lecture douteuse de cette carte, sans remplacer les autres détails et sans changer la visibilité"),
     },
     run: (args) => updateHotel(args),
+  },
+  {
+    name: "poser_photo_hotel",
+    write: true,
+    description:
+      "Pose une photo choisie sur une carte hôtel (carte_id) ou une fiche hôtel réutilisable (fiche_id), ou les deux. url est une adresse https qui doit répondre 200 avec une image. Une photo déjà présente n’est pas recopiée. La visibilité ne change pas. Aucun message.",
+    input: {
+      carte_id: z.string().trim().max(80).optional().describe("Carte hôtel"),
+      fiche_id: z.string().trim().max(80).optional().describe("Fiche hôtel réutilisable"),
+      dossier_id: z.string().trim().max(80).optional().describe("Identifiant du dossier, avec carte_id"),
+      reference: z.string().trim().max(80).optional().describe("Référence du dossier, avec carte_id"),
+      url: z.string().trim().max(500).describe("URL https de la photo"),
+    },
+    run: async (args) => {
+      const { createServiceClient } = await import("@/lib/supabase/admin");
+      const result = await poserPhotoHotel(createServiceClient(), args);
+      if (!result.ok) throw new McpWriteError(result.message);
+      return result;
+    },
   },
   {
     name: "ajouter_accueil_vip",
@@ -2519,7 +2550,7 @@ export const MCP_TOOLS: ToolDef[] = [
     name: "modifier_carte",
     write: true,
     description:
-      "Corrige une carte déjà au dossier (carte_id de fiche_dossier) : titre, fournisseur, confirmation, dates, prix, détails, categorie_mb3m. categorie_mb3m vaut automatique ou divers_terrestres. divers_terrestres facture cette ligne en activité 22, fournisseur DIVERS TERRESTRE, et la sort de la retenue billetterie. Le vol reste un vol : itinéraire, enregistrement, carte d’embarquement. fiche_dossier.cartes d’un vol porte categorie_mb3m. effacer_avertissement retire la lecture douteuse sans remplacer les autres détails : un champ details fourni en même temps est fusionné, pas une réécriture. Pour un train, details.voiture et details.places (« Prénom 320, … ») sont recopiés sur chaque passager (voiture, seat). Une place absente reste vide. Ne change pas la visibilité et n’envoie rien. Le séjour caché ne débite pas. Vol et hôtel détaillés : modifier_vol et modifier_hotel.",
+      "Corrige une carte déjà au dossier (carte_id de fiche_dossier) : titre, fournisseur, confirmation, dates, prix, détails, categorie_mb3m. details est fusionné en profondeur avec les détails déjà là : les clés absentes restent, un objet imbriqué est fusionné, un tableau remplace le tableau. null dans details retire cette clé. effacer est la liste explicite des clés de premier niveau à retirer (effacer: [\"phone\"]). categorie_mb3m vaut automatique ou divers_terrestres. divers_terrestres facture cette ligne en activité 22, fournisseur DIVERS TERRESTRE, et la sort de la retenue billetterie. Le vol reste un vol : itinéraire, enregistrement, carte d’embarquement. fiche_dossier.cartes d’un vol porte categorie_mb3m. effacer_avertissement retire la lecture douteuse sans remplacer les autres détails. Pour un train, details.voiture et details.places (« Prénom 320, … ») sont recopiés sur chaque passager (voiture, seat). Une place absente reste vide. Ne change pas la visibilité et n’envoie rien. Le séjour caché ne débite pas. Vol et hôtel détaillés : modifier_vol et modifier_hotel.",
     input: {
       dossier_id: z.string().trim().max(80).optional(),
       reference: z.string().trim().max(80).optional(),
@@ -2534,11 +2565,19 @@ export const MCP_TOOLS: ToolDef[] = [
         .enum(["automatique", "divers_terrestres"])
         .optional()
         .describe("Facture MB3M : automatique, ou divers terrestres (activité 22)"),
-      details: z.record(z.string(), z.unknown()).optional(),
+      details: z
+        .record(z.string(), z.unknown())
+        .optional()
+        .describe("Fusion profonde. null retire la clé. Les clés absentes restent"),
+      effacer: z
+        .array(z.string().trim().max(80))
+        .max(40)
+        .optional()
+        .describe("Clés de premier niveau à retirer, ex. [\"phone\"]. Sans point"),
       effacer_avertissement: z
         .boolean()
         .optional()
-        .describe("Retire la lecture douteuse. Les autres détails restent. Un objet details est fusionné, pas une réécriture"),
+        .describe("Retire la lecture douteuse. Les autres détails restent"),
     },
     run: (args) => modifierCarte(args),
   },
