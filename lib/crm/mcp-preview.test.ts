@@ -25,6 +25,11 @@ test("sans confirmer ces outils rendent un aperçu et n’écrivent pas", async 
     const tool = MCP_TOOLS.find((item) => item.name === name);
     assert.ok(tool, name);
     assert.match(tool.description, /Sans confirmer/);
+    if (name === "inviter_client") {
+      assert.match(tool.description, /canal/);
+      assert.match(tool.description, /WhatsApp seul/);
+      continue;
+    }
     if (name === "reprendre_facture_mb3m") {
       const previous = process.env.MB3M_ALLOW_CREDIT_NOTE;
       delete process.env.MB3M_ALLOW_CREDIT_NOTE;

@@ -23,7 +23,7 @@ Compagnons = **fiche seulement**, pas de compte Auth. Pas d’auto-signup : `ens
 ## Créer ≠ Inviter
 
 - `POST /api/admin/clients` **sans** `invite` → insert `crm_customers` uniquement (`NewCustomerForm` bouton **Créer la fiche**).
-- Invitation : `InviteCustomerPanel` (bouton **Inviter**, puis **Renvoyer l’invitation**) → `POST /api/admin/clients/[id]/invite` → `inviteCustomer()`. Le MCP `inviter_client` appelle ce même flux et son canal. Rien ne part sans cet appel. Un accès déjà invité ou prêt n’est pas renvoyé.
+- Invitation : `InviteCustomerPanel` (bouton **Inviter**, puis **Renvoyer l’invitation**) → `POST /api/admin/clients/[id]/invite` → `inviteCustomer()`. Le MCP `inviter_client` appelle ce même flux. `canal` : `whatsapp`, `email` ou `les_deux`. Sans canal, une fiche avec e-mail part par e-mail et par WhatsApp si le téléphone est valide. Sans e-mail, le téléphone suffit : WhatsApp seul, compte Auth dont l’adresse n’est pas sur la fiche et n’est pas montrée. Le lien `/e/c/CODE` ou `/acces/JETON` ouvre la session. `renvoyer_acces_whatsapp` et `annoncer_option_hotel` suivent dès que le compte existe. Rien ne part sans cet appel. Un accès déjà invité ou prêt n’est pas renvoyé.
 - Copier le lien toujours disponible après génération (Resend down / local).
 
 `generateLink({ type: "invite" })` ; si déjà inscrit → `type: "recovery"`. URL courte `/e/CODE` (jeton en `crm_entry_links`), puis mot de passe.

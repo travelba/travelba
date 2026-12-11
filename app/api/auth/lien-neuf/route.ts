@@ -7,6 +7,8 @@ import { tokenMailCc } from "@/lib/crm/outbound-mail";
 import { productionOnlySecret } from "@/lib/crm/preview-secrets";
 import { rateLimitAll, rateLimitKey, requestIp } from "@/lib/crm/rate-limit";
 import { createEntryLink, isPreviewBot, storedEntryEmail } from "@/lib/crm/entry-link";
+import { isDeletedAccountEmail } from "@/lib/crm/account-deletion-copy";
+import { isPortalAuthEmail } from "@/lib/crm/invite-channel";
 import { hashAccessToken } from "@/lib/crm/access-resend";
 import { fulfillFreshLink, readFreshLinkFields, type FreshKind } from "@/lib/crm/fresh-link";
 
@@ -39,6 +41,11 @@ function originAllowed(request: Request) {
   return host === forwarded || host === siteHost || host.startsWith("localhost:") || host.endsWith(".vercel.app");
 }
 
+function routableEmail(value: string | null) {
+  if (!value || isPortalAuthEmail(value) || isDeletedAccountEmail(value)) return null;
+  return value;
+}
+
 async function resolveEmail(kind: FreshKind, secret: string) {
   const admin = createServiceClient();
   if (kind === "entree") {
@@ -47,7 +54,7 @@ async function resolveEmail(kind: FreshKind, secret: string) {
       console.error("[lien-neuf] lecture");
       return null;
     }
-    return storedEntryEmail(data?.email);
+    return routableEmail(storedEntryEmail(data?.email));
   }
   const { data, error } = await admin
     .from("crm_access_resend_tokens")
@@ -63,7 +70,7 @@ async function resolveEmail(kind: FreshKind, secret: string) {
     console.error("[lien-neuf] lecture");
     return null;
   }
-  return storedEntryEmail(customer.data?.email);
+  return routableEmail(storedEntryEmail(customer.data?.email));
 }
 
 async function sendEmail(email: string) {

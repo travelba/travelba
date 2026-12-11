@@ -28,6 +28,7 @@ import {
   hashAccessToken,
   isAccessToken,
 } from "./access-resend";
+import { accessLoginEmail } from "./invite-channel";
 
 const HTML = { "Content-Type": "text/html; charset=utf-8", "Cache-Control": "private, no-store" };
 
@@ -166,7 +167,7 @@ async function loadCustomer(customerId: string) {
     .select("id, email, auth_user_id, phone")
     .eq("id", customerId)
     .maybeSingle();
-  if (error || !data?.email || !data.auth_user_id) return null;
+  if (error || !data?.auth_user_id) return null;
   return data;
 }
 
@@ -216,6 +217,12 @@ export async function openAccessToken(request: Request, rawToken: string, opts?:
   }
   if (!tokenOk || !row || !customer || revoked) return dead();
 
+  const admin = createServiceClient();
+  const { data: userWrap } = await admin.auth.admin.getUserById(customer.auth_user_id);
+  const account = userWrap.user ?? null;
+  const loginEmail = account ? accessLoginEmail(customer.email, account.email) : null;
+  if (!account || !loginEmail) return dead();
+
   const response = NextResponse.redirect(new URL("/mon-compte", origin), 303);
   response.headers.set("Cache-Control", "private, no-store");
   const supabase = await cookieClient(response);
@@ -233,7 +240,7 @@ export async function openAccessToken(request: Request, rawToken: string, opts?:
     openRequested: true,
     previewBot: false,
     sessionEmail: existing?.email,
-    accountEmail: customer.email,
+    accountEmail: loginEmail,
   });
   if (gate === "busy") return html(accessBusyMarkup(), 409);
   if (gate === "same" && existing) {
@@ -255,7 +262,7 @@ export async function openAccessToken(request: Request, rawToken: string, opts?:
       openRequested: true,
       previewBot: false,
       sessionEmail: null,
-      accountEmail: customer.email,
+      accountEmail: loginEmail,
     });
     if (retry === "open") {
       claimed = await claimToken(tokenHash, now, retryCount);
@@ -264,18 +271,11 @@ export async function openAccessToken(request: Request, rawToken: string, opts?:
   }
   if (!claimed) return dead();
 
-  const admin = createServiceClient();
-  const { data: userWrap } = await admin.auth.admin.getUserById(customer.auth_user_id);
-  const account = userWrap.user;
-  if (!account) {
-    await releaseToken(claimed.id, claimedCount);
-    return dead();
-  }
   const mustSet = mustSetPassword(account);
   const otp = accessOtpType(mustSet);
   const generated = await admin.auth.admin.generateLink({
     type: otp,
-    email: customer.email,
+    email: loginEmail,
   });
   const hashed = generated.data?.properties?.hashed_token || "";
   if (generated.error || !hashed) {
