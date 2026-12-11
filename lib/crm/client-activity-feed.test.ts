@@ -227,7 +227,8 @@ test("sans connexion, le bloc le dit, et le nom n’est pas coupé par un badge"
   assert.match(html, /Dernière connexion à 14h32/);
   assert.match(html, /href="\/admin\/reservations\/booking-1"/);
   assert.match(html, /Tel-Aviv \(TB-2026-0055\)/);
-  assert.match(html, /A ouvert le séjour/);
+  assert.match(html, /a consulté le séjour/);
+  assert.match(html, /\(client\)/);
   assert.match(html, /aria-expanded="true"/);
   assert.doesNotMatch(html, /truncate/);
 });
@@ -447,4 +448,41 @@ test("le webhook SEPA de 3 h n’est pas une visite des paiements", () => {
   assert.deepEqual(events, ["A ouvert ses transactions"]);
   assert.equal(JSON.stringify(groups).includes("03h06"), false);
   assert.equal(JSON.stringify(groups).includes("A réglé"), false);
+});
+
+test("la ligne des hôtels dit la rubrique et le rôle, avec les filtres et la session", () => {
+  const groups = buildClientActivityFeed({
+    today: TODAY,
+    staffAuthIds: [],
+    customers: [CAMILLE],
+    bookings: [STAY],
+    logins: [],
+    activity: [
+      gesture({
+        id: "open-hotels",
+        created_at: "2026-10-19T08:05:00.000Z",
+        action: "view",
+        path: "/mon-compte/hotels",
+        summary: "A ouvert les hôtels",
+      }),
+      gesture({
+        id: "again",
+        created_at: "2026-10-19T11:02:00.000Z",
+        action: "view",
+        path: "/mon-compte/hotels",
+        summary: "A ouvert les hôtels",
+      }),
+    ],
+  });
+  const html = renderToStaticMarkup(
+    createElement(ClientActivity, { groups, today: TODAY, initialOpen: [groups[0].rows[0].id] })
+  );
+  assert.match(html, /Camille Morel/);
+  assert.match(html, /\(client\)/);
+  assert.match(html, /a consulté 2 fois la rubrique Hôtels/);
+  assert.match(html, /depuis son espace client/);
+  assert.match(html, /10h05, 13h02/);
+  assert.match(html, /Type d’action/);
+  assert.match(html, /Session/);
+  assert.match(html, /href="\/admin\/clients\/client-1"/);
 });
