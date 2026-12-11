@@ -13,7 +13,7 @@ export function connexionMessage(firstName: string) {
     hello,
     "Je suis Le Concierge de chez TBA.",
     "Votre espace personnel vous attend.",
-    "Ce lien vous y conduit, il reste valable 24 heures.",
+    "Ce lien vous y conduit, il reste valable 30 jours.",
     "",
     CONCIERGE_SIGNATURE,
   ].join("\n");
@@ -58,7 +58,7 @@ export function connexionTemplateBody() {
     "Enchanté {{1}},",
     "Je suis Le Concierge de chez TBA.",
     "Votre espace personnel vous attend.",
-    "Ce lien vous y conduit, il reste valable 24 heures.",
+    "Ce lien vous y conduit, il reste valable 30 jours.",
     "",
     CONCIERGE_SIGNATURE,
   ].join("\n");

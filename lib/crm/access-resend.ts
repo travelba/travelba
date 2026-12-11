@@ -12,6 +12,9 @@ export { accessLoginEmailVariable, loginEmailFromSearch } from "./login-email";
 export const ACCESS_TEMPLATE_KEY = "espace_client_lien";
 export const ACCESS_TEMPLATE_ENV = "TWILIO_CONTENT_ACCES_CLIENT";
 export const ACCESS_LINK_TTL_MS = 30 * 24 * 60 * 60 * 1000;
+
+/** Ouvertures réussies au plus, comme le lien court. Une session déjà ouverte ne compte pas. */
+export const MAX_ACCESS_OPENS = 5;
 export const ACCESS_HOME_PATH = "/mon-compte";
 export const ACCESS_HOTELS_PATH = "/mon-compte/hotels";
 
@@ -62,29 +65,38 @@ export type AccessGate = "preview" | "busy" | "same" | "open" | "refuse";
 
 /**
  * Aperçu WhatsApp : on ne consomme pas le jeton.
- * Une autre session déjà ouverte ici non plus.
- * Sinon une seule ouverture, dans les 30 jours, tant qu’il n’est ni révoqué ni déjà utilisé.
+ * Une session du même compte passe avant l’expiration et le plafond.
+ * Un jeton révoqué est refusé, même avec une session.
+ * Sinon plusieurs ouvertures, dans les 30 jours, tant que le plafond n’est pas atteint.
+ * `openCount` absent : le plafond n’est pas encore en base, on n’enferme pas le lien.
  */
 export function accessLinkGate(input: {
   tokenOk: boolean;
   alive: boolean;
+  revoked?: boolean;
+  openCount?: number | null;
   openRequested: boolean;
   previewBot: boolean;
   sessionEmail: string | null | undefined;
   accountEmail: string | null | undefined;
 }): AccessGate {
-  if (!input.openRequested || input.previewBot) return input.tokenOk && input.alive ? "preview" : "refuse";
-  if (!input.tokenOk || !input.alive) return "refuse";
+  const revoked = input.revoked === true;
+  const over = typeof input.openCount === "number" && input.openCount >= MAX_ACCESS_OPENS;
+  const reusable = input.tokenOk && input.alive && !revoked && !over;
+  if (!input.openRequested || input.previewBot) return reusable ? "preview" : "refuse";
+  if (!input.tokenOk || revoked) return "refuse";
   const session = (input.sessionEmail || "").trim().toLowerCase();
   const account = (input.accountEmail || "").trim().toLowerCase();
   if (session && account && session !== account) return "busy";
   if (session && account && session === account) return "same";
+  if (!input.alive || over) return "refuse";
   return "open";
 }
 
-export function accessRowAlive(row: { expires_at: string; revoked_at: string | null; used_at: string | null } | null, now: Date) {
+/** Ni révoqué, ni expiré. Une ouverture déjà faite ne ferme pas le jeton. */
+export function accessRowAlive(row: { expires_at: string; revoked_at: string | null; used_at?: string | null } | null, now: Date) {
   if (!row) return false;
-  if (row.revoked_at || row.used_at) return false;
+  if (row.revoked_at) return false;
   const expires = Date.parse(row.expires_at);
   return Number.isFinite(expires) && expires > now.getTime();
 }
@@ -165,7 +177,7 @@ export function accessPreviewMarkup() {
 <body style="margin:0;font-family:system-ui,-apple-system,sans-serif;background:#faf9f6;color:#0b192c">
 <main style="max-width:420px;margin:12vh auto;padding:0 20px">
 <h1 style="font-size:22px;margin:0 0 12px">Votre espace</h1>
-<p style="font-size:15px;line-height:1.5;margin:0 0 16px">Ce lien est personnel, à usage unique, et reste valable 30 jours. Il ouvre votre espace, ou la page pour choisir votre mot de passe.</p>
+<p style="font-size:15px;line-height:1.5;margin:0 0 16px">Ce lien est personnel et reste valable 30 jours. Vous pouvez l’ouvrir plusieurs fois. Il ouvre votre espace, ou la page pour choisir votre mot de passe.</p>
 <p style="margin:0"><a id="ouvrir" href="" style="display:inline-block;background:#0b192c;color:#faf9f6;text-decoration:none;border-radius:999px;padding:12px 18px;font-weight:700">Ouvrir mon espace</a></p>
 </main>
 <script>
@@ -180,7 +192,21 @@ document.getElementById("ouvrir").addEventListener("click", function (event) {
 </html>`;
 }
 
-export function accessDeadMarkup() {
+function escapeAccessHtml(value: string) {
+  return value.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
+}
+
+/** Lien mort. Le bouton poste le jeton déjà présent dans l’adresse : aucun script, le robot ne l’envoie pas. */
+export function accessDeadMarkup(token?: string | null) {
+  const renew =
+    token && isAccessToken(token)
+      ? `<form method="post" action="/api/auth/lien-neuf" style="margin:0 0 16px">
+<input type="hidden" name="origine" value="acces">
+<input type="hidden" name="jeton" value="${escapeAccessHtml(token)}">
+<button type="submit" style="display:inline-block;background:#0b192c;color:#f3ede2;border:0;border-radius:999px;padding:12px 18px;font-weight:700;font-size:15px">Recevoir un nouveau lien</button>
+</form>
+<p style="font-size:15px;line-height:1.5;margin:0 0 16px">Il part par e-mail, vers l'adresse de votre espace.</p>`
+      : "";
   return `<!doctype html>
 <html lang="fr">
 <head>
@@ -192,7 +218,8 @@ export function accessDeadMarkup() {
 <body style="margin:0;font-family:system-ui,-apple-system,sans-serif;background:#faf9f6;color:#0b192c">
 <main style="max-width:420px;margin:12vh auto;padding:0 20px">
 <h1 style="font-size:22px;margin:0 0 12px">Ce lien ne s’ouvre plus</h1>
-<p style="font-size:15px;line-height:1.5;margin:0 0 16px">Il a expiré, il a déjà été utilisé, ou un accès plus récent l’a remplacé.</p>
+<p style="font-size:15px;line-height:1.5;margin:0 0 16px">Il a expiré, il a atteint sa limite d’ouvertures, ou il a été révoqué.</p>
+${renew}
 <p style="margin:0"><a href="/connexion" style="color:#0b192c;font-weight:700">Se connecter</a></p>
 </main>
 </body>
@@ -248,7 +275,6 @@ export async function deliverAccessResend(
     okSummary?: string;
   },
   deps: {
-    revokeActive: (customerId: string) => Promise<boolean>;
     insertToken: (row: {
       customerId: string;
       tokenHash: string;
@@ -274,10 +300,6 @@ export async function deliverAccessResend(
     return { ok: false, code: "variables", statut: "failed", message: "Ce message ne peut pas partir par WhatsApp." };
   }
   const tokenHash = hashAccessToken(input.token);
-  if (!(await deps.revokeActive(input.customerId))) {
-    await deps.audit(failSummary);
-    return { ok: false, code: "insert", statut: "failed", message: "Le lien n’a pas pu être préparé. Rien n’a été envoyé." };
-  }
   const inserted = await deps.insertToken({
     customerId: input.customerId,
     tokenHash,

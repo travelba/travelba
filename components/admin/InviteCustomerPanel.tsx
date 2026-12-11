@@ -182,7 +182,7 @@ export function InviteCustomerPanel({
         <ConfirmAction
           label="Renvoyer ses accès par WhatsApp"
           question="Renvoyer les accès de ce client par WhatsApp ?"
-          hint="Un lien personnel, à usage unique, valable 30 jours. Aucun mot de passe."
+          hint="Un lien personnel, valable 30 jours, ouvrable plusieurs fois. Aucun mot de passe."
           confirmLabel="Envoyer"
           align={stacked ? "start" : "end"}
           disabled={loading || sendingAccess}

@@ -10,6 +10,8 @@ import {
   accessLinkGate,
   accessOtpType,
   accessPreviewMarkup,
+  MAX_ACCESS_OPENS,
+  accessDeadMarkup,
   accessRowAlive,
   accessSafeDetail,
   accessTemplatePreview,
@@ -53,6 +55,10 @@ test("le lien personnel dure 30 jours", () => {
   assert.equal(
     accessRowAlive({ expires_at: accessExpiresAt(now).toISOString(), revoked_at: now.toISOString(), used_at: null }, now),
     false
+  );
+  assert.equal(
+    accessRowAlive({ expires_at: accessExpiresAt(now).toISOString(), revoked_at: null, used_at: now.toISOString() }, now),
+    true
   );
 });
 
@@ -142,14 +148,81 @@ test("l’aperçu WhatsApp ne contient pas le jeton et ne l’ouvre pas tout seu
   }), "open");
   assert.equal(accessOtpType(true), "recovery");
   assert.equal(accessOtpType(false), "magiclink");
+  assert.equal(accessLinkGate({
+    tokenOk: true,
+    alive: true,
+    revoked: false,
+    openCount: 1,
+    openRequested: true,
+    previewBot: false,
+    sessionEmail: null,
+    accountEmail: EMAIL,
+  }), "open");
+  assert.equal(accessLinkGate({
+    tokenOk: true,
+    alive: false,
+    revoked: false,
+    openCount: MAX_ACCESS_OPENS,
+    openRequested: true,
+    previewBot: false,
+    sessionEmail: EMAIL,
+    accountEmail: EMAIL,
+  }), "same");
+  assert.equal(accessLinkGate({
+    tokenOk: true,
+    alive: true,
+    revoked: true,
+    openCount: 0,
+    openRequested: true,
+    previewBot: false,
+    sessionEmail: EMAIL,
+    accountEmail: EMAIL,
+  }), "refuse");
+  assert.equal(accessLinkGate({
+    tokenOk: true,
+    alive: true,
+    openCount: MAX_ACCESS_OPENS,
+    openRequested: true,
+    previewBot: false,
+    sessionEmail: null,
+    accountEmail: EMAIL,
+  }), "refuse");
+  assert.equal(accessLinkGate({
+    tokenOk: true,
+    alive: true,
+    openCount: MAX_ACCESS_OPENS - 1,
+    openRequested: true,
+    previewBot: true,
+    sessionEmail: null,
+    accountEmail: EMAIL,
+  }), "preview");
+  assert.equal(accessLinkGate({
+    tokenOk: true,
+    alive: true,
+    openCount: null,
+    openRequested: true,
+    previewBot: false,
+    sessionEmail: null,
+    accountEmail: EMAIL,
+  }), "open");
+  const dead = accessDeadMarkup(TOKEN);
+  assert.match(dead, /Recevoir un nouveau lien/);
+  assert.match(dead, /action="\/api\/auth\/lien-neuf"/);
+  assert.match(dead, /name="origine" value="acces"/);
+  assert.match(dead, new RegExp(`name="jeton" value="${TOKEN}"`));
+  assert.match(dead, /href="\/connexion"/);
+  assert.equal(dead.includes("<script"), false);
+  assert.equal(dead.includes("agence"), false);
+  assert.equal(dead.includes("IATA"), false);
+  assert.equal(/#(?:ff|f00|0f0|00ff00|dc2626)/i.test(dead), false);
+  assert.equal(accessDeadMarkup("court").includes(TOKEN), false);
 });
 
-test("l’envoi révoque l’ancien jeton, journalise l’auteur, et n’écrit pas le lien", async () => {
+test("l’envoi laisse l’ancien jeton, journalise l’auteur, et n’écrit pas le lien", async () => {
   const rows: { body: string; status: string; error: string | null; author_staff_id: string | null }[] = [];
   const audits: string[] = [];
   const stored: { tokenHash: string }[] = [];
-  let revokedActive = 0;
-  let revokedHash = "";
+  const revoked: string[] = [];
   const result = await deliverAccessResend(
     {
       customerId: "11111111-1111-4111-8111-111111111111",
@@ -161,16 +234,12 @@ test("l’envoi révoque l’ancien jeton, journalise l’auteur, et n’écrit 
       actor: "Raphael",
     },
     {
-      async revokeActive() {
-        revokedActive += 1;
-        return true;
-      },
       async insertToken(row) {
         stored.push({ tokenHash: row.tokenHash });
         return true;
       },
       async revokeHash(hash) {
-        revokedHash = hash;
+        revoked.push(hash);
       },
       async send(variables) {
         assert.equal(variables["2"], TOKEN);
@@ -186,8 +255,7 @@ test("l’envoi révoque l’ancien jeton, journalise l’auteur, et n’écrit 
     }
   );
   assert.equal(result.ok, true);
-  assert.equal(revokedActive, 1);
-  assert.equal(revokedHash, "");
+  assert.deepEqual(revoked, []);
   assert.equal(stored[0].tokenHash, hashAccessToken(TOKEN));
   assert.equal(stored[0].tokenHash.includes(TOKEN), false);
   assert.equal(JSON.stringify(rows).includes(TOKEN), false);
@@ -213,9 +281,6 @@ test("un échec Twilio retire le jeton et n’en garde pas la trace", async () =
       actor: "mcp",
     },
     {
-      async revokeActive() {
-        return true;
-      },
       async insertToken() {
         return true;
       },

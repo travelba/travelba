@@ -5,7 +5,7 @@ import { cookies } from "next/headers";
 import { after, NextResponse } from "next/server";
 import { ensureCustomerForUser, getStaffForUser } from "@/lib/crm/auth";
 import { isStaffAccount } from "@/lib/crm/desk-open";
-import { entryRequestOrigin, hasAuthSessionCookie, isPreviewBot } from "@/lib/crm/entry-link";
+import { entryRequestOrigin, hasAuthSessionCookie, isMissingColumnError, isPreviewBot } from "@/lib/crm/entry-link";
 import { loginMethodFromCallback, recordCustomerLogin } from "@/lib/crm/customer-login";
 import {
   needsClientOnboarding,
@@ -25,7 +25,6 @@ import {
   accessNextPath,
   accessOtpType,
   accessPreviewMarkup,
-  accessRowAlive,
   hashAccessToken,
   isAccessToken,
 } from "./access-resend";
@@ -67,41 +66,96 @@ function finishClientCookies(response: NextResponse) {
   }
 }
 
-async function readTokenRow(tokenHash: string) {
+type AccessTokenRow = {
+  id: string;
+  customer_id: string;
+  expires_at: string;
+  revoked_at: string | null;
+  used_at: string | null;
+  next_path: string | null;
+  /** `null` : la colonne n’est pas encore en base. Le plafond n’est pas appliqué. */
+  open_count: number | null;
+};
+
+async function readTokenRow(tokenHash: string): Promise<AccessTokenRow | null> {
   const admin = createServiceClient();
-  const { data, error } = await admin
+  const full = await admin
+    .from("crm_access_resend_tokens")
+    .select("id, customer_id, expires_at, revoked_at, used_at, next_path, open_count")
+    .eq("token_hash", tokenHash)
+    .maybeSingle();
+  if (!full.error) {
+    if (!full.data) return null;
+    const count = full.data.open_count;
+    return { ...full.data, open_count: typeof count === "number" ? count : 0 };
+  }
+  if (!isMissingColumnError(full.error, "open_count")) {
+    console.error("[acces] lecture");
+    return null;
+  }
+  const plain = await admin
     .from("crm_access_resend_tokens")
     .select("id, customer_id, expires_at, revoked_at, used_at, next_path")
     .eq("token_hash", tokenHash)
     .maybeSingle();
-  if (error) {
+  if (plain.error) {
     console.error("[acces] lecture");
     return null;
   }
-  return data;
+  if (!plain.data) return null;
+  return { ...plain.data, open_count: null };
 }
 
-async function claimToken(tokenHash: string, now: Date) {
+async function claimToken(tokenHash: string, now: Date, openCount: number | null) {
   const admin = createServiceClient();
+  if (openCount === null) {
+    const { data, error } = await admin
+      .from("crm_access_resend_tokens")
+      .select("id, customer_id")
+      .eq("token_hash", tokenHash)
+      .is("revoked_at", null)
+      .gt("expires_at", now.toISOString())
+      .maybeSingle();
+    if (error || !data) {
+      if (error) console.error("[acces] ouverture");
+      return null;
+    }
+    await admin.from("crm_access_resend_tokens").update({ used_at: now.toISOString() }).eq("id", data.id).is("used_at", null);
+    return data;
+  }
+  const patch: { open_count: number; used_at?: string } = { open_count: openCount + 1 };
+  if (openCount === 0) patch.used_at = now.toISOString();
   const { data, error } = await admin
     .from("crm_access_resend_tokens")
-    .update({ used_at: now.toISOString() })
+    .update(patch)
     .eq("token_hash", tokenHash)
-    .is("used_at", null)
+    .eq("open_count", openCount)
     .is("revoked_at", null)
     .gt("expires_at", now.toISOString())
     .select("id, customer_id")
     .maybeSingle();
   if (error) {
+    if (isMissingColumnError(error, "open_count")) return claimToken(tokenHash, now, null);
     console.error("[acces] ouverture");
     return null;
   }
   return data;
 }
 
-async function releaseToken(id: string) {
+/** Rend l’ouverture si la session n’a pas pu être posée. Le plafond ne compte que les ouvertures abouties. */
+async function releaseToken(id: string, openCount: number | null) {
   const admin = createServiceClient();
-  const { error } = await admin.from("crm_access_resend_tokens").update({ used_at: null }).eq("id", id);
+  const patch: { used_at?: null; open_count?: number } = {};
+  if (openCount === null || openCount === 0) patch.used_at = null;
+  if (openCount !== null) patch.open_count = openCount;
+  let query = admin.from("crm_access_resend_tokens").update(patch).eq("id", id);
+  if (openCount !== null) query = query.eq("open_count", openCount + 1);
+  const { error } = await query;
+  if (error && openCount !== null && isMissingColumnError(error, "open_count")) {
+    const retry = await admin.from("crm_access_resend_tokens").update({ used_at: null }).eq("id", id);
+    if (retry.error) console.error("[acces] le jeton n’a pas pu être rendu");
+    return;
+  }
   if (error) console.error("[acces] le jeton n’a pas pu être rendu");
 }
 
@@ -138,14 +192,29 @@ export async function openAccessToken(request: Request, rawToken: string, opts?:
   const now = new Date();
   const openRequested = opts?.forceOpen === true || new URL(request.url).searchParams.get("ouvrir") === "1";
   const previewBot = isPreviewBot(request.headers.get("user-agent"));
-  const row = tokenOk ? await readTokenRow(hashAccessToken(token)) : null;
+  const tokenHash = tokenOk ? hashAccessToken(token) : "";
+  const row = tokenOk ? await readTokenRow(tokenHash) : null;
   const nextPath = accessNextPath(row?.next_path);
-  const alive = accessRowAlive(row, now);
+  const revoked = Boolean(row?.revoked_at);
+  const expiresMs = row ? Date.parse(row.expires_at) : Number.NaN;
+  const expired = !Number.isFinite(expiresMs) || expiresMs <= now.getTime();
+  const openCount = row ? row.open_count : null;
   const customer = row?.customer_id ? await loadCustomer(row.customer_id) : null;
+  const dead = () => html(accessDeadMarkup(tokenOk ? token : null), 410);
+  const previewGate = accessLinkGate({
+    tokenOk: tokenOk && Boolean(customer),
+    alive: Boolean(row) && !expired,
+    revoked,
+    openCount,
+    openRequested,
+    previewBot,
+    sessionEmail: null,
+    accountEmail: customer?.email,
+  });
   if (!openRequested || previewBot) {
-    return html(tokenOk && alive && customer ? accessPreviewMarkup() : accessDeadMarkup(), tokenOk && alive && customer ? 200 : 410);
+    return html(previewGate === "preview" ? accessPreviewMarkup() : accessDeadMarkup(tokenOk ? token : null), previewGate === "preview" ? 200 : 410);
   }
-  if (!tokenOk || !alive || !customer) return html(accessDeadMarkup(), 410);
+  if (!tokenOk || !row || !customer || revoked) return dead();
 
   const response = NextResponse.redirect(new URL("/mon-compte", origin), 303);
   response.headers.set("Cache-Control", "private, no-store");
@@ -158,7 +227,9 @@ export async function openAccessToken(request: Request, rawToken: string, opts?:
   }
   const gate = accessLinkGate({
     tokenOk: true,
-    alive: true,
+    alive: !expired,
+    revoked: false,
+    openCount,
     openRequested: true,
     previewBot: false,
     sessionEmail: existing?.email,
@@ -169,17 +240,36 @@ export async function openAccessToken(request: Request, rawToken: string, opts?:
     response.headers.set("Location", new URL(destinationFor(existing, nextPath), origin).toString());
     return response;
   }
+  if (gate !== "open") return dead();
 
-  const tokenHash = hashAccessToken(token);
-  const claimed = await claimToken(tokenHash, now);
-  if (!claimed) return html(accessDeadMarkup(), 410);
+  let claimedCount = openCount;
+  let claimed = await claimToken(tokenHash, now, openCount);
+  if (!claimed && openCount !== null) {
+    const again = await readTokenRow(tokenHash);
+    const retryCount = again ? again.open_count : null;
+    const retry = accessLinkGate({
+      tokenOk: true,
+      alive: Boolean(again) && Date.parse(again?.expires_at || "") > Date.now(),
+      revoked: Boolean(again?.revoked_at),
+      openCount: retryCount,
+      openRequested: true,
+      previewBot: false,
+      sessionEmail: null,
+      accountEmail: customer.email,
+    });
+    if (retry === "open") {
+      claimed = await claimToken(tokenHash, now, retryCount);
+      claimedCount = retryCount;
+    }
+  }
+  if (!claimed) return dead();
 
   const admin = createServiceClient();
   const { data: userWrap } = await admin.auth.admin.getUserById(customer.auth_user_id);
   const account = userWrap.user;
   if (!account) {
-    await releaseToken(claimed.id);
-    return html(accessDeadMarkup(), 410);
+    await releaseToken(claimed.id, claimedCount);
+    return dead();
   }
   const mustSet = mustSetPassword(account);
   const otp = accessOtpType(mustSet);
@@ -190,21 +280,21 @@ export async function openAccessToken(request: Request, rawToken: string, opts?:
   const hashed = generated.data?.properties?.hashed_token || "";
   if (generated.error || !hashed) {
     console.error("[acces] session indisponible");
-    await releaseToken(claimed.id);
-    return html(accessDeadMarkup(), 410);
+    await releaseToken(claimed.id, claimedCount);
+    return dead();
   }
   const verified = await supabase.auth.verifyOtp({ token_hash: hashed, type: otp as EmailOtpType });
   const user = verified.data.user ?? null;
   if (verified.error || !user) {
     console.error("[acces] vérification refusée");
-    await releaseToken(claimed.id);
-    return html(accessDeadMarkup(), 410);
+    await releaseToken(claimed.id, claimedCount);
+    return dead();
   }
 
   if ((await getStaffForUser(user.id)) || (await isStaffAccount(admin, user.id))) {
     await supabase.auth.signOut({ scope: "local" });
     await admin.from("crm_access_resend_tokens").update({ revoked_at: now.toISOString() }).eq("id", claimed.id);
-    const refusal = html(accessDeadMarkup(), 403);
+    const refusal = html(accessDeadMarkup(token), 403);
     for (const cookie of response.cookies.getAll()) refusal.cookies.set(cookie);
     return refusal;
   }
