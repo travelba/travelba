@@ -463,6 +463,8 @@ test("mcp tools stay unique, named, and under the cap", () => {
   assert.equal(invite?.signedUrl, undefined);
   assert.match(invite?.description || "", /même flux/);
   assert.match(invite?.description || "", /n’est pas renvoyé/);
+  assert.match(invite?.description || "", /canal/);
+  assert.match(invite?.description || "", /WhatsApp seul/);
   assert.match(MCP_TOOLS.find((tool) => tool.name === "modifier_hotel")?.description || "", /prix de vente/);
   assert.match(MCP_TOOLS.find((tool) => tool.name === "modifier_hotel")?.description || "", /MAD/);
   assert.match(MCP_TOOLS.find((tool) => tool.name === "reservation_little_emperors")?.description || "", /déjà rattachée/);

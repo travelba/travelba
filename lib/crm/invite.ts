@@ -1,3 +1,4 @@
+import type { SupabaseClient } from "@supabase/supabase-js";
 import { Resend } from "resend";
 import { createServiceClient } from "@/lib/supabase/admin";
 import { siteConfig } from "@/lib/site";
@@ -7,14 +8,22 @@ import { inviteClientMail } from "@/lib/crm/client-mails";
 import {
   connexionMessage,
   greetingForWhatsapp,
-  inviteWhatsappNotice,
+  inviteDeliveryNotice,
   sendConnexionWhatsapp,
+  whatsappAddress,
   type WhatsappSendResult,
 } from "@/lib/crm/whatsapp";
-import { createEntryLink, setEntryLinkChannel } from "@/lib/crm/entry-link";
+import { createEntryLink, setEntryLinkChannel, type EntryChannel } from "@/lib/crm/entry-link";
 import { tokenMailCc } from "@/lib/crm/outbound-mail";
 import { sendAgencyAccessNotice } from "@/lib/crm/access-notice";
 import { productionOnlySecret } from "@/lib/crm/preview-secrets";
+import {
+  clientFacingEmail,
+  planInviteChannels,
+  portalAuthEmail,
+  redactPortalAuthEmail,
+  type InviteCanal,
+} from "@/lib/crm/invite-channel";
 
 export type PortalAccess = {
   status: "none" | "invited" | "ready";
@@ -94,13 +103,43 @@ export async function getPortalAccess(customer: CrmCustomer): Promise<PortalAcce
   }
 }
 
+export type InviteRuntime = {
+  admin?: SupabaseClient;
+  sendEmail?: (customer: CrmCustomer, link: string, origin: string) => Promise<boolean>;
+  sendWhatsapp?: (input: {
+    phone: string | null | undefined;
+    firstName: string | null | undefined;
+    link: string;
+  }) => Promise<WhatsappSendResult>;
+  createLink?: typeof createEntryLink;
+  setChannel?: typeof setEntryLinkChannel;
+};
+
+export type InviteOptions = {
+  /** Absent : e-mail et WhatsApp si la fiche a un e-mail ; WhatsApp seul sinon. */
+  canal?: InviteCanal | null;
+  runtime?: InviteRuntime;
+};
+
+function inviteFailure(message: string): never {
+  throw new Error(redactPortalAuthEmail(message || "Impossible de générer l’invitation"));
+}
+
 export async function inviteCustomer(
   customer: CrmCustomer,
-  origin: string
+  origin: string,
+  options?: InviteOptions
 ): Promise<InviteResult> {
-  const admin = createServiceClient();
-  const email = (customer.email || "").trim().toLowerCase();
-  if (!email) throw new Error("Cette fiche n'a pas d'e-mail.");
+  const plan = planInviteChannels({
+    email: customer.email,
+    phone: customer.phone,
+    canal: options?.canal ?? null,
+  });
+  if (plan.erreur) throw new Error(plan.erreur);
+  const admin = options?.runtime?.admin ?? createServiceClient();
+  const ficheEmail = clientFacingEmail(customer.email);
+  const authEmail = plan.identite === "interne" ? portalAuthEmail(customer.id) : ficheEmail;
+  if (!authEmail) inviteFailure("Cette fiche n'a pas d'e-mail.");
   const metadata = {
     first_name: customer.first_name,
     last_name: customer.last_name,
@@ -110,7 +149,7 @@ export async function inviteCustomer(
   let linkType: "invite" | "recovery" = "invite";
   let generated = await admin.auth.admin.generateLink({
     type: "invite",
-    email,
+    email: authEmail,
     options: { data: metadata },
   });
 
@@ -118,12 +157,12 @@ export async function inviteCustomer(
     linkType = "recovery";
     generated = await admin.auth.admin.generateLink({
       type: "recovery",
-      email,
+      email: authEmail,
     });
   }
 
   if (generated.error || !generated.data?.user || !generated.data.properties?.hashed_token) {
-    throw new Error(generated.error?.message || "Impossible de générer l’invitation");
+    inviteFailure(generated.error?.message || "Impossible de générer l’invitation");
   }
 
   const authUser = generated.data.user;
@@ -135,7 +174,7 @@ export async function inviteCustomer(
     user_metadata: { ...authUser.user_metadata, ...metadata },
     app_metadata: { ...currentMeta, must_set_password: true, crm_role: "client" },
   });
-  if (metaError) throw new Error(metaError.message);
+  if (metaError) inviteFailure(metaError.message);
 
   let linked = customer;
   if (customer.auth_user_id !== authUser.id) {
@@ -145,61 +184,73 @@ export async function inviteCustomer(
       .eq("id", customer.id)
       .select("*")
       .single();
-    if (linkError) throw new Error(linkError.message);
+    if (linkError) inviteFailure(linkError.message);
     linked = updated as CrmCustomer;
+    if (plan.identite === "interne") linked = { ...linked, email: customer.email };
   }
 
-  const link = await createEntryLink(admin, origin, {
+  const runtime = options?.runtime;
+  const initialChannel: EntryChannel = plan.email ? "email" : "whatsapp";
+  const link = await (runtime?.createLink ?? createEntryLink)(admin, origin, {
     tokenHash: hashedToken,
     otpType: linkType,
     nextPath: SET_PASSWORD_PATH,
-    email,
-    channel: "email",
+    email: authEmail,
+    channel: initialChannel,
   });
-  let whatsapp: WhatsappSendResult = { ok: false, reason: "rejected" };
-  try {
-    await admin
-      .from("crm_customers")
-      .update({ whatsapp_opt_in_at: new Date().toISOString() })
-      .eq("id", linked.id)
-      .is("whatsapp_opt_in_at", null);
-    whatsapp = await sendConnexionWhatsapp({
-      phone: linked.phone,
-      firstName: linked.first_name,
-      link,
-    });
-    // Parti par WhatsApp : l’ouverture du lien vaudra opt-in (le client a bien reçu le message).
-    if (whatsapp.ok) await setEntryLinkChannel(admin, link, "whatsapp");
-    if (!whatsapp.ok && whatsapp.reason === "not_configured") {
-      console.info("[invite] TWILIO_CONTENT_CONNEXION absente — WhatsApp non envoyé");
-    }
-    if (whatsapp.ok || (!whatsapp.ok && whatsapp.reason === "rejected")) {
-      const { error: logError } = await admin.from("crm_whatsapp_messages").insert({
-        customer_id: linked.id,
-        direction: "outbound",
-        template_key: "connexion",
-        body: connexionMessage(greetingForWhatsapp(linked.first_name) || ""),
-        twilio_sid: whatsapp.ok ? whatsapp.sid : null,
-        status: whatsapp.ok ? "sent" : "failed",
-        error: whatsapp.ok ? null : whatsapp.detail || whatsapp.reason,
+  let whatsapp: WhatsappSendResult | null = null;
+  if (plan.whatsapp) {
+    try {
+      await admin
+        .from("crm_customers")
+        .update({ whatsapp_opt_in_at: new Date().toISOString() })
+        .eq("id", linked.id)
+        .is("whatsapp_opt_in_at", null);
+      whatsapp = await (runtime?.sendWhatsapp ?? sendConnexionWhatsapp)({
+        phone: linked.phone,
+        firstName: linked.first_name,
+        link,
       });
-      if (logError) console.error("[invite] journal WhatsApp:", logError.message);
+      // Parti par WhatsApp : l’ouverture du lien vaudra opt-in (le client a bien reçu le message).
+      if (whatsapp.ok && initialChannel !== "whatsapp") {
+        await (runtime?.setChannel ?? setEntryLinkChannel)(admin, link, "whatsapp");
+      }
+      if (!whatsapp.ok && whatsapp.reason === "not_configured") {
+        console.info("[invite] TWILIO_CONTENT_CONNEXION absente — WhatsApp non envoyé");
+      }
+      if (whatsapp.ok || (!whatsapp.ok && whatsapp.reason === "rejected")) {
+        const { error: logError } = await admin.from("crm_whatsapp_messages").insert({
+          customer_id: linked.id,
+          direction: "outbound",
+          template_key: "connexion",
+          body: connexionMessage(greetingForWhatsapp(linked.first_name) || ""),
+          twilio_sid: whatsapp.ok ? whatsapp.sid : null,
+          status: whatsapp.ok ? "sent" : "failed",
+          error: whatsapp.ok ? null : whatsapp.detail || whatsapp.reason,
+        });
+        if (logError) console.error("[invite] journal WhatsApp:", logError.message);
+      }
+    } catch (err) {
+      console.error("[invite] WhatsApp:", err instanceof Error ? redactPortalAuthEmail(err.message) : "échec");
+      whatsapp = { ok: false, reason: "rejected" };
     }
-  } catch (err) {
-    console.error("[invite] WhatsApp:", err instanceof Error ? err.message : "échec");
-    whatsapp = { ok: false, reason: "rejected" };
+  } else if (plan.email && options?.canal == null && !whatsappAddress(linked.phone)) {
+    whatsapp = { ok: false, reason: "no_phone" };
   }
   let delivered = false;
-  try {
-    delivered = await sendInviteEmail(linked, link, origin);
-  } catch (err) {
-    console.error("[invite] e-mail:", err instanceof Error ? err.message : "échec");
+  if (plan.email) {
+    try {
+      delivered = await (runtime?.sendEmail ?? sendInviteEmail)(linked, link, origin);
+    } catch (err) {
+      console.error("[invite] e-mail:", err instanceof Error ? redactPortalAuthEmail(err.message) : "échec");
+    }
   }
+  const reported: WhatsappSendResult = whatsapp ?? { ok: false, reason: "no_phone" };
   return {
     customer: linked,
     delivered,
     link,
-    whatsapp,
-    notice: inviteWhatsappNotice(whatsapp),
+    whatsapp: reported,
+    notice: inviteDeliveryNotice({ emailSent: delivered, whatsapp }),
   };
 }

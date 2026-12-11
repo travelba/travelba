@@ -3,7 +3,7 @@ import { createServiceClient } from "@/lib/supabase/admin";
 import { recordAgencyJournal } from "./agency-log";
 import { RATE_LIMITED_MESSAGE, rateLimit, rateLimitKey } from "./rate-limit";
 import { resolveAgencyContentSid } from "./agency-templates-arm";
-import { sendContentTemplate, twilioReady, whatsappAddress } from "./whatsapp";
+import { sendContentTemplate, twilioReady } from "./whatsapp";
 import {
   ACCESS_HOME_PATH,
   ACCESS_TEMPLATE_ENV,
@@ -13,6 +13,7 @@ import {
   deliverAccessResend,
   type AccessJournalRow,
 } from "./access-resend";
+import { accessLoginEmail, accessResendRefusal } from "./invite-channel";
 import {
   HOTEL_OPTION_NEXT_PATH,
   HOTEL_OPTION_TEMPLATE_ENV,
@@ -34,6 +35,19 @@ export type AccessSendResult = {
 
 function refused(message: string, code: string, httpStatus: number): AccessSendResult {
   return { ok: false, statut: "refused", code, message, sid: null, httpStatus };
+}
+
+/** E-mail de la fiche, ou celui du compte Auth quand la fiche n’en a pas. */
+async function loginEmailOf(
+  admin: ReturnType<typeof createServiceClient>,
+  customer: { email?: string | null; auth_user_id?: string | null }
+) {
+  const fiche = accessLoginEmail(customer.email, null);
+  if (fiche) return fiche;
+  if (!customer.auth_user_id) return null;
+  const { data, error } = await admin.auth.admin.getUserById(customer.auth_user_id);
+  if (error) return null;
+  return accessLoginEmail(customer.email, data.user?.email ?? null);
 }
 
 /**
@@ -102,7 +116,6 @@ async function sendAccessLink(
   }
   if (!customer?.id) return refused("Client introuvable.", "not_found", 404);
   if (!customer.auth_user_id) return refused("Invitez d’abord ce client.", "no_auth", 409);
-  if (!customer.email?.trim()) return refused("Ce client n’a pas d’e-mail.", "no_email", 409);
 
   const { data: staffRow, error: staffError } = await admin
     .from("crm_staff")
@@ -114,19 +127,17 @@ async function sendAccessLink(
     return refused("La fiche n’a pas pu être lue.", "read", 502);
   }
   if (staffRow) return refused("Réservé à un client.", "staff", 403);
-  if (hotel && customer.hotel_booking_enabled !== true) {
-    return refused("Activez d’abord l’accès Hôtels. Rien n’a été envoyé.", "disabled", 409);
-  }
 
-  const to = whatsappAddress(customer.phone);
-  if (!to) {
-    return refused(
-      hotel
-        ? "Ajoutez un téléphone à la fiche : l’annonce part par WhatsApp."
-        : "Ajoutez un téléphone à la fiche : les accès partent par WhatsApp.",
-      "no_phone",
-      409
-    );
+  const loginEmail = await loginEmailOf(admin, customer);
+  const block = accessResendRefusal({
+    authUserId: customer.auth_user_id,
+    loginEmail,
+    phone: customer.phone,
+    hotel,
+    hotelEnabled: customer.hotel_booking_enabled === true,
+  });
+  if (block || !loginEmail) {
+    return refused(block?.message || "Ce client n’a pas d’e-mail.", block?.code || "no_email", block?.httpStatus || 409);
   }
 
   const templateEnv = hotel ? HOTEL_OPTION_TEMPLATE_ENV : ACCESS_TEMPLATE_ENV;
@@ -161,7 +172,7 @@ async function sendAccessLink(
   const result = await deliverAccessResend(
     {
       customerId: customer.id,
-      email: customer.email,
+      email: loginEmail,
       firstName: customer.first_name,
       phone,
       token,
@@ -170,7 +181,7 @@ async function sendAccessLink(
       nextPath,
       body: hotel ? hotelOptionTemplatePreview(customer.first_name) : accessTemplatePreview(customer.first_name),
       variables: hotel
-        ? hotelOptionContentVariables(customer.first_name, customer.email, token)
+        ? hotelOptionContentVariables(customer.first_name, loginEmail, token)
         : undefined,
       failSummary: hotel
         ? `Échec de l’annonce Hôtels par WhatsApp (${input.actor}).`
