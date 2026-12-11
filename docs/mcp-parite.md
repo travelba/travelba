@@ -51,7 +51,7 @@ Légende : **couvert** = le geste admin a déjà un outil. **ajouté** = outil d
 | Cacher le carnet | `cacher_carnet` — ajouté |
 | Archiver / rouvrir / dupliquer | `archiver_dossier`, `restaurer_dossier`, `dupliquer_dossier` — ajouté |
 | Supprimer un dossier créé par erreur | `supprimer_dossier` — ajouté. `dossier_id` ou `reference`, `confirmer` true. Retire le relevé, `crm_hotel_direct_stays` et `crm_le_bookings`. Refus si la carte Pliant n’est pas gelée. |
-| Voyageurs du dossier | `ajouter_voyageur`, `modifier_voyageur`, `retirer_voyageur`, `fusionner_compagnon` — couvert |
+| Voyageurs du dossier | `ajouter_voyageur`, `modifier_voyageur`, `retirer_voyageur`, `fusionner_compagnon` — couvert. `modifier_voyageur` corrige aussi un voyageur sans compagnon (prénoms, nom, naissance, lieu, sexe, nationalité, passeport). Les cartes hôtel et vol suivent. `rattacher_fiche` l’ajoute à la fiche : un homonyme est cité, pas fusionné |
 | Changer le client du dossier | `changer_client_dossier` — ajouté. Sans `confirmer`, aperçu. Crée la fiche si besoin, sans invitation. Voyageurs qui sont l’ancien client, grand livre, paiements et payeur de ce dossier suivent. Aucun message. |
 | Vol, hôtel, accueil VIP | `ajouter_vol`, `modifier_vol`, `ajouter_hotel`, `modifier_hotel`, `ajouter_accueil_vip` — couvert |
 | Rechercher les infos d’une carte hôtel | `enrichir_hotel` (`carte_id`) — ajouté. Fiche réutilisable, seulement les champs vides. À vérifier. La visibilité ne change pas. Aucun message. `fiche_hotel` lit cette fiche. `corriger_fiche_hotel` corrige l’e-mail et le téléphone par rôle et, avec `valider` true, passe la fiche en Vérifiée comme le bouton Valider |
