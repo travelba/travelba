@@ -30,6 +30,7 @@ test("la sidebar rend les cinq entrées, Réglages, l’entrée active et les ba
   assert.match(html, /href="\/admin\/reservations"/);
   assert.match(html, /href="\/admin\/reservations\?vue=formalites"/);
   assert.match(html, /href="\/admin\/reservations\?vue=services"/);
+  assert.match(html, /href="\/admin\/reservations\?vue=controle"/);
   assert.match(html, /href="\/admin\/clients\?filtre=echeance"/);
   assert.match(html, /<a(?=[^>]*target="_blank")[^>]*href="\/exemple"/);
   assert.match(html, /aria-expanded="false"[^>]*aria-controls="admin-nav-reglages"/);

@@ -4,6 +4,7 @@ import { redirect } from "next/navigation";
 import { BookingsFilters } from "@/components/admin/BookingsFilters";
 import { BookingsTable } from "@/components/admin/BookingsTable";
 import { ReservationWeek, ReservationsViewToggle } from "@/components/admin/ReservationWeek";
+import { CoherenceList } from "@/components/admin/CoherencePanel";
 import { FormalitesPanel } from "@/components/admin/dossiers/FormalitesPanel";
 import { ServicesPanel } from "@/components/admin/dossiers/ServicesPanel";
 import { PageEyebrow, PageTitle } from "@/components/crm/ui";
@@ -40,6 +41,9 @@ import { reservationWeek } from "@/lib/crm/reservation-week";
 import { stayToday } from "@/lib/crm/stay-moment";
 import { loadAssignableColleagues, ownerLabelsFor } from "@/lib/crm/dossier-responsables";
 import { bookingMatchesOwner, chargeSelectOptions, ownerFilterParam, parseOwnerFilter } from "@/lib/crm/owner-filter";
+import { staffAllows } from "@/lib/crm/agency-guard";
+import { COHERENCE_LIST_DAYS, loadDepartureCoherence } from "@/lib/crm/coherence-load";
+import { compareCoherenceReports, recount } from "@/lib/crm/coherence";
 import { createServiceClient } from "@/lib/supabase/admin";
 
 type Props = {
@@ -83,15 +87,44 @@ export default async function AdminReservationsPage({ searchParams }: Props) {
   const today = stayToday();
   const { supabase, staff } = await requireStaffPage();
 
-  if (view === "formalites" || view === "services") {
+  if (view === "formalites" || view === "services" || view === "controle") {
+    let coherence: Awaited<ReturnType<typeof loadDepartureCoherence>> | null = null;
+    let coherenceIndisponible = false;
+    if (view === "controle") {
+      try {
+        const montants = await staffAllows(staff, "view_margins");
+        const loaded = await loadDepartureCoherence(COHERENCE_LIST_DAYS);
+        coherence = {
+          ...loaded,
+          reports: loaded.reports
+            .map((report) => recount(report, montants))
+            .filter((report) => report.findings.length > 0)
+            .sort(compareCoherenceReports),
+        };
+      } catch {
+        coherenceIndisponible = true;
+        coherence = { jours: COHERENCE_LIST_DAYS, tronque: false, reports: [] };
+      }
+    }
     return (
       <div>
         <PageEyebrow>Espace agence</PageEyebrow>
         <PageTitle title="Dossiers" subtitle={DOSSIERS_VIEW_HELP[view]} actions={NEW_BOOKING_ACTION} />
         <div className="mt-6 space-y-6">
           <ReservationsViewToggle active={view} listeHref={listHref("/admin/reservations", { vue: "liste" })} />
-          <h2 className="sr-only">{view === "formalites" ? "Formalités" : "Services à confirmer"}</h2>
-          {view === "formalites" ? <FormalitesPanel supabase={supabase} /> : <ServicesPanel supabase={supabase} />}
+          <h2 className="sr-only">
+            {view === "formalites" ? "Formalités" : view === "services" ? "Services à confirmer" : "Contrôle"}
+          </h2>
+          {view === "formalites" ? <FormalitesPanel supabase={supabase} /> : null}
+          {view === "services" ? <ServicesPanel supabase={supabase} /> : null}
+          {view === "controle" && coherence ? (
+            <CoherenceList
+              reports={coherence.reports}
+              jours={coherence.jours}
+              tronque={coherence.tronque}
+              indisponible={coherenceIndisponible}
+            />
+          ) : null}
         </div>
       </div>
     );

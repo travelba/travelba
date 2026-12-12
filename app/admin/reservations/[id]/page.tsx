@@ -2,8 +2,12 @@ import { after } from "next/server";
 import { notFound } from "next/navigation";
 import { Suspense } from "react";
 import { BookingEditor } from "@/components/admin/BookingEditor";
+import { CoherenceBlock } from "@/components/admin/CoherencePanel";
 import { DossierPliantBalance } from "@/components/admin/DossierPliantBalance";
+import { staffAllows } from "@/lib/crm/agency-guard";
 import { loadAdminBookingGate } from "@/lib/crm/admin-booking-gate";
+import { recount } from "@/lib/crm/coherence";
+import { loadBookingCoherence } from "@/lib/crm/coherence-load";
 import { listCustomerTwins } from "@/lib/crm/customer-twins";
 import { loadSepaScheduleViews } from "@/lib/crm/sepa-schedule";
 import { createServiceClient } from "@/lib/supabase/admin";
@@ -64,12 +68,19 @@ export default async function AdminBookingPage({ params, searchParams }: Props) 
       }
     : null;
 
-  const [twinList, discountMap, sepaSchedules] = await Promise.all([
+  const [twinList, discountMap, sepaSchedules, coherence] = await Promise.all([
     listCustomerTwins(createServiceClient(), booking.customer_id).catch(() => []),
     loadDiscountLines([booking.id]).catch(() => null),
     loadSepaScheduleViews(createServiceClient(), {
       customerId: booking.billing_customer_id || booking.customer_id,
     }),
+    loadBookingCoherence(booking.id)
+      .then(async (report) => {
+        if (!report) return null;
+        const montants = await staffAllows(gate.staff, "view_margins");
+        return recount(report, montants);
+      })
+      .catch(() => null),
   ]);
   const twinNames = twinList.map((twin) => twin.nom);
   const discounts: DiscountLine[] | null = discountMap ? discountMap.get(booking.id) || [] : null;
@@ -84,6 +95,7 @@ export default async function AdminBookingPage({ params, searchParams }: Props) 
         value ? { ...value, revision: shell.argentStamp, layer: 1 } : null
       )}
       sepaSchedules={sepaSchedules}
+      coherence={<CoherenceBlock report={coherence} />}
       pliantBalance={
         <Suspense fallback={<p className="rounded-3xl bg-[#faf9f6] px-5 py-4 text-sm text-muted">Solde Pliant…</p>}>
           <DossierPliantBalance />

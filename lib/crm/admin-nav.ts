@@ -96,6 +96,7 @@ export function adminNavGroups(input: {
         { href: "/admin/restaurants", label: "Restaurants", icon: "restaurant" },
         { href: `${ADMIN_ROUTES.dossiers}?vue=formalites`, label: "Formalités", icon: "shield_check" },
         { href: `${ADMIN_ROUTES.dossiers}?vue=services`, label: "Services à confirmer", icon: "headset" },
+        { href: `${ADMIN_ROUTES.dossiers}?vue=controle`, label: "Contrôle", icon: "task_alt" },
         { href: "/admin/ratehawk", label: "Ratehawk", icon: "hotel" },
         ...(input.unifiedHotelSearch
           ? [

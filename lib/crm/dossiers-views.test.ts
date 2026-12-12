@@ -7,11 +7,11 @@ import { DOSSIERS_VIEW_LABELS, DOSSIERS_VIEWS, dossiersHref, dossiersViewFromPar
 
 const root = join(dirname(fileURLToPath(import.meta.url)), "../..");
 
-test("Dossiers a quatre vues : La semaine, Liste, Formalités, Services à confirmer", () => {
-  assert.deepEqual([...DOSSIERS_VIEWS], ["semaine", "liste", "formalites", "services"]);
+test("Dossiers a cinq vues : La semaine, Liste, Formalités, Services à confirmer, Contrôle", () => {
+  assert.deepEqual([...DOSSIERS_VIEWS], ["semaine", "liste", "formalites", "services", "controle"]);
   assert.deepEqual(
     DOSSIERS_VIEWS.map((view) => DOSSIERS_VIEW_LABELS[view]),
-    ["La semaine", "Liste", "Formalités", "Services à confirmer"]
+    ["La semaine", "Liste", "Formalités", "Services à confirmer", "Contrôle"]
   );
   assert.equal(dossiersViewFromParam(undefined), "semaine");
   assert.equal(dossiersViewFromParam("liste"), "liste");
@@ -19,6 +19,8 @@ test("Dossiers a quatre vues : La semaine, Liste, Formalités, Services à confi
   assert.equal(dossiersViewFromParam("ailleurs"), "semaine");
   assert.equal(dossiersHref("semaine"), "/admin/reservations");
   assert.equal(dossiersHref("services"), "/admin/reservations?vue=services");
+  assert.equal(dossiersHref("controle"), "/admin/reservations?vue=controle");
+  assert.equal(dossiersViewFromParam("controle"), "controle");
 });
 
 test("les anciennes pages Formalités et Services redirigent vers la vue de Dossiers", () => {
