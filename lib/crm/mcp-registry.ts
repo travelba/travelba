@@ -59,6 +59,7 @@ import { inviteClientAccess, setCompanyRole, updateCompanionIdentity, updateHold
 import { creerSocietePartagee, gererSocietePartagee } from "@/lib/crm/shared-company-mcp";
 import { updateVoyageur } from "@/lib/crm/traveler-update";
 import { setSpouseTravelWhatsapp } from "@/lib/crm/travel-whatsapp-toggle";
+import { readControleCoherence } from "@/lib/crm/coherence-load";
 import { readReservationLittleEmperors } from "@/lib/crm/mcp-le";
 import { importLittleEmperorsFromMcp } from "@/lib/crm/le-import";
 import { moveReservationFromMcp, moveStepFromMcp } from "@/lib/crm/le-reattach";
@@ -180,7 +181,7 @@ import { societeDepense } from "@/lib/crm/mcp-expense-company";
 import { attachPostedCredit, payerKindFromInput } from "@/lib/crm/attach-credit";
 
 /** Plafond = nombre d’outils. Le relever dans le même changement qu’un outil nouveau. */
-export const MCP_TOOL_CAP = 186;
+export const MCP_TOOL_CAP = 187;
 
 async function attachCreditFromRegistry(args: Record<string, unknown>) {
   const id = [args.id, args.mouvement_id].find((value) => typeof value === "string" && value.trim());
@@ -465,6 +466,22 @@ export const MCP_TOOLS: ToolDef[] = [
       reference: z.string().trim().max(80).optional().describe("Référence du dossier"),
     },
     run: (args: ToolArgs) => readFicheDossier({ id: str(args, "id"), reference: str(args, "reference") }),
+  },
+  {
+    name: "controle_coherence",
+    description:
+      "Contrôle de cohérence d’un dossier, ou des départs d’aujourd’hui jusqu’à J+N (jours, défaut 2, 30 au plus). Critique ou à vérifier : dates, statuts, PNR et confirmations, doublons, voyageurs, passeports (retour, et retour + 6 mois hors Schengen), cartes, total, marge, coûts, encours du client et dépenses non rapprochées. Le nom de jeune fille et le nom d’épouse, un deuxième prénom en plus ou en moins, et le retour d’un aller-retour au même PNR à 0 ne sont pas des anomalies. Lecture groupée, jamais la comptabilité un dossier à la fois. id, reference ou jours. Lecture seule. Pas de numéro de passeport ni de carte.",
+    input: {
+      id,
+      reference: z.string().trim().max(80).optional().describe("Référence du dossier"),
+      jours: z.number().int().min(0).max(30).optional().describe("Sans dossier : départs jusqu’à J+N. Défaut 2."),
+    },
+    run: (args: ToolArgs) =>
+      readControleCoherence({
+        id: str(args, "id"),
+        reference: str(args, "reference"),
+        jours: typeof args.jours === "number" ? args.jours : undefined,
+      }),
   },
   {
     name: "passeport_voyageur",

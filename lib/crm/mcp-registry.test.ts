@@ -8,6 +8,7 @@ const EXPECTED = [
   "fiche_client",
   "chercher_dossiers",
   "fiche_dossier",
+  "controle_coherence",
   "passeport_voyageur",
   "scan_passeport",
   "formalites",

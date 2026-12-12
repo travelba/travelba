@@ -45,6 +45,7 @@ Légende : **couvert** = le geste admin a déjà un outil. **ajouté** = outil d
 | --- | --- |
 | Créer un séjour caché | `creer_dossier` — couvert |
 | Titre, dates, notes, société, couverture, statut | `mettre_a_jour_dossier` — couvert. `statut` : non_visible, visible, annule (anciens mots acceptés) |
+| Contrôle de cohérence | `controle_coherence` — ajouté. Lecture seule. Un dossier (`id` ou `reference`), ou les départs jusqu’à J+N (`jours`, défaut 2). Critique ou à vérifier. Pas de numéro de passeport ni de carte. Lectures groupées, pas la comptabilité un dossier à la fois |
 | Annuler un débit manuel | `annuler_mouvement` — couvert |
 | Fusionner deux fiches | `fusionner_clients` — couvert |
 | Montrer au client | `publier_carnet` — couvert |

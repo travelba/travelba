@@ -1,7 +1,7 @@
 import { ADMIN_ROUTES } from "./admin-nav";
 
 /** Vues de la liste Dossiers : `?vue=`. La semaine est la vue par défaut. */
-export const DOSSIERS_VIEWS = ["semaine", "liste", "formalites", "services"] as const;
+export const DOSSIERS_VIEWS = ["semaine", "liste", "formalites", "services", "controle"] as const;
 
 export type DossiersView = (typeof DOSSIERS_VIEWS)[number];
 
@@ -10,6 +10,7 @@ export const DOSSIERS_VIEW_LABELS: Record<DossiersView, string> = {
   liste: "Liste",
   formalites: "Formalités",
   services: "Services à confirmer",
+  controle: "Contrôle",
 };
 
 export const DOSSIERS_VIEW_HELP: Record<DossiersView, string> = {
@@ -17,6 +18,7 @@ export const DOSSIERS_VIEW_HELP: Record<DossiersView, string> = {
   liste: "Tous les dossiers, avec la recherche, l’état et le tri.",
   formalites: "Refus et messages qui n’ont pas abouti, ESTA et ETA encore ouverts.",
   services: "Chauffeur, accueil et enregistrement encore ouverts.",
+  controle: "Écarts sur les prochains départs. Les séjours Visible sous 48 h sont en tête.",
 };
 
 /** `?vue=formalites` → `formalites`. Inconnu ou absent → `semaine`. */

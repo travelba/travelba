@@ -357,6 +357,7 @@ export function BookingEditor({
   visaTravelerStatuses = [],
   pliantReady = false,
   pliantBalance = null,
+  coherence = null,
   sepaSchedules = [],
   shareUrl = null,
   shareCompanions = [],
@@ -436,6 +437,8 @@ export function BookingEditor({
   pliantReady?: boolean;
   /** Disponible du compte Pliant de l’agence. Null : lecture impossible, le solde reste affiché. */
   pliantBalance?: ReactNode;
+  /** Contrôle de cohérence, rendu côté serveur. */
+  coherence?: ReactNode;
   sepaSchedules?: import("@/lib/crm/sepa-tranches").SepaScheduleView[];
   shareUrl?: string | null;
   shareCompanions?: ShareCompanion[];
@@ -1875,6 +1878,7 @@ export function BookingEditor({
             ))}
           </ul>
         ) : null}
+        {coherence}
         <div className="flex min-w-0 items-end gap-4 overflow-x-auto border-b border-[var(--border)] lg:gap-6" role="tablist" aria-label="Parties du dossier">
           {tabs.map((id) => {
             const selected = tab === id;

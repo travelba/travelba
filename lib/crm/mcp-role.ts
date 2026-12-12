@@ -20,6 +20,7 @@ export const MCP_TOOL_GATES: Record<string, McpToolGate> = {
   fiche_client: "agency",
   chercher_dossiers: "agency",
   fiche_dossier: "agency",
+  controle_coherence: "agency",
   passeport_voyageur: "passport_reveal",
   scan_passeport: "passport_reveal",
   formalites: "agency",
