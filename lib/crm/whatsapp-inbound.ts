@@ -1,6 +1,11 @@
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { toE164 } from "./phone";
-import { uploadCrmFile } from "./files";
+import { removeCrmFiles, uploadCrmFile } from "./files";
+import type { PersonIdentity } from "./person-match";
+import { decidePassportIntake } from "./passport-intake";
+import type { PassportCompanion } from "./trip-documents";
+import type { CrmBookingTraveler, CrmTravelDocument } from "./types";
+import { customerDocumentStoragePath, insertTravelDocument } from "./travel-document-write";
 import { redactIngestText } from "./ingest-redact";
 import { looksLikePan } from "./pan";
 import { formParams, verifyTwilioSignature } from "./twilio-signature";
@@ -152,6 +157,20 @@ export type WhatsappStore = {
   updateStatus?(sid: string, status: string, error?: string | null): Promise<void>;
   /** Chemin de la dernière pièce enregistrée, puis oublié. */
   takePiecePath?(): string | null;
+  /**
+   * Photo déjà déposée. Enregistre le passeport lu, ou le laisse en attente.
+   * Null : ce n’est pas un passeport.
+   */
+  fileInboundPassport?(input: {
+    customerId: string;
+    phone: string;
+    bytes: Uint8Array;
+    contentType: string;
+    sourcePath: string | null;
+    identities: import("./identity").ExtractedIdentity[];
+    messageId: string | null;
+    today: string;
+  }): Promise<import("./passport-intake").PassportReply | null>;
   /** Demandes encore ouvertes, pour ne pas les oublier au tour suivant. */
   openRequests?(customerId: string): Promise<ConciergePending[]>;
   /** Voyageurs des séjours de ce client. `bookingIds` limite à l’accompagnateur. */
@@ -368,6 +387,8 @@ export async function receiveWhatsappWebhook(input: {
   typingFetch?: typeof fetch;
   /** Instant du message. Les tests figent le jeudi. */
   now?: Date;
+  /** Lecture du passeport. Défaut : l’OCR déjà utilisé par la fiche. */
+  readPassport?(bytes: Uint8Array, contentType: string, name: string): Promise<import("./identity").ExtractedIdentity[]>;
   env?: Record<string, string | undefined>;
   /** Transcription. Défaut : OpenAI, langue automatique. */
   transcribeAudio?: (input: { bytes: Uint8Array; contentType: string }) => Promise<string | null>;
@@ -482,8 +503,9 @@ export async function receiveWhatsappWebhook(input: {
   const mediaOnly = !(params.Body || "").trim() && Number.isFinite(mediaCount) && mediaCount > 0;
   const companionPiece = Boolean(companion && mediaCount > 0);
   let piece: WhatsappPieceResult | null = null;
+  let inboundFile: { bytes: Uint8Array; contentType: string } | null = null;
   if (!companionPiece && customer && mediaCount > 0 && input.store.savePiece && input.accountSid && token) {
-    piece = await storeInboundPieces({
+    const storedPiece = await storeInboundPieces({
       params,
       customerId: customer.id,
       accountSid: input.accountSid,
@@ -491,6 +513,8 @@ export async function receiveWhatsappWebhook(input: {
       fetchImpl: input.fetchImpl,
       savePiece: input.store.savePiece.bind(input.store),
     });
+    piece = storedPiece.result;
+    inboundFile = storedPiece.file;
   }
   const voice = await captureInboundVoice({
     params,
@@ -556,6 +580,27 @@ export async function receiveWhatsappWebhook(input: {
     transcript: piece === "pan" ? null : voice?.transcript || null,
   });
   if ("duplicate" in inbound) return done(200);
+
+  let passportReply: import("./passport-intake").PassportReply | null = null;
+  if (piece === "saved" && inboundFile && customer && input.store.fileInboundPassport) {
+    try {
+      const read = input.readPassport || (await import("./passport-scan")).scanPassportBytes;
+      const identities = await read(inboundFile.bytes, inboundFile.contentType, "passeport.jpg");
+      const today = (input.now ?? new Date()).toISOString().slice(0, 10);
+      passportReply = await input.store.fileInboundPassport({
+        customerId: customer.id,
+        phone: e164,
+        bytes: inboundFile.bytes,
+        contentType: inboundFile.contentType,
+        sourcePath: piecePath,
+        identities,
+        messageId: inbound.id,
+        today,
+      });
+    } catch (err) {
+      console.error("[whatsapp-concierge] passeport", err instanceof Error ? err.name : "error");
+    }
+  }
 
   const emitShadow = async (message: string) => {
     if (!input.observe || !customer) return;
@@ -686,7 +731,7 @@ export async function receiveWhatsappWebhook(input: {
     const dossier = buildConciergeDossier({ ...raw, firstName: customer.first_name });
     briefDossier = dossier;
     if (!content && hadPiece && !stopping) {
-      reply = withConciergeSignature(pieceSavedLine(lang));
+      reply = withConciergeSignature(passportReply ? passportReply[lang] || passportReply.fr : pieceSavedLine(lang));
     } else {
       const history = input.store.conversationHistory ? await input.store.conversationHistory(customer.id, e164) : [];
       prior = history
@@ -729,7 +774,7 @@ export async function receiveWhatsappWebhook(input: {
         mediaUrl = null;
       } else if (!turn.access) {
         mediaUrl = turn.cover;
-        if (hadPiece) reply = prefixSigned(reply, pieceSavedLine(replyLang));
+        if (hadPiece) reply = prefixSigned(reply, passportReply ? passportReply[replyLang] || passportReply.fr : pieceSavedLine(replyLang));
         if (phase.brief) await input.store.saveBrief?.(phase.brief, customer.id);
         if (phase.proposal) {
           await input.store.insertProposal?.({
@@ -1125,9 +1170,10 @@ async function storeInboundPieces(input: {
   authToken: string;
   fetchImpl?: typeof fetch;
   savePiece: NonNullable<WhatsappStore["savePiece"]>;
-}): Promise<WhatsappPieceResult> {
+}): Promise<{ result: WhatsappPieceResult; file: { bytes: Uint8Array; contentType: string } | null }> {
   const count = Math.min(Number(input.params.NumMedia || "0") || 0, 5);
   let result: WhatsappPieceResult = "skipped";
+  let kept: { bytes: Uint8Array; contentType: string } | null = null;
   for (let i = 0; i < count; i += 1) {
     const url = input.params[`MediaUrl${i}`] || "";
     if (!url) continue;
@@ -1140,16 +1186,19 @@ async function storeInboundPieces(input: {
       fetchImpl: input.fetchImpl,
     });
     if (!file) continue;
-    if (bytesContainPan(file.bytes)) return "pan";
+    if (bytesContainPan(file.bytes)) return { result: "pan", file: null };
     const saved = await input.savePiece({
       customerId: input.customerId,
       bytes: file.bytes,
       contentType: file.contentType,
     });
-    if (saved === "pan") return "pan";
-    if (saved === "saved") result = "saved";
+    if (saved === "pan") return { result: "pan", file: null };
+    if (saved === "saved") {
+      result = "saved";
+      kept = file;
+    }
   }
-  return result;
+  return { result, file: kept };
 }
 
 type PartyCompanion = {
@@ -1800,6 +1849,89 @@ export function createWhatsappSupabaseStore(admin: SupabaseClient): WhatsappStor
       );
       if (error) throw error;
       return "saved";
+    },
+    async fileInboundPassport({ customerId, phone, bytes, contentType, sourcePath, identities, messageId, today }) {
+      const [{ data: holder }, { data: companions }, { data: docs }, { data: bookings }] = await Promise.all([
+        admin.from("crm_customers").select("first_name, last_name, usage_name, birth_date").eq("id", customerId).maybeSingle(),
+        admin.from("crm_travel_companions").select("id, first_name, last_name, usage_name, birth_date").eq("customer_id", customerId),
+        admin.from("crm_travel_documents").select("*").eq("customer_id", customerId),
+        admin.from("crm_bookings").select("id, end_date, start_date").eq("customer_id", customerId).is("archived_at", null),
+      ]);
+      const ids = ((bookings || []) as { id: string }[]).map((row) => row.id);
+      const travelers = ids.length
+        ? (await admin.from("crm_booking_travelers").select("*").in("booking_id", ids)).data
+        : [];
+      const filing = decidePassportIntake({
+        identities,
+        travelers: (travelers || []) as CrmBookingTraveler[],
+        holder: (holder || null) as PersonIdentity | null,
+        companions: (companions || []) as PassportCompanion[],
+        documents: (docs || []) as CrmTravelDocument[],
+        today,
+        stays: (bookings || []) as { id: string; end_date?: string | null; start_date?: string | null }[],
+      });
+      if (filing.outcome === "ignored" || !filing.identity) return null;
+      if (filing.outcome !== "already") {
+        const path = customerDocumentStoragePath(customerId, "passeport.jpg");
+        await uploadCrmFile(path, Buffer.from(bytes), contentType || "image/jpeg");
+        await insertTravelDocument(admin, {
+          customerId,
+          companionId: filing.companionId,
+          bookingId: filing.bookingId,
+          travelerId: filing.travelerId,
+          docType: "passport",
+          number: filing.identity.number,
+          issuingCountry: filing.identity.issuing_country,
+          issuedOn: filing.identity.issued_on,
+          expiresOn: filing.identity.expires_on,
+          placeOfBirth: filing.identity.place_of_birth,
+          authority: filing.identity.authority,
+          personalNumber: filing.identity.personal_number,
+          first_name: filing.identity.first_name,
+          last_name: filing.identity.last_name,
+          usage_name: filing.identity.usage_name,
+          birth_date: filing.identity.birth_date,
+          nationality: filing.identity.nationality,
+          sex: filing.identity.sex,
+          storagePath: path,
+          fileName: "passeport.jpg",
+          mimeType: contentType || "image/jpeg",
+          replacePrevious: false,
+          formalities: filing.outcome === "attached",
+          needsReview: filing.needsReview,
+          reviewReason: filing.reviewReason,
+        });
+      }
+      if (sourcePath) {
+        await admin.from("crm_travel_documents").delete().eq("customer_id", customerId).eq("storage_path", sourcePath).eq("doc_type", "other");
+        await removeCrmFiles([sourcePath]);
+      }
+      if (filing.agencyNote && filing.journalBookingId) {
+        const { error } = await admin.from("crm_agency_journal").insert({
+          staff_id: null,
+          action: "update",
+          entity_type: "dossier",
+          entity_id: filing.journalBookingId,
+          summary: filing.agencyNote,
+          path: "/api/webhooks/twilio/whatsapp",
+          canonical: "",
+          row_hash: "pending",
+        });
+        if (error) console.error("[whatsapp-concierge] passeport", error.code || "error");
+      }
+      if (filing.request && filing.agencyNote) {
+        const { error } = await admin.from("crm_whatsapp_requests").insert({
+          customer_id: customerId,
+          phone,
+          booking_id: filing.journalBookingId,
+          message_id: messageId,
+          kind: "question",
+          body: filing.agencyNote,
+          status: "open",
+        });
+        if (error) console.error("[whatsapp-concierge] passeport", error.code || "error");
+      }
+      return filing.reply;
     },
     async attachHiddenPiece({ customerId, path, bookingId, travelerId, contentType }) {
       const name = path.split("/").pop() || "piece-whatsapp";

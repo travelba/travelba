@@ -6,13 +6,16 @@ import { clientStayFace, shownStayDestination } from "@/lib/crm/client-stay-face
 import { cityCoverCached, ensureCityCover } from "@/lib/crm/cover-generate";
 import { cityCoverAuthFailed } from "@/lib/crm/cover-retouch";
 import { createEntryLink, entryButtonSuffix, entryCodeFromLink } from "./entry-link";
-import { passportClientReminderCount, travelersPassportExpiresBeforeReturn, travelersPassportUncertain } from "./trip-documents";
+import { travelersNeedingPassportPhoto } from "./passport-intake";
+import { passportClientReminderCount, travelersPassportUncertain } from "./trip-documents";
 import { entryForFrenchPassport } from "./visa-fr";
 import { frenchPassportRequired, frenchPassportTrip } from "./visa-trip";
 import { toE164 } from "./phone";
 import { proactiveWhatsappAllowed } from "./whatsapp-concierge";
 import { copyTravelNoticeToSpouses } from "./travel-whatsapp-fanout";
 import { sendContentTemplate, type WhatsappSendResult } from "./whatsapp";
+import { sendWhatsappSession, sessionAddress } from "./whatsapp-session";
+import { sessionWindowOpen } from "./whatsapp-inbox";
 import { resolveVisaGrantContentSid, sendVisaGrantWhatsapp } from "./visa-grant-send";
 import {
   VISA_GRANT_MISSING,
@@ -737,7 +740,12 @@ async function deliverRow(admin: Admin, row: QueueRow, now: Date) {
     return;
   }
 
-  if (key.startsWith("passeport:") || key.startsWith("passeport-expire:") || key.startsWith("formalite-manquante:")) {
+  if (
+    key.startsWith("passeport:") ||
+    key.startsWith("passeport-expire:") ||
+    key.startsWith("passeport-validite:") ||
+    key.startsWith("formalite-manquante:")
+  ) {
     const reviewed = await missingPlans(admin, booking, now);
     if (reviewed.passportDoubt) await notePassportDoubt(admin, booking);
     const plan = reviewed.plans.find((item) => item.dedupe === key);
@@ -745,10 +753,29 @@ async function deliverRow(admin: Admin, row: QueueRow, now: Date) {
       await dropQueue(admin, row.id);
       return;
     }
+    const passportAsk = !key.startsWith("formalite-manquante:");
+    if (passportAsk && customer.phone && (await clientWindowOpen(admin, customer.id, now))) {
+      const to = sessionAddress(customer.phone);
+      if (to) {
+        const session = await sendWhatsappSession({ to, body: plan.body });
+        if (session.ok) {
+          await markResult(admin, row.id, session, {
+            templateKey: plan.template,
+            phone: customer.phone,
+          });
+          await copySpouses(admin, booking, "passeport", plan.body);
+          return;
+        }
+      }
+    }
+    let template = plan.template;
+    if (template === "passeport_photo" && !(await resolveConciergeContentSid("passeport_photo"))) {
+      template = "passeport";
+    }
     await deliverTemplate(admin, {
       row,
       customer,
-      template: plan.template,
+      template,
       path: plan.path,
       body: plan.body,
       variable: plan.variable,
@@ -756,7 +783,7 @@ async function deliverRow(admin: Admin, row: QueueRow, now: Date) {
       date: plan.date,
       place: stayPlace(booking, steps, homeCity),
       reference: booking.reference,
-      card: noticeCardTemplate(plan.template),
+      card: noticeCardTemplate(template),
     });
     const noticeKind = key.startsWith("formalite-manquante:") ? "formalite" : "passeport";
     await copySpouses(admin, booking, noticeKind, plan.body);
@@ -850,26 +877,27 @@ async function missingPlans(admin: Admin, booking: CrmBooking, now: Date) {
     }[],
     returnOn: booking.end_date || booking.start_date,
   };
-  const expiring = travelersPassportExpiresBeforeReturn(party, papers, passportOptions);
   const expiryPrefix = `passeport-expire:${booking.id}:`;
+  const validityPrefix = `passeport-validite:${booking.id}:`;
+  const namedPrefix = `passeport:${booking.id}:`;
   const passportRequired = frenchPassportRequired(steps, {
     destination: booking.destination,
     title: booking.title,
   });
+  const today = now.toISOString().slice(0, 10);
+  const asks = passportRequired
+    ? travelersNeedingPassportPhoto(party, papers, { ...passportOptions, today })
+    : [];
   const uncertain = travelersPassportUncertain(party, papers, passportOptions);
   const noticeInput = {
     published: booking.visible_to_client,
     reference: booking.reference,
     bookingId: booking.id,
     startDate: booking.start_date,
-    today: now.toISOString().slice(0, 10),
+    today,
     passportRequired,
-    expiringPassports: expiring.map((row) => ({
-      travelerId: row.traveler.id,
-      givenName: row.givenName,
-      expiresOn: row.expiresOn,
-      returnOn: row.returnOn,
-    })),
+    passportAsks: asks,
+    expiringPassports: [],
     formalities: trip.entries.map((entry) => ({
       name: entry.formality,
       filed: filedRequests.has(entry.iso) || filedDocs.has(entry.iso),
@@ -877,17 +905,39 @@ async function missingPlans(admin: Admin, booking: CrmBooking, now: Date) {
     visaOffered: booking.offer_visa === true,
     alreadySent: {
       passport: sentKeys.has(`passeport:${booking.id}`),
+      passportTravelerIds: [...sentKeys].filter((key) => key.startsWith(namedPrefix)).map((key) => key.slice(namedPrefix.length)),
       expiringTravelerIds: [...sentKeys].filter((key) => key.startsWith(expiryPrefix)).map((key) => key.slice(expiryPrefix.length)),
+      validityTravelerIds: [...sentKeys].filter((key) => key.startsWith(validityPrefix)).map((key) => key.slice(validityPrefix.length)),
       formalityNames,
     },
   };
   const clientMissing = passportClientReminderCount(party, papers, passportOptions);
-  const plans = planMissingPieceNotices({ ...noticeInput, missingPassports: clientMissing });
-  const wouldRemind = planMissingPieceNotices({
+  const plans = planMissingPieceNotices({
     ...noticeInput,
-    missingPassports: uncertain.length ? uncertain.length : clientMissing,
-  }).some((plan) => plan.template === "passeport" || plan.template === "passeports");
-  return { plans, passportDoubt: uncertain.length > 0 && wouldRemind };
+    missingPassports: asks.length ? 0 : clientMissing,
+  });
+  return {
+    plans,
+    passportDoubt:
+      uncertain.length > 0 &&
+      passportRequired &&
+      booking.visible_to_client &&
+      Boolean(booking.start_date && booking.start_date >= today),
+  };
+}
+
+async function clientWindowOpen(admin: Admin, customerId: string, now: Date) {
+  const since = new Date(now.getTime() - 24 * 60 * 60 * 1000).toISOString();
+  const { data } = await admin
+    .from("crm_whatsapp_messages")
+    .select("created_at")
+    .eq("customer_id", customerId)
+    .eq("direction", "inbound")
+    .gte("created_at", since)
+    .order("created_at", { ascending: false })
+    .limit(1);
+  const at = (data?.[0] as { created_at?: string } | undefined)?.created_at || null;
+  return sessionWindowOpen(at, now);
 }
 
 export const PASSPORT_DOUBT_NOTE =

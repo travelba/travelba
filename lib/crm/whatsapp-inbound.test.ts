@@ -42,6 +42,7 @@ function storeFrom(opts: {
   onCall?: (name: string) => void;
   optOut?: (customerId: string) => Promise<void>;
   savePiece?: WhatsappStore["savePiece"];
+  fileInboundPassport?: WhatsappStore["fileInboundPassport"];
 }): WhatsappStore {
   return {
     async findBySid() {
@@ -67,6 +68,7 @@ function storeFrom(opts: {
     },
     optOut: opts.optOut,
     savePiece: opts.savePiece,
+    fileInboundPassport: opts.fileInboundPassport,
   };
 }
 
@@ -695,6 +697,76 @@ test("photo ou pdf : coffre privé, pas de pan, une seule réponse au paquet", a
     },
   });
   assert.equal(blocked, null);
+});
+
+test("une photo de passeport est enregistrée pour le voyageur nommé", async () => {
+  const writes: { table: string; row?: Record<string, unknown> }[] = [];
+  const sent: { body: string }[] = [];
+  let filed = false;
+  const photo = {
+    From: "whatsapp:+33601020304",
+    Body: "",
+    NumMedia: "1",
+    MediaUrl0: "https://api.twilio.com/2010-04-01/Accounts/ACtest/Media/ME2",
+    MediaContentType0: "image/jpeg",
+    MessageSid: "SMpassport",
+  };
+  await receiveWhatsappWebhook({
+    url: URL_HOOK,
+    signature: signed(photo),
+    params: photo,
+    authToken: TOKEN,
+    accountSid: "ACtest",
+    store: storeFrom({
+      writes,
+      customers: [{ id: "cust-1", first_name: "Léa" }],
+      dossier: mixedDossier(),
+      savePiece: async () => "saved",
+      fileInboundPassport: async (input) => {
+        filed = true;
+        assert.equal(input.customerId, "cust-1");
+        assert.equal(input.identities[0]?.first_name, "Léa");
+        assert.equal(input.identities[0]?.last_name, "Martin");
+        return {
+          fr: "Le passeport de Léa est enregistré.",
+          en: "Léa’s passport is saved.",
+          he: "הדרכון של Léa נשמר.",
+        };
+      },
+    }),
+    readPassport: async () => [
+      {
+        doc_type: "passport",
+        number: null,
+        issuing_country: "FR",
+        issued_on: null,
+        expires_on: "2030-01-01",
+        first_name: "Léa",
+        last_name: "Martin",
+        usage_name: null,
+        birth_date: null,
+        place_of_birth: null,
+        nationality: "FR",
+        sex: "F",
+        authority: null,
+        personal_number: null,
+        address_line: null,
+        postal_code: null,
+        city: null,
+        country: null,
+        format: null,
+        valid: true,
+      },
+    ],
+    fetchImpl: async () => new Response(new Uint8Array([1, 2, 3]), { status: 200, headers: { "content-type": "image/jpeg" } }),
+    send: async (message) => {
+      sent.push(message);
+      return { ok: true, sid: "SMpassportout" };
+    },
+  });
+  assert.equal(filed, true);
+  assert.match(sent[0]?.body || "", /Le passeport de Léa est enregistré/);
+  assert.equal((sent[0]?.body || "").includes("12AB"), false);
 });
 
 test("le lien d’accès est un magic link", async () => {

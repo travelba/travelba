@@ -38,6 +38,8 @@ export const CONCIERGE_TEMPLATE_ENV = {
   passeport: "TWILIO_CONTENT_PASSEPORT",
   passeports: "TWILIO_CONTENT_PASSEPORTS",
   passeport_expire: "TWILIO_CONTENT_PASSEPORT_EXPIRE",
+  passeport_photo: "TWILIO_CONTENT_PASSEPORT_PHOTO",
+  passeport_validite: "TWILIO_CONTENT_PASSEPORT_VALIDITE",
   formalite_manquante: "TWILIO_CONTENT_FORMALITE_MANQUANTE",
   formalite_prete: "TWILIO_CONTENT_FORMALITE_PRETE",
   /** Voyageur sans fiche : pas de bouton, pas de lien de connexion. */
@@ -521,7 +523,7 @@ export function safeFormalityName(value: string | null | undefined) {
 
 export type MissingPiecePlan = {
   body: string;
-  template: "passeport" | "passeports" | "formalite_manquante" | "passeport_expire";
+  template: "passeport" | "passeports" | "formalite_manquante" | "passeport_expire" | "passeport_photo" | "passeport_validite";
   variable: string | null;
   path: string;
   dedupe: string;
@@ -553,7 +555,23 @@ export function passportExpirySentence(givenName: string, expiresOn: string, ret
   const back = slashDate(returnOn);
   if (!name || name.length > 40 || !expires || !back) return null;
   if (/[%]|https?:|mot de passe/i.test(name)) return null;
-  return `Le passeport de ${name} expire le ${expires}, avant votre retour du ${back}. Pensez à le renouveler.`;
+  return `Le passeport de ${name} expire le ${expires}, avant votre retour du ${back}. Envoyez une photo du nouveau passeport.`;
+}
+
+/** Le livret n’atteint pas six mois après le retour. Le prénom est celui du voyageur. */
+export function passportShortSentence(givenName: string, returnOn: string) {
+  const name = givenName.replace(/[\r\n]+/g, " ").trim();
+  const back = slashDate(returnOn);
+  if (!name || name.length > 40 || !back) return null;
+  if (/[%]|https?:|mot de passe/i.test(name)) return null;
+  return `Le passeport de ${name} n’est plus valable six mois après votre retour du ${back}. Envoyez une photo du nouveau passeport.`;
+}
+
+/** Passeport absent : la photo se demande pour ce voyageur. */
+export function passportMissingSentence(givenName: string) {
+  const name = givenName.replace(/[\r\n]+/g, " ").trim();
+  if (!name || name.length > 40 || /[%]|https?:|mot de passe/i.test(name)) return null;
+  return `Le passeport de ${name} manque pour le séjour. Envoyez-en une photo dans cette conversation.`;
 }
 
 export function planMissingPieceNotices(input: {
@@ -563,9 +581,23 @@ export function planMissingPieceNotices(input: {
   startDate: string | null;
   today: string;
   missingPassports: number;
+  /** Une demande par voyageur, avec son prénom. Prioritaire sur le décompte. */
+  passportAsks?: {
+    travelerId: string;
+    givenName: string;
+    kind: "manquant" | "expire" | "insuffisant";
+    expiresOn?: string | null;
+    returnOn?: string | null;
+  }[];
   expiringPassports?: ExpiringPassportNotice[];
   formalities: { name: string | null; filed: boolean }[];
-  alreadySent: { passport: boolean; formalityNames: string[]; expiringTravelerIds?: string[] };
+  alreadySent: {
+    passport: boolean;
+    formalityNames: string[];
+    expiringTravelerIds?: string[];
+    passportTravelerIds?: string[];
+    validityTravelerIds?: string[];
+  };
   /** Faux : le visa n’est pas proposé, aucun rappel de formalité. */
   visaOffered?: boolean;
   /**
@@ -580,7 +612,57 @@ export function planMissingPieceNotices(input: {
   if (!reservation) return [];
   const plans: MissingPiecePlan[] = [];
   const askPassport = input.passportRequired !== false;
-  if (askPassport && input.missingPassports > 0 && !input.alreadySent.passport) {
+  const sentNamed = new Set(input.alreadySent.passportTravelerIds || []);
+  const sentValidity = new Set(input.alreadySent.validityTravelerIds || []);
+  if (askPassport && input.passportAsks?.length) {
+    for (const ask of input.passportAsks) {
+      if (!ask.travelerId || (sentNamed.has(ask.travelerId) && ask.kind === "manquant")) continue;
+      if (ask.kind === "expire" && (input.alreadySent.expiringTravelerIds || []).includes(ask.travelerId)) continue;
+      if (ask.kind === "insuffisant" && sentValidity.has(ask.travelerId)) continue;
+      if (ask.kind === "manquant") {
+        const sentence = passportMissingSentence(ask.givenName);
+        if (!sentence) continue;
+        plans.push({
+          template: "passeport_photo",
+          variable: null,
+          givenName: ask.givenName.trim(),
+          path: PIECES_PATH,
+          dedupe: `passeport:${input.bookingId}:${ask.travelerId}`,
+          body: withConciergeSignature(sentence),
+        });
+        sentNamed.add(ask.travelerId);
+        continue;
+      }
+      if (ask.kind === "expire") {
+        const sentence = passportExpirySentence(ask.givenName, ask.expiresOn || "", ask.returnOn || "");
+        const expires = slashDate(ask.expiresOn);
+        const back = slashDate(ask.returnOn);
+        if (!sentence || !expires || !back) continue;
+        plans.push({
+          template: "passeport_expire",
+          variable: back,
+          givenName: ask.givenName.trim(),
+          date: expires,
+          path: PIECES_PATH,
+          dedupe: `passeport-expire:${input.bookingId}:${ask.travelerId}`,
+          body: withConciergeSignature(sentence),
+        });
+        continue;
+      }
+      const sentence = passportShortSentence(ask.givenName, ask.returnOn || "");
+      const back = slashDate(ask.returnOn);
+      if (!sentence || !back) continue;
+      plans.push({
+        template: "passeport_validite",
+        variable: back,
+        givenName: ask.givenName.trim(),
+        path: PIECES_PATH,
+        dedupe: `passeport-validite:${input.bookingId}:${ask.travelerId}`,
+        body: withConciergeSignature(sentence),
+      });
+      sentValidity.add(ask.travelerId);
+    }
+  } else if (askPassport && input.missingPassports > 0 && !input.alreadySent.passport) {
     const many = input.missingPassports > 1;
     plans.push({
       template: many ? "passeports" : "passeport",
@@ -589,13 +671,13 @@ export function planMissingPieceNotices(input: {
       dedupe: `passeport:${input.bookingId}`,
       body: withConciergeSignature(
         many
-          ? "Des passeports manquent avant le départ. Déposez-les dans vos pièces."
-          : "Le passeport manque avant le départ. Déposez-le dans vos pièces."
+          ? "Des passeports manquent avant le départ. Envoyez-en une photo dans cette conversation."
+          : "Le passeport manque avant le départ. Envoyez-en une photo dans cette conversation."
       ),
     });
   }
   const sentExpiry = new Set(input.alreadySent.expiringTravelerIds || []);
-  for (const row of askPassport ? input.expiringPassports || [] : []) {
+  for (const row of askPassport && !input.passportAsks?.length ? input.expiringPassports || [] : []) {
     if (!row.travelerId || sentExpiry.has(row.travelerId)) continue;
     const sentence = passportExpirySentence(row.givenName, row.expiresOn, row.returnOn);
     const expires = slashDate(row.expiresOn);
@@ -1035,7 +1117,7 @@ export function conciergeContentDrafts() {
         friendlyName: "passeport_manquant",
         variables: { "1": code },
         types: textTemplate(
-          `Le passeport manque avant le départ. Déposez-le dans vos pièces.${signature}`,
+          `Le passeport manque avant le départ. Envoyez-en une photo dans cette conversation.${signature}`,
           "Déposer le passeport",
           "1"
         ),
@@ -1049,7 +1131,7 @@ export function conciergeContentDrafts() {
         friendlyName: "passeports_manquants",
         variables: { "1": code },
         types: textTemplate(
-          `Des passeports manquent avant le départ. Déposez-les dans vos pièces.${signature}`,
+          `Des passeports manquent avant le départ. Envoyez-en une photo dans cette conversation.${signature}`,
           "Déposer les passeports",
           "1"
         ),
@@ -1063,9 +1145,37 @@ export function conciergeContentDrafts() {
         friendlyName: "passeport_expire_avant_retour",
         variables: { "1": "Jonas", "2": "07/02/2027", "3": "28/03/2027", "4": code },
         types: textTemplate(
-          `Le passeport de {{1}} expire le {{2}}, avant votre retour du {{3}}. Pensez à le renouveler.${signature}`,
+          `Le passeport de {{1}} expire le {{2}}, avant votre retour du {{3}}. Envoyez une photo du nouveau passeport.${signature}`,
           "Déposer le passeport",
           "4"
+        ),
+      }),
+    },
+    {
+      template: "passeport_photo" as const,
+      env: CONCIERGE_TEMPLATE_ENV.passeport_photo,
+      friendlyName: "passeport_photo_voyageur",
+      create: contentDraft({
+        friendlyName: "passeport_photo_voyageur",
+        variables: { "1": "Léa", "2": code },
+        types: textTemplate(
+          `Le passeport de {{1}} manque pour le séjour. Envoyez-en une photo dans cette conversation.${signature}`,
+          "Envoyer la photo",
+          "2"
+        ),
+      }),
+    },
+    {
+      template: "passeport_validite" as const,
+      env: CONCIERGE_TEMPLATE_ENV.passeport_validite,
+      friendlyName: "passeport_validite_six_mois",
+      create: contentDraft({
+        friendlyName: "passeport_validite_six_mois",
+        variables: { "1": "Léa", "2": "01/09/2026", "3": code },
+        types: textTemplate(
+          `Le passeport de {{1}} n’est plus valable six mois après votre retour du {{2}}. Envoyez une photo du nouveau passeport.${signature}`,
+          "Envoyer la photo",
+          "3"
         ),
       }),
     },
@@ -1140,7 +1250,7 @@ export function conciergeContentDrafts() {
       photo: "passeport_carte_photo",
       textName: "passeport_sejour_bouton",
       photoName: "passeport_sejour_photo",
-      body: "Avant le départ du séjour {{1}} le passeport manque. Déposez-le dans vos pièces.",
+      body: "Avant le départ du séjour {{1}} le passeport manque. Envoyez-en une photo dans cette conversation.",
       button: "Déposer le passeport",
       image: whatsappTypeImageUrl("passeport"),
     }),
@@ -1149,7 +1259,7 @@ export function conciergeContentDrafts() {
       photo: "passeports_carte_photo",
       textName: "passeports_sejour_bouton",
       photoName: "passeports_sejour_photo",
-      body: "Avant le départ du séjour {{1}} des passeports manquent. Déposez-les dans vos pièces.",
+      body: "Avant le départ du séjour {{1}} des passeports manquent. Envoyez-en une photo dans cette conversation.",
       button: "Déposer les passeports",
       image: whatsappTypeImageUrl("passeport"),
     }),
@@ -1476,6 +1586,18 @@ export function conciergeContentVariables(input: {
     if (!name || name.length > 40 || /[%]|https?:|mot de passe/i.test(name)) return null;
     if (!/^\d{2}\/\d{2}\/\d{4}$/.test(expires) || !/^\d{2}\/\d{2}\/\d{4}$/.test(back)) return null;
     return { "1": name, "2": expires, "3": back, "4": suffix };
+  }
+  if (input.template === "passeport_photo") {
+    const name = cleanToken(input.givenName || "");
+    if (!name || name.length > 40 || /[%]|https?:|mot de passe/i.test(name)) return null;
+    return { "1": name, "2": suffix };
+  }
+  if (input.template === "passeport_validite") {
+    const name = cleanToken(input.givenName || "");
+    const back = cleanToken(input.variable || "");
+    if (!name || name.length > 40 || /[%]|https?:|mot de passe/i.test(name)) return null;
+    if (!/^\d{2}\/\d{2}\/\d{4}$/.test(back)) return null;
+    return { "1": name, "2": back, "3": suffix };
   }
   if (input.template === "pieces" || input.template === "piece" || input.template === "pieces_composees") {
     if (!text || !REFERENCE.test(reference)) return null;

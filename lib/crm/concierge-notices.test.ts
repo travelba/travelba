@@ -364,7 +364,7 @@ test("la formalité terminée nomme la pièce, sans pourcentage", () => {
   assert.equal(quiet.some((row) => row.template === "formalite_manquante"), false);
   assert.equal(missing.length, 2);
   assert.equal(missing[0].path, PIECES_PATH);
-  assert.match(missing[0].body, /Déposez-le dans vos pièces/);
+  assert.match(missing[0].body, /Envoyez-en une photo dans cette conversation/);
   assert.equal(missing[1].path, `/mon-compte/reservations/${reference}`);
   assert.match(missing[1].body, /Votre ETA-IL manque avant le départ/);
   assert.equal(missing.some((row) => row.body.includes("%")), false);
@@ -373,7 +373,7 @@ test("la formalité terminée nomme la pièce, sans pourcentage", () => {
 test("un passeport qui expire avant le retour a son propre message", () => {
   assert.equal(
     passportExpirySentence("Jonas", "2027-02-07", "2027-03-28"),
-    "Le passeport de Jonas expire le 07/02/2027, avant votre retour du 28/03/2027. Pensez à le renouveler."
+    "Le passeport de Jonas expire le 07/02/2027, avant votre retour du 28/03/2027. Envoyez une photo du nouveau passeport."
   );
   assert.equal(passportExpirySentence("Jonas", "pas-une-date", "2027-03-28"), null);
   const plans = planMissingPieceNotices({
@@ -449,6 +449,43 @@ test("un passeport qui expire avant le retour a son propre message", () => {
     passportRequired: false,
   });
   assert.equal(france.length, 0);
+});
+
+test("chaque voyageur est nommé quand on demande la photo du passeport", () => {
+  const plans = planMissingPieceNotices({
+    published: true,
+    reference,
+    bookingId: "booking",
+    startDate: "2026-10-02",
+    today: "2026-09-25",
+    missingPassports: 0,
+    passportAsks: [
+      { travelerId: "lea", givenName: "Léa", kind: "manquant", returnOn: "2026-10-09" },
+      { travelerId: "paul", givenName: "Paul", kind: "insuffisant", returnOn: "2026-10-09", expiresOn: "2026-12-01" },
+    ],
+    formalities: [],
+    alreadySent: { passport: false, formalityNames: [] },
+  });
+  assert.equal(plans.length, 2);
+  assert.equal(plans[0].template, "passeport_photo");
+  assert.equal(plans[0].dedupe, "passeport:booking:lea");
+  assert.match(plans[0].body, /Le passeport de Léa manque pour le séjour/);
+  assert.match(plans[0].body, /Envoyez-en une photo/);
+  assert.equal(plans[1].template, "passeport_validite");
+  assert.match(plans[1].body, /Paul/);
+  assert.match(plans[1].body, /six mois/);
+  const again = planMissingPieceNotices({
+    published: true,
+    reference,
+    bookingId: "booking",
+    startDate: "2026-10-02",
+    today: "2026-09-25",
+    missingPassports: 2,
+    passportAsks: [{ travelerId: "lea", givenName: "Léa", kind: "manquant" }],
+    formalities: [],
+    alreadySent: { passport: false, formalityNames: [], passportTravelerIds: ["lea"] },
+  });
+  assert.equal(again.length, 0);
 });
 
 test("les modèles n’embarquent aucun SID", () => {

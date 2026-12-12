@@ -8,6 +8,7 @@ import {
 import { removeCrmFiles, safeFileName, uploadCrmFile } from "./files";
 import { assertUpload } from "./upload-policy";
 import { emptyToNull, holderAddressPatch, printedAddressFromParts } from "./identity";
+import { PASSPORT_REVIEW_REPLACE } from "./passport-intake";
 import { cleanPersonalNumber } from "./passport-extract";
 import { DOC_TYPES, type CrmTravelDocument, type TravelDocType } from "./types";
 
@@ -27,6 +28,9 @@ export type TravelDocumentInput = {
   storagePath?: string | null;
   fileName?: string | null;
   mimeType?: string | null;
+  /** Photo reçue, à valider. Elle ne remplace pas le livret en cours. */
+  needsReview?: boolean;
+  reviewReason?: string | null;
   /** false : conserver les visas déjà déposés pour ce voyageur. */
   replacePrevious?: boolean;
   /** false : ne pas relancer ESTA / ETA (aucun message). Défaut : la synchro de la fiche. */
@@ -145,6 +149,7 @@ export async function insertTravelDocument(
       storage_path: emptyToNull(input.storagePath),
       file_name: emptyToNull(input.fileName),
       mime_type: emptyToNull(input.mimeType),
+      ...(input.needsReview ? { needs_review: true, review_reason: emptyToNull(input.reviewReason) } : {}),
     })
     .select("*")
     .single();
@@ -178,6 +183,40 @@ export async function insertTravelDocument(
     });
   }
   return data as CrmTravelDocument;
+}
+
+/** L’agence accepte la photo. Le livret du même pays, déjà au coffre, est alors retiré. */
+export async function confirmPendingPassport(
+  supabase: SupabaseClient,
+  input: { customerId: string; documentId: string }
+) {
+  const { data, error } = await supabase
+    .from("crm_travel_documents")
+    .select("*")
+    .eq("id", input.documentId)
+    .eq("customer_id", input.customerId)
+    .maybeSingle();
+  if (error) throw new Error(error.message);
+  if (!data) throw new Error("Passeport introuvable");
+  if (data.needs_review !== true) throw new Error("Ce passeport n’est pas en attente");
+  const linked = Boolean(data.traveler_id || data.companion_id);
+  const replacing = data.review_reason === PASSPORT_REVIEW_REPLACE;
+  if (!linked && !replacing) throw new Error("Rattachez le voyageur avant de valider");
+  const { error: updateError } = await supabase
+    .from("crm_travel_documents")
+    .update({ needs_review: false, review_reason: null })
+    .eq("id", input.documentId);
+  if (updateError) throw new Error(updateError.message);
+  await retirePreviousSameType(supabase, {
+    customerId: input.customerId,
+    companionId: data.companion_id,
+    bookingId: data.booking_id,
+    travelerId: data.traveler_id,
+    docType: asDocType(data.doc_type),
+    issuingCountry: data.issuing_country,
+    keepId: data.id,
+  });
+  return { ...data, needs_review: false, review_reason: null } as CrmTravelDocument;
 }
 
 /** Même chemin que le formulaire Pièces : `customers/<id>/documents/<heure>-<nom>`. */
