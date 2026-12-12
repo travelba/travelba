@@ -642,6 +642,11 @@ test("la réponse garde le lien d'autorisation et retire la citation", () => {
 
 test("la carte n'entre pas dans le brouillon : un lien remplace la pièce jointe", () => {
   assert.equal(containsCardNumber("4242 4242 4242 4242"), true);
+  assert.equal(
+    containsCardNumber("Elad Taieb — Arrival — Park Hyatt Abu Dhabi Hotel & Villas — 25 December 2026 — 73609453147400"),
+    false
+  );
+  assert.equal(containsCardNumber("confirmation 73609453147400"), false);
   const url = "https://travelba.fr/k/ABCDEFGH2345";
   const note = cardLinkNote({ choice: "pliant", lang: "fr", url, expiresAt: new Date("2026-10-12T22:00:00Z") });
   const stored = "Les documents d'identité sont joints.";

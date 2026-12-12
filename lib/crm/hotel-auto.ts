@@ -4,6 +4,7 @@
  */
 
 import { chooseBrowserLaunch } from "./chromium-pack";
+import { redactPans, textContainsCardNumber } from "./pan";
 import type { HotelArrivalChannel } from "./types";
 
 export const HOTEL_AUTO_CHARGE_MAX_CENTS = 200_000;
@@ -47,7 +48,6 @@ export type HotelAutoNoticeFacts = {
   origin: string;
 };
 
-const PAN_RUN = /(?:\d[ -]?){13,19}/;
 const KIND_LABEL: Record<HotelAutoNoticeKind, string> = {
   confirmed: "confirmée",
   failed: "échouée",
@@ -115,7 +115,7 @@ export function cardLast4Only(value: string | null | undefined) {
 }
 
 function scrubLine(value: string) {
-  return value.replace(PAN_RUN, "••••").replace(/\s+/g, " ").trim();
+  return redactPans(value, "••••").replace(/\s+/g, " ").trim();
 }
 
 function money(cents: number | null, currency: string | null) {
@@ -152,7 +152,7 @@ export function buildHotelAutoNotice(facts: HotelAutoNoticeFacts): { key: string
   ]
     .filter((line): line is string => typeof line === "string")
     .join(" ");
-  if (PAN_RUN.test(raw)) return null;
+  if (textContainsCardNumber(raw)) return null;
   const reference = (facts.reference || "").trim() || "sans référence";
   const hotel = scrubLine(facts.hotel || "Hôtel");
   const client = scrubLine(facts.client || "Client");
@@ -180,7 +180,7 @@ export function buildHotelAutoNotice(facts: HotelAutoNoticeFacts): { key: string
   ];
   if (reason && facts.kind !== "confirmed") lines.push(`Motif : ${reason}`);
   const text = lines.join("\n");
-  if (PAN_RUN.test(text)) return null;
+  if (textContainsCardNumber(text)) return null;
   return { key: hotelAutoNoticeKey(facts.kind, facts.stayId), subject, text };
 }
 
@@ -333,7 +333,7 @@ export async function runChargeSession(
   if (!after.confirmed) {
     return { status: "needs_agent", reason: "page", note: "La confirmation n’est pas apparue.", screenshot: null };
   }
-  if (PAN_RUN.test(after.text)) {
+  if (textContainsCardNumber(after.text)) {
     return { status: "needs_agent", reason: "page", note: "La confirmation affiche encore un numéro. Preuve non gardée.", screenshot: null };
   }
   const screenshot = await page.screenshot().catch(() => null);
@@ -528,7 +528,7 @@ export function autonomousDeskLines(input: {
 
 export function hotelAutoJournalSummary(action: string, detail: string) {
   const text = scrubLine(`${action} · ${detail}`).slice(0, 240);
-  if (PAN_RUN.test(text)) return "Réservation autonome.";
+  if (textContainsCardNumber(text)) return "Réservation autonome.";
   return text;
 }
 

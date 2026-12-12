@@ -1,8 +1,7 @@
 /** Réponse à un message reçu. Le texte se prépare ici ; l’envoi attend la confirmation. */
 
 import { HOTEL_DESK_FROM, cleanRecipients } from "./hotel-desk";
-
-const CARD_RUN = /(?:\d[ -]?){13,19}/;
+import { textContainsCardNumber } from "./pan";
 const MESSAGE_ID = /<[^<>\s]+>/g;
 
 export type ReplyAddresses = {
@@ -266,7 +265,7 @@ export function replyQuote(body: string) {
   let size = 0;
   for (const line of body.replace(/\r\n/g, "\n").split("\n")) {
     const trimmed = line.trim();
-    if (!trimmed || CARD_RUN.test(trimmed)) continue;
+    if (!trimmed || textContainsCardNumber(trimmed)) continue;
     if (lines.length >= 8 || size + trimmed.length > 500) {
       lines.push("> …");
       break;

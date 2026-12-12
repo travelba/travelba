@@ -26,6 +26,7 @@ import {
 import { hotelSendTooSoon } from "./hotel-desk";
 import { formatArrivalAmount, hotelLanguage, linkRequestMail } from "./hotel-arrival";
 import { MYLER_COPY_ADDRESSES } from "./mail-reply";
+import { textContainsCardNumber } from "./pan";
 import { productionOnlySecret } from "./preview-secrets";
 import { siteConfig } from "../site";
 
@@ -192,7 +193,7 @@ export function agencyNoticeInbox() {
 export async function deliverAgencyNotice(input: { to: string; subject: string; text: string; cc?: string[] }) {
   const apiKey = productionOnlySecret(process.env.RESEND_API_KEY);
   if (!apiKey || !input.to.includes("@")) return false;
-  if (PAN_RUN.test(`${input.subject}\n${input.text}`)) return false;
+  if (textContainsCardNumber(`${input.subject}\n${input.text}`)) return false;
   const { Resend } = await import("resend");
   const copy = (input.cc || []).map((email) => email.trim()).filter((email) => email.includes("@") && email !== input.to);
   const result = await new Resend(apiKey).emails.send({
@@ -204,8 +205,6 @@ export async function deliverAgencyNotice(input: { to: string; subject: string; 
   });
   return !result.error;
 }
-
-const PAN_RUN = /(?:\d[ -]?){13,19}/;
 
 export async function sendAutonomousPayRequest(
   admin: Admin,
@@ -267,7 +266,7 @@ export async function sendAutonomousPayRequest(
     charge: false,
     littleEmperors: input.littleEmperors === true,
   });
-  if (PAN_RUN.test(`${letter.subject}\n${letter.text}`)) return { sent: false, note: "Le courrier a été refusé." };
+  if (textContainsCardNumber(`${letter.subject}\n${letter.text}`)) return { sent: false, note: "Le courrier a été refusé." };
   if (!input.deliver) return { sent: false, note: "Aucun envoi n’est branché." };
   if (!mayDeliverHotelPayRequest({ to: target.to, live, testInbox: process.env.HOTEL_DIRECT_TEST_TO || null })) {
     return { sent: false, note: "Envoi bloqué hors boîte d’essai." };

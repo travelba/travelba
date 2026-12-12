@@ -22,6 +22,7 @@ import {
 import { greetingGivenName } from "./identity";
 import { isPlaceholderTraveler } from "./person-match";
 import { followUpMarks } from "./mail-followup";
+import { redactPans, textContainsCardNumber } from "./pan";
 import type { CrmBookingItem, CrmHotelMessage, CrmHotelRequest, CrmHotelThreadMessage, HotelDeskKind, HotelDeskStatus } from "./types";
 import { HOTEL_DESK_KINDS } from "./types";
 
@@ -129,8 +130,9 @@ export function mergeDeskContacts(existing: unknown, incoming: DeskRosterPerson[
   return current;
 }
 
+/** Même règle que `textContainsCardNumber` : Luhn, préfixe, pas une référence ni un téléphone. */
 export function containsCardNumber(text: string) {
-  return /(?:\d[ -]?){13,19}/.test(text);
+  return textContainsCardNumber(text);
 }
 
 function lineLooksLikeCard(line: string) {
@@ -167,11 +169,10 @@ export function withoutQuotedOriginal(text: string) {
 
 /** Texte de réponse à montrer dans le dossier. Les lignes de carte et les liens carte sont retirés. */
 export function hotelReplyForDesk(text: string) {
-  const cleaned = redactCardLinks(withoutQuotedOriginal(stripInlineCid(text)))
+  const cleaned = redactPans(redactCardLinks(withoutQuotedOriginal(stripInlineCid(text))), "")
     .split(/\r?\n/)
     .filter((line) => !lineLooksLikeCard(line))
     .join("\n")
-    .replace(/(?:\d[ -]?){13,19}/g, "")
     .trim()
     .slice(0, 4000);
   if (containsCardNumber(cleaned)) return "";
