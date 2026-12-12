@@ -1,10 +1,11 @@
 /** Relance d’un e-mail parti sans réponse. Rien n’est envoyé ici : le texte se prépare, l’agence confirme. */
 
+import { textContainsCardNumber } from "./pan";
+
 export const UNANSWERED_AFTER_MS = 48 * 60 * 60 * 1000;
 
 const SIGN_OFF = /^(?:bien à vous|avec nos remerciements|cordialement|best regards|with our thanks),?$/i;
 const AGENCY_LINE = /^travel business agency$/i;
-const CARD_RUN = /(?:\d[ -]?){13,19}/;
 
 export type FollowUpMark = {
   followUps: number;
@@ -104,7 +105,7 @@ export function followUpExcerpt(body: string, max = 280) {
     const trimmed = line.trim();
     if (!trimmed) continue;
     if (SIGN_OFF.test(trimmed) || AGENCY_LINE.test(trimmed)) break;
-    if (CARD_RUN.test(trimmed)) continue;
+    if (textContainsCardNumber(trimmed)) continue;
     const clean = trimmed.replace(/\s+/g, " ").trim();
     if (clean) kept.push(clean);
   }

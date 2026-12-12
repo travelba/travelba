@@ -1,3 +1,5 @@
+import { redactPans } from "./pan";
+
 const SECRET_KEY =
   /(^|_)(number|numero_piece|personal_number|mrz|passport|iban|pan|cvc|cvv|expiration|raw|body_html|body_text|storage_path|file_path|cover_image_path|path|token|secret|password|api_key|gmail_message_id|gmail_thread_id|stripe_payment_method_id|pliant_card_id)$/i;
 
@@ -15,7 +17,7 @@ function scrubString(value: string, keepCardSecrets: boolean, keepDigits = false
   if (/^https?:\/\//i.test(value) && (/\/sign\//.test(value) || /[?&]token=/.test(value))) return "retiré";
   if (/\/acces\/[A-Za-z0-9_-]{20,}/.test(value)) return value.replace(/\/acces\/[A-Za-z0-9_-]{20,}/g, "/acces/…");
   if (keepCardSecrets || keepDigits) return value;
-  return value.replace(/\b\d{13,19}\b/g, "•••").replace(/\b(?:\d{4} ){3}\d{4,7}\b/g, "•••");
+  return redactPans(value, "•••");
 }
 
 /**
