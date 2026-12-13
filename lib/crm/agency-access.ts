@@ -284,11 +284,26 @@ export function redactIdentityFields<T extends Record<string, unknown>>(doc: T, 
   return next as T;
 }
 
-/** Passeport et carte d’identité seulement. Un visa reste lisible. */
+/**
+ * Passeport et carte d’identité seulement. Un visa reste lisible.
+ * Sans le droit, le chemin du fichier ne part pas non plus au navigateur.
+ */
 export function redactVaultDocument<T extends { doc_type?: string | null }>(doc: T, reveal: boolean): T {
   if (reveal) return doc;
   if (doc.doc_type !== "passport" && doc.doc_type !== "id_card") return doc;
-  return redactIdentityFields(doc as T & Record<string, unknown>, false) as T;
+  const masked = redactIdentityFields(doc as T & Record<string, unknown>, false) as Record<string, unknown>;
+  if ("storage_path" in masked) masked.storage_path = null;
+  return masked as T;
+}
+
+/** Pièce de dossier (`crm_booking_documents`) : un passeport ou une pièce d’identité perd son chemin sans le droit. */
+export function redactBookingDocument<T extends { kind?: string | null; storage_path?: string | null }>(
+  doc: T,
+  reveal: boolean
+): T {
+  if (reveal) return doc;
+  if (doc.kind !== "passport" && doc.kind !== "id_card") return doc;
+  return { ...doc, storage_path: null };
 }
 
 /** Comptes de démonstration. Adresses .invalid : le script refuse le projet de production. */

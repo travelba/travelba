@@ -42,7 +42,7 @@ import { hotelSignatoryName } from "@/lib/crm/hotel-desk";
 import type { StoredFlightCheckin } from "@/lib/crm/online-checkin";
 import { loadHotelThread } from "@/lib/crm/hotel-desk-run";
 import { loadHotelContacts } from "@/lib/crm/hotel-contact-load";
-import { redactVaultDocument } from "@/lib/crm/agency-access";
+import { redactBookingDocument, redactVaultDocument } from "@/lib/crm/agency-access";
 import { loadCustomerWhatsappMessages } from "@/lib/crm/whatsapp-dock-load";
 import { approvedManualTemplates } from "@/lib/crm/whatsapp-inbox";
 import { isVercelPreview } from "@/lib/crm/preview-secrets";
@@ -431,7 +431,9 @@ export async function loadAdminBookingCritical(input: {
     items: bookingItems,
     flightSources: first.flightSources,
     travelers: bookingTravelers,
-    documents: piecesActives((first.documents.data || []) as CrmBookingDocument[]),
+    documents: piecesActives((first.documents.data || []) as CrmBookingDocument[]).map((doc) =>
+      redactBookingDocument(doc, first.revealPassports)
+    ),
     identityDocs: allIdentity.map((doc) => redactVaultDocument(doc, first.revealPassports)),
     showMargins: first.showMargins,
     ownership: {
