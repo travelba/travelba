@@ -1,30 +1,8 @@
 import { NextResponse } from "next/server";
 import { dbError, jsonError, requireStaff } from "@/lib/crm/auth";
-import { resolveNationality } from "@/lib/crm/countries";
-import { emptyToNull } from "@/lib/crm/identity";
+import { companionFields, insertCompanion } from "@/lib/crm/companion-write";
 import { loyaltyPatchFromBody } from "@/lib/crm/loyalty";
-import { storedCompanionPhone } from "@/lib/crm/trip-share";
 import { deleteCompanionDocuments, deleteCompanionRow } from "@/lib/crm/remove-companion";
-
-function companionPatch(body: Record<string, unknown>) {
-  const sex = emptyToNull(body.sex);
-  return {
-    first_name: String(body.first_name || "").trim(),
-    last_name: String(body.last_name || "").trim(),
-    usage_name: emptyToNull(body.usage_name),
-    birth_date: emptyToNull(body.birth_date),
-    sex: sex === "M" || sex === "F" || sex === "X" ? sex : null,
-    nationality: resolveNationality(String(body.nationality || "")),
-    relationship: emptyToNull(body.relationship),
-  };
-}
-
-function withPhone(body: Record<string, unknown>, patch: ReturnType<typeof companionPatch>) {
-  if (!Object.prototype.hasOwnProperty.call(body, "phone")) return patch;
-  const stored = storedCompanionPhone(body.phone);
-  if (!stored.ok) return null;
-  return { ...patch, phone: stored.phone };
-}
 
 export async function GET(request: Request) {
   const auth = await requireStaff();
@@ -45,20 +23,10 @@ export async function POST(request: Request) {
   if (auth instanceof NextResponse) return auth;
   const body = await request.json().catch(() => null);
   const customerId = String(body?.customer_id || "");
-  const patch = withPhone(body || {}, companionPatch(body || {}));
-  if (!patch) return jsonError("Téléphone invalide");
-  if (!customerId || !patch.first_name || !patch.last_name) return jsonError("Champs requis");
-  const { data, error } = await auth.supabase
-    .from("crm_travel_companions")
-    .insert({
-      customer_id: customerId,
-      ...patch,
-      ...loyaltyPatchFromBody(body || {}),
-    })
-    .select("*")
-    .single();
-  if (error) return dbError(error, 400);
-  return NextResponse.json({ companion: data });
+  const created = await insertCompanion(auth.supabase, customerId, body || {});
+  if (created.message) return jsonError(created.message);
+  if (created.error || !created.data) return dbError(created.error || { message: "Accompagnateur non ajouté" }, 400);
+  return NextResponse.json({ companion: created.data });
 }
 
 export async function PATCH(request: Request) {
@@ -67,7 +35,7 @@ export async function PATCH(request: Request) {
   const body = await request.json().catch(() => null);
   const id = String(body?.id || "");
   const customerId = String(body?.customer_id || "");
-  const patch = withPhone(body || {}, companionPatch(body || {}));
+  const patch = companionFields(body || {});
   if (!patch) return jsonError("Téléphone invalide");
   if (!id || !customerId || !patch.first_name || !patch.last_name) return jsonError("Champs requis");
   const { data, error } = await auth.supabase

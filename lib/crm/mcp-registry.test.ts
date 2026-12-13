@@ -45,6 +45,7 @@ const EXPECTED = [
   "mettre_a_jour_client",
   "modifier_titulaire",
   "mettre_a_jour_accompagnant",
+  "ajouter_accompagnant",
   "definir_role_societe",
   "inviter_client",
   "renvoyer_acces_whatsapp",
@@ -214,6 +215,7 @@ const WRITE_TOOLS = [
   "mettre_a_jour_client",
   "modifier_titulaire",
   "mettre_a_jour_accompagnant",
+  "ajouter_accompagnant",
   "definir_role_societe",
   "inviter_client",
   "renvoyer_acces_whatsapp",
@@ -446,6 +448,14 @@ test("mcp tools stay unique, named, and under the cap", () => {
   assert.equal(accompagnant?.pieceNumbers, undefined);
   assert.match(accompagnant?.description || "", /nom d’usage/);
   assert.match(accompagnant?.description || "", /n’est ni lu ni renvoyé/);
+  const ajout = MCP_TOOLS.find((tool) => tool.name === "ajouter_accompagnant");
+  assert.equal(ajout?.write, true);
+  assert.equal(ajout?.openWorld, undefined);
+  assert.equal(ajout?.pieceNumbers, undefined);
+  assert.match(ajout?.description || "", /compagnon_id/);
+  assert.match(ajout?.description || "", /doublon exact/);
+  assert.match(ajout?.description || "", /n’est pas renvoyé/);
+  assert.match(ajout?.description || "", /ajouter_piece/);
   assert.match(MCP_TOOLS.find((tool) => tool.name === "ajouter_piece")?.description || "", /délivrance/);
   const role = MCP_TOOLS.find((tool) => tool.name === "definir_role_societe");
   assert.equal(role?.write, true);

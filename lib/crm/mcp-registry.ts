@@ -55,6 +55,7 @@ import {
 } from "@/lib/crm/mcp-trip";
 import { corrigerFicheHotel, lireFicheHotel, poserPhotoHotel } from "@/lib/crm/hotel-enrich";
 import { enrichirHotel } from "@/lib/crm/hotel-web-run";
+import { ajouterAccompagnant } from "@/lib/crm/companion-write";
 import { inviteClientAccess, setCompanyRole, updateCompanionIdentity, updateHolderProfile } from "@/lib/crm/mcp-account";
 import { creerSocietePartagee, gererSocietePartagee } from "@/lib/crm/shared-company-mcp";
 import { updateVoyageur } from "@/lib/crm/traveler-update";
@@ -180,7 +181,7 @@ import { societeDepense } from "@/lib/crm/mcp-expense-company";
 import { attachPostedCredit, payerKindFromInput } from "@/lib/crm/attach-credit";
 
 /** Plafond = nombre d’outils. Le relever dans le même changement qu’un outil nouveau. */
-export const MCP_TOOL_CAP = 186;
+export const MCP_TOOL_CAP = 187;
 
 async function attachCreditFromRegistry(args: Record<string, unknown>) {
   const id = [args.id, args.mouvement_id].find((value) => typeof value === "string" && value.trim());
@@ -1287,6 +1288,28 @@ export const MCP_TOOLS: ToolDef[] = [
       sexe: z.string().trim().max(20).optional().describe("M, F ou X"),
     },
     run: (args) => updateCompanionIdentity(args),
+  },
+  {
+    name: "ajouter_accompagnant",
+    write: true,
+    description:
+      "Crée un accompagnateur sur la fiche d’un client déjà là, comme le formulaire Ajouter un accompagnateur. Sans dossier : ni message, ni invitation. client_id est le titulaire. prenoms, nom, date_naissance (AAAA-MM-JJ), sexe (M, F ou X), lieu_naissance, nationalite, lien (conjoint, enfant, parent, famille, ami, autre). nom_usage est facultatif. pays_passeport, numero, delivrance et expiration sont facultatifs et écrivent le livret. Le numéro n’est pas renvoyé. La réponse donne compagnon_id : c’est le voyageur_id de ajouter_piece sans dossier. Un doublon exact (mêmes prénoms, même nom et même date de naissance déjà sur la fiche) est refusé, avec l’id déjà là.",
+    input: {
+      client_id: z.string().trim().max(80).describe("Fiche du titulaire"),
+      prenoms: z.string().trim().max(120).describe("Prénoms, dans l’ordre du passeport"),
+      nom: z.string().trim().max(80).describe("Nom"),
+      nom_usage: z.string().trim().max(80).optional().describe("Nom d’usage ou nom d’épouse"),
+      date_naissance: z.string().trim().max(40).describe("Naissance, AAAA-MM-JJ"),
+      sexe: z.string().trim().max(20).describe("M, F ou X"),
+      lieu_naissance: z.string().trim().max(120).describe("Lieu de naissance"),
+      nationalite: z.string().trim().max(80).describe("Nationalité, code ISO ou adjectif (Française)"),
+      lien: z.string().trim().max(40).describe("conjoint, enfant, parent, famille, ami ou autre"),
+      pays_passeport: z.string().trim().max(80).optional().describe("Pays émetteur du livret. Pas la nationalité"),
+      numero: z.string().trim().max(40).optional().describe("Numéro du passeport. Il n’est pas renvoyé"),
+      delivrance: z.string().trim().max(40).optional().describe("Délivrance, AAAA-MM-JJ"),
+      expiration: z.string().trim().max(40).optional().describe("Expiration, AAAA-MM-JJ"),
+    },
+    run: (args) => ajouterAccompagnant(args),
   },
   {
     name: "definir_role_societe",
