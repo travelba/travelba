@@ -1,5 +1,5 @@
 import { after, NextResponse } from "next/server";
-import { createClient, type EmailOtpType, type SupabaseClient, type User } from "@supabase/supabase-js";
+import { type EmailOtpType, type SupabaseClient, type User } from "@supabase/supabase-js";
 import { createServerClient } from "@supabase/ssr";
 import { cookies } from "next/headers";
 import { createServiceClient } from "@/lib/supabase/admin";
@@ -59,32 +59,25 @@ type LinkRow = {
  */
 export const ENTRY_REDIRECT_STATUS = 303;
 
-/** Lecture du lien court. Sur la preview, la clé de service MyLER est autorisée. */
+/**
+ * Lecture du lien court : rôle de service seulement, côté serveur (TB-01).
+ * Il n’y a plus de repli avec la clé publique : les fonctions SQL de lecture et de comptage
+ * du lien ne sont plus accordées à `anon` (migration 20261207120000). Sans rôle de service (preview
+ * sans clé), le lien ne s’ouvre pas.
+ */
 function entryAdmin() {
   return createServiceClient({ allowPreview: true });
 }
 
-function entryReader() {
-  const { url, anonKey } = publicSupabaseEnv();
-  return createClient(url, anonKey, { auth: { persistSession: false, autoRefreshToken: false } });
-}
-
-/** Rôle de service, sinon la fonction qui lit par le code (preview). */
 async function readEntryRow(code: string): Promise<LinkRow | null> {
   try {
     const admin = entryAdmin();
     const { data, error } = await admin.from("crm_entry_links").select("*").eq("code", code).maybeSingle();
     if (!error && data) return data as LinkRow;
   } catch {
-    /* Rôle de service absent sur la preview. */
+    /* Rôle de service absent : pas de repli public. */
   }
-  try {
-    const { data, error } = await entryReader().rpc("crm_read_entry_link", { p_code: code });
-    if (error || !data || typeof data !== "object") return null;
-    return data as LinkRow;
-  } catch {
-    return null;
-  }
+  return null;
 }
 
 /**
@@ -420,14 +413,9 @@ async function markEntryOpened(code: string, link: LinkRow, now: Date) {
     if (!error && data && data.length > 0) return;
     if (error && (isMissingColumnError(error, "used_at") || isMissingColumnError(error, "open_count"))) return;
   } catch {
-    /* La preview compte via la fonction. */
+    /* Rôle de service absent : l’ouverture n’est pas comptée, jamais via la clé publique. */
   }
-  try {
-    const { error } = await entryReader().rpc("crm_mark_entry_opened", { p_code: code });
-    if (error) console.error("[entry] ouverture non comptée");
-  } catch {
-    console.error("[entry] ouverture non comptée");
-  }
+  console.error("[entry] ouverture non comptée");
 }
 
 /** Le client a reçu et ouvert un message WhatsApp : consentement posé s’il manquait. */
