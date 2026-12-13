@@ -34,11 +34,21 @@ export function userFromClaims(claims: JwtPayload | null | undefined): User | nu
 }
 
 export async function readVerifiedUser(supabase: ClaimsClient): Promise<User | null> {
+  return (await readVerifiedSession(supabase)).user;
+}
+
+/**
+ * Utilisateur et claims vérifiés. Les claims portent `amr` (méthode de connexion de la session)
+ * et `session_id` : le contrôle Google de l’agence (TB-04) s’en sert.
+ */
+export async function readVerifiedSession(
+  supabase: ClaimsClient
+): Promise<{ user: User | null; claims: JwtPayload | null }> {
   try {
     const { data, error } = await supabase.auth.getClaims();
-    if (error || !data?.claims) return null;
-    return userFromClaims(data.claims);
+    if (error || !data?.claims) return { user: null, claims: null };
+    return { user: userFromClaims(data.claims), claims: data.claims };
   } catch {
-    return null;
+    return { user: null, claims: null };
   }
 }

@@ -35,7 +35,8 @@ import {
 import { applyAdminReturn, adminReturnTarget } from "@/lib/crm/admin-return";
 import { isNativeAppUserAgent } from "@/lib/crm/native-portal";
 import { publicSupabaseEnv } from "@/lib/supabase/env";
-import { readVerifiedUser } from "@/lib/crm/verified-user";
+import { readVerifiedSession } from "@/lib/crm/verified-user";
+import { checkAgencySession } from "@/lib/crm/agency-session-guard";
 
 export async function updateSession(request: NextRequest) {
   let supabaseResponse = NextResponse.next({ request });
@@ -89,7 +90,7 @@ export async function updateSession(request: NextRequest) {
     }
   }
 
-  const user = await readVerifiedUser(supabase);
+  const { user, claims } = await readVerifiedSession(supabase);
 
   const pathname = request.nextUrl.pathname;
   const isAdmin = pathname.startsWith("/admin");
@@ -145,6 +146,17 @@ export async function updateSession(request: NextRequest) {
   }
 
   if (isAdmin) {
+    // TB-04 : une session de rôle agence ouverte sans Google est journalisée (mode `log`, par défaut).
+    // `deskAccess.staff` ne vaut vrai que pour admin, manager, agent, comptable, lecture.
+    if (user && deskAccess.staff && !isAdminLogin && !prefetch) {
+      await checkAgencySession({
+        role: "agent",
+        claims,
+        appMetadata: user.app_metadata,
+        userId: user.id,
+        path: pathname,
+      });
+    }
     if (user && showPasswordSetup) {
       const url = request.nextUrl.clone();
       url.pathname = SET_PASSWORD_PATH;

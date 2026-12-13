@@ -189,6 +189,7 @@ export function classifyAgencyRoute(method: string, rawPath: string): AgencyRout
       (new RegExp(`^/api/admin/equipe/${UUID}$`, "i").test(path) && upper === "PATCH") ||
       path.endsWith("/sessions") ||
       path.endsWith("/depart") ||
+      path.endsWith("/google") ||
       path.endsWith("/droits");
     return classify({
       permission: path.endsWith("/droits") ? "change_settings" : "manage_users",

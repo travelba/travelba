@@ -33,6 +33,7 @@ export async function POST(request: Request) {
       ok: true,
       delivered: result.delivered,
       link: result.link,
+      google: "google" in result ? result.google : false,
       colleague: result.colleague,
     });
   } catch (err) {

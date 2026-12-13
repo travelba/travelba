@@ -15,7 +15,28 @@ export type Colleague = {
   role: StaffRole;
   /** Absent ou vrai : accès ouvert. Faux : le collègue ne se connecte plus. */
   active: boolean;
+  /** TB-04 : le compte porte une identité Google. Absent : inconnu. */
+  googleLinked?: boolean;
 };
+
+/** TB-04 : e-mail d’invitation Google d’un collègue de l’agence. Aucun lien de mot de passe, aucun jeton. */
+export function googleColleagueCopy() {
+  return {
+    subject: "Votre accès à l’espace agence",
+    title: "Votre accès à l’espace agence",
+    preheader: "Connectez-vous avec votre compte Google travelba.fr.",
+    intro: "L’agence vous ouvre l’espace agence.",
+    detail:
+      "Ouvrez la page de connexion et cliquez sur « Continuer avec Google travelba.fr ». Aucun mot de passe n’est à créer. La validation en deux étapes de votre compte Google protège l’accès.",
+    cta: "Se connecter avec Google",
+  };
+}
+
+/** TB-04 : rôle de l’agence avec une adresse du Workspace : il entre par Google, sans lien de mot de passe. */
+export function colleagueUsesGoogle(role: StaffRole, email: string | null | undefined) {
+  if (role === "partner" || role === "ratehawk_cert") return false;
+  return /^[^\s@]+@travelba\.fr$/i.test((email || "").trim());
+}
 
 export const STAFF_COPY = {
   removeAdmin: "Un administrateur ne se retire pas. Limitez d’abord son rôle à agent.",

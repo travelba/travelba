@@ -60,9 +60,13 @@ export function TeamDesk({
       setRole("agent");
       setLink(typeof json.link === "string" ? json.link : null);
       setNotice(
-        json.delivered
-          ? "Accès préparé. L’e-mail est parti, et le lien reste valable 30 jours."
-          : "Accès préparé. L’e-mail n’est pas parti : copiez le lien. Il reste valable 30 jours."
+        json.google
+          ? json.delivered
+            ? "Accès préparé. Le collègue se connecte avec « Continuer avec Google » : aucun mot de passe à créer."
+            : "Accès préparé. L’e-mail n’est pas parti : envoyez-lui le lien de connexion, il clique sur Google."
+          : json.delivered
+            ? "Accès préparé. L’e-mail est parti, et le lien reste valable 30 jours."
+            : "Accès préparé. L’e-mail n’est pas parti : copiez le lien. Il reste valable 30 jours."
       );
       router.refresh();
     } catch {
@@ -231,6 +235,7 @@ function ColleagueRow({
   const [copied, setCopied] = useState(false);
   const action = roleActionLabel(member.role, role);
   const lastAdmin = member.role === "admin" && adminCount <= 1;
+  const needsGoogle = member.role !== "partner" && member.role !== "ratehawk_cert";
   const canRemove = member.role !== "admin" && !current;
 
   async function saveRole() {
@@ -271,10 +276,47 @@ function ColleagueRow({
       }
       setAccessLink(typeof json.link === "string" ? json.link : null);
       setAccessNotice(
-        json.delivered
-          ? "Lien renvoyé. Il reste valable 30 jours."
-          : "L’e-mail n’est pas parti : copiez le lien. Il reste valable 30 jours."
+        json.google
+          ? json.delivered
+            ? "Invitation Google renvoyée : le collègue clique sur « Continuer avec Google »."
+            : "L’e-mail n’est pas parti : envoyez-lui le lien de connexion, il clique sur Google."
+          : json.delivered
+            ? "Lien renvoyé. Il reste valable 30 jours."
+            : "L’e-mail n’est pas parti : copiez le lien. Il reste valable 30 jours."
       );
+    } catch {
+      setError("Connexion interrompue. Réessayez.");
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  // TB-04 : anti-blocage. Relie le collègue à son adresse Google travelba.fr avant d’imposer Google.
+  async function linkGoogle() {
+    const suggested = /@travelba\.fr$/i.test(member.email) ? member.email : "";
+    const address = window.prompt(`Adresse Google travelba.fr de ${member.fullName}`, suggested);
+    if (!address) return;
+    setBusy(true);
+    setError(null);
+    setCopied(false);
+    try {
+      const res = await fetch(`/api/admin/equipe/${member.id}/google`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ email: address }),
+      });
+      const json = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        setError(json.error || "Préparation impossible. Réessayez.");
+        return;
+      }
+      setAccessLink(typeof json.link === "string" ? json.link : null);
+      setAccessNotice(
+        json.delivered
+          ? "Connexion Google préparée. Le collègue clique sur « Continuer avec Google » ; le badge passe à « Google relié »."
+          : "Connexion Google préparée. L’e-mail n’est pas parti : envoyez-lui le lien de connexion."
+      );
+      router.refresh();
     } catch {
       setError("Connexion interrompue. Réessayez.");
     } finally {
@@ -330,6 +372,8 @@ function ColleagueRow({
         {staffRoleLabel(member.role)}
         {member.active === false ? " · Accès coupé" : ""}
         {current ? " · Vous" : ""}
+        {needsGoogle && member.googleLinked === true ? " · Google relié" : ""}
+        {needsGoogle && member.googleLinked === false ? " · Google à relier" : ""}
       </p>
     </>
   );
@@ -399,6 +443,16 @@ function ColleagueRow({
           className="mt-2 rounded-full border border-[var(--admin-navy)] px-3 py-1.5 text-xs font-semibold text-[var(--admin-navy)] disabled:opacity-60"
         >
           Renvoyer le lien
+        </button>
+      ) : null}
+      {!current && needsGoogle && member.googleLinked === false && member.active !== false ? (
+        <button
+          type="button"
+          disabled={busy}
+          onClick={() => void linkGoogle()}
+          className="mt-2 block rounded-full border border-[var(--admin-navy)] px-3 py-1.5 text-xs font-semibold text-[var(--admin-navy)] disabled:opacity-60"
+        >
+          Relier à Google
         </button>
       ) : null}
       {!current ? (

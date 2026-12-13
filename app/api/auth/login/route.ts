@@ -9,7 +9,7 @@ import { recordCustomerLogin } from "@/lib/crm/customer-login";
 import { LOGIN_FAILURE_MESSAGE } from "@/lib/crm/login-message";
 import { PASSWORD_SETUP_COOKIE, needsClientOnboarding, withoutMustSetPassword } from "@/lib/crm/session";
 import { createServiceClient } from "@/lib/supabase/admin";
-import { AUTH_COOKIE_MAX_AGE, AUTH_COOKIE_OPTIONS, clientAuthCookieOptions } from "@/lib/supabase/cookie-options";
+import { AGENCY_AUTH_COOKIE_MAX_AGE, AUTH_COOKIE_MAX_AGE, AUTH_COOKIE_OPTIONS, clientAuthCookieOptions } from "@/lib/supabase/cookie-options";
 import { publicSupabaseEnv } from "@/lib/supabase/env";
 
 export const runtime = "nodejs";
@@ -134,10 +134,10 @@ function writeOptions(cookie: PendingCookie, secure: boolean, staff: boolean) {
   if (staff && isAuthSessionCookieName(cookie.name)) {
     return {
       ...AUTH_COOKIE_OPTIONS,
-      expires: new Date(Date.now() + AUTH_COOKIE_MAX_AGE * 1000),
+      expires: new Date(Date.now() + AGENCY_AUTH_COOKIE_MAX_AGE * 1000),
     };
   }
-  if (staff) return { ...AUTH_COOKIE_OPTIONS, maxAge: cookie.maxAge };
+  if (staff) return { ...AUTH_COOKIE_OPTIONS, maxAge: Math.min(cookie.maxAge, AGENCY_AUTH_COOKIE_MAX_AGE) };
   return clientAuthCookieOptions(secure);
 }
 

@@ -7,7 +7,10 @@ import { siteConfig } from "@/lib/site";
 import { agencyEmailHtml, escapeHtml } from "@/lib/crm/email-html";
 import { createEntryLink } from "@/lib/crm/entry-link";
 import type { CrmStaff } from "@/lib/crm/types";
+import { hasGoogleIdentity } from "@/lib/crm/agency-auth-policy";
 import {
+  colleagueUsesGoogle,
+  googleColleagueCopy,
   colleagueAccessCopy,
   colleagueAccessLink,
   colleagueEmailFrame,
@@ -107,6 +110,54 @@ async function sendColleagueEmail(email: string, fullName: string, link: string,
   return true;
 }
 
+/** TB-04 : lien de la page de connexion agence. Pas de jeton : le collègue clique sur Google. */
+export function googleLoginLink(origin: string) {
+  return `${origin.replace(/\/$/, "")}/admin/login`;
+}
+
+/** TB-04 : invitation Google. L’e-mail ne contient aucun jeton de session. */
+async function sendGoogleColleagueEmail(email: string, fullName: string, origin: string) {
+  const link = googleLoginLink(origin);
+  const apiKey = process.env.RESEND_API_KEY;
+  if (!apiKey) return { delivered: false, link };
+  const copy = googleColleagueCopy();
+  const frame = colleagueEmailFrame("agent", fullName);
+  const from = process.env.CONTACT_FROM_EMAIL || "onboarding@resend.dev";
+  const resend = new Resend(apiKey);
+  const { error } = await resend.emails.send({
+    from: `${siteConfig.name} <${from}>`,
+    to: [email],
+    replyTo: siteConfig.contactEmail,
+    subject: copy.subject,
+    html: agencyEmailHtml({
+      lang: frame.lang,
+      title: copy.title,
+      preheader: copy.preheader,
+      bodyHtml: `
+      <p style="margin:0 0 16px;line-height:1.5;font-family:'Helvetica Neue',Helvetica,Arial,sans-serif;color:#0B192C">${escapeHtml(frame.hello)}</p>
+      <p style="margin:0;line-height:1.5;font-family:'Helvetica Neue',Helvetica,Arial,sans-serif;color:#0B192C">
+        ${escapeHtml(copy.intro)} ${escapeHtml(copy.detail)}
+      </p>
+    `,
+      ctaLabel: copy.cta,
+      ctaHref: link,
+      footnote: frame.footnote,
+    }),
+  });
+  if (error) {
+    console.error("[equipe] e-mail Google non envoyé");
+    return { delivered: false, link };
+  }
+  return { delivered: true, link };
+}
+
+/** Métadonnées d’un collègue Google : rôle à jour, plus de mot de passe à définir. */
+function googleAppMetadata(previous: Record<string, unknown>, role: StaffRole) {
+  const next: Record<string, unknown> = { ...previous, crm_role: jwtStaffRole(role) };
+  delete next.must_set_password;
+  return next;
+}
+
 async function loadRoster(admin: SupabaseClient) {
   const first = await admin.from("crm_staff").select("id, role, auth_user_id, full_name, active");
   if (!first.error) return (first.data || []) as RosterRow[];
@@ -139,9 +190,11 @@ export async function listColleagues(): Promise<Colleague[]> {
   const colleagues = await Promise.all(
     rows.map(async (row) => {
       let email = "";
+      let googleLinked: boolean | undefined;
       try {
         const { data: userData } = await admin.auth.admin.getUserById(row.auth_user_id);
         email = userData.user?.email || "";
+        googleLinked = userData.user ? hasGoogleIdentity(userData.user) : undefined;
       } catch {
         email = "";
       }
@@ -152,6 +205,7 @@ export async function listColleagues(): Promise<Colleague[]> {
         email,
         role,
         active: row.active !== false,
+        googleLinked,
       } satisfies Colleague;
     })
   );
@@ -189,6 +243,8 @@ export async function addColleague(
     isAlreadyStaff: false,
   });
   if (earlyBlock) throw new StaffTeamError(earlyBlock, 409);
+
+  if (colleagueUsesGoogle(role, email)) return addGoogleColleague(admin, { fullName, email, role }, origin);
 
   let linkType: "invite" | "recovery" = "invite";
   let generated = await admin.auth.admin.generateLink({
@@ -294,6 +350,139 @@ export async function addColleague(
   };
 }
 
+/**
+ * TB-04 : collègue de l’agence avec une adresse travelba.fr. Compte Auth confirmé, sans mot de passe
+ * ni lien d’invitation : à sa première connexion Google, Supabase relie l’identité Google à ce compte
+ * (même adresse vérifiée), et le callback le reconnaît comme collègue.
+ */
+async function addGoogleColleague(
+  admin: SupabaseClient,
+  input: { fullName: string; email: string; role: StaffRole },
+  origin: string
+) {
+  const { fullName, email, role } = input;
+  let authUserId: string | null = null;
+  let createdNew = false;
+  const created = await admin.auth.admin.createUser({
+    email,
+    email_confirm: true,
+    user_metadata: { full_name: fullName },
+    app_metadata: { crm_role: jwtStaffRole(role) },
+  });
+  if (created.data?.user?.id) {
+    authUserId = created.data.user.id;
+    createdNew = true;
+  } else if (isAlreadyRegistered(created.error?.message || "")) {
+    // Compte existant : on lit son identifiant sans rien envoyer (le jeton généré n’est jamais transmis).
+    const found = await admin.auth.admin.generateLink({ type: "magiclink", email });
+    authUserId = found.data?.user?.id || null;
+  }
+  if (!authUserId) throw new StaffTeamError(STAFF_COPY.prepare, 502);
+
+  const undo = async (staffId?: string) => {
+    if (staffId) await admin.from("crm_staff").delete().eq("id", staffId);
+    if (createdNew && authUserId) await admin.auth.admin.deleteUser(authUserId);
+  };
+
+  const [{ data: customerByAuth }, { data: existingStaff }] = await Promise.all([
+    admin.from("crm_customers").select("id").eq("auth_user_id", authUserId).maybeSingle(),
+    admin.from("crm_staff").select("id").eq("auth_user_id", authUserId).maybeSingle(),
+  ]);
+  const block = colleagueInviteBlock({ isCustomer: Boolean(customerByAuth), isAlreadyStaff: Boolean(existingStaff) });
+  if (block) {
+    await undo();
+    throw new StaffTeamError(block, 409);
+  }
+
+  const { data: row, error: insertError } = await admin
+    .from("crm_staff")
+    .insert({ auth_user_id: authUserId, role, full_name: fullName })
+    .select("id, full_name, role")
+    .single();
+  if (insertError || !row) {
+    await undo();
+    throw new StaffTeamError(STAFF_COPY.prepare, 502);
+  }
+
+  const { data: fresh } = await admin.auth.admin.getUserById(authUserId);
+  try {
+    const { error } = await admin.auth.admin.updateUserById(authUserId, {
+      email_confirm: true,
+      app_metadata: googleAppMetadata({ ...(fresh.user?.app_metadata || {}) }, role),
+      user_metadata: { ...(fresh.user?.user_metadata || {}), full_name: fullName },
+    });
+    if (error) throw new StaffTeamError(STAFF_COPY.roleSave, 502);
+  } catch (err) {
+    await undo(row.id as string);
+    throw err instanceof StaffTeamError ? err : new StaffTeamError(STAFF_COPY.prepare, 502);
+  }
+
+  const sent = await sendGoogleColleagueEmail(email, fullName, origin);
+  return {
+    delivered: sent.delivered,
+    link: sent.link,
+    google: true as const,
+    colleague: {
+      id: row.id as string,
+      fullName,
+      email,
+      role,
+      active: true,
+      googleLinked: hasGoogleIdentity(fresh.user),
+    } satisfies Colleague,
+  };
+}
+
+/**
+ * TB-04 — Anti-blocage : relie un collègue de l’agence à son adresse Google travelba.fr.
+ * Si son compte Auth porte une autre adresse, elle est remplacée par l’adresse Google (confirmée) :
+ * à la prochaine connexion Google, Supabase relie l’identité Google à ce même compte.
+ * Aucun mot de passe n’est touché ; l’e-mail envoyé ne contient aucun jeton.
+ */
+export async function prepareGoogleLogin(staffId: string, googleEmail: string, origin: string) {
+  const email = normalizeColleagueEmail(googleEmail);
+  const admin = createServiceClient({ allowPreview: true });
+  const { data: row, error } = await admin
+    .from("crm_staff")
+    .select("id, role, auth_user_id, full_name")
+    .eq("id", staffId)
+    .maybeSingle();
+  if (error || !row) throw new StaffTeamError(STAFF_COPY.notFound, 404);
+  const role = parseStaffRole(row.role);
+  if (!role) throw new StaffTeamError(STAFF_COPY.role);
+  if (!colleagueUsesGoogle(role, email)) {
+    throw new StaffTeamError(
+      role === "partner" || role === "ratehawk_cert"
+        ? "Ce rôle garde le mot de passe : pas de connexion Google."
+        : "Indiquez l’adresse Google travelba.fr du collègue."
+    );
+  }
+  const { data: userData, error: userError } = await admin.auth.admin.getUserById(row.auth_user_id);
+  if (userError || !userData.user) throw new StaffTeamError(STAFF_COPY.prepare, 502);
+  const current = (userData.user.email || "").trim().toLowerCase();
+  const changed = current !== email;
+  const { error: updateError } = await admin.auth.admin.updateUserById(row.auth_user_id, {
+    ...(changed ? { email } : {}),
+    email_confirm: true,
+    app_metadata: googleAppMetadata({ ...(userData.user.app_metadata || {}) }, role),
+  });
+  if (updateError) {
+    throw new StaffTeamError(
+      isAlreadyRegistered(updateError.message || "")
+        ? "Cette adresse Google appartient déjà à un autre compte."
+        : STAFF_COPY.prepare,
+      isAlreadyRegistered(updateError.message || "") ? 409 : 502
+    );
+  }
+  if (changed) {
+    // La colonne `email` de crm_staff peut manquer sur une base ancienne : on n’échoue pas pour elle.
+    await admin.from("crm_staff").update({ email }).eq("id", staffId);
+  }
+  const fullName = row.full_name?.trim() || "Collègue";
+  const sent = await sendGoogleColleagueEmail(email, fullName, origin);
+  return { delivered: sent.delivered, link: sent.link, google: true as const, emailChanged: changed };
+}
+
 /** Lien de mot de passe pour un collègue déjà créé. Le partenaire ouvre Little Emperors. */
 export async function resendColleagueAccess(staffId: string, origin: string) {
   const admin = createServiceClient({ allowPreview: true });
@@ -310,6 +499,17 @@ export async function resendColleagueAccess(staffId: string, origin: string) {
   const email = userData.user?.email?.trim().toLowerCase() || "";
   if (userError || !email) throw new StaffTeamError(STAFF_COPY.prepare, 502);
   const fullName = row.full_name?.trim() || (role === "partner" ? "" : "Collègue");
+
+  if (colleagueUsesGoogle(role, email)) {
+    // TB-04 : plus de lien de mot de passe pour l’équipe. Adresse confirmée, invitation Google.
+    const { error: confirmError } = await admin.auth.admin.updateUserById(row.auth_user_id, {
+      email_confirm: true,
+      app_metadata: googleAppMetadata({ ...(userData.user?.app_metadata || {}) }, role),
+    });
+    if (confirmError) throw new StaffTeamError(STAFF_COPY.prepare, 502);
+    const sent = await sendGoogleColleagueEmail(email, fullName, origin);
+    return { delivered: sent.delivered, link: sent.link, google: true as const };
+  }
 
   let generated = await admin.auth.admin.generateLink({ type: "recovery", email });
   if (generated.error) {
