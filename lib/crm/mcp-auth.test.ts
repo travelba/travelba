@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { mcpAccessFromAuthorization, mcpAuthorized, mcpSecret, resolveMcpAccess } from "./mcp-auth";
+import { isGeneralTokenCardAccess, mcpAccessFromAuthorization, mcpAuthorized, mcpSecret, resolveMcpAccess } from "./mcp-auth";
 import { issueMcpApiKey } from "./mcp-api-key";
 
 function withEnv(
@@ -195,3 +195,82 @@ function withEnvAsync(
     else process.env.TRAVELBA_MCP_TOKEN = previousToken;
   });
 }
+
+function withCardsMode(mode: string | undefined, run: () => void) {
+  const previous = process.env.TRAVELBA_MCP_GENERAL_CARDS;
+  if (mode === undefined) delete process.env.TRAVELBA_MCP_GENERAL_CARDS;
+  else process.env.TRAVELBA_MCP_GENERAL_CARDS = mode;
+  try {
+    run();
+  } finally {
+    if (previous === undefined) delete process.env.TRAVELBA_MCP_GENERAL_CARDS;
+    else process.env.TRAVELBA_MCP_GENERAL_CARDS = previous;
+  }
+}
+
+test("TB-03 transition : sans variable ou en legacy, le jeton général garde les cartes (aucune coupure au merge)", () => {
+  for (const mode of [undefined, "", "legacy", "n’importe quoi"]) {
+    withCardsMode(mode, () => {
+      withEnv(undefined, "general-token-value", () => {
+        const general = mcpAccessFromAuthorization("Bearer general-token-value");
+        assert.equal(general?.actor, "mcp");
+        assert.equal(general?.cards_create, true);
+        assert.equal(general?.cards_read, true);
+      });
+    });
+  }
+});
+
+test("TB-03 : avec TRAVELBA_MCP_GENERAL_CARDS=deny, le jeton général est refusé, le jeton carte et la clé tbk_ restent ouverts", async () => {
+  await new Promise<void>((resolve, reject) => {
+    withCardsMode("deny", () => {
+      withEnv(
+        undefined,
+        "general-token-value",
+        () => {
+          try {
+            const general = mcpAccessFromAuthorization("Bearer general-token-value");
+            assert.equal(general?.actor, "mcp");
+            assert.equal(general?.cards, false);
+            assert.equal(general?.cards_create, false);
+            assert.equal(general?.cards_read, false);
+            assert.equal(mcpAuthorized("Bearer general-token-value"), true);
+            assert.equal(isGeneralTokenCardAccess(general!), true);
+            const card = mcpAccessFromAuthorization("Bearer card-token-value!!");
+            assert.equal(card?.actor, "cartes");
+            assert.equal(card?.cards_create, true);
+            assert.equal(card?.cards_read, true);
+            assert.equal(isGeneralTokenCardAccess(card!), false);
+            resolve();
+          } catch (error) {
+            reject(error);
+          }
+        },
+        undefined,
+        "cartes:card-token-value!!"
+      );
+    });
+  });
+});
+
+test("TB-03 : une clé tbk_ n’est jamais touchée par le mode du jeton général", async () => {
+  const issued = issueMcpApiKey();
+  const found = Object.freeze({
+    actor: "raphael",
+    passport: false as const,
+    cards: false as const,
+    cards_create: true,
+    cards_read: true,
+    staff: { id: "11111111-1111-4111-8111-111111111111", role: "admin", name: "Raphael", keyId: "22222222-2222-4222-8222-222222222222" },
+  });
+  const previous = process.env.TRAVELBA_MCP_GENERAL_CARDS;
+  process.env.TRAVELBA_MCP_GENERAL_CARDS = "deny";
+  try {
+    const access = await resolveMcpAccess(`Bearer ${issued.token}`, async () => found);
+    assert.deepEqual(access, found);
+    assert.equal(isGeneralTokenCardAccess(access!), false);
+  } finally {
+    if (previous === undefined) delete process.env.TRAVELBA_MCP_GENERAL_CARDS;
+    else process.env.TRAVELBA_MCP_GENERAL_CARDS = previous;
+  }
+});
