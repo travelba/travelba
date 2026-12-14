@@ -52,6 +52,7 @@ import {
   undatedTimeline,
 } from "@/lib/crm/carnet";
 import { flightLegLine, roundTripPriceLabel } from "@/lib/crm/flight-roundtrip";
+import { journeyDurationLine } from "@/lib/crm/journey-duration";
 import { statedTicketCount } from "@/lib/crm/item-match";
 import { completeFlightRoutes } from "@/lib/crm/flight-route";
 import {
@@ -206,6 +207,11 @@ function CardBody({
   const hotelName = item.kind === "hotel" ? hotelDisplayName(item) : "";
   const ticketTravelers =
     item.kind === "flight" || item.kind === "rail" ? ticketTravelerFaces(item.details) : [];
+  const durationLine =
+    item.kind === "flight" || item.kind === "rail" || item.kind === "transfer"
+      ? journeyDurationLine(item, stayItems)
+      : null;
+  const returnDuration = returnLeg ? journeyDurationLine(returnLeg, stayItems) : null;
   const hotelCity = item.kind === "hotel" ? hotelCityLine(item) : "";
   const photos = item.kind === "hotel" ? hotelPhotos(item) : [];
   const checkInDay = (item.start_at || "").slice(0, 10);
@@ -421,6 +427,10 @@ function CardBody({
                   {[returnWhere, returnWatch !== BOARDING_PASSES_READY_LABEL ? returnWatch : ""].filter(Boolean).join(" · ")}
                 </p>
               ) : null}
+              {durationLine ? <p className="break-words text-xs leading-snug text-muted">{durationLine}</p> : null}
+              {returnDuration ? (
+                <p className="break-words text-xs leading-snug text-muted">Retour · {returnDuration}</p>
+              ) : null}
             </>
           ) : item.kind === "hotel" ? (
             <>
@@ -437,9 +447,12 @@ function CardBody({
               {[item.supplier, vipLeg?.flight_number, vipPlace, item.confirmation_ref].filter(Boolean).join(" · ")}
             </p>
           ) : item.kind === "transfer" ? (
-            item.confirmation_ref ? (
-              <p className="truncate text-xs text-muted">{item.confirmation_ref}</p>
-            ) : null
+            <>
+              {item.confirmation_ref ? (
+                <p className="truncate text-xs text-muted">{item.confirmation_ref}</p>
+              ) : null}
+              {durationLine ? <p className="break-words text-xs leading-snug text-muted">{durationLine}</p> : null}
+            </>
           ) : (
             <p className="truncate text-xs text-muted">
               {[item.supplier, item.confirmation_ref].filter(Boolean).join(" · ")}

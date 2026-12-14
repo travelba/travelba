@@ -38,6 +38,7 @@ import {
   kindIcon,
 } from "@/lib/crm/carnet";
 import { flightCountsInStay } from "@/lib/crm/bookings";
+import { journeyDurationLine } from "@/lib/crm/journey-duration";
 import { cardPriceError, readCardPriceMode, withCardPriceMode, type StayPriceMode } from "@/lib/crm/card-price";
 import { visibleEmailDuplicates } from "@/lib/crm/le-mail-reconcile";
 import { bookingStepAnchor } from "@/lib/crm/booking-tabs";
@@ -1081,6 +1082,7 @@ export function BookingItemsPanel({
           const exclusifs = justificatifsRetiresAvec(item.id, rows, documents);
           const subtitle = stepSubtitle(item);
           const reading = readingLine(item);
+          const durationLine = journeyDurationLine(item, cardRows);
           const flightDetails =
             item.kind === "flight" && flightSources ? flightPassengerDetails(item, flightSources) : null;
           const ticketTravelers =
@@ -1256,6 +1258,7 @@ export function BookingItemsPanel({
                     </span>
                     <span className="mt-0.5 block text-xs font-semibold text-muted lg:hidden">{when || "Sans date"}</span>
                     {reading ? <span className="block break-words text-xs text-muted lg:truncate">{reading}</span> : null}
+                    {durationLine ? <span className="block break-words text-xs text-muted">{durationLine}</span> : null}
                     {isServiceRequest(item.details) && item.details?.service_kind !== "flight" ? (
                       <span className="mt-1 block text-xs font-semibold text-[var(--admin-navy)]">{trainAgentHint(String(item.details?.service_status || ""))}</span>
                     ) : null}

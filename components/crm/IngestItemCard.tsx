@@ -11,6 +11,7 @@ import {
 } from "@/lib/crm/types";
 import { formatMoney, parseMoney } from "@/lib/crm/money";
 import { flightAmountIsGroupTotal } from "@/lib/crm/carnet";
+import { journeyDurationLine } from "@/lib/crm/journey-duration";
 import { parseTicketCountInput, statedTicketCount } from "@/lib/crm/item-match";
 import { STAY_CURRENCIES, stayCurrency } from "@/lib/crm/stay-currency";
 import { DateFrInput, Field, MoneyInput, fieldControlClass } from "@/components/crm/fields";
@@ -129,6 +130,7 @@ export function IngestItemCard({
     (item.kind === "activity" &&
       (stampHasClock(item.start_at || "") || stampHasClock(item.end_at || "")));
   const d = item.details || {};
+  const durationLine = journeyDurationLine(item);
   const documentAmount = parseMoney(
     typeof d.document_amount === "number" || typeof d.document_amount === "string"
       ? d.document_amount
@@ -214,6 +216,7 @@ export function IngestItemCard({
             withTime={withTime}
           />
         </Field>
+        {durationLine ? <p className="text-xs text-muted sm:col-span-2">{durationLine}</p> : null}
         <Field
           label="Prix d’achat"
           error={
