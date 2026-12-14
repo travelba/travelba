@@ -48,8 +48,10 @@ import {
   companionNames,
   cleanRecipients,
   containsCardNumber,
+  alignHotelMailSubject,
   hotelDeskChannel,
   hotelDeskDraft,
+  hotelLetterParty,
   mergeDeskContacts,
   type DeskRosterPerson,
   HOTEL_DESK_FROM,
@@ -70,7 +72,6 @@ import {
   outboundHotelLetter,
   PRECHECK_GUARANTEE_KEY,
   withoutCardLinkParagraph,
-  ensureHotelMailSubject,
   hotelOutboundText,
   replyWindowStartMs,
   subjectsToFollow,
@@ -120,6 +121,15 @@ export async function ensureHotelRequests(
     currency: string;
     guest: string;
     companions?: string[];
+    travelers?: {
+      id?: string;
+      booking_id?: string;
+      first_name: string | null;
+      last_name: string | null;
+      companion_id?: string | null;
+      is_account_holder?: boolean | null;
+    }[];
+    holder?: { first_name: string; last_name: string } | null;
     signatory?: string;
     items: CrmBookingItem[];
     fetchImpl?: typeof fetch;
@@ -162,14 +172,21 @@ export async function ensureHotelRequests(
       netCents: netByItem.get(item.id) ?? null,
       currency: input.currency || "EUR",
     });
+    const party = hotelLetterParty({
+      item,
+      travelers: input.travelers,
+      holder: input.holder,
+      fallbackGuest: input.guest,
+      fallbackCompanions: input.companions,
+    });
     for (const kind of HOTEL_DESK_KINDS) {
       const fresh = hotelDeskDraft({
         kind,
         item,
         items,
         reference: input.reference,
-        guest: input.guest,
-        companions: input.companions,
+        guest: party.guest,
+        companions: party.companions,
         signatory: input.signatory,
         currency: input.currency || "EUR",
         holidays,
@@ -251,6 +268,7 @@ export async function refreshHotelDesk(admin: Admin, deps: { now?: Date; fetchIm
       currency: stay.currency || "EUR",
       guest: guestName,
       companions: companionNames(stayTravelers, guestName),
+      travelers: stayTravelers,
       items: stayItems,
       fetchImpl: deps.fetchImpl,
     });
@@ -1145,7 +1163,7 @@ export async function sendHotelRequest(
   }
   const identity = await loadMailIdentity(admin, input.bookingId, item);
   const followUp = row.status === "follow_up";
-  const subject = (followUp ? input.subject.trim() : ensureHotelMailSubject(input.subject, identity)).slice(0, 300);
+  const subject = (followUp ? input.subject.trim() : alignHotelMailSubject(input.subject, identity)).slice(0, 300);
   const letterBody = hotelOutboundText(input.body);
   const stampedBody = input.kind === "precheckin" && !guarantee ? withoutCardLinkParagraph(letterBody) : letterBody;
   const letter = outboundHotelLetter(stampedBody, note);
@@ -1214,7 +1232,7 @@ export async function sendHotelMessage(
 ) {
   const item = await loadItem(admin, input.bookingId, input.itemId);
   const identity = await loadMailIdentity(admin, input.bookingId, item);
-  const subject = ensureHotelMailSubject(input.subject, identity);
+  const subject = alignHotelMailSubject(input.subject, identity);
   const text = hotelOutboundText(input.body);
   if (!subject || !text.trim()) throw new Error("Écrivez l'objet et le message.");
   if (containsCardNumber(subject) || containsCardNumber(text)) {
@@ -1308,7 +1326,7 @@ export async function sendHotelFollowUp(
   const messageId = (input.messageId || "").trim();
   const item = await loadItem(admin, input.bookingId, input.itemId);
   const identity = await loadMailIdentity(admin, input.bookingId, item);
-  const subject = ensureHotelMailSubject(input.subject, identity).slice(0, 300);
+  const subject = alignHotelMailSubject(input.subject, identity).slice(0, 300);
   const text = hotelOutboundText(input.body);
   if (!subject || !text.trim()) throw new Error("Écrivez l'objet et le message.");
 
@@ -1481,7 +1499,7 @@ export async function sendHotelReply(
   const postedCc = cleanRecipients(input.cc || []).filter((email) => email !== HOTEL_DESK_FROM && !postedTo.includes(email));
   const item = await loadItem(admin, input.bookingId, input.itemId);
   const identity = await loadMailIdentity(admin, input.bookingId, item);
-  const subject = ensureHotelMailSubject(input.subject, identity).slice(0, 300);
+  const subject = alignHotelMailSubject(input.subject, identity).slice(0, 300);
   const text = hotelOutboundText(input.body);
   if (!subject || !text.trim()) throw new Error("Écrivez l'objet et le message.");
 
@@ -1838,7 +1856,7 @@ async function loadRequest(admin: Admin, bookingId: string, itemId: string, kind
 async function loadMailIdentity(admin: Admin, bookingId: string, item: CrmBookingItem) {
   const [{ data: booking }, { data: travelers }] = await Promise.all([
     admin.from("crm_bookings").select("reference, customer_id").eq("id", bookingId).maybeSingle(),
-    admin.from("crm_booking_travelers").select("first_name, last_name, is_account_holder").eq("booking_id", bookingId),
+    admin.from("crm_booking_travelers").select("id, first_name, last_name, is_account_holder, companion_id").eq("booking_id", bookingId),
   ]);
   const stay = booking as { reference: string | null; customer_id: string | null } | null;
   let holder: { first_name: string; last_name: string } | null = null;
@@ -1851,14 +1869,19 @@ async function loadMailIdentity(admin: Admin, bookingId: string, item: CrmBookin
     const row = customer as { first_name: string | null; last_name: string | null } | null;
     if (row) holder = { first_name: row.first_name || "", last_name: row.last_name || "" };
   }
-  const guest = principalGuest({
-    travelers: (travelers || []) as { first_name: string | null; last_name: string | null; is_account_holder: boolean }[],
-    holder,
-  });
+  const people = (travelers || []) as {
+    id: string;
+    first_name: string | null;
+    last_name: string | null;
+    is_account_holder: boolean;
+    companion_id: string | null;
+  }[];
+  const party = hotelLetterParty({ item, travelers: people, holder });
   return {
     lang: hotelLanguage(hotelContact(item).country),
-    guest: `${guest.firstName} ${guest.lastName}`.trim(),
+    guest: party.guest,
     ref: (item.confirmation_ref || stay?.reference || "").trim(),
+    foreign: party.fromCard ? party.dossierClient : "",
   };
 }
 

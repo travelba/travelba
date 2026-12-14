@@ -11,13 +11,13 @@ import { PrecheckPack } from "@/components/admin/PrecheckPack";
 import { hotelDisplayName } from "@/lib/crm/carnet";
 import { shownPersonName } from "@/lib/crm/identity";
 import { classificationStillHolds } from "@/lib/crm/hotel-courrier-board";
-import { applyHotelSalutation, bookingToken, ensureHotelMailIdentity, followUpSubject, hotelMailSubjectKey, hotelSendDefaults, hotelSendPeople, hotelStayChecklist, hotelThread, precheckGuaranteeStored, signHotelLetter, type DeskRosterPerson, type HotelMailPiece, type HotelThreadTurn } from "@/lib/crm/hotel-desk";
-import { applyPaymentLinkChoice, bookedViaLittleEmperors, formatArrivalAmount, hotelLanguage, principalGuest } from "@/lib/crm/hotel-arrival";
+import { alignHotelMailSubject, applyHotelSalutation, bookingToken, ensureHotelMailIdentity, followUpSubject, hotelDeskDraft, hotelLetterParty, hotelMailSubjectKey, hotelSendDefaults, hotelSendPeople, hotelStayChecklist, hotelThread, precheckGuaranteeStored, requestsForHotelCard, signHotelLetter, type DeskRosterPerson, type HotelMailPiece, type HotelThreadTurn } from "@/lib/crm/hotel-desk";
+import { applyPaymentLinkChoice, bookedViaLittleEmperors, formatArrivalAmount, hotelLanguage } from "@/lib/crm/hotel-arrival";
 import { hotelContact } from "@/lib/crm/hotel-contact";
 import { followUpBody, followUpLanguage } from "@/lib/crm/mail-followup";
 import { isMylerCopyAddress, mylerAlreadyInThread, mylerRoster, partiesFromThreadRows, replyAddresses, replyDraftBody, threadPartyAddresses, type ThreadParty } from "@/lib/crm/mail-reply";
 import { precheckParty } from "@/lib/crm/hotel-precheck";
-import { HOTEL_DESK_KINDS, type CrmBookingItem, type CrmBookingTraveler, type CrmHotelMessage, type CrmHotelRequest, type CrmHotelThreadMessage, type CrmTravelDocument, type HotelDeskKind } from "@/lib/crm/types";
+import type { CrmBookingItem, CrmBookingTraveler, CrmHotelMessage, CrmHotelRequest, CrmHotelThreadMessage, CrmTravelDocument, HotelDeskKind } from "@/lib/crm/types";
 
 const letterFieldClass =
   "w-full rounded-xl border border-[#d9d1c3] bg-[#faf9f6] px-3 py-2.5 text-sm text-[#0B192C] outline-none transition placeholder:text-[#3d4654] focus:border-[#0B192C] focus:bg-white";
@@ -73,6 +73,9 @@ export function HotelDesk({
   thread = [],
   attached = [],
   signatory = "",
+  items = [],
+  reference = "",
+  currency = "EUR",
   focusReply = false,
   initialRelanceId = null,
   initialReplyId = null,
@@ -90,8 +93,10 @@ export function HotelDesk({
   messages?: CrmHotelMessage[];
   thread?: CrmHotelThreadMessage[];
   attached?: HotelMailPiece[];
-  reference?: string;
   signatory?: string;
+  items?: CrmBookingItem[];
+  reference?: string;
+  currency?: string;
   focusReply?: boolean;
   initialRelanceId?: string | null;
   initialReplyId?: string | null;
@@ -99,9 +104,7 @@ export function HotelDesk({
   printedAmount?: { cents: number; currency: string } | null;
   otherHotels?: { id: string; name: string }[];
 }) {
-  const rows = HOTEL_DESK_KINDS.map((kind) => requests.find((row) => row.booking_item_id === item.id && row.kind === kind)).filter(
-    (row): row is CrmHotelRequest => Boolean(row)
-  );
+  const rows = requestsForHotelCard(item.id, requests);
   const router = useRouter();
   const replyFormRef = useRef<HTMLDivElement>(null);
   const [open, setOpen] = useState<HotelDeskKind | null>(focusReply && !initialRelanceId && !initialReplyId ? "other" : null);
@@ -138,10 +141,10 @@ export function HotelDesk({
   }, [replyFormId]);
   if (!rows.length) return null;
   const stay = hotelStayChecklist(item.id, rows);
-  const guest = principalGuest({ travelers, holder });
+  const party = hotelLetterParty({ item, travelers, holder });
   const relanceIdentity = {
     lang: hotelLanguage(hotelContact(item).country),
-    guest: `${guest.firstName} ${guest.lastName}`.trim(),
+    guest: party.guest,
     ref: bookingToken(item.confirmation_ref),
   };
 
@@ -308,6 +311,9 @@ export function HotelDesk({
           holder={holder}
           cardLast4={cardLast4}
           signatory={signatory}
+          items={items}
+          reference={reference}
+          currency={currency}
           printedAmount={printedAmount}
           onClose={() => setOpen(null)}
         />
@@ -412,6 +418,9 @@ function HotelDeskEditor({
   holder,
   cardLast4,
   signatory,
+  items = [],
+  reference = "",
+  currency = "EUR",
   printedAmount = null,
   onClose,
 }: {
@@ -423,6 +432,9 @@ function HotelDeskEditor({
   holder: { first_name: string; last_name: string } | null;
   cardLast4: string | null;
   signatory: string;
+  items?: CrmBookingItem[];
+  reference?: string;
+  currency?: string;
   printedAmount?: { cents: number; currency: string } | null;
   onClose: () => void;
 }) {
@@ -431,13 +443,31 @@ function HotelDeskEditor({
   const availableIds = party.flatMap((traveler) => traveler.pieces.map((piece) => piece.id));
   const people = hotelSendPeople(item, row ? [row] : []);
   const letterLang = hotelLanguage(hotelContact(item).country);
+  const letterParty = hotelLetterParty({ item, travelers, holder });
+  const fresh = hotelDeskDraft({
+    kind: row?.kind || "other",
+    item,
+    items,
+    reference,
+    guest: letterParty.guest,
+    companions: letterParty.companions,
+    signatory,
+    currency: currency || printedAmount?.currency || "EUR",
+    holidays: [],
+    printedAmount,
+  });
+  const alignedSubject = alignHotelMailSubject(row?.subject || "", {
+    guest: letterParty.guest,
+    ref: bookingToken(item.confirmation_ref) || bookingToken(reference),
+    foreign: letterParty.fromCard ? letterParty.dossierClient : "",
+  });
   const initialRecipients = row ? hotelSendDefaults(item, [row]) : [];
   const littleEmperors = Boolean(row && row.kind === "payment_link" && bookedViaLittleEmperors(item));
   const storedCopy = initialRecipients.filter((email) => isMylerCopyAddress(email));
   const storedTo = initialRecipients.filter((email) => !isMylerCopyAddress(email));
-  const [subject, setSubject] = useState(row?.subject || "");
+  const [subject, setSubject] = useState(row?.edited ? alignedSubject : fresh.subject);
   const [body, setBody] = useState(() => {
-    const saluted = applyHotelSalutation(row?.body || "", letterLang, people, initialRecipients);
+    const saluted = applyHotelSalutation(row?.edited ? row.body || "" : fresh.body, letterLang, people, initialRecipients);
     // Un courrier déjà modifié garde le prénom écrit. Le modèle, lui, propose celui de l’agent.
     return row?.edited ? saluted : signHotelLetter(saluted, signatory);
   });

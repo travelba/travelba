@@ -24,9 +24,14 @@ import {
   hotelSendTooSoon,
   type HotelReplyCue,
   deskNeedsAttention,
+  alignHotelMailSubject,
   applyHotelSalutation,
   companionNames,
+  confirmationGuestNames,
+  hotelLetterParty,
+  hotelMailShownLetter,
   hotelSignatoryName,
+  requestsForHotelCard,
   signHotelLetter,
   hotelOutboundText,
   bookedViaLittleEmperors,
@@ -63,8 +68,8 @@ import {
   isLoyaltyHotelSender,
   transferCues,
 } from "./hotel-desk";
-import { paymentUrlFromText } from "./hotel-arrival";
-import type { CrmBookingItem, CrmHotelMessage, CrmHotelRequest, CrmHotelThreadMessage } from "./types";
+import { GROSS_PAYMENT_LINK_PS, paymentUrlFromText } from "./hotel-arrival";
+import { HOTEL_DESK_KINDS, type CrmBookingItem, type CrmHotelMessage, type CrmHotelRequest, type CrmHotelThreadMessage } from "./types";
 
 function hotel(patch: Partial<CrmBookingItem> = {}): CrmBookingItem {
   return {
@@ -814,6 +819,118 @@ test("chaque envoi porte le voyageur et la réservation, une relance garde son o
   );
   assert.equal(already.includes("Voyageur"), false);
   assert.match(hotelIdentitySeed({ lang: "en", guest: "Camille Martin", ref: "HB-9" }), /Guest: Camille Martin/);
+});
+
+test("deux chambres : le courrier cite le voyageur de la carte, pas le client du dossier", () => {
+  const travelers = [
+    { id: "t-camille", booking_id: "b1", first_name: "Camille", last_name: "Martin", is_account_holder: true, companion_id: null },
+    { id: "t-ines", booking_id: "b1", first_name: "Inès", last_name: "Morel", is_account_holder: false, companion_id: "c-ines" },
+    { id: "t-jules", booking_id: "b1", first_name: "Jules", last_name: "Martin", is_account_holder: false, companion_id: "c-jules" },
+  ];
+  const suite = hotel({
+    id: "suite",
+    confirmation_ref: "SUITE1",
+    start_at: "2027-01-16",
+    end_at: "2027-01-19",
+    details: {
+      hotel_name: "SO/ Sotogrande",
+      country: "Spain",
+      email: "reservations@so.test",
+      guests: "2 Adults",
+      rooms: [{ room: "SO Suite", guests: "2 Adults", confirmation_ref: "SUITE1" }],
+    },
+  });
+  const cosy = hotel({
+    id: "cosy",
+    confirmation_ref: "COSY2",
+    start_at: "2027-01-17",
+    end_at: "2027-01-19",
+    details: {
+      hotel_name: "SO/ Sotogrande",
+      country: "Spain",
+      email: "reservations@so.test",
+      guests: "1",
+      rooms: [{ type: "SO Cosy", guests: "Inès Morel", party_keys: ["companion:c-ines"] }],
+    },
+  });
+  assert.deepEqual(confirmationGuestNames(suite.details, travelers), []);
+  assert.deepEqual(confirmationGuestNames(cosy.details, travelers), ["Inès Morel"]);
+  const unnamed = hotelLetterParty({ item: suite, travelers, holder: { first_name: "Camille", last_name: "Martin" } });
+  assert.equal(unnamed.fromCard, false);
+  assert.equal(unnamed.guest, "Camille Martin");
+  assert.deepEqual(unnamed.companions, ["Inès Morel", "Jules Martin"]);
+  const named = hotelLetterParty({ item: cosy, travelers, holder: { first_name: "Camille", last_name: "Martin" } });
+  assert.equal(named.fromCard, true);
+  assert.equal(named.guest, "Inès Morel");
+  assert.deepEqual(named.companions, []);
+  const shared = hotel({
+    ...cosy,
+    details: {
+      ...cosy.details,
+      rooms: [{ type: "SO Cosy", guests: "Inès Morel, Jules Martin", party_keys: ["companion:c-ines", "companion:c-jules"] }],
+    },
+  });
+  const both = hotelLetterParty({ item: shared, travelers });
+  assert.equal(both.guest, "Inès Morel, Jules Martin");
+  for (const kind of HOTEL_DESK_KINDS) {
+    const letter = hotelDeskDraft({ ...base, kind, item: cosy, items: [], guest: named.guest, companions: named.companions });
+    assert.match(letter.subject, /Inès Morel/, kind);
+    assert.doesNotMatch(letter.subject, /Camille/, kind);
+    assert.doesNotMatch(letter.subject, /Jules/, kind);
+    assert.match(letter.body, /Inès Morel/, kind);
+    assert.doesNotMatch(letter.body, /Camille/, kind);
+    assert.doesNotMatch(letter.body, /Jules/, kind);
+    assert.match(letter.body, /Travel Business Agency/, kind);
+    assert.doesNotMatch(letter.body, /myLER/, kind);
+  }
+  const pair = hotelDeskDraft({ ...base, kind: "upgrade", item: shared, guest: both.guest, companions: both.companions });
+  assert.match(pair.subject, /Inès Morel, Jules Martin/);
+  assert.match(pair.body, /Inès Morel, Jules Martin/);
+  assert.doesNotMatch(pair.subject, /Camille/);
+  assert.doesNotMatch(pair.body, /with Inès Morel/);
+  const le = hotel({
+    ...cosy,
+    supplier: "Little Emperors",
+    details: { ...cosy.details, source_family: "little_emperors" },
+  });
+  const link = hotelDeskDraft({ ...base, kind: "payment_link", item: le, guest: named.guest, companions: [] });
+  assert.match(link.subject, /^Inès Morel — Payment link —/);
+  assert.match(link.body, /Inès Morel, one of our VIP clients/);
+  assert.match(link.body, /gross payment link/);
+  assert.match(link.body, new RegExp(`${GROSS_PAYMENT_LINK_PS.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}$`));
+  assert.match(link.body, /Travel Business Agency/);
+  const stored = "Camille Martin — Inès Morel — Payment link — SO/ Sotogrande — 17 January 2027 — COSY2";
+  const aligned = alignHotelMailSubject(stored, { guest: "Inès Morel", ref: "COSY2", foreign: "Camille Martin" });
+  assert.equal(aligned, "Inès Morel — Payment link — SO/ Sotogrande — 17 January 2027 — COSY2");
+  const shown = hotelMailShownLetter({
+    edited: true,
+    storedSubject: stored,
+    storedBody: "Dear team,\n\nInès Morel, one of our VIP clients, will be staying.\n\nWith our thanks,\n\nTravel Business Agency",
+    composedSubject: link.subject,
+    composedBody: link.body,
+    guest: "Inès Morel",
+    ref: "COSY2",
+    foreign: "Camille Martin",
+  });
+  assert.equal(shown.objet, aligned);
+  assert.match(shown.corps, /Inès Morel, one of our VIP clients/);
+  assert.doesNotMatch(shown.objet, /Camille/);
+  assert.doesNotMatch(shown.corps, /Camille/);
+  const requests = [
+    { booking_item_id: "suite", kind: "payment_link" },
+    { booking_item_id: "cosy", kind: "payment_link" },
+    { booking_item_id: "suite", kind: "upgrade" },
+    { booking_item_id: "cosy", kind: "transfer" },
+  ];
+  const opened = requestsForHotelCard("cosy", requests);
+  assert.deepEqual(
+    opened.map((row) => row.kind),
+    ["payment_link", "transfer"]
+  );
+  assert.equal(opened.every((row) => row.booking_item_id === "cosy"), true);
+});
+
+test("l’objet d’une relance déjà préfixée Re: n’est pas réécrit", () => {
   assert.equal(ensureHotelMailSubject("Re: Lien de paiement — Le Bristol — HB-9", { guest: "Camille Martin", ref: "HB-9" }), "Re: Lien de paiement — Le Bristol — HB-9");
   assert.equal(ensureHotelMailSubject("La chambre", { guest: "Camille Martin", ref: "HB-9" }), "Camille Martin — La chambre — HB-9");
   const stayNamed = hotelStayContext(hotel({ confirmation_ref: "" }), { guest: "Camille Martin", reference: "TBA-1" });

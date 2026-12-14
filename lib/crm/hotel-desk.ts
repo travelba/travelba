@@ -17,10 +17,12 @@ import {
   nextBusinessDay,
   parisIsoDate,
   paymentUrlFromText,
+  principalGuest,
   welcomeRequest,
 } from "./hotel-arrival";
 import { greetingGivenName } from "./identity";
-import { isPlaceholderTraveler } from "./person-match";
+import { cardTravelerNames, type LedgerPartyTraveler } from "./ledger-travelers";
+import { isOccupancyGuestLabel, isPlaceholderTraveler, parseGuestLabel } from "./person-match";
 import { followUpMarks } from "./mail-followup";
 import { redactPans, textContainsCardNumber } from "./pan";
 import type { CrmBookingItem, CrmHotelMessage, CrmHotelRequest, CrmHotelThreadMessage, HotelDeskKind, HotelDeskStatus } from "./types";
@@ -795,6 +797,79 @@ export type HotelDeskDraftInput = {
   printedAmount?: { cents: number; currency: string } | null;
 };
 
+export type HotelLetterTraveler = {
+  id?: string;
+  booking_id?: string;
+  first_name: string | null;
+  last_name: string | null;
+  companion_id?: string | null;
+  is_account_holder?: boolean | null;
+};
+
+/**
+ * Voyageurs imprimés sur cette carte hôtel.
+ * Les cases cochées priment, puis le nom de la confirmation. « 2 adultes » n’est pas une personne.
+ */
+export function confirmationGuestNames(
+  details: Record<string, unknown> | null | undefined,
+  travelers: HotelLetterTraveler[]
+) {
+  const party: LedgerPartyTraveler[] = travelers.map((row) => ({
+    id: row.id,
+    booking_id: row.booking_id || "",
+    first_name: row.first_name,
+    last_name: row.last_name,
+    companion_id: row.companion_id,
+    is_account_holder: row.is_account_holder,
+  }));
+  const names: string[] = [];
+  for (const name of cardTravelerNames(details, party)) {
+    if (isOccupancyGuestLabel(name) || !parseGuestLabel(name)) continue;
+    if (names.some((existing) => existing.localeCompare(name, "fr", { sensitivity: "accent" }) === 0)) continue;
+    names.push(name);
+  }
+  return names;
+}
+
+/**
+ * Nom du courrier : les voyageurs de la carte visée.
+ * Sans nom sur la chambre, le client du dossier, comme avant.
+ */
+export function hotelLetterParty(input: {
+  item: { details?: Record<string, unknown> | null };
+  travelers?: HotelLetterTraveler[];
+  holder?: { first_name: string; last_name: string } | null;
+  fallbackGuest?: string;
+  fallbackCompanions?: string[];
+}) {
+  const travelers = input.travelers || [];
+  const lead = principalGuest({
+    travelers: travelers.map((row) => ({
+      first_name: row.first_name,
+      last_name: row.last_name,
+      is_account_holder: row.is_account_holder === true,
+    })),
+    holder: input.holder,
+  });
+  const dossierClient = `${lead.firstName} ${lead.lastName}`.trim() || (input.fallbackGuest || "").trim();
+  const names = confirmationGuestNames(input.item.details, travelers);
+  if (names.length) {
+    return { guest: names.join(", "), companions: [] as string[], dossierClient, fromCard: true };
+  }
+  const guest = dossierClient || (input.fallbackGuest || "").trim();
+  const companions = travelers.length
+    ? companionNames(travelers, guest)
+    : input.fallbackCompanions || [];
+  return { guest, companions, dossierClient, fromCard: false };
+}
+
+/** Les courriers de cette carte, pas ceux de la première chambre du dossier. */
+export function requestsForHotelCard<T extends { booking_item_id: string; kind: string }>(itemId: string, requests: T[]) {
+  return HOTEL_DESK_KINDS.map((kind) => requests.find((row) => row.booking_item_id === itemId && row.kind === kind)).filter(
+    (row): row is T => Boolean(row)
+  );
+}
+
 /** Les autres voyageurs nommés. Le titulaire et les « Adulte 1 » n'y sont pas. */
 export function companionNames(
   travelers: { first_name: string | null; last_name: string | null }[],
@@ -1473,6 +1548,16 @@ export function ensureHotelMailIdentity(text: string, input: { lang: "fr" | "en"
   return `${text.trimEnd()}\n\n${block}`;
 }
 
+function sameGuestLabel(left: string, right: string) {
+  return left.localeCompare(right, "fr", { sensitivity: "accent" }) === 0;
+}
+
+function leadingGuestLength(subject: string, name: string) {
+  const prefix = `${name} — `;
+  if (subject.slice(0, prefix.length).localeCompare(prefix, "fr", { sensitivity: "accent" }) !== 0) return 0;
+  return prefix.length;
+}
+
 /** Objet d’un message libre. Un « Re: » reste tel quel, pour garder le fil. */
 export function ensureHotelMailSubject(subject: string, input: { guest: string; ref: string }) {
   let next = subject.trim();
@@ -1482,6 +1567,60 @@ export function ensureHotelMailSubject(subject: string, input: { guest: string; 
   if (ref && !next.includes(ref)) next = next ? `${next} — ${ref}` : ref;
   if (guest && !next.toLocaleLowerCase("fr").includes(guest.toLocaleLowerCase("fr"))) next = next ? `${guest} — ${next}` : guest;
   return next.slice(0, 300);
+}
+
+/**
+ * L’objet cite les voyageurs de la carte.
+ * Un client du dossier qui n’est pas sur la chambre est retiré du début.
+ * Un « Re: » reste tel quel, pour garder le fil.
+ */
+export function alignHotelMailSubject(subject: string, input: { guest: string; ref: string; foreign?: string }) {
+  let next = subject.replace(/\s+/g, " ").trim();
+  if (/^(re|fw|fwd|tr)\s*:/i.test(next)) return next.slice(0, 300);
+  const guest = showGuestName(input.guest);
+  const foreign = showGuestName(input.foreign);
+  if (foreign && guest && !sameGuestLabel(foreign, guest)) {
+    let cut = leadingGuestLength(next, foreign);
+    while (cut > 0) {
+      next = next.slice(cut).trim();
+      cut = leadingGuestLength(next, foreign);
+    }
+  }
+  if (guest) {
+    const parts = guest.split(",").map((part) => part.trim()).filter(Boolean);
+    const lead = parts[0] || "";
+    const covered = next.toLocaleLowerCase("fr").includes(guest.toLocaleLowerCase("fr"));
+    if (parts.length > 1 && lead && !covered && leadingGuestLength(next, lead) > 0) {
+      const rest = next.slice(lead.length).replace(/^\s*—\s*/, "");
+      next = rest ? `${guest} — ${rest}` : guest;
+    }
+  }
+  return ensureHotelMailSubject(next, { guest, ref: input.ref });
+}
+
+/**
+ * Brouillon non modifié : le texte de la carte.
+ * Brouillon déjà écrit : le corps reste, l’objet reprend les voyageurs de la carte.
+ */
+export function hotelMailShownLetter(input: {
+  edited: boolean;
+  storedSubject: string;
+  storedBody: string;
+  composedSubject: string;
+  composedBody: string;
+  guest: string;
+  ref: string;
+  foreign?: string;
+}) {
+  if (!input.edited) return { objet: input.composedSubject, corps: input.composedBody };
+  return {
+    objet: alignHotelMailSubject(input.storedSubject || input.composedSubject, {
+      guest: input.guest,
+      ref: input.ref,
+      foreign: input.foreign,
+    }),
+    corps: input.storedBody || input.composedBody,
+  };
 }
 
 function missingIdentityLines(text: string, input: { lang: "fr" | "en"; guest: string; ref: string }) {

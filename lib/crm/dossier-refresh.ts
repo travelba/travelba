@@ -71,6 +71,8 @@ export async function refreshBookingDerived(
       currency: booking.currency,
       guest: guestName,
       companions: companionNames(bookingTravelers, guestName),
+      travelers: bookingTravelers,
+      holder: holder ? { first_name: holder.first_name || "", last_name: holder.last_name || "" } : null,
       signatory: options?.signatory,
       items: bookingItems,
     });

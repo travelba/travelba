@@ -10,6 +10,8 @@ import {
   bookingToken,
   ensureHotelMailIdentity,
   hotelDeskDraft,
+  hotelLetterParty,
+  hotelMailShownLetter,
   precheckCardChoice,
   signHotelLetter,
   withoutCardLinkParagraph,
@@ -226,6 +228,8 @@ async function prepareStay(admin: SupabaseClient, bookingId: string) {
     currency: booking.currency || "EUR",
     guest: people.guest,
     companions: people.companions,
+    travelers: people.travelers,
+    holder: people.holder,
     signatory: currentMcpAccess().staff?.name || "",
     items,
   };
@@ -277,6 +281,7 @@ export async function loadHotelLetter(admin: SupabaseClient, input: Record<strin
   const requests = await many<RequestRow>(admin, "crm_hotel_requests", { booking_id: booking.id, booking_item_id: item.id, kind }, "*");
   const row = requests[0] || null;
   const people = await guestOf(admin, booking.id, booking.customer_id);
+  const party = hotelLetterParty({ item, travelers: people.travelers, holder: people.holder });
   const money = documentMoney((item.details || {}) as Record<string, unknown>);
   const viaLe = kind === "payment_link" && bookedViaLittleEmperors(item);
   const composed = hotelDeskDraft({
@@ -284,16 +289,26 @@ export async function loadHotelLetter(admin: SupabaseClient, input: Record<strin
     item,
     items,
     reference: booking.reference || "",
-    guest: people.guest,
-    companions: people.companions,
+    guest: party.guest,
+    companions: party.companions,
     signatory: currentMcpAccess().staff?.name || "",
     currency: booking.currency || "EUR",
     holidays: [],
     printedAmount: money.cents != null && money.cents > 0 ? { cents: money.cents, currency: money.currency || booking.currency || "EUR" } : null,
     relance: mode === "relancer",
   } satisfies HotelDeskDraftInput);
-  let objet = (row?.subject || "").trim() || composed.subject;
-  let corps = (row?.body || "").trim() || composed.body;
+  const shown = hotelMailShownLetter({
+    edited: Boolean(row?.edited),
+    storedSubject: (row?.subject || "").trim(),
+    storedBody: (row?.body || "").trim(),
+    composedSubject: composed.subject,
+    composedBody: composed.body,
+    guest: party.guest,
+    ref: bookingToken(item.confirmation_ref) || bookingToken(booking.reference),
+    foreign: party.fromCard ? party.dossierClient : "",
+  });
+  let objet = shown.objet;
+  let corps = shown.corps;
   const stored = cleanRecipients(row?.recipients || []);
   const storedTo = stored.filter((email) => !isMylerCopyAddress(email));
   const storedCopy = stored.filter((email) => isMylerCopyAddress(email));
@@ -309,7 +324,7 @@ export async function loadHotelLetter(admin: SupabaseClient, input: Record<strin
       const followLang = followUpLanguage({ body: origin, fallback: composed.lang });
       corps = ensureHotelMailIdentity(followUpBody({ body: origin, sentAt: row?.sent_at || null, lang: composed.lang }), {
         lang: followLang,
-        guest: people.guest,
+        guest: party.guest,
         ref: bookingToken(item.confirmation_ref) || bookingToken(booking.reference),
       });
     }
@@ -352,12 +367,13 @@ function signSubject(subject: string) {
 }
 
 async function guestOf(admin: SupabaseClient, bookingId: string, customerId: string | null) {
-  const travelers = await many<{ first_name: string | null; last_name: string | null; is_account_holder: boolean }>(
-    admin,
-    "crm_booking_travelers",
-    { booking_id: bookingId },
-    "first_name, last_name, is_account_holder"
-  );
+  const travelers = await many<{
+    id: string;
+    first_name: string | null;
+    last_name: string | null;
+    is_account_holder: boolean;
+    companion_id: string | null;
+  }>(admin, "crm_booking_travelers", { booking_id: bookingId }, "id, first_name, last_name, is_account_holder, companion_id");
   let holder: { first_name: string; last_name: string } | null = null;
   if (customerId) {
     const customer = await one<{ first_name: string | null; last_name: string | null }>(admin, "crm_customers", { id: customerId }, "first_name, last_name");
@@ -365,7 +381,7 @@ async function guestOf(admin: SupabaseClient, bookingId: string, customerId: str
   }
   const guest = principalGuest({ travelers, holder });
   const name = `${guest.firstName} ${guest.lastName}`.trim();
-  return { guest: name, companions: companionNames(travelers, name) };
+  return { guest: name, companions: companionNames(travelers, name), travelers, holder };
 }
 
 type RequestRow = {
