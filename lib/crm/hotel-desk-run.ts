@@ -143,17 +143,22 @@ export async function ensureHotelRequests(
   const existing = (data || []) as CrmHotelRequest[];
   const byKey = new Map(existing.map((row) => [`${row.booking_item_id}:${row.kind}`, row]));
   const [{ data: leData }, { data: arrivalData }] = await Promise.all([
-    admin.from("crm_le_bookings").select("hotel_name, check_in, total_cost, currency").eq("crm_booking_id", input.bookingId),
+    admin.from("crm_le_bookings").select("hotel_name, check_in, total_cost, currency, confirmation_number").eq("crm_booking_id", input.bookingId),
     admin.from("crm_hotel_arrivals").select("booking_item_id, net_cents").eq("booking_id", input.bookingId),
   ]);
-  const leRows = ((leData || []) as { hotel_name?: string | null; check_in?: string | null; total_cost?: string | null; currency?: string | null }[]).map(
-    (row) => ({
-      checkIn: row.check_in || null,
-      hotelName: row.hotel_name || null,
-      total: row.total_cost || null,
-      currency: row.currency || null,
-    })
-  );
+  const leRows = ((leData || []) as {
+    hotel_name?: string | null;
+    check_in?: string | null;
+    total_cost?: string | null;
+    currency?: string | null;
+    confirmation_number?: string | null;
+  }[]).map((row) => ({
+    checkIn: row.check_in || null,
+    hotelName: row.hotel_name || null,
+    total: row.total_cost || null,
+    currency: row.currency || null,
+    confirmation: row.confirmation_number || null,
+  }));
   const netByItem = new Map(
     ((arrivalData || []) as { booking_item_id?: string | null; net_cents?: number | null }[]).map((row) => [
       row.booking_item_id || "",
@@ -167,7 +172,10 @@ export async function ensureHotelRequests(
     const checkIn = (item.start_at || "").slice(0, 10);
     const holidays = await holidaysFor(contact.country, checkIn, fetchImpl, cache);
     const printedAmount = printedStayAmount({
-      le: leStayAmount({ checkIn: isoDate(item.start_at), hotelName: hotelDisplayName(item) }, leRows),
+      le: leStayAmount(
+        { checkIn: isoDate(item.start_at), hotelName: hotelDisplayName(item), confirmationRef: item.confirmation_ref },
+        leRows
+      ),
       document: documentMoney(item.details),
       netCents: netByItem.get(item.id) ?? null,
       currency: input.currency || "EUR",

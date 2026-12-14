@@ -477,7 +477,13 @@ export function BookingEditor({
     created_at?: string | null;
   } | null;
   leLinks?: { id: string; confirmation_number: string; hotel_name: string | null }[];
-  leStays?: { hotel_name: string | null; check_in: string | null; total_cost: string | null; currency: string | null }[];
+  leStays?: {
+    hotel_name: string | null;
+    check_in: string | null;
+    total_cost: string | null;
+    currency: string | null;
+    confirmation_number?: string | null;
+  }[];
   expenseBilling?: { id: string; title: string; billing_company_id: string | null }[];
   /** Débits Revolut rattachés au dossier. Hors encours ; montrés dans Coûts du voyage s’ils n’ont pas de coût posé. */
   revolutExpenses?: { id: string; label: string; amount: string }[];

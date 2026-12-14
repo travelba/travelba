@@ -17,7 +17,7 @@ import {
   withoutCardLinkParagraph,
   type HotelDeskDraftInput,
 } from "@/lib/crm/hotel-desk";
-import { bookedViaLittleEmperors, documentMoney, principalGuest, stripGrossPaymentLinkPs, withGrossPaymentLinkPs } from "@/lib/crm/hotel-arrival";
+import { bookedViaLittleEmperors, finishPaymentLinkLetter, formatArrivalAmount, paymentGrossForCard, principalGuest } from "@/lib/crm/hotel-arrival";
 import { isMylerCopyAddress, MYLER_COPY_ADDRESSES } from "@/lib/crm/mail-reply";
 import { hotelDisplayName } from "@/lib/crm/carnet";
 import { currentMcpAccess } from "@/lib/crm/mcp-auth";
@@ -282,8 +282,30 @@ export async function loadHotelLetter(admin: SupabaseClient, input: Record<strin
   const row = requests[0] || null;
   const people = await guestOf(admin, booking.id, booking.customer_id);
   const party = hotelLetterParty({ item, travelers: people.travelers, holder: people.holder });
-  const money = documentMoney((item.details || {}) as Record<string, unknown>);
-  const viaLe = kind === "payment_link" && bookedViaLittleEmperors(item);
+  const leBookings = await many<LeMoneyRow>(
+    admin,
+    "crm_le_bookings",
+    { crm_booking_id: booking.id },
+    "confirmation_number, check_in, hotel_name, total_cost, currency"
+  );
+  const leConfirmations = leBookings.map((row) => row.confirmation_number);
+  const leMoney = leBookings.map((row) => ({
+    checkIn: row.check_in,
+    hotelName: row.hotel_name,
+    total: row.total_cost,
+    currency: row.currency,
+    confirmation: row.confirmation_number,
+  }));
+  const viaLe = kind === "payment_link" && bookedViaLittleEmperors(item, leConfirmations);
+  const gross = paymentGrossForCard({
+    checkIn: (item.start_at || "").slice(0, 10),
+    hotelName: hotelDisplayName(item),
+    confirmationRef: item.confirmation_ref,
+    amount: item.amount,
+    details: (item.details || {}) as Record<string, unknown>,
+    le: leMoney,
+    currency: booking.currency,
+  });
   const composed = hotelDeskDraft({
     kind,
     item,
@@ -294,7 +316,7 @@ export async function loadHotelLetter(admin: SupabaseClient, input: Record<strin
     signatory: currentMcpAccess().staff?.name || "",
     currency: booking.currency || "EUR",
     holidays: [],
-    printedAmount: money.cents != null && money.cents > 0 ? { cents: money.cents, currency: money.currency || booking.currency || "EUR" } : null,
+    printedAmount: gross,
     relance: mode === "relancer",
   } satisfies HotelDeskDraftInput);
   const shown = hotelMailShownLetter({
@@ -311,10 +333,14 @@ export async function loadHotelLetter(admin: SupabaseClient, input: Record<strin
   let corps = shown.corps;
   const stored = cleanRecipients(row?.recipients || []);
   const storedTo = stored.filter((email) => !isMylerCopyAddress(email));
-  const storedCopy = stored.filter((email) => isMylerCopyAddress(email));
   let destinataires = storedTo.length ? storedTo : composed.recipients;
   if (kind === "payment_link") {
-    corps = viaLe ? (row?.edited ? corps : withGrossPaymentLinkPs(corps)) : stripGrossPaymentLinkPs(corps);
+    corps = finishPaymentLinkLetter({
+      body: corps,
+      lang: composed.lang,
+      amount: gross ? formatArrivalAmount(gross.cents, gross.currency) : null,
+      littleEmperors: viaLe,
+    });
   }
   let threadId: string | null = null;
   if (mode === "relancer") {
@@ -352,7 +378,7 @@ export async function loadHotelLetter(admin: SupabaseClient, input: Record<strin
     demande: HOTEL_DESK_LABELS[kind],
     kind,
     destinataires,
-    copie: viaLe ? (row?.edited ? storedCopy : [...MYLER_COPY_ADDRESSES]) : [],
+    copie: viaLe ? [...MYLER_COPY_ADDRESSES] : [],
     objet: signSubject(objet),
     // Un courrier déjà enregistré garde la signature écrite. Le brouillon neuf propose le prénom.
     corps: row?.edited && mode === "envoyer" ? corps : signHotelLetter(corps, currentMcpAccess().staff?.name || ""),
@@ -383,6 +409,14 @@ async function guestOf(admin: SupabaseClient, bookingId: string, customerId: str
   const name = `${guest.firstName} ${guest.lastName}`.trim();
   return { guest: name, companions: companionNames(travelers, name), travelers, holder };
 }
+
+type LeMoneyRow = {
+  confirmation_number: string | null;
+  check_in: string | null;
+  hotel_name: string | null;
+  total_cost: string | null;
+  currency: string | null;
+};
 
 type RequestRow = {
   id: string;
