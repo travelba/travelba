@@ -14,6 +14,7 @@ import { Field, MoneyInput } from "@/components/crm/fields";
 import { Icon } from "@/components/crm/icons";
 import { kindIcon } from "@/lib/crm/carnet";
 import { STAY_CURRENCIES } from "@/lib/crm/stay-currency";
+import { applyFormSaleFloor } from "@/lib/crm/sale-floor";
 import type { CrmBookingItem } from "@/lib/crm/types";
 
 type StepDraft = Omit<BookingExtract["items"][number], "kind"> & {
@@ -309,7 +310,23 @@ export function AccueilVipForm({
       </Field>
       <div className="grid grid-cols-2 gap-3">
         <Field label={`Prix vendu (${currency}), facultatif`}>
-          <MoneyInput value={price} onChange={(amount) => publish({ price: amount })} aria-label="Prix vendu" className={control} />
+          <MoneyInput
+            value={price}
+            onChange={(amount) => {
+              if (devise !== currency) {
+                publish({ price: amount });
+                return;
+              }
+              const next = applyFormSaleFloor(
+                { kind: "accueil_vip", amount: price, details: (item.details || {}) as Record<string, unknown> },
+                amount,
+                { ...((item.details || {}) as Record<string, unknown>) }
+              );
+              publish({ price: next.amount ?? null });
+            }}
+            aria-label="Prix vendu"
+            className={control}
+          />
         </Field>
         <Field label="Devise">
           <select value={devise} onChange={(event) => publish({ devise: event.target.value })} className={control}>
@@ -323,7 +340,7 @@ export function AccueilVipForm({
           </select>
         </Field>
       </div>
-      <p className="text-xs text-muted">La confirmation se joint après validation, sur l’étape enregistrée.</p>
+      <p className="text-xs text-muted">La confirmation se joint après validation, sur l’étape enregistrée. Un coût en euros relève le prix de vente s’il est plus bas.</p>
     </div>
   );
 }

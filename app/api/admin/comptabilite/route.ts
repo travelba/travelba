@@ -5,6 +5,10 @@ import { tripCostActorFromStaff } from "@/lib/crm/pliant-link";
 import { revalidateTripAccounting } from "@/lib/crm/trip-costs-paths";
 import type { TripCostSource } from "@/lib/crm/trip-costs";
 
+function floorNotice(cost: { prixReleves?: string[] }) {
+  return cost.prixReleves?.length ? { prix_releves: cost.prixReleves } : {};
+}
+
 function sourceOf(value: unknown): TripCostSource | null {
   return value === "pliant" || value === "revolut" ? value : null;
 }
@@ -33,7 +37,7 @@ export async function POST(request: Request) {
     if (body.action === "retarget") {
       const cost = await retargetTripCost(String(body.cost_id || ""), body.item_id ? String(body.item_id) : null);
       revalidateTripAccounting(cost.bookingId);
-      return NextResponse.json({ ok: true, cost });
+      return NextResponse.json({ ok: true, cost, ...floorNotice(cost) });
     }
     const source = sourceOf(body.source);
     const id = String(body.id || "");
@@ -67,7 +71,7 @@ export async function POST(request: Request) {
     revalidateTripAccounting(bookingId);
     const previous = "previousBookingId" in cost ? cost.previousBookingId : null;
     if (typeof previous === "string" && previous !== bookingId) revalidateTripAccounting(previous);
-    return NextResponse.json({ cost });
+    return NextResponse.json({ cost, ...floorNotice(cost) });
   } catch (error) {
     if (error instanceof TripCostError) return jsonError(error.message, error.status);
     console.error("[comptabilite]", error instanceof Error ? error.message : error);

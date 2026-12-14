@@ -1245,7 +1245,10 @@ export async function updateVol(input: Record<string, unknown>, admin?: Admin) {
   const saved = await patchStaffBookingCard(db, booking.id, carteId, patch);
   if ("error" in saved) throw new McpWriteError(saved.error);
   await resyncAccueilVip(db, booking.id);
-  return cardReply(saved.item, booking, price, saved.ledgerWarning);
+  return {
+    ...cardReply(saved.item, booking, price, saved.ledgerWarning),
+    ...(saved.prixReleves?.length ? { prix_releve: saved.prixReleves } : {}),
+  };
 }
 
 function priceFromFlight(item: Record<string, unknown>, details: Record<string, unknown>, booking: CrmBooking): PricePlan {
@@ -1729,7 +1732,7 @@ export async function updateHotel(
   if ("error" in saved) throw new McpWriteError(saved.error);
   const savedDetails =
     saved.item.details && typeof saved.item.details === "object" ? (saved.item.details as Record<string, unknown>) : details;
-  const note = [fxWarning, saved.ledgerWarning].filter(Boolean).join(" ") || null;
+  const note = [fxWarning, saved.ledgerWarning, ...(saved.prixReleves || [])].filter(Boolean).join(" ") || null;
   return hotelReply(saved.item, booking, hasPrix ? price : priceFromHotel(saved.item, savedDetails, booking), note);
 }
 

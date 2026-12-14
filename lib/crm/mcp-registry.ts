@@ -180,9 +180,10 @@ import { holdUnlessConfirmed, runIfConfirmed } from "@/lib/crm/mcp-preview";
 import { cloturerCartePliant, modifierPlafondPliant } from "@/lib/crm/mcp-pliant-ops";
 import { societeDepense } from "@/lib/crm/mcp-expense-company";
 import { attachPostedCredit, payerKindFromInput } from "@/lib/crm/attach-credit";
+import { applySaleFloor, listSaleFloorGaps, previewSaleFloor, resolveSaleFloorBooking } from "@/lib/crm/sale-floor-apply";
 
 /** Plafond = nombre d’outils. Le relever dans le même changement qu’un outil nouveau. */
-export const MCP_TOOL_CAP = 188;
+export const MCP_TOOL_CAP = 189;
 
 async function attachCreditFromRegistry(args: Record<string, unknown>) {
   const id = [args.id, args.mouvement_id].find((value) => typeof value === "string" && value.trim());
@@ -3882,6 +3883,38 @@ export const MCP_TOOLS: ToolDef[] = [
       });
       if (!result.ok) throw new McpWriteError(result.error);
       return result;
+    },
+  },
+  {
+    name: "relever_prix_vente",
+    write: true,
+    description:
+      "Prix de vente au moins égal au coût (débit rattaché, sinon coût de la carte en euros). Une vente plus haute ne baisse pas. Un retour à 0 € sur le même PNR reste à 0 € si la vente du PNR couvre le coût du PNR. Sans confirmer : aperçu d’un dossier (dossier_id ou reference) ou la liste des dossiers concernés, rien n’est écrit. confirmer true exige un dossier et ne relève que celui-là. Pas de relevé en masse.",
+    input: {
+      dossier_id: z.string().trim().max(80).optional().describe("Identifiant du dossier"),
+      reference: z.string().trim().max(80).optional().describe("Référence TB-…"),
+      confirmer: confirmOpt,
+    },
+    run: async (args: ToolArgs) => {
+      const { createServiceClient } = await import("@/lib/supabase/admin");
+      const admin = createServiceClient();
+      const dossierId = str(args, "dossier_id");
+      const reference = str(args, "reference");
+      if (args.confirmer === true && !dossierId && !reference) {
+        throw new McpWriteError("Indiquez le dossier. Rien n’est relevé en masse.");
+      }
+      if (!dossierId && !reference) {
+        const list = await listSaleFloorGaps(admin);
+        return { ecrit: false, ...list };
+      }
+      const bookingId = await resolveSaleFloorBooking(admin, { dossierId, reference });
+      if (!bookingId) throw new McpWriteError("Dossier introuvable.");
+      if (args.confirmer !== true) {
+        const preview = await previewSaleFloor(admin, bookingId);
+        return { ecrit: false, reference: preview.reference, titre: preview.titre, messages: preview.messages };
+      }
+      const raised = await applySaleFloor(admin, bookingId, { actorId: currentMcpAccess().staff?.id ?? null });
+      return { ecrit: raised.ecrit, reference: raised.reference, titre: raised.titre, messages: raised.messages };
     },
   },
 ];

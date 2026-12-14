@@ -169,6 +169,10 @@ async function linkedCostId(admin: SupabaseClient, input: Record<string, unknown
   return chooseLinkedCost((data || []) as LinkedCostRow[], { source, dossierId: dossier || null });
 }
 
+function floorNotice(cost: TripCost & { prixReleves?: string[] }) {
+  return cost.prixReleves?.length ? { prix_releve: cost.prixReleves } : {};
+}
+
 function publicCost(cost: TripCost) {
   return {
     cout_id: cost.id,
@@ -227,7 +231,7 @@ export async function comptabiliteSortie(input: Record<string, unknown>, deps: F
         admin
       );
       refresh(cost.bookingId);
-      return { action, ...publicCost(cost) };
+      return { action, ...publicCost(cost), ...floorNotice(cost) };
     }
     const source = sourceOf(input.source);
     const sourceId = text(input.sortie_id, 80);
@@ -267,7 +271,7 @@ export async function comptabiliteSortie(input: Record<string, unknown>, deps: F
     };
     const cost = action === "deplacer" ? await moveOutgoing(link, admin) : await attachOutgoing(link, admin);
     refresh(bookingId);
-    return { action, ...publicCost(cost) };
+    return { action, ...publicCost(cost), ...floorNotice(cost) };
   } catch (err) {
     if (err instanceof TripCostError || err instanceof McpWriteError) {
       throw err instanceof McpWriteError ? err : new McpWriteError(err.message);

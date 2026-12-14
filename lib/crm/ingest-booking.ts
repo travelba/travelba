@@ -8,6 +8,7 @@ import {
   syncBookingTitleFromSteps,
   syncBookingTotalFromItems,
 } from "@/lib/crm/bookings";
+import { applySaleFloor } from "@/lib/crm/sale-floor-apply";
 import { resolveBillingCustomerId } from "@/lib/crm/company-role";
 import { defaultPayer } from "@/lib/crm/payer";
 import { documentKindFromType, isGenericMime, resolveStoredMime } from "@/lib/crm/file-mime";
@@ -854,6 +855,7 @@ export async function persistNewBookingFromExtract(opts: {
   );
   await syncBookingTitleFromSteps(admin, booking.id);
   if (opts.emailIngestId) await finishMailImport(admin, booking.id, routed.tasks, opts.emailIngestId);
+  const prixReleves = await raiseImportedSales(admin, booking.id);
   await syncBookingTotalFromItems(admin, booking.id);
   const { data: withTotal } = await admin
     .from("crm_bookings")
@@ -862,7 +864,7 @@ export async function persistNewBookingFromExtract(opts: {
     .maybeSingle();
   const booked = (withTotal || booking) as CrmBooking;
   await syncBookingLedger(admin, booked);
-  return booked;
+  return Object.assign(booked, { prixReleves });
 }
 
 export async function applyExtractToBooking(opts: {
@@ -993,6 +995,7 @@ export async function applyExtractToBooking(opts: {
   }
   await syncBookingTitleFromSteps(admin, opts.bookingId);
   if (opts.emailIngestId) await finishMailImport(admin, opts.bookingId, routed.tasks, opts.emailIngestId);
+  const prixReleves = await raiseImportedSales(admin, opts.bookingId);
   await syncBookingTotalFromItems(admin, opts.bookingId);
   const { data: refreshed } = await admin
     .from("crm_bookings")
@@ -1003,7 +1006,7 @@ export async function applyExtractToBooking(opts: {
   await syncBookingLedger(admin, next, booking.status as BookingStatus, {
     skipTicketingFee: opts.skipTicketingFee,
   });
-  return next;
+  return Object.assign(next, { prixReleves });
 }
 
 /** Confirmation sur un dossier déjà là : met à jour ou remplace, sans deuxième dossier. */
@@ -1152,6 +1155,16 @@ export async function applyCancellationToBooking(opts: {
   const next = (refreshed || booking) as CrmBooking;
   await syncBookingLedger(admin, next, booking.status as BookingStatus);
   return next;
+}
+
+async function raiseImportedSales(admin: SupabaseClient, bookingId: string) {
+  try {
+    const raised = await applySaleFloor(admin, bookingId, { refresh: false });
+    return raised.messages;
+  } catch (error) {
+    console.error("[prix]", error instanceof Error ? error.message : error);
+    return [] as string[];
+  }
 }
 
 export function parseExtractPayload(raw: unknown): BookingExtract {

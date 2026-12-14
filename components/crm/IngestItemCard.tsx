@@ -10,6 +10,7 @@ import {
   isLedgerExpenseKind,
 } from "@/lib/crm/types";
 import { formatMoney, parseMoney } from "@/lib/crm/money";
+import { applyFormSaleFloor, flightFloorHint, saleFloorCardNote } from "@/lib/crm/sale-floor";
 import { flightAmountIsGroupTotal } from "@/lib/crm/carnet";
 import { parseTicketCountInput, statedTicketCount } from "@/lib/crm/item-match";
 import { STAY_CURRENCIES, stayCurrency } from "@/lib/crm/stay-currency";
@@ -223,13 +224,12 @@ export function IngestItemCard({
           <MoneyInput
             value={documentAmount}
             onChange={(amount) =>
-              onChange({
-                ...item,
-                details: {
-                  ...item.details,
+              onChange(
+                applyFormSaleFloor(item, item.amount ?? null, {
+                  ...(item.details || {}),
                   document_amount: amount,
-                },
-              })
+                })
+              )
             }
             aria-label="Prix d’achat"
             placeholder="Montant imprimé"
@@ -312,6 +312,12 @@ export function IngestItemCard({
             {priceMode === "avec" && !forfait && cardPriceError("avec", item.amount) ? (
               <p className="text-xs font-semibold text-[var(--admin-red,#9b3a3a)]">Indiquez le prix de vente.</p>
             ) : null}
+            {saleFloorCardNote(item.details as Record<string, unknown>) ? (
+              <p className="text-xs font-semibold text-[var(--admin-navy)]">{saleFloorCardNote(item.details as Record<string, unknown>)}</p>
+            ) : null}
+            {flightFloorHint(item.kind, item.amount ?? null, item.details as Record<string, unknown>) ? (
+              <p className="text-xs text-muted">{flightFloorHint(item.kind, item.amount ?? null, item.details as Record<string, unknown>)}</p>
+            ) : null}
           </div>
         ) : null}
         {pricedCard && (priceMode === "sans" || forfait) ? null : (
@@ -328,7 +334,7 @@ export function IngestItemCard({
         >
           <MoneyInput
             value={item.amount}
-            onChange={(amount) => onChange({ ...item, amount })}
+            onChange={(amount) => onChange(applyFormSaleFloor(item, amount, { ...(item.details || {}) }))}
             aria-label={sellingPriceLabel}
           />
         </Field>

@@ -191,6 +191,7 @@ const EXPECTED = [
   "recherche_hotels_unifiee",
   "decider_rapprochement_hotel",
   "anomalies_little_emperors",
+  "relever_prix_vente",
 ];
 
 const WRITE_TOOLS = [
@@ -338,6 +339,7 @@ const WRITE_TOOLS = [
   "recherche_hotels_unifiee",
   "decider_rapprochement_hotel",
   "anomalies_little_emperors",
+  "relever_prix_vente",
 ];
 
 test("mcp tools stay unique, named, and under the cap", () => {

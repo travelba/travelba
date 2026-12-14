@@ -602,7 +602,12 @@ export async function modifierCarte(input: Record<string, unknown>, deps: DeskDe
   const patch = deps.patchCard ?? patchStaffBookingCard;
   const result = await patch(clientOf(deps, Boolean(deps.patchCard)), booking.id, carteId, body);
   if ("error" in result) throw new McpWriteError(result.error);
-  return { carte_id: carteId, dossier_id: booking.id, avertissement: result.ledgerWarning };
+  return {
+    carte_id: carteId,
+    dossier_id: booking.id,
+    avertissement: result.ledgerWarning,
+    ...(result.prixReleves?.length ? { prix_releve: result.prixReleves } : {}),
+  };
 }
 
 export async function reordonnerCartes(input: Record<string, unknown>, deps: DeskDeps = {}) {

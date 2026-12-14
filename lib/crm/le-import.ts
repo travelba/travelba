@@ -590,12 +590,21 @@ export async function applyStoredLePrices(
     })
     .eq("id", card.id);
   if (writeError) fail("Prix de l’hôtel non enregistré.", 500, "prix");
+  let floorNote = "";
+  try {
+    const { applySaleFloor } = await import("@/lib/crm/sale-floor-apply");
+    const raised = await applySaleFloor(admin, dossierId, { refresh: false });
+    floorNote = raised.messages.join(" ");
+  } catch (error) {
+    console.error("[prix]", error instanceof Error ? error.message : error);
+  }
   const ledger = await ledgerWarning("Prix Little Emperors enregistré", () => refreshBookingLedger(admin, dossierId));
   if (plan.warning) {
     console.warn("[le-fx]", plan.warning);
     await journalLeRateWarning(admin, dossierId, plan.warning);
   }
-  return { ...plan, ecrit: true, grand_livre: ledger || LE_LEDGER_NOTE };
+  const book = [ledger || LE_LEDGER_NOTE, floorNote].filter(Boolean).join(" ");
+  return { ...plan, ecrit: true, grand_livre: book };
 }
 
 function cardPriceView(item: BookingExtract["items"][number], plan?: LePricePlan | null) {

@@ -25,6 +25,7 @@ import {
   type StepTraveler,
 } from "@/lib/crm/step-add";
 import type { StepReadResult } from "@/lib/crm/step-add";
+import { applyFormSaleFloor, flightFloorHint, saleFloorCardNote } from "@/lib/crm/sale-floor";
 
 export type StepAddScene = {
   stage: "types" | "form" | "recap";
@@ -662,11 +663,23 @@ function StepForm({
           <Stamp value={step.end_at} onChange={(value) => setWhen("end_at", value)} />
         </Field>
         <Field label="Prix d’achat">
-          <MoneyInput value={purchase} onChange={(amount) => onChange({ ...step, details: { ...details, document_amount: amount } })} />
+          <MoneyInput
+            value={purchase}
+            onChange={(amount) =>
+              onChange(applyFormSaleFloor(step, step.amount, { ...details, document_amount: amount }))
+            }
+          />
         </Field>
         <Field label="Prix de vente">
-          <MoneyInput value={step.amount} onChange={(amount) => onChange({ ...step, amount })} />
+          <MoneyInput
+            value={step.amount}
+            onChange={(amount) => onChange(applyFormSaleFloor(step, amount, { ...details }))}
+          />
         </Field>
+        {saleFloorCardNote(details) ? <p className="text-xs font-semibold text-[var(--admin-navy)] sm:col-span-2">{saleFloorCardNote(details)}</p> : null}
+        {flightFloorHint(step.kind, step.amount, details) ? (
+          <p className="text-xs text-muted sm:col-span-2">{flightFloorHint(step.kind, step.amount, details)}</p>
+        ) : null}
       </div>
       {travelers.length ? (
         <fieldset className="space-y-1">

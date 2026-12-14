@@ -87,7 +87,7 @@ async function pliantSnaps(admin: SupabaseClient, bookingId: string): Promise<Pl
 
 /**
  * Dépose les fichiers et crée ou complète les cartes du mail, vols compris.
- * Les cartes nouvelles restent cachées. Le prix de vente reste 0 s’il n’est pas déjà saisi.
+ * Les cartes nouvelles restent cachées. Un coût en euros relève le prix de vente s’il est absent ou plus bas.
  * Une dépense Pliant du même montant est proposée, pas rattachée.
  */
 export async function depositCardsOnBooking(
@@ -123,7 +123,7 @@ export async function depositCardsOnBooking(
     } as BookingExtract;
     const preview = await previewBookingSteps(admin, bookingId, prepared);
     if (!preview.etapes.length) return { wrote: false as const, message: "" };
-    await applyBookingSteps({
+    const written = await applyBookingSteps({
       admin,
       bookingId,
       customerId,
@@ -155,7 +155,8 @@ export async function depositCardsOnBooking(
       proposals = [];
     }
     const flightNote = flightItems.length ? flightDepositTail(prepared) : "";
-    const message = `${cardsDepositMessage(preview.etapes, proposals)}${flightNote}`;
+    const raised = written.prix_releves.length ? ` ${written.prix_releves.join(" ")}` : "";
+    const message = `${cardsDepositMessage(preview.etapes, proposals)}${raised}${flightNote}`;
     await markEmailAttached(admin, row, {
       bookingId,
       customerId,
