@@ -429,7 +429,8 @@ export async function attachOutgoing(input: AttachInput, admin: SupabaseClient =
     toItemId: itemId,
     toReference: (bookingRow.reference || "").trim() || null,
   });
-  return mapTripCost(inserted as TripCostRow);
+  const prixReleves = await raiseSaleFloor(admin, input.bookingId);
+  return { ...mapTripCost(inserted as TripCostRow), prixReleves };
 }
 
 /**
@@ -479,7 +480,8 @@ export async function retargetTripCost(costId: string, itemId: string | null, ad
   }
   const { error } = await admin.from("crm_trip_costs").update({ booking_item_id: itemId }).eq("id", costId);
   if (error) throw new TripCostError(error.message, 500);
-  return { ...cost, bookingItemId: itemId };
+  const prixReleves = await raiseSaleFloor(admin, cost.bookingId);
+  return { ...cost, bookingItemId: itemId, prixReleves };
 }
 
 /** Retire un coût : la sortie revient à proposer. La vente reste. */
@@ -565,7 +567,19 @@ export async function moveOutgoing(input: AttachInput, admin: SupabaseClient = c
     fromReference,
     toReference: (bookingRow.reference || "").trim() || null,
   });
-  return { ...cost, previousBookingId: cost.bookingId, bookingId: input.bookingId, bookingItemId: itemId };
+  const prixReleves = await raiseSaleFloor(admin, input.bookingId);
+  return { ...cost, previousBookingId: cost.bookingId, bookingId: input.bookingId, bookingItemId: itemId, prixReleves };
+}
+
+async function raiseSaleFloor(admin: SupabaseClient, bookingId: string) {
+  try {
+    const { applySaleFloor } = await import("@/lib/crm/sale-floor-apply");
+    const raised = await applySaleFloor(admin, bookingId);
+    return raised.messages;
+  } catch (error) {
+    console.error("[prix]", error instanceof Error ? error.message : error);
+    return [] as string[];
+  }
 }
 
 /** Écarte la proposition affichée. La dépense reste à proposer. */

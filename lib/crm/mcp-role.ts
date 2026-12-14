@@ -203,6 +203,7 @@ export const MCP_TOOL_GATES: Record<string, McpToolGate> = {
   lister_parrainages: "review_signups",
   gerer_societe_partagee: "edit_finances",
   creer_societe_partagee: "admin",
+  relever_prix_vente: "edit_dossiers",
 };
 
 export type McpStaffGate = {

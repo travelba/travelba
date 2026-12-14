@@ -36,7 +36,7 @@ export async function applyBookingSteps(opts: {
   freezeClientVisibility?: boolean;
 }) {
   const preview = await previewBookingSteps(opts.admin, opts.bookingId, opts.extract);
-  await applyReplacementToBooking({
+  const written = await applyReplacementToBooking({
     bookingId: opts.bookingId,
     customerId: opts.customerId,
     extract: opts.extract,
@@ -48,5 +48,6 @@ export async function applyBookingSteps(opts: {
     reopenIfCancelled: opts.reopenIfCancelled,
     freezeClientVisibility: opts.freezeClientVisibility,
   });
-  return preview;
+  const prix_releves = (written as { prixReleves?: string[] }).prixReleves || [];
+  return { ...preview, prix_releves };
 }

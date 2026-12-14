@@ -366,6 +366,7 @@ export async function updateBookingExpense(input: Record<string, unknown>, admin
         : null,
     },
     ...(saved.ledgerWarning ? { avertissement: saved.ledgerWarning } : {}),
+    ...(saved.prixReleves?.length ? { prix_releve: saved.prixReleves } : {}),
   };
 }
 

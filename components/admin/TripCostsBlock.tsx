@@ -1,6 +1,6 @@
 "use client";
 
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { OutgoingRow, type TargetOption } from "@/components/admin/OutgoingAttach";
@@ -182,6 +182,46 @@ export function TripCostsBlock({
   const [error, setError] = useState<string | null>(null);
   const [working, setWorking] = useState<string | null>(null);
   const [moving, setMoving] = useState<string | null>(null);
+  const [floorGaps, setFloorGaps] = useState<string[]>([]);
+  const [floorNote, setFloorNote] = useState<string | null>(null);
+
+  useEffect(() => {
+    let stop = false;
+    fetch(`/api/admin/bookings/${bookingId}/prix-plancher`)
+      .then((res) => (res.ok ? res.json() : null))
+      .then((json: { messages?: string[] } | null) => {
+        if (!stop) setFloorGaps(json?.messages || []);
+      })
+      .catch(() => undefined);
+    return () => {
+      stop = true;
+    };
+  }, [bookingId, view]);
+
+  async function raiseFloor() {
+    setWorking("plancher");
+    setError(null);
+    try {
+      const res = await fetch(`/api/admin/bookings/${bookingId}/prix-plancher`, {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ confirmer: true }),
+      });
+      const json = (await res.json().catch(() => null)) as { error?: string; messages?: string[] } | null;
+      if (!res.ok) {
+        setError(json?.error || "Les prix n’ont pas été relevés.");
+        return;
+      }
+      setFloorNote((json?.messages || []).join(" ") || "Prix de vente déjà au niveau du coût.");
+      setFloorGaps([]);
+      await onUpdated?.();
+      router.refresh();
+    } catch {
+      setError("Connexion interrompue. Réessayez.");
+    } finally {
+      setWorking(null);
+    }
+  }
 
   const proposalStatus: TripProposalStatus = proposals?.status ?? "ready";
   const pending = useMemo(() => {
@@ -206,12 +246,13 @@ export function TripCostsBlock({
         headers: { "content-type": "application/json" },
         body: JSON.stringify(body),
       });
-      const json = (await res.json().catch(() => null)) as { error?: string } | null;
+      const json = (await res.json().catch(() => null)) as { error?: string; prix_releves?: string[] } | null;
       if (!res.ok) {
         const message = json?.error || failure;
         setError(message);
         return message;
       }
+      if (json?.prix_releves?.length) setFloorNote(json.prix_releves.join(" "));
       setMoving(null);
       await onUpdated?.();
       router.refresh();
@@ -241,6 +282,25 @@ export function TripCostsBlock({
 
   return (
     <section className="admin-af-card space-y-5 rounded-3xl p-5">
+      {floorNote ? <p className="text-sm font-semibold text-[var(--admin-navy)]">{floorNote}</p> : null}
+      {floorGaps.length ? (
+        <div className="space-y-2 rounded-2xl bg-[#f8f3eb] px-4 py-3">
+          <p className="text-sm font-semibold text-[var(--admin-navy)]">Prix de vente sous le coût</p>
+          <ul className="space-y-1 text-sm text-[var(--admin-navy)]">
+            {floorGaps.map((line) => (
+              <li key={line}>{line}</li>
+            ))}
+          </ul>
+          <button
+            type="button"
+            disabled={locked}
+            onClick={() => void raiseFloor()}
+            className="admin-tap inline-flex h-11 items-center rounded-full bg-[var(--admin-navy)] px-4 text-sm font-semibold text-white disabled:opacity-40"
+          >
+            Relever les prix au coût
+          </button>
+        </div>
+      ) : null}
       <div className="flex flex-wrap items-center justify-between gap-2">
         <div>
           <p className="font-label text-[10px] font-bold uppercase tracking-[0.14em] text-[var(--admin-gold-dark)]">

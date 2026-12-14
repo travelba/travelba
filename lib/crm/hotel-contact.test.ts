@@ -394,6 +394,15 @@ describe("withoutHotelRoster", () => {
     flight.kind = "flight";
     assert.equal(withoutHotelRoster(flight), flight);
   });
+
+  it("retire le motif de prix relevé, y compris sur un vol", () => {
+    const flight = hotel({});
+    flight.kind = "flight";
+    flight.details = { prix_releve: { avant: 10, apres: 12 }, from: "CDG" };
+    const shown = withoutHotelRoster(flight);
+    assert.equal("prix_releve" in (shown.details || {}), false);
+    assert.equal(shown.details?.from, "CDG");
+  });
 });
 
 describe("clearLittleEmperorsContacts", () => {

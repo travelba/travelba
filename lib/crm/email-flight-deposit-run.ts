@@ -136,7 +136,7 @@ export async function depositFlightsOnBooking(
     if (!kept) return { wrote: false as const, message: "" };
     toWrite = kept;
   }
-  await applyBookingSteps({
+  const written = await applyBookingSteps({
     admin,
     bookingId,
     customerId,
@@ -164,7 +164,8 @@ export async function depositFlightsOnBooking(
     },
     cardIds
   );
-  const message = flightDepositSummary(toWrite);
+  const raised = written.prix_releves.length ? ` ${written.prix_releves.join(" ")}` : "";
+  const message = `${flightDepositSummary(toWrite)}${raised}`;
   const reason = opts?.reason ? ` (${opts.reason})` : "";
   const lead = opts?.automatic ? `Billet rattaché automatiquement${reason}. ` : "";
   await markEmailAttached(admin, row, {

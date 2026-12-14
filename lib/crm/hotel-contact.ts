@@ -243,15 +243,23 @@ function scrubRosterFields(record: Record<string, unknown>, people: HotelPersonC
   }
 }
 
+function withoutSaleFloorNote<T extends { kind?: string | null; details?: Record<string, unknown> | null }>(item: T): T {
+  if (!item.details || !("prix_releve" in item.details)) return item;
+  const details = { ...item.details };
+  delete details.prix_releve;
+  return { ...item, details };
+}
+
 /** Carnet client, aperçu et lien public : pas de roster (rôle, nom, e-mail, téléphone). */
 export function withoutHotelRoster<T extends { kind?: string | null; details?: Record<string, unknown> | null }>(item: T): T {
-  if (item.kind !== "hotel" || !item.details) return item;
-  const details = { ...item.details };
+  const shown = withoutSaleFloorNote(item);
+  if (shown.kind !== "hotel" || !shown.details) return shown;
+  const details = { ...shown.details };
   const nested = nestedRecord(details.hotel);
   const people = [...peopleFromDetails(details), ...peopleFromDetails(nested)];
   delete details.hotel_contacts;
   delete details.review_findings;
-  for (const key of ["supplier_net", "supplier_currency", "supplier_net_eur", "total_cost", "commission", "margin"]) {
+  for (const key of ["supplier_net", "supplier_currency", "supplier_net_eur", "total_cost", "commission", "margin", "prix_releve"]) {
     delete details[key];
   }
   scrubRosterFields(details, people);

@@ -19,6 +19,7 @@ import { composeAccueilVip, readAccueilVipFields, type AccueilVipFlight } from "
 import { BOOKING_ITEM_KINDS, isExtraItemKind, isLedgerExpenseKind, type BookingItemKind } from "@/lib/crm/types";
 import { readCardPriceMode, withCardPriceMode, type CardPriceMode } from "@/lib/crm/card-price";
 import { dbErrorMessage, type DbErrorLike } from "@/lib/crm/db-error";
+import { applySaleFloor } from "@/lib/crm/sale-floor-apply";
 import { missingDbColumn } from "@/lib/crm/optional-column";
 import {
   DEFAULT_EXPENSE_PRESETS,
@@ -96,7 +97,7 @@ export async function addStaffBookingCard(
   supabase: SupabaseClient,
   bookingId: string,
   body: Record<string, unknown>
-): Promise<{ item: Record<string, unknown>; ledgerWarning: string | null } | { error: string; status: number }> {
+): Promise<{ item: Record<string, unknown>; ledgerWarning: string | null; prixReleves?: string[] } | { error: string; status: number }> {
   const title = String(body.title || "").trim();
   const kind = knownKind(body.kind || "fee");
   if (!kind) return { error: "Type de carte inconnu", status: 400 };
@@ -229,8 +230,9 @@ export async function addStaffBookingCard(
       return { error: dbErrorMessage(orderError as DbErrorLike, "Ordre de la carte non enregistré."), status: 400 };
     }
   }
+  const prixReleves = await saleFloorMessagesOf(supabase, bookingId);
   const warning = await ledgerWarning("Ajout enregistré", () => refreshBookingLedger(supabase, bookingId));
-  return { item: data as Record<string, unknown>, ledgerWarning: warning };
+  return { item: data as Record<string, unknown>, ledgerWarning: warning, prixReleves };
 }
 
 /**
@@ -242,7 +244,7 @@ export async function patchStaffBookingCard(
   bookingId: string,
   itemId: string,
   body: Record<string, unknown>
-): Promise<{ item: Record<string, unknown>; ledgerWarning: string | null } | { error: string; status: number }> {
+): Promise<{ item: Record<string, unknown>; ledgerWarning: string | null; prixReleves?: string[] } | { error: string; status: number }> {
   const { data: current, error: currentError } = await supabase
     .from("crm_booking_items")
     .select("id, kind, amount, details")
@@ -320,6 +322,17 @@ export async function patchStaffBookingCard(
       return { error: dbErrorMessage(orderError as DbErrorLike, "Ordre de la carte non enregistré."), status: 400 };
     }
   }
+  const prixReleves = await saleFloorMessagesOf(supabase, bookingId);
   const warning = await ledgerWarning("Modification enregistrée", () => refreshBookingLedger(supabase, bookingId));
-  return { item: data as Record<string, unknown>, ledgerWarning: warning };
+  return { item: data as Record<string, unknown>, ledgerWarning: warning, prixReleves };
+}
+
+async function saleFloorMessagesOf(supabase: SupabaseClient, bookingId: string) {
+  try {
+    const raised = await applySaleFloor(supabase, bookingId, { refresh: false });
+    return raised.messages;
+  } catch (error) {
+    console.error("[prix]", error instanceof Error ? error.message : error);
+    return [] as string[];
+  }
 }

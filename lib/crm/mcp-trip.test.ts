@@ -1644,7 +1644,7 @@ test("le coût net en dirhams garde l’euro indiqué, sans taux inventé", () =
   );
 });
 
-test("modifier_hotel garde le prix de vente, et l’aligne seulement si prix est indiqué", async () => {
+test("modifier_hotel relève le prix de vente au coût en euros, sans le baisser", async () => {
   const { db, client } = adminOf({
     crm_customers: [customer(CLIENT, "Camille", "Martin")],
     crm_billing_companies: [],
@@ -1681,13 +1681,14 @@ test("modifier_hotel garde le prix de vente, et l’aligne seulement si prix est
     },
     client
   );
-  assert.equal(netOnly.prix_vendu, 900);
+  assert.equal(netOnly.prix_vendu, 1160);
+  assert.match(String(netOnly.avertissement || ""), /relevé/);
   assert.equal(netOnly.prix_net, 12000);
   assert.equal(netOnly.devise_net, "MAD");
   assert.equal(netOnly.prix_net_eur, 1160);
   assert.equal(netOnly.notifie, false);
   const row = db.tables.crm_booking_items.find((item) => item.id === hotel.id);
-  assert.equal(row?.amount, 900);
+  assert.equal(row?.amount, 1160);
   assert.equal(row?.title, "La Mamounia");
   const details = row?.details as Record<string, unknown>;
   assert.equal(details.supplier_net, 12000);

@@ -182,3 +182,5 @@ Légende : **couvert** = le geste admin a déjà un outil. **ajouté** = outil d
 Le même envoi est `POST /api/admin/bookings/{id}/facture` avec `confirmer: true`, après l’aperçu.
 
 La facture client ajoute les tables `crm_invoice_settings` (RIB de repli, délai) et `crm_booking_pay_links` (lien Stripe déjà émis).
+
+`relever_prix_vente` relève le prix de vente au coût d’un dossier. Sans `confirmer`, aperçu (un dossier, ou la liste). `confirmer` true exige le dossier et n’écrit que celui-là. Une vente plus haute ne baisse pas. Un retour à 0 € sur le même PNR reste à 0 € si la vente du PNR couvre le coût.

@@ -39,6 +39,7 @@ import {
 } from "@/lib/crm/carnet";
 import { flightCountsInStay } from "@/lib/crm/bookings";
 import { cardPriceError, readCardPriceMode, withCardPriceMode, type StayPriceMode } from "@/lib/crm/card-price";
+import { saleFloorCardNote } from "@/lib/crm/sale-floor";
 import { visibleEmailDuplicates } from "@/lib/crm/le-mail-reconcile";
 import { bookingStepAnchor } from "@/lib/crm/booking-tabs";
 import { justificatifsRetiresAvec, mentionRetraitJustificatifs } from "@/lib/crm/stay-documents";
@@ -815,6 +816,7 @@ export function BookingItemsPanel({
       error?: string;
       ids?: Record<string, string>;
       warning?: string;
+      prix_releves?: string[];
     };
     setBusy(false);
     if (!res.ok) {
@@ -825,7 +827,8 @@ export function BookingItemsPanel({
       return false;
     }
     onStepErrorRef.current?.(null);
-    if (json.warning) setNotice(json.warning);
+    if (json.prix_releves?.length) setNotice(json.prix_releves.join(" "));
+    else if (json.warning) setNotice(json.warning);
     setLedgerNote(readLedgerWarning(json));
     const ids = (json.ids || {}) as Record<string, string>;
     const remapped = current.map((item) => {
@@ -1288,6 +1291,9 @@ export function BookingItemsPanel({
                   {subtitle ? <p className="text-xs text-muted">{subtitle}</p> : null}
                   {checkin ? <OnlineCheckinBadge line={checkin} /> : null}
                   {documentPrice ? <p className="text-xs text-muted">Prix d’achat : {documentPrice}</p> : null}
+                  {saleFloorCardNote(item.details as Record<string, unknown>) ? (
+                    <p className="text-xs font-semibold text-[var(--admin-navy)]">{saleFloorCardNote(item.details as Record<string, unknown>)}</p>
+                  ) : null}
                   {counted ? <p className="text-xs font-semibold text-muted">Compté</p> : null}
                   {docs.length ? (
                     <p className="text-xs text-muted">{docs.length} pièce{docs.length > 1 ? "s" : ""}</p>

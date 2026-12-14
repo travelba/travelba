@@ -32,6 +32,7 @@ import { persistBookingCardOrder } from "@/lib/crm/item-order";
 import { isAutoTicketingExpense, TICKETING_FEE_OFF } from "@/lib/crm/ticketing-fee";
 import { composeAccueilVip, readAccueilVipFields, type AccueilVipFlight } from "@/lib/crm/accueil-vip";
 import { resyncAccueilVip } from "@/lib/crm/accueil-vip-sync";
+import { applySaleFloor } from "@/lib/crm/sale-floor-apply";
 import { BOOKING_ITEM_KINDS, countsAsCarnetCard, isActiveItem, isExtraItemKind, isLedgerExpenseKind, type BookingItemKind } from "@/lib/crm/types";
 
 function knownKind(value: unknown) {
@@ -49,12 +50,24 @@ type Ctx = { params: Promise<{ id: string }> };
 const SORT_ORDER_ERROR = `Ordre de la carte invalide (0 à ${MAX_SORT_ORDER}).`;
 
 /** L’écriture est faite ; un grand livre refusé devient `ledger_warning` (200), pas une erreur à rejouer. */
-async function ledgerAfterItemWrite(supabase: SupabaseClient, bookingId: string, saved: string) {
+async function ledgerAfterItemWrite(supabase: SupabaseClient, bookingId: string, saved: string, floor = true) {
+  let prixReleves: string[] = [];
+  if (floor) {
+    try {
+      const raised = await applySaleFloor(supabase, bookingId, { refresh: false });
+      prixReleves = raised.messages;
+    } catch (error) {
+      console.error("[prix]", error instanceof Error ? error.message : error);
+    }
+  }
   const warning = await ledgerWarning(saved, () => refreshBookingLedger(supabase, bookingId));
   revalidatePath(`/admin/reservations/${bookingId}`);
   revalidatePath("/admin/argent");
   revalidatePath("/mon-compte/transactions");
-  return warning ? { ledger_warning: warning } : {};
+  return {
+    ...(warning ? { ledger_warning: warning } : {}),
+    ...(prixReleves.length ? { prix_releves: prixReleves } : {}),
+  };
 }
 
 async function billingCompanyPatch(supabase: SupabaseClient, bookingId: string, value: unknown) {
@@ -626,6 +639,7 @@ export async function POST(request: Request, ctx: Ctx) {
   return NextResponse.json({
     item: saved.item,
     ...(saved.ledgerWarning ? { ledger_warning: saved.ledgerWarning } : {}),
+    ...(saved.prixReleves?.length ? { prix_releves: saved.prixReleves } : {}),
   });
 }
 
@@ -719,6 +733,6 @@ export async function DELETE(request: Request, ctx: Ctx) {
   await refreshBookingDerived(bookingId, { signatory: hotelSignatoryName(auth.staff.full_name) });
   return NextResponse.json({
     ok: true,
-    ...(await ledgerAfterItemWrite(auth.supabase, bookingId, "Suppression enregistrée")),
+    ...(await ledgerAfterItemWrite(auth.supabase, bookingId, "Suppression enregistrée", false)),
   });
 }
