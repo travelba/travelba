@@ -72,9 +72,20 @@ type PiecePlan = {
   expiration: string | null;
   a_un_scan: boolean;
   patch: Record<string, unknown>;
+  /** Champs pris sur un doublon plus complet, absents de la pièce gardée. */
+  remplissage: Record<string, unknown>;
   storage_path: string | null;
   file_name: string | null;
   mime_type: string | null;
+};
+
+export type DoublonIgnore = {
+  document_id: string;
+  type: string;
+  pays: string | null;
+  fin: string | null;
+  expire_le: string | null;
+  garde: string;
 };
 
 type StayPlan = {
@@ -98,6 +109,7 @@ export type FicheVersPlan = {
   remplis: string[];
   ecarts: Ecart[];
   pieces: PiecePlan[];
+  doublons: DoublonIgnore[];
   autres: number;
   sejours: StayPlan[];
   laisses: { voyageur_id: string; reference: string; compagnon_id: string }[];
@@ -208,16 +220,119 @@ function docPatch(source: DocRow, target: DocRow | null) {
   return patch;
 }
 
+const FILL_FROM_DUPLICATE: (keyof DocRow)[] = [
+  "storage_path",
+  "issued_on",
+  "place_of_birth",
+  "authority",
+  "file_name",
+  "mime_type",
+  "first_name",
+  "last_name",
+  "usage_name",
+  "birth_date",
+  "nationality",
+  "sex",
+  "personal_number",
+];
+
+function completeness(doc: DocRow) {
+  let score = 0;
+  if (doc.storage_path) score += 16;
+  if (doc.issued_on) score += 8;
+  if (doc.place_of_birth) score += 4;
+  if (doc.authority) score += 2;
+  if (doc.file_name) score += 2;
+  for (const field of ["first_name", "last_name", "birth_date", "nationality", "sex", "personal_number"] as const) {
+    if (text(doc[field])) score += 1;
+  }
+  if (!doc.booking_id) score += 1;
+  return score;
+}
+
+function absorb(kept: DocRow, other: DocRow) {
+  const next = { ...kept };
+  for (const field of FILL_FROM_DUPLICATE) {
+    if (blank(next[field] as string | null) && !blank(other[field] as string | null)) {
+      (next as Record<string, unknown>)[field] = other[field];
+    }
+  }
+  return next;
+}
+
+function dayField(field: keyof DocRow, value: string) {
+  return field === "birth_date" || field === "issued_on" || field === "expires_on" ? value.slice(0, 10) : value;
+}
+
+/** Même type, même pays, même numéro, même expiration : une seule pièce, la plus complète. */
+export function dedupeIdentityPieces(documents: DocRow[]) {
+  const groups = new Map<string, DocRow[]>();
+  const alone: DocRow[] = [];
+  for (const doc of documents) {
+    const number = passportNumberKey(doc.number || "");
+    if (!number) {
+      alone.push(doc);
+      continue;
+    }
+    const key = [
+      doc.doc_type || "",
+      (doc.issuing_country || "").trim().toUpperCase(),
+      number,
+      (doc.expires_on || "").slice(0, 10),
+    ].join("|");
+    const list = groups.get(key) || [];
+    list.push(doc);
+    groups.set(key, list);
+  }
+  const kept: DocRow[] = [...alone];
+  const doublons: DoublonIgnore[] = [];
+  for (const list of groups.values()) {
+    const ranked = [...list].sort((a, b) => completeness(b) - completeness(a) || a.id.localeCompare(b.id));
+    const winner = ranked[0];
+    let merged = winner;
+    for (const other of ranked.slice(1)) {
+      merged = absorb(merged, other);
+      doublons.push({
+        document_id: other.id,
+        type: other.doc_type === "id_card" ? "carte_identite" : "passeport",
+        pays: text(other.issuing_country),
+        fin: pieceFin(other.number),
+        expire_le: text(other.expires_on)?.slice(0, 10) || null,
+        garde: winner.id,
+      });
+    }
+    kept.push(merged);
+  }
+  return { kept, doublons };
+}
+
+function remplissageOf(original: DocRow, merged: DocRow) {
+  const patch: Record<string, unknown> = {};
+  for (const field of FILL_FROM_DUPLICATE) {
+    const known = text(original[field] as string | null);
+    const incoming = text(merged[field] as string | null);
+    if (!known && incoming) patch[field] = dayField(field, incoming);
+  }
+  return patch;
+}
+
 export function planPieces(sourceDocs: DocRow[], targetDocs: DocRow[]) {
   const pieces: PiecePlan[] = [];
   let autres = 0;
-  const used = new Set<string>();
+  const holderIdentity: DocRow[] = [];
   for (const doc of sourceDocs) {
+    if (doc.companion_id) continue;
     if (!IDENTITY_DOCS.has(doc.doc_type || "")) {
-      if (!doc.companion_id) autres += 1;
+      autres += 1;
       continue;
     }
-    if (doc.companion_id) continue;
+    holderIdentity.push(doc);
+  }
+  const { kept, doublons } = dedupeIdentityPieces(holderIdentity);
+  const byId = new Map(holderIdentity.map((doc) => [doc.id, doc]));
+  const used = new Set<string>();
+  for (const doc of kept) {
+    const original = byId.get(doc.id) || doc;
     const number = passportNumberKey(doc.number || "");
     const target =
       (number
@@ -241,12 +356,13 @@ export function planPieces(sourceDocs: DocRow[], targetDocs: DocRow[]) {
       expiration: text(doc.expires_on)?.slice(0, 10) || null,
       a_un_scan: Boolean(doc.storage_path),
       patch,
+      remplissage: remplissageOf(original, doc),
       storage_path: doc.storage_path,
       file_name: doc.file_name,
       mime_type: doc.mime_type,
     });
   }
-  return { pieces, autres };
+  return { pieces, autres, doublons };
 }
 
 function namesMatch(
@@ -397,7 +513,7 @@ async function buildPlan(
   const targetDocs = target
     ? await readRows<DocRow>(admin.from("crm_travel_documents").select(DOC).eq("companion_id", target.id))
     : [];
-  const { pieces, autres } = planPieces(holderDocs, targetDocs);
+  const { pieces, autres, doublons } = planPieces(holderDocs, targetDocs);
   const stayIds = stays.map((row) => row.id);
   const travelers = stayIds.length
     ? await readRows<TravelerRow>(
@@ -455,6 +571,7 @@ async function buildPlan(
     remplis: filled.remplis,
     ecarts: filled.ecarts,
     pieces,
+    doublons,
     autres,
     sejours,
     laisses,
@@ -468,7 +585,7 @@ function pieceVue(piece: PiecePlan) {
     pays: piece.pays,
     fin: piece.fin,
     delivrance: piece.delivrance,
-    expiration: piece.expiration,
+    expire_le: piece.expiration,
     a_un_scan: piece.a_un_scan,
     action: piece.action,
   };
@@ -487,6 +604,7 @@ function preview(plan: FicheVersPlan, ecrit: boolean) {
     ...(plan.lienAvant ? { lien_avant: plan.lienAvant } : {}),
     identite: { remplis: plan.remplis, ecarts: plan.ecarts },
     pieces: plan.pieces.map(pieceVue),
+    doublons_ignores: plan.doublons,
     autres_pieces: plan.autres,
     sejours: plan.sejours.map((row) => ({
       reference: row.reference,
@@ -600,6 +718,7 @@ async function applyPlan(
           .from("crm_travel_documents")
           .insert(
             insertableRow(source as unknown as Record<string, unknown>, {
+              ...piece.remplissage,
               customer_id: plan.titulaireId,
               companion_id: companionId,
               booking_id: null,

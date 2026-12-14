@@ -57,6 +57,7 @@ import { corrigerFicheHotel, lireFicheHotel, poserPhotoHotel } from "@/lib/crm/h
 import { enrichirHotel } from "@/lib/crm/hotel-web-run";
 import { ajouterAccompagnant } from "@/lib/crm/companion-write";
 import { ficheVersAccompagnant } from "@/lib/crm/fiche-vers-accompagnant";
+import { lirePiecesClient } from "@/lib/crm/pieces-client";
 import { inviteClientAccess, setCompanyRole, updateCompanionIdentity, updateHolderProfile } from "@/lib/crm/mcp-account";
 import { creerSocietePartagee, gererSocietePartagee } from "@/lib/crm/shared-company-mcp";
 import { updateVoyageur } from "@/lib/crm/traveler-update";
@@ -183,7 +184,7 @@ import { societeDepense } from "@/lib/crm/mcp-expense-company";
 import { attachPostedCredit, payerKindFromInput } from "@/lib/crm/attach-credit";
 
 /** Plafond = nombre d’outils. Le relever dans le même changement qu’un outil nouveau. */
-export const MCP_TOOL_CAP = 189;
+export const MCP_TOOL_CAP = 190;
 
 async function attachCreditFromRegistry(args: Record<string, unknown>) {
   const id = [args.id, args.mouvement_id].find((value) => typeof value === "string" && value.trim());
@@ -1317,7 +1318,7 @@ export const MCP_TOOLS: ToolDef[] = [
     name: "fiche_vers_accompagnant",
     write: true,
     description:
-      "Transforme une fiche client en accompagnant d’une autre fiche. source_client_id est la fiche à verser, titulaire_id la fiche d’accueil, lien (conjoint, enfant, parent, famille, ami, autre). compagnon_id facultatif : un accompagnant déjà là, sans pièce, reçoit l’identité et les passeports au lieu d’un doublon. Un homonyme exact est reconnu. dry_run est vrai par défaut : aperçu, rien n’est écrit. L’écriture exige dry_run false et confirmer true. Les pièces d’identité (passeport, carte d’identité) et le scan sont copiés vers l’accompagnant, sans recopier le fichier s’il est déjà chez le titulaire. Un champ déjà rempli et différent n’est pas écrasé : il est cité. Les lignes voyageur du même nom, sur les séjours du titulaire, sont rattachées à cet accompagnant. La fiche source n’est pas supprimée (supprimer_client reste un appel à part). Refus si elle a encore un dossier, un encours, ou un grand livre non nul. Aucun message, aucune invitation. Le numéro de passeport n’est pas renvoyé, quatre caractères au plus.",
+      "Transforme une fiche client en accompagnant d’une autre fiche. source_client_id est la fiche à verser, titulaire_id la fiche d’accueil, lien (conjoint, enfant, parent, famille, ami, autre). compagnon_id facultatif : un accompagnant déjà là, sans pièce, reçoit l’identité et les passeports au lieu d’un doublon. Un homonyme exact est reconnu. dry_run est vrai par défaut : aperçu, rien n’est écrit. L’écriture exige dry_run false et confirmer true. Les pièces d’identité (passeport, carte d’identité) et le scan sont copiés vers l’accompagnant, sans recopier le fichier s’il est déjà chez le titulaire. Des pièces identiques (même type, même pays, même numéro, même expiration) ne partent qu’une fois : la plus complète (scan, délivrance). Les autres sont dans doublons_ignores. Un champ déjà rempli et différent n’est pas écrasé : il est cité. Les lignes voyageur du même nom, sur les séjours du titulaire, sont rattachées à cet accompagnant. La fiche source n’est pas supprimée (supprimer_client reste un appel à part). Refus si elle a encore un dossier, un encours, ou un grand livre non nul. Aucun message, aucune invitation. Le numéro de passeport n’est pas renvoyé, quatre caractères au plus.",
     input: {
       source_client_id: z.string().trim().max(80).describe("Fiche à verser en accompagnant"),
       titulaire_id: z.string().trim().max(80).describe("Fiche qui accueille l’accompagnant"),
@@ -2771,6 +2772,15 @@ export const MCP_TOOLS: ToolDef[] = [
       accepter_client: z.boolean().optional().describe("true si les deux dossiers ne sont pas au même client"),
     },
     run: (args) => deplacerPieceDossier(args),
+  },
+  {
+    name: "pieces_client",
+    description:
+      "Liste les pièces d’identité de la fiche et de ses accompagnants. client_id. Chaque ligne : document_id (celui de supprimer_piece_client), compagnon_id, titulaire, prénom, nom, type (passeport ou carte_identite), pays, fin (quatre derniers caractères), expire_le, delivrance, a_un_scan. Lecture seule. Le numéro complet n’est pas renvoyé. Aucun message.",
+    input: {
+      client_id: z.string().trim().max(80).describe("Identifiant du client"),
+    },
+    run: (args) => lirePiecesClient(args),
   },
   {
     name: "supprimer_piece_client",

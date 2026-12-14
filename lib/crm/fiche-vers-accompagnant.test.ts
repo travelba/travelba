@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import type { SupabaseClient } from "@supabase/supabase-js";
-import { ficheVersAccompagnant, identityFromHolder, pieceFin, planIdentityFill } from "./fiche-vers-accompagnant";
+import { ficheVersAccompagnant, identityFromHolder, pieceFin, planIdentityFill, planPieces } from "./fiche-vers-accompagnant";
 import { McpWriteError } from "./mcp-write";
 
 const SOURCE = "9d91a610-1111-4111-8111-111111111111";
@@ -301,6 +301,70 @@ test("un compagnon déjà là est complété sans écraser un sexe différent", 
   assert.equal(companion?.relationship, "enfant");
   assert.equal(db.tables.crm_travel_companions.filter((row) => row.first_name === "Noe").length, 1);
   assert.equal(db.tables.crm_travel_documents.some((row) => row.companion_id === thin), true);
+});
+
+test("quatre passeports identiques ne donnent qu’une copie, la plus complète", async () => {
+  const same = {
+    customer_id: SOURCE,
+    companion_id: null,
+    traveler_id: null,
+    doc_type: "passport",
+    number: "18FR7586",
+    issuing_country: "FR",
+    issued_on: null,
+    expires_on: "2029-02-06",
+    first_name: "Macha",
+    last_name: "Flam",
+    mime_type: "image/jpeg",
+    file_name: "passeport.jpg",
+    authority: null,
+    personal_number: null,
+    usage_name: null,
+    birth_date: null,
+    nationality: null,
+    sex: null,
+    place_of_birth: null,
+  };
+  const docs = [
+    { ...same, id: "vault", booking_id: null, storage_path: `customers/${SOURCE}/documents/coffre.jpg` },
+    { ...same, id: "stay-1", booking_id: "b1", storage_path: `customers/${SOURCE}/documents/sejour-1.jpg`, issued_on: "2019-02-07" },
+    { ...same, id: "stay-2", booking_id: "b2", storage_path: `customers/${SOURCE}/documents/sejour-2.jpg` },
+    { ...same, id: "stay-3", booking_id: "b3", storage_path: `customers/${SOURCE}/documents/sejour-3.jpg` },
+  ];
+  const planned = planPieces(docs, []);
+  assert.equal(planned.pieces.length, 1);
+  assert.equal(planned.doublons.length, 3);
+  assert.equal(planned.pieces[0]?.sourceId, "stay-1");
+  assert.equal(planned.pieces[0]?.delivrance, "2019-02-07");
+  assert.equal(planned.pieces[0]?.a_un_scan, true);
+  assert.deepEqual(
+    planned.doublons.map((row) => row.document_id).sort(),
+    ["stay-2", "stay-3", "vault"]
+  );
+  assert.equal(JSON.stringify(planned).includes("18FR7586"), true);
+  assert.equal(planned.pieces[0]?.fin, "7586");
+
+  const db = seed({
+    crm_travel_documents: docs.map((doc) => ({ ...doc, birth_date: null, sex: null, nationality: null, place_of_birth: null })),
+  });
+  const preview = await ficheVersAccompagnant(
+    {
+      source_client_id: SOURCE,
+      titulaire_id: TITULAIRE,
+      lien: "enfant",
+      compagnon_id: COMPAGNON,
+    },
+    db as unknown as SupabaseClient,
+    { copyFile: db.copyFile }
+  );
+  assert.equal(preview.ecrit, false);
+  assert.equal(preview.pieces.length, 1);
+  assert.equal(preview.doublons_ignores.length, 3);
+  assert.equal(preview.pieces[0]?.fin, "7586");
+  assert.equal(preview.pieces[0]?.expire_le, "2029-02-06");
+  assert.equal(JSON.stringify(preview).includes("18FR7586"), false);
+  assert.equal(db.copies.length, 0);
+  assert.equal(db.tables.crm_travel_documents.length, 4);
 });
 
 test("un dossier, un encours ou un grand livre bloque, sans écriture", async () => {
