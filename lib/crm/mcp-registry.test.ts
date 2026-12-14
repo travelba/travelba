@@ -125,6 +125,7 @@ const EXPECTED = [
   "rattacher_piece_carte",
   "changer_visibilite_piece",
   "deplacer_piece_dossier",
+  "pieces_client",
   "supprimer_piece_client",
   "lire_journal",
   "reactiver_membre",

@@ -137,6 +137,7 @@ export const MCP_TOOL_GATES: Record<string, McpToolGate> = {
   rattacher_piece_carte: "edit_dossiers",
   changer_visibilite_piece: "edit_dossiers",
   deplacer_piece_dossier: "edit_dossiers",
+  pieces_client: "agency",
   supprimer_piece_client: "admin",
   lire_journal: "agency",
   reactiver_membre: "admin",
