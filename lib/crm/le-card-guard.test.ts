@@ -6,7 +6,10 @@ import {
   automaticHotelCardPatch,
   confirmationForStamp,
   hotelCardAutoCancel,
+  hotelCardNeedsLeCancel,
   hotelStampChanged,
+  knownRefsForIncoming,
+  leConfirmationOnCard,
   planAutomaticHotelCancel,
 } from "./le-card-guard";
 
@@ -65,6 +68,35 @@ describe("références multiples Little Emperors", () => {
       hotelStampChanged({ confirmation_ref: "96901589", details }, { confirmation_ref: "96901589;96890091", details }),
       true
     );
+  });
+});
+
+describe("état entrant Little Emperors", () => {
+  it("une ligne stockée encore réservée ne bloque pas l’annulation du même identifiant", () => {
+    const known = knownRefsForIncoming(
+      [{ leBookingId: 136925, confirmation: "60735SH287971", state: "booked" }],
+      { id: 136925, confirmation: "60735SH287971", state: "cancelled" }
+    );
+    assert.equal(known.length, 1);
+    assert.equal(known[0]?.state, "cancelled");
+    assert.equal(hotelCardAutoCancel("60735SH287971", known).cancel, true);
+  });
+
+  it("une autre réservation encore active sur la même carte empêche l’annulation", () => {
+    const known = knownRefsForIncoming(
+      [
+        { leBookingId: 136925, confirmation: "60735SH287971", state: "booked" },
+        { leBookingId: 136910, confirmation: "20083SH263827", state: "booked" },
+      ],
+      { id: 136925, confirmation: "60735SH287971", state: "cancelled" }
+    );
+    assert.equal(hotelCardAutoCancel("60735SH287971;20083SH263827", known).booked, true);
+    assert.equal(hotelCardAutoCancel("60735SH287971", known).cancel, true);
+    assert.equal(leConfirmationOnCard("60735SH287971;20083SH263827", "60735SH287971"), true);
+    assert.equal(hotelCardNeedsLeCancel({ lifecycle: "active", visible_to_client: true }), true);
+    assert.equal(hotelCardNeedsLeCancel({ lifecycle: "cancelled", visible_to_client: false }), false);
+    assert.equal(hotelCardNeedsLeCancel({ lifecycle: "cancelled", visible_to_client: true }), true);
+    assert.equal(hotelCardNeedsLeCancel({ lifecycle: "superseded", visible_to_client: true }), false);
   });
 });
 
