@@ -1,3 +1,4 @@
+import { toAuditRow } from "@/lib/crm/audit-events";
 import { deleteBookingById } from "@/lib/crm/delete-booking";
 import { cancellationApplyPlan, confirmationLookupTokens, confirmationRefsAlign } from "@/lib/crm/email-match";
 import { applyCancellationToBooking, persistNewBookingFromExtract } from "@/lib/crm/ingest-booking";
@@ -5,7 +6,10 @@ import { cardStoresShortStem, confirmationShortStem, expandDistinctHotelCards } 
 import {
   automaticCardAudits,
   confirmationForStamp,
+  hotelCardNeedsLeCancel,
   hotelStampChanged,
+  knownRefsForIncoming,
+  leConfirmationOnCard,
   planAutomaticHotelCancel,
   type KnownLeRef,
 } from "@/lib/crm/le-card-guard";
@@ -56,10 +60,32 @@ export type LeSyncResult = {
   linked: number;
   created: number;
   cancelled: number;
+  /** Cartes rattrapées alors que la ligne Little Emperors était déjà annulée. */
+  reconciled: number;
   message?: string;
   status?: number;
   code?: string;
 };
+
+export type LeCancelResult = "cancelled" | "kept" | "already" | "unmatched_card";
+
+const LE_CARD_FROZEN = "Annulée chez Little Emperors. La carte du séjour a été gelée.";
+
+function leCancelRef(booking: { id: number; confirmation_number: string | null }) {
+  return (booking.confirmation_number || String(booking.id)).replace(/\s+/g, " ").trim().slice(0, 40);
+}
+
+function leCancelMissedSummary(result: "kept" | "unmatched_card", ref: string) {
+  if (result === "kept") {
+    return `Annulée chez Little Emperors (${ref}). La carte hôtel est restée : une autre réservation est encore active.`;
+  }
+  return `Annulation Little Emperors (${ref}) reçue, sans carte hôtel correspondante sur le dossier.`;
+}
+
+function missedLeCancelError(result: LeCancelResult, booking: LeBooking) {
+  if (result === "kept" || result === "unmatched_card") return leCancelMissedSummary(result, leCancelRef(booking));
+  return null;
+}
 
 function rowFromBooking(booking: LeBooking, extra: Record<string, unknown> = {}) {
   return {
@@ -287,17 +313,92 @@ async function stampLeStay(admin: SupabaseClient, crmBookingId: string, booking:
 }
 
 async function knownLeRefs(admin: SupabaseClient, crmBookingId: string, booking: LeBooking): Promise<KnownLeRef[]> {
-  const { data } = await admin
+  const { data, error } = await admin
     .from("crm_le_bookings")
-    .select("confirmation_number, state")
+    .select("le_booking_id, confirmation_number, state")
     .eq("crm_booking_id", crmBookingId);
-  return [
-    ...((data || []) as { confirmation_number: string | null; state: string | null }[]).map((row) => ({
-      confirmation: row.confirmation_number,
-      state: row.state,
-    })),
-    { confirmation: booking.confirmation_number, state: booking.state },
-  ];
+  if (error) throw new Error(error.message);
+  return knownRefsForIncoming(
+    ((data || []) as { le_booking_id: number | string; confirmation_number: string | null; state: string | null }[]).map(
+      (row) => ({
+        leBookingId: Number(row.le_booking_id),
+        confirmation: row.confirmation_number,
+        state: row.state,
+      })
+    ),
+    { id: booking.id, confirmation: booking.confirmation_number, state: booking.state }
+  );
+}
+
+/** Une annulation non reportée s’écrit une seule fois : journal, puis alerte du journal agence. Aucun message au client. */
+async function noteLeCancelNotApplied(
+  admin: SupabaseClient,
+  input: {
+    bookingId: string;
+    customerId: string | null;
+    booking: LeBooking;
+    source: string;
+    result: "kept" | "unmatched_card";
+  }
+) {
+  const summary = leCancelMissedSummary(input.result, leCancelRef(input.booking));
+  try {
+    const existing = await admin
+      .from("crm_audit_events")
+      .select("id, detail")
+      .eq("action", "le_annulation_non_reportee")
+      .eq("booking_id", input.bookingId)
+      .limit(40);
+    if (existing.error) {
+      console.error("[little-emperors] annulation", "journal non lu");
+    } else {
+      const seen = ((existing.data || []) as { detail?: { le_booking_id?: unknown; result?: unknown } }[]).some(
+        (row) => Number(row.detail?.le_booking_id) === input.booking.id && row.detail?.result === input.result
+      );
+      if (!seen) {
+        const audit = await admin.from("crm_audit_events").insert({
+          ...toAuditRow({
+            actorKind: "auto",
+            action: "le_annulation_non_reportee",
+            bookingId: input.bookingId,
+            customerId: input.customerId,
+            summary,
+            detail: {
+              source: input.source,
+              result: input.result,
+              le_booking_id: input.booking.id,
+              confirmation: input.booking.confirmation_number,
+            },
+          }),
+          entity_type: "booking",
+          entity_id: input.bookingId,
+        });
+        if (audit.error) console.error("[little-emperors] annulation", "journal non écrit");
+      }
+    }
+    const alerts = await admin
+      .from("crm_agency_alerts")
+      .select("id")
+      .eq("kind", "pliant")
+      .eq("entity_id", input.bookingId)
+      .eq("summary", summary)
+      .limit(1);
+    if (alerts.error) {
+      console.error("[little-emperors] annulation", "alerte non lue");
+      return;
+    }
+    if ((alerts.data || []).length) return;
+    const inserted = await admin.from("crm_agency_alerts").insert({
+      kind: "pliant",
+      summary,
+      staff_id: null,
+      entity_type: "booking",
+      entity_id: input.bookingId,
+    });
+    if (inserted.error) console.error("[little-emperors] annulation", "alerte non écrite");
+  } catch {
+    console.error("[little-emperors] annulation", "non écrite");
+  }
 }
 
 async function recordCardChanges(
@@ -453,13 +554,13 @@ async function ensureLeHotelCard(admin: SupabaseClient, crmBookingId: string, bo
   await applyStoredLePrices(admin, crmBookingId, booking, { quote });
 }
 
-async function reflectCancellation(
+export async function reflectLittleEmperorsCancellation(
   admin: SupabaseClient,
   crmBookingId: string,
   booking: LeBooking,
   source: string,
   mode: "sync" | "agent"
-) {
+): Promise<LeCancelResult> {
   const { data: dossier } = await admin
     .from("crm_bookings")
     .select("id, customer_id, status, archived_at")
@@ -471,9 +572,32 @@ async function reflectCancellation(
   const extract = leBookingExtract({ ...booking, state: "cancelled" });
   const plan = cancellationApplyPlan(extract, cards);
   const hasCards = cards.some((item) => countsAsCarnetCard(item.kind));
-  const targets = cards.filter((item) => plan.itemIds.includes(item.id));
+  let targets = cards.filter((item) => plan.itemIds.includes(item.id));
   if (!targets.length) {
-    if (hasCards) return "unmatched_card";
+    const matchingHotels = cards.filter(
+      (item) => item.kind === "hotel" && leConfirmationOnCard(item.confirmation_ref, booking.confirmation_number)
+    );
+    const stillShown = matchingHotels.filter((item) => item.lifecycle === "cancelled" && item.visible_to_client);
+    if (stillShown.length) targets = stillShown;
+    else if (
+      matchingHotels.some(
+        (item) => (item.lifecycle === "cancelled" || item.lifecycle === "superseded") && !item.visible_to_client
+      )
+    ) {
+      return "already";
+    }
+  }
+  if (!targets.length) {
+    if (hasCards) {
+      await noteLeCancelNotApplied(admin, {
+        bookingId: crmBookingId,
+        customerId: dossier.customer_id,
+        booking,
+        source,
+        result: "unmatched_card",
+      });
+      return "unmatched_card";
+    }
     await applyCancellationToBooking({
       bookingId: crmBookingId,
       customerId: dossier.customer_id,
@@ -494,8 +618,24 @@ async function reflectCancellation(
     mode,
   });
   if (!decision.updates.length) {
-    if (decision.keptBookedIds.length) return "kept";
-    if (targets.every((item) => item.lifecycle === "cancelled")) return "already";
+    if (decision.keptBookedIds.length) {
+      await noteLeCancelNotApplied(admin, {
+        bookingId: crmBookingId,
+        customerId: dossier.customer_id,
+        booking,
+        source,
+        result: "kept",
+      });
+      return "kept";
+    }
+    if (targets.every((item) => item.lifecycle === "cancelled" && !item.visible_to_client)) return "already";
+    await noteLeCancelNotApplied(admin, {
+      bookingId: crmBookingId,
+      customerId: dossier.customer_id,
+      booking,
+      source,
+      result: "unmatched_card",
+    });
     return "unmatched_card";
   }
   if (decision.useLedgerCancellation) {
@@ -619,6 +759,132 @@ async function loadStoredLe(admin: SupabaseClient) {
   return map;
 }
 
+function leBookingFromStored(row: StoredLe): LeBooking {
+  const rawHotel = row.hotel_id;
+  const hotelId =
+    typeof rawHotel === "number"
+      ? rawHotel
+      : typeof rawHotel === "string" && /^\d+$/.test(rawHotel)
+        ? Number(rawHotel)
+        : null;
+  return {
+    id: Number(row.le_booking_id),
+    hotel_id: hotelId,
+    hotel_name: row.hotel_name || null,
+    city: row.city || null,
+    address: row.address || null,
+    website: row.website || null,
+    check_in: row.check_in || null,
+    check_out: row.check_out || null,
+    state: row.state || "cancelled",
+    confirmation_number: row.confirmation_number || null,
+    total_cost: row.total_cost || null,
+    currency: row.currency || null,
+    is_cancellable: row.is_cancellable ?? null,
+    cancellation_deadline: row.cancellation_deadline || null,
+    guest_names: Array.isArray(row.guest_names) ? row.guest_names : [],
+    cancellation_policies: Array.isArray(row.cancellation_policies) ? row.cancellation_policies : [],
+    room_types: Array.isArray(row.room_types) ? row.room_types : [],
+    benefits: benefitsFromLeRaw(row.raw),
+  };
+}
+
+/**
+ * Cartes hôtel encore actives dont la réservation Little Emperors est déjà annulée.
+ * Idempotent : une carte déjà annulée et cachée n’est pas réécrite.
+ * Une carte qui porte aussi une autre référence encore réservée n’est pas touchée.
+ * Aucun appel à l’API Little Emperors, aucun message au client.
+ */
+export async function reconcileCancelledLeHotelCards(admin: SupabaseClient, storedById?: Map<number, StoredLe>) {
+  const stored = storedById || (await loadStoredLe(admin));
+  const cancelled = [...stored.values()].filter(
+    (row) => row.crm_booking_id && isLeCancelled(row.state) && row.confirmation_number
+  );
+  const byDossier = new Map<string, StoredLe[]>();
+  for (const row of cancelled) {
+    const id = String(row.crm_booking_id);
+    const list = byDossier.get(id) || [];
+    list.push(row);
+    byDossier.set(id, list);
+  }
+  let cancelledCards = 0;
+  let kept = 0;
+  let unmatched = 0;
+  const ids = [...byDossier.keys()];
+  for (let offset = 0; offset < ids.length; offset += 80) {
+    const chunk = ids.slice(offset, offset + 80);
+    const { data, error } = await admin
+      .from("crm_booking_items")
+      .select("id, booking_id, kind, confirmation_ref, lifecycle, visible_to_client")
+      .in("booking_id", chunk)
+      .eq("kind", "hotel");
+    if (error) throw new Error(error.message);
+    const hotels = new Map<string, { confirmation_ref?: string | null; lifecycle?: string | null; visible_to_client?: boolean | null }[]>();
+    for (const item of (data || []) as {
+      booking_id?: string;
+      confirmation_ref?: string | null;
+      lifecycle?: string | null;
+      visible_to_client?: boolean | null;
+    }[]) {
+      const bookingId = String(item.booking_id || "");
+      const list = hotels.get(bookingId) || [];
+      list.push(item);
+      hotels.set(bookingId, list);
+    }
+    for (const dossierId of chunk) {
+      const open = (hotels.get(dossierId) || []).filter((item) => hotelCardNeedsLeCancel(item));
+      for (const row of byDossier.get(dossierId) || []) {
+        if (!open.some((item) => leConfirmationOnCard(item.confirmation_ref, row.confirmation_number))) continue;
+        const result = await reflectLittleEmperorsCancellation(
+          admin,
+          dossierId,
+          leBookingFromStored(row),
+          "little_emperors_sync",
+          "sync"
+        );
+        if (result === "cancelled") {
+          cancelledCards += 1;
+          const written = await admin
+            .from("crm_le_bookings")
+            .update({ last_error: "Annulée chez Little Emperors. La carte hôtel a été annulée et cachée." })
+            .eq("le_booking_id", row.le_booking_id);
+          if (written.error) console.error("[little-emperors] rapprochement", "ligne non mise à jour");
+        }
+        if (result === "kept") kept += 1;
+        if (result === "unmatched_card") unmatched += 1;
+      }
+    }
+  }
+  return { cancelled: cancelledCards, kept, unmatched };
+}
+
+export type LeWebhookTrace = {
+  event: string | null;
+  leBookingId: number | null;
+  result: string;
+  crmBookingId?: string | null;
+};
+
+/** Trace d’un webhook reçu. Pas de corps, pas de secret. Une table absente n’empêche pas le traitement. */
+export async function recordLeWebhookEvent(admin: SupabaseClient, input: LeWebhookTrace) {
+  const crmBookingId = input.crmBookingId || null;
+  const { error } = await admin.from("crm_le_webhook_events").insert({
+    event: input.event ? input.event.slice(0, 80) : null,
+    le_booking_id: input.leBookingId,
+    result: input.result.slice(0, 40),
+    crm_booking_id: crmBookingId,
+  });
+  if (error) console.error("[little-emperors] webhook", "journal non écrit");
+}
+
+export async function traceLeWebhook(input: LeWebhookTrace) {
+  try {
+    await recordLeWebhookEvent(leAdmin(), input);
+  } catch {
+    console.error("[little-emperors] webhook", "journal non écrit");
+  }
+}
+
 export async function syncLittleEmperorsBookings(fetchImpl?: typeof fetch): Promise<LeSyncResult> {
   const admin = leAdmin();
   let listed: LeBooking[];
@@ -629,7 +895,7 @@ export async function syncLittleEmperorsBookings(fetchImpl?: typeof fetch): Prom
     const status = err instanceof LittleEmperorsError ? err.status : 502;
     const code = err instanceof LittleEmperorsError ? err.code : "upstream";
     await rememberProbe(admin, { last_status: status, last_error: message, last_ok_at: null });
-    return { ok: false, fetched: 0, linked: 0, created: 0, cancelled: 0, message, status, code };
+    return { ok: false, fetched: 0, linked: 0, created: 0, cancelled: 0, reconciled: 0, message, status, code };
   }
 
   let storedById: Map<number, StoredLe>;
@@ -638,7 +904,7 @@ export async function syncLittleEmperorsBookings(fetchImpl?: typeof fetch): Prom
   } catch (err) {
     const message = err instanceof Error ? err.message : "Lecture des séjours enregistrés impossible.";
     await rememberProbe(admin, { last_status: 500, last_error: message, last_ok_at: null });
-    return { ok: false, fetched: listed.length, linked: 0, created: 0, cancelled: 0, message, status: 500, code: "stored" };
+    return { ok: false, fetched: listed.length, linked: 0, created: 0, cancelled: 0, reconciled: 0, message, status: 500, code: "stored" };
   }
   const listedIds = new Set(listed.map((booking) => booking.id));
   const absent = [...storedById.values()]
@@ -693,13 +959,12 @@ export async function syncLittleEmperorsBookings(fetchImpl?: typeof fetch): Prom
     const cancelledRemote = isLeCancelled(booking.state);
     let lastError: string | null = placed.lastError;
     if (cancelledRemote && crmBookingId) {
-      const result = await reflectCancellation(admin, crmBookingId, booking, "little_emperors_sync", "sync");
+      const result = await reflectLittleEmperorsCancellation(admin, crmBookingId, booking, "little_emperors_sync", "sync");
       if (result === "cancelled") cancelled += 1;
-      if (result === "unmatched_card") {
-        lastError = "Annulation Little Emperors reçue, sans carte hôtel correspondante sur le dossier.";
-      }
+      const missed = missedLeCancelError(result, booking);
+      if (missed) lastError = missed;
       await freezeCancelledLeStay(admin, booking, crmBookingId);
-      if (!lastError) lastError = "Annulée chez Little Emperors. La carte du séjour a été gelée.";
+      if (!lastError) lastError = LE_CARD_FROZEN;
     } else if (cancelledRemote) {
       await freezeCancelledLeStay(admin, booking, null);
     }
@@ -749,13 +1014,25 @@ export async function syncLittleEmperorsBookings(fetchImpl?: typeof fetch): Prom
       await stampLeStay(admin, crmBookingId, booking);
       await rememberHotel(booking.hotel_id, crmBookingId);
     }
+    if (existing && cancelledRemote) {
+      existing.state = booking.state || "cancelled";
+      if (crmBookingId) existing.crm_booking_id = crmBookingId;
+    }
+  }
+  let reconciled = 0;
+  try {
+    const caught = await reconcileCancelledLeHotelCards(admin, storedById);
+    reconciled = caught.cancelled;
+    cancelled += reconciled;
+  } catch (err) {
+    console.error("[little-emperors] rapprochement", err instanceof Error ? err.message : "error");
   }
   await rememberProbe(admin, {
     last_status: 200,
     last_error: null,
     last_ok_at: new Date().toISOString(),
   });
-  return { ok: true, fetched: listed.length, linked, created, cancelled };
+  return { ok: true, fetched: listed.length, linked, created, cancelled, reconciled };
 }
 
 export async function upsertLittleEmperorsWebhook(event: string, booking: LeBooking) {
@@ -811,17 +1088,19 @@ export async function upsertLittleEmperorsWebhook(event: string, booking: LeBook
   let crmBookingId = decision.kind === "link" ? decision.bookingId : null;
   let lastError: string | null = placed.lastError;
   let cancelled = 0;
+  let outcome = "recorded";
   if (cancelledRemote && crmBookingId) {
-    const result = await reflectCancellation(admin, crmBookingId, merged, "little_emperors_webhook", "sync");
+    const result = await reflectLittleEmperorsCancellation(admin, crmBookingId, merged, "little_emperors_webhook", "sync");
+    outcome = result;
     if (result === "cancelled") cancelled = 1;
-    if (result === "unmatched_card") {
-      lastError = "Annulation Little Emperors reçue, sans carte hôtel correspondante sur le dossier.";
-    }
+    const missed = missedLeCancelError(result, merged);
+    if (missed) lastError = missed;
     await freezeCancelledLeStay(admin, merged, crmBookingId);
-    if (!lastError) lastError = "Annulée chez Little Emperors. La carte du séjour a été gelée.";
+    if (!lastError) lastError = LE_CARD_FROZEN;
   } else if (cancelledRemote && !crmBookingId) {
+    outcome = "unlinked";
     await freezeCancelledLeStay(admin, merged, null);
-    lastError = "Annulée chez Little Emperors. La carte du séjour a été gelée.";
+    lastError = LE_CARD_FROZEN;
   }
   const candidates = suggestion.candidates
     .filter((row) => row.customer_id)
@@ -868,7 +1147,8 @@ export async function upsertLittleEmperorsWebhook(event: string, booking: LeBook
       admin,
     });
   }
-  return { cancelled, created: !existing };
+  if (!cancelledRemote) outcome = !existing && crmBookingId ? "created" : crmBookingId ? "linked" : "unmatched";
+  return { cancelled, created: !existing, outcome, crm_booking_id: crmBookingId };
 }
 
 export async function attachLittleEmperorsBooking(opts: {
@@ -1021,9 +1301,11 @@ export async function cancelLittleEmperorsFromCrm(id: string) {
   };
   let lastError: string | null = null;
   if (row.crm_booking_id) {
-    const result = await reflectCancellation(admin, row.crm_booking_id, booking, "little_emperors_crm", "agent");
+    const result = await reflectLittleEmperorsCancellation(admin, row.crm_booking_id, booking, "little_emperors_crm", "agent");
     if (result === "unmatched_card") {
       lastError = "Annulation envoyée à Little Emperors, sans carte hôtel correspondante sur le dossier.";
+    } else if (result === "kept") {
+      lastError = missedLeCancelError(result, booking);
     }
   }
   await admin

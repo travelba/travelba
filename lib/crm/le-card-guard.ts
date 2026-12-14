@@ -1,4 +1,4 @@
-import { hotelRefTokens } from "@/lib/crm/item-match";
+import { hotelRefsShareBooking, hotelRefTokens } from "@/lib/crm/item-match";
 import { isLeCancelled } from "@/lib/crm/little-emperors";
 import { toAuditRow } from "@/lib/crm/audit-events";
 
@@ -7,6 +7,37 @@ export type KnownLeRef = {
   confirmation: string | null;
   state: string | null;
 };
+
+/**
+ * L’état entrant de cette réservation remplace la ligne stockée du même identifiant.
+ * Une autre réservation du dossier garde son état : si elle est encore réservée, la carte qui la porte aussi reste.
+ */
+export function knownRefsForIncoming(
+  stored: { leBookingId: number; confirmation: string | null; state: string | null }[],
+  incoming: { id: number; confirmation: string | null; state: string | null }
+): KnownLeRef[] {
+  return [
+    ...stored
+      .filter((row) => row.leBookingId !== incoming.id)
+      .map((row) => ({ confirmation: row.confirmation, state: row.state })),
+    { confirmation: incoming.confirmation, state: incoming.state },
+  ];
+}
+
+/** La confirmation Little Emperors est sur cette carte (numéro complet, ou numéro court d’une seule chambre). */
+export function leConfirmationOnCard(cardRef: string | null | undefined, confirmation: string | null | undefined) {
+  if (hotelRefsShareBooking(cardRef, confirmation)) return true;
+  const wanted = new Set(hotelRefTokens(confirmation));
+  if (!wanted.size) return false;
+  return hotelRefTokens(cardRef).some((token) => wanted.has(token));
+}
+
+/** Carte encore à traiter : active, ou déjà annulée mais encore montrée. Une carte remplacée ne revient pas. */
+export function hotelCardNeedsLeCancel(item: { lifecycle?: string | null; visible_to_client?: boolean | null }) {
+  if (item.lifecycle === "superseded") return false;
+  if (item.lifecycle !== "cancelled") return true;
+  return Boolean(item.visible_to_client);
+}
 
 export type HotelCardSnapshot = {
   id: string;
