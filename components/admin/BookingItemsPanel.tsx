@@ -1400,7 +1400,9 @@ export function BookingItemsPanel({
                           messages={hotelMessages}
                           thread={hotelThreadMessages}
                           attached={attachedEmails}
+                          items={rows}
                           reference={reference || ""}
+                          currency={currency || "EUR"}
                           signatory={hotelSignatory}
                           focusReply={openHotelItemId === item.id}
                           initialRelanceId={openHotelItemId === item.id ? openRelanceId : null}
