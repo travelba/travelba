@@ -53,8 +53,10 @@ test("les aperçus passent par une URL courte", () => {
   assert.match(fileDownloadHref("bookings/b1/a.pdf", "billet.pdf"), /download=1/);
   assert.equal(fileHref("bookings/b1/a.pdf").includes("token"), false);
   assert.match(fileInlineHref("bookings/b1/a.pdf"), /inline=1/);
+  assert.equal(fileInlineHref("bookings/b1/a.pdf").includes("name="), false);
+  assert.match(fileInlineHref("bookings/b1/a.pdf", "FactureAirFrance11122026.pdf"), /name=FactureAirFrance11122026\.pdf/);
   assert.equal(fileInlineHref("bookings/b1/a.pdf").includes("supabase"), false);
-  const shared = fileInlineHref("bookings/b1/a.pdf", { partage: "ABCDEFGH" });
+  const shared = fileInlineHref("bookings/b1/a.pdf", "a.pdf", { partage: "ABCDEFGH" });
   assert.match(shared, /partage=ABCDEFGH/);
   assert.equal(shared.includes("supabase.co"), false);
 });

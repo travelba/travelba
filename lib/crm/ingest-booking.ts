@@ -10,8 +10,10 @@ import {
 } from "@/lib/crm/bookings";
 import { resolveBillingCustomerId } from "@/lib/crm/company-role";
 import { defaultPayer } from "@/lib/crm/payer";
+import { documentKindFromType, isGenericMime, resolveStoredMime } from "@/lib/crm/file-mime";
 import {
   copyCrmFile,
+  downloadCrmFile,
   listCrmFiles,
   removeCrmFiles,
   safeFileName,
@@ -31,7 +33,6 @@ import {
   aiGatewayConfigured,
   bookingNotesFromImport,
   bookingStatusFromExtract,
-  guessIngestMime,
   isCancellationExtract,
   keepAgentPrices,
   normalizeHotelExtractItem,
@@ -272,13 +273,14 @@ async function insertBookingDoc(
     visibleToClient: boolean;
   }
 ): Promise<UploadedDoc> {
+  const mime = resolveStoredMime(opts.mime, opts.name, opts.storagePath);
   const { data, error } = await supabase
     .from("crm_booking_documents")
     .insert({
       booking_id: bookingId,
-      kind: opts.mime.includes("pdf") ? "pdf" : "image",
+      kind: documentKindFromType(opts.name, mime) === "pdf" ? "pdf" : "image",
       file_name: opts.name,
-      mime_type: opts.mime,
+      mime_type: mime,
       storage_path: opts.storagePath,
       visible_to_client: opts.visibleToClient,
     })
@@ -299,9 +301,14 @@ async function attachBookingFiles(
   const uploaded: UploadedDoc[] = [];
   for (const file of staged) {
     if (staffUserId) assertStaffIngestPath(file.path, staffUserId);
-    const mime = file.type || guessIngestMime(file.name);
+    const mime = resolveStoredMime(file.type, file.name);
     const dest = `bookings/${bookingId}/${Date.now()}-${safeFileName(file.name)}`;
-    await copyCrmFile(file.path, dest);
+    if (isGenericMime(file.type)) {
+      const downloaded = await downloadCrmFile(file.path);
+      await uploadCrmFile(dest, Buffer.from(downloaded.bytes), mime);
+    } else {
+      await copyCrmFile(file.path, dest);
+    }
     uploaded.push(
       await insertBookingDoc(supabase, bookingId, {
         name: file.name,
@@ -313,7 +320,7 @@ async function attachBookingFiles(
   }
   for (const file of files) {
     const bytes = Buffer.from(await file.arrayBuffer());
-    const mime = file.type || guessIngestMime(file.name);
+    const mime = resolveStoredMime(file.type, file.name);
     const path = `bookings/${bookingId}/${Date.now()}-${safeFileName(file.name)}`;
     await uploadCrmFile(path, bytes, mime);
     uploaded.push(

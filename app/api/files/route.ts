@@ -4,7 +4,8 @@ import { clientDownloadSummary, downloadActivityPath, recordCustomerActivity } f
 import { describeDownload, lookupDownloadPiece, recordStaffDownload } from "@/lib/crm/download-journal";
 import { exampleSessionEnabled } from "@/lib/crm/example-session";
 import { readExampleFile } from "@/lib/crm/example-store";
-import { safeFileName, signedCrmUrl, uploadCrmFile } from "@/lib/crm/files";
+import { servedFileHeaders } from "@/lib/crm/file-mime";
+import { signedCrmUrl, uploadCrmFile } from "@/lib/crm/files";
 import sharp from "sharp";
 import { customerPathScope, isAgencyCardPath, isInlineSafeFile, isSafeCrmPath } from "@/lib/crm/files-access";
 import { rasterPdfPages } from "@/lib/crm/pdf-raster";
@@ -99,15 +100,19 @@ async function sendCrmFile(path: string, requestUrl: URL) {
   if (!download && !inline) return NextResponse.redirect(signed);
   const upstream = await fetch(signed);
   if (!upstream.ok || !upstream.body) return jsonError("Fichier introuvable", 404);
-  const contentType = upstream.headers.get("content-type") || "application/octet-stream";
-  const filename = safeFileName(requestUrl.searchParams.get("name") || "document");
   // Un .eml, .docx, .txt… ne s’ouvre jamais dans l’onglet, même avec inline=1 : téléchargement.
-  const disposition = download || !isInlineSafeFile(path, contentType) ? "attachment" : "inline";
+  // Un binaire générique (.pdf, .jpg…) reprend le type de l’extension avant ce choix.
+  const delivery = servedFileHeaders({
+    path,
+    storedType: upstream.headers.get("content-type"),
+    name: requestUrl.searchParams.get("name"),
+    download,
+  });
   return new NextResponse(upstream.body, {
     status: 200,
     headers: {
-      "Content-Type": contentType,
-      "Content-Disposition": `${disposition}; filename="${filename}"`,
+      "Content-Type": delivery.contentType,
+      "Content-Disposition": delivery.contentDisposition,
       "Cache-Control": "private, no-store",
       "X-Content-Type-Options": "nosniff",
     },
@@ -124,12 +129,17 @@ export async function GET(request: Request) {
   if (path.startsWith("exemple/") && exampleSessionEnabled()) {
     const file = readExampleFile(path);
     if (!file) return jsonError("Fichier introuvable", 404);
-    const filename = safeFileName(url.searchParams.get("name") || file.name);
+    const delivery = servedFileHeaders({
+      path,
+      storedType: file.mime,
+      name: url.searchParams.get("name") || file.name,
+      download: url.searchParams.get("download") === "1",
+    });
     return new NextResponse(Buffer.from(file.bytes), {
       status: 200,
       headers: {
-        "Content-Type": file.mime || "application/octet-stream",
-        "Content-Disposition": `inline; filename="${filename}"`,
+        "Content-Type": delivery.contentType,
+        "Content-Disposition": delivery.contentDisposition,
         "Cache-Control": "private, no-store",
         "X-Content-Type-Options": "nosniff",
       },

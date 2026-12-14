@@ -15,6 +15,7 @@ import {
   X,
 } from "lucide-react";
 import { bookingTotalFromItems } from "@/lib/crm/bookings";
+import { resolveStoredMime } from "@/lib/crm/file-mime";
 import { shownPersonName } from "@/lib/crm/identity";
 import {
   passengersFromDetails,
@@ -125,7 +126,7 @@ async function putSigned(url: string, file: File, onProgress: (pct: number) => v
   await new Promise<void>((resolve, reject) => {
     const xhr = new XMLHttpRequest();
     xhr.open("PUT", url);
-    xhr.setRequestHeader("Content-Type", file.type || "application/octet-stream");
+    xhr.setRequestHeader("Content-Type", resolveStoredMime(file.type, file.name));
     xhr.upload.onprogress = (event) => {
       if (event.lengthComputable) {
         onProgress(Math.round((event.loaded / event.total) * 100));
@@ -739,7 +740,7 @@ export function BookingIngest({
                   />
                 ) : (
                   <span className="inline-flex h-10 w-10 items-center justify-center rounded-lg bg-[var(--admin-sky)] text-[var(--admin-navy)]">
-                    {slot.file.type.includes("pdf") ? (
+                    {resolveStoredMime(slot.file.type, slot.file.name) === "application/pdf" ? (
                       <FileText className="h-4 w-4" />
                     ) : (
                       <ImageIcon className="h-4 w-4" />

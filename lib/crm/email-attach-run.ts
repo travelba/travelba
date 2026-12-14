@@ -16,6 +16,7 @@ import {
 } from "@/lib/crm/email-attach-files";
 import { insertBookingDocument, placeWalletPass } from "@/lib/crm/booking-document-write";
 import { syncCheckinWithPasses } from "@/lib/crm/online-checkin-db";
+import { resolveStoredMime } from "@/lib/crm/file-mime";
 import { downloadCrmFile, safeFileName, uploadCrmFile } from "@/lib/crm/files";
 import { matchEmailToCard, type EmailCardRef, type EmailMention } from "@/lib/crm/email-card-match";
 import type { BookingExtract } from "@/lib/crm/ingest-types";
@@ -148,7 +149,7 @@ export async function depositEmailAttachments(
       itemId
     );
     const path = `bookings/${bookingId}/${file.sha256}-${safeFileName(file.name)}`;
-    const mime = wallet?.mime || file.mime || "application/octet-stream";
+    const mime = wallet?.mime || resolveStoredMime(file.mime, file.name);
     try {
       await uploadCrmFile(path, Buffer.from(file.bytes), mime);
     } catch (err) {
@@ -157,7 +158,7 @@ export async function depositEmailAttachments(
     const { error: insertError } = await insertBookingDocument(admin, {
       booking_id: bookingId,
       booking_item_id: wallet ? wallet.itemId : itemId,
-      kind: wallet?.kind || bookingDocumentKind(file.name, file.mime),
+      kind: wallet?.kind || bookingDocumentKind(file.name, mime),
       file_name: file.name,
       mime_type: mime,
       storage_path: path,
