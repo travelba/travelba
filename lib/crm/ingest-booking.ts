@@ -25,6 +25,8 @@ import { routeMailExtract, type ImportTask } from "@/lib/crm/import-routing";
 import { importTitleGuard, TITLE_REVIEW_MARK } from "@/lib/crm/import-title";
 import { bookingCurrencyFromReview } from "@/lib/crm/stay-currency";
 import { supersedeUpdate } from "@/lib/crm/item-succession";
+import { persistLeAnomalies } from "@/lib/crm/le-anomalies";
+import { reconcileLeMailToApi } from "@/lib/crm/le-mail-reconcile";
 import { leSellingIsSet } from "@/lib/crm/le-hotel-price";
 import { parseMoney } from "@/lib/crm/money";
 import { extractBookingFromFiles } from "@/lib/crm/ingest-file";
@@ -384,6 +386,39 @@ async function upsertItemsAndTravelers(
     // et on ne retire pas un autre hôtel du séjour.
     if (opts?.keepSellingPrice && hollowHotelCard(item)) continue;
     const kind = itemKind(item.kind);
+    if (kind === "hotel" && emailIngestId) {
+      const leMail = reconcileLeMailToApi(remaining, {
+        kind,
+        title,
+        supplier: emptyToNull(item.supplier),
+        confirmation_ref: emptyToNull(item.confirmation_ref),
+        start_at: emptyToNull(item.start_at),
+        end_at: emptyToNull(item.end_at),
+        amount: item.amount,
+        details: cleanDetails(item.details),
+        document_status: extract.document_status,
+      });
+      if (leMail.kind === "rattacher") {
+        consumedReplacements.add(leMail.carte_id);
+        const card = remaining.find((row) => row.id === leMail.carte_id);
+        if (leMail.anomalies.length && card) {
+          const nextDetails = await persistLeAnomalies(
+            supabase,
+            leMail.carte_id,
+            card.details as Record<string, unknown> | null,
+            leMail.anomalies,
+            emailIngestId
+          );
+          card.details = nextDetails;
+        }
+        const docId = sourceDocId(cleanDetails(item.details), docs);
+        if (docId) {
+          await supabase.from("crm_booking_documents").update({ booking_item_id: leMail.carte_id }).eq("id", docId).eq("booking_id", bookingId);
+        }
+        saved += 1;
+        continue;
+      }
+    }
     const details = cleanDetails(item.details);
     if (item.confirmation_ref && !details.pnr) details.pnr = item.confirmation_ref;
     if (kind === "flight") {

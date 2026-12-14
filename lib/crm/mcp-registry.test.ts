@@ -190,6 +190,7 @@ const EXPECTED = [
   "creer_societe_partagee",
   "recherche_hotels_unifiee",
   "decider_rapprochement_hotel",
+  "anomalies_little_emperors",
 ];
 
 const WRITE_TOOLS = [
@@ -336,6 +337,7 @@ const WRITE_TOOLS = [
   "creer_societe_partagee",
   "recherche_hotels_unifiee",
   "decider_rapprochement_hotel",
+  "anomalies_little_emperors",
 ];
 
 test("mcp tools stay unique, named, and under the cap", () => {

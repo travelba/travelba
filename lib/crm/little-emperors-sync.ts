@@ -14,6 +14,7 @@ import {
   type KnownLeRef,
 } from "@/lib/crm/le-card-guard";
 import { persistLittleEmperorsHotelContacts } from "@/lib/crm/le-hotel-contacts";
+import { findLeStayCard, leApiMergePatch, leStayOverlapCount } from "@/lib/crm/le-mail-reconcile";
 import {
   decideLittleEmperorsAuto,
   leBookingExtract,
@@ -531,7 +532,31 @@ async function ensureLeHotelCard(admin: SupabaseClient, crmBookingId: string, bo
     .select("id, title, confirmation_ref, start_at, end_at, details, lifecycle")
     .eq("booking_id", crmBookingId)
     .eq("kind", "hotel");
-  const active = (items || []).filter((item) => isActiveItem(item));
+  const rows = (items || []).map((item) => ({ ...item, kind: "hotel" as const }));
+  const active = rows.filter((item) => isActiveItem(item));
+  const stamped = leItemsForHotelStamp(active, booking);
+  const apiStay = {
+    kind: "hotel" as const,
+    title: booking.hotel_name,
+    confirmation_ref: booking.confirmation_number,
+    start_at: booking.check_in,
+    end_at: booking.check_out,
+    details: {
+      hotel_name: booking.hotel_name,
+      le_hotel_id: booking.hotel_id,
+      source_family: "little_emperors",
+    },
+  };
+  const target =
+    stamped.length === 1
+      ? active.find((item) => item.id === stamped[0]) || null
+      : stamped.length === 0
+        ? findLeStayCard(rows, apiStay)
+        : null;
+  if (target) {
+    const patch = leApiMergePatch(target, booking);
+    await admin.from("crm_booking_items").update(patch).eq("id", target.id).eq("booking_id", crmBookingId);
+  }
   const { applyExtractToBooking } = await import("@/lib/crm/ingest-booking");
   const { applyStoredLePrices, leImportExtract } = await import("@/lib/crm/le-import");
   const { leRateDay, quoteForeignToEur } = await import("@/lib/crm/eur-fx");
@@ -541,7 +566,7 @@ async function ensureLeHotelCard(admin: SupabaseClient, crmBookingId: string, bo
     net != null
       ? await quoteForeignToEur(net, (booking.currency || "EUR").toUpperCase(), leRateDay(booking.booked_at))
       : null;
-  if (!leItemsForHotelStamp(active, booking).length) {
+  if (!target && !stamped.length && leStayOverlapCount(rows, apiStay) < 2) {
     await applyExtractToBooking({
       bookingId: crmBookingId,
       customerId: dossier.customer_id,

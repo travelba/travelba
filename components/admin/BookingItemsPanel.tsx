@@ -39,7 +39,7 @@ import {
 } from "@/lib/crm/carnet";
 import { flightCountsInStay } from "@/lib/crm/bookings";
 import { cardPriceError, readCardPriceMode, withCardPriceMode, type StayPriceMode } from "@/lib/crm/card-price";
-import { groupAttachedEmails } from "@/lib/crm/email-duplicates";
+import { visibleEmailDuplicates } from "@/lib/crm/le-mail-reconcile";
 import { bookingStepAnchor } from "@/lib/crm/booking-tabs";
 import { justificatifsRetiresAvec, mentionRetraitJustificatifs } from "@/lib/crm/stay-documents";
 import { DRAFT_STEP_PREFIX, isDraftStepId, stepCommitPlan, type StepSnapshot } from "@/lib/crm/step-draft";
@@ -1463,7 +1463,7 @@ export function BookingItemsPanel({
         })}
       </Reorder.Group>
       <ProposedDuplicates
-        duplicates={groupAttachedEmails(attachedEmails).duplicates}
+        duplicates={visibleEmailDuplicates(attachedEmails, rows)}
         busy={busy}
         onDismiss={(id) => void dismissEmail(id)}
       />

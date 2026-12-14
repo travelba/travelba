@@ -46,7 +46,7 @@ que l’agence n’a pas cliqué.
 L’IA **ne publie jamais** le carnet. Un mail lié à un dossier existant
 n’ajoute pas de carte et n’en modifie pas. Elle **n’invite pas**.
 
-Un mail **remplit** une carte vol ou hôtel, puis vit avec les **pièces**. Il n’est jamais une étape glissable du voyage (ni l’original, ni le `Fw:`). Les doublons évidents (même passager + date de billet, même confirmation d’hôtel, Milano = Milan) se regroupent. Deux e-tickets du même PNR pour deux passagers restent deux mails, puis se déposent chacun sur le dossier. Sur chaque fiche, la liste est **repliée** : fermée, elle dit qu’il y en a et combien ; ouverte, chaque copie grisée a **Écarter**. Écarter marque la ligne, ne la supprime pas, et ne retire pas la carte. Le fichier reste dans le dossier. Ne pas lancer soi-même un nettoyage des lignes prod.
+Un mail **remplit** une carte vol ou hôtel, puis vit avec les **pièces**. Il n’est jamais une étape glissable du voyage (ni l’original, ni le `Fw:`). Les doublons évidents (même passager + date de billet, même confirmation d’hôtel, Milano = Milan) se regroupent. Deux e-tickets du même PNR pour deux passagers restent deux mails, puis se déposent chacun sur le dossier. Sur chaque fiche, la liste est **repliée** : fermée, elle dit qu’il y en a et combien ; ouverte, chaque copie grisée a **Écarter**. Écarter marque la ligne, ne la supprime pas, et ne retire pas la carte. Le fichier reste dans le dossier. Ne pas lancer soi-même un nettoyage des lignes prod. Little Emperors : ces doublons ne s’affichent pas. Le mail rattache ses pièces à la carte API, masquées. Un écart (dates, chambre, annulation, montant) est une anomalie interne, pas une étape.
 
 ## Ce n’est pas le dropzone
 
@@ -315,6 +315,8 @@ Couvrir : réf. exacte, dates+dest+nom flou, deux voyages égaux, *Albilla* / *A
 Ne pas rejouer un vrai mail prod. Echo PII interdit dans PR / logs.
 
 ## Hôtel Little Emperors
+
+L’API est la source des cartes hôtel (dates, chambre, prix, statut). Un mail Little Emperors, ou un mail d’hôtel sur une réservation déjà connue (même référence, ou même hôtel et nuits qui se croisent dans le dossier), ne crée pas d’étape et n’apparaît pas comme doublon à écarter. Il rattache le PDF à la carte, masqué, sans recopier le fichier. S’il contredit l’API, une seule anomalie par champ est enregistrée sur la carte (`anomalies_little_emperors` : lire, puis `api`, `mail` ou `ignorer`). Sans carte API, le mail garde le comportement actuel. Quand l’API arrive ensuite, elle reprend cette carte au lieu d’en créer une seconde. Deux numéros `…SH…` distincts restent deux cartes.
 
 `included` = **toutes** les lignes imprimées sous « LE Benefits » ou « Little Emperors Benefits », en français. Pas seulement le petit-déjeuner. « Fourth Night Free » juste avant le bloc = nuit offerte. L’astérisque se rattache au bénéfice étoilé. Pas l’annulation, pas le dépôt. Même parseur que le PDF (`parseLittleEmperorsIncluded`).
 

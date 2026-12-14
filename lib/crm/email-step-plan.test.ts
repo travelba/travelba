@@ -194,6 +194,54 @@ describe("mise à jour des étapes depuis un mail", () => {
     assert.equal(preview.etapes[0]?.prix_vente, 0);
   });
 
+  it("un mail identique à la carte API rattache les pièces, sans créer d’étape", () => {
+    const api: StepCard = {
+      id: "api-hotel",
+      kind: "hotel",
+      title: "Hotel Central Park",
+      supplier: "Little Emperors",
+      confirmation_ref: "64570SH046795",
+      start_at: "2026-11-02",
+      end_at: "2026-11-05",
+      amount: 1200,
+      lifecycle: "active",
+      details: {
+        hotel_name: "Hotel Central Park",
+        source_family: "little_emperors",
+        le_hotel_id: 15,
+        le_api: true,
+        supplier_net: 1200,
+        supplier_currency: "EUR",
+        rooms: [{ type: "Deluxe King" }],
+      },
+    };
+    const preview = planEmailSteps([api], {
+      document_status: "confirmed",
+      items: [
+        {
+          kind: "hotel",
+          title: "Hotel Central Park",
+          supplier: "Little Emperors",
+          confirmation_ref: "64570SH046795",
+          start_at: "2026-11-02",
+          end_at: "2026-11-05",
+          amount: 1200,
+          details: {
+            hotel_name: "Hotel Central Park",
+            source_family: "little_emperors",
+            supplier_net: 1200,
+            supplier_currency: "EUR",
+            rooms: [{ type: "Deluxe King" }],
+          },
+        },
+      ],
+    });
+    assert.equal(preview.etapes.length, 1);
+    assert.equal(preview.etapes[0]?.action, "rattacher");
+    assert.equal(preview.etapes[0]?.carte_id, "api-hotel");
+    assert.equal(preview.etapes[0]?.changements.length, 0);
+  });
+
   it("ouvre deux cartes pour deux chambres Alpaga", () => {
     const preview = planEmailSteps([], {
       travelers: [{ first_name: "Camille", last_name: "Martin" }],

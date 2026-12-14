@@ -19,6 +19,8 @@ import { syncCheckinWithPasses } from "@/lib/crm/online-checkin-db";
 import { resolveStoredMime } from "@/lib/crm/file-mime";
 import { downloadCrmFile, safeFileName, uploadCrmFile } from "@/lib/crm/files";
 import { matchEmailToCard, type EmailCardRef, type EmailMention } from "@/lib/crm/email-card-match";
+import { noteLeMailAnomalies } from "@/lib/crm/le-anomalies";
+import { reconcileLeMailToApi, type LeMailStay } from "@/lib/crm/le-mail-reconcile";
 import type { BookingExtract } from "@/lib/crm/ingest-types";
 import type { CrmEmailIngest, EmailIngestAttachment } from "@/lib/crm/types";
 
@@ -49,11 +51,17 @@ export async function resolveEmailCardId(
 ): Promise<string | null> {
   const { data, error } = await admin
     .from("crm_booking_items")
-    .select("id, kind, title, supplier, confirmation_ref, start_at, lifecycle, details")
+    .select("id, kind, title, supplier, confirmation_ref, start_at, end_at, amount, lifecycle, details")
     .eq("booking_id", bookingId);
   if (error) throw new Error("Cartes du dossier illisibles.");
   const mentions = (extract?.items || []) as EmailMention[];
-  return matchEmailToCard((data || []) as EmailCardRef[], mentions);
+  const cards = (data || []) as EmailCardRef[];
+  for (const item of (extract?.items || []) as LeMailStay[]) {
+    if (item?.kind !== "hotel") continue;
+    const decision = reconcileLeMailToApi(cards, { ...item, kind: "hotel", document_status: extract?.document_status || null });
+    if (decision.kind === "rattacher") return decision.carte_id;
+  }
+  return matchEmailToCard(cards, mentions);
 }
 
 export async function depositEmailAttachments(
@@ -197,6 +205,11 @@ export async function markEmailAttached(
     .update({ status: "attached", created_booking_id: opts.bookingId })
     .eq("id", row.id);
   if (error) throw new Error("E-mail non classé.");
+  try {
+    await noteLeMailAnomalies(admin, opts.bookingId, row.extract, row.id);
+  } catch (err) {
+    console.error("[le-anomalie]", err instanceof Error ? err.message : "non enregistrée");
+  }
   await closeIngestSiblings(admin, row, "attached", opts.actorId);
   await noteIngestDecision(admin, {
     actorKind: opts.auditAction === "auto_attach" || opts.auditAction === "auto_create" ? "auto" : "human",

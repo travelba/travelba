@@ -60,6 +60,7 @@ import { inviteClientAccess, setCompanyRole, updateCompanionIdentity, updateHold
 import { creerSocietePartagee, gererSocietePartagee } from "@/lib/crm/shared-company-mcp";
 import { updateVoyageur } from "@/lib/crm/traveler-update";
 import { setSpouseTravelWhatsapp } from "@/lib/crm/travel-whatsapp-toggle";
+import { listLeAnomalies, resolveLeAnomaly } from "@/lib/crm/le-anomalies";
 import { readReservationLittleEmperors } from "@/lib/crm/mcp-le";
 import { importLittleEmperorsFromMcp } from "@/lib/crm/le-import";
 import { moveReservationFromMcp, moveStepFromMcp } from "@/lib/crm/le-reattach";
@@ -181,7 +182,7 @@ import { societeDepense } from "@/lib/crm/mcp-expense-company";
 import { attachPostedCredit, payerKindFromInput } from "@/lib/crm/attach-credit";
 
 /** Plafond = nombre d’outils. Le relever dans le même changement qu’un outil nouveau. */
-export const MCP_TOOL_CAP = 187;
+export const MCP_TOOL_CAP = 188;
 
 async function attachCreditFromRegistry(args: Record<string, unknown>) {
   const id = [args.id, args.mouvement_id].find((value) => typeof value === "string" && value.trim());
@@ -414,7 +415,7 @@ export const MCP_TOOLS: ToolDef[] = [
   {
     name: "tableau_de_bord",
     description:
-      "À faire aujourd’hui : liens de paiement hôtel, visas, enregistrements, demandes WhatsApp et réponses d’hôtel. Les e-mails, Little Emperors, encaissements, coûts et pièces à échéance n’y sont pas : ils restent dans la Boîte, Argent et Clients. Soldes Revolut, Stripe et Pliant. courriers_hotel : fils d’hôtel encore à traiter, statut synchronisé avec Gmail (Réponse à traiter, En attente de réponse, Sans réponse), qui a écrit en dernier. Un fil où l’agence a répondu en dernier, un paiement fait, une confirmation, un dossier annulé, un séjour passé sans nouveau message, ou un classement manuel encore valable n’y figurent pas. Un lien de paiement déjà réglé sur Pliant n’y figure plus, sauf si l’hôtel a écrit après ce paiement pour poser une question. reservations_autonomes : séjours réservés par le client, état du paiement hôtel, à payer à la main. doublons_billets : un reçu dont le PNR n’est pas celui déjà sur la carte (même vol, même jour, mêmes passagers), sans écraser. Lecture seule.",
+      "À faire aujourd’hui : liens de paiement hôtel, visas, enregistrements, demandes WhatsApp et réponses d’hôtel. Les e-mails, Little Emperors, encaissements, coûts et pièces à échéance n’y sont pas : ils restent dans la Boîte, Argent et Clients. Soldes Revolut, Stripe et Pliant. courriers_hotel : fils d’hôtel encore à traiter, statut synchronisé avec Gmail (Réponse à traiter, En attente de réponse, Sans réponse), qui a écrit en dernier. Un fil où l’agence a répondu en dernier, un paiement fait, une confirmation, un dossier annulé, un séjour passé sans nouveau message, ou un classement manuel encore valable n’y figurent pas. Un lien de paiement déjà réglé sur Pliant n’y figure plus, sauf si l’hôtel a écrit après ce paiement pour poser une question. reservations_autonomes : séjours réservés par le client, état du paiement hôtel, à payer à la main. doublons_billets : un reçu dont le PNR n’est pas celui déjà sur la carte (même vol, même jour, mêmes passagers), sans écraser. anomalies_little_emperors : un mail qui contredit la carte API (dates, chambre, annulation, montant), avec la référence et les deux valeurs. Lecture seule.",
     run: () => readTableauDeBord(),
   },
   {
@@ -3847,6 +3848,41 @@ export const MCP_TOOLS: ToolDef[] = [
         { id: args.id, decision: args.decision, confirmer: args.confirmer },
         currentMcpAccess().staff?.id ?? null
       ),
+  },
+  {
+    name: "anomalies_little_emperors",
+    write: true,
+    description:
+      "Écarts entre un mail et la carte hôtel Little Emperors. L’API reste la source (dates, chambre, prix fournisseur, statut). Sans decision : liste les anomalies ouvertes (référence, champ, valeur API, valeur du mail). decision api, mail ou ignorer, avec l’id. Sans confirmer, aperçu. confirmer true applique la valeur API, la valeur du mail, ou ignore. Le prix de vente ne change pas. Aucune étape n’est créée. Rien n’est montré au client.",
+    input: {
+      id: z.string().trim().max(120).optional().describe("Identifiant de l’anomalie, pour la résoudre"),
+      decision: z.enum(["api", "mail", "ignorer"]).optional().describe("Appliquer l’API, appliquer le mail, ou ignorer"),
+      dossier_id: z.string().trim().max(80).optional().describe("Limiter la lecture à un dossier"),
+      reference: z.string().trim().max(80).optional().describe("Référence TB-…, si dossier_id est absent"),
+      confirmer: confirmOpt,
+    },
+    run: async (args) => {
+      const { createServiceClient } = await import("@/lib/supabase/admin");
+      const admin = createServiceClient();
+      const decision = args.decision === "api" || args.decision === "mail" || args.decision === "ignorer" ? args.decision : null;
+      if (!decision) {
+        const anomalies = await listLeAnomalies(admin, {
+          dossierId: str(args, "dossier_id"),
+          reference: str(args, "reference"),
+        });
+        return { anomalies };
+      }
+      const id = str(args, "id");
+      if (!id) throw new McpWriteError("Indiquez l’anomalie.");
+      const result = await resolveLeAnomaly(admin, {
+        id,
+        decision,
+        confirmer: args.confirmer === true,
+        actorId: currentMcpAccess().staff?.id ?? null,
+      });
+      if (!result.ok) throw new McpWriteError(result.error);
+      return result;
+    },
   },
 ];
 

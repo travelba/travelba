@@ -157,7 +157,7 @@ function OriginalMail({ row }: { row: CrmEmailIngest }) {
 
 type StepPreview = {
   etapes: {
-    action: "completer" | "creer";
+    action: "completer" | "creer" | "rattacher";
     titre: string;
     confirmation: string | null;
     dates: string;
@@ -184,11 +184,14 @@ function StepUpdatePreview({ preview }: { preview: StepPreview }) {
         {preview.etapes.map((step, index) => (
           <li key={`${step.titre}-${index}`}>
             <p className="font-semibold">
-              {step.action === "completer" ? "Compléter" : "Créer"} · {step.titre}
+              {step.action === "rattacher" ? "Pièces sur la carte" : step.action === "completer" ? "Compléter" : "Créer"} · {step.titre}
             </p>
             <p className="text-muted">
               {[step.confirmation, step.dates, step.vol, step.trajet].filter(Boolean).join(" · ")}
             </p>
+            {step.action === "rattacher" ? (
+              <p>La carte Little Emperors n’est pas modifiée. Les pièces s’y rattachent.</p>
+            ) : null}
             <p>
               Prix fournisseur {step.prix_fournisseur == null ? "non lu" : formatMoney(step.prix_fournisseur)} · prix de vente{" "}
               {formatMoney(step.prix_vente)} (inchangé)
