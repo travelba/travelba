@@ -133,7 +133,8 @@ export async function depositCardsOnBooking(
       visibleToClient: false,
       skipTicketingFee: true,
     });
-    const cardIds = await cardIdsForItems(admin, bookingId, prepared.items || []);
+    const fromSteps = preview.etapes.map((step) => step.carte_id).filter((id): id is string => Boolean(id));
+    const cardIds = [...new Set([...fromSteps, ...(await cardIdsForItems(admin, bookingId, prepared.items || []))])];
     const cardId = cardIds[0] || (await resolveEmailCardId(admin, bookingId, prepared));
     const deposited = await depositEmailAttachments(
       admin,

@@ -140,6 +140,10 @@ function kindLabel(kind: string) {
 export function cardsDepositMessage(steps: PlannedStep[], proposals: PliantProposal[]) {
   if (!steps.length) return "";
   const lines = steps.map((step) => {
+    if (step.action === "rattacher") {
+      const ecart = step.changements.length ? " Un écart est noté." : "";
+      return `Hôtel : les pièces rejoignent la carte ${step.titre}. L’API Little Emperors reste la source. Aucune étape nouvelle.${ecart}`;
+    }
     const verb = step.action === "completer" ? "complétée" : "créée";
     const sale =
       step.prix_vente > 0

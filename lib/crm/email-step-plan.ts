@@ -1,4 +1,5 @@
 import { roundTripPairs } from "@/lib/crm/flight-roundtrip";
+import { reconcileLeMailToApi } from "@/lib/crm/le-mail-reconcile";
 import { hollowHotelCard } from "@/lib/crm/item-lifecycle";
 import {
   findBlankStep,
@@ -18,7 +19,7 @@ export type StepCard = MatchableItem & {
 export type StepFieldChange = { champ: string; avant: string; apres: string };
 
 export type PlannedStep = {
-  action: "completer" | "creer";
+  action: "completer" | "creer" | "rattacher";
   carte_id: string | null;
   type: string;
   titre: string;
@@ -124,6 +125,7 @@ export function planEmailSteps(
   extract: {
     items?: Incoming[] | null;
     travelers?: { first_name?: string | null; last_name?: string | null }[] | null;
+    document_status?: string | null;
   }
 ): EmailStepPreview {
   const pool = existing.filter((row) => isActiveItem(row));
@@ -137,6 +139,31 @@ export function planEmailSteps(
     const title = (raw.title || "").trim();
     if (!title || !countsAsCarnetCard(kind)) return;
     if (hollowHotelCard(raw)) return;
+    if (kind === "hotel") {
+      const le = reconcileLeMailToApi(existing, {
+        ...raw,
+        kind,
+        title,
+        document_status: extract.document_status || null,
+      });
+      if (le.kind === "rattacher") {
+        etapes.push({
+          action: "rattacher",
+          carte_id: le.carte_id,
+          type: kind,
+          titre: title,
+          confirmation: text(raw.confirmation_ref) || null,
+          dates: dateLabel(raw),
+          vol: null,
+          trajet: null,
+          prix_fournisseur: money(raw.details?.document_amount) ?? money(raw.amount),
+          prix_vente: salePrice(existing.find((row) => row.id === le.carte_id)?.amount),
+          voyageurs,
+          changements: le.anomalies.map((row) => ({ champ: row.champ, avant: row.api, apres: row.mail })),
+        });
+        return;
+      }
+    }
     const probe = {
       kind,
       confirmation_ref: raw.confirmation_ref,

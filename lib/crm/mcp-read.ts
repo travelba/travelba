@@ -28,6 +28,7 @@ import { hotelPhotos, hotelRoomLine } from "@/lib/crm/hotel-gallery";
 import { ticketTravelerNames } from "@/lib/crm/document-passengers";
 import { mb3mActivityChoiceLabel, readMb3mActivityOverride } from "@/lib/crm/mb3m-activity";
 import { flightGate, flightTerminal } from "@/lib/crm/flight-watch";
+import { listLeAnomalies } from "@/lib/crm/le-anomalies";
 import { loadTicketDuplicateAlerts } from "@/lib/crm/ticket-duplicate-alerts";
 import { checkinMcpLine, type FlightCheckinView } from "@/lib/crm/online-checkin";
 import { loadCheckinContext, viewsFromContext } from "@/lib/crm/online-checkin-db";
@@ -466,7 +467,7 @@ export async function readTableauDeBord() {
     (sum, row) => sum + Math.max(0, -Number(row.balance) || 0),
     0
   );
-  const [courriers, duplicateAlerts, autonomous] = await Promise.all([
+  const [courriers, duplicateAlerts, autonomous, leAnomalies] = await Promise.all([
     (async () => {
       try {
         await refreshStaleHotelThreads(admin, { limit: 4, budgetMs: 1500 });
@@ -477,6 +478,7 @@ export async function readTableauDeBord() {
     })(),
     loadTicketDuplicateAlerts(admin),
     autonomousLines(admin),
+    listLeAnomalies(admin).catch(() => []),
   ]);
   return {
     a_faire: adminTodoLines({
@@ -504,6 +506,16 @@ export async function readTableauDeBord() {
       reference: row.reference,
       message: "Possible doublon de billets.",
       lien: `/admin/reservations/${row.bookingId}`,
+    })),
+    anomalies_little_emperors: leAnomalies.map((row) => ({
+      id: row.id,
+      reference: row.reference,
+      reservation: row.reservation,
+      hotel: row.hotel,
+      champ: row.champ,
+      api: row.api,
+      mail: row.mail,
+      lien: row.lien,
     })),
     reservations_autonomes: autonomous,
     courriers_hotel: courriers.map((mail) => ({
