@@ -639,6 +639,18 @@ function flightClocks(item: Record<string, unknown>) {
   };
 }
 
+function priceAfterFloor(price: PricePlan, item: Record<string, unknown>, raised: boolean): PricePlan {
+  if (!raised) return price;
+  const details = item.details && typeof item.details === "object" ? (item.details as Record<string, unknown>) : {};
+  const raw = item.amount;
+  const amount = typeof raw === "number" ? raw : raw == null || raw === "" ? null : Number(raw);
+  return {
+    ...price,
+    amount: amount != null && Number.isFinite(amount) ? amount : price.amount,
+    amountIsTotal: details.amount_is_total === true || price.amountIsTotal === true,
+  };
+}
+
 function cardReply(item: Record<string, unknown>, booking: CrmBooking, price: PricePlan, warning: string | null) {
   const tickets = price.ticketCount && price.ticketCount > 0 ? price.ticketCount : null;
   const groupTotal = price.amountIsTotal === true;
@@ -1246,7 +1258,7 @@ export async function updateVol(input: Record<string, unknown>, admin?: Admin) {
   if ("error" in saved) throw new McpWriteError(saved.error);
   await resyncAccueilVip(db, booking.id);
   return {
-    ...cardReply(saved.item, booking, price, saved.ledgerWarning),
+    ...cardReply(saved.item, booking, priceAfterFloor(price, saved.item, Boolean(saved.prixReleves?.length)), saved.ledgerWarning),
     ...(saved.prixReleves?.length ? { prix_releve: saved.prixReleves } : {}),
   };
 }
@@ -1480,7 +1492,7 @@ function hotelReply(
   };
 }
 
-/** Corrige une carte hôtel. Le prix de vente ne change que si `prix` est indiqué, ou s’il est encore vide et que `reference_le` le remplit. */
+/** Corrige une carte hôtel. Un prix indiqué est enregistré. S’il est absent ou sous le coût en euros, il est relevé au coût. Une vente plus haute ne baisse pas. */
 export async function updateHotel(
   input: Record<string, unknown>,
   admin?: Admin,
@@ -1733,7 +1745,7 @@ export async function updateHotel(
   const savedDetails =
     saved.item.details && typeof saved.item.details === "object" ? (saved.item.details as Record<string, unknown>) : details;
   const note = [fxWarning, saved.ledgerWarning, ...(saved.prixReleves || [])].filter(Boolean).join(" ") || null;
-  return hotelReply(saved.item, booking, hasPrix ? price : priceFromHotel(saved.item, savedDetails, booking), note);
+  return hotelReply(saved.item, booking, priceFromHotel(saved.item, savedDetails, booking), note);
 }
 
 /** Lève la lecture douteuse d’une carte ou de toutes les cartes marquées. Aucun message, visibilité inchangée. */
