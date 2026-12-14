@@ -1,6 +1,7 @@
 import "server-only";
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { siteConfig } from "@/lib/site";
+import { MISSING_CLIENT_WHATSAPP_PHONE } from "./whatsapp-phone-copy";
 import {
   authorizationChannelBlock,
   authorizationPreview,
@@ -200,7 +201,7 @@ export async function sendAuthorizationWhatsapp(
       return { ok: true };
     }
     if (result.reason === "not_configured") lastError = "Le modèle n’est pas encore approuvé.";
-    else if (result.reason === "no_phone") lastError = "Pas de téléphone pour WhatsApp.";
+    else if (result.reason === "no_phone") lastError = MISSING_CLIENT_WHATSAPP_PHONE;
     else lastError = "WhatsApp a refusé le message.";
   }
   await admin.from("crm_whatsapp_messages").update({ status: "failed", error: lastError }).eq("id", rowId);

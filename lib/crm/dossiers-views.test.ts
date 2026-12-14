@@ -57,5 +57,6 @@ test("Clients : Pièces à échéance est un filtre de la liste, Créer la fiche
   const invite = readFileSync(join(root, "components/admin/InviteCustomerPanel.tsx"), "utf8");
   assert.match(invite, /status === "none" \? "Inviter"/);
   const fiche = readFileSync(join(root, "app/admin/clients/[id]/page.tsx"), "utf8");
-  assert.match(fiche, /<StatementRequest endpoint=\{`\/api\/admin\/clients\/\$\{c\.id\}\/releve`\} audience="staff" \/>/);
+  assert.match(fiche, /endpoint=\{`\/api\/admin\/clients\/\$\{c\.id\}\/releve`\}/);
+  assert.match(fiche, /ficheHref=\{`\/admin\/clients\/\$\{c\.id\}#telephone`\}/);
 });

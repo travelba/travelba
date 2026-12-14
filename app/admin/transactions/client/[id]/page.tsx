@@ -77,6 +77,7 @@ export default async function AdminClientTransactionsPage({ params }: Props) {
           view={view}
           statementEndpoint={`/api/admin/clients/${profile.id}/releve`}
           statementAudience="staff"
+          statementFicheHref={`/admin/clients/${profile.id}#telephone`}
           schedules={schedules}
         />
       </div>

@@ -177,6 +177,7 @@ export function ProfileForm({
         </Field>
       </SectionFold>
 
+      <div id="telephone">
       <SectionFold
         title="Téléphone"
         summary={phone || "À renseigner"}
@@ -186,6 +187,7 @@ export function ProfileForm({
         <PhoneField name="phone" value={phone} onChange={setPhone} required />
         <OptionalSecondPhone value={phoneSecondary} onChange={setPhoneSecondary} />
       </SectionFold>
+      </div>
 
       <SectionFold
         title="Adresse"

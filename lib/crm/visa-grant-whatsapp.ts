@@ -1,6 +1,7 @@
 import { greetingGivenName } from "./identity";
 import { siteConfig } from "../site";
 import { CONCIERGE_SIGNATURE, whatsappAddress } from "./whatsapp";
+import { MISSING_CLIENT_WHATSAPP_PHONE } from "./whatsapp-phone-copy";
 import { proactiveWhatsappAllowed } from "./whatsapp-concierge";
 import { isTravelAuthorization } from "./types";
 import { productionOnlySecret } from "./preview-secrets";
@@ -209,7 +210,7 @@ export function visaGrantSendBlock(input: {
   /** SID déjà lu (réglage, puis variable). Omis : seule la variable est regardée. */
   contentSid?: string | null;
 }) {
-  if (!whatsappAddress(input.phone)) return "Pas de téléphone pour WhatsApp.";
+  if (!whatsappAddress(input.phone)) return MISSING_CLIENT_WHATSAPP_PHONE;
   if (!proactiveWhatsappAllowed({ whatsapp_opt_in_at: input.optInAt, whatsapp_opt_out_at: input.optOutAt })) {
     return "WhatsApp n’est pas accepté.";
   }

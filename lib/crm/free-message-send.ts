@@ -2,6 +2,7 @@ import { isVercelPreview } from "./preview-secrets";
 import { proactiveWhatsappAllowed } from "./whatsapp-concierge";
 import { sendContentTemplate, whatsappAddress, whatsappFailureSentence } from "./whatsapp";
 import { sendWhatsappSession } from "./whatsapp-session";
+import { MISSING_CLIENT_WHATSAPP_PHONE } from "./whatsapp-phone-copy";
 import { freeMessageSignedPath } from "./free-message-link";
 import {
   freeMessageContentVariables,
@@ -69,7 +70,7 @@ export function freeMessageChannelBlock(input: {
   previewBlocked?: boolean;
 }) {
   if (input.previewBlocked) return "Envoi coupé sur l’aperçu.";
-  if (!whatsappAddress(input.phone)) return "Pas de téléphone pour WhatsApp.";
+  if (!whatsappAddress(input.phone)) return MISSING_CLIENT_WHATSAPP_PHONE;
   if (input.optOutAt) return "WhatsApp n’est pas accepté.";
   if (!input.windowOpen) {
     if (!proactiveWhatsappAllowed({ whatsapp_opt_in_at: input.optInAt, whatsapp_opt_out_at: input.optOutAt })) {
@@ -98,7 +99,7 @@ export async function deliverFreeMessage(
   const plan = planFreeMessage(input);
   if (!plan.ok) return plan;
   const to = whatsappAddress(input.phone);
-  if (!to) return { ok: false, error: "Pas de téléphone pour WhatsApp." };
+  if (!to) return { ok: false, error: MISSING_CLIENT_WHATSAPP_PHONE };
 
   if (plan.plan.canal === "session") {
     let mediaUrl: string | null = null;

@@ -497,6 +497,7 @@ export function CustomerEditor({
             </div>
           </SectionFold>
 
+          <div id="telephone">
           <SectionFold
             title="Coordonnées"
             summary={[email, phone].filter(Boolean).join(" · ") || "À compléter"}
@@ -522,6 +523,7 @@ export function CustomerEditor({
               <OptionalSecondPhone value={phoneSecondary} onChange={setPhoneSecondary} />
             </div>
           </SectionFold>
+          </div>
 
           <SectionFold
             title="Fidélité"

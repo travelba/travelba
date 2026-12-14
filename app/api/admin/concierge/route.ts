@@ -9,6 +9,7 @@ import { clientTouchpointBody } from "@/lib/crm/concierge-touchpoints";
 import { isVercelPreview } from "@/lib/crm/preview-secrets";
 import { proactiveWhatsappAllowed } from "@/lib/crm/whatsapp-concierge";
 import { withConciergeSignature } from "@/lib/crm/whatsapp";
+import { MISSING_CLIENT_WHATSAPP_PHONE } from "@/lib/crm/whatsapp-phone-copy";
 import { sessionWindowOpen } from "@/lib/crm/whatsapp-inbox";
 import { sendWhatsappSession, sessionAddress } from "@/lib/crm/whatsapp-session";
 
@@ -177,7 +178,7 @@ export async function POST(request: Request) {
     }
     const phone = toE164(String(row.phone || person.phone || ""), "FR");
     const to = phone ? sessionAddress(phone) : null;
-    if (!to) return jsonError("Pas de téléphone pour WhatsApp.", 400);
+    if (!to) return jsonError(MISSING_CLIENT_WHATSAPP_PHONE, 400);
     const last = await admin
       .from("crm_whatsapp_messages")
       .select("created_at")

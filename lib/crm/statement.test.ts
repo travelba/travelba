@@ -210,7 +210,8 @@ test("montants, chemin et message WhatsApp", () => {
   assert.match(body, /^Bonjour Camille Morel,/);
   assert.match(body, /Voici votre relevé de compte/);
   assert.doesNotMatch(body, /336/);
-  assert.match(statementWhatsappFailure("no_phone", "client"), /Ajoutez un téléphone/);
+  assert.match(statementWhatsappFailure("no_phone", "client"), /Ajoutez-le dans Vous/);
+  assert.match(statementWhatsappFailure("no_phone", "staff"), /n’est pas renseigné dans sa fiche/);
   assert.match(statementWhatsappFailure("not_configured", "staff"), /n’est pas disponible/);
   assert.equal(statementHolderLines({ country: "France", city: "Lyon" }).includes("France"), false);
 });
