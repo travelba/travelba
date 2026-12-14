@@ -23,6 +23,7 @@ const CREATE = new Set([
   "importer_reservation_little_emperors",
   "ajouter_voyageur",
   "ajouter_accompagnant",
+  "fiche_vers_accompagnant",
   "ajouter_vol",
   "ajouter_hotel",
   "ajouter_accueil_vip",
@@ -81,6 +82,7 @@ const PHRASES: Record<string, string> = {
   modifier_titulaire: "Titulaire modifié",
   mettre_a_jour_accompagnant: "Accompagnateur modifié",
   ajouter_accompagnant: "Accompagnateur ajouté",
+  fiche_vers_accompagnant: "Fiche versée en accompagnant",
   definir_role_societe: "Rôle de société modifié",
   inviter_client: "Invitation envoyée",
   renvoyer_acces_whatsapp: "Accès renvoyés par WhatsApp",
@@ -197,7 +199,10 @@ export function mcpWriteJournalDraft(tool: string, args: Record<string, unknown>
   }
   let entityType: JournalEntity = "dossier";
   let entityId: string | null = dossierId;
-  if (!dossierId && clientId) {
+  if (tool === "fiche_vers_accompagnant") {
+    entityType = "client";
+    entityId = firstUuid(args, ["titulaire_id", "source_client_id"]);
+  } else if (!dossierId && clientId) {
     entityType = "client";
     entityId = clientId;
   } else if (!dossierId && !clientId && FINANCE.has(tool)) {

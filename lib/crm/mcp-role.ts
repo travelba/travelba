@@ -58,6 +58,7 @@ export const MCP_TOOL_GATES: Record<string, McpToolGate> = {
   modifier_titulaire: "edit_dossiers",
   mettre_a_jour_accompagnant: "edit_dossiers",
   ajouter_accompagnant: "edit_dossiers",
+  fiche_vers_accompagnant: "edit_dossiers",
   definir_role_societe: "edit_dossiers",
   inviter_client: "message_client",
   renvoyer_acces_whatsapp: "message_client",
