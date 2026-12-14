@@ -7,6 +7,7 @@ import {
 } from "./concierge-notices";
 import { greetingGivenName } from "./identity";
 import { whatsappAddress } from "./whatsapp";
+import { MISSING_CLIENT_WHATSAPP_PHONE } from "./whatsapp-phone-copy";
 import { proactiveWhatsappAllowed } from "./whatsapp-concierge";
 import { visaGrantAuthorizationName, visaGrantPreview, visaGrantSendBlock } from "./visa-grant-whatsapp";
 
@@ -122,7 +123,7 @@ export function authorizationChannelBlock(input: {
   textSid?: string | null;
   photoSid?: string | null;
 }) {
-  if (!whatsappAddress(input.phone)) return "Pas de téléphone pour WhatsApp.";
+  if (!whatsappAddress(input.phone)) return MISSING_CLIENT_WHATSAPP_PHONE;
   if (!String(input.email || "").trim()) return "Pas d’adresse pour préparer le lien du séjour.";
   if (!proactiveWhatsappAllowed({ whatsapp_opt_in_at: input.optInAt, whatsapp_opt_out_at: input.optOutAt })) {
     return "WhatsApp n’est pas accepté.";

@@ -2919,6 +2919,9 @@ export function BookingEditor({
                 statementEndpoint={`/api/admin/bookings/${booking.id}/releve`}
                 statementAudience="staff"
                 statementDetail="Le relevé de ce dossier seulement. Rien n’est envoyé sans ce clic."
+                statementFicheHref={
+                  statementCustomer ? `/admin/clients/${statementCustomer.id}#telephone` : null
+                }
                 schedules={sepaSchedules}
               />
             </div>
@@ -2952,6 +2955,9 @@ export function BookingEditor({
                     statementCustomer ? `/api/admin/clients/${statementCustomer.id}/releve` : null
                   }
                   statementAudience="staff"
+                  statementFicheHref={
+                    statementCustomer ? `/admin/clients/${statementCustomer.id}#telephone` : null
+                  }
                 />
               ) : (
                 <p className="text-sm text-muted">Le grand livre n’est pas lisible pour le moment.</p>

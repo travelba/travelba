@@ -4,6 +4,7 @@ import { runIfConfirmed } from "@/lib/crm/mcp-preview";
 import { McpWriteError } from "@/lib/crm/mcp-write";
 import { toE164 } from "@/lib/crm/phone";
 import { agencySignoff } from "@/lib/crm/whatsapp-takeover";
+import { MISSING_CLIENT_WHATSAPP_PHONE } from "@/lib/crm/whatsapp-phone-copy";
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const DAY = /^\d{4}-\d{2}-\d{2}$/;
@@ -430,7 +431,7 @@ async function liveProposalApply(request: ProposalRequest) {
     const phone = toE164(String(row.phone || ""), "FR");
     const { sessionAddress, sendWhatsappSession } = await import("@/lib/crm/whatsapp-session");
     const to = phone ? sessionAddress(phone) : null;
-    if (!to) throw new McpWriteError("Pas de téléphone pour WhatsApp.");
+    if (!to) throw new McpWriteError(MISSING_CLIENT_WHATSAPP_PHONE);
     const sent = await sendWhatsappSession({ to, body: decision.body });
     if (!sent.ok) throw new McpWriteError("WhatsApp n’a pas accepté le message.");
     await admin.from("crm_whatsapp_messages").insert({
@@ -470,7 +471,7 @@ async function liveFollowupSend(id: string) {
   if (claimed.error || !claimed.data?.length) throw new McpWriteError("Cette relance est déjà traitée.");
   const phone = toE164(String(row.phone || ""), "FR");
   const to = phone ? sessionAddress(phone) : null;
-  if (!to) throw new McpWriteError("Pas de téléphone pour WhatsApp.");
+  if (!to) throw new McpWriteError(MISSING_CLIENT_WHATSAPP_PHONE);
   if (row.booking_id && phone) {
     const { ensureSpouseTravelIntro, loadTravelWhatsappAudience } = await import("@/lib/crm/travel-whatsapp-fanout");
     if (!row.customer_id) {

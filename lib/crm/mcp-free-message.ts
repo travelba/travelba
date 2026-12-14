@@ -3,6 +3,7 @@ import WebSocket from "ws";
 import { createServiceClient } from "@/lib/supabase/admin";
 import { currentMcpAccess } from "./mcp-auth";
 import { McpWriteError } from "./mcp-write";
+import { MISSING_CLIENT_WHATSAPP_PHONE } from "./whatsapp-phone-copy";
 import { toE164 } from "./phone";
 import { humanPauseUntil } from "./whatsapp-takeover";
 import { whatsappContentApproved } from "./twilio-content-sid";
@@ -212,7 +213,7 @@ export async function envoyerMessageLibre(
     previewBlocked: freeMessagePreviewBlocked(),
   });
   if (block) throw new McpWriteError(block);
-  if (!phone) throw new McpWriteError("Pas de téléphone pour WhatsApp.");
+  if (!phone) throw new McpWriteError(MISSING_CLIENT_WHATSAPP_PHONE);
 
   const dedupe = `message-libre:${customer.id}:${now.getTime()}`;
   const access = currentMcpAccess();

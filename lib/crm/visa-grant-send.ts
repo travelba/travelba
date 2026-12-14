@@ -3,6 +3,7 @@ import { productionOnlySecret } from "./preview-secrets";
 import { whatsappContentApproved } from "./twilio-content-sid";
 import { visaGrantSignedPath } from "./visa-grant-link";
 import { sendContentTemplate } from "./whatsapp";
+import { MISSING_CLIENT_WHATSAPP_PHONE } from "./whatsapp-phone-copy";
 import { isContentSid, serviceContentSidStore, type ContentSidStore } from "./whatsapp-content-sid-store";
 import {
   VISA_GRANT_TEMPLATE_ENV,
@@ -118,6 +119,6 @@ export async function sendVisaGrantWhatsapp(input: {
   const result = await sendContentTemplate({ phone: input.phone, contentSid: sid, variables, fetchImpl: deps?.fetchImpl });
   if (result.ok) return { ok: true, sid: result.sid, template, body: named };
   if (result.reason === "not_configured") return { ok: false, error: "WhatsApp n’est pas configuré." };
-  if (result.reason === "no_phone") return { ok: false, error: "Pas de téléphone pour WhatsApp." };
+  if (result.reason === "no_phone") return { ok: false, error: MISSING_CLIENT_WHATSAPP_PHONE };
   return { ok: false, error: "WhatsApp a refusé le message." };
 }

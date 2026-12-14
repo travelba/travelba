@@ -4,6 +4,7 @@ import { toE164 } from "./phone";
 import { siteConfig } from "../site";
 import { countsAsCarnetCard } from "./types";
 import { proactiveWhatsappAllowed } from "./whatsapp-concierge";
+import { MISSING_CLIENT_WHATSAPP_PHONE } from "./whatsapp-phone-copy";
 
 /** Relance préparée. Le cron des touchpoints ne la connaît pas : rien ne part seul. */
 export const CARNET_ADDITION_KIND = "carnet_ajout";
@@ -128,14 +129,14 @@ export async function queueCarnetAdditionDraft(
     .select("phone, whatsapp_opt_in_at, whatsapp_opt_out_at")
     .eq("id", stay.customer_id)
     .maybeSingle();
-  if (customer.error || !customer.data) return { prepared: false, raison: "Pas de téléphone pour WhatsApp." };
+  if (customer.error || !customer.data) return { prepared: false, raison: MISSING_CLIENT_WHATSAPP_PHONE };
   const person = customer.data as {
     phone?: string | null;
     whatsapp_opt_in_at?: string | null;
     whatsapp_opt_out_at?: string | null;
   };
   const phone = toE164(person.phone || "");
-  if (!phone) return { prepared: false, raison: "Pas de téléphone pour WhatsApp." };
+  if (!phone) return { prepared: false, raison: MISSING_CLIENT_WHATSAPP_PHONE };
   if (!proactiveWhatsappAllowed(person)) return { prepared: false, raison: "Le client a coupé WhatsApp." };
 
   const listed = await admin

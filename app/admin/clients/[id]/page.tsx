@@ -301,7 +301,11 @@ export default async function AdminClientDetailPage({ params }: Props) {
           <div className="flex flex-wrap items-center gap-3">
             <div className="w-56 [&>div]:mt-0">
               <Suspense fallback={null}>
-                <StatementRequest endpoint={`/api/admin/clients/${c.id}/releve`} audience="staff" />
+                <StatementRequest
+                  endpoint={`/api/admin/clients/${c.id}/releve`}
+                  audience="staff"
+                  ficheHref={`/admin/clients/${c.id}#telephone`}
+                />
               </Suspense>
             </div>
             <GroupedInvoicePanel customerId={c.id} />

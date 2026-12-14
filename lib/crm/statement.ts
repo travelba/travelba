@@ -3,6 +3,7 @@ import type { LedgerMovementRow } from "./ledger-movement";
 import { ledgerTravelerLabel } from "./ledger-travelers";
 import { encoursCaption } from "./money";
 import type { SpendingCard } from "./spending-desk";
+import { MISSING_STATEMENT_WHATSAPP_PHONE, MISSING_STATEMENT_WHATSAPP_PHONE_CLIENT } from "./whatsapp-phone-copy";
 
 export const STATEMENT_FILENAME = "Releve-de-compte.pdf";
 
@@ -420,9 +421,7 @@ export function statementWhatsappBody(
 
 export function statementWhatsappFailure(detail: string | undefined, audience: StatementAudience) {
   if (detail === "no_phone") {
-    return audience === "staff"
-      ? "Ce client n’a pas de téléphone pour WhatsApp. Le relevé reste à télécharger."
-      : "Ajoutez un téléphone dans Vous pour recevoir le relevé sur WhatsApp.";
+    return audience === "staff" ? MISSING_STATEMENT_WHATSAPP_PHONE : MISSING_STATEMENT_WHATSAPP_PHONE_CLIENT;
   }
   if (detail === "not_configured") {
     return "WhatsApp n’est pas disponible. Le relevé reste à télécharger.";

@@ -68,6 +68,7 @@ export default async function TransactionsPage() {
         view={view}
         billingHref="/mon-compte/profil/facturation"
         statementEndpoint="/api/client/ledger/releve"
+        statementFicheHref="/mon-compte/profil#telephone"
         schedules={schedules.filter(
           (item) => !item.companyId || !shared.some((desk) => desk?.company.id === item.companyId)
         )}

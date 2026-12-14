@@ -4,6 +4,7 @@ import { useState } from "react";
 import { BusyBar } from "@/components/crm/BusyBar";
 import { Icon } from "@/components/crm/icons";
 import { statementFilenameFromDisposition, statementViewHref } from "@/lib/crm/statement-filename";
+import { isMissingClientPhoneMessage } from "@/lib/crm/whatsapp-phone-copy";
 
 type Audience = "client" | "staff";
 
@@ -26,11 +27,14 @@ export function StatementRequest({
   endpoint = null,
   audience = "client",
   detail = null,
+  ficheHref = null,
 }: {
   endpoint?: string | null;
   audience?: Audience;
   /** Précision sous le bouton. Vide : le texte du compte entier. */
   detail?: string | null;
+  /** Fiche du client, ancre du téléphone. Affiché quand le numéro manque. */
+  ficheHref?: string | null;
 }) {
   const [open, setOpen] = useState(false);
   const [busy, setBusy] = useState<"download" | "whatsapp" | null>(null);
@@ -180,6 +184,14 @@ export function StatementRequest({
       {notice ? (
         <p role={tone === "error" ? "alert" : "status"} className="mt-2 text-[13px] font-medium text-[var(--admin-navy)]">
           {notice}
+          {ficheHref && isMissingClientPhoneMessage(notice) ? (
+            <>
+              {" "}
+              <a href={ficheHref} className="font-semibold underline underline-offset-2">
+                {audience === "staff" ? "Ouvrir la fiche" : "Ouvrir Vous"}
+              </a>
+            </>
+          ) : null}
         </p>
       ) : null}
     </div>

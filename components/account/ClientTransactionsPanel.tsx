@@ -105,6 +105,7 @@ export function ClientTransactionsPanel({
   statementEndpoint = null,
   statementAudience = "client",
   statementDetail = null,
+  statementFicheHref = null,
   schedules = [],
 }: {
   view: ClientLedgerView;
@@ -115,6 +116,8 @@ export function ClientTransactionsPanel({
   statementEndpoint?: string | null;
   statementAudience?: "client" | "staff";
   statementDetail?: string | null;
+  /** Lien vers le téléphone de la fiche, quand l’envoi WhatsApp le demande. */
+  statementFicheHref?: string | null;
 }) {
   const { member, currency, remaining, remainingPct, debits, creditCount, movements, spending, pockets } = view;
   const wallets: ClientLedgerWallet[] = view.wallets?.length
@@ -215,7 +218,12 @@ export function ClientTransactionsPanel({
                 Facturation
               </Link>
             ) : null}
-            <StatementRequest endpoint={statementEndpoint} audience={statementAudience} detail={statementDetail} />
+            <StatementRequest
+              endpoint={statementEndpoint}
+              audience={statementAudience}
+              detail={statementDetail}
+              ficheHref={statementFicheHref}
+            />
             {pockets?.length ? null : <SpendingRights spending={spending} />}
           </>
         )}

@@ -1,4 +1,5 @@
 import { greetingGivenName } from "./identity";
+import { MISSING_STATEMENT_WHATSAPP_PHONE, MISSING_STATEMENT_WHATSAPP_PHONE_CLIENT } from "./whatsapp-phone-copy";
 import { siteConfig } from "../site";
 import { CONCIERGE_SIGNATURE } from "./whatsapp";
 import { STATEMENT_FILENAME, statementWhatsappBody, type StatementAudience } from "./statement";
@@ -135,9 +136,7 @@ export function statementSafeDetail(detail: string | undefined) {
 
 export function statementRefusalMessage(reason: StatementRefusal, audience: StatementAudience) {
   if (reason === "no_phone") {
-    return audience === "staff"
-      ? "Ce client n’a pas de téléphone pour WhatsApp. Le relevé reste à télécharger."
-      : "Ajoutez un téléphone dans Vous pour recevoir le relevé sur WhatsApp.";
+    return audience === "staff" ? MISSING_STATEMENT_WHATSAPP_PHONE : MISSING_STATEMENT_WHATSAPP_PHONE_CLIENT;
   }
   if (reason === "opt_out") {
     return audience === "staff"

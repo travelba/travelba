@@ -4,6 +4,7 @@ import { greetingGivenName } from "./identity";
 import { maskAuditText } from "./audit-events";
 import { siteConfig } from "../site";
 import { CONCIERGE_SIGNATURE } from "./whatsapp";
+import { MISSING_CLIENT_WHATSAPP_PHONE } from "./whatsapp-phone-copy";
 import { isActiveItem, type CrmBookingDocument, type CrmBookingItem } from "./types";
 
 /**
@@ -326,7 +327,7 @@ export function checkinAirportVariables(input: {
 }
 
 export function boardingPassChannelBlock(input: { phone?: string | null; optInAt?: string | null; optOutAt?: string | null }) {
-  if (!input.phone?.trim()) return "Ce client n’a pas de téléphone pour WhatsApp.";
+  if (!input.phone?.trim()) return MISSING_CLIENT_WHATSAPP_PHONE;
   if (!input.optInAt || input.optOutAt) return "Ce client n’a pas accepté WhatsApp.";
   return null;
 }
