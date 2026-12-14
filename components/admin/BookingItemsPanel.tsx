@@ -380,7 +380,13 @@ export function BookingItemsPanel({
   identityDocs?: CrmTravelDocument[];
   holder?: { first_name: string; last_name: string; usage_name?: string | null; birth_date?: string | null } | null;
   arrivals?: CrmHotelArrival[];
-  leStays?: { hotel_name: string | null; check_in: string | null; total_cost: string | null; currency: string | null }[];
+  leStays?: {
+    hotel_name: string | null;
+    check_in: string | null;
+    total_cost: string | null;
+    currency: string | null;
+    confirmation_number?: string | null;
+  }[];
   attachedEmails?: {
     id: string;
     subject: string | null;
@@ -1385,12 +1391,17 @@ export function BookingItemsPanel({
                           cardLast4={arrivals.find((arrival) => arrival.booking_item_id === item.id)?.card_last4 || null}
                           printedAmount={printedStayAmount({
                             le: leStayAmount(
-                              { checkIn: (item.start_at || "").slice(0, 10), hotelName: hotelDisplayName(item) },
+                              {
+                                checkIn: (item.start_at || "").slice(0, 10),
+                                hotelName: hotelDisplayName(item),
+                                confirmationRef: item.confirmation_ref,
+                              },
                               leStays.map((row) => ({
                                 checkIn: row.check_in,
                                 hotelName: row.hotel_name,
                                 total: row.total_cost,
                                 currency: row.currency,
+                                confirmation: row.confirmation_number,
                               }))
                             ),
                             document: documentMoney(item.details),
@@ -1403,6 +1414,7 @@ export function BookingItemsPanel({
                           items={rows}
                           reference={reference || ""}
                           currency={currency || "EUR"}
+                          leConfirmations={leStays.map((row) => row.confirmation_number)}
                           signatory={hotelSignatory}
                           focusReply={openHotelItemId === item.id}
                           initialRelanceId={openHotelItemId === item.id ? openRelanceId : null}

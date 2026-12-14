@@ -409,8 +409,14 @@ export function formatArrivalAmount(cents: number, currency: string) {
 }
 
 export function leStayAmount(
-  item: { checkIn: string; hotelName: string },
-  rows: { checkIn: string | null; hotelName: string | null; total: string | null; currency: string | null }[]
+  item: { checkIn: string; hotelName: string; confirmationRef?: string | null },
+  rows: {
+    checkIn: string | null;
+    hotelName: string | null;
+    total: string | null;
+    currency: string | null;
+    confirmation?: string | null;
+  }[]
 ) {
   const usable = rows
     .map((row) => {
@@ -421,17 +427,32 @@ export function leStayAmount(
         currency: (row.currency || "EUR").toUpperCase(),
         checkIn: isoDate(row.checkIn),
         name: foldCountry(row.hotelName || ""),
+        confirmation: row.confirmation || "",
       };
     })
-    .filter((row): row is { cents: number; currency: string; checkIn: string; name: string } => Boolean(row));
+    .filter((row): row is { cents: number; currency: string; checkIn: string; name: string; confirmation: string } => Boolean(row));
   if (!usable.length) return null;
-  if (usable.length === 1) return { cents: usable[0].cents, currency: usable[0].currency };
+  const ref = (item.confirmationRef || "").trim();
+  if (ref) {
+    const hits = usable.filter((row) => sharesConfirmation(ref, row.confirmation));
+    if (hits.length === 1) return { cents: hits[0].cents, currency: hits[0].currency };
+    if (hits.length > 1 && hits.every((row) => row.cents === hits[0].cents && row.currency === hits[0].currency)) {
+      return { cents: hits[0].cents, currency: hits[0].currency };
+    }
+  }
+  if (usable.length === 1 && !ref) return { cents: usable[0].cents, currency: usable[0].currency };
   const hotel = foldCountry(item.hotelName);
   const matched = usable.filter(
     (row) => (item.checkIn && row.checkIn === item.checkIn) || (hotel && row.name === hotel)
   );
   if (matched.length === 1) return { cents: matched[0].cents, currency: matched[0].currency };
   return null;
+}
+
+function sharesConfirmation(needle: string, hay: string | null | undefined) {
+  const want = new Set(referenceTokens(needle).map((token) => token.toUpperCase()));
+  if (!want.size) return false;
+  return referenceTokens(hay || "").some((token) => want.has(token.toUpperCase()));
 }
 
 /**
@@ -845,17 +866,39 @@ export function littleEmperorsReferencePresent(item: {
  * Réservation passée par Little Emperors.
  * L’identifiant catalogue (`le_hotel_id`) ne suffit pas : un séjour SynXis du même hôtel reste direct.
  */
-export function bookedViaLittleEmperors(item: {
-  supplier?: string | null;
-  confirmation_ref?: string | null;
-  details?: Record<string, unknown> | null;
-}) {
+export function bookedViaLittleEmperors(
+  item: {
+    supplier?: string | null;
+    confirmation_ref?: string | null;
+    details?: Record<string, unknown> | null;
+  },
+  leConfirmations?: readonly (string | null | undefined)[]
+) {
   if (littleEmperorsReferencePresent(item)) return true;
+  if (linkedLittleEmperorsConfirmation(item, leConfirmations)) return true;
   const explicit = item.details?.arrival_channel;
   if (explicit === "direct" || explicit === "expedia") return false;
   const family = String(item.details?.source_family || "").toLowerCase();
   if (family.includes("little")) return true;
   return String(item.supplier || "").toLowerCase().includes("little emperor");
+}
+
+function linkedLittleEmperorsConfirmation(
+  item: { confirmation_ref?: string | null; details?: Record<string, unknown> | null },
+  leConfirmations?: readonly (string | null | undefined)[]
+) {
+  const list = (leConfirmations || []).filter((value): value is string => Boolean(value && value.trim()));
+  if (!list.length) return false;
+  const needles = [item.confirmation_ref || ""];
+  const rooms = item.details?.rooms;
+  if (Array.isArray(rooms)) {
+    for (const room of rooms) {
+      if (!room || typeof room !== "object") continue;
+      const ref = (room as { confirmation_ref?: unknown }).confirmation_ref;
+      if (typeof ref === "string") needles.push(ref);
+    }
+  }
+  return needles.some((needle) => list.some((confirmation) => sharesConfirmation(needle, confirmation)));
 }
 
 /** Le PS exact, une seule fois, en dernière ligne. */
@@ -962,6 +1005,58 @@ export function applyPaymentLinkChoice(text: string, charge: boolean, lang: "fr"
   const body = lines.join("\n").replace(/\n{3,}/g, "\n\n");
   if (replaced || body.includes(next)) return body;
   return `${next}\n\n${body}`;
+}
+
+/** Pose le montant de cette chambre sur la demande, et la ligne de confirmation si elle manque. */
+export function ensureCardPaymentAmount(text: string, lang: "fr" | "en", amount: string) {
+  const shown = amount.trim();
+  if (!shown) return text;
+  const charge = text.split("\n").some((line) => isPaymentCharge(line));
+  const next = applyPaymentLinkChoice(text, charge, lang, shown);
+  if (next.split("\n").some((line) => isAmountLine(line))) return next;
+  const lines = next.split("\n");
+  const at = lines.findIndex((line) => isPaymentAsk(line) || isPaymentCharge(line));
+  const amountLine = grossAmountLine(lang, shown);
+  if (at >= 0) lines.splice(at, 0, amountLine, "");
+  else lines.push("", amountLine);
+  return lines.join("\n").replace(/\n{3,}/g, "\n\n");
+}
+
+/** Montant brut de la chambre : la réservation Little Emperors de cette confirmation, puis le document, puis le prix de la carte. */
+export function paymentGrossForCard(input: {
+  checkIn: string;
+  hotelName: string;
+  confirmationRef?: string | null;
+  amount?: number | string | null;
+  details?: Record<string, unknown> | null;
+  le: { checkIn: string | null; hotelName: string | null; total: string | null; currency: string | null; confirmation?: string | null }[];
+  netCents?: number | null;
+  currency?: string | null;
+}) {
+  const printed = printedStayAmount({
+    le: leStayAmount(
+      { checkIn: input.checkIn, hotelName: input.hotelName, confirmationRef: input.confirmationRef },
+      input.le
+    ),
+    document: documentMoney(input.details),
+    netCents: input.netCents ?? null,
+    currency: input.currency ?? null,
+  });
+  if (printed) return printed;
+  const card = parseMoneyToCents(input.amount ?? null);
+  if (card == null) return null;
+  return { cents: card, currency: moneyCurrency(input.currency) };
+}
+
+/** Demande de lien : montant de la chambre, et PS myLER seulement si la réservation est Little Emperors. */
+export function finishPaymentLinkLetter(input: {
+  body: string;
+  lang: "fr" | "en";
+  amount?: string | null;
+  littleEmperors: boolean;
+}) {
+  const withAmount = input.amount?.trim() ? ensureCardPaymentAmount(input.body, input.lang, input.amount) : input.body;
+  return input.littleEmperors ? withGrossPaymentLinkPs(withAmount) : stripGrossPaymentLinkPs(withAmount);
 }
 
 export function linkRequestMail(input: {

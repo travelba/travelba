@@ -12,7 +12,7 @@ import { hotelDisplayName } from "@/lib/crm/carnet";
 import { shownPersonName } from "@/lib/crm/identity";
 import { classificationStillHolds } from "@/lib/crm/hotel-courrier-board";
 import { alignHotelMailSubject, applyHotelSalutation, bookingToken, ensureHotelMailIdentity, followUpSubject, hotelDeskDraft, hotelLetterParty, hotelMailSubjectKey, hotelSendDefaults, hotelSendPeople, hotelStayChecklist, hotelThread, precheckGuaranteeStored, requestsForHotelCard, signHotelLetter, type DeskRosterPerson, type HotelMailPiece, type HotelThreadTurn } from "@/lib/crm/hotel-desk";
-import { applyPaymentLinkChoice, bookedViaLittleEmperors, formatArrivalAmount, hotelLanguage } from "@/lib/crm/hotel-arrival";
+import { applyPaymentLinkChoice, bookedViaLittleEmperors, finishPaymentLinkLetter, formatArrivalAmount, hotelLanguage } from "@/lib/crm/hotel-arrival";
 import { hotelContact } from "@/lib/crm/hotel-contact";
 import { followUpBody, followUpLanguage } from "@/lib/crm/mail-followup";
 import { isMylerCopyAddress, mylerAlreadyInThread, mylerRoster, partiesFromThreadRows, replyAddresses, replyDraftBody, threadPartyAddresses, type ThreadParty } from "@/lib/crm/mail-reply";
@@ -76,6 +76,7 @@ export function HotelDesk({
   items = [],
   reference = "",
   currency = "EUR",
+  leConfirmations = [],
   focusReply = false,
   initialRelanceId = null,
   initialReplyId = null,
@@ -97,6 +98,7 @@ export function HotelDesk({
   items?: CrmBookingItem[];
   reference?: string;
   currency?: string;
+  leConfirmations?: (string | null | undefined)[];
   focusReply?: boolean;
   initialRelanceId?: string | null;
   initialReplyId?: string | null;
@@ -314,6 +316,7 @@ export function HotelDesk({
           items={items}
           reference={reference}
           currency={currency}
+          leConfirmations={leConfirmations}
           printedAmount={printedAmount}
           onClose={() => setOpen(null)}
         />
@@ -421,6 +424,7 @@ function HotelDeskEditor({
   items = [],
   reference = "",
   currency = "EUR",
+  leConfirmations = [],
   printedAmount = null,
   onClose,
 }: {
@@ -435,6 +439,7 @@ function HotelDeskEditor({
   items?: CrmBookingItem[];
   reference?: string;
   currency?: string;
+  leConfirmations?: (string | null | undefined)[];
   printedAmount?: { cents: number; currency: string } | null;
   onClose: () => void;
 }) {
@@ -462,12 +467,24 @@ function HotelDeskEditor({
     foreign: letterParty.fromCard ? letterParty.dossierClient : "",
   });
   const initialRecipients = row ? hotelSendDefaults(item, [row]) : [];
-  const littleEmperors = Boolean(row && row.kind === "payment_link" && bookedViaLittleEmperors(item));
+  const littleEmperors = Boolean(row && row.kind === "payment_link" && bookedViaLittleEmperors(item, leConfirmations));
   const storedCopy = initialRecipients.filter((email) => isMylerCopyAddress(email));
   const storedTo = initialRecipients.filter((email) => !isMylerCopyAddress(email));
   const [subject, setSubject] = useState(row?.edited ? alignedSubject : fresh.subject);
   const [body, setBody] = useState(() => {
-    const saluted = applyHotelSalutation(row?.edited ? row.body || "" : fresh.body, letterLang, people, initialRecipients);
+    const paymentShown =
+      printedAmount && printedAmount.cents > 0 ? formatArrivalAmount(printedAmount.cents, printedAmount.currency || "EUR") : "";
+    const source = row?.kind === "payment_link"
+      ? finishPaymentLinkLetter({
+          body: row?.edited ? row.body || "" : fresh.body,
+          lang: letterLang,
+          amount: paymentShown,
+          littleEmperors,
+        })
+      : row?.edited
+        ? row.body || ""
+        : fresh.body;
+    const saluted = applyHotelSalutation(source, letterLang, people, initialRecipients);
     // Un courrier déjà modifié garde le prénom écrit. Le modèle, lui, propose celui de l’agent.
     return row?.edited ? saluted : signHotelLetter(saluted, signatory);
   });
@@ -476,7 +493,7 @@ function HotelDeskEditor({
   const [copied, setCopied] = useState<string[] | null>(null);
   const copy =
     copied ??
-    (littleEmperors && !row?.edited ? mylerRoster().map((person) => person.email) : storedCopy);
+    (littleEmperors ? mylerRoster().map((person) => person.email) : storedCopy);
   const [chargeCard, setChargeCard] = useState(row?.card_choice === "pliant");
   const [guaranteeCard, setGuaranteeCard] = useState(() => precheckGuaranteeStored(item.details));
   const paymentAmount =
@@ -591,7 +608,7 @@ function HotelDeskEditor({
           onChange={setCopied}
           fieldClassName={letterFieldClass}
           legend="Copie"
-          hint="Little Emperors, en copie. Coché pour une réservation Little Emperors, tant que le brouillon n’a pas été enregistré."
+          hint="Little Emperors, en copie. Coché quand la chambre est une réservation Little Emperors."
         />
       ) : null}
       <label className="block text-xs font-semibold text-[#0B192C]">

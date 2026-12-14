@@ -10,7 +10,11 @@ import {
   CHECKIN_CARD_CENTS,
   classifyPaymentPage,
   countryIso,
+  bookedViaLittleEmperors,
+  finishPaymentLinkLetter,
   formatArrivalAmount,
+  GROSS_PAYMENT_LINK_PS,
+  paymentGrossForCard,
   groupedPan,
   holidayDatesFromNager,
   hotelChannel,
@@ -121,6 +125,12 @@ test("canal, montant Little Emperors, net direct, 500 € Expedia", () => {
     ),
     null
   );
+  const sameHouse = [
+    { checkIn: "2027-01-16", hotelName: "SO/ Sotogrande", total: "1512", currency: "EUR", confirmation: "B6V6BAF0500" },
+    { checkIn: "2027-01-17", hotelName: "SO/ Sotogrande", total: "432", currency: "EUR", confirmation: "B6V6BAG0502" },
+  ];
+  assert.equal(leStayAmount({ checkIn: "2027-01-16", hotelName: "SO/ Sotogrande", confirmationRef: "B6V6BAF0500" }, sameHouse)?.cents, 151200);
+  assert.equal(leStayAmount({ checkIn: "2027-01-17", hotelName: "SO/ Sotogrande", confirmationRef: "B6V6BAG0502" }, sameHouse)?.cents, 43200);
   assert.deepEqual(
     quotedAmount({
       channel: "little_emperors",
@@ -140,6 +150,82 @@ test("canal, montant Little Emperors, net direct, 500 € Expedia", () => {
     CHECKIN_CARD_CENTS
   );
   assert.equal(formatArrivalAmount(240000, "EUR"), "2400,00 EUR");
+});
+
+test("deux chambres Little Emperors : chaque lien a son montant, et le PS suit la réservation", () => {
+  const le = [
+    { checkIn: "2027-01-16", hotelName: "SO/ Sotogrande", total: "1512", currency: "EUR", confirmation: "B6V6BAF0500" },
+    { checkIn: "2027-01-17", hotelName: "SO/ Sotogrande", total: "432", currency: "EUR", confirmation: "B6V6BAG0502" },
+  ];
+  const confirmations = le.map((row) => row.confirmation);
+  const suite = {
+    supplier: "Little Emperors",
+    confirmation_ref: "B6V6BAF0500",
+    amount: 1512,
+    details: { hotel_name: "SO/ Sotogrande" },
+  };
+  const cosy = {
+    supplier: null,
+    confirmation_ref: "B6V6BAG0502",
+    amount: 432,
+    details: { hotel_name: "SO/ Sotogrande" },
+  };
+  const direct = {
+    supplier: "SynXis",
+    confirmation_ref: "8472910",
+    amount: 900,
+    details: { hotel_name: "SO/ Sotogrande", le_hotel_id: 11239, arrival_channel: "direct" },
+  };
+  assert.equal(bookedViaLittleEmperors(suite, confirmations), true);
+  assert.equal(bookedViaLittleEmperors(cosy, confirmations), true);
+  assert.equal(bookedViaLittleEmperors(direct, confirmations), false);
+  const suiteGross = paymentGrossForCard({
+    checkIn: "2027-01-16",
+    hotelName: "SO/ Sotogrande",
+    confirmationRef: suite.confirmation_ref,
+    amount: suite.amount,
+    details: suite.details,
+    le,
+    currency: "EUR",
+  });
+  const cosyGross = paymentGrossForCard({
+    checkIn: "2027-01-17",
+    hotelName: "SO/ Sotogrande",
+    confirmationRef: cosy.confirmation_ref,
+    amount: cosy.amount,
+    details: cosy.details,
+    le,
+    currency: "EUR",
+  });
+  assert.equal(suiteGross?.cents, 151200);
+  assert.equal(cosyGross?.cents, 43200);
+  const kept = finishPaymentLinkLetter({
+    lang: "en",
+    littleEmperors: true,
+    amount: "1512,00 EUR",
+    body: "Dear team,\n\nThe gross amount of the reservation, as shown on the confirmation, is 1512,00 EUR.\nCould you please send us the gross payment link for this gross amount of 1512,00 EUR? We would be most grateful.\n\nWith our thanks,\n\nCoralie\nTravel Business Agency",
+  });
+  assert.match(kept, /1512,00 EUR/);
+  assert.equal(kept.includes(GROSS_PAYMENT_LINK_PS), true);
+  assert.match(kept, /Coralie/);
+  const filled = finishPaymentLinkLetter({
+    lang: "en",
+    littleEmperors: true,
+    amount: "432,00 EUR",
+    body: "Dear team,\n\nIf you could send us the gross payment link for this reservation, we would be most grateful.\n\nWith our thanks,\n\nCoralie\nTravel Business Agency",
+  });
+  assert.match(filled, /gross amount of 432,00 EUR/);
+  assert.match(filled, /The gross amount of the reservation, as shown on the confirmation, is 432,00 EUR/);
+  assert.equal(filled.split(GROSS_PAYMENT_LINK_PS).length, 2);
+  assert.match(filled, /Coralie/);
+  const quiet = finishPaymentLinkLetter({
+    lang: "en",
+    littleEmperors: false,
+    amount: "900,00 EUR",
+    body: `Dear team,\n\nIf you could send us the gross payment link for this reservation, we would be most grateful.\n\n${GROSS_PAYMENT_LINK_PS}`,
+  });
+  assert.match(quiet, /900,00 EUR/);
+  assert.equal(quiet.includes("myLER"), false);
 });
 
 test("le plafond carte est le prix de l'hôtel plus 30 %", () => {
