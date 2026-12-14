@@ -5,6 +5,7 @@ import test from "node:test";
 import { fileURLToPath } from "node:url";
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { attachSearchFold } from "./attach-search";
+import { insertableRow } from "./insertable-row";
 import {
   changeBookingClient,
   matchingClientDuplicates,
@@ -25,8 +26,9 @@ const COMPANION = "66666666-6666-4666-8666-666666666666";
 
 type Row = Record<string, unknown>;
 
-function memory(seed: Record<string, Row[]>) {
+function memory(seed: Record<string, Row[]>, opts?: { failUpdate?: string }) {
   const tables: Record<string, Row[]> = {};
+  let failed = false;
   for (const [name, rows] of Object.entries(seed)) tables[name] = rows.map((row) => ({ ...row }));
   function from(table: string) {
     if (!tables[table]) tables[table] = [];
@@ -71,17 +73,33 @@ function memory(seed: Record<string, Row[]>) {
         return api;
       },
       maybeSingle() {
+        if (rejectUpdate()) return Promise.resolve({ data: null, error: { code: "23502", message: "boom" } });
         const rows = finish();
         return Promise.resolve({ data: rows[0] || null, error: null });
       },
       single() {
+        if (rejectGenerated()) return Promise.resolve({ data: null, error: { code: "428C9", message: "generated" } });
         const rows = finish();
         return Promise.resolve({ data: rows[0] || null, error: rows[0] ? null : { message: "none" } });
       },
-      then(resolve: (value: { data: Row[] | null; error: null }) => void) {
+      then(resolve: (value: { data: Row[] | null; error: { code?: string; message?: string } | null }) => void) {
+        if (rejectUpdate()) {
+          resolve({ data: null, error: { code: "23502", message: "boom" } });
+          return;
+        }
         resolve({ data: finish(), error: null });
       },
     };
+    function rejectGenerated() {
+      if (action !== "insert" || !inserted) return false;
+      const list = (Array.isArray(inserted) ? inserted : [inserted]).filter(Boolean) as Row[];
+      return list.some((row) => Object.prototype.hasOwnProperty.call(row, "search_text") || Object.prototype.hasOwnProperty.call(row, "list_text"));
+    }
+    function rejectUpdate() {
+      if (opts?.failUpdate !== table || action !== "update" || failed) return false;
+      failed = true;
+      return true;
+    }
     function matches(row: Row) {
       return filters.every((filter) => {
         if (filter.op === "eq") return row[filter.column] === filter.value;
@@ -484,6 +502,139 @@ test("un compagnon sans autre dossier est déplacé, avec sa pièce", async () =
   assert.equal(db.tables.crm_travel_documents.find((row) => row.id === "doc-dupin")?.customer_id, OTHER);
   assert.equal(db.tables.crm_travel_documents.find((row) => row.id === "doc-dupin")?.companion_id, DUPIN);
   assert.equal(db.tables.crm_booking_travelers[0]?.companion_id, DUPIN);
+});
+
+test("la copie d’un compagnon n’envoie pas search_text, et un échec annule tout", async () => {
+  assert.equal("search_text" in insertableRow({ id: "a", search_text: "noe flam", first_name: "Noe" }, { customer_id: "b" }), false);
+  const DUPIN = "88888888-8888-4888-8888-888888888888";
+  const OTHER_BOOK = "99999999-9999-4999-8999-999999999999";
+  const db = memory(
+    {
+      crm_customers: [person(OLD, "Macha", "Flam"), person(OTHER, "Manuel", "Flam")],
+      crm_bookings: [
+        booking({ reference: "TB-2026-0176", title: "Paris", billing_company_id: null, payer_kind: "personal" }),
+        booking({ id: OTHER_BOOK, customer_id: OLD, billing_customer_id: OLD, billing_company_id: null, payer_kind: "personal", reference: "TB-2026-0220" }),
+      ],
+      crm_booking_travelers: [
+        { id: "t-holder", booking_id: BOOK, is_account_holder: true, companion_id: null, first_name: "Macha", last_name: "Flam" },
+        { id: "t-noe", booking_id: BOOK, is_account_holder: false, companion_id: DUPIN, first_name: "Noe", last_name: "Flam" },
+        { id: "t-noe-other", booking_id: OTHER_BOOK, is_account_holder: false, companion_id: DUPIN, first_name: "Noe", last_name: "Flam" },
+      ],
+      crm_travel_companions: [
+        { id: DUPIN, customer_id: OLD, first_name: "Noe", last_name: "Flam", search_text: "noe flam" },
+      ],
+      crm_travel_documents: [{ id: "doc-noe", customer_id: OLD, companion_id: DUPIN, doc_type: "passport", number: "12AB34567", search_text: "secret" }],
+      crm_billing_companies: [],
+      crm_transactions: [{ id: "tx1", customer_id: OLD, booking_id: BOOK, billing_company_id: null }],
+      crm_revolut_transactions: [],
+      crm_stripe_transactions: [],
+      crm_pliant_transactions: [],
+      crm_pliant_cards: [],
+    },
+    { failUpdate: "crm_transactions" }
+  );
+  await assert.rejects(
+    () =>
+      changeBookingClient(db as unknown as SupabaseClient, {
+        reference: "TB-2026-0176",
+        customerId: OTHER,
+        confirmer: true,
+      }),
+    /n’a pas pu être rattaché|annulation/
+  );
+  assert.equal(db.tables.crm_bookings.find((row) => row.id === BOOK)?.customer_id, OLD);
+  assert.equal(db.tables.crm_transactions[0]?.customer_id, OLD);
+  assert.equal(db.tables.crm_travel_companions.filter((row) => row.customer_id === OTHER).length, 0);
+  assert.equal(db.tables.crm_booking_travelers.find((row) => row.id === "t-noe")?.companion_id, DUPIN);
+  assert.equal(db.tables.crm_travel_documents.filter((row) => row.customer_id === OTHER).length, 0);
+});
+
+test("la copie réutilise l’accompagnant déjà chez le nouveau titulaire", async () => {
+  const DUPIN = "88888888-8888-4888-8888-888888888888";
+  const ALREADY = "12121212-1212-4121-8121-121212121212";
+  const OTHER_BOOK = "99999999-9999-4999-8999-999999999999";
+  const db = memory({
+    crm_customers: [person(OLD, "Macha", "Flam"), person(OTHER, "Manuel", "Flam")],
+    crm_bookings: [
+      booking({ reference: "TB-2026-0220", billing_company_id: null, payer_kind: "personal" }),
+      booking({ id: OTHER_BOOK, customer_id: OLD, billing_customer_id: OLD, billing_company_id: null, payer_kind: "personal", reference: "TB-2026-0345" }),
+    ],
+    crm_booking_travelers: [
+      { id: "t-holder", booking_id: BOOK, is_account_holder: true, companion_id: null, first_name: "Macha", last_name: "Flam" },
+      { id: "t-noe", booking_id: BOOK, is_account_holder: false, companion_id: DUPIN, first_name: "Noe", last_name: "Flam" },
+      { id: "t-noe-other", booking_id: OTHER_BOOK, is_account_holder: false, companion_id: DUPIN, first_name: "Noe", last_name: "Flam" },
+    ],
+    crm_travel_companions: [
+      { id: DUPIN, customer_id: OLD, first_name: "Noe", last_name: "Flam", search_text: "noe flam" },
+      { id: ALREADY, customer_id: OTHER, first_name: "Noé", last_name: "Flam", relationship: "enfant" },
+    ],
+    crm_travel_documents: [
+      { id: "doc-old", customer_id: OLD, companion_id: DUPIN, doc_type: "passport", number: "12 AB 34567" },
+      { id: "doc-new", customer_id: OTHER, companion_id: ALREADY, doc_type: "passport", number: "12AB34567" },
+    ],
+    crm_billing_companies: [],
+    crm_transactions: [],
+    crm_revolut_transactions: [],
+    crm_stripe_transactions: [],
+    crm_pliant_transactions: [],
+    crm_pliant_cards: [],
+  });
+  await changeBookingClient(db as unknown as SupabaseClient, {
+    reference: "TB-2026-0220",
+    customerId: OTHER,
+    confirmer: true,
+  });
+  assert.equal(db.tables.crm_booking_travelers.find((row) => row.id === "t-noe")?.companion_id, ALREADY);
+  assert.equal(db.tables.crm_travel_companions.filter((row) => row.customer_id === OTHER && row.last_name === "Flam").length, 1);
+  assert.equal(db.tables.crm_travel_documents.filter((row) => row.companion_id === ALREADY).length, 1);
+});
+
+test("garder l’ancien titulaire en fait un accompagnant, sans le renommer", async () => {
+  const db = memory({
+    crm_customers: [person(OLD, "Macha", "Flam", { birth_date: "2016-04-02", sex: "F", nationality: "FR" }), person(OTHER, "Manuel", "Flam")],
+    crm_bookings: [booking({ reference: "TB-2026-0220", title: "Saint-Pierre des Corps", billing_company_id: null, payer_kind: "personal" })],
+    crm_booking_travelers: [
+      { id: "t-holder", booking_id: BOOK, is_account_holder: true, companion_id: null, first_name: "Macha", last_name: "Flam" },
+    ],
+    crm_travel_companions: [],
+    crm_travel_documents: [],
+    crm_billing_companies: [],
+    crm_transactions: [],
+    crm_revolut_transactions: [],
+    crm_stripe_transactions: [],
+    crm_pliant_transactions: [],
+    crm_pliant_cards: [],
+  });
+  const preview = await changeBookingClient(db as unknown as SupabaseClient, {
+    reference: "TB-2026-0220",
+    customerId: OTHER,
+    keepFormerTraveler: true,
+    lien: "enfant",
+  });
+  assert.equal(preview.applique, false);
+  assert.equal(preview.ancien_titulaire?.garde, true);
+  assert.equal(preview.ancien_titulaire?.lien, "enfant");
+  assert.match(preview.resume.join(" "), /n’est pas renommé/);
+  assert.equal(db.tables.crm_bookings[0].customer_id, OLD);
+  const done = await changeBookingClient(db as unknown as SupabaseClient, {
+    reference: "TB-2026-0220",
+    customerId: OTHER,
+    keepFormerTraveler: true,
+    lien: "enfant",
+    confirmer: true,
+  });
+  assert.equal(done.applique, true);
+  assert.equal(done.messages, false);
+  assert.equal(db.tables.crm_bookings[0].customer_id, OTHER);
+  const line = db.tables.crm_booking_travelers[0];
+  assert.equal(line.first_name, "Macha");
+  assert.equal(line.last_name, "Flam");
+  assert.equal(line.is_account_holder, false);
+  const companion = db.tables.crm_travel_companions.find((row) => row.customer_id === OTHER);
+  assert.equal(companion?.first_name, "Macha");
+  assert.equal(companion?.relationship, "enfant");
+  assert.equal(line.companion_id, companion?.id);
+  assert.equal(db.tables.crm_customers.find((row) => row.id === OTHER)?.first_name, "Manuel");
 });
 
 test("le même client est refusé, et rien n’invite", () => {

@@ -459,3 +459,84 @@ test("rattacher_fiche crée un accompagnateur, demande si un homonyme existe, et
   assert.notEqual(forced.compagnon_id, companionId);
   assert.equal(db.tables.crm_travel_companions.filter((row) => row.last_name === "Alman").length, 3);
 });
+
+test("renommer la ligne du titulaire renomme sa fiche et son passeport", async () => {
+  const db = seed();
+  db.tables.crm_travel_documents.push({
+    id: "pass-holder",
+    customer_id: CLIENT,
+    companion_id: null,
+    traveler_id: null,
+    booking_id: null,
+    doc_type: "passport",
+    first_name: "Camille",
+    number: "12AB34567",
+  });
+  const saved = await updateVoyageur(
+    { voyageur_id: HOLDER_TRAVELER, prenoms: "Camille Jeanne" },
+    db as unknown as SupabaseClient
+  );
+  assert.equal(saved.titulaire, true);
+  assert.equal(saved.notifie, false);
+  assert.equal(db.tables.crm_customers[0].first_name, "Camille Jeanne");
+  assert.equal(db.tables.crm_travel_documents[0].first_name, "Camille Jeanne");
+  assert.equal(JSON.stringify(saved).includes("12AB34567"), false);
+});
+
+test("détacher la ligne du titulaire la rattache à un accompagnant sans toucher la fiche", async () => {
+  const db = seed();
+  db.tables.crm_travel_documents.push(
+    {
+      id: "pass-holder",
+      customer_id: CLIENT,
+      companion_id: null,
+      traveler_id: null,
+      booking_id: null,
+      doc_type: "passport",
+      issuing_country: "FR",
+      first_name: "Camille",
+      number: "12AB34567",
+    },
+    {
+      id: "pass-comp",
+      customer_id: CLIENT,
+      companion_id: COMPANION,
+      traveler_id: null,
+      booking_id: null,
+      doc_type: "passport",
+      issuing_country: "FR",
+      first_name: "Victoria",
+      number: "99ZZ00000",
+    }
+  );
+  const saved = await updateVoyageur(
+    {
+      voyageur_id: HOLDER_TRAVELER,
+      detacher_titulaire: true,
+      compagnon_id: COMPANION,
+      prenoms: "Macha",
+      nom: "Flam",
+      lien: "enfant",
+    },
+    db as unknown as SupabaseClient
+  );
+  assert.equal(saved.titulaire, false);
+  assert.equal(saved.detache, true);
+  assert.equal(saved.fiche_titulaire, false);
+  assert.equal(saved.compagnon_id, COMPANION);
+  assert.equal(saved.notifie, false);
+  assert.equal(db.tables.crm_customers[0].first_name, "Camille");
+  assert.equal(db.tables.crm_customers[0].last_name, "Martin");
+  const holderPass = db.tables.crm_travel_documents.find((row) => row.id === "pass-holder");
+  const companionPass = db.tables.crm_travel_documents.find((row) => row.id === "pass-comp");
+  assert.equal(holderPass?.first_name, "Camille");
+  assert.equal(companionPass?.first_name, "Macha");
+  const line = db.tables.crm_booking_travelers.find((row) => row.id === HOLDER_TRAVELER);
+  assert.equal(line?.is_account_holder, false);
+  assert.equal(line?.companion_id, COMPANION);
+  assert.equal(line?.first_name, "Macha");
+  assert.equal(line?.last_name, "Flam");
+  assert.equal(db.tables.crm_travel_companions[0].relationship, "enfant");
+  assert.equal(JSON.stringify(saved).includes("12AB34567"), false);
+  assert.equal(JSON.stringify(saved).includes("99ZZ00000"), false);
+});

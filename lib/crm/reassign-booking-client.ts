@@ -2,6 +2,8 @@ import type { SupabaseClient } from "@supabase/supabase-js";
 import { attachSearchFold } from "@/lib/crm/attach-search";
 import { CUSTOMER_EMAIL_COPY, customerEmailError, normalizeCustomerEmail } from "@/lib/crm/customer-email";
 import { resolveBillingCustomerId } from "@/lib/crm/company-role";
+import { canonicalRelationship } from "@/lib/crm/identity";
+import { insertableRow } from "@/lib/crm/insertable-row";
 import { toE164 } from "@/lib/crm/phone";
 import { resolveFeesFollowStay } from "@/lib/crm/payer";
 import { customerFullName } from "@/lib/crm/types";
@@ -14,6 +16,10 @@ type Person = {
   id: string;
   first_name: string | null;
   last_name: string | null;
+  usage_name?: string | null;
+  birth_date?: string | null;
+  sex?: string | null;
+  nationality?: string | null;
   email: string | null;
   phone: string | null;
   company_name: string | null;
@@ -47,6 +53,10 @@ type TravelerRow = {
   companion_id: string | null;
   first_name: string | null;
   last_name: string | null;
+  usage_name?: string | null;
+  birth_date?: string | null;
+  sex?: string | null;
+  nationality?: string | null;
 };
 
 type LedgerRow = {
@@ -95,6 +105,9 @@ export type ChangeBookingClientInput = {
   customerId?: string | null;
   create?: ClientDraft | null;
   confirmer?: boolean;
+  /** Le voyageur qui était l’ancien titulaire n’est pas renommé : il devient accompagnant. */
+  keepFormerTraveler?: boolean;
+  lien?: string | null;
 };
 
 export type ReassignClientResult = {
@@ -121,6 +134,8 @@ export type ReassignClientResult = {
   doublons: DuplicateClient[];
   resume: string[];
   journal: { summary: string; diff: Record<string, unknown> };
+  /** Présent quand l’ancien titulaire reste voyageur, sans être renommé. */
+  ancien_titulaire: { garde: true; lien: string; nom: string; voyageurs: number } | null;
 };
 
 type DbError = { code?: string; message?: string } | null;
@@ -222,6 +237,22 @@ export type CompanionHandoff = {
   action: "holder" | "move" | "copy";
   dropCompanion: boolean;
 };
+
+function numberKey(value: unknown) {
+  return String(value || "").replace(/\s/g, "").toUpperCase();
+}
+
+function sameCompanionIdentity(left: Record<string, unknown>, right: Record<string, unknown>) {
+  const leftFirst = attachSearchFold(String(left.first_name || ""));
+  const rightFirst = attachSearchFold(String(right.first_name || ""));
+  const leftLast = attachSearchFold(String(left.last_name || ""));
+  const rightLast = attachSearchFold(String(right.last_name || ""));
+  if (!leftFirst || !leftLast || leftFirst !== rightFirst || leftLast !== rightLast) return false;
+  const leftBirth = String(left.birth_date || "").slice(0, 10);
+  const rightBirth = String(right.birth_date || "").slice(0, 10);
+  if (leftBirth && rightBirth && leftBirth !== rightBirth) return false;
+  return true;
+}
 
 function sameClientName(
   left: { first_name: string | null; last_name: string | null },
@@ -344,6 +375,19 @@ type PlanInput = {
   creation: boolean;
   duplicates: DuplicateClient[];
   companions?: CompanionUsage[];
+  keepFormerTraveler?: boolean;
+  lien?: string | null;
+};
+
+export type FormerHolderCompanion = {
+  travelerIds: string[];
+  first_name: string;
+  last_name: string;
+  usage_name: string | null;
+  birth_date: string | null;
+  sex: string | null;
+  nationality: string | null;
+  lien: string;
 };
 
 type MovePatch = { id: string; patch: Record<string, unknown> };
@@ -360,6 +404,7 @@ export type ReassignPlan = {
   pliantCards: MovePatch[];
   items: MovePatch[];
   companions: CompanionHandoff[];
+  formerHolder: FormerHolderCompanion | null;
 };
 
 export function planBookingClientChange(input: PlanInput): ReassignPlan {
@@ -396,13 +441,29 @@ export function planBookingClientChange(input: PlanInput): ReassignPlan {
 
   const travelers = input.travelers.filter((traveler) => travelerIsFormerClient(traveler, input.from));
   const companions = planCompanionHandoff(input.travelers, input.companions || [], input.to);
-  const travelerPatch = travelers.length
-    ? {
-        first_name: input.to.first_name || "",
-        last_name: input.to.last_name || "",
-        is_account_holder: true as const,
-      }
-    : null;
+  const keepFormer = input.keepFormerTraveler === true;
+  const travelerPatch =
+    travelers.length && !keepFormer
+      ? {
+          first_name: input.to.first_name || "",
+          last_name: input.to.last_name || "",
+          is_account_holder: true as const,
+        }
+      : null;
+  const lead = travelers.find((traveler) => traveler.is_account_holder) || travelers[0];
+  const formerHolder: FormerHolderCompanion | null =
+    keepFormer && lead && input.lien
+      ? {
+          travelerIds: travelers.map((traveler) => traveler.id),
+          first_name: lead.first_name || input.from.first_name || "",
+          last_name: lead.last_name || input.from.last_name || "",
+          usage_name: lead.usage_name || input.from.usage_name || null,
+          birth_date: lead.birth_date || input.from.birth_date || null,
+          sex: lead.sex || input.from.sex || null,
+          nationality: lead.nationality || input.from.nationality || null,
+          lien: input.lien,
+        }
+      : null;
 
   const bookingPatch: Record<string, unknown> = { customer_id: input.to.id };
   if (follows) {
@@ -499,7 +560,11 @@ export function planBookingClientChange(input: PlanInput): ReassignPlan {
       ? `Le dossier ${reference} « ${title} » passe de ${fromName} à ${toName}.`
       : `Le dossier ${reference} passe de ${fromName} à ${toName}.`,
     travelers.length
-      ? `${travelers.length} voyageur${travelers.length > 1 ? "s" : ""} coché${travelers.length > 1 ? "s" : ""} comme ${fromName} prend${travelers.length > 1 ? "nent" : ""} le nom de ${toName}.`
+      ? keepFormer
+        ? travelers.length > 1
+          ? `${travelers.length} voyageurs cochés comme ${fromName} ne sont pas renommés : ils deviennent accompagnants ${input.lien} de ${toName}.`
+          : `Le voyageur coché comme ${fromName} n’est pas renommé : il devient accompagnant ${input.lien} de ${toName}.`
+        : `${travelers.length} voyageur${travelers.length > 1 ? "s" : ""} coché${travelers.length > 1 ? "s" : ""} comme ${fromName} prend${travelers.length > 1 ? "nent" : ""} le nom de ${toName}.`
       : `Aucun voyageur n’était ${fromName} : la liste du séjour ne change pas.`,
     transactions.length
       ? `${transactions.length} écriture${transactions.length > 1 ? "s" : ""} du grand livre et du relevé suit le nouveau client.`
@@ -554,6 +619,14 @@ export function planBookingClientChange(input: PlanInput): ReassignPlan {
     doublons: input.duplicates,
     resume,
     journal,
+    ancien_titulaire: formerHolder
+      ? {
+          garde: true as const,
+          lien: formerHolder.lien,
+          nom: personName({ first_name: formerHolder.first_name, last_name: formerHolder.last_name }),
+          voyageurs: formerHolder.travelerIds.length,
+        }
+      : null,
   };
   return {
     result,
@@ -567,7 +640,23 @@ export function planBookingClientChange(input: PlanInput): ReassignPlan {
     pliantCards,
     items,
     companions,
+    formerHolder,
   };
+}
+
+async function loadTravelers(admin: SupabaseClient, bookingId: string) {
+  const full = await admin
+    .from("crm_booking_travelers")
+    .select("id, is_account_holder, companion_id, first_name, last_name, usage_name, birth_date, sex, nationality")
+    .eq("booking_id", bookingId);
+  if (!full.error) return (full.data || []) as TravelerRow[];
+  if (!soft(full.error)) throw new ReassignClientError("Lecture impossible.");
+  return readRows<TravelerRow>(
+    admin
+      .from("crm_booking_travelers")
+      .select("id, is_account_holder, companion_id, first_name, last_name")
+      .eq("booking_id", bookingId)
+  );
 }
 
 async function readRows<T>(query: PromiseLike<{ data: T[] | null; error: DbError }>) {
@@ -594,7 +683,7 @@ async function writeRow(admin: SupabaseClient, table: string, id: string, patch:
 }
 
 const PERSON =
-  "id, first_name, last_name, email, phone, company_name, company_role, billing_parent_id";
+  "id, first_name, last_name, usage_name, birth_date, sex, nationality, email, phone, company_name, company_role, billing_parent_id";
 
 async function loadPerson(admin: SupabaseClient, id: string) {
   if (!id) return null;
@@ -662,12 +751,7 @@ async function loadContext(
     usedElsewhere: links.some((link) => link.companion_id === row.id && stillOnFormer.has(link.booking_id)),
   }));
   const [travelers, transactions, revolutByBooking, pliantTx, pliantCards, items] = await Promise.all([
-    readRows<TravelerRow>(
-      admin
-        .from("crm_booking_travelers")
-        .select("id, is_account_holder, companion_id, first_name, last_name")
-        .eq("booking_id", booking.id)
-    ),
+    loadTravelers(admin, booking.id),
     readRows<LedgerRow>(
       admin.from("crm_transactions").select("id, customer_id, booking_id, billing_company_id").eq("booking_id", booking.id)
     ),
@@ -745,23 +829,51 @@ async function peopleForPlan(admin: SupabaseClient, booking: BookingRow, from: P
   return { payerBefore, payerAfter, companies: merged };
 }
 
-function withoutId(row: Record<string, unknown>) {
-  const copy = { ...row };
-  delete copy.id;
-  delete copy.created_at;
-  delete copy.updated_at;
-  return copy;
-}
+type Undo = () => Promise<void>;
 
-async function insertReturning(admin: SupabaseClient, table: string, row: Record<string, unknown>) {
-  const { data, error } = await admin.from(table).insert(row).select("*").single();
+async function insertReturning(
+  admin: SupabaseClient,
+  table: string,
+  row: Record<string, unknown>,
+  undos: Undo[]
+) {
+  const { data, error } = await admin.from(table).insert(insertableRow(row)).select("id").single();
   if (error || !data || typeof data !== "object" || !("id" in data) || !data.id) {
     throw new ReassignClientError("Le compagnon n’a pas pu suivre le nouveau client.");
   }
-  return data as Record<string, unknown> & { id: string };
+  const id = String(data.id);
+  undos.push(async () => {
+    const { error: undoError } = await admin.from(table).delete().eq("id", id);
+    if (undoError && !soft(undoError)) throw new ReassignClientError("L’annulation n’a pas abouti.");
+  });
+  return { id };
 }
 
-async function applyCompanionHandoff(admin: SupabaseClient, customerId: string, handoffs: CompanionHandoff[]) {
+async function trackedUpdate(
+  admin: SupabaseClient,
+  table: string,
+  id: string,
+  patch: Record<string, unknown>,
+  undos: Undo[]
+) {
+  const current = await readOne<Record<string, unknown>>(
+    admin.from(table).select("*").eq("id", id).maybeSingle(),
+    "Le dossier n’a pas pu être rattaché."
+  );
+  const previous: Record<string, unknown> = {};
+  for (const key of Object.keys(patch)) previous[key] = current ? current[key] : null;
+  await writeRow(admin, table, id, patch);
+  undos.push(async () => {
+    await writeRow(admin, table, id, previous);
+  });
+}
+
+async function applyCompanionHandoff(
+  admin: SupabaseClient,
+  customerId: string,
+  handoffs: CompanionHandoff[],
+  undos: Undo[]
+) {
   if (!customerId || !handoffs.length) return;
   for (const handoff of handoffs) {
     const companion = await readOne<Record<string, unknown> & { id: string }>(
@@ -773,68 +885,173 @@ async function applyCompanionHandoff(admin: SupabaseClient, customerId: string, 
       admin.from("crm_travel_documents").select("*").eq("companion_id", handoff.companionId)
     );
     if (handoff.action === "move") {
-      await writeRow(admin, "crm_travel_companions", handoff.companionId, { customer_id: customerId });
+      await trackedUpdate(admin, "crm_travel_companions", handoff.companionId, { customer_id: customerId }, undos);
       for (const document of documents) {
-        await writeRow(admin, "crm_travel_documents", document.id, { customer_id: customerId });
+        await trackedUpdate(admin, "crm_travel_documents", document.id, { customer_id: customerId }, undos);
       }
       continue;
     }
     if (handoff.action === "copy") {
-      const created = await insertReturning(admin, "crm_travel_companions", {
-        ...withoutId(companion),
-        customer_id: customerId,
-      });
-      await writeRow(admin, "crm_booking_travelers", handoff.travelerId, { companion_id: created.id });
+      const household = await readRows<Record<string, unknown> & { id: string }>(
+        admin.from("crm_travel_companions").select("id, first_name, last_name, birth_date").eq("customer_id", customerId)
+      );
+      const already = household.find((row) => sameCompanionIdentity(row, companion));
+      const createdId = already
+        ? already.id
+        : (
+            await insertReturning(
+              admin,
+              "crm_travel_companions",
+              { ...companion, customer_id: customerId },
+              undos
+            )
+          ).id;
+      await trackedUpdate(admin, "crm_booking_travelers", handoff.travelerId, { companion_id: createdId }, undos);
+      const present = already
+        ? await readRows<Record<string, unknown>>(
+            admin.from("crm_travel_documents").select("id, doc_type, number").eq("companion_id", createdId)
+          )
+        : [];
       for (const document of documents) {
-        await insertReturning(admin, "crm_travel_documents", {
-          ...withoutId(document),
-          customer_id: customerId,
-          companion_id: created.id,
-        });
+        const number = numberKey(document.number);
+        const type = String(document.doc_type || "");
+        if (number && present.some((row) => String(row.doc_type || "") === type && numberKey(row.number) === number)) {
+          continue;
+        }
+        await insertReturning(
+          admin,
+          "crm_travel_documents",
+          { ...document, customer_id: customerId, companion_id: createdId },
+          undos
+        );
       }
       continue;
     }
-    await writeRow(admin, "crm_booking_travelers", handoff.travelerId, {
-      companion_id: null,
-      is_account_holder: true,
-    });
+    await trackedUpdate(
+      admin,
+      "crm_booking_travelers",
+      handoff.travelerId,
+      { companion_id: null, is_account_holder: true },
+      undos
+    );
     if (handoff.dropCompanion) {
       for (const document of documents) {
-        await writeRow(admin, "crm_travel_documents", document.id, {
-          customer_id: customerId,
-          companion_id: null,
-          traveler_id: handoff.travelerId,
-        });
+        await trackedUpdate(
+          admin,
+          "crm_travel_documents",
+          document.id,
+          { customer_id: customerId, companion_id: null, traveler_id: handoff.travelerId },
+          undos
+        );
       }
       const { error } = await admin.from("crm_travel_companions").delete().eq("id", handoff.companionId);
       if (error && !soft(error)) throw new ReassignClientError("Le compagnon n’a pas pu suivre le nouveau client.");
+      const saved = companion;
+      undos.push(async () => {
+        const { error: undoError } = await admin
+          .from("crm_travel_companions")
+          .insert({ ...insertableRow(saved), id: saved.id });
+        if (undoError && !soft(undoError)) throw new ReassignClientError("L’annulation n’a pas abouti.");
+      });
       continue;
     }
     for (const document of documents) {
-      await insertReturning(admin, "crm_travel_documents", {
-        ...withoutId(document),
+      await insertReturning(
+        admin,
+        "crm_travel_documents",
+        { ...document, customer_id: customerId, companion_id: null, traveler_id: handoff.travelerId },
+        undos
+      );
+    }
+  }
+}
+
+async function applyFormerHolder(
+  admin: SupabaseClient,
+  customerId: string,
+  former: FormerHolderCompanion,
+  undos: Undo[]
+) {
+  const existing = await readRows<{ id: string; first_name: string | null; last_name: string | null; birth_date?: string | null; relationship?: string | null }>(
+    admin
+      .from("crm_travel_companions")
+      .select("id, first_name, last_name, birth_date, relationship")
+      .eq("customer_id", customerId)
+  );
+  const match = existing.find((row) => {
+    if (attachSearchFold(row.first_name) !== attachSearchFold(former.first_name)) return false;
+    if (attachSearchFold(row.last_name) !== attachSearchFold(former.last_name)) return false;
+    const left = String(row.birth_date || "").slice(0, 10);
+    const right = String(former.birth_date || "").slice(0, 10);
+    if (left && right && left !== right) return false;
+    return true;
+  });
+  let companionId = match?.id || "";
+  if (!companionId) {
+    const created = await insertReturning(
+      admin,
+      "crm_travel_companions",
+      {
         customer_id: customerId,
-        companion_id: null,
-        traveler_id: handoff.travelerId,
-      });
+        first_name: former.first_name,
+        last_name: former.last_name,
+        usage_name: former.usage_name,
+        birth_date: former.birth_date,
+        sex: former.sex,
+        nationality: former.nationality,
+        relationship: former.lien,
+      },
+      undos
+    );
+    companionId = created.id;
+  } else if ((match?.relationship || "") !== former.lien) {
+    await trackedUpdate(admin, "crm_travel_companions", companionId, { relationship: former.lien }, undos);
+  }
+  for (const id of former.travelerIds) {
+    await trackedUpdate(
+      admin,
+      "crm_booking_travelers",
+      id,
+      { companion_id: companionId, is_account_holder: false },
+      undos
+    );
+  }
+}
+
+async function rollback(undos: Undo[]) {
+  for (const undo of [...undos].reverse()) {
+    try {
+      await undo();
+    } catch (err) {
+      console.error("[reassign] annulation", err instanceof Error ? err.name : "error");
+      throw new ReassignClientError("L’écriture a échoué et l’annulation n’a pas abouti. Le dossier est à vérifier.");
     }
   }
 }
 
 async function applyPlan(admin: SupabaseClient, plan: ReassignPlan) {
-  await writeRow(admin, "crm_bookings", plan.result.dossier_id, plan.bookingPatch);
-  if (plan.travelerPatch) {
-    for (const id of plan.travelerIds) {
-      await writeRow(admin, "crm_booking_travelers", id, plan.travelerPatch);
+  const undos: Undo[] = [];
+  const customerId = String(plan.bookingPatch.customer_id || "");
+  try {
+    await applyCompanionHandoff(admin, customerId, plan.companions, undos);
+    if (plan.formerHolder) await applyFormerHolder(admin, customerId, plan.formerHolder, undos);
+    await trackedUpdate(admin, "crm_bookings", plan.result.dossier_id, plan.bookingPatch, undos);
+    if (plan.travelerPatch) {
+      for (const id of plan.travelerIds) {
+        await trackedUpdate(admin, "crm_booking_travelers", id, plan.travelerPatch, undos);
+      }
     }
+    for (const row of plan.transactions) await trackedUpdate(admin, "crm_transactions", row.id, row.patch, undos);
+    for (const row of plan.revolut) await trackedUpdate(admin, "crm_revolut_transactions", row.id, row.patch, undos);
+    for (const row of plan.stripe) await trackedUpdate(admin, "crm_stripe_transactions", row.id, row.patch, undos);
+    for (const row of plan.pliantTx) await trackedUpdate(admin, "crm_pliant_transactions", row.id, row.patch, undos);
+    for (const row of plan.pliantCards) await trackedUpdate(admin, "crm_pliant_cards", row.id, row.patch, undos);
+    for (const row of plan.items) await trackedUpdate(admin, "crm_booking_items", row.id, row.patch, undos);
+  } catch (err) {
+    await rollback(undos);
+    if (err instanceof ReassignClientError) throw err;
+    throw new ReassignClientError("Le dossier n’a pas pu être rattaché.");
   }
-  for (const row of plan.transactions) await writeRow(admin, "crm_transactions", row.id, row.patch);
-  for (const row of plan.revolut) await writeRow(admin, "crm_revolut_transactions", row.id, row.patch);
-  for (const row of plan.stripe) await writeRow(admin, "crm_stripe_transactions", row.id, row.patch);
-  for (const row of plan.pliantTx) await writeRow(admin, "crm_pliant_transactions", row.id, row.patch);
-  for (const row of plan.pliantCards) await writeRow(admin, "crm_pliant_cards", row.id, row.patch);
-  for (const row of plan.items) await writeRow(admin, "crm_booking_items", row.id, row.patch);
-  await applyCompanionHandoff(admin, String(plan.bookingPatch.customer_id || ""), plan.companions);
 }
 
 async function insertClient(admin: SupabaseClient, draft: PreparedClientDraft) {
@@ -937,6 +1154,13 @@ export async function changeBookingClient(
       { id: "nouvelle-societe", customer_id: "", company_name: draft.companyName, siret: null, sort_order: 0 },
     ];
   }
+  const keepFormer = input.keepFormerTraveler === true;
+  let lien: string | null = null;
+  if (keepFormer) {
+    const canonical = canonicalRelationship(input.lien);
+    if (!canonical) throw new ReassignClientError("Lien inconnu (conjoint, enfant, parent, famille, ami, autre).");
+    lien = canonical;
+  }
   const people = await peopleForPlan(admin, booking, from, to, companies);
   const context = await loadContext(admin, booking, from, to, people.companies);
   const plan = planBookingClientChange({
@@ -956,6 +1180,8 @@ export async function changeBookingClient(
     creation: Boolean(draft && !customerId),
     duplicates,
     companions: context.companions,
+    keepFormerTraveler: keepFormer,
+    lien,
   });
   if (input.confirmer !== true) return plan.result;
   if (!to.id) throw new ReassignClientError("Client introuvable.");

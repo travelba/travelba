@@ -56,6 +56,7 @@ import {
 import { corrigerFicheHotel, lireFicheHotel, poserPhotoHotel } from "@/lib/crm/hotel-enrich";
 import { enrichirHotel } from "@/lib/crm/hotel-web-run";
 import { ajouterAccompagnant } from "@/lib/crm/companion-write";
+import { ficheVersAccompagnant } from "@/lib/crm/fiche-vers-accompagnant";
 import { inviteClientAccess, setCompanyRole, updateCompanionIdentity, updateHolderProfile } from "@/lib/crm/mcp-account";
 import { creerSocietePartagee, gererSocietePartagee } from "@/lib/crm/shared-company-mcp";
 import { updateVoyageur } from "@/lib/crm/traveler-update";
@@ -182,7 +183,7 @@ import { societeDepense } from "@/lib/crm/mcp-expense-company";
 import { attachPostedCredit, payerKindFromInput } from "@/lib/crm/attach-credit";
 
 /** Plafond = nombre d’outils. Le relever dans le même changement qu’un outil nouveau. */
-export const MCP_TOOL_CAP = 188;
+export const MCP_TOOL_CAP = 189;
 
 async function attachCreditFromRegistry(args: Record<string, unknown>) {
   const id = [args.id, args.mouvement_id].find((value) => typeof value === "string" && value.trim());
@@ -1313,6 +1314,29 @@ export const MCP_TOOLS: ToolDef[] = [
     run: (args) => ajouterAccompagnant(args),
   },
   {
+    name: "fiche_vers_accompagnant",
+    write: true,
+    description:
+      "Transforme une fiche client en accompagnant d’une autre fiche. source_client_id est la fiche à verser, titulaire_id la fiche d’accueil, lien (conjoint, enfant, parent, famille, ami, autre). compagnon_id facultatif : un accompagnant déjà là, sans pièce, reçoit l’identité et les passeports au lieu d’un doublon. Un homonyme exact est reconnu. dry_run est vrai par défaut : aperçu, rien n’est écrit. L’écriture exige dry_run false et confirmer true. Les pièces d’identité (passeport, carte d’identité) et le scan sont copiés vers l’accompagnant, sans recopier le fichier s’il est déjà chez le titulaire. Un champ déjà rempli et différent n’est pas écrasé : il est cité. Les lignes voyageur du même nom, sur les séjours du titulaire, sont rattachées à cet accompagnant. La fiche source n’est pas supprimée (supprimer_client reste un appel à part). Refus si elle a encore un dossier, un encours, ou un grand livre non nul. Aucun message, aucune invitation. Le numéro de passeport n’est pas renvoyé, quatre caractères au plus.",
+    input: {
+      source_client_id: z.string().trim().max(80).describe("Fiche à verser en accompagnant"),
+      titulaire_id: z.string().trim().max(80).describe("Fiche qui accueille l’accompagnant"),
+      lien: z.string().trim().max(40).describe("conjoint, enfant, parent, famille, ami ou autre"),
+      compagnon_id: z
+        .string()
+        .trim()
+        .max(80)
+        .optional()
+        .describe("Accompagnant déjà sur la fiche d’accueil, à compléter. Sinon un homonyme exact est repris, ou un accompagnant est créé"),
+      dry_run: z
+        .boolean()
+        .optional()
+        .describe("true par défaut : aperçu, rien n’est écrit. false avec confirmer true pour écrire"),
+      confirmer: z.boolean().optional().describe("true pour écrire. Sans true, aperçu seulement"),
+    },
+    run: (args) => ficheVersAccompagnant(args),
+  },
+  {
     name: "definir_role_societe",
     write: true,
     description:
@@ -1567,7 +1591,7 @@ export const MCP_TOOLS: ToolDef[] = [
     name: "modifier_voyageur",
     write: true,
     description:
-      "Modifie un voyageur déjà sur le dossier, par voyageur_id (crm_booking_travelers, celui de fiche_dossier), même s’il n’est pas un compagnon de la fiche. Prénoms, nom, nom d’usage, date de naissance, lieu de naissance, sexe, nationalité, téléphone, e-mail, lien, fidélité. Le nom est recopié sur les cartes hôtel et vol où ce voyageur apparaît : les autres voyageurs, les clés, les sièges et les numéros de billet restent. pays_passeport choisit le livret (IL, FR). Un second pays ajoute un passeport, il ne remplace pas le premier. Plusieurs livrets : le numéro, la délivrance ou l’expiration exigent pays_passeport. Le numéro n’est pas renvoyé. rattacher_fiche true l’ajoute comme accompagnateur. Si un homonyme est déjà sur la fiche, ou si le nom est celui du titulaire, la réponse cite les compagnons et n’en crée pas : compagnon_id lie celui-là, nouveau true en crée un autre. Rien n’est fusionné tout seul. Ce n’est pas compagnon_id à la place de voyageur_id : ajouter_voyageur refuse un voyageur_id. L’e-mail d’un accompagnateur est un contact, il n’ouvre pas de compte. L’e-mail du titulaire ne change pas ici (mettre_a_jour_client). Sans compagnon, le téléphone, l’e-mail et la fidélité attendent rattacher_fiche. Aucun message.",
+      "Modifie un voyageur déjà sur le dossier, par voyageur_id (crm_booking_travelers, celui de fiche_dossier), même s’il n’est pas un compagnon de la fiche. Prénoms, nom, nom d’usage, date de naissance, lieu de naissance, sexe, nationalité, téléphone, e-mail, lien, fidélité. Le nom est recopié sur les cartes hôtel et vol où ce voyageur apparaît : les autres voyageurs, les clés, les sièges et les numéros de billet restent. pays_passeport choisit le livret (IL, FR). Un second pays ajoute un passeport, il ne remplace pas le premier. Plusieurs livrets : le numéro, la délivrance ou l’expiration exigent pays_passeport. Le numéro n’est pas renvoyé. rattacher_fiche true l’ajoute comme accompagnateur. Si un homonyme est déjà sur la fiche, ou si le nom est celui du titulaire, la réponse cite les compagnons et n’en crée pas : compagnon_id lie celui-là, nouveau true en crée un autre. Rien n’est fusionné tout seul. Ce n’est pas compagnon_id à la place de voyageur_id : ajouter_voyageur refuse un voyageur_id. L’e-mail d’un accompagnateur est un contact, il n’ouvre pas de compte. L’e-mail du titulaire ne change pas ici (mettre_a_jour_client). Sans compagnon, le téléphone, l’e-mail et la fidélité attendent rattacher_fiche. Si la ligne est le titulaire, la renommer renomme sa fiche et son passeport. detacher_titulaire true avec compagnon_id détache la ligne du titulaire et la rattache à cet accompagnant (déjà sur la fiche, ou créé par fiche_vers_accompagnant) : la fiche du titulaire et son passeport ne changent pas. Aucun message.",
     input: {
       voyageur_id: z.string().trim().describe("Identifiant du voyageur sur le séjour"),
       dossier_id: z.string().trim().max(80).optional().describe("Identifiant du dossier, pour vérifier"),
@@ -1603,6 +1627,10 @@ export const MCP_TOOLS: ToolDef[] = [
         .boolean()
         .optional()
         .describe("true : crée un accompagnateur même si un homonyme est déjà sur la fiche"),
+      detacher_titulaire: z
+        .boolean()
+        .optional()
+        .describe("true : la ligne n’est plus le titulaire. compagnon_id reçoit la ligne. La fiche du titulaire et son passeport ne changent pas"),
     },
     run: (args) => updateVoyageur(args),
   },
@@ -2963,7 +2991,7 @@ export const MCP_TOOLS: ToolDef[] = [
     write: true,
     selfJournal: true,
     description:
-      "Rattache un dossier à un autre client, comme Changer de client sur l’onglet Client. dossier_id ou reference. client_id choisit une fiche déjà là : pour un homonyme, prendre l’identifiant après chercher_clients (e-mail, téléphone, société, naissance, dossiers). Sans client_id, prenom et nom créent la fiche (e-mail, téléphone et société facultatifs), sans invitation. Sans confirmer, aperçu seulement : ce qui bouge, et les homonymes si une fiche est créée. confirmer true écrit. Le client du dossier change. Un voyageur coché qui était l’ancien client lui-même prend le nom du nouveau. Les écritures du grand livre et du relevé, et les paiements de ce dossier, suivent. Le payeur et la société suivent seulement s’ils venaient de l’ancien client. Le séjour Visible disparaît de l’ancien espace et apparaît dans le nouveau. Aucun e-mail, aucun WhatsApp.",
+      "Rattache un dossier à un autre client, comme Changer de client sur l’onglet Client. dossier_id ou reference. client_id choisit une fiche déjà là : pour un homonyme, prendre l’identifiant après chercher_clients (e-mail, téléphone, société, naissance, dossiers). Sans client_id, prenom et nom créent la fiche (e-mail, téléphone et société facultatifs), sans invitation. Sans confirmer, aperçu seulement : ce qui bouge, et les homonymes si une fiche est créée. confirmer true écrit, tout ou rien : si un accompagnant ne peut pas suivre, rien de ce geste ne reste. Le client du dossier change. Un voyageur coché qui était l’ancien client lui-même prend le nom du nouveau, sauf garder_ancien_titulaire true : il n’est pas renommé, il devient accompagnant du nouveau titulaire, avec lien (conjoint, enfant, parent, famille, ami, autre). Les compagnons du séjour suivent. Un compagnon encore sur un autre dossier de l’ancien client est copié, sans la colonne générée. Les écritures du grand livre et du relevé, et les paiements de ce dossier, suivent. Le payeur et la société suivent seulement s’ils venaient de l’ancien client. Le séjour Visible disparaît de l’ancien espace et apparaît dans le nouveau. Aucun e-mail, aucun WhatsApp.",
     input: {
       dossier_id: z.string().trim().max(80).optional().describe("Identifiant du dossier"),
       reference: z.string().trim().max(80).optional().describe("Référence TB-…"),
@@ -2974,6 +3002,16 @@ export const MCP_TOOLS: ToolDef[] = [
       telephone: z.string().trim().max(40).optional().describe("Téléphone facultatif"),
       societe: z.string().trim().max(200).optional().describe("Raison sociale facultative"),
       confirmer: z.boolean().optional().describe("Vrai : rattache. Omis ou faux : aperçu seulement"),
+      garder_ancien_titulaire: z
+        .boolean()
+        .optional()
+        .describe("true : le voyageur qui était l’ancien titulaire n’est pas renommé. Il devient accompagnant. lien est obligatoire"),
+      lien: z
+        .string()
+        .trim()
+        .max(40)
+        .optional()
+        .describe("Lien de l’ancien titulaire devenu accompagnant : conjoint, enfant, parent, famille, ami, autre"),
     },
     run: async (args) => {
       const { createServiceClient } = await import("@/lib/supabase/admin");
@@ -2987,6 +3025,8 @@ export const MCP_TOOLS: ToolDef[] = [
           customerId: str(args, "client_id") || "",
           create: prenom || nom ? { firstName: prenom || "", lastName: nom || "", email: str(args, "email"), phone: str(args, "telephone"), companyName: str(args, "societe") } : null,
           confirmer: args.confirmer === true,
+          keepFormerTraveler: args.garder_ancien_titulaire === true,
+          lien: str(args, "lien") || null,
         });
         if (result.applique) {
           const staff = currentMcpAccess().staff;

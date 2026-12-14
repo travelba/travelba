@@ -179,11 +179,12 @@ export async function updateVoyageur(input: Record<string, unknown>, admin?: Adm
   const booklet = concierge ? null : passportFields(input);
   const askedCompanion = optionalId(input.compagnon_id, "Compagnon");
   const nouveau = input.nouveau === true;
-  const rattacher = input.rattacher_fiche === true || nouveau || Boolean(askedCompanion);
+  const detacher = input.detacher_titulaire === true;
+  const rattacher = !detacher && (input.rattacher_fiche === true || nouveau || Boolean(askedCompanion));
   if (program && !loyaltyNumber) throw new McpWriteError("Indiquez le numéro du programme.");
   if (!program && loyaltyNumber) throw new McpWriteError("Indiquez le programme.");
   const ficheFields = [phone, email, relationship, program].some(Boolean);
-  const touched = [phone, email, birth, sex, nationality, prenoms, nom, usage, place, relationship, program, booklet, rattacher].some(
+  const touched = [phone, email, birth, sex, nationality, prenoms, nom, usage, place, relationship, program, booklet, rattacher, detacher].some(
     Boolean
   );
   if (!touched) throw new McpWriteError("Indiquez ce qu’il faut modifier.");
@@ -208,16 +209,23 @@ export async function updateVoyageur(input: Record<string, unknown>, admin?: Adm
   }
 
   const holder = traveler.is_account_holder;
-  if (holder && email) {
+  if (detacher && !holder) throw new McpWriteError("Ce voyageur n’est pas le titulaire du dossier.");
+  if (detacher && !askedCompanion) throw new McpWriteError("Indiquez le compagnon qui reprend cette ligne.");
+  if (holder && !detacher && email) {
     throw new McpWriteError("L’e-mail du titulaire se modifie avec mettre_a_jour_client.");
   }
   if (holder && rattacher) throw new McpWriteError("Le titulaire est déjà sur la fiche.");
 
-  const person = holder
-    ? await loadHolder(db, booking.customer_id)
-    : traveler.companion_id
-      ? await loadCompanion(db, traveler.companion_id, booking.customer_id)
-      : stayPerson(traveler);
+  const detachedCompanion = detacher ? await loadCompanion(db, askedCompanion, booking.customer_id) : null;
+  if (detacher && !detachedCompanion) throw new McpWriteError("Ce compagnon n’est pas sur la fiche du client.");
+
+  const person = detacher
+    ? detachedCompanion
+    : holder
+      ? await loadHolder(db, booking.customer_id)
+      : traveler.companion_id
+        ? await loadCompanion(db, traveler.companion_id, booking.customer_id)
+        : stayPerson(traveler);
   if (!person) throw new McpWriteError("Ce voyageur n’est pas sur la fiche du client.");
   const onFiche = holder || Boolean(traveler.companion_id);
   if (!onFiche && ficheFields && !rattacher) {
@@ -267,7 +275,7 @@ export async function updateVoyageur(input: Record<string, unknown>, admin?: Adm
     champs.push("nom_usage");
   }
   if (place) champs.push("lieu_naissance");
-  if (!holder && relationship) {
+  if ((!holder || detacher) && relationship) {
     patch.relationship = relationship;
     champs.push("lien");
   }
@@ -284,27 +292,38 @@ export async function updateVoyageur(input: Record<string, unknown>, admin?: Adm
   const nextFirst = prenoms || person.first_name || traveler.first_name;
   const nextLast = nom || person.last_name || traveler.last_name;
   let wrote = false;
-  if (onFiche && Object.keys(patch).length) {
+  if (onFiche && Object.keys(patch).length && !detacher) {
     const table = holder ? "crm_customers" : "crm_travel_companions";
     const { error } = await db.from(table).update(patch).eq("id", person.id);
     if (error) throw new McpWriteError("Voyageur non modifié.");
     wrote = true;
   }
+  if (detacher && detachedCompanion && Object.keys(patch).length) {
+    const { error } = await db.from("crm_travel_companions").update(patch).eq("id", detachedCompanion.id).eq("customer_id", booking.customer_id);
+    if (error) throw new McpWriteError("Voyageur non modifié.");
+    wrote = true;
+  }
   const stayPatch = stayIdentityPatch(patch, place, loaded.identityColumns);
-  if (prenoms || nom || Object.keys(stayPatch).length) {
+  const linkPatch: Record<string, unknown> = detacher
+    ? { companion_id: askedCompanion, is_account_holder: false }
+    : {};
+  if (prenoms || nom || Object.keys(stayPatch).length || detacher) {
     const namePatch: Record<string, unknown> = {};
     if (prenoms) namePatch.first_name = prenoms;
     if (nom) namePatch.last_name = nom;
-    const saved = await writeTraveler(db, traveler.id, { ...namePatch, ...stayPatch }, loaded.identityColumns);
+    const saved = await writeTraveler(db, traveler.id, { ...namePatch, ...stayPatch, ...linkPatch }, loaded.identityColumns);
     wrote = wrote || saved;
   }
 
+  const passportTraveler = detacher
+    ? { ...traveler, companion_id: askedCompanion, is_account_holder: false }
+    : traveler;
   const passports = await loadPassports(db, booking.customer_id);
-  const mine = passports.filter((row) => passportBelongs(row, traveler, holder));
+  const mine = passports.filter((row) => passportBelongs(row, passportTraveler, holder && !detacher));
   let passportWrote = await syncPassports(db, {
     customerId: booking.customer_id,
-    traveler,
-    holder,
+    traveler: passportTraveler,
+    holder: holder && !detacher,
     mine,
     prenoms,
     nom,
@@ -324,7 +343,7 @@ export async function updateVoyageur(input: Record<string, unknown>, admin?: Adm
   ) {
     await insertTravelDocument(db, {
       customerId: booking.customer_id,
-      companionId: holder ? null : traveler.companion_id,
+      companionId: holder && !detacher ? null : passportTraveler.companion_id,
       bookingId: traveler.booking_id,
       travelerId: traveler.id,
       docType: "passport",
@@ -352,7 +371,7 @@ export async function updateVoyageur(input: Record<string, unknown>, admin?: Adm
     if (cartes) wrote = true;
   }
 
-  let compagnonId = holder ? null : traveler.companion_id;
+  let compagnonId = detacher ? askedCompanion : holder ? null : traveler.companion_id;
   let rattache = Boolean(compagnonId);
   let deja = false;
   let aConfirmer = false;
@@ -430,7 +449,8 @@ export async function updateVoyageur(input: Record<string, unknown>, admin?: Adm
   return {
     voyageur_id: traveler.id,
     compagnon_id: compagnonId,
-    titulaire: holder,
+    titulaire: holder && !detacher,
+    ...(detacher ? { detache: true, fiche_titulaire: false } : {}),
     client_id: booking.customer_id,
     dossier_id: booking.id,
     reference: booking.reference,
