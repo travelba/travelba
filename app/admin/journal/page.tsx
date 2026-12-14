@@ -4,16 +4,32 @@ import { staffAllows, requirePermissionPage } from "@/lib/crm/agency-guard";
 import {
   JOURNAL_ACTIONS,
   JOURNAL_ENTITIES,
+  STRIPE_SYSTEM_ACTOR,
   journalActorName,
+  journalDiffLines,
   journalRowsMatch,
   type JournalAction,
   type JournalEntity,
 } from "@/lib/crm/agency-journal";
+import type { ActivityRole } from "@/lib/crm/activity-story";
 import { isUuid } from "@/lib/crm/ids";
 import { loadTicketDuplicateAlerts } from "@/lib/crm/ticket-duplicate-alerts";
 import { createServiceClient } from "@/lib/supabase/admin";
 
 export const metadata = { title: "Journal" };
+
+function staffJournalRole(role: string | null | undefined): ActivityRole {
+  if (role === "partner") return "partenaire";
+  if (role === "systeme" || role === "system") return "système";
+  return "agent";
+}
+
+function entityHref(entity: string, id: string | null) {
+  if (!id) return null;
+  if (entity === "dossier" || entity === "booking") return `/admin/reservations/${id}`;
+  if (entity === "client") return `/admin/clients/${id}`;
+  return null;
+}
 
 function pick(params: Record<string, string | string[] | undefined>, key: string) {
   const value = params[key];
@@ -35,16 +51,18 @@ export default async function JournalPage({
     action: pick(params, "action"),
   };
   const admin = createServiceClient({ allowPreview: true });
-  const { data: people } = await admin.from("crm_staff").select("id, full_name").order("full_name");
-  const agents = ((people || []) as { id: string; full_name: string | null }[]).map((row) => ({
+  const { data: people } = await admin.from("crm_staff").select("id, full_name, role").order("full_name");
+  const agents = ((people || []) as { id: string; full_name: string | null; role?: string | null }[]).map((row) => ({
     id: row.id,
     name: row.full_name || "Agence",
+    role: staffJournalRole(row.role),
   }));
   const names = new Map(agents.map((agent) => [agent.id, agent.name]));
+  const roles = new Map(agents.map((agent) => [agent.id, agent.role]));
 
   let query = admin
     .from("crm_agency_journal")
-    .select("seq, occurred_at, staff_id, action, entity_type, entity_id, summary, canonical, prev_hash, row_hash")
+    .select("seq, occurred_at, staff_id, action, entity_type, entity_id, summary, diff, canonical, prev_hash, row_hash")
     .order("seq", { ascending: false })
     .limit(200);
   if (filters.agent && isUuid(filters.agent)) query = query.eq("staff_id", filters.agent);
@@ -64,6 +82,7 @@ export default async function JournalPage({
         entity_type: JournalEntity;
         entity_id: string | null;
         summary: string;
+        diff?: unknown;
         canonical: string;
         prev_hash: string | null;
         row_hash: string;
@@ -76,6 +95,13 @@ export default async function JournalPage({
     entity_type: row.entity_type,
     entity_id: row.entity_id,
     summary: row.summary,
+    role: row.staff_id ? roles.get(row.staff_id) || "agent" : journalActorName(null, "", row.summary) === STRIPE_SYSTEM_ACTOR ? "système" : "agent",
+    changes: journalDiffLines(row.diff).map((line) => ({
+      field: line.label,
+      before: line.before || "—",
+      after: line.after,
+    })),
+    href: entityHref(row.entity_type, row.entity_id),
   }));
   const chainIntact = stored.length ? await journalRowsMatch([...stored].reverse()) : null;
   let alerts: JournalAlert[] = [];

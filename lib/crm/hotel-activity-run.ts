@@ -1,5 +1,6 @@
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { orSearchFilter, searchPattern } from "./admin-list";
+import { activityDevice, type ActivityContext } from "./activity-story";
 import { addIsoDays } from "./dates";
 import { recordCustomerActivity } from "./customer-activity";
 import { parisCalendarDay } from "./client-activity-feed";
@@ -21,17 +22,45 @@ export async function recordHotelClientActivity(input: {
   authUserId: string;
   gesture: HotelGesture;
   mode: HotelActivityMode;
+  userAgent?: string | null;
 }) {
   const described = describeHotelGesture(input.gesture, input.mode);
   if (!described) return;
-  await recordCustomerActivity({
-    customerId: input.customerId,
-    authUserId: input.authUserId,
-    action: described.action,
-    summary: described.summary,
-    detail: described.detail,
-    path: "/mon-compte/hotels",
-  });
+  let userAgent = input.userAgent;
+  if (userAgent == null) {
+    try {
+      const { headers } = await import("next/headers");
+      userAgent = (await headers()).get("user-agent");
+    } catch {
+      userAgent = null;
+    }
+  }
+  const gesture = input.gesture;
+  const context: ActivityContext = {
+    role: "client",
+    surface: "espace_client",
+    device: activityDevice(userAgent),
+    search:
+      gesture.kind === "search"
+        ? { term: gesture.destination, count: gesture.count }
+        : null,
+  };
+  const write = () =>
+    recordCustomerActivity({
+      customerId: input.customerId,
+      authUserId: input.authUserId,
+      action: described.action,
+      summary: described.summary,
+      detail: described.detail,
+      path: "/mon-compte/hotels",
+      context,
+    });
+  try {
+    const { after } = await import("next/server");
+    after(() => write());
+  } catch {
+    await write();
+  }
 }
 
 export async function lireRecherchesHotels(

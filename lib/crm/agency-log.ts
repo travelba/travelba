@@ -16,6 +16,7 @@ import {
   refundAlert,
   type AlertKind,
 } from "@/lib/crm/agency-access";
+import { hashJournalIp } from "@/lib/crm/activity-story";
 import {
   journalCanonical,
   maskJournalTree,
@@ -79,7 +80,7 @@ export async function recordAgencyJournal(entry: AgencyJournalInput) {
       entity_id: entry.entityId ?? null,
       summary,
       diff,
-      ip: entry.ip ?? null,
+      ip: hashJournalIp(entry.ip),
       user_agent: entry.userAgent ? entry.userAgent.slice(0, 300) : null,
       path: entry.path ?? null,
       canonical,

@@ -22,9 +22,14 @@ export type ClientActivityEvent = {
   id: string;
   time: string;
   text: string;
+  /** Phrase stockée, avant la reformulation du journal. */
+  summary: string;
   detail: string | null;
   action: string;
   path: string | null;
+  bookingId: string | null;
+  bookingHref: string | null;
+  bookingLabel: string | null;
 };
 
 export type ClientActivityDossier = {
@@ -269,25 +274,37 @@ export function buildClientActivityFeed(input: {
         last_name: customer.last_name || "",
       });
       const events: ClientActivityEvent[] = [
-        ...logins.map((login) => ({
-          id: `login-${login.id}`,
-          at: login.created_at,
-          time: parisClock(login.created_at),
-          text: `Connexion · ${loginMethodLabel(login.method)}`,
-          detail: null as string | null,
-          action: "login",
-          path: null as string | null,
-        })),
+        ...logins.map((login) => {
+          const text = `Connexion · ${loginMethodLabel(login.method)}`;
+          return {
+            id: `login-${login.id}`,
+            at: login.created_at,
+            time: parisClock(login.created_at),
+            text,
+            summary: text,
+            detail: null as string | null,
+            action: "login",
+            path: null as string | null,
+            bookingId: null as string | null,
+            bookingHref: null as string | null,
+            bookingLabel: null as string | null,
+          };
+        }),
         ...activity.map((event) => {
           const summary = event.summary.replace(/\s+/g, " ").trim();
+          const booking = event.booking_id ? bookings.get(event.booking_id) : undefined;
           return {
             id: `act-${event.id}`,
             at: event.created_at,
             time: parisClock(event.created_at),
             text: isHotelClientActivity(event) ? hotelActivitySentence(name, summary) : summary,
+            summary,
             detail: tidyDetail(event.detail),
             action: event.action,
             path: event.path || null,
+            bookingId: event.booking_id || null,
+            bookingHref: booking ? `/admin/reservations/${booking.id}` : null,
+            bookingLabel: booking ? stayMention(booking.reference, booking.title, booking.destination) : null,
           };
         }),
       ]
@@ -296,9 +313,13 @@ export function buildClientActivityFeed(input: {
           id: event.id,
           time: event.time,
           text: event.text,
+          summary: event.summary,
           detail: event.detail,
           action: event.action,
           path: event.path,
+          bookingId: event.bookingId,
+          bookingHref: event.bookingHref,
+          bookingLabel: event.bookingLabel,
         }));
 
       built.push({
