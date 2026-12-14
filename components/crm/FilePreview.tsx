@@ -23,7 +23,7 @@ function accessOf(file: FilePreviewModel) {
 
 function openHref(file: FilePreviewModel) {
   if (file.href) return file.href;
-  return file.path ? fileInlineHref(file.path, accessOf(file)) : "";
+  return file.path ? fileInlineHref(file.path, file.fileName, accessOf(file)) : "";
 }
 
 function saveHref(file: FilePreviewModel) {

@@ -18,9 +18,10 @@ export function fileDownloadHref(path: string, name?: string | null, access?: Fi
   return `/api/files?${params.toString()}`;
 }
 
-/** Aperçu servi par l’app, sans redirection vers l’URL signée. */
-export function fileInlineHref(path: string, access?: FileAccess) {
+/** Aperçu servi par l’app, sans redirection vers l’URL signée. Le nom suit, comme au téléchargement. */
+export function fileInlineHref(path: string, name?: string | null, access?: FileAccess) {
   const params = new URLSearchParams({ path, inline: "1" });
+  if (name?.trim()) params.set("name", name.trim());
   withAccess(params, access);
   return `/api/files?${params.toString()}`;
 }

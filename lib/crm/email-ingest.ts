@@ -1,6 +1,7 @@
 import "server-only";
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { createServiceClient } from "@/lib/supabase/admin";
+import { resolveStoredMime } from "@/lib/crm/file-mime";
 import {
   currentHistoryId,
   gmailConfigured,
@@ -756,8 +757,9 @@ async function storeAttachment(
   bytes: Uint8Array
 ): Promise<EmailIngestAttachment> {
   const path = `email-ingest/${rowId}/${Date.now()}-${safeFileName(name)}`;
-  await uploadCrmFile(path, Buffer.from(bytes), mime, { upsert: true });
-  return { name, path, mime_type: mime };
+  const stored = resolveStoredMime(mime, name);
+  await uploadCrmFile(path, Buffer.from(bytes), stored, { upsert: true });
+  return { name, path, mime_type: stored };
 }
 
 /** Texte du mail et des PDF. Les images n’y entrent pas. */
@@ -894,7 +896,7 @@ export async function processEmailIngestRow(
     const saved = await storeAttachment(row.id, att.filename, att.mimeType, bytes);
     stored.push(saved);
     if (nested) pushUnfolded(att.filename, bytes);
-    else prepared.push({ name: att.filename, type: att.mimeType, bytes });
+    else prepared.push({ name: att.filename, type: saved.mime_type, bytes });
     count += 1;
   }
   if (skippedImages) {
@@ -1280,7 +1282,7 @@ export async function loadEmailIngestFiles(
       const { bytes, contentType } = await downloadCrmFile(att.path);
       files.push(
         new File([Buffer.from(bytes)], att.name, {
-          type: att.mime_type || contentType,
+          type: resolveStoredMime(att.mime_type || contentType, att.name, att.path),
         })
       );
     } catch {

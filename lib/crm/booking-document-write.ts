@@ -1,5 +1,6 @@
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { dbErrorMessage, type DbErrorLike } from "@/lib/crm/db-error";
+import { resolveStoredMime } from "@/lib/crm/file-mime";
 import { removeCrmFiles, safeFileName, uploadCrmFile } from "@/lib/crm/files";
 import { isUuid } from "@/lib/crm/ids";
 import { missingDbColumn } from "@/lib/crm/optional-column";
@@ -155,7 +156,7 @@ export async function attachBookingDocument(
     if (!item) return { error: "Carte introuvable", status: 404 };
   }
   const path = `bookings/${input.bookingId}/${Date.now()}-${safeFileName(input.file.name)}`;
-  const mime = wallet ? wallet.mime : input.file.type || "application/octet-stream";
+  const mime = wallet ? wallet.mime : resolveStoredMime(input.file.type, input.file.name);
   await (input.upload ?? uploadCrmFile)(path, input.file.bytes, mime);
   const { data, error } = await insertBookingDocument(supabase, {
     booking_id: input.bookingId,

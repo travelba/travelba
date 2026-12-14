@@ -42,6 +42,9 @@ describe("dépôt des pièces", () => {
       true
     );
     assert.equal(bookingDocumentKind("e-ticket.pdf", "application/pdf"), "pdf");
+    assert.equal(bookingDocumentKind("FactureAirFrance11122026.pdf", "application/octet-stream"), "pdf");
+    assert.equal(bookingDocumentKind("FactureAirFrance11122026.pdf", "image/jpeg"), "pdf");
+    assert.equal(bookingDocumentKind("photo.jpg", "application/octet-stream"), "image");
     assert.equal(bookingDocumentKind("carte.pkpass", "application/vnd.apple.pkpass"), "carte d'embarquement");
     assert.equal(bookingDocumentKind("carte.pkpass", "application/octet-stream"), "carte d'embarquement");
   });
