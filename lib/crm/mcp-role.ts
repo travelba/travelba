@@ -90,6 +90,7 @@ export const MCP_TOOL_GATES: Record<string, McpToolGate> = {
   ajouter_accueil_vip: "edit_dossiers",
   classer_courrier_hotel: "edit_dossiers",
   deplacer_courrier_hotel: "edit_dossiers",
+  relire_liens_paiement: "edit_dossiers",
   enregistrement_en_ligne: "edit_dossiers",
   envoyer_releve: "message_client",
   preparer_facture_mb3m: "edit_finances",

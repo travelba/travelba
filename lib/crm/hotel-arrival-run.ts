@@ -4,6 +4,7 @@ import { hotelCardBookingStatus } from "./dossier-status";
 import { pliantCardCaption, pliantCardNomination, pliantDesignation } from "./eta-il-fee";
 import { gmailConfigured, searchInbox } from "./gmail";
 import { hotelContact, leHotelIdFromItem } from "./hotel-contact";
+import { redactPaymentUrlsInText } from "./payment-url";
 import { hotelDisplayName } from "./carnet";
 import { holidaysFor } from "./holidays";
 import {
@@ -761,7 +762,7 @@ export async function runHotelArrivals(admin: Admin, deps: ArrivalDeps = {}, onl
       });
       acted += steps;
     } catch (error) {
-      console.error("[hotel-arrival]", arrival.id, error instanceof Error ? error.message : "échec");
+      console.error("[hotel-arrival]", arrival.id, redactPaymentUrlsInText(error instanceof Error ? error.message : "échec"));
     }
   }
   return { acted, watched: arrivals.size };

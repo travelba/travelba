@@ -199,7 +199,7 @@ test("l’accusé Phu Quoc règle ce fil, pas celui de Saigon", () => {
   );
   assert.equal(lines.some((line) => line.title.includes("Phu Quoc")), false);
   assert.equal(lines.some((line) => line.title.includes("Saigon")), true);
-  assert.equal(lines.find((line) => line.title.includes("Saigon"))?.replyLabel, "Réponse à traiter");
+  assert.equal(lines.find((line) => line.title.includes("Saigon"))?.replyLabel, "Réponse reçue, lien introuvable");
 });
 
 test("le lien de paiement sort s’il est payé, et le dit s’il ne l’est pas", () => {
@@ -522,7 +522,7 @@ test("confirmation, annulation, paiement dit et séjour passé sortent le courri
     true,
     now
   );
-  assert.equal(linkStillOpen[0]?.replyLabel, "Réponse à traiter");
+  assert.equal(linkStillOpen[0]?.replyLabel, "Réponse reçue, lien introuvable");
   const fresh = dashboardCourriers(
     [
       courrier({

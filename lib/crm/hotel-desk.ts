@@ -1,6 +1,8 @@
 import { redactCardLinks } from "./card-link-text";
 import { detailList, hotelCityLine, hotelDisplayName, hotelRooms, itemClock, nightsBetween } from "./carnet";
 import { hotelContact, leHotelIdFromItem, type HotelContact } from "./hotel-contact";
+import { PAYMENT_LINK_MISSING, paymentReplyLabel } from "./hotel-payment-link";
+import { isPaymentUrl } from "./payment-url";
 import {
   bookedViaLittleEmperors,
   businessDaysBefore,
@@ -184,9 +186,7 @@ export function hotelReplyForDesk(text: string) {
 /** Lien de paiement ou d’autorisation présent dans la réponse. Pas le site de l’hôtel. */
 export function hotelReplyLink(text: string) {
   const url = paymentUrlFromText(text);
-  if (!url || !/pay|payment|checkout|invoice|secure|adyen|stripe|worldpay|pci|reglement|paiement|authoriz/i.test(url)) {
-    return null;
-  }
+  if (!url || !isPaymentUrl(url)) return null;
   return url;
 }
 
@@ -1316,8 +1316,9 @@ export function hotelLetterMark(status: HotelDeskStatus): HotelLetterMark {
   return "open";
 }
 
-export function hotelLetterCaption(status: HotelDeskStatus) {
+export function hotelLetterCaption(status: HotelDeskStatus, missingPaymentLink = false) {
   if (status === "skipped") return "Pas besoin";
+  if (status === "replied" && missingPaymentLink) return PAYMENT_LINK_MISSING;
   if (status === "replied") return "Répondu";
   if (status === "follow_up") return "Envoyé · à relancer";
   if (status === "sent") return "Envoyé";
@@ -1337,38 +1338,63 @@ function frenchJoin(labels: string[]) {
   return `${labels.slice(0, -1).join(", ")} et ${labels[labels.length - 1]}`;
 }
 
+type PaymentLinkHint = {
+  requestId?: string | null;
+  direction: string;
+  link: string | null;
+  body: string;
+  countsAsReply?: boolean;
+};
+
+function paymentLinkMissingFor(
+  request: { id?: string; kind: string; status: string; reply_body?: string | null },
+  hints?: PaymentLinkHint[]
+) {
+  if (!hints || request.kind !== "payment_link" || request.status !== "replied") return false;
+  const tied = hints.filter((hint) => hint.requestId && hint.requestId === request.id && hint.direction === "in" && hint.countsAsReply !== false);
+  if (tied.some((hint) => (hint.link || "").trim() || hotelReplyLink(hint.body || ""))) return false;
+  if (tied.length) return true;
+  return !hotelReplyLink(request.reply_body || "");
+}
+
 /** Les courriers attendus d'un hôtel, dans l'ordre du bureau. */
 export function hotelStayChecklist(
   itemId: string,
-  requests: Pick<CrmHotelRequest, "booking_item_id" | "kind" | "status">[]
+  requests: (Pick<CrmHotelRequest, "booking_item_id" | "kind" | "status"> & { id?: string; reply_body?: string | null })[],
+  hints?: PaymentLinkHint[]
 ) {
   const mine = requests.filter((row) => row.booking_item_id === itemId);
   const lines: HotelChecklistLine[] = HOTEL_DESK_KINDS.flatMap((kind) => {
     const row = mine.find((item) => item.kind === kind);
     if (!row) return [];
+    const missing = paymentLinkMissingFor(row, hints);
     return [
       {
         kind,
         title: HOTEL_DESK_LABELS[kind],
         mark: hotelLetterMark(row.status),
-        caption: hotelLetterCaption(row.status),
+        caption: hotelLetterCaption(row.status, missing),
       },
     ];
   });
   const openTitles = lines.filter((line) => line.mark === "open").map((line) => line.title);
   const relanceTitles = lines.filter((line) => line.caption.includes("relancer")).map((line) => line.title);
+  const missingLink = lines.some((line) => line.caption === PAYMENT_LINK_MISSING);
   const summary = !lines.length
     ? ""
     : openTitles.length
       ? `Il reste ${frenchJoin(openTitles)}`
       : relanceTitles.length
         ? `À relancer : ${frenchJoin(relanceTitles)}`
-        : "Courriers réglés";
+        : missingLink
+          ? PAYMENT_LINK_MISSING
+          : "Courriers réglés";
   return {
     lines,
     openTitles,
     relanceTitles,
     complete: lines.length > 0 && openTitles.length === 0,
+    attention: missingLink,
     summary,
   };
 }
@@ -1925,7 +1951,7 @@ export function hotelThread(input: {
           at: turnAt(row.replied_at || row.sent_at),
           direction: "in",
           speaker: context.hotel,
-          label: "Réponse",
+          label: paymentReplyLabel({ kind: row.kind, replied: true, link: hotelReplyLink(body) }) || "Réponse",
           subject: row.reply_subject,
           body,
           link: hotelReplyLink(body),
@@ -1990,10 +2016,11 @@ export function hotelThread(input: {
     const letterLabel = letter ? HOTEL_DESK_LABELS[letter.kind] : "Message";
     const firstAt = Date.parse(outs[0]?.received_at || row.received_at);
     const laterSend = row.direction === "out" && Date.parse(row.received_at) - firstAt > 4 * 60 * 60 * 1000;
+    const replyLink = (row.link || "").trim() || hotelReplyLink(row.body);
     const label =
       row.direction === "in"
         ? row.counts_as_reply
-          ? "Réponse"
+          ? paymentReplyLabel({ kind: letter?.kind || "", replied: true, link: replyLink }) || "Réponse"
           : "Absence"
         : letter && laterSend
           ? `Relance · ${letterLabel}`

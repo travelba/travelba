@@ -1,4 +1,5 @@
 import { addIsoDays } from "./dates";
+import { isPaymentUrl } from "./payment-url";
 import { findHotelSameStay, type MatchableItem } from "./item-match";
 import { centsToAmount } from "./money";
 import { stayDatesOpen } from "./stay-moment";
@@ -724,14 +725,13 @@ export function emailAddress(value: string) {
 
 const SKIP_URL =
   /little-?emperors|expedia|travelba|facebook\.com|instagram\.com|mailto:|unsubscribe|\.(png|jpe?g|gif|webp|svg|css|js)(\?|$)/i;
-const PAY_URL = /pay|payment|checkout|invoice|secure|adyen|stripe|worldpay|pci|reglement|paiement|authoriz/i;
 
 export function paymentUrlFromText(text: string) {
   const found = text.match(/https:\/\/[^\s<>"')\]]+/gi) || [];
   const clean = found
     .map((url) => url.replace(/[.,;]+$/, ""))
     .filter((url) => url.length < 2000 && !SKIP_URL.test(url));
-  return clean.find((url) => PAY_URL.test(url)) || clean[0] || null;
+  return clean.find((url) => isPaymentUrl(url)) || clean[0] || null;
 }
 
 export function replyPaymentUrl(input: {

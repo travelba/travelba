@@ -91,6 +91,10 @@ function filenameOf(headers: Record<string, string>, contentType: string) {
   return (fromDisposition || fromType || "").trim();
 }
 
+export function htmlLinkLines(html: string) {
+  return htmlHrefs(html).join("\n");
+}
+
 function htmlHrefs(html: string) {
   const out: string[] = [];
   const re = /href\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s>]+))/gi;
