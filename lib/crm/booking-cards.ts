@@ -5,7 +5,7 @@ import { pliantDesignation } from "./eta-il-fee";
 import { parisIsoDate } from "./hotel-arrival";
 import { bookingCardValidity, manualStayCardDraft, sameCardNameCount } from "./manual-stay-card";
 import { rememberPliantCard } from "./pliant-card-run";
-import { PLIANT_TRAVEL_PURCHASING_VIRTUAL_VISA_300 } from "./pliant-controls";
+import { pliantRequestedCardConfig, type PliantCardProduct } from "./pliant-controls";
 import { isActiveItem, type CrmBookingItem } from "./types";
 import {
   issuePliantCard,
@@ -30,6 +30,7 @@ export async function issueBookingCard(
     transactionAmount?: string;
     transactionCount?: string;
     troisDs?: boolean;
+    produit?: PliantCardProduct;
   }
 ) {
   const { data: bookingData } = await admin
@@ -77,7 +78,9 @@ export async function issueBookingCard(
   if ("error" in draft) throw new Error(draft.error);
   if (!pliantConfigured()) throw new Error("Pliant n'est pas branché.");
 
-  const body = input.troisDs ? { ...draft.body, cardConfig: PLIANT_TRAVEL_PURCHASING_VIRTUAL_VISA_300 } : draft.body;
+  const requested = pliantRequestedCardConfig(input.produit === "commercial_choice" ? "commercial_choice" : "travel_3", input.troisDs === true);
+  if (!requested.ok) throw new Error(requested.message);
+  const body = requested.cardConfig ? { ...draft.body, cardConfig: requested.cardConfig } : draft.body;
   const issued = await issuePliantCard(process.env.PLIANT_CARDHOLDER_ID || "", body);
   if (!issued.cardId) throw new Error("Pliant n'a pas créé la carte.");
   const last4 = (await readPliantCardFace(issued.cardId)).last4;
