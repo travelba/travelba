@@ -56,7 +56,8 @@ import {
   DOC_TYPE_LABELS,
   filterAgencyReceipts,
 } from "@/lib/crm/types";
-import { documentExpiryStatus } from "@/lib/crm/identity";
+import { documentExpiryStatus, greetingGivenName } from "@/lib/crm/identity";
+import { loadClientDossierLinks } from "@/lib/crm/client-dossiers";
 import { reviewIdentityPieces } from "@/lib/crm/trip-documents";
 import { listStayTitle } from "@/lib/crm/carnet";
 import { resolveListCovers } from "@/lib/crm/cover-resolve";
@@ -122,6 +123,7 @@ export default async function AdminClientDetailPage({ params }: Props) {
     { data: activityRows, error: activityError },
     sepa,
     revealPassports,
+    linkedDossiers,
   ] = await Promise.all([
     readPendingAccess(id).catch(() => null),
     loadDirectStays(id),
@@ -174,6 +176,10 @@ export default async function AdminClientDetailPage({ params }: Props) {
       .limit(200),
     loadCustomerSepaState(c),
     staffAllows(staff, "passport_reveal"),
+    loadClientDossierLinks(createServiceClient(), [c]).catch((error: unknown) => {
+      console.error("[fiche] dossiers liés", error instanceof Error ? error.message : error);
+      return null;
+    }),
   ]);
   console.timeEnd("[fiche] vague 1");
   const mb3mRows = (mb3mParty || []) as { id: string; billing_company_id: string | null }[];
@@ -198,11 +204,20 @@ export default async function AdminClientDetailPage({ params }: Props) {
       )
     );
   }
+  const ownedRows = (bookings || []) as CrmBooking[];
   const billedForFiche = ((billedBookings || []) as CrmBooking[]).filter(
     (row) => row.customer_id === id || traveledIds.has(row.id)
   );
   const hiddenTeamTrips = foreignBilled.filter((row) => !traveledIds.has(row.id)).length;
-  const bookingRows = mergeFicheBookings((bookings || []) as CrmBooking[], billedForFiche);
+  const ledgerBookingIds = new Set([...ownedRows.map((row) => row.id), ...billedForFiche.map((row) => row.id)]);
+  const linkedRows = linkedDossiers?.get(c.id) || linkedDossiers?.get(id) || [];
+  const missingIds = linkedRows.map((row) => row.id).filter((bookingId) => !ledgerBookingIds.has(bookingId));
+  let sharedRows: CrmBooking[] = [];
+  if (missingIds.length) {
+    const { data } = await supabase.from("crm_bookings").select("*").in("id", missingIds);
+    sharedRows = (data || []) as CrmBooking[];
+  }
+  const bookingRows = mergeFicheBookings(mergeFicheBookings(ownedRows, billedForFiche), sharedRows);
   const activeBookings = bookingRows.filter((row) => !row.archived_at);
   const archivedBookings = bookingRows.filter((row) => row.archived_at);
   const travelerIds = [
@@ -254,7 +269,7 @@ export default async function AdminClientDetailPage({ params }: Props) {
   ]);
   const travelerNames = new Map<string, string>();
   for (const traveler of (travelerRows.data || []) as Pick<CrmCustomer, "id" | "first_name" | "last_name">[]) {
-    travelerNames.set(traveler.id, ficheTravelerCaption(traveler));
+    travelerNames.set(traveler.id, greetingGivenName(traveler.first_name) || ficheTravelerCaption(traveler));
   }
   const covers = await resolveListCovers(
     coverInput.map((row) => ({ ...row, places: places.arrival[row.id] })),
@@ -389,7 +404,7 @@ export default async function AdminClientDetailPage({ params }: Props) {
         documents={vaultDocuments}
         companyAdmins={(companyAdmins || []) as PickableCustomer[]}
         billingCompanies={(billingCompanies || []) as CrmBillingCompany[]}
-        personalDossiers={openPersonalDossiers(activeBookings).map((booking) => ({
+        personalDossiers={openPersonalDossiers(activeBookings.filter((booking) => ledgerBookingIds.has(booking.id))).map((booking) => ({
           id: booking.id,
           reference: booking.reference,
           title: booking.title,
@@ -424,7 +439,7 @@ export default async function AdminClientDetailPage({ params }: Props) {
             Les voyages des collaborateurs facturés sur ce compte ne figurent pas ici. Les dépenses restent dans les
             transactions.
           </p>
-        ) : activeBookings.some((row) => row.customer_id !== id) ? (
+        ) : billedForFiche.some((row) => row.customer_id !== id) ? (
           <p className="mt-2 text-xs text-muted">
             Ce client voyage sur un dossier facturé ici. Le nom est celui du titulaire.
           </p>
@@ -480,18 +495,22 @@ export default async function AdminClientDetailPage({ params }: Props) {
           <div className="mt-4 border-t border-[var(--border)] pt-3">
             <h3 className="text-[10px] font-bold uppercase tracking-[0.16em] text-muted">Archivées</h3>
             <ul className="mt-1 divide-y divide-border text-sm">
-              {archivedBookings.map((b) => (
-                <li key={b.id} className="flex min-w-0 flex-col gap-2 py-2 sm:flex-row sm:items-center sm:justify-between">
-                  <Link
-                    href={`/admin/reservations/${b.id}`}
-                    prefetch={false}
-                    className="min-w-0 break-words text-[var(--admin-navy)] sm:truncate"
-                  >
-                    {b.reference} · {listStayTitle(b.title, b.destination, places.arrival[b.id], places.route[b.id], places.layovers[b.id], "Séjour", b.customer_id === c.id ? c.city : null)}
-                  </Link>
-                  <RestoreBookingButton iconOnly bookingId={b.id} />
-                </li>
-              ))}
+              {archivedBookings.map((b) => {
+                const travelerLine = ficheBookingTravelerLine(b, id, travelerNames);
+                return (
+                  <li key={b.id} className="flex min-w-0 flex-col gap-2 py-2 sm:flex-row sm:items-center sm:justify-between">
+                    <Link
+                      href={`/admin/reservations/${b.id}`}
+                      prefetch={false}
+                      className="min-w-0 break-words text-[var(--admin-navy)] sm:truncate"
+                    >
+                      {b.reference} · {listStayTitle(b.title, b.destination, places.arrival[b.id], places.route[b.id], places.layovers[b.id], "Séjour", b.customer_id === c.id ? c.city : null)}
+                      {travelerLine ? <span className="text-xs text-muted"> · {travelerLine}</span> : null}
+                    </Link>
+                    <RestoreBookingButton iconOnly bookingId={b.id} />
+                  </li>
+                );
+              })}
             </ul>
           </div>
         ) : null}

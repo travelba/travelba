@@ -415,6 +415,7 @@ export function prepareClientCreate(input: Record<string, unknown>) {
 const CLIENT_FIELDS = {
   prenom: "first_name",
   nom: "last_name",
+  nom_usage: "usage_name",
   email: "email",
   telephone: "phone",
   societe: "company_name",
@@ -1405,13 +1406,14 @@ export async function updateClient(input: Record<string, unknown>, admin?: McpAd
   let row = holder as Pick<CrmCustomer, "id" | "first_name" | "last_name" | "email"> & {
     phone?: string | null;
     company_name?: string | null;
+    usage_name?: string | null;
   };
   if (Object.keys(patch).length) {
     const { data, error } = await db
       .from("crm_customers")
       .update(patch)
       .eq("id", id)
-      .select("id, first_name, last_name, email, phone, company_name")
+      .select("id, first_name, last_name, usage_name, email, phone, company_name")
       .single();
     if (error || !data) {
       if ("hide_client_prices" in patch && (error?.code === "42703" || error?.code === "PGRST204")) {
@@ -1488,5 +1490,6 @@ export async function updateClient(input: Record<string, unknown>, admin?: McpAd
     zero_frais,
     frais_retires,
     frais_laisses,
+    ...("usage_name" in patch ? { nom_usage: row.usage_name ?? null } : {}),
   };
 }
