@@ -1,6 +1,7 @@
 import { cache } from "react";
 import { bookingIdsWhereClientTravels, collaboratorTripOwnerIds, type ClientBookingScope } from "@/lib/crm/company-role";
 import { twinIdsOf } from "@/lib/crm/customer-twins";
+import { isSpouseAdmin, linkedCompanyWallet } from "@/lib/crm/spouse-admin";
 import { isUuid } from "@/lib/crm/ids";
 import { sharedTwinBookingIds } from "@/lib/crm/spouse-access";
 import { createServiceClient } from "@/lib/supabase/admin";
@@ -35,7 +36,15 @@ export async function clientTripOwnerIds(customer: PeerCustomer) {
  * Les autres séjours facturés à la société restent fermés. Repli : aucun.
  */
 async function travelerBookingIds(customer: PeerCustomer) {
-  if (customer.company_role !== "admin" || !isUuid(customer.id)) return [] as string[];
+  let walletId = customer.id;
+  if (isSpouseAdmin(customer.company_role)) {
+    const linked = await linkedCompanyWallet(customer.id);
+    if (!linked) return [] as string[];
+    walletId = linked.id;
+  } else if (customer.company_role !== "admin" || !isUuid(customer.id)) {
+    return [] as string[];
+  }
+  if (!isUuid(walletId)) return [] as string[];
   const first = (customer.first_name || "").trim();
   const last = (customer.last_name || "").trim();
   const usage = (customer.usage_name || "").trim();
@@ -45,13 +54,13 @@ async function travelerBookingIds(customer: PeerCustomer) {
     const { data: members } = await admin
       .from("crm_customers")
       .select("id")
-      .eq("billing_parent_id", customer.id)
+      .eq("billing_parent_id", walletId)
       .eq("company_role", "member");
     const memberIds = ((members || []) as { id?: string }[]).map((row) => row.id || "").filter((id) => isUuid(id));
     const billed = admin
       .from("crm_bookings")
       .select("id")
-      .eq("billing_customer_id", customer.id)
+      .eq("billing_customer_id", walletId)
       .neq("customer_id", customer.id)
       .eq("visible_to_client", true)
       .is("archived_at", null);
@@ -88,7 +97,7 @@ async function travelerBookingIds(customer: PeerCustomer) {
 const bookingScopeCached = cache(async (id: string, role: string, first: string, last: string, usage: string) => {
   const customer: PeerCustomer = {
     id,
-    company_role: role === "admin" || role === "member" ? role : null,
+    company_role: role === "admin" || role === "member" || role === "spouse_admin" ? role : null,
     billing_parent_id: null,
     first_name: first,
     last_name: last,

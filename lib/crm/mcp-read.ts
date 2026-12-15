@@ -23,6 +23,7 @@ import { dossierFlightStamp } from "@/lib/crm/airport-time";
 import { itemSellingAmount } from "@/lib/crm/bookings";
 import { flightCities, flightIata, hotelDisplayName } from "@/lib/crm/carnet";
 import { hotelCardCompleteness } from "@/lib/crm/hotel-card-completeness";
+import { companyRoleLabel, parseCompanyRole } from "@/lib/crm/company-role";
 import { hotelContact } from "@/lib/crm/hotel-contact";
 import { hotelPhotos, hotelRoomLine } from "@/lib/crm/hotel-gallery";
 import { ticketTravelerNames } from "@/lib/crm/document-passengers";
@@ -757,7 +758,7 @@ export async function readFicheClient(input: { id?: string; q?: string }, admin 
   const pieces = reviewIdentityPieces((docs || []) as CrmTravelDocument[]);
   const priceFlag = await admin
     .from("crm_customers")
-    .select("hide_client_prices, zero_fees")
+    .select("hide_client_prices, zero_fees, company_role")
     .eq("id", customer.id)
     .maybeSingle();
   const priceFallback =
@@ -782,6 +783,9 @@ export async function readFicheClient(input: { id?: string; q?: string }, admin 
     fidelite,
     masquer_prix,
     zero_frais,
+    role_societe: priceFlag.error
+      ? null
+      : companyRoleLabel(parseCompanyRole((priceFlag.data as { company_role?: unknown } | null)?.company_role)),
     societes: billingCompaniesPublic(companies.companies),
     societe_partagee: await sharedCompaniesOf(admin, customer.id),
     en_veille: customer.on_hold === true,

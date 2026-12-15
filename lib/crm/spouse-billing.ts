@@ -2,6 +2,7 @@ import type { SupabaseClient } from "@supabase/supabase-js";
 import { syncInheritedAgencyFees } from "./bookings";
 import { readBillingCompanies, saveCustomerBillingCompanies, type BillingCompanyInput } from "./billing-companies";
 import { twinIdsOf } from "./customer-twins";
+import { spouseBillingWrite } from "./spouse-admin";
 import { applyCustomerZeroFees } from "./zero-fees";
 
 const BILLING_KEYS = ["zero_fees", "agency_fee_rate", "company_role", "billing_parent_id", "iban"] as const;
@@ -32,14 +33,20 @@ export async function mirrorSpouseBilling(admin: SupabaseClient, customerId: str
     .maybeSingle();
   if (error || !data) return;
   const source = data as Record<string, unknown>;
-  let patch: Record<string, unknown> = {};
+  const patch: Record<string, unknown> = {};
   for (const key of BILLING_KEYS) patch[key] = source[key] ?? null;
   for (const twinId of targets) {
-    const before = await admin.from("crm_customers").select("zero_fees").eq("id", twinId).maybeSingle();
-    let write = await admin.from("crm_customers").update(patch).eq("id", twinId);
+    const before = await admin.from("crm_customers").select("zero_fees, company_role").eq("id", twinId).maybeSingle();
+    if (before.error && !columnMissing(before.error)) continue;
+    const targetRole = (before.data as { company_role?: string | null } | null)?.company_role ?? null;
+    let next = spouseBillingWrite(patch, targetRole);
+    let write = await admin.from("crm_customers").update(next).eq("id", twinId);
     if (columnMissing(write.error)) {
-      patch = { company_role: patch.company_role, billing_parent_id: patch.billing_parent_id, iban: patch.iban };
-      write = await admin.from("crm_customers").update(patch).eq("id", twinId);
+      next = spouseBillingWrite(
+        { company_role: patch.company_role, billing_parent_id: patch.billing_parent_id, iban: patch.iban },
+        targetRole
+      );
+      write = await admin.from("crm_customers").update(next).eq("id", twinId);
     }
     if (write.error) continue;
     const wasOff = (before.data as { zero_fees?: boolean | null } | null)?.zero_fees !== true;

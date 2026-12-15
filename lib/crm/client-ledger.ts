@@ -2,6 +2,7 @@ import type { SupabaseClient } from "@supabase/supabase-js";
 import { bookingIdsWhereClientTravels, filterClientLedgerRows, isCompanyMember } from "@/lib/crm/company-role";
 import { alignPersonalBalance, isSharedCompanyCredit } from "@/lib/crm/shared-company-credit";
 import { clientTwinIds } from "@/lib/crm/company-peers";
+import { companyWalletSubject, isSpouseAdmin, linkedCompanyWallet } from "@/lib/crm/spouse-admin";
 import {
   ledgerMovementTitle,
   ledgerPlace,
@@ -567,11 +568,15 @@ async function loadClientLedgerRows(
     Partial<Pick<CrmCustomer, "first_name" | "last_name" | "usage_name" | "spending_allowance" | "billing_parent_id" | "stripe_customer_id">>,
   audiences: ClientLedgerAudience[]
 ): Promise<ClientLedgerView[]> {
-  const member = isCompanyMember(customer);
-  const { data: myBookings } = await supabase
+  const viewerId = customer.id;
+  const wallet = isSpouseAdmin(customer.company_role) ? await linkedCompanyWallet(customer.id) : null;
+  const account = companyWalletSubject(customer, wallet);
+  const reader = account.id === viewerId ? supabase : serviceClientOrNull() || supabase;
+  const member = isCompanyMember(account);
+  const { data: myBookings } = await reader
     .from("crm_bookings")
     .select("id")
-    .eq("customer_id", customer.id);
+    .eq("customer_id", account.id);
   const bookingIds = ((myBookings || []) as { id: string }[]).map((booking) => booking.id);
 
   let rows: CrmTransaction[] = [];
@@ -581,7 +586,7 @@ async function loadClientLedgerRows(
 
   if (member) {
     if (bookingIds.length) {
-      const { data: txs } = await supabase
+      const { data: txs } = await reader
         .from("crm_transactions")
         .select("*")
         .eq("status", "posted")
@@ -592,14 +597,14 @@ async function loadClientLedgerRows(
     }
   } else {
     const [{ data: txs }, { data: balances }, sepaRows] = await Promise.all([
-      supabase
+      reader
         .from("crm_transactions")
         .select("*")
-        .eq("customer_id", customer.id)
+        .eq("customer_id", account.id)
         .eq("status", "posted")
         .order("occurred_on", { ascending: false }),
-      supabase.from("crm_customer_balances").select("*").eq("customer_id", customer.id),
-      loadSepaLedgerRows(customer.id),
+      reader.from("crm_customer_balances").select("*").eq("customer_id", account.id),
+      loadSepaLedgerRows(account.id),
     ]);
     rows = [...sepaRows, ...((txs || []) as CrmTransaction[])];
     // Un solde par devise : l’euro reste la devise principale (règlement), les autres ont leur bloc.
@@ -607,7 +612,7 @@ async function loadClientLedgerRows(
       currency: row.currency || "EUR",
       balance: alignPersonalBalance(Number(row.balance), rows, row.currency || "EUR"),
     }));
-    const sharedCredits = await sharedCompanyCreditsFor(supabase, customer.id);
+    const sharedCredits = await sharedCompanyCreditsFor(reader, account.id);
     const seen = new Set(rows.map((row) => row.id));
     rows = [...rows, ...sharedCredits.filter((row) => !seen.has(row.id))];
     const balance = primaryWallet(wallets);
@@ -615,10 +620,10 @@ async function loadClientLedgerRows(
     currency = balance?.currency || "EUR";
   }
 
-  const { data: companyRows } = await supabase
+  const { data: companyRows } = await reader
     .from("crm_billing_companies")
     .select("id, company_name, funding, sort_order")
-    .eq("customer_id", customer.id)
+    .eq("customer_id", account.id)
     .order("sort_order");
   const billingCompanies = (companyRows || []) as Pick<
     CrmBillingCompany,
@@ -628,21 +633,21 @@ async function loadClientLedgerRows(
   const contextIds = [...new Set(rows.map((row) => row.booking_id).filter(Boolean))] as string[];
   let bookings: ClientLedgerBooking[] = [];
   if (contextIds.length) {
-    const { data: linked } = await supabase
+    const { data: linked } = await reader
       .from("crm_bookings")
       .select(SPEND_BOOKING_SELECT)
       .in("id", contextIds);
     bookings = (linked || []) as ClientLedgerBooking[];
   }
 
-  const reader = serviceClientOrNull() || supabase;
+  const partyReader = serviceClientOrNull() || reader;
   const [spend, parties] = await Promise.all([
-    loadSpendAccounts(supabase, customer, bookings, contextIds),
-    loadLedgerParties(reader, contextIds),
+    loadSpendAccounts(reader, account, bookings, contextIds),
+    loadLedgerParties(partyReader, contextIds),
   ]);
   bookings = spend.bookings;
   const shared = {
-    companyRole: customer.company_role,
+    companyRole: account.company_role,
     travelerBookingIds: bookingIds,
     rows,
     walletBalance,
@@ -652,7 +657,7 @@ async function loadClientLedgerRows(
     companyNames,
     fundingCompanies: billingCompanies,
     wallets,
-    viewerId: customer.id,
+    viewerId,
     spendAccounts: spend.accounts,
     openCarnetOwnerIds: spend.openCarnetOwnerIds,
     openCarnetBookingIds: bookingIdsWhereClientTravels(customer, parties.travelers),

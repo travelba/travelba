@@ -130,6 +130,8 @@ export function companyRoleLabel(role: CompanyRole | null | undefined) {
   switch (role) {
     case "admin":
       return "Admin société";
+    case "spouse_admin":
+      return "Conjoint admin";
     case "member":
       return "Collaborateur rattaché";
     default:
@@ -158,6 +160,6 @@ export function filterClientLedgerRows(
 
 export function parseCompanyRole(value: unknown): CompanyRole | null {
   const v = String(value || "").trim();
-  if (v === "admin" || v === "member") return v;
+  if (v === "admin" || v === "member" || v === "spouse_admin") return v;
   return null;
 }

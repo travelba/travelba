@@ -1,6 +1,7 @@
 import { NextResponse } from "next/server";
 import { dbError, jsonError, requireCustomer } from "@/lib/crm/auth";
 import { isCompanyMember } from "@/lib/crm/company-role";
+import { isSpouseAdmin, linkedCompanyWallet } from "@/lib/crm/spouse-admin";
 import { loadClientLedger } from "@/lib/crm/client-ledger-load";
 import { customerFullName, type CrmTransaction } from "@/lib/crm/types";
 import { ibanLast4 } from "@/lib/crm/billing";
@@ -85,7 +86,18 @@ export async function POST(request: Request) {
   const auth = await requireCustomer();
   if (auth instanceof NextResponse) return auth;
   const payAdmin = createServiceClient();
-  const sharedPay = await loadSharedPayContext(payAdmin, auth.customer.id).catch(() => null);
+  const wallet = isSpouseAdmin(auth.customer.company_role) ? await linkedCompanyWallet(auth.customer.id, payAdmin) : null;
+  const ledgerCustomerId = wallet?.id || auth.customer.id;
+  const stripePerson = wallet
+    ? {
+        id: wallet.id,
+        email: wallet.email || auth.customer.email,
+        first_name: wallet.first_name,
+        last_name: wallet.last_name,
+        stripe_customer_id: wallet.stripe_customer_id,
+      }
+    : auth.customer;
+  const sharedPay = await loadSharedPayContext(payAdmin, ledgerCustomerId).catch(() => null);
   if (isCompanyMember(auth.customer) && !canManageSharedCompany(sharedPay?.role)) {
     return jsonError("Le règlement se fait depuis le compte qui porte l’encours.", 403);
   }
@@ -174,7 +186,7 @@ export async function POST(request: Request) {
       const held = holdsForPart(view.sepaHolds || [], payer || "personal", requestedCompany || null);
       if (blocked.error === PAY_COPY.nothingDue && method === "sepa_debit") {
         const engaged = await loadSepaEngaged(payAdmin, {
-          customerId: auth.customer.id,
+          customerId: ledgerCustomerId,
           payer: payer || "personal",
           billingCompanyId: requestedCompany || "",
         });
@@ -197,8 +209,8 @@ export async function POST(request: Request) {
   }
   if (pooled && amount < 0.5) return jsonError(PAY_COPY.nothingDue);
 
-  const ledgerCustomerId = auth.customer.id;
-  const { data: txs, error: txError } = await auth.supabase
+  const txReader = wallet ? payAdmin : auth.supabase;
+  const { data: txs, error: txError } = await txReader
     .from("crm_transactions")
     .select("direction, amount, status, currency, billing_company_id")
     .eq("customer_id", ledgerCustomerId)
@@ -354,7 +366,7 @@ export async function POST(request: Request) {
     }
     let stripeCustomerId: string;
     try {
-      stripeCustomerId = await ensureStripeCustomer(stripe, admin, auth.customer);
+      stripeCustomerId = await ensureStripeCustomer(stripe, admin, stripePerson);
     } catch {
       if (sharedLocked && sharedPay) await releaseSharedCompanyLock(admin, sharedPay.companyId);
       return jsonError(PAY_COPY.stripeCustomer, 502);
@@ -586,7 +598,7 @@ export async function POST(request: Request) {
   const admin = createServiceClient();
   let stripeCustomerId: string;
   try {
-    stripeCustomerId = await ensureStripeCustomer(stripe, admin, auth.customer);
+    stripeCustomerId = await ensureStripeCustomer(stripe, admin, stripePerson);
   } catch {
     return jsonError(PAY_COPY.stripeCustomer, 502);
   }

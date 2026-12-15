@@ -317,8 +317,10 @@ test("le menu ajoute l’entrée sans changer le cadre du menu", () => {
   assert.ok(menu.indexOf("Partager le voyage") < menu.indexOf("Voir comme le client"));
   assert.match(menu, /setVoyageOpen\(true\)/);
   assert.match(editor, /<VoyageShareDialog/);
-  assert.match(editor, /className="relative" data-dossier-menu/);
-  assert.match(editor, /absolute right-0 z-30 mt-2/);
+  assert.match(editor, /<AnchoredMenu/);
+  const frame = readFileSync(new URL("../../components/admin/AnchoredMenu.tsx", import.meta.url), "utf8");
+  assert.match(frame, /className="relative" data-dossier-menu/);
+  assert.equal(editor.includes("absolute right-0 z-30 mt-2"), false);
   const page = readFileSync(new URL("../../app/voyage/[token]/page.tsx", import.meta.url), "utf8");
   assert.match(page, /ClientVoyageLecture/);
   assert.match(page, /index: false/);

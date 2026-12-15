@@ -206,6 +206,13 @@ test("la fiche n’attache un admin à aucun wallet", () => {
   });
   assert.equal(cleared.patch.billing_parent_id, null);
   assert.equal(cleared.patch.spending_allowance, null);
+
+  const spouse = customerPatchFromBody({
+    company_role: "spouse_admin",
+    billing_parent_id: "raphael",
+  });
+  assert.equal(spouse.patch.company_role, "spouse_admin");
+  assert.equal(spouse.patch.billing_parent_id, null);
 });
 
 test("le formulaire facture un collaborateur par l’admin, sans associé", () => {
@@ -261,15 +268,34 @@ test("le formulaire facture un collaborateur par l’admin, sans associé", () =
     })
   );
   assert.match(adminHtml, /dépenses de son équipe, pas le voyage d’un collaborateur/);
+  assert.match(adminHtml, /Conjoint admin/);
   assert.equal(adminHtml.includes("Associé de"), false);
   assert.equal(adminHtml.includes("Facturé par"), false);
+
+  const spouseHtml = renderToStaticMarkup(
+    createElement(CompanyRoleFields, {
+      role: "spouse_admin",
+      onRoleChange: () => {},
+      billingParentId: "",
+      onBillingParentChange: () => {},
+      companyAdmins: admins,
+      selfId: "margot",
+      spendingAllowance: "",
+      onSpendingAllowanceChange: () => {},
+    })
+  );
+  assert.match(spouseHtml, /Conjoint admin/);
+  assert.match(spouseHtml, /Si la liaison est retirée/);
+  assert.equal(spouseHtml.includes("Facturé par"), false);
 });
 
 test("company role labels and parse", () => {
   assert.equal(companyRoleLabel("admin"), "Admin société");
+  assert.equal(companyRoleLabel("spouse_admin"), "Conjoint admin");
   assert.equal(companyRoleLabel("member"), "Collaborateur rattaché");
   assert.equal(companyRoleLabel(null), "Particulier");
   assert.equal(parseCompanyRole("member"), "member");
+  assert.equal(parseCompanyRole("spouse_admin"), "spouse_admin");
   assert.equal(parseCompanyRole(""), null);
   assert.equal(parseCompanyRole("boss"), null);
 });

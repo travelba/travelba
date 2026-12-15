@@ -156,7 +156,7 @@ export type CrmStaff = {
   updated_at: string;
 };
 
-export type CompanyRole = "admin" | "member";
+export type CompanyRole = "admin" | "member" | "spouse_admin";
 
 export type CrmCustomer = {
   id: string;
@@ -186,7 +186,7 @@ export type CrmCustomer = {
   billing_postal_code: string | null;
   billing_city: string | null;
   billing_country: string | null;
-  /** null = particulier ; admin = voit revenus société ; member = frais de ses voyages seulement */
+  /** null = particulier ; admin = wallet société ; spouse_admin = même wallet si lié à un admin ; member = frais de ses voyages seulement */
   company_role: CompanyRole | null;
   /** Pour member : wallet / admin société qui paie */
   billing_parent_id: string | null;
