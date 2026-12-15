@@ -15,6 +15,8 @@ export async function GET(request: Request) {
     return NextResponse.json({ error: "Non autorisé" }, { status: 401 });
   }
   const admin = createServiceClient();
+  const { scanHotelRefunds } = await import("@/lib/crm/hotel-refund-run");
+  await scanHotelRefunds(admin).catch(() => undefined);
   const result = await runHotelArrivals(admin, liveHotelArrivalDeps());
   const notices = await flushHotelAutoNotices(admin, deliverAgencyNotice).catch(() => ({ sent: 0, failed: 0 }));
   const desk = await refreshHotelDesk(admin);

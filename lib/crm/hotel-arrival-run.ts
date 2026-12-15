@@ -1033,6 +1033,15 @@ async function stepArrival(input: {
       break;
     }
     if (plan.action === "close") {
+      if (row.pliant_card_id) {
+        const { cardHeldForHotelRefund } = await import("./hotel-refund-run");
+        const held = await cardHeldForHotelRefund(input.admin, input.item.id, row.pliant_card_id).catch(() => false);
+        if (held) {
+          const { lockPliantCard } = await import("./pliant");
+          await lockPliantCard(row.pliant_card_id).catch(() => undefined);
+          break;
+        }
+      }
       if (row.pliant_card_id && !row.card_closed_at) {
         const setLimit = input.deps.setLimit || setPliantCardLimit;
         await setLimit(row.pliant_card_id, { value: 0, currency: "EUR" }, 0);

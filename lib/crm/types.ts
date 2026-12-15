@@ -449,6 +449,7 @@ export const HOTEL_DESK_KINDS = [
   "transfer",
   "concierge",
   "other",
+  "refund",
 ] as const;
 
 export type HotelDeskKind = (typeof HOTEL_DESK_KINDS)[number];

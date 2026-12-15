@@ -54,6 +54,30 @@ export async function syncPliantAccount() {
   } catch (err) {
     console.error("[pliant] paiement hôtel", err instanceof Error ? err.message : "échec");
   }
+  try {
+    const { noticePliantRefundCredits } = await import("./hotel-refund-run");
+    await noticePliantRefundCredits(
+      admin,
+      changed.flatMap((row) => {
+        const id = String(row.pliant_transaction_id || "");
+        const cardId = String(row.card_id || "");
+        if (!id || !cardId) return [];
+        return [
+          {
+            id,
+            cardId,
+            type: String(row.type || ""),
+            status: String(row.status || ""),
+            billingCents: Number(row.billing_cents || 0),
+            currency: String(row.billing_currency || ""),
+            merchant: typeof row.merchant === "string" ? row.merchant : null,
+          },
+        ];
+      })
+    );
+  } catch {
+    console.error("[pliant] remboursement hôtel", "échec");
+  }
   return { fetched: fetched.length, stored: changed.length, auto_matched: linked };
 }
 

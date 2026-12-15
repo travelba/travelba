@@ -692,6 +692,8 @@ export async function reflectLittleEmperorsCancellation(
       patch: update.patch,
     });
   }
+  const { scanHotelRefunds } = await import("./hotel-refund-run");
+  await scanHotelRefunds(admin, { bookingId: crmBookingId }).catch(() => undefined);
   return "cancelled";
 }
 

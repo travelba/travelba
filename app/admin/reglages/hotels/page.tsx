@@ -6,6 +6,7 @@ import { HOTEL_BUTTON_AUTHORIZED, HOTEL_BUTTON_EVERYONE } from "@/lib/crm/hotel-
 import { readHotelButtonVisibility } from "@/lib/crm/hotel-access-run";
 import { HOTEL_AUTO_CHARGE_MAX_CENTS } from "@/lib/crm/hotel-auto";
 import { loadHotelAutoSettings } from "@/lib/crm/hotel-auto-run";
+import { readHotelRefundEnabled } from "@/lib/crm/hotel-refund-run";
 import { createServiceClient } from "@/lib/supabase/admin";
 
 export const metadata = { title: "Accès Hôtels" };
@@ -21,7 +22,9 @@ export default async function HotelAccessSettingsPage() {
     );
   }
   const visibility = await readHotelButtonVisibility();
-  const auto = await loadHotelAutoSettings(createServiceClient()).catch(() => null);
+  const admin = createServiceClient();
+  const auto = await loadHotelAutoSettings(admin).catch(() => null);
+  const refundEnabled = await readHotelRefundEnabled(admin).catch(() => false);
   return (
     <div>
       <h2 className="mt-6 font-display text-lg font-bold text-[var(--admin-navy)]">Accès Hôtels</h2>
@@ -33,6 +36,7 @@ export default async function HotelAccessSettingsPage() {
         payRequest={auto?.payRequest === true}
         chargeEnabled={auto?.chargeEnabled === true}
         maxEuros={(auto?.chargeMaxCents || HOTEL_AUTO_CHARGE_MAX_CENTS) / 100}
+        refundEnabled={refundEnabled === true}
       />
       <p className="mt-8 text-sm text-muted">
         Aperçu local de l’écran {visibility === HOTEL_BUTTON_EVERYONE ? "ouvert à tous" : "réservé"}. Ce réglage en

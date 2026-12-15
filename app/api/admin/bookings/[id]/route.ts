@@ -173,6 +173,11 @@ export async function PATCH(request: Request, ctx: Ctx) {
       return dbError(error, 400);
     }
     booking = data as CrmBooking;
+    if (patch.status === "cancelled" && prev.status !== "cancelled") {
+      const { scanHotelRefunds } = await import("@/lib/crm/hotel-refund-run");
+      const { createServiceClient } = await import("@/lib/supabase/admin");
+      await scanHotelRefunds(createServiceClient(), { bookingId: id }).catch(() => undefined);
+    }
     if (patch.payer_kind === "personal") {
       await auth.supabase
         .from("crm_booking_items")
