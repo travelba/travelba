@@ -1433,7 +1433,9 @@ export function previewLinkDispatch(input: {
   }
   return {
     envoi_programme: true,
-    motif: input.live ? "La confirmation envoie la demande à l’hôtel." : "La confirmation envoie la demande vers la boîte d’essai.",
+    motif: input.live
+      ? "La confirmation envoie la demande à l’hôtel tout de suite, même si la fenêtre de deux jours ouvrés n’est pas ouverte."
+      : "La confirmation envoie la demande vers la boîte d’essai tout de suite, même si la fenêtre de deux jours ouvrés n’est pas ouverte.",
   };
 }
 

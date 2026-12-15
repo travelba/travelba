@@ -147,6 +147,7 @@ test("une pause bloque le lien et le paiement, le gel se voit", () => {
   assert.match(arrivalWaitMotif(early), /2026-12-16/);
   assert.equal(planHotelArrival({ ...early, parisToday: "2026-12-16" }).action, "request");
   assert.equal(planHotelArrival({ ...early, forceRequest: true }).action, "request");
+  assert.match(previewLinkDispatch({ maintenant: true, pause: false, deja: false, live: true, testInbox: false }).motif || "", /tout de suite/);
   assert.equal(planHotelArrival({ ...early, forceRequest: true, paused: true }).action, "wait");
   assert.equal(planHotelArrival({ ...early, forceRequest: true, amountCents: null }).action, "task");
   assert.equal(arrivalWorkRank({ status: "pending", requested_at: null }), 0);

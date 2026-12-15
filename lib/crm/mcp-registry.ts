@@ -4040,7 +4040,7 @@ export const MCP_TOOLS: ToolDef[] = [
     name: "relancer_chaine_hotel",
     write: true,
     description:
-      "Reprend ou met en pause une ligne de chaîne hôtel. pause true arrête la demande de lien et le paiement, pause false les rouvre. nouvelle_carte true gèle l’ancienne carte et en émet une neuve en euros au montant exact. Sans nouvelle_carte, une carte gelée est dégelée : c’est la même carte. maintenant true exécute tout de suite la demande de lien, sans attendre les deux jours ouvrés, avec les mêmes gardes que le cron (HOTEL_AUTO_PAY_LIVE, sinon la boîte d’essai). carte_id vise une seule carte hôtel. envoi n’est vrai que si un courrier est parti. envoi_programme est l’aperçu. demande_envoyee dit si la ligne a déjà une demande. Sans confirmer, aperçu : rien n’est envoyé.",
+      "Reprend ou met en pause une ligne de chaîne hôtel. pause true arrête la demande de lien et le paiement, pause false les rouvre. nouvelle_carte true gèle l’ancienne carte et en émet une neuve en euros au montant exact. Sans nouvelle_carte, une carte gelée est dégelée : c’est la même carte. maintenant true force l’envoi immédiat de la demande de lien pour la ligne demandée, même si la fenêtre de deux jours ouvrés avant l’arrivée n’est pas encore ouverte. Les autres gardes du cron restent : pause, e-mail, montant, interrupteur, HOTEL_AUTO_PAY_LIVE sinon la boîte d’essai. carte_id vise une seule carte hôtel. envoi n’est vrai que si un courrier est parti. envoi_programme est l’aperçu. demande_envoyee dit si la ligne a déjà une demande. Sans confirmer, aperçu : rien n’est envoyé.",
     input: {
       dossier_id: z.string().trim().max(80).optional().describe("Identifiant du dossier"),
       reference: z.string().trim().max(80).optional().describe("Référence TB-…"),
@@ -4049,7 +4049,7 @@ export const MCP_TOOLS: ToolDef[] = [
       maintenant: z
         .boolean()
         .optional()
-        .describe("true envoie la demande de lien tout de suite. Sans confirmer : aperçu. La fenêtre de deux jours ouvrés ne s’applique pas"),
+        .describe("true force l’envoi immédiat, même avant les deux jours ouvrés avant l’arrivée. Sans confirmer : aperçu, rien ne part"),
       nouvelle_carte: z
         .boolean()
         .optional()
