@@ -1374,7 +1374,9 @@ export function BookingItemsPanel({
                   </div>
                   {item.kind === "hotel" && hotelRequests.some((row) => row.booking_item_id === item.id) ? (
                     <div>
-                      {deskFor === item.id ? null : <HotelChecklistGlance itemId={item.id} requests={hotelRequests} />}
+                      {deskFor === item.id ? null : (
+                        <HotelChecklistGlance itemId={item.id} requests={hotelRequests} thread={hotelThreadMessages} />
+                      )}
                       <button
                         type="button"
                         className={flatBtn}

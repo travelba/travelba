@@ -1,0 +1,36 @@
+From: Reservations <reservation.sotogrande@so-hotels.test>
+To: contact@travelba.fr
+Subject: Re: Lien de paiement — SO Example — B6V6BAF0500
+MIME-Version: 1.0
+Content-Type: multipart/mixed; boundary="OUTER"
+
+--OUTER
+Content-Type: text/plain; charset=utf-8
+
+Dear team,
+
+Please find the secure link attached.
+
+Kind regards,
+Reservations
+
+--OUTER
+Content-Type: message/rfc822; name="confirmation.eml"
+Content-Disposition: attachment; filename="confirmation.eml"
+
+From: Accor <noreply@accor.test>
+To: reservation.sotogrande@so-hotels.test
+Subject: Confirmation of your request N° 80001234
+MIME-Version: 1.0
+Content-Type: text/html; charset=utf-8
+Content-Transfer-Encoding: quoted-printable
+
+<html><body>
+<p>Dear Mr A. EXAMPLE,</p>
+<p>Hotel: SO/ Example</p>
+<p>Amount to be paid: 1,250.00 EUR</p>
+<p>Payment deadline: 20/12/2026</p>
+<p><a href=3D"https://link.all.com/SL/example-token-not-real">Pay by card</a></p>
+</body></html>
+
+--OUTER--

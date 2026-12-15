@@ -15,12 +15,13 @@ import {
   searchThreading,
 } from "./gmail";
 import { headerDisplayName, type ParsedGmailMessage } from "./gmail-parse";
-import { isNestedMailFile } from "./nested-mail";
+import { isOutlookMsgFile, mergePaymentFacts, readHotelPayment, textOfAttachedMail } from "./hotel-payment-link";
+import { htmlLinkLines, isNestedMailFile } from "./nested-mail";
+import { redactPaymentUrlsInText } from "./payment-url";
 import {
   firstOutboundAt,
   keepHotelThreadLink,
   shouldReadNestedMail,
-  textOfNestedMail,
   withReplyWindow,
 } from "./hotel-thread-link";
 import { attachLittleEmperorsCatalog } from "./hotel-catalog-load";
@@ -776,24 +777,31 @@ async function collectThreadHits(
   return { hits, searchFailed };
 }
 
+function attachedMail(mime?: string | null, name?: string | null) {
+  return isNestedMailFile(mime, name) || isOutlookMsgFile(mime, name);
+}
+
 async function nestedMailText(message: ParsedGmailMessage) {
   const parts: string[] = [];
+  const links = htmlLinkLines(message.html || "");
+  if (links) parts.push(links);
   for (const raw of message.inlineMails || []) {
-    const text = textOfNestedMail(raw);
+    const text = textOfAttachedMail(raw, "message/rfc822", "message.eml");
     if (text) parts.push(text);
   }
   let fetched = 0;
   for (const att of message.attachments || []) {
     if (fetched >= 4) break;
-    if (!isNestedMailFile(att.mimeType, att.filename)) continue;
+    if (!attachedMail(att.mimeType, att.filename)) continue;
     if (att.size > NESTED_MAIL_BYTES) continue;
     fetched += 1;
     try {
       const bytes = await getAttachmentBytes(message.id, att.attachmentId);
       if (!bytes.byteLength || bytes.byteLength > NESTED_MAIL_BYTES) continue;
-      const text = textOfNestedMail(bytes);
+      const text = textOfAttachedMail(bytes, att.mimeType, att.filename);
       if (text) parts.push(text);
-    } catch {
+    } catch (error) {
+      console.error("[hotel-mail]", redactPaymentUrlsInText(error instanceof Error ? error.message : "pièce illisible"));
       continue;
     }
   }
@@ -803,10 +811,13 @@ async function nestedMailText(message: ParsedGmailMessage) {
 async function toGmailHit(message: ParsedGmailMessage, storedLink: string | null): Promise<GmailHit> {
   const from = message.fromEmail || message.from;
   const body = message.text || "";
+  const htmlLinks = htmlLinkLines(message.html || "");
   const hasNested =
     (message.inlineMails || []).length > 0 ||
-    (message.attachments || []).some((att) => isNestedMailFile(att.mimeType, att.filename));
-  const nestedText = shouldReadNestedMail({ from, body, storedLink, hasNested }) ? await nestedMailText(message) : "";
+    (message.attachments || []).some((att) => attachedMail(att.mimeType, att.filename));
+  const nestedText = shouldReadNestedMail({ from, body: `${body}\n${htmlLinks}`, storedLink, hasNested })
+    ? await nestedMailText(message)
+    : htmlLinks;
   return {
     id: message.id,
     threadId: message.threadId,
@@ -892,6 +903,11 @@ async function storeThreadHits(
     if (!draft) continue;
     const { hit, classified, receivedAt } = draft;
     const countsAsReply = timed[index]?.countsAsReply ?? classified.countsAsReply;
+    const payment = classified.direction === "in" ? readHotelPayment(`${hit.subject}\n${hit.body}\n${hit.nestedText}`) : null;
+    const foundLink = payment?.url || classified.link;
+    const storedLink = memory.links.get(hit.id) || null;
+    const link = classified.direction === "in" ? keepHotelThreadLink(foundLink, storedLink) : null;
+    const body = payment && link ? mergePaymentFacts(classified.body, { ...payment, url: link }).body : classified.body;
     parties.push({
       inbound: classified.direction === "in" && countsAsReply,
       from: hit.from,
@@ -910,8 +926,8 @@ async function storeThreadHits(
       to_emails: partyList(hit.to),
       cc_emails: partyList(hit.cc),
       subject: hit.subject.slice(0, 300),
-      body: classified.body,
-      link: classified.direction === "in" ? keepHotelThreadLink(classified.link, memory.links.get(hit.id)) : null,
+      body,
+      link,
       received_at: receivedAt,
       counts_as_reply: countsAsReply,
       source: "gmail",

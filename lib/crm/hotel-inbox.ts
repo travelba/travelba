@@ -1,4 +1,5 @@
 import { HOTEL_DESK_LABELS, hotelReplyForDesk, hotelReplyLink, isAutomaticHotelMail } from "./hotel-desk";
+import { PAYMENT_LINK_MISSING } from "./hotel-payment-link";
 import {
   classificationStillHolds,
   hotelConfirmedText,
@@ -652,7 +653,14 @@ function rowOf(
   const digits = reading.outcome === "paid" ? fourDigits(card?.last4) : null;
   const paidLabel =
     reading.paidLabel && digits && !reading.paidLabel.includes("••") ? `${reading.paidLabel} · ••${digits}` : reading.paidLabel;
-  const lineStatus = (section === "upcoming" || section === "paid") && paidLabel ? paidLabel : section === "paid" ? "Payé" : status;
+  const linkMissing = request.kind === "payment_link" && reading.real && !reading.payUrl && reading.outcome === "none";
+  const lineStatus = linkMissing
+    ? PAYMENT_LINK_MISSING
+    : (section === "upcoming" || section === "paid") && paidLabel
+      ? paidLabel
+      : section === "paid"
+        ? "Payé"
+        : status;
   const showCard = Boolean(card && card.status === "active" && (section === "payment" || section === "ended"));
   return {
     id: `${request.bookingId}:${request.itemId}`,

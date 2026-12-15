@@ -48,12 +48,30 @@ function classedCaption(row: CrmHotelRequest) {
   return note ? `${head}. ${note}` : head;
 }
 
-export function HotelChecklistGlance({ itemId, requests }: { itemId: string; requests: CrmHotelRequest[] }) {
-  const stay = hotelStayChecklist(itemId, requests);
+export function HotelChecklistGlance({
+  itemId,
+  requests,
+  thread = [],
+}: {
+  itemId: string;
+  requests: CrmHotelRequest[];
+  thread?: CrmHotelThreadMessage[];
+}) {
+  const stay = hotelStayChecklist(
+    itemId,
+    requests,
+    thread.map((row) => ({
+      requestId: row.request_id,
+      direction: row.direction,
+      link: row.link,
+      body: row.body,
+      countsAsReply: row.counts_as_reply,
+    }))
+  );
   if (!stay.summary) return null;
   return (
-    <p className={`mt-1 text-xs font-medium ${stay.complete ? "text-[#3d4654]" : "text-[#0B192C]"}`}>
-      {stay.complete ? null : (
+    <p className={`mt-1 text-xs font-medium ${stay.attention || !stay.complete ? "text-[#0B192C]" : "text-[#3d4654]"}`}>
+      {stay.complete && !stay.attention ? null : (
         <span className="mr-1.5 inline-block h-1.5 w-1.5 translate-y-[-1px] rounded-full bg-[#C5A880]" aria-hidden />
       )}
       {stay.summary}
@@ -142,7 +160,17 @@ export function HotelDesk({
     replyFormRef.current?.scrollIntoView({ block: "nearest" });
   }, [replyFormId]);
   if (!rows.length) return null;
-  const stay = hotelStayChecklist(item.id, rows);
+  const stay = hotelStayChecklist(
+    item.id,
+    rows,
+    thread.map((row) => ({
+      requestId: row.request_id,
+      direction: row.direction,
+      link: row.link,
+      body: row.body,
+      countsAsReply: row.counts_as_reply,
+    }))
+  );
   const party = hotelLetterParty({ item, travelers, holder });
   const relanceIdentity = {
     lang: hotelLanguage(hotelContact(item).country),
@@ -219,7 +247,7 @@ export function HotelDesk({
                     aria-hidden
                   />
                   <span className="truncate text-sm font-semibold text-[#0B192C]">{line.title}</span>
-                  <span className={`ml-auto shrink-0 text-xs font-medium ${line.mark === "unneeded" ? "text-[#3d4654]" : "text-[#0B192C]"}`}>
+                  <span className={`ml-auto shrink-0 text-xs font-medium ${line.caption === "Réponse reçue, lien introuvable" ? "text-[#6f552c]" : line.mark === "unneeded" ? "text-[#3d4654]" : "text-[#0B192C]"}`}>
                     {held ? "Classé" : line.caption}
                   </span>
                 </button>

@@ -4,6 +4,8 @@
  * Aucun secret n’entre dans le résumé ni dans le diff.
  */
 
+import { redactPaymentUrlsInText } from "./payment-url";
+
 const SECRET_KEY = /password|secret|token|api[_-]?key|authorization|cvv|cvc|pan|card_number|hashed|service_role/i;
 const KEEP_LAST_KEY = /passport|document_number|mrz|personal_number|iban|card_last|card_number/i;
 const LONG_DIGITS = /^[0-9]{13,19}$/;
@@ -76,6 +78,10 @@ export function maskJournalValue(key: string, value: unknown): unknown {
   const text = String(value);
   if (SECRET_KEY.test(key)) return "[masqué]";
   if (KEEP_LAST_KEY.test(key) || LONG_DIGITS.test(text)) return maskKeepLast(text);
+  if (typeof value === "string" && /https?:\/\//i.test(text)) {
+    const redacted = redactPaymentUrlsInText(text);
+    if (redacted !== text) return redacted;
+  }
   return value;
 }
 

@@ -98,7 +98,7 @@ test("un fil déjà synchronisé sans lien relit le .eml, sans second message", 
   assert.equal(store.includes(".insert("), false);
   assert.match(store, /keepHotelThreadLink/);
   assert.match(store, /withReplyWindow/);
-  assert.match(src, /textOfNestedMail/);
+  assert.match(src, /textOfAttachedMail/);
   assert.match(src, /shouldReadNestedMail/);
   assert.match(src, /clearPrematureReplies/);
   assert.match(src, /inlineMails/);

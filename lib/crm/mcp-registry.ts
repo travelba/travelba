@@ -182,9 +182,10 @@ import { holdUnlessConfirmed, runIfConfirmed } from "@/lib/crm/mcp-preview";
 import { cloturerCartePliant, modifierPlafondPliant } from "@/lib/crm/mcp-pliant-ops";
 import { societeDepense } from "@/lib/crm/mcp-expense-company";
 import { attachPostedCredit, payerKindFromInput } from "@/lib/crm/attach-credit";
+import { redactPaymentUrlsInText } from "@/lib/crm/payment-url";
 
 /** Plafond = nombre d’outils. Le relever dans le même changement qu’un outil nouveau. */
-export const MCP_TOOL_CAP = 190;
+export const MCP_TOOL_CAP = 191;
 
 async function attachCreditFromRegistry(args: Record<string, unknown>) {
   const id = [args.id, args.mouvement_id].find((value) => typeof value === "string" && value.trim());
@@ -323,7 +324,7 @@ async function guard(
     if (write && !selfJournal) await journalPersonalWrite(name, args);
     return text(value, keepPieceNumber, keepSignedUrl, keepCardSecrets);
   } catch (err) {
-    console.error("[mcp]", name, err instanceof Error ? err.message : "error");
+    console.error("[mcp]", name, redactPaymentUrlsInText(err instanceof Error ? err.message : "error"));
     if (err instanceof McpWriteError || err instanceof McpReadError) return failed(err.message);
     return failed(write ? "Écriture impossible." : "Lecture impossible.");
   }
@@ -2112,6 +2113,45 @@ export const MCP_TOOLS: ToolDef[] = [
         { staffId: access.staff?.id || null, name: access.staff?.name || "Jeton MCP" },
         { journalPath: "/api/mcp" }
       );
+    },
+  },
+  {
+    name: "relire_liens_paiement",
+    write: true,
+    selfJournal: true,
+    description:
+      "Relit une réponse déjà reçue à une demande de lien de paiement et enregistre le lien, y compris s’il est dans un mail joint (.eml ou .msg). demande_id, ou dossier_id, ou reference. Sans cible : toutes les réponses de lien de paiement qui n’ont pas encore de lien. apercu true par défaut : liste ce qui serait rempli, rien n’est écrit. apercu false écrit le lien manquant, sans doublon et sans remplacer un lien déjà là. La réponse donne un lien masqué, le montant, la devise, le titulaire, le numéro de demande et la date limite quand le mail Accor les porte. L’URL complète n’est pas renvoyée. Sans lien : statut « lien introuvable ». Aucun message.",
+    input: {
+      demande_id: z.string().trim().max(80).optional().describe("Identifiant de la demande de lien de paiement"),
+      dossier_id: z.string().trim().max(80).optional().describe("Identifiant du dossier"),
+      reference: z.string().trim().max(80).optional().describe("Référence du dossier, ex. TB-2026-0347"),
+      apercu: z
+        .boolean()
+        .optional()
+        .describe("true par défaut : liste ce qui serait rempli, sans écrire. false enregistre les liens manquants"),
+    },
+    run: async (args) => {
+      const { createServiceClient } = await import("@/lib/supabase/admin");
+      const { relireLiensPaiement } = await import("@/lib/crm/hotel-payment-reread");
+      const { recordAgencyJournal } = await import("@/lib/crm/agency-log");
+      const access = currentMcpAccess();
+      const result = await relireLiensPaiement(createServiceClient(), {
+        demandeId: typeof args.demande_id === "string" ? args.demande_id : "",
+        dossierId: typeof args.dossier_id === "string" ? args.dossier_id : "",
+        reference: typeof args.reference === "string" ? args.reference : "",
+        apercu: args.apercu !== false,
+      });
+      if (result.ecrit > 0 && access.staff) {
+        await recordAgencyJournal({
+          staffId: access.staff.id,
+          action: "update",
+          entityType: "dossier",
+          entityId: result.dossier_id,
+          summary: `Liens de paiement relus : ${result.ecrit} enregistré${result.ecrit > 1 ? "s" : ""}.`,
+          path: "/api/mcp",
+        });
+      }
+      return result;
     },
   },
   {

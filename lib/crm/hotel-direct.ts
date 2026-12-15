@@ -1,4 +1,5 @@
 import { deadlineStillOpen } from "./le-self-book";
+import { isPaymentUrl } from "./payment-url";
 
 /**
  * Réservation directe auprès de l’hôtel. Machine pure : statuts, effets, idempotence.
@@ -89,9 +90,7 @@ export function paymentLinkFromReply(text: string) {
   const urls = text.match(PAY_URL) || [];
   for (const raw of urls) {
     const url = raw.replace(/[).,]+$/, "");
-    if (/pay|payment|checkout|invoice|secure|adyen|stripe|worldpay|pci|reglement|paiement|authoriz/i.test(url)) {
-      return url.slice(0, 500);
-    }
+    if (isPaymentUrl(url)) return url.slice(0, 500);
   }
   return null;
 }

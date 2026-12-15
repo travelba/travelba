@@ -1,5 +1,6 @@
 import { hotelReplyHref, meaningfulMailExcerpt, noticeHotelName } from "./hotel-reply-notice";
-import { HOTEL_DESK_LABELS, hotelReplyForDesk } from "./hotel-desk";
+import { HOTEL_DESK_LABELS, hotelReplyForDesk, hotelReplyLink } from "./hotel-desk";
+import { PAYMENT_LINK_MISSING } from "./hotel-payment-link";
 import { followUpCountLabel, followUpHref, isUnanswered } from "./mail-followup";
 import { formatMoney } from "./money";
 import { pliantSpendCopy } from "./pliant-booking";
@@ -428,6 +429,8 @@ export function dashboardCourriers(
       nowMs,
     });
     const replyState = hotelWroteLast ? "treat" : silent ? "silent" : "waiting";
+    const payLink = hotelReplyLink(latestHotel?.body || "") || hotelReplyLink(row.replyBody || "");
+    const linkMissing = row.kind === "payment_link" && hotelWroteLast && !payLink && !payment;
     const excerpt = hotelWroteLast ? meaningfulMailExcerpt(latestHotel?.body || row.replyBody || "") : "";
     const reference = (row.reference || "").trim();
     const followUps = row.followUpCount || 0;
@@ -441,7 +444,7 @@ export function dashboardCourriers(
       href: hotelWroteLast ? hotelReplyHref(row.bookingId, row.itemId) : followUpHref(row.bookingId, row.itemId, row.id),
       mark,
       replyState,
-      replyLabel: hotelWroteLast ? "Réponse à traiter" : silent ? "Sans réponse" : "En attente de réponse",
+      replyLabel: linkMissing ? PAYMENT_LINK_MISSING : hotelWroteLast ? "Réponse à traiter" : silent ? "Sans réponse" : "En attente de réponse",
       lastWriter: hotelWroteLast ? "L'hôtel" : "L'agence",
       followUpLabel: followUpCountLabel(followUps),
       paymentState: !showPayment ? "hidden" : payment ? "paid" : "unpaid",

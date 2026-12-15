@@ -22,6 +22,7 @@ import {
   type JournalAction,
   type JournalEntity,
 } from "@/lib/crm/agency-journal";
+import { redactPaymentUrlsInText } from "@/lib/crm/payment-url";
 
 export type AgencyJournalInput = {
   staffId: string | null;
@@ -64,7 +65,7 @@ export async function recordAgencyJournal(entry: AgencyJournalInput) {
   try {
     const admin = createServiceClient({ allowPreview: true });
     const diff = entry.diff == null ? null : maskJournalTree(entry.diff);
-    const summary = entry.summary.slice(0, 500);
+    const summary = redactPaymentUrlsInText(entry.summary).slice(0, 500);
     const canonical = journalCanonical({
       action: entry.action,
       entityType: entry.entityType,
