@@ -1151,6 +1151,10 @@ export async function applyCancellationToBooking(opts: {
     .maybeSingle();
   const next = (refreshed || booking) as CrmBooking;
   await syncBookingLedger(admin, next, booking.status as BookingStatus);
+  if (itemIds.length) {
+    const { scanHotelRefunds } = await import("./hotel-refund-run");
+    await scanHotelRefunds(admin, { bookingId: opts.bookingId }).catch(() => undefined);
+  }
   return next;
 }
 

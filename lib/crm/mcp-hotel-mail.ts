@@ -18,6 +18,7 @@ import {
   type HotelDeskDraftInput,
 } from "@/lib/crm/hotel-desk";
 import { bookedViaLittleEmperors, finishPaymentLinkLetter, formatArrivalAmount, paymentGrossForCard, principalGuest } from "@/lib/crm/hotel-arrival";
+import { finishRefundLetter } from "@/lib/crm/hotel-refund";
 import { isMylerCopyAddress, MYLER_COPY_ADDRESSES } from "@/lib/crm/mail-reply";
 import { hotelDisplayName } from "@/lib/crm/carnet";
 import { currentMcpAccess } from "@/lib/crm/mcp-auth";
@@ -296,7 +297,7 @@ export async function loadHotelLetter(admin: SupabaseClient, input: Record<strin
     currency: row.currency,
     confirmation: row.confirmation_number,
   }));
-  const viaLe = kind === "payment_link" && bookedViaLittleEmperors(item, leConfirmations);
+  const viaLe = (kind === "payment_link" || kind === "refund") && bookedViaLittleEmperors(item, leConfirmations);
   const gross = paymentGrossForCard({
     checkIn: (item.start_at || "").slice(0, 10),
     hotelName: hotelDisplayName(item),
@@ -342,6 +343,7 @@ export async function loadHotelLetter(admin: SupabaseClient, input: Record<strin
       littleEmperors: viaLe,
     });
   }
+  if (kind === "refund") corps = finishRefundLetter({ body: corps, littleEmperors: viaLe });
   let threadId: string | null = null;
   if (mode === "relancer") {
     if (!text(input.objet)) objet = followUpSubject(objet);

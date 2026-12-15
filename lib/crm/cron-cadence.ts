@@ -76,6 +76,12 @@ export const CRON_CADENCE: CronCadence[] = [
       "L’arrivée à l’hôtel et le ménage des cartes peuvent attendre 30 minutes. Les fils d’hôtel sont déjà relus par l’ingestion Gmail, toutes les 5 minutes.",
   },
   {
+    path: "/api/cron/hotel-refund",
+    schedule: "20,50 * * * *",
+    reason:
+      "Une annulation d’hôtel déjà payé est relue toutes les 30 minutes. La demande et les relances (J+3 ouvrés, puis chaque semaine) partent seulement si l’interrupteur est ouvert. Décalé à :20 et :50.",
+  },
+  {
     path: "/api/cron/hotel-charge",
     schedule: "9,24,39,54 * * * *",
     reason:

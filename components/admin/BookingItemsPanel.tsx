@@ -495,6 +495,7 @@ export function BookingItemsPanel({
   const [ledgerNote, setLedgerNote] = useState<string | null>(null);
   const [openStep, setOpenStep] = useState<string | null>(openHotelItemId);
   // `?hotel=` (toast « l’hôtel a répondu ») ouvre le bureau de cet hôtel dès le montage.
+  const [refundLines, setRefundLines] = useState<{ carte_id: string; libelle: string; note: string | null; statut: string }[]>([]);
   const [deskFor, setDeskFor] = useState<string | null>(() => {
     if (!openHotelItemId) return null;
     const item = items.find((row) => row.id === openHotelItemId && row.kind === "hotel");
@@ -505,6 +506,18 @@ export function BookingItemsPanel({
     if (!openHotelItemId || deskFor !== openHotelItemId) return;
     document.getElementById(`hotel-desk-${openHotelItemId}`)?.scrollIntoView({ block: "center" });
   }, [deskFor, openHotelItemId]);
+  useEffect(() => {
+    let gone = false;
+    void fetch(`/api/admin/bookings/${bookingId}/hotel-refund`)
+      .then((response) => (response.ok ? response.json() : null))
+      .then((json: { lignes?: { carte_id: string; libelle: string; note: string | null; statut: string }[] } | null) => {
+        if (!gone && json?.lignes) setRefundLines(json.lignes);
+      })
+      .catch(() => undefined);
+    return () => {
+      gone = true;
+    };
+  }, [bookingId]);
 
   const highlightDoneRef = useRef(onHighlightDone);
   useEffect(() => {
@@ -1372,6 +1385,15 @@ export function BookingItemsPanel({
                       }}
                     />
                   </div>
+                  {item.kind === "hotel" && refundLines.some((row) => row.carte_id === item.id) ? (
+                    <p className="mt-2 rounded-xl border border-[#e5e0d4] bg-[#faf9f6] px-3 py-2 text-xs text-[#0B192C]">
+                      <span className="mr-2 inline-block h-1.5 w-1.5 rounded-full bg-[#C5A880]" aria-hidden />
+                      Remboursement · {refundLines.find((row) => row.carte_id === item.id)?.libelle}
+                      {refundLines.find((row) => row.carte_id === item.id)?.note
+                        ? ` · ${refundLines.find((row) => row.carte_id === item.id)?.note}`
+                        : ""}
+                    </p>
+                  ) : null}
                   {item.kind === "hotel" && hotelRequests.some((row) => row.booking_item_id === item.id) ? (
                     <div>
                       {deskFor === item.id ? null : (

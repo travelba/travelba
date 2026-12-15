@@ -27,6 +27,7 @@ import { cardTravelerNames, type LedgerPartyTraveler } from "./ledger-travelers"
 import { isOccupancyGuestLabel, isPlaceholderTraveler, parseGuestLabel } from "./person-match";
 import { followUpMarks } from "./mail-followup";
 import { redactPans, textContainsCardNumber } from "./pan";
+import { refundRequestLetter, withRefundMylerPs } from "./hotel-refund";
 import type { CrmBookingItem, CrmHotelMessage, CrmHotelRequest, CrmHotelThreadMessage, HotelDeskKind, HotelDeskStatus } from "./types";
 import { HOTEL_DESK_KINDS } from "./types";
 
@@ -41,6 +42,7 @@ export const HOTEL_DESK_LABELS: Record<HotelDeskKind, string> = {
   transfer: "Transfert",
   concierge: "Concierge",
   other: "Autre demande",
+  refund: "Demande de remboursement",
 };
 
 const FOUR_HOURS_MS = 4 * 60 * 60 * 1000;
@@ -61,7 +63,7 @@ export function hotelDeskChannel(item: CrmBookingItem) {
 
 /** Expedia est déjà réglé : pas de lien ni de full credit à proposer. */
 export function hotelDeskSuggested(kind: HotelDeskKind, channel: ReturnType<typeof hotelDeskChannel>) {
-  if (kind === "other") return false;
+  if (kind === "other" || kind === "refund") return false;
   if (channel === "expedia" && (kind === "payment_link" || kind === "full_credit")) return false;
   return true;
 }
@@ -795,6 +797,19 @@ export type HotelDeskDraftInput = {
   relance?: boolean;
   /** Montant brut de la confirmation. Absent : le courrier ne cite aucun montant. Jamais le prix de vente. */
   printedAmount?: { cents: number; currency: string } | null;
+  /** Chiffres d’un remboursement déjà constaté. Absents : le modèle ne cite aucun montant. */
+  refund?: {
+    cancelledAt: string;
+    cancellationRef: string | null;
+    paidCents: number;
+    paidAt: string | null;
+    currency: string;
+    cardLast4: string | null;
+    transactionRef: string | null;
+    expectedCents: number;
+    feeCents: number;
+    littleEmperors: boolean;
+  } | null;
 };
 
 export type HotelLetterTraveler = {
@@ -900,6 +915,7 @@ const LETTER_PURPOSE: Record<HotelDeskKind, { fr: string; en: string }> = {
   transfer: { fr: "Transfert", en: "Transfer" },
   concierge: { fr: "Concierge", en: "Concierge" },
   other: { fr: "Autre demande", en: "Other request" },
+  refund: { fr: "Demande de remboursement", en: "Refund request" },
 };
 
 /** Le nom, seulement quand une seule adresse est retenue et qu'on le connaît. */
@@ -1000,8 +1016,9 @@ export function hotelDeskDraft(input: HotelDeskDraftInput) {
     addressee: hotelLetterAddressee(deskRoster(contact), hotelDeskRecipients(contact, input.kind)),
     companions: input.companions || [],
     signatory: greetingGivenName(input.signatory) || "",
+    refund: input.refund || null,
   });
-  const due = checkIn ? businessDaysBefore(checkIn, 2, new Set(input.holidays)) : null;
+  const due = input.kind === "refund" || !checkIn ? null : businessDaysBefore(checkIn, 2, new Set(input.holidays));
   return {
     kind: input.kind,
     subject: letter.subject,
@@ -1029,9 +1046,37 @@ function letterFor(input: {
   signatory: string;
   checkIn?: string;
   relance?: boolean;
+  refund?: HotelDeskDraftInput["refund"];
   item: CrmBookingItem;
   items: CrmBookingItem[];
 }) {
+  if (input.kind === "refund") {
+    const facts = input.refund;
+    if (facts && facts.paidCents > 0) {
+      return refundRequestLetter({
+        lang: input.lang,
+        guest: input.guest,
+        hotel: input.hotel,
+        confirmation: input.ref,
+        checkIn: isoDate(input.item.start_at),
+        checkOut: isoDate(input.item.end_at) || isoDate(input.item.start_at),
+        cancelledAt: facts.cancelledAt,
+        cancellationRef: facts.cancellationRef,
+        paidCents: facts.paidCents,
+        paidAt: facts.paidAt,
+        currency: facts.currency,
+        cardLast4: facts.cardLast4,
+        transactionRef: facts.transactionRef,
+        expectedCents: facts.expectedCents,
+        feeCents: facts.feeCents,
+        littleEmperors: facts.littleEmperors,
+        addressee: input.addressee,
+        signatory: input.signatory,
+        relance: input.relance,
+      });
+    }
+    return refundPlaceholder(input);
+  }
   if (input.kind === "payment_link") {
     return linkRequestMail({
       lang: input.lang,
@@ -1048,6 +1093,55 @@ function letterFor(input: {
     });
   }
   return houseLetter(input);
+}
+
+function refundPlaceholder(input: {
+  lang: "fr" | "en";
+  hotel: string;
+  ref: string;
+  guest: string;
+  addressee: string;
+  signatory: string;
+  relance?: boolean;
+  item: CrmBookingItem;
+}) {
+  const lang = input.lang;
+  const frame = hotelMailFrame(lang, input.relance, input.addressee, input.signatory);
+  const checkIn = isoDate(input.item.start_at);
+  const checkOut = isoDate(input.item.end_at) || checkIn;
+  const from = checkIn ? formatStayDate(checkIn, lang) : "";
+  const to = checkOut ? formatStayDate(checkOut, lang) : from;
+  const guest = input.guest.trim();
+  const who =
+    lang === "fr"
+      ? guest
+        ? `${guest}, qui compte parmi nos clients VIP,`
+        : "Notre invité, qui compte parmi nos clients VIP,"
+      : guest
+        ? `${guest}, one of our VIP clients,`
+        : "Our guest, one of our VIP clients,";
+  const stay =
+    lang === "fr"
+      ? `${who} avait une réservation à ${input.hotel}${from && to ? `, du ${from} au ${to}` : ""} (confirmation ${input.ref}).`
+      : `${who} had a reservation at ${input.hotel}${from && to ? `, from ${from} to ${to}` : ""} (confirmation ${input.ref}).`;
+  const ask =
+    lang === "fr"
+      ? "Pourriez-vous rembourser le montant payé sur la même carte et nous adresser la confirmation du remboursement ou la facture d’avoir ? Nous vous en serions très reconnaissants."
+      : "Could you please refund the amount paid to the same card and send us the refund confirmation or the credit note? We would be most grateful.";
+  const lines = [...frame.open, "", stay, "", ask, "", ...frame.close];
+  const littleEmperors = bookedViaLittleEmperors(input.item);
+  return {
+    subject: hotelLetterSubject({
+      lang,
+      label: lang === "fr" ? "Demande de remboursement" : "Refund request",
+      guest: input.guest,
+      hotel: input.hotel,
+      when: from,
+      ref: input.ref,
+      relance: input.relance,
+    }),
+    text: littleEmperors ? withRefundMylerPs(lines.join("\n")) : lines.join("\n"),
+  };
 }
 
 function englishJoin(labels: string[]) {

@@ -16,6 +16,8 @@ export async function GET(request: Request) {
     return NextResponse.json({ error: "Non autorisé" }, { status: 401 });
   }
   const admin = createServiceClient();
+  const { scanHotelRefunds } = await import("@/lib/crm/hotel-refund-run");
+  await scanHotelRefunds(admin).catch(() => undefined);
   const result = await runHotelArrivals(admin, {
     deliverPayRequest: async (mail) => {
       if (
