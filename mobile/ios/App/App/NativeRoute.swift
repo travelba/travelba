@@ -19,7 +19,7 @@ enum NativeRoute {
     static func open(_ path: String) {
         guard isPortalPath(path) else { return }
         DispatchQueue.main.async {
-            if let webView = webView,
+            if let webView = NativeRoute.webView,
                let host = webView.url?.host?.lowercased(),
                host == "travelba.fr" || host == "www.travelba.fr",
                let url = URL(string: "https://travelba.fr" + path) {
@@ -27,8 +27,8 @@ enum NativeRoute {
                 return
             }
             let defaults = UserDefaults.standard
-            defaults.set(path, forKey: pendingKey)
-            defaults.set(Date().timeIntervalSince1970, forKey: pendingAtKey)
+            defaults.set(path, forKey: NativeRoute.pendingKey)
+            defaults.set(Date().timeIntervalSince1970, forKey: NativeRoute.pendingAtKey)
         }
     }
 

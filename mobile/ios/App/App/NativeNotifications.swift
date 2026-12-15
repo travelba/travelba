@@ -51,7 +51,7 @@ enum LocalReminders {
                 || settings.authorizationStatus == .provisional
                 || settings.authorizationStatus == .ephemeral
             center.getPendingNotificationRequests { pending in
-                let ours = pending.map(\.identifier).filter { $0.hasPrefix(prefix) }
+                let ours = pending.map(\.identifier).filter { $0.hasPrefix(LocalReminders.prefix) }
                 center.removePendingNotificationRequests(withIdentifiers: ours)
                 guard allowed else { return }
                 let now = Date()
@@ -59,7 +59,7 @@ enum LocalReminders {
                     .filter { NativeRoute.isPortalPath($0.url) && !$0.title.isEmpty && !$0.id.isEmpty }
                     .map { ($0, Date(timeIntervalSince1970: $0.at / 1000)) }
                     .filter { $0.1.timeIntervalSince(now) > 60 && $0.1.timeIntervalSince(now) < 31 * 86400 }
-                    .prefix(limit)
+                    .prefix(LocalReminders.limit)
                 for (row, date) in rows {
                     let content = UNMutableNotificationContent()
                     content.title = String(row.title.prefix(80))
@@ -70,7 +70,7 @@ enum LocalReminders {
                     content.userInfo = ["url": row.url, "local": true]
                     let parts = Calendar.current.dateComponents([.year, .month, .day, .hour, .minute, .second], from: date)
                     let trigger = UNCalendarNotificationTrigger(dateMatching: parts, repeats: false)
-                    center.add(UNNotificationRequest(identifier: prefix + row.id, content: content, trigger: trigger))
+                    center.add(UNNotificationRequest(identifier: LocalReminders.prefix + row.id, content: content, trigger: trigger))
                 }
             }
         }
