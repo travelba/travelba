@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import {
   NATIVE_APP_UA_MARK,
+  appleMapsHref,
   isNativeAppUserAgent,
   isNativeBlockedPath,
   isPortalPath,
@@ -56,4 +57,12 @@ test("une notification n’ouvre qu’un chemin du compte", () => {
   assert.equal(pushTargetPath("https://travelba.fr/mon-compte"), null);
   assert.equal(pushTargetPath("//evil.example"), null);
   assert.equal(pushTargetPath("/mon-compte/../../admin"), null);
+});
+
+test("Plans : lien universel ouvert par iOS", () => {
+  const href = appleMapsHref({ name: "Hôtel Negresco", address: "37 Promenade des Anglais, Nice" });
+  assert.ok(href?.startsWith("https://maps.apple.com/?q="));
+  assert.equal(portalNavigation({ url: href || "" }), "system");
+  assert.equal(portalNavigation({ url: "http://maps.apple.com/?q=x" }), "external");
+  assert.equal(appleMapsHref({ name: " ", address: "" }), null);
 });

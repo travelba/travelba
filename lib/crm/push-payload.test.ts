@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { buildApnsAlertPayload, pushCategoryFor, safePushImageUrl } from "./push-payload";
+import { pushActionTarget } from "./push-actions";
 
 test("charge simple : rien de plus que l’alerte", () => {
   const payload = buildApnsAlertPayload({ title: "T", body: "B", url: "/mon-compte" });
@@ -52,4 +53,15 @@ test("catégories", () => {
   assert.equal(pushCategoryFor("payment"), "TBA_PAYMENT");
   assert.equal(pushCategoryFor("travel"), "TBA_TRIP");
   assert.equal(pushCategoryFor("documents"), "TBA_TRIP");
+});
+
+test("boutons : billet, conseiller, règlement, corps", () => {
+  const data = { url: "/mon-compte/reservations/TB-2026-0001", ticketUrl: "/mon-compte/reservations/TB-2026-0001?pieces=1" };
+  assert.equal(pushActionTarget("tap", data), "/mon-compte/reservations/TB-2026-0001");
+  assert.equal(pushActionTarget("OPEN_TICKET", data), "/mon-compte/reservations/TB-2026-0001?pieces=1");
+  assert.equal(pushActionTarget("OPEN_TICKET", { url: "/mon-compte" }), "/mon-compte");
+  assert.equal(pushActionTarget("REPLY_ADVISOR", data), "/mon-compte/messages");
+  assert.equal(pushActionTarget("OPEN_PAYMENT", data), "/mon-compte/transactions");
+  assert.equal(pushActionTarget("dismiss", data), null);
+  assert.equal(pushActionTarget("tap", { url: "https://evil.example" }), null);
 });

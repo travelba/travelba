@@ -3,6 +3,7 @@ import { BIOMETRIC_PREF_KEY } from "@/lib/native/end-session";
 import { portalNavigation, pushTargetPath } from "@/lib/crm/native-portal";
 import { isNativeAppBridge } from "@/lib/native/detect";
 import { askIosNotificationPermission, registerNativePush } from "@/lib/native/push-client";
+import { animateRouteChange, installTapHaptics, syncAppBadge, watchConfirmations } from "@/lib/native/effects";
 
 const TRIP_KEY = "tba.trip";
 const BIOMETRIC_KEY = BIOMETRIC_PREF_KEY;
@@ -200,9 +201,12 @@ async function startNativeShell() {
   await StatusBar.setOverlaysWebView({ overlay: false }).catch(() => {});
   await StatusBar.setStyle({ style: Style.Light }).catch(() => {});
   await StatusBar.setBackgroundColor({ color: "#FAF9F6" }).catch(() => {});
+  document.documentElement.classList.add("tba-native");
   guardClicks();
   installShare();
   watchTrip();
+  installTapHaptics();
+  watchConfirmations();
   void askIosNotificationPermission().catch(() => {});
 
   let hiddenAt = 0;
@@ -214,6 +218,7 @@ async function startNativeShell() {
     const elapsed = hiddenAt ? Date.now() - hiddenAt : 0;
     hiddenAt = 0;
     void import("@/lib/native/widgets").then((mod) => mod.refreshNativeWidgets({ force: true }));
+    void syncAppBadge(true);
     void biometricChoice().then((choice) => {
       if (shouldLockWithBiometric(choice, elapsed, location.pathname)) void lockScreen();
     });
@@ -244,10 +249,15 @@ export async function bootNativeApp() {
   await startNativeShell();
 }
 
+let lastRoute = "";
+
 /** Après une connexion (navigation client vers /mon-compte), demande le jeton une fois. */
 export async function syncNativeRoute(pathname: string) {
   if (!isNativeAppBridge()) return;
+  if (lastRoute && lastRoute !== pathname) animateRouteChange();
+  lastRoute = pathname;
   if (!pathname.startsWith("/mon-compte")) return;
+  setTimeout(() => void syncAppBadge(true), 1500);
   await registerNativePush().catch(() => {});
   const widgets = await import("@/lib/native/widgets");
   await widgets.armNativeWidgets().catch(() => {});

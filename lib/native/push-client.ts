@@ -1,5 +1,6 @@
 import { isApnsDeviceToken } from "@/lib/crm/apns-token";
 import { pushDefaultsPatch, shouldRequestIosPush } from "@/lib/crm/push-permission";
+import { pushActionTarget } from "@/lib/crm/push-actions";
 
 const TOKEN_KEY = "tba.apns.token";
 const DEFAULTS_KEY = "tba.push.defaults";
@@ -92,8 +93,8 @@ async function attachListeners() {
     void import("@/lib/native/widgets").then((mod) => mod.refreshNativeWidgets({ force: true }));
   });
   await PushNotifications.addListener("pushNotificationActionPerformed", (action) => {
-    const url = action.notification?.data?.url;
-    if (typeof url === "string" && url.startsWith("/mon-compte")) location.assign(url);
+    const url = pushActionTarget(action.actionId, action.notification?.data);
+    if (url) location.assign(url);
     void import("@/lib/native/widgets").then((mod) => mod.refreshNativeWidgets({ force: true }));
   });
 }

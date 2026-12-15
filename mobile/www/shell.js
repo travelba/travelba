@@ -89,6 +89,29 @@
     return "home";
   }
 
+  /* Même table que lib/crm/push-actions.ts. */
+  function actionTarget(action) {
+    var data = (action && action.notification && action.notification.data) || {};
+    var id = action && action.actionId;
+    if (id === "REPLY_ADVISOR") return "/mon-compte/messages";
+    if (id === "OPEN_PAYMENT") return "/mon-compte/transactions";
+    if (id === "dismiss") return "";
+    if (id === "OPEN_TICKET" && typeof data.ticketUrl === "string") return data.ticketUrl;
+    return typeof data.url === "string" ? data.url : "";
+  }
+
+  /* Raccourci de l’icône ou rappel local touché pendant que l’app était fermée. */
+  function launchPath() {
+    var cap = window.Capacitor;
+    if (!cap || typeof cap.nativePromise !== "function") return Promise.resolve("");
+    return Promise.race([
+      Promise.resolve(cap.nativePromise("Portal", "consumeLaunchPath", {})).then(function (res) {
+        return res && typeof res.path === "string" ? res.path : "";
+      }).catch(function () { return ""; }),
+      new Promise(function (resolve) { setTimeout(function () { resolve(""); }, 300); }),
+    ]);
+  }
+
   function targetFrom(launchUrl, pushUrl) {
     if (pushUrl && pushUrl.charAt(0) === "/" && pushUrl.indexOf("//") !== 0 && pushUrl.indexOf("\\") < 0 && pushUrl.indexOf("..") < 0) {
       var path = pushUrl.split("?")[0] || "";
@@ -160,18 +183,17 @@
       try {
         push.addListener("pushNotificationActionPerformed", function (action) {
           clearTimeout(timer);
-          var url = action && action.notification && action.notification.data && action.notification.data.url;
-          resolve(typeof url === "string" ? url : "");
+          resolve(actionTarget(action));
         });
       } catch (error) {
         clearTimeout(timer);
         resolve("");
       }
     });
-    Promise.all([launchPromise, pushPromise]).then(function (result) {
+    Promise.all([launchPromise, pushPromise, launchPath()]).then(function (result) {
       var opened = result[0];
       if (opened && opened.url) launch = opened.url;
-      location.replace(targetFrom(launch, result[1]));
+      location.replace(targetFrom(launch, result[1] || result[2]));
     }).catch(function () {
       location.replace(HOME);
     });

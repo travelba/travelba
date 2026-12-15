@@ -2,6 +2,19 @@
 export const NATIVE_APP_UA_MARK = "TBA-iOS";
 
 const PORTAL_HOSTS = new Set(["travelba.fr", "www.travelba.fr"]);
+/** Plans d’Apple : iOS ouvre l’application Plans (lien universel), pas le navigateur intégré. */
+const MAPS_HOSTS = new Set(["maps.apple.com"]);
+
+/** Lien Plans pour une adresse. Ouvert par iOS dans l’application Plans, par Safari ailleurs. */
+export function appleMapsHref(input: { name?: string | null; address?: string | null }) {
+  const name = (input.name || "").replace(/s+/g, " ").trim().slice(0, 120);
+  const address = (input.address || "").replace(/s+/g, " ").trim().slice(0, 240);
+  if (!name && !address) return null;
+  const params = new URLSearchParams();
+  if (name) params.set("q", name);
+  if (address) params.set("address", address);
+  return `https://maps.apple.com/?${params.toString()}`;
+}
 
 export function isNativeAppUserAgent(userAgent: string | null | undefined) {
   return (userAgent || "").includes(NATIVE_APP_UA_MARK);
@@ -53,6 +66,7 @@ export function portalNavigation(input: { url: string; base?: string }): PortalN
   if (url.protocol === "tel:" || url.protocol === "mailto:" || url.protocol === "sms:") return "system";
   if (url.protocol !== "https:" && url.protocol !== "http:") return "external";
   const host = url.hostname.toLowerCase();
+  if (MAPS_HOSTS.has(host) && url.protocol === "https:") return "system";
   if (!PORTAL_HOSTS.has(host)) return "external";
   if (isNativeBlockedPath(url.pathname)) return "block";
   if (isPortalPath(url.pathname)) return "allow";
