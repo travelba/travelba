@@ -4,6 +4,8 @@
  * Le reste reprend tout seul.
  */
 
+import { noteHotelChain } from "./hotel-activity-run";
+import { leReservationUnitsPerEur, parseMoneyToCents } from "./hotel-arrival";
 import { listOpenChargeDebits, reconcileHotelCharges } from "./hotel-auto-run";
 import {
   chargeResultHasPan,
@@ -25,6 +27,7 @@ type Admin = { from: (table: string) => any };
 type Job = {
   id: string;
   booking_id: string | null;
+  booking_item_id?: string | null;
   arrival_id: string | null;
   payment_url: string;
   amount_cents: number;
@@ -40,7 +43,13 @@ export async function runDueHotelCharge(
   deps: {
     now?: Date;
     workerEnabled?: boolean;
-    charge?: (input: { url: string; secrets: { pan: string; expiry: string; cvc: string }; stayCents: number; ceilingCents: number }) => Promise<ChargeSessionResult>;
+    charge?: (input: {
+      url: string;
+      secrets: { pan: string; expiry: string; cvc: string };
+      stayCents: number;
+      ceilingCents: number;
+      unitsPerEur?: number | null;
+    }) => Promise<ChargeSessionResult>;
     readCard?: (cardId: string) => Promise<{ pan: string; expiry: string; cvc: string }>;
     setLimit?: (cardId: string, cents: number) => Promise<void>;
     lock?: (cardId: string) => Promise<void>;
@@ -94,11 +103,13 @@ export async function runDueHotelCharge(
   const charge = deps.charge || chargeStayInBrowser;
   let result: ChargeSessionResult;
   try {
+    const unitsPerEur = await loadChargeRate(admin, job);
     result = await charge({
       url: job.payment_url,
       secrets,
       stayCents: job.amount_cents,
       ceilingCents: ceiling,
+      unitsPerEur,
     });
   } catch {
     result = { status: "needs_agent", reason: "erreur", note: "Le navigateur n’a pas ouvert la page.", screenshot: null };
@@ -132,6 +143,18 @@ async function finish(
           () => null
         ));
     screenshotPath = await store(job.booking_id, job.id, result.screenshot);
+    if (screenshotPath) {
+      await noteHotelChain(admin, job.booking_id, { kind: "chain", step: "justificatif" });
+      await admin.from("crm_booking_documents").insert({
+        booking_id: job.booking_id,
+        booking_item_id: job.booking_item_id || null,
+        kind: "justificatif",
+        file_name: "Paiement hôtel.jpg",
+        mime_type: "image/jpeg",
+        storage_path: screenshotPath,
+        visible_to_client: false,
+      });
+    }
   }
   await admin
     .from("crm_hotel_charge_jobs")
@@ -146,6 +169,9 @@ async function finish(
     .eq("id", job.id);
   if (step.status === "submitted" && job.arrival_id) {
     await admin.from("crm_hotel_arrivals").update({ status: "paying", task_note: result.note, task_open: false }).eq("id", job.arrival_id);
+  }
+  if (step.status === "needs_agent") {
+    await noteHotelChain(admin, job.booking_id, { kind: "chain", step: "arrete", note: result.note });
   }
   if (step.status === "needs_agent" && job.arrival_id) {
     await admin
@@ -189,10 +215,27 @@ async function releaseStaleClaims(admin: Admin, now: Date) {
   }
 }
 
+async function loadChargeRate(admin: Admin, job: Job): Promise<number | null> {
+  if (!job.booking_id || !(job.amount_cents > 0)) return null;
+  const { data } = await admin
+    .from("crm_le_bookings")
+    .select("total_cost, currency")
+    .eq("crm_booking_id", job.booking_id)
+    .limit(8);
+  for (const row of (data || []) as { total_cost?: string | null; currency?: string | null }[]) {
+    const code = (row.currency || "EUR").toUpperCase();
+    if (code === "EUR") continue;
+    const local = parseMoneyToCents(row.total_cost);
+    if (local == null) continue;
+    return leReservationUnitsPerEur(local, job.amount_cents);
+  }
+  return null;
+}
+
 async function nextJob(admin: Admin, now: Date): Promise<Job | null> {
   const { data, error } = await admin
     .from("crm_hotel_charge_jobs")
-    .select("id, booking_id, arrival_id, payment_url, amount_cents, card_limit_cents, pliant_card_id, attempts, status, claimed_at, next_attempt_at")
+    .select("id, booking_id, booking_item_id, arrival_id, payment_url, amount_cents, card_limit_cents, pliant_card_id, attempts, status, claimed_at, next_attempt_at")
     .eq("status", "queued")
     .order("created_at", { ascending: true })
     .limit(8);

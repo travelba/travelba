@@ -448,3 +448,46 @@ test("le webhook SEPA de 3 h n’est pas une visite des paiements", () => {
   assert.equal(JSON.stringify(groups).includes("03h06"), false);
   assert.equal(JSON.stringify(groups).includes("A réglé"), false);
 });
+
+test("l’accueil montre la réservation autonome confirmée, pas seulement la demande", () => {
+  const groups = buildClientActivityFeed({
+    today: TODAY,
+    staffAuthIds: [],
+    customers: [{ id: "client-1", first_name: "Jeremy", last_name: "Lellouche", auth_user_id: "user-jeremy" }],
+    bookings: [],
+    logins: [],
+    activity: [
+      gesture({
+        id: "ask",
+        created_at: "2026-10-19T10:00:00.000Z",
+        action: "hotel_request",
+        summary: "A envoyé une demande pour Sofitel Marrakech Palais Imperial, chambre Chambre deluxe",
+        detail: "règlement par l’agence · réel",
+        path: "/mon-compte/hotels",
+      }),
+      gesture({
+        id: "booked",
+        created_at: "2026-10-19T10:01:00.000Z",
+        action: "hotel_booked",
+        summary: "A réservé seul Sofitel Marrakech Palais Imperial — confirmé Little Emperors 3569ALH0636 · 663 €",
+        detail: "réel",
+        path: "/mon-compte/hotels",
+      }),
+      gesture({
+        id: "card",
+        created_at: "2026-10-19T10:02:00.000Z",
+        action: "hotel_chain",
+        summary: "A obtenu la carte Pliant du séjour pour Sofitel Marrakech Palais Imperial",
+        detail: "réel",
+        path: "/admin/accueil",
+      }),
+    ],
+  });
+  const html = renderToStaticMarkup(
+    createElement(ClientActivity, { groups, today: TODAY, initialOpen: [groups[0].rows[0].id] })
+  );
+  assert.match(html, /Jeremy Lellouche a envoyé une demande pour Sofitel Marrakech Palais Imperial/);
+  assert.match(html, /Jeremy Lellouche a réservé seul Sofitel Marrakech Palais Imperial — confirmé Little Emperors 3569ALH0636 · 663 €/);
+  assert.match(html, /Jeremy Lellouche a obtenu la carte Pliant du séjour pour Sofitel Marrakech Palais Imperial/);
+  assert.doesNotMatch(html, /\/mon-compte/);
+});

@@ -22,17 +22,22 @@ test("le taux stocké accepte le numeric Postgres et refuse un autre pourcentage
   assert.equal(coerceAgencyFeeRate("0.12"), 0.1);
   assert.equal(formatAgencyFeePercent(0.075), "7,5 %");
   assert.equal(formatAgencyFeePercent(0.05), "5 %");
+  assert.equal(formatAgencyFeePercent(0), "Aucune");
+  assert.equal(parseStoredAgencyFeeRate(0), 0);
+  assert.equal(coerceAgencyFeeRate(0), 0);
   assert.equal(agencyFeeRateColumn(0.075), "0.0750");
   assert.equal(agencyFeeRateColumn(null), null);
 });
 
-test("la saisie n’accepte que 10, 7,5 et 5, ou l’héritage", () => {
+test("la saisie n’accepte que 10, 7,5, 5 et aucune, ou l’héritage", () => {
   assert.deepEqual(agencyFeeRateField("7,5 %"), { rate: 0.075 });
   assert.deepEqual(agencyFeeRateField("compte"), { rate: null });
   assert.deepEqual(agencyFeeRateField("defaut"), { rate: null });
+  assert.deepEqual(agencyFeeRateField("0"), { rate: 0 });
+  assert.deepEqual(agencyFeeRateField("aucune"), { rate: 0 });
   const refused = agencyFeeRateField("12 %");
   assert.equal("error" in refused, true);
-  if ("error" in refused) assert.equal(refused.error, "Commission d’agence : 10 %, 7,5 % ou 5 %.");
+  if ("error" in refused) assert.equal(refused.error, "Commission d’agence : 10 %, 7,5 %, 5 % ou aucune.");
 });
 
 test("le dossier gagne, sinon le compte facturé, sinon le voyageur, sinon 10 %", () => {
@@ -68,6 +73,7 @@ test("la commission suit le taux et le libellé client ne montre pas le pourcent
   assert.equal(agencyFeeFromGross(1000), 100);
   assert.equal(agencyFeeFromGross(1000, 0.075), 75);
   assert.equal(agencyFeeFromGross(1000, 0.05), 50);
+  assert.equal(agencyFeeFromGross(1000, 0), 0);
   assert.equal(agencyFeeFromGross(1000, 0.12), 100);
   assert.equal(agencyCommissionAmount({ enabled: true, status: "confirmed", base: 2000, rate: 0.05 }), 100);
   assert.equal(agencyCommissionAmount({ enabled: false, status: "confirmed", base: 2000, rate: 0.05 }), 0);

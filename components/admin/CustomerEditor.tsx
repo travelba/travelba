@@ -592,6 +592,11 @@ export function CustomerEditor({
                   title: "5 %",
                   hint: "Les dossiers sans dérogation prennent 5 %.",
                 },
+                {
+                  value: "0.0000",
+                  title: "Aucune",
+                  hint: "Les dossiers sans dérogation n’ont pas de commission.",
+                },
               ]}
             />
             <CompanyRoleFields

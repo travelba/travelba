@@ -1,7 +1,11 @@
 import "server-only";
 
 import { createStaffBooking } from "@/lib/crm/booking-create";
+import { insertItemRow } from "@/lib/crm/booking-item-write";
 import { setCarnetPublished, syncBookingLedger, syncBookingTotalFromItems } from "@/lib/crm/bookings";
+import { withCardPriceMode } from "@/lib/crm/card-price";
+import { persistLittleEmperorsHotelContacts } from "@/lib/crm/le-hotel-contacts";
+import { missingDbColumn } from "@/lib/crm/optional-column";
 import type { CrmBooking } from "@/lib/crm/types";
 import { notifyStayPublished, remindMissingPieces, safeConcierge } from "@/lib/crm/concierge-send";
 import { hotelDirectLive, hotelLeApiBooking, type HotelAccessCustomer } from "@/lib/crm/hotel-access";
@@ -21,6 +25,7 @@ import {
 import { clientConfirmationDraft, hotelRequestLetter, outboundHotelRecipient, HOTEL_DIRECT_FROM } from "@/lib/crm/hotel-direct-mail";
 import { MYLER_COPY_ADDRESSES } from "@/lib/crm/mail-reply";
 import { autonomousArrivalChannel, type HotelAutoNoticeFacts, type HotelAutoNoticeKind } from "@/lib/crm/hotel-auto";
+import { noteHotelChain } from "@/lib/crm/hotel-activity-run";
 import { queueHotelAutoNotice } from "@/lib/crm/hotel-auto-run";
 import { siteConfig } from "@/lib/site";
 import { agencyPayOffered } from "@/lib/crm/hotel-journey";
@@ -253,6 +258,29 @@ function termsFor(quote: LeFreshQuote) {
     deadlineLabel: leDeadlineParisLabel(quote.deadline),
     free: quote.free,
   });
+}
+
+const ZERO_AGENCY_FEE = "0.0000";
+
+async function insertPricedHotelCard(admin: Admin, row: Record<string, unknown>) {
+  const amount = typeof row.amount === "number" ? row.amount : Number(row.amount);
+  const mode = Number.isFinite(amount) && amount > 0 ? "avec" : "sans";
+  const details =
+    row.details && typeof row.details === "object" && !Array.isArray(row.details)
+      ? (row.details as Record<string, unknown>)
+      : {};
+  return insertItemRow(admin, {
+    ...row,
+    price_mode: mode,
+    details: withCardPriceMode(details, mode),
+  });
+}
+
+async function waiveAgencyFee(admin: Admin, bookingId: string) {
+  const rated = await admin.from("crm_bookings").update({ agency_fee_rate: ZERO_AGENCY_FEE }).eq("id", bookingId);
+  if (rated.error && !missingDbColumn(rated.error, "agency_fee_rate")) {
+    console.error("[hotels] commission", "refus");
+  }
 }
 
 type StayCardIssue = {
@@ -1176,6 +1204,7 @@ async function placeLeStay(input: {
       });
       reference = created.booking.reference;
       bookingId = created.booking.id;
+      await waiveAgencyFee(input.admin, created.booking.id);
       const hotelDetails: Record<string, unknown> = {
         hotel_name: input.offer.hotel_name,
         city: input.offer.city,
@@ -1201,23 +1230,26 @@ async function placeLeStay(input: {
           room: input.offer.room_label,
         })
       );
-      const { data: item } = await input.admin
-        .from("crm_booking_items")
-        .insert({
-          booking_id: created.booking.id,
-          kind: "hotel",
-          title: input.offer.hotel_name,
-          confirmation_ref: confirmation,
-          start_at: input.offer.check_in,
-          end_at: input.offer.check_out,
-          amount: sale,
-          include_in_ledger: !clientPays,
-          visible_to_client: true,
-          supplier: null,
-          details: hotelDetails,
-        })
-        .select("id")
-        .single();
+      const { data: item } = await insertPricedHotelCard(input.admin, {
+        booking_id: created.booking.id,
+        kind: "hotel",
+        title: input.offer.hotel_name,
+        confirmation_ref: confirmation,
+        start_at: input.offer.check_in,
+        end_at: input.offer.check_out,
+        amount: sale,
+        include_in_ledger: !clientPays,
+        visible_to_client: true,
+        supplier: "Little Emperors",
+        details: hotelDetails,
+      });
+      if (Number.isInteger(hotelId) && hotelId > 0) {
+        await persistLittleEmperorsHotelContacts({
+          hotelId,
+          crmBookingId: created.booking.id,
+          admin: input.admin,
+        }).catch(() => null);
+      }
       await input.admin
         .from("crm_hotel_direct_stays")
         .update({ booking_id: created.booking.id, booking_item_id: (item as { id?: string } | null)?.id || null })
@@ -1245,6 +1277,11 @@ async function placeLeStay(input: {
       lastName: holder?.lastName || "",
       last4: cardLast4,
       customerId: input.customer.id,
+    });
+    await noteHotelChain(input.admin, bookingId, {
+      kind: "chain",
+      step: "carte",
+      hotel: input.offer.hotel_name,
     });
   }
   if (bookingId) {
@@ -1447,26 +1484,24 @@ export async function openDirectStay(input: {
     });
     reference = created.booking.reference;
     bookingId = created.booking.id;
+    if (offer.account === "little_emperors") await waiveAgencyFee(admin, created.booking.id);
     const amount = centsToAmount(offer.sell_cents);
-    const { data: item } = await admin
-      .from("crm_booking_items")
-      .insert({
-        booking_id: created.booking.id,
-        kind: "hotel",
-        title: offer.hotel_name,
-        start_at: offer.check_in,
-        end_at: offer.check_out,
-        amount,
-        include_in_ledger: false,
-        visible_to_client: false,
-        details: cardDetails(
-          offer,
-          input.guests.flatMap((name, index) => [name, ...((input.companions || [])[index] || [])]).join(", "),
-          { direct_stay_id: stayId }
-        ),
-      })
-      .select("id")
-      .single();
+    const { data: item } = await insertPricedHotelCard(admin, {
+      booking_id: created.booking.id,
+      kind: "hotel",
+      title: offer.hotel_name,
+      start_at: offer.check_in,
+      end_at: offer.check_out,
+      amount,
+      include_in_ledger: false,
+      visible_to_client: false,
+      supplier: offer.account === "little_emperors" ? "Little Emperors" : null,
+      details: cardDetails(
+        offer,
+        input.guests.flatMap((name, index) => [name, ...((input.companions || [])[index] || [])]).join(", "),
+        { direct_stay_id: stayId }
+      ),
+    });
     await admin
       .from("crm_hotel_direct_stays")
       .update({ booking_id: created.booking.id, booking_item_id: (item as { id?: string } | null)?.id || null })

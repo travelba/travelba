@@ -2,8 +2,9 @@ import assert from "node:assert/strict";
 import { createServer } from "node:http";
 import test from "node:test";
 import { existsSync } from "node:fs";
-import { chargeStayInBrowser, localChargeChrome } from "./hotel-charge-browser";
+import { chargeStayInBrowser, localChargeChrome, probeHotelChromium } from "./hotel-charge-browser";
 import {
+  accorLinkHtml,
   adyenCheckoutHtml,
   paidHtml,
   stripeCheckoutHtml,
@@ -111,6 +112,12 @@ test("un débit déjà là ne rouvre pas la page, une page inconnue reprend", as
   assert.equal(JSON.stringify(jobs).includes(PAN), false);
 });
 
+test("Chromium local ouvre la sonde", { skip: localChargeChrome().length === 0 && !existsSync("/usr/bin/google-chrome") }, async () => {
+  const probe = await probeHotelChromium();
+  assert.equal(probe.ok, true);
+  assert.equal(probe.chromium, true);
+});
+
 test("maquettes ouvertes dans Chrome, sans prestataire", { skip: localChargeChrome().length === 0 && !existsSync("/usr/bin/google-chrome") }, async () => {
   const pages = new Map<string, string>([
     ["/stripe", stripeCheckoutHtml("731,90 EUR")],
@@ -143,9 +150,129 @@ test("maquettes ouvertes dans Chrome, sans prestataire", { skip: localChargeChro
     });
     assert.equal(secure.reason, "3ds");
     assert.equal(JSON.stringify(secure).includes(PAN), false);
+    const unknown = `<form method="post"><p>Total to pay 663,00 EUR</p>
+      <input name="card" /><input name="exp" /><input name="cvc" />
+      <button type="submit">Pay</button></form>`;
+    pages.set("/inconnu", unknown);
+    const ai = await chargeStayInBrowser({
+      url: `http://127.0.0.1:${port}/inconnu`,
+      secrets: { pan: PAN, expiry: "12/30", cvc: "123" },
+      stayCents: 66300,
+      ceilingCents: 66300,
+      askUnknown: async () => ({
+        doute: false,
+        montant: "663,00",
+        devise: "EUR",
+        date: "2026-12-18",
+        numero: 'input[name="card"]',
+        expiration: 'input[name="exp"]',
+        cvc: 'input[name="cvc"]',
+        valider: 'button[type="submit"]',
+      }),
+    });
+    assert.equal(ai.status, "submitted", ai.note);
+    assert.equal(JSON.stringify(ai).includes(PAN), false);
   } finally {
     await new Promise((resolve) => server.close(resolve));
   }
+});
+
+test("lien Accor simulé : MAD et EUR jusqu’au justificatif, 3DS et écart alertent", async () => {
+  const rate = 718560 / 66300;
+  const madPage = fillFrom(accorLinkHtml("7 185,60 MAD"), "https://link.all.com/pay/sofitel");
+  const mad = await runChargeSession(
+    madPage,
+    { pan: PAN, expiry: "12/30", cvc: "123" },
+    { stayCents: 66300, ceilingCents: 66300, unitsPerEur: rate }
+  );
+  assert.equal(mad.status, "submitted");
+  assert.equal(madPage.filled, true);
+  assert.equal(JSON.stringify(mad).includes(PAN), false);
+
+  const eurPage = fillFrom(accorLinkHtml("663,00 EUR"), "https://link.all.com/pay/sofitel-eur");
+  const eur = await runChargeSession(
+    eurPage,
+    { pan: PAN, expiry: "12/30", cvc: "123" },
+    { stayCents: 66300, ceilingCents: 66300 }
+  );
+  assert.equal(eur.status, "submitted");
+  assert.equal(eurPage.filled, true);
+
+  const gap = fillFrom(accorLinkHtml("9 000,00 MAD"), "https://link.all.com/pay/autre");
+  const refused = await runChargeSession(
+    gap,
+    { pan: PAN, expiry: "12/30", cvc: "123" },
+    { stayCents: 66300, ceilingCents: 66300, unitsPerEur: rate }
+  );
+  assert.equal(refused.status, "needs_agent");
+  assert.equal(refused.reason, "montant");
+  assert.equal(gap.filled, false);
+
+  const blank = fillFrom("<main><p>Bonjour</p></main>", "https://link.all.com/pay/vide");
+  const unread = await runChargeSession(blank, { pan: PAN, expiry: "12/30", cvc: "123" }, { stayCents: 66300, ceilingCents: 66300 });
+  assert.equal(unread.status, "needs_agent");
+  assert.equal(blank.filled, false);
+
+  const jobs: Record<string, unknown>[] = [
+    {
+      id: "job-mad",
+      booking_id: "booking-mad",
+      booking_item_id: "item-mad",
+      arrival_id: "arrival-mad",
+      payment_url: "https://link.all.com/pay/sofitel",
+      amount_cents: 66300,
+      card_limit_cents: 66300,
+      pliant_card_id: "card-mad",
+      attempts: 0,
+      status: "queued",
+      claimed_at: null,
+      next_attempt_at: null,
+    },
+  ];
+  const admin = memory(jobs);
+  admin.tables.crm_le_bookings = [{ crm_booking_id: "booking-mad", total_cost: "7185.60", currency: "MAD" }];
+  const paid = await runDueHotelCharge(admin, {
+    workerEnabled: true,
+    debits: async () => [],
+    readCard: async () => ({ pan: PAN, expiry: "12/30", cvc: "123" }),
+    storeProof: async () => "bookings/booking-mad/hotel-charge/job-mad.jpg",
+    charge: async (input) =>
+      runChargeSession(fillFrom(accorLinkHtml("7 185,60 MAD"), input.url), { pan: PAN, expiry: "12/30", cvc: "123" }, input),
+  });
+  assert.equal(paid.status, "submitted");
+  const proof = admin.tables.crm_booking_documents?.[0];
+  assert.equal(proof?.visible_to_client, false);
+  assert.equal(proof?.booking_item_id, "item-mad");
+  assert.equal(proof?.kind, "justificatif");
+  assert.equal(JSON.stringify(admin.tables).includes(PAN), false);
+
+  const secureJobs: Record<string, unknown>[] = [
+    {
+      id: "job-3ds",
+      booking_id: "booking-3ds",
+      booking_item_id: "item-3ds",
+      arrival_id: "arrival-3ds",
+      payment_url: "https://link.all.com/pay/3ds",
+      amount_cents: 66300,
+      card_limit_cents: 66300,
+      pliant_card_id: "card-3ds",
+      attempts: 0,
+      status: "queued",
+      claimed_at: null,
+      next_attempt_at: null,
+    },
+  ];
+  const secureAdmin = memory(secureJobs);
+  const stopped = await runDueHotelCharge(secureAdmin, {
+    workerEnabled: true,
+    debits: async () => [],
+    readCard: async () => ({ pan: PAN, expiry: "12/30", cvc: "123" }),
+    charge: async (input) =>
+      runChargeSession(fillFrom(threeDsHtml(), input.url), { pan: PAN, expiry: "12/30", cvc: "123" }, input),
+  });
+  assert.equal(stopped.status, "needs_agent");
+  assert.match(String(secureAdmin.tables.crm_agency_alerts?.[0]?.summary || ""), /Paiement hôtel à la main/);
+  assert.equal(secureAdmin.tables.crm_booking_documents?.length || 0, 0);
 });
 
 function memory(jobs: Record<string, unknown>[]) {
@@ -154,8 +281,10 @@ function memory(jobs: Record<string, unknown>[]) {
     crm_hotel_arrivals: [],
     crm_agency_alerts: [],
     crm_agency_journal: [],
+    crm_booking_documents: [],
+    crm_le_bookings: [],
   };
-  return {
+  const client = {
     from(table: string) {
       const state = { op: "select" as "select" | "update", payload: {} as Record<string, unknown>, filters: [] as { col: string; val: unknown }[] };
       const api = {
@@ -206,4 +335,5 @@ function memory(jobs: Record<string, unknown>[]) {
       return api;
     },
   };
+  return Object.assign(client, { tables });
 }

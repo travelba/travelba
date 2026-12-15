@@ -25,6 +25,7 @@ import {
 } from "./hotel-auto";
 import { hotelSendTooSoon } from "./hotel-desk";
 import { formatArrivalAmount, hotelLanguage, linkRequestMail } from "./hotel-arrival";
+import { noteHotelChain } from "./hotel-activity-run";
 import { MYLER_COPY_ADDRESSES } from "./mail-reply";
 import { textContainsCardNumber } from "./pan";
 import { productionOnlySecret } from "./preview-secrets";
@@ -279,6 +280,11 @@ export async function sendAutonomousPayRequest(
     await releaseArrivalRequest(admin, input);
     return { sent: false, note: "L’envoi n’a pas abouti." };
   }
+  await noteHotelChain(admin, input.bookingId, {
+    kind: "chain",
+    step: input.relance ? "relance" : "lien",
+    hotel: input.hotel,
+  });
   if (input.relance && input.relanceCount === 5) {
     await admin.from("crm_agency_alerts").insert({
       kind: "hotel_booking",
@@ -313,7 +319,7 @@ async function claimArrivalRequest(
       .from("crm_hotel_arrivals")
       .update({ status: "link_requested", requested_at: now, task_open: false, task_note: null, blocked_reason: null })
       .eq("id", input.arrivalId)
-      .eq("status", "pending")
+      .in("status", ["pending", "blocked"])
       .select("id");
     return Array.isArray(data) && data.length > 0;
   }
@@ -498,6 +504,7 @@ export async function reconcileHotelCharges(
     if (match === "wait") continue;
     if (match === "declined") {
       await admin.from("crm_hotel_charge_jobs").update({ status: "needs_agent", reason: "Le débit a été refusé." }).eq("id", row.id);
+      await noteHotelChain(admin, row.booking_id, { kind: "chain", step: "arrete", note: "Le débit a été refusé." });
       await admin.from("crm_agency_alerts").insert({
         kind: "hotel_booking",
         summary: "Paiement hôtel refusé. À payer à la main.",
@@ -514,6 +521,8 @@ export async function reconcileHotelCharges(
       await admin.from("crm_hotel_arrivals").update({ status: "paid", paid_at: now, blocked_reason: null, task_open: false }).eq("id", row.arrival_id);
     }
     await lock(row.pliant_card_id).catch(() => undefined);
+    await noteHotelChain(admin, row.booking_id, { kind: "chain", step: "paye" });
+    await noteHotelChain(admin, row.booking_id, { kind: "chain", step: "gelee" });
     await admin.from("crm_agency_journal").insert({
       staff_id: null,
       action: "update",
