@@ -61,6 +61,51 @@ test("chaque geste a sa phrase, le mode essai reste visible", () => {
     )?.summary || "",
     /A envoyé une demande pour Santa Marina, chambre Deluxe/
   );
+  const booked = describeHotelGesture(
+    {
+      kind: "booked",
+      hotel: "Sofitel Marrakech Palais Imperial",
+      confirmation: "3569ALH0636",
+      amount: "663,00 €",
+    },
+    "réel"
+  );
+  assert.equal(
+    booked?.summary,
+    "A réservé seul Sofitel Marrakech Palais Imperial — confirmé Little Emperors 3569ALH0636 · 663 €"
+  );
+  assert.equal(
+    hotelActivitySentence("Jeremy Lellouche", booked?.summary || ""),
+    "Jeremy Lellouche a réservé seul Sofitel Marrakech Palais Imperial — confirmé Little Emperors 3569ALH0636 · 663 €"
+  );
+  assert.match(describeHotelGesture({ kind: "booked", hotel: "Sofitel", failed: true, message: "Refus" }, "réel")?.summary || "", /n’a pas pu réserver Sofitel/);
+  assert.equal(describeHotelGesture({ kind: "chain", step: "arrete", hotel: "Sofitel", note: "3DS" }, "réel")?.detail, "3DS · réel");
+  assert.deepEqual(
+    (
+      [
+        ["carte", "A obtenu la carte Pliant du séjour pour Sofitel"],
+        ["lien", "A lancé la demande de lien de paiement pour Sofitel"],
+        ["relance", "A relancé la demande de lien de paiement pour Sofitel"],
+        ["lien_recu", "A reçu le lien de paiement pour Sofitel"],
+        ["paye", "A vu le paiement aboutir pour Sofitel"],
+        ["arrete", "A vu le paiement s’arrêter pour Sofitel"],
+        ["gelee", "A vu la carte Pliant gelée pour Sofitel"],
+        ["justificatif", "A vu le justificatif enregistré pour Sofitel"],
+      ] as const
+    ).map(([step]) => [step, describeHotelGesture({ kind: "chain", step, hotel: "Sofitel" }, "réel")?.summary]),
+    [
+      ["carte", "A obtenu la carte Pliant du séjour pour Sofitel"],
+      ["lien", "A lancé la demande de lien de paiement pour Sofitel"],
+      ["relance", "A relancé la demande de lien de paiement pour Sofitel"],
+      ["lien_recu", "A reçu le lien de paiement pour Sofitel"],
+      ["paye", "A vu le paiement aboutir pour Sofitel"],
+      ["arrete", "A vu le paiement s’arrêter pour Sofitel"],
+      ["gelee", "A vu la carte Pliant gelée pour Sofitel"],
+      ["justificatif", "A vu le justificatif enregistré pour Sofitel"],
+    ]
+  );
+  assert.equal(parseHotelActivityBody({ kind: "booked", hotel: "Sofitel" }), null);
+  assert.equal(parseHotelActivityBody({ kind: "chain", step: "paye" }), null);
   assert.equal(describeHotelGesture({ kind: "request", via: "acces" }, "essai")?.summary, "A demandé l’accès Hôtels");
   assert.equal(describeHotelGesture({ kind: "request", via: "acces", repeat: true }, "essai")?.summary, "A redemandé l’accès Hôtels");
   assert.match(

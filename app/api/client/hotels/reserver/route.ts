@@ -90,7 +90,12 @@ export async function POST(request: Request) {
           if (opened.ok && "widgetUrl" in opened) {
             send({ ok: true, widgetUrl: opened.widgetUrl, widgetOrigin: opened.widgetOrigin, terms: opened.terms });
           } else if (!opened.ok) {
-            await noteError(auth.customer.id, auth.user.id, mode, opened.message);
+            await noteBooking(auth.customer.id, auth.user.id, mode, {
+              kind: "booked",
+              hotel: "",
+              failed: true,
+              message: opened.message,
+            });
             send({
               ok: false,
               error: opened.message,
@@ -114,10 +119,28 @@ export async function POST(request: Request) {
                 pay: payMethod === "card" ? "carte" : "agence",
               },
             });
+            if (opened.view.confirmation) {
+              await recordHotelClientActivity({
+                customerId: auth.customer.id,
+                authUserId: auth.user.id,
+                mode,
+                gesture: {
+                  kind: "booked",
+                  hotel: opened.view.hotelName,
+                  confirmation: opened.view.confirmation,
+                  amount: opened.view.amount,
+                },
+              });
+            }
             send({ ok: true, view: opened.view, trial: !live });
           }
         } catch {
-          await noteError(auth.customer.id, auth.user.id, mode, "La demande n’a pas pu être envoyée.");
+          await noteBooking(auth.customer.id, auth.user.id, mode, {
+            kind: "booked",
+            hotel: "",
+            failed: true,
+            message: "La demande n’a pas pu être envoyée.",
+          });
           send({ ok: false, error: "La demande n’a pas pu être envoyée." });
         } finally {
           controller.close();
@@ -135,6 +158,15 @@ export async function POST(request: Request) {
     await noteError(auth.customer.id, auth.user.id, mode, "La demande n’a pas pu être envoyée.");
     return jsonError("La demande n’a pas pu être envoyée.", 500);
   }
+}
+
+function noteBooking(
+  customerId: string,
+  authUserId: string,
+  mode: "essai" | "réel",
+  gesture: { kind: "booked"; hotel: string; failed: true; message: string }
+) {
+  return recordHotelClientActivity({ customerId, authUserId, mode, gesture });
 }
 
 function noteError(customerId: string, authUserId: string, mode: "essai" | "réel", message: string) {

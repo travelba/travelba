@@ -25,6 +25,7 @@ import {
 import { clientConfirmationDraft, hotelRequestLetter, outboundHotelRecipient, HOTEL_DIRECT_FROM } from "@/lib/crm/hotel-direct-mail";
 import { MYLER_COPY_ADDRESSES } from "@/lib/crm/mail-reply";
 import { autonomousArrivalChannel, type HotelAutoNoticeFacts, type HotelAutoNoticeKind } from "@/lib/crm/hotel-auto";
+import { noteHotelChain } from "@/lib/crm/hotel-activity-run";
 import { queueHotelAutoNotice } from "@/lib/crm/hotel-auto-run";
 import { siteConfig } from "@/lib/site";
 import { agencyPayOffered } from "@/lib/crm/hotel-journey";
@@ -1276,6 +1277,11 @@ async function placeLeStay(input: {
       lastName: holder?.lastName || "",
       last4: cardLast4,
       customerId: input.customer.id,
+    });
+    await noteHotelChain(input.admin, bookingId, {
+      kind: "chain",
+      step: "carte",
+      hotel: input.offer.hotel_name,
     });
   }
   if (bookingId) {

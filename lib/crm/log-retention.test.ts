@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
-import { readFileSync } from "node:fs";
+import { readdirSync, readFileSync } from "node:fs";
+import { join } from "node:path";
 import test from "node:test";
 import { HOTEL_ACTIVITY_ACTIONS } from "./hotel-activity";
 
@@ -48,8 +49,17 @@ test("la rétention ne supprime aucune donnée métier ni le suivi hôtel avant 
 });
 
 test("le suivi Hôtels reprend exactement les gestes du carnet client", () => {
+  const files = readdirSync("supabase/migrations")
+    .filter((name) => name.endsWith(".sql"))
+    .sort();
+  let latest = retention;
+  for (const name of files) {
+    const text = readFileSync(join("supabase/migrations", name), "utf8");
+    if (text.includes("hotel_actions text[]")) latest = text;
+  }
+  const hotelSql = sql(latest);
   for (const action of HOTEL_ACTIVITY_ACTIONS) {
-    assert.match(retentionSql, new RegExp(`'${action}'`));
+    assert.match(hotelSql, new RegExp(`'${action}'`));
   }
   assert.match(retentionSql, /\/mon-compte\/hotels/);
   assert.match(retentionSql, /security definer/);

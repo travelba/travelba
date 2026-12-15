@@ -4,6 +4,7 @@
  * Le reste reprend tout seul.
  */
 
+import { noteHotelChain } from "./hotel-activity-run";
 import { leReservationUnitsPerEur, parseMoneyToCents } from "./hotel-arrival";
 import { listOpenChargeDebits, reconcileHotelCharges } from "./hotel-auto-run";
 import {
@@ -143,6 +144,7 @@ async function finish(
         ));
     screenshotPath = await store(job.booking_id, job.id, result.screenshot);
     if (screenshotPath) {
+      await noteHotelChain(admin, job.booking_id, { kind: "chain", step: "justificatif" });
       await admin.from("crm_booking_documents").insert({
         booking_id: job.booking_id,
         booking_item_id: job.booking_item_id || null,
@@ -167,6 +169,9 @@ async function finish(
     .eq("id", job.id);
   if (step.status === "submitted" && job.arrival_id) {
     await admin.from("crm_hotel_arrivals").update({ status: "paying", task_note: result.note, task_open: false }).eq("id", job.arrival_id);
+  }
+  if (step.status === "needs_agent") {
+    await noteHotelChain(admin, job.booking_id, { kind: "chain", step: "arrete", note: result.note });
   }
   if (step.status === "needs_agent" && job.arrival_id) {
     await admin

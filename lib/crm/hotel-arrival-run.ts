@@ -53,6 +53,7 @@ import { manualPliantCardIds, rememberPliantCard, setRememberedCardLimit } from 
 import { issuePliantCard, pliantConfigured, readPliantCardFace, setPliantCardLimit } from "./pliant";
 import { PLIANT_SINGLE_USE } from "./pliant-controls";
 import { pliantReferenceRates } from "./visa-ecb";
+import { noteHotelChain } from "./hotel-activity-run";
 import { isAutonomousStay, mayDeliverHotelPayRequest, type HotelAutoSettings } from "./hotel-auto";
 import { deliverAgencyNotice, enqueueHotelCharge, loadHotelAutoSettings, sendAutonomousPayRequest } from "./hotel-auto-run";
 import { isActiveItem } from "./types";
@@ -517,6 +518,13 @@ async function alignStayCard(input: {
       ...(reopened ? { blocked_reason: null, status: row.status === "blocked" ? "pending" : row.status } : {}),
     };
     await save(input.admin, row.id, patch);
+    if (!input.row.pliant_card_id && ready.cardId) {
+      await noteHotelChain(input.admin, row.booking_id, {
+        kind: "chain",
+        step: "carte",
+        hotel: hotelDisplayName(input.item),
+      });
+    }
     return { ...ready.row, ...patch };
   }
   const eurCeiling = await eurCeilingFor(provision, input.deps, fallbackUnits);
@@ -974,6 +982,11 @@ async function stepArrival(input: {
     if (url) {
       row = { ...row, payment_url: url, status: row.status === "link_requested" ? "link_received" : row.status };
       await save(input.admin, row.id, { payment_url: url, status: row.status });
+      await noteHotelChain(input.admin, input.booking.id, {
+        kind: "chain",
+        step: "lien_recu",
+        hotel: hotelDisplayName(input.item),
+      });
     }
   }
 

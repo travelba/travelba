@@ -11,6 +11,8 @@ export const HOTEL_ACTIVITY_ACTIONS = [
   "hotel_page",
   "hotel_filter",
   "hotel_request",
+  "hotel_booked",
+  "hotel_chain",
   "hotel_error",
 ] as const;
 
@@ -117,6 +119,20 @@ export type HotelGesture =
       repeat?: boolean;
       already?: boolean;
       pay?: "agence" | "carte";
+    }
+  | {
+      kind: "booked";
+      hotel: string;
+      confirmation?: string;
+      amount?: string;
+      failed?: boolean;
+      message?: string;
+    }
+  | {
+      kind: "chain";
+      step: "carte" | "lien" | "relance" | "lien_recu" | "paye" | "arrete" | "gelee" | "justificatif";
+      hotel?: string;
+      note?: string;
     }
   | { kind: "error"; where: "recherche" | "fiche" | "demande" | "acces"; message: string; place?: string };
 
@@ -342,6 +358,43 @@ function phrase(gesture: HotelGesture): { action: HotelActivityAction; summary: 
       detail: pay || null,
     };
   }
+  if (gesture.kind === "booked") {
+    const hotel = place(gesture.hotel);
+    if (gesture.failed) {
+      return {
+        action: "hotel_booked",
+        summary: hotel ? `A n’a pas pu réserver ${hotel}` : "A n’a pas pu réserver",
+        detail: tidy(gesture.message || "", 160) || null,
+      };
+    }
+    const confirmation = tidy(gesture.confirmation || "", 40);
+    const amount = compactStayAmount(gesture.amount || "");
+    const tail = [confirmation ? `confirmé Little Emperors ${confirmation}` : "confirmé", amount].filter(Boolean).join(" · ");
+    return {
+      action: "hotel_booked",
+      summary: hotel ? `A réservé seul ${hotel} — ${tail}` : `A réservé seul — ${tail}`,
+      detail: null,
+    };
+  }
+  if (gesture.kind === "chain") {
+    const hotel = place(gesture.hotel || "");
+    const where = hotel ? ` pour ${hotel}` : "";
+    const lines: Record<typeof gesture.step, string> = {
+      carte: `A obtenu la carte Pliant du séjour${where}`,
+      lien: `A lancé la demande de lien de paiement${where}`,
+      relance: `A relancé la demande de lien de paiement${where}`,
+      lien_recu: `A reçu le lien de paiement${where}`,
+      paye: `A vu le paiement aboutir${where}`,
+      arrete: `A vu le paiement s’arrêter${where}`,
+      gelee: `A vu la carte Pliant gelée${where}`,
+      justificatif: `A vu le justificatif enregistré${where}`,
+    };
+    return {
+      action: "hotel_chain",
+      summary: lines[gesture.step],
+      detail: tidy(gesture.note || "", 160) || null,
+    };
+  }
   const message = tidy(gesture.message, 160);
   const where = place(gesture.place || "");
   const verb =
@@ -357,6 +410,12 @@ function phrase(gesture: HotelGesture): { action: HotelActivityAction; summary: 
     summary: where ? `A rencontré une erreur ${verb} ${where}` : "A rencontré une erreur dans Hôtels",
     detail: message || null,
   };
+}
+
+function compactStayAmount(value: string) {
+  const match = value.match(/(\d[\d\s]*)(?:,00)?\s*€/);
+  if (!match) return "";
+  return `${match[1].replace(/\s/g, "")} €`;
 }
 
 function attachMode(detail: string | null, mode: HotelActivityMode) {
@@ -387,14 +446,16 @@ function place(value: unknown) {
 }
 
 function tidy(value: string, max: number) {
-  return value
+  const price = value.match(/\s·\s(\d{1,6}(?:[.,]\d{2})?\s€)\s*$/);
+  const text = value
     .replace(/[A-Z0-9<]{20,}/gi, " ")
     .replace(/\b\d{6,}\b/g, " ")
     .replace(/\b\d[\d\s.,]*\s*€/g, " ")
     .replace(/\b(net|marge|commission)\b/gi, " ")
     .replace(/\s+/g, " ")
-    .trim()
-    .slice(0, max);
+    .trim();
+  const kept = price && text.includes("confirmé Little Emperors") ? `${text} ${price[1]}` : text;
+  return kept.replace(/\s+/g, " ").trim().slice(0, max);
 }
 
 function same(a: string, b: string) {

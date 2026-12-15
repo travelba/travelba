@@ -16,6 +16,36 @@ import { mcpSlice, mcpWindow } from "@/lib/crm/mcp-page";
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
+type ChainDb = { from: (table: string) => any };
+
+/** Étape de la chaîne, écrite par le serveur. Pas d’auth, rien côté client. */
+export async function noteHotelChain(
+  admin: ChainDb,
+  bookingId: string | null | undefined,
+  gesture: Extract<HotelGesture, { kind: "chain" }>
+) {
+  if (!bookingId) return;
+  const described = describeHotelGesture(gesture, "réel");
+  if (!described) return;
+  try {
+    const { data } = await admin.from("crm_bookings").select("customer_id").eq("id", bookingId).maybeSingle();
+    const customerId = (data as { customer_id?: string | null } | null)?.customer_id;
+    if (!customerId) return;
+    await admin.from("crm_customer_activity").insert({
+      customer_id: customerId,
+      auth_user_id: null,
+      action: described.action,
+      summary: described.summary,
+      detail: described.detail,
+      path: "/admin/accueil",
+      booking_id: bookingId,
+    });
+  } catch {
+    // Le journal ne bloque pas le paiement.
+  }
+}
+
 export async function recordHotelClientActivity(input: {
   customerId: string;
   authUserId: string;
