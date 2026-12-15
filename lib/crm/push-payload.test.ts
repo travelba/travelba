@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { buildApnsAlertPayload, pushCategoryFor, safePushImageUrl } from "./push-payload";
+import { appSupportsBadge, buildApnsAlertPayload, cleanAppVersion, pushCategoryFor, safePushImageUrl } from "./push-payload";
 import { pushActionTarget } from "./push-actions";
 
 test("charge simple : rien de plus que l’alerte", () => {
@@ -64,4 +64,13 @@ test("boutons : billet, conseiller, règlement, corps", () => {
   assert.equal(pushActionTarget("OPEN_PAYMENT", data), "/mon-compte/transactions");
   assert.equal(pushActionTarget("dismiss", data), null);
   assert.equal(pushActionTarget("tap", { url: "https://evil.example" }), null);
+});
+
+test("pastille : seulement 1.6 et plus", () => {
+  assert.equal(appSupportsBadge(null), false);
+  assert.equal(appSupportsBadge("1.5"), false);
+  assert.equal(appSupportsBadge("1.6"), true);
+  assert.equal(appSupportsBadge("1.10.2"), true);
+  assert.equal(appSupportsBadge("2.0"), true);
+  assert.equal(cleanAppVersion("1.6; drop"), null);
 });

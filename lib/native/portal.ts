@@ -15,6 +15,7 @@ type PortalNative = {
 
 let cached: Promise<PortalNative> | null = null;
 let features: Promise<Set<string>> | null = null;
+let version = "";
 
 export function portalPlugin() {
   if (!cached) {
@@ -31,6 +32,7 @@ export function nativeFeatures() {
       try {
         const plugin = await portalPlugin();
         const result = await plugin.capabilities();
+        version = typeof result.version === "string" ? result.version : "";
         return new Set((result.features || []).filter((item) => typeof item === "string"));
       } catch {
         return new Set<string>();
@@ -42,4 +44,10 @@ export function nativeFeatures() {
 
 export async function hasNativeFeature(name: string) {
   return (await nativeFeatures()).has(name);
+}
+
+/** Version marketing du binaire (1.6 et plus), vide sinon. */
+export async function nativeAppVersion() {
+  await nativeFeatures();
+  return version;
 }

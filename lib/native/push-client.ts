@@ -51,11 +51,13 @@ async function loadToken() {
 
 async function publishToken(token: string) {
   if (!isApnsDeviceToken(token)) return;
+  const { nativeAppVersion } = await import("@/lib/native/portal");
+  const appVersion = await nativeAppVersion().catch(() => "");
   const response = await fetch("/api/client/devices", {
     method: "POST",
     headers: { "content-type": "application/json" },
     credentials: "same-origin",
-    body: JSON.stringify({ token, platform: "ios" }),
+    body: JSON.stringify({ token, platform: "ios", appVersion: appVersion || undefined }),
   }).catch(() => null);
   if (!response || response.status === 401) return;
   if (response.ok) await enableDefaultPreferences();

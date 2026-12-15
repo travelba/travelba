@@ -81,3 +81,18 @@ export function buildApnsAlertPayload(input: PushPayloadInput) {
   if (ticket) payload.ticketUrl = ticket;
   return payload;
 }
+
+/** Version marketing propre (« 1.6 », « 1.6.1 »), sinon null. */
+export function cleanAppVersion(value: unknown) {
+  if (typeof value !== "string") return null;
+  const raw = value.trim();
+  return /^\d{1,3}(\.\d{1,3}){0,2}$/.test(raw) ? raw : null;
+}
+
+/** La pastille ne part qu’aux binaires 1.6 et plus : ils la remettent à zéro à l’ouverture. */
+export function appSupportsBadge(appVersion: unknown) {
+  const clean = cleanAppVersion(appVersion);
+  if (!clean) return false;
+  const [major = 0, minor = 0] = clean.split(".").map((part) => Number(part));
+  return major > 1 || (major === 1 && minor >= 6);
+}
