@@ -4020,17 +4020,19 @@ export const MCP_TOOLS: ToolDef[] = [
   {
     name: "chaine_hotel",
     description:
-      "État de la chaîne d’une réservation autonome : arrivée, pause, carte gelée, demande de lien, lien reçu (adresse masquée), paiement, justificatif. pause vrai : ni lien ni paiement. carte_gelee vrai : la carte Pliant de la ligne est gelée. dossier_id ou reference. Rien n’est envoyé.",
+      "État de la chaîne d’une réservation autonome : arrivée, pause, carte gelée, demande de lien, lien reçu (adresse masquée), paiement, justificatif. pause vrai : ni lien ni paiement. carte_gelee vrai si la carte Pliant est gelée, y compris quand Pliant la dit bloquée et que la base dit encore active. dossier_id ou reference. Rien n’est envoyé.",
     input: {
       dossier_id: z.string().trim().max(80).optional().describe("Identifiant du dossier"),
       reference: z.string().trim().max(80).optional().describe("Référence TB-…"),
     },
     run: async (args) => {
       const { readHotelChain } = await import("@/lib/crm/hotel-chain");
+      const { readPliantCardStatus } = await import("@/lib/crm/pliant");
       const { createServiceClient } = await import("@/lib/supabase/admin");
       return readHotelChain(createServiceClient(), {
         dossierId: str(args, "dossier_id"),
         reference: str(args, "reference"),
+        readCardStatus: readPliantCardStatus,
       });
     },
   },
@@ -4038,11 +4040,16 @@ export const MCP_TOOLS: ToolDef[] = [
     name: "relancer_chaine_hotel",
     write: true,
     description:
-      "Reprend ou met en pause une ligne de chaîne hôtel. pause true arrête la demande de lien et le paiement, pause false les rouvre. nouvelle_carte true gèle l’ancienne carte et en émet une neuve en euros au montant exact. Sans nouvelle_carte, une carte gelée est dégelée : c’est la même carte. Sans confirmer, aperçu : rien n’est envoyé.",
+      "Reprend ou met en pause une ligne de chaîne hôtel. pause true arrête la demande de lien et le paiement, pause false les rouvre. nouvelle_carte true gèle l’ancienne carte et en émet une neuve en euros au montant exact. Sans nouvelle_carte, une carte gelée est dégelée : c’est la même carte. maintenant true force l’envoi immédiat de la demande de lien pour la ligne demandée, même si la fenêtre de deux jours ouvrés avant l’arrivée n’est pas encore ouverte. Les autres gardes du cron restent : pause, e-mail, montant, interrupteur, HOTEL_AUTO_PAY_LIVE sinon la boîte d’essai. carte_id vise une seule carte hôtel. envoi n’est vrai que si un courrier est parti. envoi_programme est l’aperçu. demande_envoyee dit si la ligne a déjà une demande. Sans confirmer, aperçu : rien n’est envoyé.",
     input: {
       dossier_id: z.string().trim().max(80).optional().describe("Identifiant du dossier"),
       reference: z.string().trim().max(80).optional().describe("Référence TB-…"),
+      carte_id: z.string().trim().max(80).optional().describe("Identifiant de la carte hôtel, s’il y en a plusieurs"),
       pause: z.boolean().optional().describe("true met la ligne en pause. false la reprend. Omis : la pause ne change pas"),
+      maintenant: z
+        .boolean()
+        .optional()
+        .describe("true force l’envoi immédiat, même avant les deux jours ouvrés avant l’arrivée. Sans confirmer : aperçu, rien ne part"),
       nouvelle_carte: z
         .boolean()
         .optional()
@@ -4051,13 +4058,17 @@ export const MCP_TOOLS: ToolDef[] = [
     },
     run: async (args) => {
       const { resumeHotelChain } = await import("@/lib/crm/hotel-chain");
+      const { readPliantCardStatus } = await import("@/lib/crm/pliant");
       const { createServiceClient } = await import("@/lib/supabase/admin");
       const result = await resumeHotelChain(createServiceClient(), {
         dossierId: str(args, "dossier_id"),
         reference: str(args, "reference"),
+        carteId: str(args, "carte_id"),
         confirmer: args.confirmer === true,
         pause: typeof args.pause === "boolean" ? args.pause : undefined,
+        maintenant: args.maintenant === true,
         nouvelleCarte: args.nouvelle_carte === true,
+        readCardStatus: readPliantCardStatus,
       });
       if (!result.ok) throw new McpWriteError("message" in result ? result.message : "Dossier introuvable.");
       return result;

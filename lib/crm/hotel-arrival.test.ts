@@ -38,7 +38,14 @@ import {
   fitsInt4,
   omitOverflowingArrivalCents,
   paymentUrlFromText,
+  arrivalWaitMotif,
+  arrivalWorkRank,
+  cardIsFrozen,
+  chainActionReport,
   chainLineHold,
+  mergeCardStatuses,
+  previewLinkDispatch,
+  resolvedCardStatus,
   chargeJobPaused,
   pauseArrivalPatch,
   planHotelArrival,
@@ -121,6 +128,57 @@ test("une pause bloque le lien et le paiement, le gel se voit", () => {
   assert.equal(stayCardResumePlan({ cardId: "card-6656", nouvelleCarte: false, locked: true }).action, "thaw");
   assert.equal(stayCardResumePlan({ cardId: "card-6656", nouvelleCarte: true, locked: true }).action, "replace");
   assert.deepEqual(chainLineHold({ chainPaused: true, cardStatus: "locked" }), { pause: true, carte_gelee: true });
+  assert.equal(chainLineHold({ cardStatus: "LOCKED" }).carte_gelee, true);
+  assert.equal(chainLineHold({ cardStatus: "active" }).carte_gelee, false);
+  assert.equal(cardIsFrozen("Suspended"), true);
+  assert.equal(resolvedCardStatus("active", "LOCKED"), "locked");
+  assert.equal(resolvedCardStatus("locked", "ACTIVE"), "active");
+  assert.equal(resolvedCardStatus("locked", null), "locked");
+  assert.equal(mergeCardStatuses([{ pliant_card_id: "card", status: "active" }], [], [{ id: "card", status: "LOCKED" }]).get("card"), "locked");
+  const early = tick({
+    parisToday: "2026-12-15",
+    checkIn: "2026-12-18",
+    checkOut: "2026-12-21",
+    autonomous: true,
+    autoPayRequest: true,
+    channel: "little_emperors",
+  });
+  assert.equal(planHotelArrival(early).action, "wait");
+  assert.match(arrivalWaitMotif(early), /2026-12-16/);
+  assert.equal(planHotelArrival({ ...early, parisToday: "2026-12-16" }).action, "request");
+  assert.equal(planHotelArrival({ ...early, forceRequest: true }).action, "request");
+  assert.match(previewLinkDispatch({ maintenant: true, pause: false, deja: false, live: true, testInbox: false }).motif || "", /tout de suite/);
+  assert.equal(planHotelArrival({ ...early, forceRequest: true, paused: true }).action, "wait");
+  assert.equal(planHotelArrival({ ...early, forceRequest: true, amountCents: null }).action, "task");
+  assert.equal(arrivalWorkRank({ status: "pending", requested_at: null }), 0);
+  assert.ok(arrivalWorkRank({ status: "link_requested", requested_at: "2026-12-01" }) > 0);
+  const refused = chainActionReport({
+    confirmer: true,
+    sent: false,
+    programmed: false,
+    demandeEnvoyee: false,
+    motif: "La fenêtre s’ouvre le 2026-12-16.",
+  });
+  assert.equal(refused.envoi, false);
+  assert.equal(refused.demande_envoyee, false);
+  assert.match(refused.motif || "", /2026-12-16/);
+  const sent = chainActionReport({ confirmer: true, sent: true, programmed: false, demandeEnvoyee: true, motif: null });
+  assert.equal(sent.envoi, true);
+  assert.equal(sent.envoi_programme, false);
+  const preview = chainActionReport({
+    confirmer: false,
+    sent: false,
+    programmed: previewLinkDispatch({ maintenant: true, pause: false, deja: false, live: true, testInbox: false }).envoi_programme,
+    demandeEnvoyee: false,
+    motif: null,
+  });
+  assert.equal(preview.envoi, false);
+  assert.equal(preview.envoi_programme, true);
+  assert.equal(previewLinkDispatch({ maintenant: true, pause: false, deja: false, live: false, testInbox: false }).envoi_programme, false);
+  assert.match(
+    previewLinkDispatch({ maintenant: true, pause: false, deja: false, live: false, testInbox: false }).motif || "",
+    /HOTEL_DIRECT_TEST_TO/
+  );
   assert.equal(chargeJobPaused("arr-1", new Set(["arr-1"])), true);
   assert.equal(chargeJobPaused("arr-2", new Set(["arr-1"])), false);
 });

@@ -16,6 +16,8 @@ import {
   decideHotelCharge,
   hotelAutoSettingsPatch,
   hotelPayReadiness,
+  latestKnownInstant,
+  passageInstant,
   hotelPayRequestTarget,
   isAutonomousStay,
   matchHotelChargeDebit,
@@ -438,6 +440,18 @@ test("le cron hôtel embarque Chromium et ne journalise pas la carte", async () 
   assert.match(browser, /chooseBrowserLaunch/);
   assert.match(worker, /HOTEL_CHARGE_WORKER/);
   assert.equal(worker.includes("console.log(secrets"), false);
+});
+
+test("un passage de cron n’est pas caché par une date vide", () => {
+  assert.equal(latestKnownInstant(null, undefined, ""), null);
+  assert.equal(latestKnownInstant(null, "2026-11-23T18:33:55.073Z"), "2026-11-23T18:33:55.073Z");
+  assert.equal(
+    latestKnownInstant("2026-11-23T18:33:55.073Z", "2026-12-15T15:11:00.000Z"),
+    "2026-12-15T15:11:00.000Z"
+  );
+  assert.equal(passageInstant({ at: "2026-12-15T15:11:00.000Z" }), "2026-12-15T15:11:00.000Z");
+  assert.equal(passageInstant({ at: "pas une date" }), null);
+  assert.equal(passageInstant(null), null);
 });
 
 test("la lecture de production ne recopie aucun secret", () => {

@@ -199,6 +199,8 @@ export type ArrivalTick = {
   autonomous?: boolean;
   /** Interrupteur demande de lien. Éteint : le mail hôtel reste en pause. */
   autoPayRequest?: boolean;
+  /** Demande immédiate : la fenêtre de deux jours ouvrés ne retient plus l’envoi. */
+  forceRequest?: boolean;
 };
 
 export function parisIsoDate(now: Date) {
@@ -1314,10 +1316,126 @@ export function stayCardResumePlan(input: { cardId: string | null; nouvelleCarte
   return { action: "keep" as const, cardId: input.cardId };
 }
 
+const FROZEN_CARD = new Set(["locked", "frozen", "blocked", "suspended"]);
+
+/** Gel réel : Pliant dit LOCKED, la base dit locked. ACTIVE n’est pas un gel. */
+export function cardIsFrozen(status: string | null | undefined) {
+  return FROZEN_CARD.has((status || "").trim().toLowerCase());
+}
+
+/** L’état relu chez Pliant prime. Une lecture vide garde la base. */
+export function resolvedCardStatus(local: string | null | undefined, live: string | null | undefined) {
+  if (live == null || !String(live).trim()) return local ?? null;
+  if (cardIsFrozen(live)) return "locked";
+  if (String(live).trim().toLowerCase() === "active") return "active";
+  return local ?? String(live).trim().toLowerCase();
+}
+
+/** Une carte gelée, sur le dossier ou le registre, le reste. La relecture Pliant tranche. */
+export function mergeCardStatuses(
+  booking: { pliant_card_id?: string | null; status?: string | null }[],
+  registry: { pliant_card_id?: string | null; status?: string | null }[],
+  live: { id: string; status: string | null }[] = []
+) {
+  const cardStatus = new Map<string, string>();
+  const remember = (id: string | null | undefined, status: string | null | undefined) => {
+    if (!id || !status) return;
+    const frozen = cardIsFrozen(status);
+    if (frozen || !cardStatus.has(id)) cardStatus.set(id, frozen ? "locked" : status);
+  };
+  for (const row of booking) remember(row.pliant_card_id, row.status);
+  for (const row of registry) remember(row.pliant_card_id, row.status);
+  for (const row of live) {
+    const next = resolvedCardStatus(cardStatus.get(row.id), row.status);
+    if (next) cardStatus.set(row.id, cardIsFrozen(next) ? "locked" : next);
+  }
+  return cardStatus;
+}
+
 export function chainLineHold(input: { chainPaused?: boolean | null; blockedReason?: string | null; cardStatus?: string | null }) {
   return {
     pause: input.chainPaused === true || input.blockedReason === "pause",
-    carte_gelee: input.cardStatus === "locked",
+    carte_gelee: cardIsFrozen(input.cardStatus),
+  };
+}
+
+/** Les lignes sans demande partent avant le reste : un passage long ne les oublie pas. */
+export function arrivalWorkRank(row: {
+  status: string;
+  requested_at?: string | null;
+  chain_paused?: boolean | null;
+  blocked_reason?: string | null;
+}) {
+  if (row.chain_paused || row.blocked_reason === "pause") return 3;
+  if (!row.requested_at && (row.status === "pending" || row.status === "blocked")) return 0;
+  if (row.status === "link_received" || row.status === "paying") return 1;
+  return 2;
+}
+
+/** Pourquoi le cron n’envoie pas encore. La date cite le jour d’ouverture. */
+export function arrivalWaitMotif(tick: ArrivalTick) {
+  if (tick.paused || tick.blockedReason === "pause") return "La chaîne est en pause. Aucun lien n’est demandé.";
+  if (tick.status === "closed") return "La ligne est clôturée.";
+  if (tick.bookingStatus !== "confirmed") return "Le dossier n’est pas confirmé.";
+  if (tick.bookingEndDate && !stayDatesOpen(tick.bookingEndDate, tick.parisToday)) return "Le séjour est terminé.";
+  if (tick.status === "vip_sent") return "Le mail VIP est déjà parti.";
+  if (tick.status === "link_requested") return "La demande est déjà partie. La relance attend son délai.";
+  if (!tick.checkIn) return "Date d’arrivée manquante.";
+  const due = businessDaysBefore(tick.checkIn, 2, new Set(tick.holidays));
+  if (!tick.forceRequest && tick.parisToday < due) {
+    return `La fenêtre s’ouvre le ${due}. La demande part deux jours ouvrés avant l’arrivée.`;
+  }
+  if (tick.status === "blocked" && tick.blockedReason && tick.blockedReason !== "pliant") return "La ligne est bloquée.";
+  return "Rien à envoyer pour l’instant.";
+}
+
+/**
+ * envoi n’est vrai que si un courrier est parti.
+ * envoi_programme est l’aperçu. demande_envoyee est l’état de la ligne.
+ */
+export function chainActionReport(input: {
+  confirmer: boolean;
+  sent: boolean;
+  programmed: boolean;
+  demandeEnvoyee: boolean;
+  motif: string | null;
+}) {
+  const sent = input.confirmer && input.sent === true;
+  return {
+    apercu: !input.confirmer,
+    envoi: sent,
+    envoi_programme: input.confirmer ? false : input.programmed === true,
+    demande_envoyee: input.demandeEnvoyee === true,
+    motif: sent ? null : input.motif,
+  };
+}
+
+/** Aperçu de maintenant : mêmes gardes d’envoi que le cron, sans la fenêtre de date. */
+export function previewLinkDispatch(input: {
+  maintenant: boolean;
+  pause: boolean;
+  deja: boolean;
+  live: boolean;
+  testInbox: boolean;
+}) {
+  if (input.pause) {
+    return { envoi_programme: false, motif: "La ligne passe en pause. Aucun lien n’est demandé." };
+  }
+  if (!input.maintenant) {
+    return {
+      envoi_programme: false,
+      motif: "La reprise suit la fenêtre du cron : deux jours ouvrés avant l’arrivée. Rien ne part dans cet appel.",
+    };
+  }
+  if (input.deja) return { envoi_programme: false, motif: "La demande est déjà partie." };
+  if (!input.live && !input.testInbox) {
+    return { envoi_programme: false, motif: "HOTEL_DIRECT_TEST_TO manque : rien n’est envoyé à l’hôtel." };
+  }
+  return {
+    envoi_programme: true,
+    motif: input.live
+      ? "La confirmation envoie la demande à l’hôtel tout de suite, même si la fenêtre de deux jours ouvrés n’est pas ouverte."
+      : "La confirmation envoie la demande vers la boîte d’essai tout de suite, même si la fenêtre de deux jours ouvrés n’est pas ouverte.",
   };
 }
 
@@ -1352,8 +1470,10 @@ export function planHotelArrival(tick: ArrivalTick): ArrivalPlan {
   }
   if (tick.status === "link_requested") return relancePlan(tick, holidays);
   if (!tick.checkIn) return { action: "task", note: "Date de check-in manquante.", reason: "dates" };
-  const due = businessDaysBefore(tick.checkIn, 2, holidays);
-  if (tick.parisToday < due) return { action: "wait" };
+  if (!tick.forceRequest) {
+    const due = businessDaysBefore(tick.checkIn, 2, holidays);
+    if (tick.parisToday < due) return { action: "wait" };
+  }
   if (tick.checkOut && tick.parisToday > tick.checkOut) {
     return { action: "task", note: "Le check-out est passé, l'envoi n'a pas eu lieu.", reason: "late" };
   }

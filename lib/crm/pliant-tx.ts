@@ -439,6 +439,16 @@ export function pliantLimitMismatchMessage(read: { limitCents: number | null; tr
   return `Pliant n’a pas appliqué le nouveau plafond. Plafond relu : ${eurosLabel(read.limitCents)}. Montant par transaction relu : ${eurosLabel(read.transactionLimitCents)}.`;
 }
 
+/** Statut Pliant (ACTIVE, LOCKED), jamais le numéro. */
+export function pliantCardStatusValue(card: unknown) {
+  if (!card || typeof card !== "object") return null;
+  const row = card as Record<string, unknown>;
+  const status = row.status ?? row.cardStatus;
+  if (typeof status !== "string") return null;
+  const value = status.trim();
+  return value ? value.slice(0, 40) : null;
+}
+
 export function pliantCardFace(card: unknown) {
   if (!card || typeof card !== "object") return { id: null as string | null, label: null as string | null, last4: null as string | null };
   const row = card as Record<string, unknown>;
