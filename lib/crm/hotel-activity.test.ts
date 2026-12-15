@@ -83,25 +83,33 @@ test("chaque geste a sa phrase, le mode essai reste visible", () => {
   assert.deepEqual(
     (
       [
-        ["carte", "A obtenu la carte Pliant du séjour pour Sofitel"],
-        ["lien", "A lancé la demande de lien de paiement pour Sofitel"],
-        ["relance", "A relancé la demande de lien de paiement pour Sofitel"],
-        ["lien_recu", "A reçu le lien de paiement pour Sofitel"],
-        ["paye", "A vu le paiement aboutir pour Sofitel"],
-        ["arrete", "A vu le paiement s’arrêter pour Sofitel"],
-        ["gelee", "A vu la carte Pliant gelée pour Sofitel"],
-        ["justificatif", "A vu le justificatif enregistré pour Sofitel"],
+        ["carte", "Carte Pliant de l'agence créée pour le séjour de Jeremy Lellouche — Sofitel Marrakech Palais Imperial · 663 €"],
+        ["lien", "Demande de lien de paiement envoyée à l'hôtel — Sofitel"],
+        ["relance", "Relance de la demande de lien de paiement envoyée à l'hôtel — Sofitel"],
+        ["lien_recu", "Lien de paiement reçu de l'hôtel — Sofitel"],
+        ["paye", "Paiement de l'hôtel effectué par l'agence — Sofitel"],
+        ["arrete", "Paiement de l'hôtel arrêté — Sofitel"],
+        ["gelee", "Carte gelée — Sofitel"],
+        ["justificatif", "Justificatif enregistré par l'agence — Sofitel"],
       ] as const
-    ).map(([step]) => [step, describeHotelGesture({ kind: "chain", step, hotel: "Sofitel" }, "réel")?.summary]),
+    ).map(([step]) => [
+      step,
+      describeHotelGesture(
+        step === "carte"
+          ? { kind: "chain", step, hotel: "Sofitel Marrakech Palais Imperial", guest: "Jeremy Lellouche", amount: "663,00 €" }
+          : { kind: "chain", step, hotel: "Sofitel" },
+        "réel"
+      )?.summary,
+    ]),
     [
-      ["carte", "A obtenu la carte Pliant du séjour pour Sofitel"],
-      ["lien", "A lancé la demande de lien de paiement pour Sofitel"],
-      ["relance", "A relancé la demande de lien de paiement pour Sofitel"],
-      ["lien_recu", "A reçu le lien de paiement pour Sofitel"],
-      ["paye", "A vu le paiement aboutir pour Sofitel"],
-      ["arrete", "A vu le paiement s’arrêter pour Sofitel"],
-      ["gelee", "A vu la carte Pliant gelée pour Sofitel"],
-      ["justificatif", "A vu le justificatif enregistré pour Sofitel"],
+      ["carte", "Carte Pliant de l'agence créée pour le séjour de Jeremy Lellouche — Sofitel Marrakech Palais Imperial · 663 €"],
+      ["lien", "Demande de lien de paiement envoyée à l'hôtel — Sofitel"],
+      ["relance", "Relance de la demande de lien de paiement envoyée à l'hôtel — Sofitel"],
+      ["lien_recu", "Lien de paiement reçu de l'hôtel — Sofitel"],
+      ["paye", "Paiement de l'hôtel effectué par l'agence — Sofitel"],
+      ["arrete", "Paiement de l'hôtel arrêté — Sofitel"],
+      ["gelee", "Carte gelée — Sofitel"],
+      ["justificatif", "Justificatif enregistré par l'agence — Sofitel"],
     ]
   );
   assert.equal(parseHotelActivityBody({ kind: "booked", hotel: "Sofitel" }), null);

@@ -4011,7 +4011,7 @@ export const MCP_TOOLS: ToolDef[] = [
   {
     name: "chaine_hotel",
     description:
-      "État de la chaîne d’une réservation autonome : arrivée, demande de lien, lien reçu (adresse masquée), paiement, justificatif. dossier_id ou reference. Rien n’est envoyé.",
+      "État de la chaîne d’une réservation autonome : arrivée, pause, carte gelée, demande de lien, lien reçu (adresse masquée), paiement, justificatif. pause vrai : ni lien ni paiement. carte_gelee vrai : la carte Pliant de la ligne est gelée. dossier_id ou reference. Rien n’est envoyé.",
     input: {
       dossier_id: z.string().trim().max(80).optional().describe("Identifiant du dossier"),
       reference: z.string().trim().max(80).optional().describe("Référence TB-…"),
@@ -4029,10 +4029,15 @@ export const MCP_TOOLS: ToolDef[] = [
     name: "relancer_chaine_hotel",
     write: true,
     description:
-      "Reprend la chaîne d’une réservation autonome bloquée (carte Pliant, demande de lien, paiement). Sans confirmer, aperçu : rien n’est envoyé. confirmer true débloque la ligne. Une carte Pliant gelée est dégelée : c’est la même carte, aucune nouvelle n’est créée. La demande de lien part si la fenêtre de deux jours ouvrés est ouverte.",
+      "Reprend ou met en pause une ligne de chaîne hôtel. pause true arrête la demande de lien et le paiement, pause false les rouvre. nouvelle_carte true gèle l’ancienne carte et en émet une neuve en euros au montant exact. Sans nouvelle_carte, une carte gelée est dégelée : c’est la même carte. Sans confirmer, aperçu : rien n’est envoyé.",
     input: {
       dossier_id: z.string().trim().max(80).optional().describe("Identifiant du dossier"),
       reference: z.string().trim().max(80).optional().describe("Référence TB-…"),
+      pause: z.boolean().optional().describe("true met la ligne en pause. false la reprend. Omis : la pause ne change pas"),
+      nouvelle_carte: z
+        .boolean()
+        .optional()
+        .describe("true : gèle la carte actuelle et émet une carte neuve en euros au montant exact"),
       confirmer: confirmOpt,
     },
     run: async (args) => {
@@ -4042,6 +4047,8 @@ export const MCP_TOOLS: ToolDef[] = [
         dossierId: str(args, "dossier_id"),
         reference: str(args, "reference"),
         confirmer: args.confirmer === true,
+        pause: typeof args.pause === "boolean" ? args.pause : undefined,
+        nouvelleCarte: args.nouvelle_carte === true,
       });
       if (!result.ok) throw new McpWriteError("message" in result ? result.message : "Dossier introuvable.");
       return result;

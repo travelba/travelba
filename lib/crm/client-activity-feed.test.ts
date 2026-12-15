@@ -477,7 +477,7 @@ test("l’accueil montre la réservation autonome confirmée, pas seulement la d
         id: "card",
         created_at: "2026-10-19T10:02:00.000Z",
         action: "hotel_chain",
-        summary: "A obtenu la carte Pliant du séjour pour Sofitel Marrakech Palais Imperial",
+        summary: "Carte Pliant de l'agence créée pour le séjour de Jeremy Lellouche — Sofitel Marrakech Palais Imperial · 663 €",
         detail: "réel",
         path: "/admin/accueil",
       }),
@@ -488,6 +488,7 @@ test("l’accueil montre la réservation autonome confirmée, pas seulement la d
   );
   assert.match(html, /Jeremy Lellouche a envoyé une demande pour Sofitel Marrakech Palais Imperial/);
   assert.match(html, /Jeremy Lellouche a réservé seul Sofitel Marrakech Palais Imperial — confirmé Little Emperors 3569ALH0636 · 663 €/);
-  assert.match(html, /Jeremy Lellouche a obtenu la carte Pliant du séjour pour Sofitel Marrakech Palais Imperial/);
+  assert.match(html, /Carte Pliant de l(?:'|&#x27;)agence créée pour le séjour de Jeremy Lellouche — Sofitel Marrakech Palais Imperial · 663 €/);
+  assert.doesNotMatch(html, /a obtenu la carte Pliant/);
   assert.doesNotMatch(html, /\/mon-compte/);
 });

@@ -284,7 +284,12 @@ export function buildClientActivityFeed(input: {
             id: `act-${event.id}`,
             at: event.created_at,
             time: parisClock(event.created_at),
-            text: isHotelClientActivity(event) ? hotelActivitySentence(name, summary) : summary,
+            text:
+              event.action === "hotel_chain"
+                ? summary
+                : isHotelClientActivity(event)
+                  ? hotelActivitySentence(name, summary)
+                  : summary,
             detail: tidyDetail(event.detail),
             action: event.action,
             path: event.path || null,

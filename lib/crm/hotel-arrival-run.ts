@@ -11,6 +11,7 @@ import {
   CHECKIN_CARD_CENTS,
   addIsoDays,
   emailAddress,
+  formatArrivalAmount,
   hotelCardOriginNote,
   hotelCardWindow,
   bookedViaLittleEmperors,
@@ -523,6 +524,7 @@ async function alignStayCard(input: {
         kind: "chain",
         step: "carte",
         hotel: hotelDisplayName(input.item),
+        amount: ready.limitCents ? formatArrivalAmount(ready.limitCents, "EUR").replace("EUR", "€") : undefined,
       });
     }
     return { ...ready.row, ...patch };
@@ -1015,6 +1017,7 @@ async function stepArrival(input: {
       cardId: row.pliant_card_id,
       cardClosed: Boolean(row.card_closed_at),
       blockedReason: row.blocked_reason,
+      paused: row.chain_paused === true || row.blocked_reason === "pause",
       autonomous: isAutonomousStay(input.item.details),
       autoPayRequest: input.deps.auto?.payRequest === true,
     };

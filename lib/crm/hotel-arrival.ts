@@ -193,6 +193,8 @@ export type ArrivalTick = {
   cardId: string | null;
   cardClosed: boolean;
   blockedReason: string | null;
+  /** L’agence a mis la ligne en pause : ni lien, ni paiement. */
+  paused?: boolean;
   /** Séjour réservé par le client dans l’application. */
   autonomous?: boolean;
   /** Interrupteur demande de lien. Éteint : le mail hôtel reste en pause. */
@@ -1280,7 +1282,51 @@ function holidaySet(tick: ArrivalTick) {
   return new Set(tick.holidays);
 }
 
+/** Pose ou retire la pause sans perdre le lien déjà demandé. */
+export function pauseArrivalPatch(
+  paused: boolean,
+  row: { status: string; requested_at?: string | null; blocked_reason?: string | null }
+) {
+  if (paused) {
+    return {
+      chain_paused: true,
+      status: "blocked",
+      blocked_reason: "pause",
+      task_open: true,
+      task_note: "Chaîne en pause.",
+    };
+  }
+  const status = row.requested_at ? "link_requested" : "pending";
+  return {
+    chain_paused: false,
+    status: row.blocked_reason === "pause" || row.status === "blocked" ? status : row.status,
+    blocked_reason: row.blocked_reason === "pause" ? null : row.blocked_reason ?? null,
+    task_open: false,
+    task_note: null,
+  };
+}
+
+/** Dégeler la même carte, ou la remplacer par une carte neuve au montant exact. */
+export function stayCardResumePlan(input: { cardId: string | null; nouvelleCarte: boolean; locked: boolean }) {
+  if (input.nouvelleCarte && input.cardId) return { action: "replace" as const, cardId: input.cardId };
+  if (input.nouvelleCarte) return { action: "issue" as const, cardId: null };
+  if (input.locked && input.cardId) return { action: "thaw" as const, cardId: input.cardId };
+  return { action: "keep" as const, cardId: input.cardId };
+}
+
+export function chainLineHold(input: { chainPaused?: boolean | null; blockedReason?: string | null; cardStatus?: string | null }) {
+  return {
+    pause: input.chainPaused === true || input.blockedReason === "pause",
+    carte_gelee: input.cardStatus === "locked",
+  };
+}
+
+export function chargeJobPaused(arrivalId: string | null | undefined, pausedIds: ReadonlySet<string>) {
+  return Boolean(arrivalId && pausedIds.has(arrivalId));
+}
+
 export function planHotelArrival(tick: ArrivalTick): ArrivalPlan {
+  if (tick.paused || tick.blockedReason === "pause") return { action: "wait" };
   const holidays = holidaySet(tick);
   const closeOn = tick.checkOut ? cardCloseDate(tick.checkOut) : "";
   const stayOver = Boolean(closeOn && tick.parisToday >= closeOn);

@@ -38,7 +38,11 @@ import {
   fitsInt4,
   omitOverflowingArrivalCents,
   paymentUrlFromText,
+  chainLineHold,
+  chargeJobPaused,
+  pauseArrivalPatch,
   planHotelArrival,
+  stayCardResumePlan,
   quotedAmount,
   replyPaymentUrl,
   shownStayProvision,
@@ -94,6 +98,31 @@ test("deux jours ouvrés avant le check-in, fuseau Paris, fériés du pays", () 
   assert.equal(parisIsoDate(new Date("2026-11-02T23:30:00.000Z")), "2026-11-03");
   assert.equal(cardCloseDate("2026-11-08"), "2026-11-11");
   assert.equal(addIsoDays("2026-11-08", 3), "2026-11-11");
+});
+
+test("une pause bloque le lien et le paiement, le gel se voit", () => {
+  const due = tick({ parisToday: "2026-12-16", checkIn: "2026-12-18", checkOut: "2026-12-21", paused: true });
+  assert.equal(planHotelArrival(due).action, "wait");
+  const paying = tick({
+    parisToday: "2026-12-16",
+    status: "link_received",
+    paymentUrl: "https://pay.hotel.test/sofitel",
+    blockedReason: "pause",
+  });
+  assert.equal(planHotelArrival(paying).action, "wait");
+  assert.deepEqual(pauseArrivalPatch(true, { status: "pending", blocked_reason: null }), {
+    chain_paused: true,
+    status: "blocked",
+    blocked_reason: "pause",
+    task_open: true,
+    task_note: "Chaîne en pause.",
+  });
+  assert.equal(pauseArrivalPatch(false, { status: "blocked", blocked_reason: "pause", requested_at: null }).status, "pending");
+  assert.equal(stayCardResumePlan({ cardId: "card-6656", nouvelleCarte: false, locked: true }).action, "thaw");
+  assert.equal(stayCardResumePlan({ cardId: "card-6656", nouvelleCarte: true, locked: true }).action, "replace");
+  assert.deepEqual(chainLineHold({ chainPaused: true, cardStatus: "locked" }), { pause: true, carte_gelee: true });
+  assert.equal(chargeJobPaused("arr-1", new Set(["arr-1"])), true);
+  assert.equal(chargeJobPaused("arr-2", new Set(["arr-1"])), false);
 });
 
 test("langue française en France, anglais ailleurs", () => {

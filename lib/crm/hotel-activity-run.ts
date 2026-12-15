@@ -26,12 +26,22 @@ export async function noteHotelChain(
   gesture: Extract<HotelGesture, { kind: "chain" }>
 ) {
   if (!bookingId) return;
-  const described = describeHotelGesture(gesture, "réel");
-  if (!described) return;
   try {
     const { data } = await admin.from("crm_bookings").select("customer_id").eq("id", bookingId).maybeSingle();
     const customerId = (data as { customer_id?: string | null } | null)?.customer_id;
     if (!customerId) return;
+    let guest = gesture.guest;
+    if (!guest) {
+      const { data: customer } = await admin
+        .from("crm_customers")
+        .select("first_name, last_name")
+        .eq("id", customerId)
+        .maybeSingle();
+      const row = customer as { first_name?: string | null; last_name?: string | null } | null;
+      guest = [row?.first_name, row?.last_name].map((part) => (part || "").trim()).filter(Boolean).join(" ");
+    }
+    const described = describeHotelGesture({ ...gesture, guest }, "réel");
+    if (!described) return;
     await admin.from("crm_customer_activity").insert({
       customer_id: customerId,
       auth_user_id: null,
