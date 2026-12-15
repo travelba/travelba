@@ -35,4 +35,21 @@ export async function endNativeSession(scope: "local" | "global", options?: { ke
       /* l’étape suivante part quand même */
     }
   }
+  await clearDeviceTraces();
+}
+
+/** Pastille, widgets et rappels locaux : plus rien du séjour sur l’écran d’accueil après la déconnexion. */
+async function clearDeviceTraces() {
+  try {
+    const { portalPlugin, hasNativeFeature } = await import("@/lib/native/portal");
+    const plugin = await portalPlugin();
+    if (await hasNativeFeature("badge")) await plugin.setBadge({ count: 0 });
+    const { registerPlugin } = await import("@capacitor/core");
+    const widgets = registerPlugin<{ syncWidgets: (options: { snapshot: string }) => Promise<unknown> }>("Portal");
+    await widgets.syncWidgets({
+      snapshot: JSON.stringify({ updatedAt: new Date().toISOString(), trip: null, flight: null, weather: null, live: null, reminders: [] }),
+    });
+  } catch {
+    /* binaire ancien : rien à effacer */
+  }
 }

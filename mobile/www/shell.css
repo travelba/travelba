@@ -16,3 +16,12 @@ main { padding: 16px 16px 96px; }
 button { margin-top: 16px; border: 0; border-radius: 999px; background: #c5a880; color: #0b192c; font-weight: 700; padding: 12px 22px; }
 nav { position: fixed; left: 0; right: 0; bottom: 0; display: flex; height: 56px; padding-bottom: env(safe-area-inset-bottom); border-top: 1px solid #e5e3dc; background: #faf9f6; }
 nav span { flex: 1; display: flex; align-items: center; justify-content: center; font-size: 11px; font-weight: 650; color: #1a2740; }
+#launch { position: fixed; inset: 0; z-index: 10; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 14px; background: #0b192c; color: #faf9f6; animation: launch-out .45s ease 1.6s forwards; }
+.launch-mark { font-size: 44px; font-weight: 800; letter-spacing: .08em; color: #faf9f6; opacity: 0; transform: scale(.92); animation: launch-in .7s cubic-bezier(.2,.8,.2,1) .05s forwards; }
+.launch-line { display: block; height: 1px; width: 0; background: #c5a880; animation: launch-line .8s cubic-bezier(.2,.8,.2,1) .35s forwards; }
+.launch-kicker { font-size: 10px; letter-spacing: .32em; text-transform: uppercase; color: #c5a880; opacity: 0; animation: launch-fade .6s ease .7s forwards; }
+@keyframes launch-in { to { opacity: 1; transform: scale(1); } }
+@keyframes launch-line { to { width: 120px; } }
+@keyframes launch-fade { to { opacity: 1; } }
+@keyframes launch-out { to { opacity: 0; visibility: hidden; } }
+@media (prefers-reduced-motion: reduce) { #launch, .launch-mark, .launch-line, .launch-kicker { animation-duration: .01s; animation-delay: 0s; } }

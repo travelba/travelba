@@ -4,6 +4,9 @@ import { apnsTokenRejected, currentApnsSettings, postApns } from "@/lib/crm/apns
 import { missingDbColumn, queryWithOptionalColumn } from "@/lib/crm/optional-column";
 import { pushTargetPath } from "@/lib/crm/native-portal";
 import { pushAllowed, type PushPreference, type PushPreferenceRow } from "@/lib/crm/push-copy";
+import { appSupportsBadge, buildApnsAlertPayload, pushCategoryFor, safePushImageUrl } from "@/lib/crm/push-payload";
+import { bookingCoverUrl, isSizedCatalogCover, type CoverBooking } from "@/lib/crm/covers";
+import { siteConfig } from "@/lib/site";
 import { createServiceClient } from "@/lib/supabase/admin";
 
 type PushDb = {
@@ -32,6 +35,12 @@ export type CustomerPushInput = {
   preferenceChecked?: boolean;
   /** Le message reste dans l’application même si Apple ne part pas. */
   inApp?: boolean;
+  /** Changement urgent (vol annulé, horaire, porte) : passe le mode Concentration si l’app y a droit. */
+  urgent?: boolean;
+  /** Image de la notification. Absente : la photo du séjour, si le catalogue en a une. */
+  imageUrl?: string | null;
+  /** Lien du bouton « Voir mon billet ». */
+  ticketUrl?: string | null;
 };
 
 export type CustomerPushResult = { sent: number; skipped?: string };
@@ -66,6 +75,50 @@ async function rememberNotice(
     idempotency_key: input.key,
   });
   if (inserted.error && inserted.error.code !== "23505") quiet(inserted.error.message);
+}
+
+type RichDb = {
+  from: (table: string) => {
+    select: (columns: string) => {
+      eq: (column: string, value: string) => {
+        maybeSingle: () => PromiseLike<{ data: Record<string, unknown> | null; error: unknown }>;
+      };
+    };
+  };
+};
+
+/** Messages non lus du fil client : la pastille de l’icône. Null si la table manque. */
+async function unreadBadge(admin: unknown, customerId: string) {
+  try {
+    const { data, error } = await (admin as RichDb)
+      .from("crm_app_threads")
+      .select("customer_unread")
+      .eq("customer_id", customerId)
+      .maybeSingle();
+    if (error) return null;
+    const count = Number(data?.customer_unread);
+    return Number.isFinite(count) && count >= 0 ? count : 0;
+  } catch {
+    return null;
+  }
+}
+
+/** Photo catalogue du séjour (publique), en adresse absolue. Jamais une pièce importée. */
+async function bookingImage(admin: unknown, bookingId: string | null) {
+  if (!bookingId) return null;
+  try {
+    const { data, error } = await (admin as RichDb)
+      .from("crm_bookings")
+      .select("destination, title, cover_image_path")
+      .eq("id", bookingId)
+      .maybeSingle();
+    if (error || !data) return null;
+    const src = bookingCoverUrl(data as unknown as CoverBooking, 960);
+    if (!src || !isSizedCatalogCover(src)) return null;
+    return safePushImageUrl(new URL(src, siteConfig.url).toString());
+  } catch {
+    return null;
+  }
 }
 
 export async function sendCustomerPush(input: CustomerPushInput): Promise<CustomerPushResult> {
@@ -113,20 +166,42 @@ export async function sendCustomerPush(input: CustomerPushInput): Promise<Custom
       return { sent: 0, skipped: "unconfigured" };
     }
 
-    const devices = await admin.from("crm_espace_devices").select("id, token").eq("customer_id", customerId).limit(20);
+    const devices = await queryWithOptionalColumn(
+      (columns) => admin.from("crm_espace_devices").select(columns).eq("customer_id", customerId).limit(20),
+      "id, token",
+      "app_version"
+    );
     if (devices.error) {
       if (devices.error.code === "42P01" || devices.error.code === "PGRST205") return { sent: 0, skipped: "schema" };
       quiet(devices.error.message);
       return { sent: 0, skipped: "error" };
     }
-    const rows = (devices.data || []) as { id?: string; token?: string }[];
-    const payload = { aps: { alert: { title, body }, sound: "default" }, url };
+    const rows = (devices.data || []) as { id?: string; token?: string; app_version?: string | null }[];
+    const wantsBadge = rows.some((row) => appSupportsBadge(row.app_version));
+    const [badge, image] = rows.length
+      ? await Promise.all([
+          wantsBadge ? unreadBadge(admin, customerId) : Promise.resolve(null),
+          input.imageUrl !== undefined ? Promise.resolve(safePushImageUrl(input.imageUrl)) : bookingImage(admin, bookingId),
+        ])
+      : [null, null];
+    const richPayload = (withBadge: boolean) =>
+      buildApnsAlertPayload({
+        title,
+        body,
+        url,
+        category: pushCategoryFor(input.kind),
+        imageUrl: image,
+        badge: withBadge ? badge : null,
+        interruption: input.urgent ? "time-sensitive" : null,
+        threadId: bookingId,
+        ticketUrl: input.ticketUrl ?? null,
+      });
     let sent = 0;
     for (const row of rows) {
       const token = typeof row.token === "string" ? row.token : "";
       if (!token) continue;
       try {
-        const result = await postApns(settings, token, payload);
+        const result = await postApns(settings, token, richPayload(appSupportsBadge(row.app_version)));
         if (result.status === 200) sent += 1;
         else if (apnsTokenRejected(result) && row.id && UUID.test(row.id)) {
           await admin.from("crm_espace_devices").delete().eq("id", row.id);

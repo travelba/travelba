@@ -59,12 +59,22 @@ struct WidgetLiveFile: Codable {
     var state: WidgetLiveState
 }
 
+/// Rappel local (notification programmée sur l’iPhone). Lu par l’application, pas par les widgets.
+struct WidgetReminder: Codable {
+    var id: String
+    var at: Double
+    var title: String
+    var body: String
+    var url: String
+}
+
 struct WidgetFile: Codable {
     var updatedAt: String?
     var trip: WidgetTrip?
     var flight: WidgetFlight?
     var weather: WidgetWeather?
     var live: WidgetLiveFile?
+    var reminders: [WidgetReminder]?
 
     static func load() -> WidgetFile? {
         guard let data = UserDefaults(suiteName: TBAGroup.id)?.data(forKey: TBAGroup.snapshotKey) else { return nil }

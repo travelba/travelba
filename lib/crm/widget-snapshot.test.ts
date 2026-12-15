@@ -9,6 +9,7 @@ import {
   tripWidgetHref,
   WIDGET_FLIGHT_KEYS,
   WIDGET_LIVE_STATE_KEYS,
+  buildTripReminders,
   type WidgetItem,
 } from "./widget-snapshot";
 
@@ -186,4 +187,32 @@ test("la route widgets exige le titulaire", () => {
   assert.doesNotMatch(route, /amount|passport|service_role/i);
   assert.match(load, /loadVisibleCarnets/);
   assert.doesNotMatch(load, /select\("\*"\)/);
+});
+
+test("rappels locaux : départ, transfert, hôtel ; rien de passé, rien sans heure", () => {
+  const now = Date.parse("2026-11-10T08:00:00Z");
+  const reminders = buildTripReminders({
+    now,
+    href: "/mon-compte/reservations/TB-2026-0001",
+    items: [
+      flight({ start_at: "2026-11-11T13:48:00Z" }),
+      { id: "t1", kind: "transfer", supplier: "Rolzo", start_at: "2026-11-11T10:00:00Z", end_at: null, details: {}, visible_to_client: true, lifecycle: "active" },
+      { id: "h1", kind: "hotel", supplier: "Hôtel Negresco", start_at: "2026-11-11T16:00:00Z", end_at: null, details: {}, visible_to_client: true, lifecycle: "active" },
+      { id: "h2", kind: "hotel", supplier: "Sans heure", start_at: "2026-11-11T00:00:00+00:00", end_at: null, details: {}, visible_to_client: true, lifecycle: "active" },
+      { id: "x1", kind: "transfer", supplier: "Annulé", start_at: "2026-11-11T12:00:00Z", end_at: null, details: {}, visible_to_client: true, lifecycle: "cancelled" },
+      { id: "p1", kind: "transfer", supplier: "Passé", start_at: "2026-11-10T08:30:00Z", end_at: null, details: {}, visible_to_client: true, lifecycle: "active" },
+      { id: "c1", kind: "fee", supplier: "Frais", start_at: "2026-11-11T12:00:00Z", end_at: null, details: {}, visible_to_client: false, lifecycle: "active" },
+    ],
+  });
+  assert.deepEqual(
+    reminders.map((row) => [row.title, new Date(row.at).toISOString()]),
+    [
+      ["Votre chauffeur dans une heure", "2026-11-11T09:00:00.000Z"],
+      ["Départ dans 3 heures", "2026-11-11T10:48:00.000Z"],
+      ["Bientôt à Hôtel Negresco", "2026-11-11T14:00:00.000Z"],
+    ]
+  );
+  assert.ok(reminders[1].body.includes("AF"));
+  assert.ok(reminders.every((row) => row.url === "/mon-compte/reservations/TB-2026-0001"));
+  assert.ok(reminders.every((row) => !/999/.test(row.body)));
 });

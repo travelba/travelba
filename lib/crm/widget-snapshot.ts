@@ -38,6 +38,16 @@ export type WidgetFlight = {
   place: string;
 };
 
+/** Rappel programmé sur l’iPhone (notification locale), même sans réseau. */
+export type WidgetReminder = {
+  id: string;
+  /** Heure d’envoi, en millisecondes. */
+  at: number;
+  title: string;
+  body: string;
+  url: string;
+};
+
 export type WidgetLive = {
   itemId: string;
   ending: boolean;
@@ -52,11 +62,13 @@ export type WidgetSnapshot = {
   flight: WidgetFlight | null;
   weather: WidgetWeather | null;
   live: WidgetLive | null;
+  reminders: WidgetReminder[];
 };
 
 export type WidgetItem = {
   id: string;
   kind?: string | null;
+  title?: string | null;
   supplier?: string | null;
   start_at: string | null;
   end_at: string | null;
@@ -134,7 +146,78 @@ export function emptyWidgetSnapshot(now = new Date()): WidgetSnapshot {
     flight: null,
     weather: null,
     live: null,
+    reminders: [],
   };
+}
+
+const HOUR = 3600_000;
+const REMINDER_HORIZON = 30 * 24 * HOUR;
+export const MAX_REMINDERS = 16;
+
+function reminderTime(value: string | null | undefined) {
+  if (!value) return null;
+  const ms = Date.parse(value);
+  return Number.isFinite(ms) ? ms : null;
+}
+
+/** Une heure posée (pas seulement une date à minuit UTC) : sinon pas de rappel horaire. */
+function hasClockTime(value: string | null | undefined) {
+  if (!value || value.length <= 10) return false;
+  return !/T00:00(:00(.0+)?)?(Z|[+-]00:?00)?$/.test(value);
+}
+
+/**
+ * Rappels locaux du prochain séjour : départ (vol, train), transfert, arrivée à l’hôtel.
+ * Les rappels d’enregistrement et de la veille restent envoyés par le serveur (cron travel-notices) :
+ * pas de doublon ici.
+ */
+export function buildTripReminders(input: { now: number; href: string; items: WidgetItem[] }): WidgetReminder[] {
+  const href = input.href.startsWith("/mon-compte") ? input.href.slice(0, 180) : "/mon-compte";
+  const rows: WidgetReminder[] = [];
+  for (const item of input.items) {
+    if (!item.id || item.visible_to_client === false || !isActiveItem(item)) continue;
+    const start = reminderTime(item.start_at);
+    if (start === null || !hasClockTime(item.start_at)) continue;
+    const name = clip(item.supplier || item.title || "", 60);
+    const push = (lead: number, title: string, body: string, tag: string) => {
+      const at = start - lead;
+      if (at <= input.now + 60_000 || at > input.now + REMINDER_HORIZON) return;
+      rows.push({ id: `${item.id}:${tag}:${start}`.slice(0, 120), at, title, body: clip(body, 178), url: href });
+    };
+    if (item.kind === "flight") {
+      const live = buildLiveFlight(item);
+      const route = flightActivityRoute(item.details).route;
+      const leg = [live.number, route].filter(Boolean).join(" · ");
+      push(
+        3 * HOUR,
+        "Départ dans 3 heures",
+        leg ? `Vol ${leg}. Il est temps de prendre la route de l’aéroport.` : "Il est temps de prendre la route de l’aéroport.",
+        "flight"
+      );
+    } else if (item.kind === "rail") {
+      push(
+        90 * 60_000,
+        "Départ dans 1 h 30",
+        name ? `Votre train ${name} vous attend. Bon voyage.` : "Votre train vous attend. Bon voyage.",
+        "rail"
+      );
+    } else if (item.kind === "transfer" || item.kind === "chauffeur") {
+      push(
+        HOUR,
+        "Votre chauffeur dans une heure",
+        name ? `Prise en charge prévue avec ${name}. Votre carnet garde tous les détails.` : "Votre prise en charge approche. Votre carnet garde tous les détails.",
+        "transfer"
+      );
+    } else if (item.kind === "hotel") {
+      push(
+        2 * HOUR,
+        name ? `Bientôt à ${name}` : "Arrivée à l’hôtel",
+        "Votre arrivée approche. Toutes les informations du séjour sont dans votre carnet.",
+        "hotel"
+      );
+    }
+  }
+  return rows.sort((a, b) => a.at - b.at).slice(0, MAX_REMINDERS);
 }
 
 export function buildWidgetSnapshot(input: {
@@ -211,6 +294,7 @@ export function buildWidgetSnapshot(input: {
     flight,
     weather,
     live,
+    reminders: buildTripReminders({ now: nowMs, href: trip.href, items: input.stay.items }),
   };
 }
 

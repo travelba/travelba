@@ -1,5 +1,6 @@
 import { isApnsDeviceToken } from "@/lib/crm/apns-token";
 import { pushDefaultsPatch, shouldRequestIosPush } from "@/lib/crm/push-permission";
+import { pushActionTarget } from "@/lib/crm/push-actions";
 
 const TOKEN_KEY = "tba.apns.token";
 const DEFAULTS_KEY = "tba.push.defaults";
@@ -50,11 +51,13 @@ async function loadToken() {
 
 async function publishToken(token: string) {
   if (!isApnsDeviceToken(token)) return;
+  const { nativeAppVersion } = await import("@/lib/native/portal");
+  const appVersion = await nativeAppVersion().catch(() => "");
   const response = await fetch("/api/client/devices", {
     method: "POST",
     headers: { "content-type": "application/json" },
     credentials: "same-origin",
-    body: JSON.stringify({ token, platform: "ios" }),
+    body: JSON.stringify({ token, platform: "ios", appVersion: appVersion || undefined }),
   }).catch(() => null);
   if (!response || response.status === 401) return;
   if (response.ok) await enableDefaultPreferences();
@@ -92,8 +95,8 @@ async function attachListeners() {
     void import("@/lib/native/widgets").then((mod) => mod.refreshNativeWidgets({ force: true }));
   });
   await PushNotifications.addListener("pushNotificationActionPerformed", (action) => {
-    const url = action.notification?.data?.url;
-    if (typeof url === "string" && url.startsWith("/mon-compte")) location.assign(url);
+    const url = pushActionTarget(action.actionId, action.notification?.data);
+    if (url) location.assign(url);
     void import("@/lib/native/widgets").then((mod) => mod.refreshNativeWidgets({ force: true }));
   });
 }

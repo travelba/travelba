@@ -189,6 +189,9 @@ async function notify(input: {
   }
 }
 
+/** Changement qui demande une action : passe le mode Concentration (interruption « time-sensitive »). */
+const URGENT_FLIGHT_NOTICES = new Set<FlightNoticeKind>(["annule", "horaire", "retard", "deroute"]);
+
 async function pushNotice(input: {
   booking: BookingRow;
   customer: CustomerRow | undefined;
@@ -217,6 +220,7 @@ async function pushNotice(input: {
     url: `/mon-compte/reservations/${input.booking.reference}`,
     idempotencyKey: flightNoticeKey(input.itemId, input.kind, input.startAt),
     bookingId: input.booking.id,
+    urgent: URGENT_FLIGHT_NOTICES.has(input.kind),
   });
 }
 

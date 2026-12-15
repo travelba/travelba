@@ -68,7 +68,7 @@
 	<key>NSCalendarsFullAccessUsageDescription</key>
 	<string>TBA ajoute vos vols et les étapes du séjour au calendrier de l’iPhone.</string>
 	<key>NSCameraUsageDescription</key>
-	<string>TBA utilise l’appareil photo pour photographier un passeport ou une pièce de voyage.</string>
+	<string>TBA utilise l’appareil photo pour scanner ou photographier un passeport ou une pièce de voyage, puis l’ajouter à votre espace.</string>
 	<key>NSFaceIDUsageDescription</key>
 	<string>TBA utilise Face ID pour déverrouiller votre espace quand vous revenez dans l’application.</string>
 	<key>NSPhotoLibraryUsageDescription</key>
@@ -79,5 +79,24 @@
 	</array>
 	<key>NSSupportsLiveActivities</key>
 	<true/>
+	<key>UIApplicationShortcutItems</key>
+	<array>
+		<dict>
+			<key>UIApplicationShortcutItemType</key>
+			<string>fr.travelba.client.next-trip</string>
+			<key>UIApplicationShortcutItemTitle</key>
+			<string>Mon prochain voyage</string>
+			<key>UIApplicationShortcutItemIconSymbolName</key>
+			<string>airplane</string>
+		</dict>
+		<dict>
+			<key>UIApplicationShortcutItemType</key>
+			<string>fr.travelba.client.advisor</string>
+			<key>UIApplicationShortcutItemTitle</key>
+			<string>Contacter mon conseiller</string>
+			<key>UIApplicationShortcutItemIconSymbolName</key>
+			<string>bubble.left.and.bubble.right</string>
+		</dict>
+	</array>
 </dict>
 </plist>

@@ -6,6 +6,8 @@ import { hotelContact, withoutHotelRoster } from "@/lib/crm/hotel-contact";
 import { hotelPopupMedia } from "@/lib/crm/hotel-popup";
 import type { CrmBookingItem } from "@/lib/crm/types";
 import { Icon } from "@/components/crm/icons";
+import { appleMapsHref } from "@/lib/crm/native-portal";
+import { useIosNativeApp } from "@/lib/native/use-ios-app";
 
 function personLabel(person: { type: string; first_name: string; last_name: string }) {
   const name = [person.first_name, person.last_name].filter(Boolean).join(" ");
@@ -124,6 +126,13 @@ export function HotelContactDialog({
   }, [onClose]);
   const contact = hotelContact(roster ? item : withoutHotelRoster(item));
   const people = roster ? contact.people : [];
+  const nativeApp = useIosNativeApp();
+  const mapsHref = nativeApp
+    ? appleMapsHref({
+        name: contact.name,
+        address: [contact.address, contact.city, contact.country].filter(Boolean).join(", "),
+      })
+    : null;
   const hasDetails = Boolean(
     contact.address ||
       contact.city ||
@@ -183,6 +192,14 @@ export function HotelContactDialog({
           {contact.city ? <Row label="Ville">{contact.city}</Row> : null}
           {contact.country ? <Row label="Pays">{contact.country}</Row> : null}
           {contact.address ? <Row label="Adresse">{contact.address}</Row> : null}
+          {mapsHref && (contact.address || contact.city) ? (
+            <a
+              href={mapsHref}
+              className="inline-flex items-center gap-2 rounded-full bg-[#0B192C] px-4 py-2 text-sm font-semibold text-[#FAF9F6]"
+            >
+              Itinéraire dans Plans
+            </a>
+          ) : null}
           {people.length ? (
             <div className="space-y-3">
               <p className="text-[10px] font-bold uppercase tracking-[0.14em] text-[#C5A880]">Contacts</p>
