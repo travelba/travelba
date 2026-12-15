@@ -14,6 +14,7 @@ export async function POST(request: Request) {
     payRequest?: unknown;
     chargeEnabled?: unknown;
     maxEuros?: unknown;
+    refundEnabled?: unknown;
   } | null;
   if (body?.action === "vu") {
     const auth = await requireStaff();
@@ -41,6 +42,13 @@ export async function POST(request: Request) {
       staffId: auth.staff.id,
     });
     if (!saved.ok) return jsonError(saved.error, 400);
+    if (typeof body.refundEnabled === "boolean") {
+      const { saveHotelRefundEnabled } = await import("@/lib/crm/hotel-refund-run");
+      const refund = await saveHotelRefundEnabled(createServiceClient(), body.refundEnabled);
+      if (!refund.ok && refund.migration) {
+        return NextResponse.json({ ok: true, remboursement: "La migration du remboursement hôtel n’est pas appliquée." });
+      }
+    }
     return NextResponse.json({ ok: true });
   }
   return jsonError("Action inconnue.", 400);

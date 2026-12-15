@@ -1339,6 +1339,8 @@ export async function sendHotelFollowUp(
     recipients: string[];
     cc?: string[];
     staffId?: string | null;
+    /** Une réponse qui ne clôt pas le remboursement ne bloque pas la relance. */
+    poursuivreApresReponse?: boolean;
   }
 ) {
   if (containsCardNumber(input.body) || containsCardNumber(input.subject)) {
@@ -1374,12 +1376,14 @@ export async function sendHotelFollowUp(
     ) {
       throw new Error("Cette demande vient d’être envoyée.");
     }
-    const refusal = followUpRefused({
-      sentAt: row.sent_at,
-      status: row.status,
-      repliedAt: row.replied_at,
-      turns: await loadFollowUpTurns(admin, input.bookingId, input.itemId, subjectsToFollow(row)),
-    });
+    const refusal = input.poursuivreApresReponse
+      ? null
+      : followUpRefused({
+          sentAt: row.sent_at,
+          status: row.status,
+          repliedAt: row.replied_at,
+          turns: await loadFollowUpTurns(admin, input.bookingId, input.itemId, subjectsToFollow(row)),
+        });
     if (refusal) throw new Error(refusal);
     await rememberOriginalTurn(admin, {
       bookingId: input.bookingId,

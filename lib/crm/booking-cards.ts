@@ -147,6 +147,10 @@ export async function setBookingCardLocked(admin: Admin, bookingId: string, card
 export async function terminateBookingCard(admin: Admin, bookingId: string, cardRowId: string) {
   if (!pliantConfigured()) throw new Error("Pliant n'est pas branché.");
   const row = await bookingCardRow(admin, bookingId, cardRowId);
+  const { cardHeldForHotelRefund } = await import("./hotel-refund-run");
+  if (await cardHeldForHotelRefund(admin, "", row.pliant_card_id).catch(() => false)) {
+    throw new Error("La carte reste gelée jusqu’au remboursement.");
+  }
   await terminatePliantCard(row.pliant_card_id);
   const { error } = await admin
     .from("crm_booking_cards")

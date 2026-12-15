@@ -495,7 +495,9 @@ function HotelDeskEditor({
     foreign: letterParty.fromCard ? letterParty.dossierClient : "",
   });
   const initialRecipients = row ? hotelSendDefaults(item, [row]) : [];
-  const littleEmperors = Boolean(row && row.kind === "payment_link" && bookedViaLittleEmperors(item, leConfirmations));
+  const littleEmperors = Boolean(
+    row && (row.kind === "payment_link" || row.kind === "refund") && bookedViaLittleEmperors(item, leConfirmations)
+  );
   const storedCopy = initialRecipients.filter((email) => isMylerCopyAddress(email));
   const storedTo = initialRecipients.filter((email) => !isMylerCopyAddress(email));
   const [subject, setSubject] = useState(row?.edited ? alignedSubject : fresh.subject);
@@ -545,7 +547,7 @@ function HotelDeskEditor({
       subject,
       body,
       recipients: next,
-      cc: row!.kind === "payment_link" ? copy : [],
+      cc: row!.kind === "payment_link" || row!.kind === "refund" ? copy : [],
       cardChoice,
       carte_garantie: row!.kind === "precheckin" ? guaranteeCard : undefined,
       identityDocumentIds: row!.kind === "precheckin" ? pieces : undefined,
@@ -629,7 +631,7 @@ function HotelDeskEditor({
         }}
         fieldClassName={letterFieldClass}
       />
-      {row.kind === "payment_link" ? (
+      {row.kind === "payment_link" || row.kind === "refund" ? (
         <HotelMailTo
           people={mylerRoster()}
           selected={copy}

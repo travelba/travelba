@@ -6,13 +6,16 @@ export function HotelAutoSettings({
   payRequest,
   chargeEnabled,
   maxEuros,
+  refundEnabled = false,
 }: {
   payRequest: boolean;
   chargeEnabled: boolean;
   maxEuros: number;
+  refundEnabled?: boolean;
 }) {
   const [pay, setPay] = useState(payRequest);
   const [charge, setCharge] = useState(chargeEnabled);
+  const [refund, setRefund] = useState(refundEnabled);
   const [max, setMax] = useState(String(maxEuros));
   const [note, setNote] = useState("");
   const [busy, setBusy] = useState(false);
@@ -29,6 +32,7 @@ export function HotelAutoSettings({
           payRequest: pay,
           chargeEnabled: charge,
           maxEuros: Number(max),
+          refundEnabled: refund,
         }),
       });
       const json = (await response.json().catch(() => null)) as { error?: string } | null;
@@ -53,6 +57,14 @@ export function HotelAutoSettings({
         <input type="checkbox" checked={charge} onChange={(event) => setCharge(event.target.checked)} />
         Payer le lien automatiquement
       </label>
+      <label className="mt-2 flex min-h-11 items-center gap-3 text-sm font-semibold text-[var(--admin-navy)]">
+        <input type="checkbox" checked={refund} onChange={(event) => setRefund(event.target.checked)} />
+        Demander le remboursement d’un hôtel déjà payé
+      </label>
+      <p className="mt-1 text-sm text-muted">
+        Éteint par défaut. Après une annulation sans frais, le courrier part vers HOTEL_DIRECT_TEST_TO, sauf HOTEL_AUTO_PAY_LIVE.
+        La relance suit à J+3 ouvrés, puis chaque semaine, six fois au plus.
+      </p>
       <label className="mt-3 block text-sm font-semibold text-[var(--admin-navy)]">
         Plafond avant validation humaine (€)
         <input

@@ -185,7 +185,7 @@ import { attachPostedCredit, payerKindFromInput } from "@/lib/crm/attach-credit"
 import { redactPaymentUrlsInText } from "@/lib/crm/payment-url";
 
 /** Plafond = nombre d’outils. Le relever dans le même changement qu’un outil nouveau. */
-export const MCP_TOOL_CAP = 191;
+export const MCP_TOOL_CAP = 192;
 
 async function attachCreditFromRegistry(args: Record<string, unknown>) {
   const id = [args.id, args.mouvement_id].find((value) => typeof value === "string" && value.trim());
@@ -3153,7 +3153,7 @@ export const MCP_TOOLS: ToolDef[] = [
   hotelMailTool(
     "courrier_hotel",
     "envoyer",
-    "Prépare un courrier type à l’hôtel du dossier : Lien de paiement, Upgrade et accueil, Pré-check-in, Note de la maison, Transfert, Concierge ou Autre demande. Pour le pré-check-in, carte_garantie est false par défaut : le mail part avec les passeports seulement, aucun lien sécurisé n’est créé, le corps ne mentionne pas la carte. carte_garantie true joint le lien (3 ouvertures, jusqu’à 3 jours après le départ). Sans confirmer, aperçu seulement : destinataires, objet, corps, carte_incluse. confirmer true envoie. Aucun numéro de carte dans le texte."
+    "Prépare un courrier type à l’hôtel du dossier : Lien de paiement, Upgrade et accueil, Pré-check-in, Note de la maison, Transfert, Concierge, Autre demande ou Demande de remboursement. Pour le pré-check-in, carte_garantie est false par défaut : le mail part avec les passeports seulement, aucun lien sécurisé n’est créé, le corps ne mentionne pas la carte. carte_garantie true joint le lien (3 ouvertures, jusqu’à 3 jours après le départ). La demande de remboursement cite le titulaire de la chambre, la confirmation, les dates, le montant payé et les quatre derniers chiffres. Le PS myLER et les copies Little Emperors ne partent que si la réservation est passée par Little Emperors. Sans confirmer, aperçu seulement : destinataires, objet, corps, carte_incluse. confirmer true envoie. Aucun numéro de carte dans le texte."
   ),
   hotelMailTool(
     "relancer_hotel",
@@ -3170,6 +3170,25 @@ export const MCP_TOOLS: ToolDef[] = [
     "pas_besoin",
     "Passe une demande hôtel (Pas besoin) ou la remet. action : pas_besoin ou remettre. Sans confirmer, aperçu du courrier, rien n’est écrit. confirmer true enregistre. Aucun e-mail."
   ),
+  {
+    name: "remboursement_hotel",
+    write: true,
+    openWorld: true,
+    description:
+      "Lit ou relance la demande de remboursement d’un hôtel déjà payé, après une annulation sans frais ou partielle. dossier_id ou reference, carte_id s’il y a plusieurs hôtels. apercu est vrai par défaut : statut, note, montant attendu, quatre derniers chiffres, aucune écriture. confirmer true envoie ou relance, seulement si l’interrupteur est ouvert et avec la même garde que la demande de lien (HOTEL_AUTO_PAY_LIVE, sinon HOTEL_DIRECT_TEST_TO). Le crédit Pliant correspondant passe le statut à remboursé et alerte l’agence. Aucun crédit au grand livre. Aucun numéro de carte complet.",
+    input: {
+      dossier_id: z.string().trim().max(80).optional(),
+      reference: z.string().trim().max(80).optional(),
+      carte_id: z.string().trim().max(80).optional().describe("Carte hôtel, s’il y en a plusieurs"),
+      apercu: z.boolean().optional().describe("true par défaut : rien n’est envoyé. false avec confirmer true envoie"),
+      confirmer: z.boolean().optional().describe("true pour envoyer ou relancer. Sans true : aperçu"),
+    },
+    run: async (args: ToolArgs) => {
+      const { createServiceClient } = await import("@/lib/supabase/admin");
+      const { runHotelRefundTool } = await import("@/lib/crm/hotel-refund-run");
+      return runHotelRefundTool(createServiceClient(), args);
+    },
+  },
   {
     name: "modifier_plafond_pliant",
     write: true,
@@ -3985,7 +4004,7 @@ function hotelMailTool(name: string, mode: "envoyer" | "relancer" | "repondre" |
     input: {
       dossier_id: z.string().trim().max(80).optional().describe("Identifiant du dossier"),
       reference: z.string().trim().max(80).optional().describe("Référence TB-…"),
-      demande: z.string().trim().max(80).describe("Lien de paiement, Upgrade et accueil, Pré-check-in, Note de la maison, Transfert, Concierge ou Autre demande"),
+      demande: z.string().trim().max(80).describe("Lien de paiement, Upgrade et accueil, Pré-check-in, Note de la maison, Transfert, Concierge, Autre demande ou Demande de remboursement"),
       hotel: z.string().trim().max(160).optional().describe("Nom de l’hôtel, s’il y en a plusieurs"),
       carte_id: z.string().trim().max(80).optional().describe("Identifiant de la carte hôtel"),
       destinataires: z.array(z.string().trim().max(180)).max(12).optional().describe("Adresses. Absentes : celles du courrier"),

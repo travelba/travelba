@@ -7,6 +7,7 @@ const SEND = new Set([
   "notifier_carte_embarquement",
   "envoyer_releve",
   "envoyer_facture",
+  "remboursement_hotel",
   "inviter_client",
   "renvoyer_acces_whatsapp",
   "annoncer_option_hotel",
@@ -166,6 +167,7 @@ const PHRASES: Record<string, string> = {
   gerer_societe_partagee: "Société partagée mise à jour",
   comptabilite_sortie: "Sortie fournisseur rapprochée",
   refuser_encaissement: "Encaissement refusé",
+  remboursement_hotel: "Demande de remboursement hôtel",
 };
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
