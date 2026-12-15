@@ -5,6 +5,7 @@ import { describeDownload, lookupDownloadPiece, recordStaffDownload } from "@/li
 import { exampleSessionEnabled } from "@/lib/crm/example-session";
 import { readExampleFile } from "@/lib/crm/example-store";
 import { servedFileHeaders } from "@/lib/crm/file-mime";
+import { decideThumbnail, isMissingStorageError, missingFileContent, thumbStoragePath } from "@/lib/crm/file-missing";
 import { signedCrmUrl, uploadCrmFile } from "@/lib/crm/files";
 import sharp from "sharp";
 import { customerPathScope, isAgencyCardPath, isInlineSafeFile, isSafeCrmPath } from "@/lib/crm/files-access";
@@ -26,42 +27,70 @@ function isPdf(path: string, contentType: string) {
 const THUMB_TTL_SECONDS = 60 * 60 * 24 * 7;
 const thumbReady = new Set<string>();
 
-function storedThumbPath(path: string) {
-  return `thumbs/${path}.webp`;
+function missingCrmFileResponse(accept: string | null) {
+  const payload = missingFileContent(accept);
+  if (payload.kind === "html") {
+    return new NextResponse(payload.body, {
+      status: 404,
+      headers: {
+        "Content-Type": "text/html; charset=utf-8",
+        "Cache-Control": "private, no-store",
+        "X-Content-Type-Options": "nosniff",
+      },
+    });
+  }
+  return new NextResponse(payload.body, {
+    status: 404,
+    headers: {
+      "Content-Type": "application/json; charset=utf-8",
+      "Cache-Control": "private, no-store",
+      "X-Content-Type-Options": "nosniff",
+    },
+  });
 }
 
-async function signedThumb(path: string) {
-  const url = await signedCrmUrl(path, THUMB_TTL_SECONDS);
+function redirectSigned(url: string) {
   return NextResponse.redirect(url, {
     headers: { "Cache-Control": "private, max-age=86400" },
   });
 }
 
 /** Vignette PDF écrite une fois dans Storage. Une image part tout de suite, sans raster. */
-async function thumbnailRedirect(path: string) {
-  if (!isPdf(path, "")) {
-    if (!isInlineSafeFile(path, "")) return jsonError("Aperçu indisponible", 415);
-    return signedThumb(path);
-  }
-  const stored = storedThumbPath(path);
-  if (!thumbReady.has(stored)) {
-    const probe = await fetch(await signedCrmUrl(stored, THUMB_TTL_SECONDS), { method: "HEAD" }).catch(() => null);
-    if (probe?.ok) thumbReady.add(stored);
-  }
-  if (thumbReady.has(stored)) return signedThumb(stored);
-  const upstream = await fetch(await signedCrmUrl(path));
-  if (!upstream.ok) return jsonError("Fichier introuvable", 404);
+async function thumbnailRedirect(path: string, request: Request) {
+  const decision = await decideThumbnail({
+    path,
+    pdf: isPdf(path, ""),
+    inlineSafe: isInlineSafeFile(path, ""),
+    thumbReady,
+    sign: (filePath) => signedCrmUrl(filePath, THUMB_TTL_SECONDS),
+    probe: async (url) => {
+      const probe = await fetch(url, { method: "HEAD" }).catch(() => null);
+      return Boolean(probe?.ok);
+    },
+  });
+  if (decision.step === "unsupported") return jsonError("Aperçu indisponible", 415);
+  if (decision.step === "missing") return missingCrmFileResponse(request.headers.get("accept"));
+  if (decision.step === "redirect") return redirectSigned(decision.url);
+  const upstream = await fetch(decision.sourceUrl);
+  if (!upstream.ok) return missingCrmFileResponse(request.headers.get("accept"));
   const pages = await rasterPdfPages(new Uint8Array(await upstream.arrayBuffer()), 1);
   const page = pages[0];
   if (!page) return jsonError("Aperçu impossible", 422);
+  const stored = thumbStoragePath(path);
   try {
     const webp = await sharp(Buffer.from(page.image)).webp({ quality: 72 }).toBuffer();
     await uploadCrmFile(stored, webp, "image/webp", { upsert: true });
   } catch {
     return jsonError("Aperçu impossible", 422);
   }
-  thumbReady.add(stored);
-  return signedThumb(stored);
+  try {
+    const url = await signedCrmUrl(stored, THUMB_TTL_SECONDS);
+    thumbReady.add(stored);
+    return redirectSigned(url);
+  } catch (error) {
+    if (isMissingStorageError(error)) return missingCrmFileResponse(request.headers.get("accept"));
+    throw error;
+  }
 }
 
 /** Facture d’un séjour facturé à ce payeur. Le carnet, les billets et les vouchers restent fermés. */
@@ -91,15 +120,21 @@ async function payerInvoiceFile(viewerId: string, bookingId: string, path: strin
   }
 }
 
-async function sendCrmFile(path: string, requestUrl: URL) {
-  const signed = await signedCrmUrl(path);
+async function sendCrmFile(path: string, requestUrl: URL, request: Request) {
   const download = requestUrl.searchParams.get("download") === "1";
   const inline = requestUrl.searchParams.get("inline") === "1";
   const thumb = requestUrl.searchParams.get("thumb") === "1";
-  if (thumb) return thumbnailRedirect(path);
+  if (thumb) return thumbnailRedirect(path, request);
+  let signed: string;
+  try {
+    signed = await signedCrmUrl(path);
+  } catch (error) {
+    if (isMissingStorageError(error)) return missingCrmFileResponse(request.headers.get("accept"));
+    throw error;
+  }
   if (!download && !inline) return NextResponse.redirect(signed);
   const upstream = await fetch(signed);
-  if (!upstream.ok || !upstream.body) return jsonError("Fichier introuvable", 404);
+  if (!upstream.ok || !upstream.body) return missingCrmFileResponse(request.headers.get("accept"));
   // Un .eml, .docx, .txt… ne s’ouvre jamais dans l’onglet, même avec inline=1 : téléchargement.
   // Un binaire générique (.pdf, .jpg…) reprend le type de l’extension avant ce choix.
   const delivery = servedFileHeaders({
@@ -148,14 +183,14 @@ export async function GET(request: Request) {
 
   const partage = url.searchParams.get("partage");
   if (partage && isTripShareCode(partage) && (await sharePathAllowed(partage, path))) {
-    return sendCrmFile(path, url);
+    return sendCrmFile(path, url, request);
   }
 
   const staff = await requireStaff();
   if (!(staff instanceof NextResponse)) {
     const download = url.searchParams.get("download") === "1" && url.searchParams.get("thumb") !== "1";
     if (download) await recordStaffDownload(staff.staff.id, path, staff.supabase);
-    return sendCrmFile(path, url);
+    return sendCrmFile(path, url, request);
   }
 
   const client = await requireCustomer();
@@ -173,11 +208,11 @@ export async function GET(request: Request) {
       await clientBookingScope(client.customer)
     ).maybeSingle();
     if (!booking) {
-      if (await payerInvoiceFile(client.customer.id, bookingId, path)) return sendCrmFile(path, url);
+      if (await payerInvoiceFile(client.customer.id, bookingId, path)) return sendCrmFile(path, url, request);
       return jsonError("Accès refusé", 403);
     }
     if (booking.cover_image_path === path) {
-      return sendCrmFile(path, url);
+      return sendCrmFile(path, url, request);
     }
     const { data: doc } = await client.supabase
       .from("crm_booking_documents")
@@ -261,5 +296,5 @@ export async function GET(request: Request) {
     }
   }
 
-  return sendCrmFile(path, url);
+  return sendCrmFile(path, url, request);
 }

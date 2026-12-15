@@ -6,7 +6,7 @@ import { createServiceClient } from "@/lib/supabase/admin";
 
 type Ctx = { params: Promise<{ id: string }> };
 
-/** Déplace une pièce vers un autre dossier du même client. Le fichier n’est pas copié. */
+/** Déplace une pièce vers un autre dossier du même client. Le fichier et sa vignette sont copiés. */
 export async function POST(request: Request, ctx: Ctx) {
   const auth = await requireStaff();
   if (auth instanceof NextResponse) return auth;

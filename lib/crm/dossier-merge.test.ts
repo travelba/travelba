@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { dossierMergeSummary, mergeDossierInto } from "./dossier-merge";
+import { thumbStoragePath } from "./file-missing";
 
 type Row = Record<string, unknown>;
 
@@ -251,6 +252,44 @@ test("une carte à vérifier n’est pas déplacée vers le dossier du client", 
   assert.equal(tables.crm_booking_items.find((row) => row.id === "item-review")?.booking_id, DROP);
   assert.equal(tables.crm_booking_travelers[0]?.booking_id, DROP);
   assert.equal(tables.crm_bookings.some((row) => row.id === DROP), true);
+});
+
+test("la réunion copie le fichier de la pièce vers le dossier gardé", async () => {
+  const from = `bookings/${DROP}/confirmation.pdf`;
+  const { admin, tables } = memoryAdmin({
+    crm_booking_cards: [],
+    crm_bookings: [
+      { id: KEEP, reference: "TB-2026-0098", customer_id: "client-1", visible_to_client: false },
+      { id: DROP, reference: "TB-2026-0102", customer_id: "client-1", visible_to_client: false },
+    ],
+    crm_booking_items: [],
+    crm_booking_travelers: [],
+    crm_booking_documents: [{ id: "doc-1", booking_id: DROP, file_name: "confirmation.pdf", storage_path: from }],
+    crm_le_bookings: [],
+    crm_email_ingest: [],
+    crm_audit_events: [],
+    crm_agency_journal: [],
+  });
+  const copied: [string, string][] = [];
+  const removed: string[][] = [];
+  const result = await mergeDossierInto(admin, KEEP, DROP, {
+    now: () => 1700000000000,
+    copyFile: async (source, target) => {
+      copied.push([source, target]);
+    },
+    removeFiles: async (paths) => {
+      removed.push(paths);
+    },
+  });
+  const next = `bookings/${KEEP}/1700000000000-confirmation.pdf`;
+  assert.equal(result.ok, true);
+  assert.equal(tables.crm_booking_documents[0]?.booking_id, KEEP);
+  assert.equal(tables.crm_booking_documents[0]?.storage_path, next);
+  assert.deepEqual(copied, [
+    [from, next],
+    [thumbStoragePath(from), thumbStoragePath(next)],
+  ]);
+  assert.deepEqual(removed, [[from, thumbStoragePath(from)]]);
 });
 
 test("une carte bancaire bloque la réunion, sans journal", async () => {

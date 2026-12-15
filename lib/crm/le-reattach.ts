@@ -4,6 +4,7 @@ import { hotelRefTokens, hotelRefsShareBooking } from "@/lib/crm/item-match";
 import { LittleEmperorsError, splitGuestName } from "@/lib/crm/little-emperors";
 import { formatDateRangeShort } from "@/lib/crm/money";
 import { foldName, lastNamesMatch, namesReferToSamePerson, type PersonName } from "@/lib/crm/person-match";
+import { adoptPieceFiles, type PieceStorageDeps } from "@/lib/crm/piece-storage";
 import { countsAsCarnetCard } from "@/lib/crm/types";
 
 type Admin = SupabaseClient;
@@ -73,6 +74,9 @@ type JournalEntry = {
 export type ReattachDeps = {
   admin?: Admin;
   journal?: (entry: JournalEntry) => Promise<void>;
+  copyFile?: PieceStorageDeps["copyFile"];
+  removeFiles?: PieceStorageDeps["removeFiles"];
+  now?: PieceStorageDeps["now"];
 };
 
 function fail(message: string, status: number, code: string): never {
@@ -442,6 +446,21 @@ export async function commitDossierMove(
   }
   const cardIds = move.cards.map((card) => card.id);
   if (cardIds.length) {
+    const { data: pieceRows, error: pieceError } = await admin
+      .from("crm_booking_documents")
+      .select("id, storage_path, file_name")
+      .in("booking_item_id", cardIds);
+    if (pieceError) fail("Le rattachement n’a pas été enregistré.", 500, "link");
+    try {
+      await adoptPieceFiles(
+        admin,
+        (pieceRows || []) as { id: string; storage_path?: string | null; file_name?: string | null }[],
+        move.target.id,
+        { copyFile: deps.copyFile, removeFiles: deps.removeFiles, now: deps.now }
+      );
+    } catch (err) {
+      fail(err instanceof Error ? err.message : "Le fichier de la pièce n’a pas pu être copié.", 500, "fichier");
+    }
     for (const table of FOLLOW_ITEM) {
       const { error } = await admin.from(table).update({ booking_id: move.target.id }).in("booking_item_id", cardIds);
       if (error) fail("Le rattachement n’a pas été enregistré.", 500, "link");

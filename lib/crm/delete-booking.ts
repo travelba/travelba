@@ -1,7 +1,9 @@
+import type { SupabaseClient } from "@supabase/supabase-js";
 import { createServiceClient } from "@/lib/supabase/admin";
 import { clearBookingCharges } from "@/lib/crm/bookings";
 import { listCrmFiles, removeCrmFiles } from "@/lib/crm/files";
-import { bookingFilePrefixes, exclusiveStoragePaths, isUuid } from "@/lib/crm/ids";
+import { bookingFilePrefixes, isUuid } from "@/lib/crm/ids";
+import { releaseUnreferencedStorage } from "@/lib/crm/piece-storage";
 import { pliantIdFromStayState } from "@/lib/crm/le-stay-card";
 import { recordBookingSuppression } from "@/lib/crm/booking-suppression";
 import { predecessorsOf, revivePredecessors } from "@/lib/crm/item-succession";
@@ -126,9 +128,18 @@ export async function deleteMistakenBooking(bookingId: string, admin = createSer
   return { ...removed, sejours: stayRows.length, reservations_le: leIds.length };
 }
 
-export async function deleteBookingById(bookingId: string) {
+export async function deleteBookingById(
+  bookingId: string,
+  deps?: {
+    admin?: SupabaseClient;
+    listFiles?: (prefix: string) => Promise<string[]>;
+    removeFiles?: (paths: string[]) => Promise<void>;
+  }
+) {
   if (!isUuid(bookingId)) throw new BookingDeleteError("Identifiant invalide");
-  const admin = createServiceClient();
+  const admin = deps?.admin ?? createServiceClient();
+  const listFiles = deps?.listFiles ?? listCrmFiles;
+  const removeFiles = deps?.removeFiles ?? removeCrmFiles;
 
   const { data: booking, error: loadError } = await admin
     .from("crm_bookings")
@@ -153,12 +164,12 @@ export async function deleteBookingById(bookingId: string) {
     .from("crm_travel_documents")
     .select("storage_path")
     .eq("booking_id", bookingId);
-  const tripPaths = (tripDocs || [])
-    .map((row) => row.storage_path as string | null)
-    .filter((path): path is string => Boolean(path));
+  for (const row of tripDocs || []) {
+    if (row.storage_path) paths.push(row.storage_path as string);
+  }
 
   for (const prefix of bookingFilePrefixes(bookingId)) {
-    paths.push(...(await listCrmFiles(prefix)));
+    paths.push(...(await listFiles(prefix)));
   }
 
   try {
@@ -181,19 +192,11 @@ export async function deleteBookingById(bookingId: string) {
   const revived = await revivePredecessors(admin, predecessors.ids);
   if (!revived.ok) throw new BookingDeleteError(revived.error?.message || "Carte remplacée non rétablie");
 
-  let tripExclusive: string[] = [];
-  if (tripPaths.length) {
-    const { data: remaining } = await admin
-      .from("crm_travel_documents")
-      .select("storage_path")
-      .in("storage_path", tripPaths);
-    const stillUsed = (remaining || [])
-      .map((row) => row.storage_path as string | null)
-      .filter((path): path is string => Boolean(path));
-    tripExclusive = exclusiveStoragePaths(tripPaths, stillUsed);
+  try {
+    await releaseUnreferencedStorage(admin, paths, removeFiles);
+  } catch (err) {
+    throw new BookingDeleteError(err instanceof Error ? err.message : "Fichiers non vérifiés", 500);
   }
-
-  await removeCrmFiles([...paths, ...tripExclusive]);
 
   return { ok: true as const, reference: booking.reference as string };
 }
