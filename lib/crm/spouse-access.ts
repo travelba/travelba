@@ -1,6 +1,6 @@
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { twinIdsOf } from "./customer-twins";
-import { spouseSharesBooking, type ShareCompanion, type ShareSpouse, type ShareTraveler } from "./spouse-share";
+import { spouseBookingIsPrivate, spouseSharesBooking, type ShareCompanion, type ShareSpouse, type ShareTraveler } from "./spouse-share";
 import { twinTravelsOnBooking, type TravelAudienceCompanion, type TravelAudienceTraveler, type TravelAudienceTwin } from "./travel-whatsapp-audience";
 
 type TravelerRow = {
@@ -91,13 +91,13 @@ export async function sharedTwinBookingIds(admin: SupabaseClient, viewerId: stri
   const person = viewer.data as ViewerRow;
   const stays = await admin
     .from("crm_bookings")
-    .select("id, customer_id, status")
+    .select("id, customer_id, status, reference")
     .in("customer_id", twinIds)
     .eq("visible_to_client", true)
     .is("archived_at", null);
   if (stays.error) return [];
-  const bookings = ((stays.data || []) as { id: string; customer_id: string; status: string | null }[]).filter(
-    (row) => row.status !== "cancelled" && row.id
+  const bookings = ((stays.data || []) as { id: string; customer_id: string; status: string | null; reference: string | null }[]).filter(
+    (row) => row.status !== "cancelled" && row.id && !spouseBookingIsPrivate(row.reference)
   );
   if (!bookings.length) return [];
   const bookingIds = bookings.map((row) => row.id);
@@ -148,6 +148,7 @@ export async function sharedTwinBookingIds(admin: SupabaseClient, viewerId: stri
       spouse,
       travelers: rows.map(asTraveler),
       companions: shareCompanions,
+      reference: booking.reference,
     });
     if (travels || family.shared) shared.push(booking.id);
   }

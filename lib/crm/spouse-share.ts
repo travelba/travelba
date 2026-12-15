@@ -9,6 +9,17 @@ import { foldLetters } from "./text";
  * Un conjoint seul, sans membre commun, reste le seul à voir le dossier.
  */
 
+/**
+ * Surprise Laufer (Simon Albilila).
+ * Ce dossier n’est jamais partagé au conjoint et ne lui envoie aucun WhatsApp,
+ * quelle que soit sa visibilité.
+ */
+export const SPOUSE_EXCLUDED_BOOKING_REFERENCE = "TB-2026-0033";
+
+export function spouseBookingIsPrivate(reference: string | null | undefined) {
+  return (reference || "").trim().toUpperCase() === SPOUSE_EXCLUDED_BOOKING_REFERENCE;
+}
+
 const HOUSEHOLD = new Set([
   "enfant",
   "fille",
@@ -46,7 +57,7 @@ export type ShareCompanion = PersonIdentity & {
 
 export type ShareSpouse = PersonIdentity & { id: string };
 
-export type ShareReason = "voyageur" | "famille" | "seul";
+export type ShareReason = "voyageur" | "famille" | "seul" | "exclu";
 
 function personOf(row: {
   first_name?: string | null;
@@ -96,7 +107,9 @@ export function spouseSharesBooking(input: {
   spouse: ShareSpouse;
   travelers: ShareTraveler[];
   companions: ShareCompanion[];
+  reference?: string | null;
 }): { shared: boolean; reason: ShareReason } {
+  if (spouseBookingIsPrivate(input.reference)) return { shared: false, reason: "exclu" };
   const byId = new Map(input.companions.map((row) => [row.id, row]));
   const spouse = personOf(input.spouse);
   const common = commonCompanions(input.companions, input.ownerId, input.spouse.id);

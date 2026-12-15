@@ -14,7 +14,7 @@ security definer
 set search_path = public
 as $$
   with stay as (
-    select b.customer_id as owner_id
+    select b.customer_id as owner_id, b.reference as reference
     from public.crm_bookings b
     where b.id = booking
   ),
@@ -33,7 +33,8 @@ as $$
     where t.booking_id = booking
   )
   select
-    crm_private.sees_twin_trip((select owner_id from stay))
+    upper(btrim(coalesce((select reference from stay), ''))) is distinct from 'TB-2026-0033'
+    and crm_private.sees_twin_trip((select owner_id from stay))
     and (
       exists (
         select 1
@@ -75,7 +76,7 @@ as $$
 $$;
 
 comment on function crm_private.spouse_shares_booking(uuid) is
-  'Vrai si la fiche connectée est liée au titulaire et si le dossier est partagé : elle voyage, ou un enfant ou un accompagnant commun voyage.';
+  'Vrai si la fiche connectée est liée au titulaire et si le dossier est partagé : elle voyage, ou un enfant ou un accompagnant commun voyage. TB-2026-0033 est toujours faux.';
 
 revoke all on function crm_private.spouse_shares_booking(uuid) from public, anon;
 grant execute on function crm_private.spouse_shares_booking(uuid) to authenticated;

@@ -9,7 +9,13 @@ import {
   type TravelAudienceTraveler,
   type TravelAudienceTwin,
 } from "./travel-whatsapp-audience";
-import { spouseSharesBooking, type ShareCompanion, type ShareSpouse, type ShareTraveler } from "./spouse-share";
+import {
+  SPOUSE_EXCLUDED_BOOKING_REFERENCE,
+  spouseSharesBooking,
+  type ShareCompanion,
+  type ShareSpouse,
+  type ShareTraveler,
+} from "./spouse-share";
 
 const OWNER = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa";
 const SPOUSE = "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb";
@@ -213,6 +219,83 @@ test("enfants seuls, même numéro : un seul envoi", () => {
     body: BODY,
     dossier: "Tel Aviv",
     audience: selected,
+  });
+  assert.equal(plan.length, 0);
+});
+
+test("TB-2026-0033 n’est jamais partagé et n’envoie aucun WhatsApp au conjoint", () => {
+  const child = companion({ id: "noa", customerId: OWNER, relationship: "enfant" });
+  const travelers = [
+    traveler({ isAccountHolder: true, firstName: "Simon", lastName: "Albilila" }),
+    traveler({ companionId: "noa", firstName: "Noa", lastName: "Martin" }),
+  ];
+  const open = spouseSharesBooking({
+    ownerId: OWNER,
+    spouse: camille,
+    travelers,
+    companions: [child],
+    reference: "TB-2026-0001",
+  });
+  assert.equal(open.shared, true);
+  const closed = spouseSharesBooking({
+    ownerId: OWNER,
+    spouse: camille,
+    travelers,
+    companions: [child],
+    reference: SPOUSE_EXCLUDED_BOOKING_REFERENCE,
+  });
+  assert.equal(closed.shared, false);
+  assert.equal(closed.reason, "exclu");
+  assert.equal(SPOUSE_EXCLUDED_BOOKING_REFERENCE, "TB-2026-0033");
+
+  const spouse: TravelAudienceCompanion = {
+    id: "spouse",
+    customerId: OWNER,
+    relationship: "conjoint",
+    phone: "+33611223344",
+    firstName: "Camille",
+    lastName: "Martin",
+    optOutAt: null,
+    introSentAt: null,
+  };
+  const selected = selectTravelWhatsappAudience({
+    holder,
+    travelers: [childTraveler(), { id: "trav-spouse", companionId: "spouse", isAccountHolder: false, whatsappTravelUpdates: true, firstName: "Camille", lastName: "Martin" }],
+    companions: [childCompanion(), spouse],
+    twins: [twin],
+    reference: "tb-2026-0033",
+  });
+  assert.equal(selected.recipients.some((row) => row.role === "holder"), true);
+  assert.equal(selected.recipients.some((row) => row.role === "jumeau" || row.role === "spouse"), false);
+  assert.equal(selected.skipped.some((row) => row.reason === "exclu"), true);
+  const plan = planSpouseTravelDeliveries({
+    kind: "vol",
+    visible: true,
+    body: BODY,
+    dossier: "Surprise",
+    audience: {
+      recipients: [
+        {
+          role: "jumeau",
+          phone: twinPhone,
+          customerId: SPOUSE,
+          companionId: null,
+          travelerId: null,
+          firstName: "Camille",
+          introSent: true,
+        },
+        {
+          role: "spouse",
+          phone: "+33611223344",
+          customerId: null,
+          companionId: "spouse",
+          travelerId: "trav-spouse",
+          firstName: "Camille",
+          introSent: true,
+        },
+      ],
+    },
+    reference: SPOUSE_EXCLUDED_BOOKING_REFERENCE,
   });
   assert.equal(plan.length, 0);
 });

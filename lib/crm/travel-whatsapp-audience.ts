@@ -1,6 +1,6 @@
 import { firstNameOnlyMatches, foldName, nameTokens, sameRecordedIdentity, type PersonIdentity } from "./person-match";
 import { toE164 } from "./phone";
-import { spouseSharesBooking } from "./spouse-share";
+import { spouseBookingIsPrivate, spouseSharesBooking } from "./spouse-share";
 import { foldLetters } from "./text";
 
 /**
@@ -284,8 +284,10 @@ export function twinReceivesTravelNotice(
   twin: TravelAudienceTwin,
   holderId: string,
   travelers: TravelAudienceTraveler[],
-  companions: TravelAudienceCompanion[]
+  companions: TravelAudienceCompanion[],
+  reference?: string | null
 ) {
+  if (spouseBookingIsPrivate(reference)) return false;
   if (twinTravelsOnBooking({ twin, holderId, travelers, companions })) return true;
   return spouseSharesBooking({
     ownerId: holderId,
@@ -330,6 +332,8 @@ export function selectTravelWhatsappAudience(input: {
   otherCustomerPhones?: { customerId: string; phone: string | null }[];
   /** Compagnons des deux fiches, y compris ceux qui ne sont pas sur ce dossier. */
   household?: TravelAudienceCompanion[];
+  /** Référence du dossier. TB-2026-0033 n’a aucun destinataire conjoint. */
+  reference?: string | null;
 }): { recipients: TravelAudienceRecipient[]; skipped: TravelAudienceSkip[] } {
   const recipients: TravelAudienceRecipient[] = [];
   const skipped: TravelAudienceSkip[] = [];
@@ -337,7 +341,10 @@ export function selectTravelWhatsappAudience(input: {
   const holderSet = new Set(holderPhones(input.holder));
   const twins = (input.twins || []).filter((row) => row.id !== input.holder.id);
   const household = dedupeCompanions([...input.companions, ...(input.household || [])]);
-  const traveling = twins.filter((row) => twinReceivesTravelNotice(row, input.holder.id, input.travelers, household));
+  const privateBooking = spouseBookingIsPrivate(input.reference);
+  const traveling = privateBooking
+    ? []
+    : twins.filter((row) => twinReceivesTravelNotice(row, input.holder.id, input.travelers, household, input.reference));
   const twinIds = new Set(traveling.map((row) => row.id));
   const twinHandsets = new Set(traveling.map(twinPhone).filter((value): value is string => Boolean(value)));
   const otherPhones = new Set<string>();
@@ -366,7 +373,12 @@ export function selectTravelWhatsappAudience(input: {
   const stoppedTwinPhones = new Set<string>();
   for (const twin of twins) {
     if (!twinIds.has(twin.id)) {
-      skipped.push({ companionId: null, travelerId: null, customerId: twin.id, reason: "voyageur" });
+      skipped.push({
+        companionId: null,
+        travelerId: null,
+        customerId: twin.id,
+        reason: privateBooking ? "exclu" : "voyageur",
+      });
       continue;
     }
     const phone = twinPhone(twin);
@@ -400,6 +412,7 @@ export function selectTravelWhatsappAudience(input: {
   }
 
   const companions = new Map(input.companions.map((row) => [row.id, row]));
+  if (privateBooking) return { recipients, skipped };
   for (const traveler of input.travelers) {
     if (traveler.isAccountHolder || !traveler.companionId) continue;
     const companion = companions.get(traveler.companionId);
@@ -464,7 +477,9 @@ export function planSpouseTravelDeliveries(input: {
   dossier: string;
   audience: { recipients: TravelAudienceRecipient[] };
   exceptPhones?: string[];
+  reference?: string | null;
 }): SpouseDelivery[] {
+  if (spouseBookingIsPrivate(input.reference)) return [];
   if (!input.visible || !isTravelNoticeKind(input.kind) || isAccountNoticeKind(input.kind)) return [];
   const text = travelTextForSpouse(input.body);
   const except = new Set((input.exceptPhones || []).map((value) => handset(value)).filter((value): value is string => Boolean(value)));

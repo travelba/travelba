@@ -3,6 +3,7 @@ import { twinIdsOf } from "./customer-twins";
 import { schemaMissesColumn } from "./whatsapp-inbox";
 import { sendContentTemplate } from "./whatsapp";
 import { sendWhatsappSession, sessionAddress } from "./whatsapp-session";
+import { spouseBookingIsPrivate } from "./spouse-share";
 import {
   SPOUSE_TRAVEL_INTRO_TEMPLATE,
   dossierTravelLabel,
@@ -234,6 +235,7 @@ export async function loadTravelWhatsappAudience(admin: Admin, bookingId: string
       household,
       twins,
       otherCustomerPhones: other,
+      reference: row.reference,
     }),
   };
 }
@@ -262,9 +264,11 @@ export async function copyTravelNoticeToSpouses(
 ): Promise<{ sent: string[]; intros: string[] }> {
   const empty = { sent: [] as string[], intros: [] as string[] };
   try {
+    if (spouseBookingIsPrivate(input.dossierReference)) return empty;
     if (!input.visible) return empty;
     const loaded = await loadTravelWhatsappAudience(admin, input.bookingId);
     if (!loaded) return empty;
+    if (spouseBookingIsPrivate(loaded.booking.reference)) return empty;
     const dossier = dossierTravelLabel({
       title: input.dossierTitle ?? loaded.booking.title,
       reference: input.dossierReference ?? loaded.booking.reference,
@@ -276,6 +280,7 @@ export async function copyTravelNoticeToSpouses(
       dossier,
       audience: loaded.audience,
       exceptPhones: input.exceptPhones,
+      reference: loaded.booking.reference,
     });
     return await runSpouseDeliveries(admin, plan, dossier, input.send);
   } catch {
