@@ -173,6 +173,7 @@ export const MCP_TOOL_GATES: Record<string, McpToolGate> = {
   partager_sejour: "message_client",
   partager_dossier_interne: "edit_dossiers",
   revoquer_partage_interne: "edit_dossiers",
+  partager_voyage: "edit_dossiers",
   file_whatsapp: "message_client",
   messages_whatsapp: "message_client",
   proposition_concierge: "message_client",

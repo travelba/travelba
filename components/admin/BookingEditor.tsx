@@ -78,6 +78,7 @@ import { explainReview, reviewStepLabel } from "@/lib/crm/review-doubt";
 import { CoverPickDialog } from "@/components/admin/CoverPickDialog";
 import { useOpenClientSpace } from "@/components/admin/OpenClientSpace";
 import { InternalShareDialog } from "@/components/admin/InternalShareDialog";
+import { VoyageShareDialog } from "@/components/admin/VoyageShareDialog";
 import { AgencyHistoryPanel } from "@/components/admin/AgencyHistoryPanel";
 import { ChargeControl } from "@/components/admin/ChargeControl";
 import { TrainRequestButton } from "@/components/admin/TrainRequestButton";
@@ -759,6 +760,7 @@ export function BookingEditor({
   }, [booking.id]);
   const [more, setMore] = useState(false);
   const [shareOpen, setShareOpen] = useState(false);
+  const [voyageOpen, setVoyageOpen] = useState(false);
   const clientSpace = useOpenClientSpace(booking.customer_id);
   useEffect(() => {
     if (!more) return;
@@ -1588,6 +1590,16 @@ export function BookingEditor({
       >
         Partager en interne
       </button>
+      <button
+        type="button"
+        className={menuItem}
+        onClick={() => {
+          setMore(false);
+          setVoyageOpen(true);
+        }}
+      >
+        Partager le voyage
+      </button>
       {shareUrl ? (
         <a href={shareUrl} target="_blank" rel="noreferrer" className={menuItem}>
           Voir comme le client
@@ -1944,6 +1956,7 @@ export function BookingEditor({
       </header>
       {clientSpace.dialog}
       {shareOpen ? <InternalShareDialog bookingId={booking.id} onClose={() => setShareOpen(false)} /> : null}
+      {voyageOpen ? <VoyageShareDialog bookingId={booking.id} onClose={() => setVoyageOpen(false)} /> : null}
       {passesOpen ? (
         <BoardingPassSend
           bookingId={booking.id}

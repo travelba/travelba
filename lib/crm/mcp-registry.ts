@@ -163,6 +163,7 @@ import { runHotelMail } from "@/lib/crm/mcp-hotel-mail";
 import { deposerBillet, detacherEmail, importerPieces } from "@/lib/crm/mcp-pieces-mail";
 import { envoyerRestaurants, fileWhatsapp, partagerSejour, propositionConcierge } from "@/lib/crm/mcp-messages";
 import { partagerDossierInterne, revoquerPartageInterne } from "@/lib/crm/mcp-internal-share";
+import { partagerVoyage } from "@/lib/crm/mcp-voyage-share";
 import { messagesWhatsapp } from "@/lib/crm/mcp-whatsapp-messages";
 import { deposerModelesTrainWhatsapp, statutModelesTrainWhatsapp } from "@/lib/crm/mcp-train-templates";
 import {
@@ -185,7 +186,7 @@ import { attachPostedCredit, payerKindFromInput } from "@/lib/crm/attach-credit"
 import { redactPaymentUrlsInText } from "@/lib/crm/payment-url";
 
 /** Plafond = nombre d’outils. Le relever dans le même changement qu’un outil nouveau. */
-export const MCP_TOOL_CAP = 195;
+export const MCP_TOOL_CAP = 196;
 
 async function attachCreditFromRegistry(args: Record<string, unknown>) {
   const id = [args.id, args.mouvement_id].find((value) => typeof value === "string" && value.trim());
@@ -3339,6 +3340,19 @@ export const MCP_TOOLS: ToolDef[] = [
       reference: z.string().trim().max(80).optional().describe("Référence TB-…"),
     },
     run: (args: ToolArgs) => revoquerPartageInterne(args),
+  },
+  {
+    name: "partager_voyage",
+    write: true,
+    selfJournal: true,
+    description:
+      "Crée, régénère ou désactive le lien public du voyage, tel que le client le voit dans son espace : prix, cartes et documents montrés, lecture seule. action : creer, regenerer ou desactiver. dossier_id ou reference. creer refuse si un lien est déjà actif. regenerer coupe l’ancien et renvoie une nouvelle url. desactiver retire le lien. Aucun message. visible_to_client, le grand livre et les transactions ne changent pas. Le journal ne contient pas le jeton. La réponse de creer ou regenerer donne url une seule fois.",
+    input: {
+      action: z.enum(["creer", "regenerer", "desactiver"]).describe("creer, regenerer ou desactiver"),
+      dossier_id: z.string().trim().max(80).optional().describe("Identifiant du dossier"),
+      reference: z.string().trim().max(80).optional().describe("Référence TB-…"),
+    },
+    run: (args: ToolArgs) => partagerVoyage(args),
   },
   {
     name: "file_whatsapp",
