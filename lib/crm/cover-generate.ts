@@ -1,11 +1,17 @@
 import { generatedCityCoverSpec } from "@/lib/crm/cover-catalog";
 import { describePlace } from "@/lib/crm/cover-geo";
 import { readPublicCover, toCoverWebp, writePublicCover } from "@/lib/crm/cover-file";
-import { catalogCachePath, cityCoverAuthFailed, generateCityCoverBytes } from "@/lib/crm/cover-retouch";
+import {
+  catalogCachePath,
+  cityCoverAuthFailed,
+  clearCoverFailure,
+  coverFailureActive,
+  generateCityCoverBytes,
+  noteCoverFailure,
+} from "@/lib/crm/cover-retouch";
 import { downloadCrmFile, uploadCrmFile } from "@/lib/crm/files";
 
 const inflight = new Map<string, Promise<Buffer | null>>();
-const failures = new Set<string>();
 let chain: Promise<void> = Promise.resolve();
 
 async function readCachedCover(photoId: string) {
@@ -62,9 +68,9 @@ export async function cityCoverCached(photoId: string) {
   return Boolean(cached?.byteLength);
 }
 
-/** La dernière génération de ce lieu a échoué, et aucune n'est en cours. */
-export function cityCoverFailed(photoId: string) {
-  return failures.has(photoId) && !inflight.has(photoId);
+/** La dernière génération de ce lieu a échoué, et aucune n'est en cours. L’échec expire. */
+export function cityCoverFailed(photoId: string, now = Date.now()) {
+  return coverFailureActive(photoId, now) && !inflight.has(photoId);
 }
 
 /**
@@ -73,14 +79,14 @@ export function cityCoverFailed(photoId: string) {
  */
 export function enqueueCityCover(photoId: string) {
   if (!generatedCityCoverSpec(photoId)) return Promise.resolve(null);
-  if (failures.has(photoId) && cityCoverAuthFailed()) return Promise.resolve(null);
+  if (coverFailureActive(photoId) && cityCoverAuthFailed()) return Promise.resolve(null);
   const pending = inflight.get(photoId);
   if (pending) return pending;
-  failures.delete(photoId);
+  clearCoverFailure(photoId);
   const job = chain.then(() => createCityCover(photoId, false));
   const tracked = job.then((bytes) => {
-    if (!bytes?.byteLength) failures.add(photoId);
-    else failures.delete(photoId);
+    if (!bytes?.byteLength) noteCoverFailure(photoId, "generation");
+    else clearCoverFailure(photoId);
     return bytes;
   });
   inflight.set(photoId, tracked);
@@ -102,9 +108,9 @@ export function ensureCityCover(photoId: string) {
 /** Nouvelle image, même si un fichier existe. Geste explicite (script, Autre version). */
 export async function rebuildCityCover(photoId: string) {
   if (!generatedCityCoverSpec(photoId)) return null;
-  failures.delete(photoId);
+  clearCoverFailure(photoId);
   const bytes = await createCityCover(photoId, true);
-  if (!bytes?.byteLength) failures.add(photoId);
-  else failures.delete(photoId);
+  if (!bytes?.byteLength) noteCoverFailure(photoId, "generation");
+  else clearCoverFailure(photoId);
   return bytes;
 }

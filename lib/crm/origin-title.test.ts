@@ -69,6 +69,8 @@ test("CDG → Tel Aviv → Seychelles → CDG : ni Paris ni la tour Eiffel", () 
   if (cover.mode !== "split") return;
   assert.match(cover.src, /photo-1528791075103-b149f525eb22/);
   assert.match(cover.srcB, /photo-city-seychelles/);
+  assert.match(cover.fallbackB || "", /photo-country-sc/);
+  assert.match(cover.labelB, /Seychelles/);
   assert.doesNotMatch(`${cover.src} ${cover.srcB}`, /photo-1502602898657/);
 });
 

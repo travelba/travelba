@@ -11,6 +11,84 @@ import {
 } from "@/lib/crm/covers";
 import { CoverPhoto } from "@/components/crm/CoverPhoto";
 
+function PlaceName({
+  label,
+  plain,
+  side = "full",
+}: {
+  label: string;
+  plain: boolean;
+  side?: "left" | "right" | "full";
+}) {
+  const anchor =
+    side === "left"
+      ? plain
+        ? "items-start justify-start pl-[8%] pt-[14%] text-left"
+        : "items-start justify-start pl-[14%] pt-[18%] text-left"
+      : side === "right"
+        ? plain
+          ? "items-end justify-end pr-[8%] pb-[12%] text-right"
+          : "items-end justify-end pr-[14%] pb-[22%] text-right"
+        : "items-center justify-center text-center";
+  const line = side === "right" ? "self-end" : side === "full" ? "self-center" : "";
+  return (
+    <div className={`absolute inset-0 flex bg-[var(--admin-navy)] ${anchor}`}>
+      <div className={`flex flex-col gap-1 ${plain ? "max-w-[62%]" : "max-w-[42%]"}`}>
+        <span className={`h-px w-6 bg-[var(--admin-gold)] ${line}`} aria-hidden />
+        <p
+          className={`line-clamp-3 font-display font-semibold leading-tight text-[#F6F1E7] ${
+            plain ? "text-[10px]" : "text-sm sm:text-base"
+          }`}
+        >
+          {label}
+        </p>
+        <span className={`h-px w-6 bg-[var(--admin-gold)]/80 ${line}`} aria-hidden />
+      </div>
+    </div>
+  );
+}
+
+function CoverHalf({
+  src,
+  fallback,
+  label,
+  side,
+  plain,
+  priority,
+  width,
+  sizes,
+}: {
+  src: string;
+  fallback: string | null;
+  label: string;
+  side: "left" | "right" | "full";
+  plain: boolean;
+  priority: boolean;
+  width: number;
+  sizes: string;
+}) {
+  const clip =
+    side === "left"
+      ? "[clip-path:polygon(0_0,100%_0,0_100%)]"
+      : side === "right"
+        ? "[clip-path:polygon(100%_0,100%_100%,0_100%)]"
+        : "";
+  return (
+    <div className={`absolute inset-0 ${clip}`}>
+      <PlaceName label={label} plain={plain} side={side} />
+      <CoverPhoto
+        src={src}
+        fallbackSrc={fallback}
+        alt={label}
+        className="absolute inset-0 h-full w-full origin-center scale-110 object-cover object-center"
+        priority={priority}
+        width={width}
+        sizes={sizes}
+      />
+    </div>
+  );
+}
+
 export function BookingHero({
   booking,
   priority = false,
@@ -82,43 +160,37 @@ export function BookingHero({
   const photoWidth = plain ? 96 : width;
   const photoSizes = plain ? "112px" : "(max-width: 768px) 100vw, 960px";
   const srcB = plan.mode === "split" ? plan.srcB : null;
-  const fallback = plan.mode === "single" ? plan.fallback : null;
+  const fallback = plan.mode === "split" ? plan.fallback : plan.mode === "single" ? plan.fallback : null;
+  const fallbackB = plan.mode === "split" ? plan.fallbackB : null;
   const place = coverQuery(booking.destination, booking.title);
   const label = place && place !== "voyage" ? place : booking.title || "Séjour";
-  // Une image générée peut encore être en route, ou avoir échoué sans repli :
-  // le nom du lieu reste sous la photo plutôt qu’une vignette vide.
-  const generated = Boolean(src && /\/api\/covers\/photo-city-/.test(src));
-  const showPlaceName = !children && (!src || generated);
-  const alt = booking.destination || booking.title || label;
+  const labelB = plan.mode === "split" && plan.labelB ? plan.labelB : label;
+  const labelA = plan.mode === "split" && plan.label ? plan.label : label;
 
   const frame = (
     <div className={`relative overflow-hidden bg-[var(--admin-navy)] text-white ${className}`}>
       <div className={plain ? "relative h-full w-full" : frameClassName}>
-        {showPlaceName ? (
-          <div className="absolute inset-0 flex items-center justify-center p-1">
-            <p className="text-center font-display text-[11px] font-bold leading-tight text-white">
-              {label}
-            </p>
-          </div>
-        ) : null}
         {src ? (
-          <CoverPhoto
+          <CoverHalf
             src={src}
-            fallbackSrc={fallback}
-            alt={alt}
-            className={`absolute inset-0 h-full w-full origin-center scale-110 object-cover object-center ${
-              srcB ? "[clip-path:polygon(0_0,100%_0,0_100%)]" : ""
-            }`}
+            fallback={fallback}
+            label={labelA}
+            side={srcB ? "left" : "full"}
+            plain={plain}
             priority={priority}
             width={photoWidth}
             sizes={photoSizes}
           />
-        ) : null}
+        ) : (
+          <PlaceName label={label} plain={plain} />
+        )}
         {srcB ? (
-          <CoverPhoto
+          <CoverHalf
             src={srcB}
-            alt=""
-            className="absolute inset-0 h-full w-full origin-center scale-110 object-cover object-center [clip-path:polygon(100%_0,100%_100%,0_100%)]"
+            fallback={fallbackB}
+            label={labelB}
+            side="right"
+            plain={plain}
             priority={priority}
             width={photoWidth}
             sizes={photoSizes}

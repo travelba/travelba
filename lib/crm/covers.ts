@@ -4,9 +4,11 @@ import {
   cityCoverPhoto,
   cityGeneratedCoverId,
   countryCodeForPlace,
+  countryCoverLabel,
   countryCoverPhoto,
   countryLandmarkPhotoAllowed,
   coverSearchHits,
+  generatedCountryCoverId,
   generatedPlaceAllowed,
   isCountryName,
   isKnownCatalogPhoto,
@@ -163,8 +165,18 @@ export type CoverPlaceItem = {
 
 export type CoverPlan =
   | { mode: "single"; src: string; fallback: string | null }
-  | { mode: "split"; src: string; srcB: string }
+  | {
+      mode: "split";
+      src: string;
+      srcB: string;
+      fallback: string | null;
+      fallbackB: string | null;
+      label: string;
+      labelB: string;
+    }
   | { mode: "none" };
+
+type CoverHalf = { photo: string; label: string; fallback: string | null };
 
 function catalogUrl(photoId: string) {
   return catalogCoverUrl(photoId);
@@ -189,14 +201,45 @@ function arrivalPhotoId(place: string) {
  * Deauville sans image reste Deauville, pas Paris.
  */
 function singlePlan(photo: string, countryPhoto: string | null, placeKeys: string[] = []): CoverPlan {
-  const fallback =
+  const real =
     photo.startsWith("photo-city-") &&
     countryPhoto &&
     countryPhoto !== photo &&
     countryLandmarkPhotoAllowed(countryPhoto, placeKeys.length ? placeKeys : [generatedPlaceKey(photo)])
-      ? catalogUrl(countryPhoto)
+      ? countryPhoto
       : null;
-  return { mode: "single", src: catalogUrl(photo), fallback };
+  const fallbackId = real || generatedCountryFallback(photo);
+  return { mode: "single", src: catalogUrl(photo), fallback: fallbackId ? catalogUrl(fallbackId) : null };
+}
+
+/** Pays sans carte postale : image générée, distincte de la ville. */
+function generatedCountryFallback(photo: string) {
+  if (!photo.startsWith("photo-city-")) return null;
+  const code = countryCodeForPlace(generatedPlaceKey(photo));
+  if (!code || countryCoverPhoto(code)) return null;
+  const id = generatedCountryCoverId(code);
+  return id && id !== photo ? id : null;
+}
+
+function halfFor(place: string, photo: string, placeKeys: string[]): CoverHalf {
+  const code = countryCodeForPlace(placeKey(place));
+  const real = code ? countryCoverPhoto(code) : null;
+  const allowed = Boolean(real && real !== photo && countryLandmarkPhotoAllowed(real, placeKeys));
+  const generated = !real && code ? generatedCountryCoverId(code) : null;
+  const fallback = allowed ? real : generated && generated !== photo ? generated : null;
+  return { photo, label: place, fallback };
+}
+
+function splitPlan(left: CoverHalf, right: CoverHalf): CoverPlan {
+  return {
+    mode: "split",
+    src: catalogUrl(left.photo),
+    srcB: catalogUrl(right.photo),
+    fallback: left.fallback ? catalogUrl(left.fallback) : null,
+    fallbackB: right.fallback ? catalogUrl(right.fallback) : null,
+    label: left.label,
+    labelB: right.label,
+  };
 }
 
 /** Lieu d’une image générée (`photo-city-val-d-isere` → `val d isere`). */
@@ -339,7 +382,15 @@ export function bookingCoverPlan(booking: CoverBooking, options?: CoverPlanOptio
       if (photo && !photos.includes(photo)) photos.push(photo);
     }
     if (photos.length >= 2) {
-      return { mode: "split", src: catalogUrl(photos[0]), srcB: catalogUrl(photos[1]) };
+      const placeKeys = coverPlaces.map((place) => placeKey(place));
+      const halves: CoverHalf[] = [];
+      for (const place of coverPlaces) {
+        const photo = arrivalPhotoId(place);
+        if (!photo || halves.some((half) => half.photo === photo)) continue;
+        halves.push(halfFor(place, photo, placeKeys));
+        if (halves.length === 2) break;
+      }
+      if (halves.length === 2) return splitPlan(halves[0], halves[1]);
     }
     const placeKeys = coverPlaces.map((place) => placeKey(place));
     if (photos.length === 1) return singlePlan(photos[0], countryCoverPhoto(countries[0]), placeKeys);
@@ -355,7 +406,17 @@ export function bookingCoverPlan(booking: CoverBooking, options?: CoverPlanOptio
       .filter((photo): photo is string => Boolean(photo && countryLandmarkPhotoAllowed(photo, placeKeys)))
       .slice(0, 2);
     if (photos.length === 2) {
-      return { mode: "split", src: catalogUrl(photos[0]), srcB: catalogUrl(photos[1]) };
+      const labels = countries
+        .filter((code) => {
+          const photo = countryCoverPhoto(code);
+          return Boolean(photo && countryLandmarkPhotoAllowed(photo, placeKeys));
+        })
+        .slice(0, 2)
+        .map((code) => countryCoverLabel(code) || code.toUpperCase());
+      return splitPlan(
+        { photo: photos[0], label: labels[0] || "", fallback: null },
+        { photo: photos[1], label: labels[1] || "", fallback: null }
+      );
     }
     const missing = coverPlaces
       .map((place) => {
@@ -366,7 +427,12 @@ export function bookingCoverPlan(booking: CoverBooking, options?: CoverPlanOptio
       })
       .filter((photo): photo is string => Boolean(photo && !photos.includes(photo)));
     if (photos.length === 1 && missing[0]) {
-      return { mode: "split", src: catalogUrl(photos[0]), srcB: catalogUrl(missing[0]) };
+      const countryCode = countries.find((code) => countryCoverPhoto(code) === photos[0]);
+      const missingPlace = coverPlaces.find((place) => arrivalPhotoId(place) === missing[0]) || "";
+      return splitPlan(
+        { photo: photos[0], label: (countryCode && countryCoverLabel(countryCode)) || "", fallback: null },
+        halfFor(missingPlace, missing[0], placeKeys)
+      );
     }
     if (photos.length === 1) return { mode: "single", src: catalogUrl(photos[0]), fallback: null };
   }
@@ -395,7 +461,15 @@ export function bookingCoverPlan(booking: CoverBooking, options?: CoverPlanOptio
     ),
   ];
   if (generated.length >= 2) {
-    return { mode: "split", src: catalogUrl(generated[0]), srcB: catalogUrl(generated[1]) };
+    const placeKeys = coverPlaces.map((place) => placeKey(place));
+    const halves: CoverHalf[] = [];
+    for (const place of coverPlaces) {
+      const photo = arrivalPhotoId(place);
+      if (!photo || !generated.includes(photo) || halves.some((half) => half.photo === photo)) continue;
+      halves.push(halfFor(place, photo, placeKeys));
+      if (halves.length === 2) break;
+    }
+    if (halves.length === 2) return splitPlan(halves[0], halves[1]);
   }
   if (generated.length === 1) {
     const place = coverPlaces.find((item) => arrivalPhotoId(item) === generated[0]) || coverPlaces[0] || "";

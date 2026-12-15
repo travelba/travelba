@@ -1,16 +1,22 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
-import { generatedCityCoverJobs } from "./cover-catalog";
+import { generatedCityCoverJobs, generatedCityCoverSpec, generatedCountryCoverId } from "./cover-catalog";
 import {
+  COVER_FAILURE_TTL_MS,
+  COVER_IMAGE_SIZE,
   catalogCachePath,
   cityCoverAuthFailed,
+  coverFailureActive,
   coverGeneratePrompt,
   coverImageModelIds,
   coverImageModels,
+  coverImageSizes,
   coverScene,
   coverRetouchPrompt,
+  coverSizeRejected,
   generateCityCoverBytes,
   isCatalogPhotoId,
+  noteCoverFailure,
   retouchCachePath,
   retouchCoverBytes,
 } from "./cover-retouch";
@@ -85,16 +91,32 @@ describe("cover retouch", () => {
     assert.equal(calls, 2);
   });
 
-  it("n’appelle plus gpt-image-1, retiré de la passerelle Vercel", () => {
-    const ids = coverImageModelIds(undefined);
-    assert.ok(ids.length >= 1);
+  it("appelle gpt-image-2, présent sur la passerelle, puis un repli du même catalogue", () => {
+    const previousModels = process.env.COVER_IMAGE_MODELS;
+    delete process.env.COVER_IMAGE_MODELS;
+    let ids: string[] = [];
+    try {
+      ids = coverImageModelIds();
+    } finally {
+      if (previousModels === undefined) delete process.env.COVER_IMAGE_MODELS;
+      else process.env.COVER_IMAGE_MODELS = previousModels;
+    }
+    assert.deepEqual(ids, ["gpt-image-2", "gpt-image-2.5-flare"]);
     assert.equal(ids.includes("gpt-image-1"), false);
-    assert.equal(ids[0], "gpt-image-1.5");
-    assert.deepEqual(coverImageModelIds("openai/gpt-image-2, gpt-image-1-mini, ../x"), [
+    assert.equal(ids.includes("gpt-image-1.5"), false);
+    assert.equal(ids.includes("gpt-image-1-mini"), false);
+    assert.deepEqual(coverImageModelIds("openai/gpt-image-2, gpt-image-2.5-flare, ../x"), [
       "gpt-image-2",
-      "gpt-image-1-mini",
+      "gpt-image-2.5-flare",
     ]);
     assert.deepEqual(coverImageModelIds(" , "), ids);
+
+    const [width, height] = COVER_IMAGE_SIZE.split("x").map((part) => Number(part));
+    assert.equal(coverImageSizes()[0], "1536x1024");
+    assert.equal(width % 16, 0);
+    assert.equal(height % 16, 0);
+    assert.equal(coverSizeRejected("Invalid size 1536x1024"), true);
+    assert.equal(coverSizeRejected("Model 'openai/gpt-image-1.5' not found"), false);
 
     const previous = {
       VERCEL: process.env.VERCEL,
@@ -105,10 +127,11 @@ describe("cover retouch", () => {
       process.env.VERCEL = "1";
       delete process.env.AI_GATEWAY_API_KEY;
       delete process.env.VERCEL_OIDC_TOKEN;
-      const labels = coverImageModels({ ids: ["gpt-image-1.5", "gpt-image-1-mini"] }).map((m) => m.label);
-      assert.ok(labels.includes("gateway:openai/gpt-image-1.5"));
-      assert.ok(labels.includes("gateway:openai/gpt-image-1-mini"));
+      const labels = coverImageModels({ ids }).map((item) => item.label);
+      assert.ok(labels.includes("gateway:openai/gpt-image-2"));
+      assert.ok(labels.includes("gateway:openai/gpt-image-2.5-flare"));
       assert.equal(labels.some((label) => label.endsWith("/gpt-image-1")), false);
+      assert.equal(labels.some((label) => label.endsWith("/gpt-image-1.5")), false);
     } finally {
       for (const [key, value] of Object.entries(previous)) {
         if (value === undefined) delete process.env[key];
@@ -128,9 +151,35 @@ describe("cover retouch", () => {
     assert.equal(out, null);
     assert.equal(calls, 1);
     assert.equal(cityCoverAuthFailed(), true);
+    assert.equal(cityCoverAuthFailed(undefined, Date.now() + COVER_FAILURE_TTL_MS), false);
+    assert.equal(cityCoverAuthFailed(), false);
     const ok = await generateCityCoverBytes("Deauville", "France", async () => Buffer.from("ok"));
     assert.equal(ok?.toString(), "ok");
     assert.equal(cityCoverAuthFailed(), false);
+  });
+
+  it("oublie un échec de lieu après quelques minutes", () => {
+    const at = 1_700_000_000_000;
+    noteCoverFailure("photo-city-abu-dhabi", "Model 'openai/gpt-image-1.5' not found", at);
+    assert.equal(coverFailureActive("photo-city-abu-dhabi", at + 60_000), true);
+    assert.equal(cityCoverAuthFailed(undefined, at + 60_000), true);
+    assert.equal(coverFailureActive("photo-city-abu-dhabi", at + COVER_FAILURE_TTL_MS), false);
+    assert.equal(cityCoverAuthFailed(undefined, at + COVER_FAILURE_TTL_MS), false);
+    noteCoverFailure("photo-country-sc", "timeout", at);
+    assert.equal(coverFailureActive("photo-country-sc", at + 60_000), true);
+    assert.equal(cityCoverAuthFailed(undefined, at + 60_000), false);
+    assert.equal(coverFailureActive("photo-country-sc", at + COVER_FAILURE_TTL_MS), false);
+  });
+
+  it("génère une ville sans photo et un pays sans carte postale par le même chemin", () => {
+    const abu = generatedCityCoverSpec("photo-city-abu-dhabi");
+    assert.equal(abu?.place, "Abu Dhabi");
+    assert.match(abu?.country || "", /Emirats/);
+    assert.equal(generatedCountryCoverId("sc"), "photo-country-sc");
+    const seychelles = generatedCityCoverSpec("photo-country-sc");
+    assert.equal(seychelles?.place, "Seychelles");
+    assert.equal(generatedCityCoverSpec("photo-country-fr"), null);
+    assert.equal(generatedCityCoverSpec("photo-france-campagne"), null);
   });
 
   it("cache une source stable", () => {
