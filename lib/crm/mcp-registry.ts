@@ -464,7 +464,7 @@ export const MCP_TOOLS: ToolDef[] = [
   {
     name: "fiche_dossier",
     description:
-      "Un dossier : cartes (carte_id, villes puis code aéroport), voyageurs (voyageur_id et nom), ville_domicile du client, statut non_visible, visible ou annule (statut_libelle : Non visible, Visible, Annulé). Un dossier archivé a etat Archivée. Les cartes remplacées sont listées, avec lifecycle (active ou superseded), statut (Active ou Remplacée) et prix. Société facturée (societe, paye_par), commission d’agence (commission_agence, commission_source, commission_appliquee), remises (id, libellé, type, quantité, prix ou pourcentage, montant en euros). qui s’en occupe (en_charge, null = à prendre ; cree_par ; intervenants). Chaque vol porte terminal, porte et enregistrement (statut, ouverture, par, alerte). Chaque carte hôtel porte adresse, pays, telephone, site, chambre, regime, photo et completude (complet, champs : nom, adresse, ville, pays, dates, photo). Un code postal répété dans l’adresse est signalé. carte_id sert à modifier_vol, à modifier_hotel et à enregistrement_en_ligne. voyageur_id sert à modifier_voyageur, modifier_vol, ajouter_voyageur et retirer_voyageur. id ou reference. Pas les contacts d’hôtel. Pas de passeport ni de MRZ.",
+      "Un dossier : cartes (carte_id, villes puis code aéroport), voyageurs (voyageur_id et nom), ville_domicile du client, statut non_visible, visible ou annule (statut_libelle : Non visible, Visible, Annulé). Un dossier archivé a etat Archivée. Les cartes remplacées sont listées, avec lifecycle (active ou superseded), statut (Active ou Remplacée) et prix. Société facturée (societe, paye_par), commission d’agence (commission_agence, commission_source, commission_appliquee), remises (id, libellé, type, quantité, prix ou pourcentage, montant en euros). qui s’en occupe (en_charge, null = à prendre ; cree_par ; intervenants). Chaque vol porte numero, terminal_depart, terminal_arrivee, porte et enregistrement (statut, ouverture, par, alerte). Chaque carte hôtel porte adresse, pays, telephone, site, chambre, regime, photo et completude (complet, champs : nom, adresse, ville, pays, dates, photo). Un code postal répété dans l’adresse est signalé. carte_id sert à modifier_vol, à modifier_hotel et à enregistrement_en_ligne. voyageur_id sert à modifier_voyageur, modifier_vol, ajouter_voyageur et retirer_voyageur. id ou reference. Pas les contacts d’hôtel. Pas de passeport ni de MRZ.",
     input: {
       id,
       reference: z.string().trim().max(80).optional().describe("Référence du dossier"),
@@ -1728,6 +1728,8 @@ export const MCP_TOOLS: ToolDef[] = [
       sans_prix: z.boolean().optional().describe("Sans prix : aucun prix pour le client, aucune ligne"),
       devise: z.string().trim().max(12).optional().describe("Devise du prix. Celle du dossier si omise"),
       fournisseur: z.string().trim().max(120).optional().describe("Fournisseur"),
+      terminal_depart: z.string().trim().max(20).optional().describe("Terminal de départ"),
+      terminal_arrivee: z.string().trim().max(20).optional().describe("Terminal d’arrivée"),
     },
     run: (args) => addVol(args),
   },
@@ -1762,6 +1764,8 @@ export const MCP_TOOLS: ToolDef[] = [
       sans_prix: z.boolean().optional().describe("Sans prix : aucun prix pour le client, la ligne de vente est retirée"),
       devise: z.string().trim().max(12).optional().describe("Devise du prix. Celle du dossier si omise"),
       fournisseur: z.string().trim().max(120).optional().describe("Fournisseur"),
+      terminal_depart: z.string().trim().max(20).optional().describe("Terminal de départ. Vide pour l’effacer"),
+      terminal_arrivee: z.string().trim().max(20).optional().describe("Terminal d’arrivée. Vide pour l’effacer"),
       effacer_avertissement: z
         .boolean()
         .optional()
@@ -4025,7 +4029,7 @@ export const MCP_TOOLS: ToolDef[] = [
     name: "relancer_chaine_hotel",
     write: true,
     description:
-      "Reprend la chaîne d’une réservation autonome bloquée (carte Pliant, demande de lien, paiement). Sans confirmer, aperçu : rien n’est envoyé. confirmer true débloque la ligne Pliant, réémet la carte au montant en euros et laisse partir la demande si la fenêtre est ouverte.",
+      "Reprend la chaîne d’une réservation autonome bloquée (carte Pliant, demande de lien, paiement). Sans confirmer, aperçu : rien n’est envoyé. confirmer true débloque la ligne. Une carte Pliant gelée est dégelée : c’est la même carte, aucune nouvelle n’est créée. La demande de lien part si la fenêtre de deux jours ouvrés est ouverte.",
     input: {
       dossier_id: z.string().trim().max(80).optional().describe("Identifiant du dossier"),
       reference: z.string().trim().max(80).optional().describe("Référence TB-…"),

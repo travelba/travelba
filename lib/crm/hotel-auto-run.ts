@@ -274,7 +274,7 @@ export async function sendAutonomousPayRequest(
   }
   const claimed = await claimArrivalRequest(admin, input);
   if (!claimed) return { sent: false, note: "Cette demande vient d’être envoyée." };
-  const cc = input.littleEmperors && live && !target.redirected ? [...MYLER_COPY_ADDRESSES] : undefined;
+  const cc = input.littleEmperors ? [...MYLER_COPY_ADDRESSES] : undefined;
   const sent = await input.deliver({ to: target.to, subject: letter.subject, text: letter.text, cc }).catch(() => false);
   if (!sent) {
     await releaseArrivalRequest(admin, input);

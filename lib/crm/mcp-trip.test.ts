@@ -273,6 +273,8 @@ test("une carte vol ou hôtel a la forme lue par le carnet", () => {
       cabine: "affaires",
       pnr: "ABC123",
       fournisseur: "Amadeus",
+      terminalDepart: "2E",
+      terminalArrivee: "1",
       schedule,
       price: flightPrice({ prix: 450, prixTotal: null, passengers: 1, devise: "EUR", dossierDevise: "EUR" }),
     },
@@ -290,6 +292,9 @@ test("une carte vol ou hôtel a la forme lue par le carnet", () => {
   assert.equal(flightCardTitle(flightItem), "Paris → Bangkok");
   assert.equal(flightIata(flightItem), "CDG → BKK");
   assert.equal(itemClock(flight.start_at), "22h10");
+  assert.equal(flight.details.flight_number, "AF166");
+  assert.equal(flight.details.terminal, "2E");
+  assert.equal(flight.details.terminal_destination, "1");
   assert.equal(flight.details.airline_iata, "AF");
   assert.equal(flight.details.notes, "J+1");
   assert.equal(flight.details.departure_timezone, "Europe/Paris");

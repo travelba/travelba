@@ -3,7 +3,7 @@ import test from "node:test";
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { formatMoney } from "./money";
 import { McpReadError } from "./mcp-passport";
-import { clientCompanionLines, dossierPayerLine, mcpTripCost, readChercherDossiers, readFicheClient, readFicheDossier, readFormalites, readGrandLivre, readPliantDebits } from "./mcp-read";
+import { clientCompanionLines, dossierPayerLine, flightMcpCardFields, mcpTripCost, readChercherDossiers, readFicheClient, readFicheDossier, readFormalites, readGrandLivre, readPliantDebits } from "./mcp-read";
 import type { TripCost } from "./trip-costs";
 
 const BOOKING = "22222222-2222-4222-8222-222222222222";
@@ -785,4 +785,15 @@ test("un refus Pliant est lisible et n’est pas proposé, y compris pour une ca
 
   const missing = await readPliantDebits({ carte_id: card }, admin);
   assert.match("message" in missing && missing.message ? missing.message : "", /dossier/);
+});
+
+test("la fiche d’un vol montre le numéro et les deux terminaux", () => {
+  assert.deepEqual(
+    flightMcpCardFields({
+      start_at: "2026-12-18T06:15:00+01:00",
+      end_at: "2026-12-18T09:35:00+00:00",
+      details: { flight_number: "AT 641", from: "ORY", to: "RAK", terminal: "Orly 1", terminal_destination: "1" },
+    }),
+    { numero: "AT 641", terminal: "Orly 1", terminal_depart: "Orly 1", terminal_arrivee: "1" }
+  );
 });

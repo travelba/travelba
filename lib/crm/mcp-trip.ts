@@ -471,6 +471,8 @@ export function buildFlightCard(
     cabine: string | null;
     pnr: string | null;
     fournisseur: string | null;
+    terminalDepart?: string | null;
+    terminalArrivee?: string | null;
     schedule: { start_at: string; end_at: string; notes: string | null };
     price: PricePlan;
   },
@@ -492,6 +494,8 @@ export function buildFlightCard(
   if (input.villeArrivee) details.city_to = input.villeArrivee;
   if (input.cabine) details.cabin = input.cabine;
   if (input.pnr) details.pnr = input.pnr;
+  if (input.terminalDepart) details.terminal = input.terminalDepart;
+  if (input.terminalArrivee) details.terminal_destination = input.terminalArrivee;
   if (input.schedule.notes) details.notes = input.schedule.notes;
   const departureZone = timezoneForIata(from);
   const arrivalZone = timezoneForIata(to);
@@ -627,6 +631,18 @@ function detailText(details: Record<string, unknown>, key: string) {
   return typeof value === "string" ? value : null;
 }
 
+function flightIdentity(item: Record<string, unknown>) {
+  const details = item.details && typeof item.details === "object" ? (item.details as Record<string, unknown>) : {};
+  const numero = (detailText(details, "flight_number") || "").replace(/\s+/g, " ").trim();
+  const depart = detailText(details, "terminal") || "";
+  const arrivee = detailText(details, "terminal_destination") || "";
+  return {
+    ...(numero ? { numero } : {}),
+    ...(depart ? { terminal_depart: depart } : {}),
+    ...(arrivee ? { terminal_arrivee: arrivee } : {}),
+  };
+}
+
 function flightClocks(item: Record<string, unknown>) {
   const details = item.details && typeof item.details === "object" ? (item.details as Record<string, unknown>) : {};
   const depart = dossierFlightStamp(typeof item.start_at === "string" ? item.start_at : null, detailText(details, "from"), details.departure_timezone);
@@ -653,7 +669,7 @@ function cardReply(item: Record<string, unknown>, booking: CrmBooking, price: Pr
     prix_document: price.documentAmount,
     devise: price.devise,
     devise_dossier: booking.currency || "EUR",
-    ...(item.kind === "flight" ? flightClocks(item) : {}),
+    ...(item.kind === "flight" ? { ...flightClocks(item), ...flightIdentity(item) } : {}),
     visible: item.visible_to_client === true,
     notifie: false,
     ...(warning ? { avertissement: warning } : {}),
@@ -1010,6 +1026,8 @@ export async function addVol(input: Record<string, unknown>, admin?: Admin) {
   const cabine = optionalText(input.cabine, "Cabine", 80);
   const pnr = optionalText(input.pnr, "PNR", 40);
   const fournisseur = optionalText(input.fournisseur, "Fournisseur", 120);
+  const terminalDepart = optionalText(input.terminal_depart, "Terminal de départ", 20);
+  const terminalArrivee = optionalText(input.terminal_arrivee, "Terminal d’arrivée", 20);
   const prix = optionalMoney(input.prix, "Prix");
   const prixTotal = optionalMoney(input.prix_total, "Prix total");
   if (input.avec_prix === true && input.sans_prix === true) {
@@ -1038,6 +1056,8 @@ export async function addVol(input: Record<string, unknown>, admin?: Admin) {
       cabine,
       pnr,
       fournisseur,
+      terminalDepart,
+      terminalArrivee,
       schedule,
       price,
     },
@@ -1125,6 +1145,16 @@ export async function updateVol(input: Record<string, unknown>, admin?: Admin) {
     if (pnr) details.pnr = pnr;
     else delete details.pnr;
     patch.confirmation_ref = pnr;
+  }
+  if ("terminal_depart" in input) {
+    const terminal = optionalText(input.terminal_depart, "Terminal de départ", 20);
+    if (terminal) details.terminal = terminal;
+    else delete details.terminal;
+  }
+  if ("terminal_arrivee" in input) {
+    const terminal = optionalText(input.terminal_arrivee, "Terminal d’arrivée", 20);
+    if (terminal) details.terminal_destination = terminal;
+    else delete details.terminal_destination;
   }
   if ("fournisseur" in input) patch.supplier = optionalText(input.fournisseur, "Fournisseur", 120);
 

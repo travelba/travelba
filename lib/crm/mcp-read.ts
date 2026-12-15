@@ -27,7 +27,7 @@ import { hotelContact } from "@/lib/crm/hotel-contact";
 import { hotelPhotos, hotelRoomLine } from "@/lib/crm/hotel-gallery";
 import { ticketTravelerNames } from "@/lib/crm/document-passengers";
 import { mb3mActivityChoiceLabel, readMb3mActivityOverride } from "@/lib/crm/mb3m-activity";
-import { flightGate, flightTerminal } from "@/lib/crm/flight-watch";
+import { flightGate, flightNumberLabel, flightTerminal } from "@/lib/crm/flight-watch";
 import { listLeAnomalies } from "@/lib/crm/le-anomalies";
 import { loadTicketDuplicateAlerts } from "@/lib/crm/ticket-duplicate-alerts";
 import { checkinMcpLine, type FlightCheckinView } from "@/lib/crm/online-checkin";
@@ -905,6 +905,22 @@ export async function readChercherDossiers(
   };
 }
 
+export function flightMcpCardFields(
+  item: Pick<CrmBookingItem, "start_at" | "end_at" | "details">
+) {
+  const full = item as CrmBookingItem;
+  const terminal = flightTerminal(full);
+  const arrivalRaw = item.details?.terminal_destination;
+  const arrival = typeof arrivalRaw === "string" ? arrivalRaw.trim() : "";
+  const numero = flightNumberLabel(item.details);
+  return {
+    numero: numero || null,
+    terminal: terminal || null,
+    terminal_depart: terminal || null,
+    terminal_arrivee: arrival || null,
+  };
+}
+
 function cardLine(
   item: Pick<
     CrmBookingItem,
@@ -918,14 +934,14 @@ function cardLine(
     const from = typeof item.details?.from === "string" ? item.details.from : null;
     const to = typeof item.details?.to === "string" ? item.details.to : null;
     const line = checkin ? checkinMcpLine(checkin) : null;
-    const terminal = flightTerminal(full);
+    const identity = flightMcpCardFields(full);
     const gate = flightGate(full);
     return {
       carte_id: item.id,
       kind: "vol",
       titre: flightCities(full) || item.title,
+      ...identity,
       aeroports: flightIata(full) || null,
-      terminal: terminal || null,
       porte: gate || null,
       debut: dossierFlightStamp(item.start_at, from, item.details?.departure_timezone),
       fin: dossierFlightStamp(item.end_at, to, item.details?.arrival_timezone),

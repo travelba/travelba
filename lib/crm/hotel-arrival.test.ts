@@ -418,6 +418,25 @@ test("mails : lien avec montant et référence, VIP avec attentions, carte seule
   assert.doesNotMatch(quiet.text, /montant/);
   assert.match(quiet.text, /lien de paiement brut de cette réservation/);
   assert.match(quiet.text, /please send us the gross payment link for this booking$/);
+  const room = "Jeremy Lellouche";
+  const ps = "We are a myLER, the booking was made through Little Emperors platform (in copy), please send us the gross payment link for this booking";
+  for (const relance of [false, true]) {
+    const letter = linkRequestMail({
+      lang: "en",
+      hotel: "Sofitel Marrakech Palais Imperial",
+      reference: "3569ALH0636",
+      checkIn: "2026-12-18",
+      checkOut: "2026-12-21",
+      amount: "663,00 EUR",
+      guest: room,
+      relance,
+      littleEmperors: true,
+    });
+    assert.match(letter.subject, new RegExp(room));
+    assert.match(letter.text, new RegExp(room));
+    assert.match(letter.text, /3569ALH0636/);
+    assert.equal(letter.text.trimEnd().endsWith(ps), true);
+  }
   const direct = linkRequestMail({
     lang: "en",
     hotel: "Dolce by Wyndham Versailles",

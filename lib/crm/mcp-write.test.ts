@@ -128,6 +128,8 @@ test("a booking update only accepts notes and dates", () => {
   assert.equal(prepareBookingUpdate({ id: BOOKING, commission_agence: "compte" }).patch.agency_fee_rate, null);
   assert.equal(prepareBookingUpdate({ id: BOOKING, commission_agence: "0" }).patch.agency_fee_rate, "0.0000");
   assert.equal(prepareBookingUpdate({ id: BOOKING, commission_agence: "aucune" }).patch.agency_fee_rate, "0.0000");
+  assert.equal(prepareBookingUpdate({ id: BOOKING, commission_agence: "0 %" }).patch.agency_fee_rate, "0.0000");
+  assert.equal(prepareBookingUpdate({ id: BOOKING, commission_agence: "0%" }).patch.agency_fee_rate, "0.0000");
   assert.throws(() => prepareBookingUpdate({ id: BOOKING, commission_agence: "12" }), /7,5/);
   const titled = prepareBookingUpdate({ id: BOOKING, titre: "Montpellier" });
   assert.equal(titled.patch.title, "Montpellier");

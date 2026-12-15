@@ -98,6 +98,10 @@ export function dbErrorMessage(error: DbErrorLike, fallback = "Opération imposs
       return column ? `Format invalide pour « ${column} ».` : "Format de valeur invalide.";
     case "PGRST116":
       return "Élément introuvable.";
+    case "23514":
+      return /agency_fee_rate/i.test(String(error?.message || ""))
+        ? "La commission à 0 n’est pas encore acceptée. Appliquez la migration, puis réessayez."
+        : fallback;
     case "42501":
       return "Accès refusé.";
     case "42P10":

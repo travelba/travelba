@@ -1,6 +1,7 @@
 import "server-only";
 
-import { hotelPayReadiness } from "@/lib/crm/hotel-auto";
+import { hotelPayReadiness, thawLockedStayCards } from "@/lib/crm/hotel-auto";
+import { unlockPliantCard } from "@/lib/crm/pliant";
 import { ARRIVAL_STATUS_LABELS } from "@/lib/crm/hotel-arrival";
 import { advanceHotelItem, liveHotelArrivalDeps } from "@/lib/crm/hotel-arrival-run";
 import { findChromiumBin } from "@/lib/crm/chromium-pack";
@@ -145,13 +146,23 @@ export async function resumeHotelChain(
       envoi: false as const,
       reference: current.reference,
       effet:
-        "La ligne bloquée par Pliant redevient en attente. La carte est réémise au montant en euros. La demande de lien part si la fenêtre de deux jours ouvrés est ouverte.",
+        "La ligne bloquée redevient en attente. Une carte Pliant gelée est dégelée : c’est la même carte, aucune nouvelle n’est créée. La demande de lien part si la fenêtre de deux jours ouvrés est ouverte.",
       chaines: current.chaines,
       a_reprendre: blocked.length,
     };
   }
   const { data: arrivals } = await admin.from("crm_hotel_arrivals").select("*").eq("booking_id", current.dossier_id);
-  for (const row of (arrivals || []) as ArrivalRow[]) {
+  const rows = (arrivals || []) as ArrivalRow[];
+  try {
+    await thawLockedStayCards(
+      admin,
+      rows.map((row) => row.pliant_card_id || ""),
+      unlockPliantCard
+    );
+  } catch {
+    return { ok: false as const, message: "La carte gelée n’a pas pu être dégelée. Aucune nouvelle carte n’est créée." };
+  }
+  for (const row of rows) {
     if (row.status !== "blocked" || row.blocked_reason !== "pliant") continue;
     await admin
       .from("crm_hotel_arrivals")
@@ -159,7 +170,7 @@ export async function resumeHotelChain(
       .eq("id", row.id);
   }
   const deps = liveHotelArrivalDeps();
-  for (const row of (arrivals || []) as ArrivalRow[]) {
+  for (const row of rows) {
     await advanceHotelItem(admin as never, current.dossier_id, row.booking_item_id, deps);
   }
   const next = await readHotelChain(admin, input);
