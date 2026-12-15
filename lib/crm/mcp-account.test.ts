@@ -341,10 +341,12 @@ test("sans livret, la délivrance crée le passeport du titulaire, sans numéro 
 
 test("le rôle société suit la fiche : admin, membre, particulier", async () => {
   assert.equal(prepareCompanyRole({ id: CLIENT, role: "ADMIN" }).role, "admin");
+  assert.equal(prepareCompanyRole({ id: CLIENT, role: "Conjoint admin" }).role, "spouse_admin");
+  assert.equal(prepareCompanyRole({ id: CLIENT, role: "conjoint admin" }).payeurId, null);
   assert.equal(prepareCompanyRole({ id: CLIENT, role: "membre", payeur_id: ADMIN }).payeurId, ADMIN);
   assert.throws(() => prepareCompanyRole({ id: CLIENT, role: "membre" }), /admin société/);
   assert.throws(() => prepareCompanyRole({ id: CLIENT, role: "membre", payeur_id: CLIENT }), /lui-même/);
-  assert.throws(() => prepareCompanyRole({ id: CLIENT, role: "directeur" }), /Rôle inconnu/);
+  assert.throws(() => prepareCompanyRole({ id: CLIENT, role: "directeur" }), /conjoint admin/);
   assert.throws(() => prepareCompanyRole({ id: CLIENT, role: "membre", payeur_id: ADMIN, droit_depense: "-1" }), /euros/);
 
   const db = seed();
@@ -379,6 +381,14 @@ test("le rôle société suit la fiche : admin, membre, particulier", async () =
   assert.equal(customer?.company_role, null);
   assert.equal(customer?.billing_parent_id, null);
   assert.equal(customer?.spending_allowance, null);
+
+  const spouse = await setCompanyRole({ id: CLIENT, role: "conjoint admin" }, asAdmin(db));
+  customer = db.tables.crm_customers.find((row) => row.id === CLIENT);
+  assert.equal(spouse.role, "conjoint admin");
+  assert.equal(spouse.payeur_id, null);
+  assert.equal(customer?.company_role, "spouse_admin");
+  assert.equal(customer?.billing_parent_id, null);
+  assert.equal(spouse.notifie, false);
 });
 
 test("l’invitation part une fois, par le flux de la fiche, et le lien ne sort pas", async () => {

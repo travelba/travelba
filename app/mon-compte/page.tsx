@@ -7,6 +7,8 @@ import type { CrmBalance, CrmCustomer } from "@/lib/crm/types";
 import { isClientUpcomingStay } from "@/lib/crm/client-stays";
 import { encoursCaption, formatDateRangeShort, formatMoney, jMinusLabel } from "@/lib/crm/money";
 import { isCompanyMember } from "@/lib/crm/company-role";
+import { companyLedgerOwnerId } from "@/lib/crm/spouse-admin";
+import { createServiceClient } from "@/lib/supabase/admin";
 import { clientBookingScope, clientTwinIds } from "@/lib/crm/company-peers";
 import { stayHeroPlace } from "@/lib/crm/carnet";
 import { applyClientStayFace } from "@/lib/crm/client-stay-face";
@@ -125,9 +127,11 @@ function HomeTripSkeleton() {
 async function HomeEncours({ customer }: { customer: CrmCustomer }) {
   const { supabase } = await getSessionUser();
   const member = isCompanyMember(customer);
+  const ownerId = member ? customer.id : await companyLedgerOwnerId(customer);
+  const reader = ownerId === customer.id ? supabase : createServiceClient();
   const { data: balances } = member
     ? { data: [] as CrmBalance[] }
-    : await supabase.from("crm_customer_balances").select("*").eq("customer_id", customer.id);
+    : await reader.from("crm_customer_balances").select("*").eq("customer_id", ownerId);
 
   const balanceRows = ((balances || []) as CrmBalance[]).map((row) => ({
     currency: row.currency || "EUR",

@@ -428,18 +428,20 @@ export function prepareCompanionIdentity(input: Record<string, unknown>): Compan
   return { compagnonId, clientId, companion, passport, traveler, champs, echo };
 }
 
-/** Même modèle que la fiche agence : admin, membre (payeur admin), particulier. */
+/** Même modèle que la fiche agence : admin, conjoint admin, membre (payeur admin), particulier. */
 export function prepareCompanyRole(input: Record<string, unknown>): CompanyRoleDraft {
   const id = clientId(input);
   if (!("role" in input) || input.role == null || input.role === "") {
-    throw new McpWriteError("Rôle inconnu (admin, membre ou particulier).");
+    throw new McpWriteError("Rôle inconnu (admin, conjoint admin, membre ou particulier).");
   }
   const raw = typeof input.role === "string" ? fold(input.role) : "";
   let role: CompanyRole | null;
   if (raw === "admin") role = "admin";
-  else if (raw === "member" || raw === "membre" || raw === "collaborateur") role = "member";
+  else if (raw === "conjoint admin" || raw === "conjoint_admin" || raw === "conjointadmin" || raw === "spouse_admin" || raw === "spouse admin") {
+    role = "spouse_admin";
+  } else if (raw === "member" || raw === "membre" || raw === "collaborateur") role = "member";
   else if (raw === "particulier" || raw === "aucun") role = null;
-  else throw new McpWriteError("Rôle inconnu (admin, membre ou particulier).");
+  else throw new McpWriteError("Rôle inconnu (admin, conjoint admin, membre ou particulier).");
   const payeurRaw = input.payeur_id ?? input.admin_id;
   const payeurId = payeurRaw == null || payeurRaw === "" ? null : uuid(payeurRaw, "Payeur");
   if (role === "member") {
@@ -457,6 +459,7 @@ export function prepareCompanyRole(input: Record<string, unknown>): CompanyRoleD
 
 export function roleLabel(role: CompanyRole | null) {
   if (role === "admin") return "admin";
+  if (role === "spouse_admin") return "conjoint admin";
   if (role === "member") return "membre";
   return "particulier";
 }
@@ -746,8 +749,9 @@ export async function updateCompanionIdentity(input: Record<string, unknown>, ad
 }
 
 /**
- * Rôle sur la société du client. ADMIN voit le wallet. Un membre est rattaché
- * à un admin société. Un particulier n’a ni payeur ni plafond. Aucun message.
+ * Rôle sur la société du client. ADMIN voit le wallet. Conjoint admin voit le même
+ * wallet tant qu’il est lié à cet admin. Un membre est rattaché à un admin société.
+ * Un particulier n’a ni payeur ni plafond. Aucun message.
  */
 export async function setCompanyRole(input: Record<string, unknown>, admin?: Admin) {
   const draft = prepareCompanyRole(input);

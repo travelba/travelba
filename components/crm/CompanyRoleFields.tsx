@@ -38,7 +38,8 @@ export function CompanyRoleFields({
         ) : null}
         <p className={`text-sm text-muted ${heading ? "mt-1" : ""}`}>
           Un voyageur peut être payé par une société. L’admin voit les dépenses de son équipe, pas
-          le voyage d’un collaborateur. Il garde ses dossiers et ceux où il voyage. Le collaborateur
+          le voyage d’un collaborateur. Il garde ses dossiers et ceux où il voyage. Le conjoint admin
+          voit le même wallet tant qu’il est lié à cet admin. Le collaborateur
           voit son droit de dépense et les frais de ses voyages, pas les versements de la société.
         </p>
       </div>
@@ -47,12 +48,13 @@ export function CompanyRoleFields({
           value={role || ""}
           onChange={(e) => {
             const v = e.target.value;
-            onRoleChange(v === "admin" || v === "member" ? v : null);
+            onRoleChange(v === "admin" || v === "member" || v === "spouse_admin" ? v : null);
           }}
           className={fieldControlClass}
         >
           <option value="">{companyRoleLabel(null)}</option>
           <option value="admin">{companyRoleLabel("admin")}</option>
+          <option value="spouse_admin">{companyRoleLabel("spouse_admin")}</option>
           <option value="member">{companyRoleLabel("member")}</option>
         </select>
       </Field>
@@ -79,7 +81,7 @@ export function CompanyRoleFields({
           </select>
         </Field>
       ) : null}
-      {role === "admin" || role === "member" ? (
+      {role === "admin" || role === "member" || role === "spouse_admin" ? (
         <Field
           label="Droit de dépense"
           hint="Plafond personnel en euros sur le wallet société. Vide : pas de droit séparé. Le virement reste un seul crédit."
@@ -97,6 +99,12 @@ export function CompanyRoleFields({
         <p className="text-xs text-[#9e7e51]">
           Ce client est le wallet société : rapprochements Revolut et encours global ici. Il voit les
           dépenses de son équipe, pas le voyage d’un collaborateur.
+        </p>
+      ) : null}
+      {role === "spouse_admin" ? (
+        <p className="text-xs text-[#9e7e51]">
+          Même wallet et même espace que l’admin société lié. Si la liaison est retirée, ces droits
+          ne s’appliquent plus.
         </p>
       ) : null}
     </section>

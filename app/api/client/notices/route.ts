@@ -1,8 +1,10 @@
 import { NextResponse } from "next/server";
 import { requireCustomer } from "@/lib/crm/auth";
 import { clientHidesPrices } from "@/lib/crm/client-price-privacy";
+import { companyLedgerOwnerId } from "@/lib/crm/spouse-admin";
 import { presentClientNotices, type ClientBalance, type ClientNotice } from "@/lib/crm/client-notices";
 import { pushTargetPath } from "@/lib/crm/native-portal";
+import { createServiceClient } from "@/lib/supabase/admin";
 
 export const runtime = "nodejs";
 
@@ -31,10 +33,12 @@ export async function GET() {
 
   let balances: ClientBalance[] | null = null;
   if (!hidePrices) {
-    const read = await auth.supabase
+    const ownerId = await companyLedgerOwnerId(auth.customer);
+    const reader = ownerId === auth.customer.id ? auth.supabase : createServiceClient();
+    const read = await reader
       .from("crm_customer_balances")
       .select("currency, balance")
-      .eq("customer_id", auth.customer.id);
+      .eq("customer_id", ownerId);
     if (!read.error) {
       balances = ((read.data || []) as { currency?: string | null; balance?: number | string | null }[]).map((row) => ({
         currency: row.currency || "EUR",

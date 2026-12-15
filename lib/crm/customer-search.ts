@@ -88,13 +88,14 @@ export function customerPickDetail(c: PickableCustomer) {
   }
   const birth = c.birth_date ? `né(e) le ${formatDateFr(c.birth_date)}` : "";
   const dossiers = typeof c.dossier_count === "number" ? dossierCountLabel(c.dossier_count) : "";
-  const role = c.company_role === "admin" ? "admin société" : c.company_role === "member" ? "rattaché" : "";
+  const role = c.company_role === "admin" ? "admin société" : c.company_role === "spouse_admin" ? "conjoint admin" : c.company_role === "member" ? "rattaché" : "";
   return [c.email, c.phone, unique.join(", "), birth, dossiers, role].filter(Boolean).join(" · ") || "—";
 }
 
 export function customerRoleSuffix(c: PickableCustomer) {
   if (c.company_role === "member") return " · rattaché";
   if (c.company_role === "admin") return " · admin société";
+  if (c.company_role === "spouse_admin") return " · conjoint admin";
   return "";
 }
 

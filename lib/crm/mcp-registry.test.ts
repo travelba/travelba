@@ -474,6 +474,7 @@ test("mcp tools stay unique, named, and under the cap", () => {
   assert.equal(role?.write, true);
   assert.equal(role?.openWorld, undefined);
   assert.match(role?.description || "", /admin/);
+  assert.match(role?.description || "", /conjoint admin/);
   assert.match(role?.description || "", /membre/);
   assert.match(role?.description || "", /particulier/);
   const invite = MCP_TOOLS.find((tool) => tool.name === "inviter_client");
