@@ -8,6 +8,7 @@ import {
   PLIANT_TRAVEL_WARNING,
   PLIANT_VIRTUAL,
   PLIANT_VIRTUAL_TRAVEL,
+  PLIANT_VIRTUAL_TRAVEL_CC,
 } from "./pliant-controls";
 import { maskPliantPath, scrubPliantLog } from "./pliant-tx";
 
@@ -287,6 +288,61 @@ describe("lectures Pliant", { concurrency: 1 }, () => {
     assert.equal(first.maxTransactionCount, 1);
     assert.equal(first.limitRenewFrequency, "TOTAL");
     assert.equal(first.transactionLimit?.value, 150000);
+  });
+
+  test("Commercial Choice part seulement si on la demande, sinon refus sans repli", async () => {
+    arm();
+    install("issue-visa");
+    resetPliantAvailableCardsCache();
+    const issued = await issuePliantCard(HOLDER, {
+      organizationId: ORG,
+      cardConfig: PLIANT_VIRTUAL_TRAVEL_CC,
+      limit: { value: 150000, currency: "EUR" },
+      transactionLimit: { value: 40000, currency: "EUR" },
+      maxTransactionCount: 3,
+      type: "VIRTUAL",
+    });
+    assert.equal(issued.cardConfig, PLIANT_VIRTUAL_TRAVEL_CC);
+    assert.equal(issued.avertissement, null);
+    const post = calls.find((call) => call.method === "POST" && call.url.includes(`/cards/${HOLDER}`));
+    const body = post?.body as {
+      cardConfig?: string;
+      maxTransactionCount?: number;
+      limitRenewFrequency?: string;
+      transactionLimit?: { value: number };
+      cardControls?: Record<string, unknown>;
+    };
+    assert.equal(body.cardConfig, PLIANT_VIRTUAL_TRAVEL_CC);
+    assert.equal(body.maxTransactionCount, 3);
+    assert.equal(body.limitRenewFrequency, "TOTAL");
+    assert.equal(body.transactionLimit?.value, 150000);
+    assert.equal(Object.hasOwn(body, "type"), false);
+    assert.equal(Object.values(body.cardControls || {}).every((value) => value == null), true);
+
+    resetPliantAvailableCardsCache();
+    calls.length = 0;
+    const plain = await issuePliantCard(HOLDER, {
+      organizationId: ORG,
+      cardConfig: "PLIANT_SINGLE_USE",
+      limit: { value: 1000, currency: "EUR" },
+    });
+    assert.equal(plain.cardConfig, PLIANT_TRAVEL_PURCHASING_VIRTUAL_VISA_300_N3D);
+    const defaults = calls.filter((call) => call.method === "POST" && call.url.includes(`/cards/${HOLDER}`));
+    assert.equal(JSON.stringify(defaults).includes(PLIANT_VIRTUAL_TRAVEL_CC), false);
+
+    install("issue-travel");
+    resetPliantAvailableCardsCache();
+    await assert.rejects(
+      () =>
+        issuePliantCard(HOLDER, {
+          organizationId: ORG,
+          cardConfig: PLIANT_VIRTUAL_TRAVEL_CC,
+          limit: { value: 1000, currency: "EUR" },
+        }),
+      /Pliant : la carte Commercial Choice n’est pas disponible sur ce compte\./
+    );
+    const refused = calls.filter((call) => call.method === "POST" && call.url.includes(`/cards/${HOLDER}`));
+    assert.equal(refused.length, 0);
   });
 
   test("une demande 3DS sans ce produit est refusée, rien n’est créé", async () => {

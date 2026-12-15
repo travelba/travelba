@@ -8,9 +8,12 @@ import {
   PLIANT_TRAVEL_PURCHASING_VIRTUAL_VISA_300_N3D,
   PLIANT_VIRTUAL,
   PLIANT_VIRTUAL_TRAVEL,
+  PLIANT_VIRTUAL_TRAVEL_CC,
+  parsePliantCardProduct,
   pliantCardForTransactionCount,
   pliantConfigIsTravel,
   pliantConfigIsTravel3ds,
+  pliantRequestedCardConfig,
   pliantControlsAreOpen,
   pliantIssuePayload,
 } from "./pliant-controls";
@@ -216,23 +219,51 @@ test("une carte voyage envoie le nombre, le plafond total, et aucun contrôle", 
   assert.deepEqual(several.transactionLimit, several.limit);
   assert.equal(several.cardControls.merchants, null);
   assert.throws(
-    () => pliantIssuePayload({ limit: { value: 100, currency: "EUR" } }, { organizationId: "org", cardConfig: "PLIANT_VIRTUAL_TRAVEL_CC" }),
-    /Commercial Choice/
-  );
-  assert.throws(
     () => pliantIssuePayload({ limit: { value: 100, currency: "EUR" } }, { organizationId: "org", cardConfig: "PLIANT_VIRTUAL_TRAVEL_CC_150" }),
     /Commercial Choice/
   );
+});
+
+test("Commercial Choice explicite a le même corps qu’une carte voyage, les autres _CC sont refusées", () => {
+  const issued = pliantIssuePayload(
+    {
+      label: "Hôtel",
+      type: "VIRTUAL",
+      limit: { value: 150000, currency: "EUR" },
+      transactionLimit: { value: 40000, currency: "EUR" },
+      maxTransactionCount: 3,
+      cardControls: { merchants: { type: "MID", restriction: "ALLOWED", values: ["1"] } },
+    },
+    { organizationId: "org", cardConfig: PLIANT_VIRTUAL_TRAVEL_CC }
+  );
+  assert.equal(issued.cardConfig, PLIANT_VIRTUAL_TRAVEL_CC);
+  assert.equal(issued.maxTransactionCount, 3);
+  assert.equal(issued.limitRenewFrequency, "TOTAL");
+  assert.deepEqual(issued.transactionLimit, { value: 150000, currency: "EUR" });
+  assert.equal(Object.hasOwn(issued, "type"), false);
+  assert.deepEqual(issued.cardControls, emptyPliantCardControls());
+  const empty = parsePliantCardProduct(undefined);
+  assert.equal(empty.ok && empty.product, "travel_3");
+  const named = parsePliantCardProduct("commercial_choice");
+  assert.equal(named.ok && named.product, "commercial_choice");
+  assert.equal(parsePliantCardProduct("2").ok, false);
+  const chosen = pliantRequestedCardConfig("commercial_choice", false);
+  assert.equal(chosen.ok && chosen.cardConfig, PLIANT_VIRTUAL_TRAVEL_CC);
+  assert.equal(pliantRequestedCardConfig("commercial_choice", true).ok, false);
+  const plain = pliantRequestedCardConfig("travel_3", false);
+  assert.equal(plain.ok && plain.cardConfig, null);
 });
 
 test("Visa Travel sans 3DS est le produit voyage, le 3DS frictionless est l’autre nom", () => {
   assert.equal(pliantConfigIsTravel(PLIANT_TRAVEL_PURCHASING_VIRTUAL_VISA_300_N3D), true);
   assert.equal(pliantConfigIsTravel(PLIANT_TRAVEL_PURCHASING_VIRTUAL_VISA_300), true);
   assert.equal(pliantConfigIsTravel(PLIANT_VIRTUAL_TRAVEL), true);
+  assert.equal(pliantConfigIsTravel(PLIANT_VIRTUAL_TRAVEL_CC), true);
+  assert.equal(pliantConfigIsTravel("PLIANT_VIRTUAL_TRAVEL_CC_150"), false);
   assert.equal(pliantConfigIsTravel3ds(PLIANT_TRAVEL_PURCHASING_VIRTUAL_VISA_300), true);
   assert.equal(pliantConfigIsTravel3ds(PLIANT_TRAVEL_PURCHASING_VIRTUAL_VISA_300_N3D), false);
   assert.equal(pliantConfigIsTravel3ds(PLIANT_VIRTUAL_TRAVEL), false);
-  assert.equal(pliantConfigIsTravel("PLIANT_VIRTUAL_TRAVEL_CC"), false);
+  assert.equal(pliantConfigIsTravel3ds(PLIANT_VIRTUAL_TRAVEL_CC), false);
   assert.equal(pliantConfigIsTravel3ds("PLIANT_TRAVEL_PURCHASING_VIRTUAL_VISA_300_CC"), false);
 
   const issued = pliantIssuePayload(

@@ -53,6 +53,7 @@ import {
 } from "@/lib/crm/carnet";
 import { flightLegLine, roundTripPriceLabel } from "@/lib/crm/flight-roundtrip";
 import { journeyDurationLine } from "@/lib/crm/journey-duration";
+import { legScheduleLine } from "@/lib/crm/leg-schedule";
 import { statedTicketCount } from "@/lib/crm/item-match";
 import { completeFlightRoutes } from "@/lib/crm/flight-route";
 import {
@@ -176,8 +177,11 @@ function CardBody({
   const iata = flightIata(item);
   const cities = flightCities(item);
   const flightTitle = item.kind === "flight" || item.kind === "rail" ? flightCardTitle(item) : "";
+  const flightSchedule =
+    item.kind === "flight" || item.kind === "rail" ? legScheduleLine(item) : "";
   const flightSubtitle =
-    item.kind === "flight" || item.kind === "rail" ? flightCardSubtitle(item) : "";
+    flightSchedule || (item.kind === "flight" || item.kind === "rail" ? flightCardSubtitle(item) : "");
+  const returnSchedule = returnLeg ? legScheduleLine(returnLeg) : "";
   const tickets = statedTicketCount(item) ?? 0;
   const vipLeg = item.kind === "accueil_vip" ? accueilVipLegOnDay(item, day) : null;
   const vipTitle = item.kind === "accueil_vip" ? accueilVipDayTitle(item, day || "") : "";
@@ -200,7 +204,9 @@ function CardBody({
   const watchLine = item.kind === "flight" ? flightWatchBadge(item, new Date(), checkinStatus) : "";
   const returnWatch =
     returnLeg && item.kind === "flight" ? flightWatchBadge(returnLeg, new Date(), returnCheckinStatus) : "";
-  const returnWhere = returnLeg ? placeLine(flightTerminal(returnLeg), flightGate(returnLeg)) : "";
+  const returnWhere = returnLeg
+    ? placeLine(returnSchedule ? "" : flightTerminal(returnLeg), flightGate(returnLeg))
+    : "";
   const cabin = detailStr(item, "cabin");
   const airline = detailStr(item, "airline") || item.supplier || "";
   const city = detailStr(item, "city");
@@ -248,13 +254,15 @@ function CardBody({
           {seat ? <p>Siège {seat}</p> : null}
           {gate ? <p>Porte {gate}</p> : null}
           {terminal ? <p>Terminal {terminal}</p> : null}
-          {returnLeg ? (
-            <>
-              <p className="pt-1 text-xs font-semibold uppercase tracking-wide text-muted">Retour</p>
-              <p>{flightLegLine(returnLeg)}</p>
-              {flightCardSubtitle(returnLeg) ? <p>{flightCardSubtitle(returnLeg)}</p> : null}
-            </>
-          ) : null}
+              {returnLeg ? (
+                <>
+                  <p className="pt-1 text-xs font-semibold uppercase tracking-wide text-muted">Retour</p>
+                  <p>{flightLegLine(returnLeg)}</p>
+                  {returnSchedule || flightCardSubtitle(returnLeg) ? (
+                    <p>{returnSchedule || flightCardSubtitle(returnLeg)}</p>
+                  ) : null}
+                </>
+              ) : null}
         </>
       ) : null}
       {item.kind === "hotel" ? (
@@ -391,8 +399,8 @@ function CardBody({
               : item.kind === "hotel"
                 ? hotelKicker
                 : visibleServiceCopy(BOOKING_ITEM_LABELS[item.kind as BookingItemKind] || item.kind)}
-            {!carFace && item.kind !== "hotel" && clock ? ` · ${clock}` : ""}
-            {!carFace && endClock && item.kind !== "hotel" ? ` → ${endClock}` : ""}
+            {!carFace && item.kind !== "hotel" && item.kind !== "flight" && item.kind !== "rail" && clock ? ` · ${clock}` : ""}
+            {!carFace && endClock && item.kind !== "hotel" && item.kind !== "flight" && item.kind !== "rail" ? ` → ${endClock}` : ""}
             {returnLeg ? " · aller-retour" : ""}
             {item.kind === "flight" && tickets > 1 ? ` · ${tickets} billets` : ""}
             {watchLine && watchLine !== BOARDING_PASSES_READY_LABEL ? ` · ${watchLine}` : ""}
@@ -416,10 +424,13 @@ function CardBody({
               {returnLeg ? (
                 <p className="break-words text-xs leading-snug text-muted">Retour · {flightLegLine(returnLeg)}</p>
               ) : null}
+              {returnSchedule ? (
+                <p className="break-words text-xs leading-snug text-muted">{returnSchedule}</p>
+              ) : null}
               {ticketTravelers.length ? <TravelerChips people={ticketTravelers} /> : null}
-              {item.kind === "flight" && (terminal || gate) ? (
+              {item.kind === "flight" && (flightSchedule ? gate : terminal || gate) ? (
                 <p className="break-words text-xs font-semibold leading-snug text-[var(--admin-navy)]">
-                  {placeLine(terminal, gate)}
+                  {placeLine(flightSchedule ? "" : terminal, gate)}
                 </p>
               ) : null}
               {returnLeg && (returnWhere || (returnWatch && returnWatch !== BOARDING_PASSES_READY_LABEL)) ? (

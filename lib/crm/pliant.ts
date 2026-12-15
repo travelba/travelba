@@ -15,7 +15,9 @@ import { pliantOtpToken, pliantPciWidgetUrl } from "./pliant-pci";
 import {
   emptyPliantCardControls,
   PLIANT_SINGLE_USE,
+  PLIANT_COMMERCIAL_CHOICE_UNAVAILABLE,
   PLIANT_TRAVEL_WARNING,
+  pliantConfigIsExplicitCommercialChoice,
   pliantConfigIsSingleUse,
   pliantConfigIsTravel,
   pliantConfigIsTravel3ds,
@@ -325,11 +327,13 @@ async function resolvePliantIssue(preferred: { organizationId: string; cardholde
   const cardConfig = configs ? pickTravelConfig(preferred.cardConfig, configs) : preferred.cardConfig;
   if (!cardConfig) {
     throw new Error(
-      pliantConfigIsTravel3ds(preferred.cardConfig)
-        ? "Pliant : la carte 3DS frictionless n’est pas disponible sur ce compte."
-        : pliantConfigIsSingleUse(preferred.cardConfig)
-          ? "Pliant : la carte à usage unique n’est pas disponible sur ce compte."
-          : "Pliant : la configuration de carte est introuvable."
+      pliantConfigIsExplicitCommercialChoice(preferred.cardConfig)
+        ? PLIANT_COMMERCIAL_CHOICE_UNAVAILABLE
+        : pliantConfigIsTravel3ds(preferred.cardConfig)
+          ? "Pliant : la carte 3DS frictionless n’est pas disponible sur ce compte."
+          : pliantConfigIsSingleUse(preferred.cardConfig)
+            ? "Pliant : la carte à usage unique n’est pas disponible sur ce compte."
+            : "Pliant : la configuration de carte est introuvable."
     );
   }
   const avertissement = configs && !pliantConfigIsTravel(cardConfig) ? PLIANT_TRAVEL_WARNING : null;

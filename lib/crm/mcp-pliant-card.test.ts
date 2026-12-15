@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { parisIsoDate } from "./hotel-arrival";
-import { PLIANT_TRAVEL_PURCHASING_VIRTUAL_VISA_300 } from "./pliant-controls";
+import { PLIANT_COMMERCIAL_CHOICE_NO_3DS, PLIANT_TRAVEL_PURCHASING_VIRTUAL_VISA_300, PLIANT_VIRTUAL_TRAVEL_CC } from "./pliant-controls";
 import { bookingCardValidity } from "./manual-stay-card";
 import { runWithMcpAccess } from "./mcp-auth";
 import { blockPliantCard, createPliantCard, readPliantCard, type CardDeps } from "./mcp-pliant-card";
@@ -826,6 +826,45 @@ test("trois_ds demande le 3DS frictionless, sans config _CC", async () => {
   assert.equal(fallback.card_config, "PLIANT_SINGLE_USE");
   assert.equal(JSON.stringify(plain.issued).includes("_CC"), false);
   assert.equal(JSON.stringify(plain.issued).includes(PLIANT_TRAVEL_PURCHASING_VIRTUAL_VISA_300), false);
+});
+
+test("commercial_choice demande PLIANT_VIRTUAL_TRAVEL_CC, sans repli ni 3DS", async () => {
+  const state = baseState();
+  const value = await runWithMcpAccess(CARDS, () =>
+    createPliantCard(
+      { reference: "TB-2026-0082", nom: "Hôtel", plafond: "80", transactions: 3, produit: "commercial_choice" },
+      fakeAdmin(state),
+      deps(state)
+    )
+  );
+  if (!("cree" in value) || !value.cree) assert.fail("carte non créée");
+  assert.equal(value.card_config, PLIANT_VIRTUAL_TRAVEL_CC);
+  const body = state.issued[0] as { cardConfig: string; maxTransactionCount?: number; limit?: { currency: string } };
+  assert.equal(body.cardConfig, PLIANT_VIRTUAL_TRAVEL_CC);
+  assert.equal(body.maxTransactionCount, 3);
+  assert.equal(body.limit?.currency, "EUR");
+
+  const mixed = baseState();
+  const refused = await runWithMcpAccess(CARDS, () =>
+    createPliantCard(
+      { reference: "TB-2026-0082", nom: "Ryanair", plafond: "80", produit: "commercial_choice", trois_ds: true },
+      fakeAdmin(mixed),
+      deps(mixed)
+    )
+  );
+  assert.equal("message" in refused && refused.message, PLIANT_COMMERCIAL_CHOICE_NO_3DS);
+  assert.equal(mixed.issued.length, 0);
+
+  const unknown = baseState();
+  const bad = await runWithMcpAccess(CARDS, () =>
+    createPliantCard(
+      { reference: "TB-2026-0082", nom: "Hôtel", plafond: "80", produit: "visa_200" },
+      fakeAdmin(unknown),
+      deps(unknown)
+    )
+  );
+  assert.equal("message" in bad && typeof bad.message === "string" && bad.message.includes("travel_3"), true);
+  assert.equal(unknown.issued.length, 0);
 });
 
 test("creer_carte_pliant renvoie le cardConfig réellement émis", async () => {

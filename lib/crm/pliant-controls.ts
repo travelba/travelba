@@ -43,6 +43,19 @@ export const PLIANT_TRAVEL_PURCHASING_VIRTUAL_VISA_300_N3D = "PLIANT_TRAVEL_PURC
  */
 export const PLIANT_TRAVEL_PURCHASING_VIRTUAL_VISA_300 = "PLIANT_TRAVEL_PURCHASING_VIRTUAL_VISA_300";
 
+/**
+ * Visa Commercial Choice Travel. Seule config `_CC` autorisée, et seulement
+ * si l’appelant la demande (`commercial_choice`). Le catalogue du compte la
+ * décrit sans 3DS. Aucun repli ne la choisit. Les autres noms `_CC` restent refusés.
+ */
+export const PLIANT_VIRTUAL_TRAVEL_CC = "PLIANT_VIRTUAL_TRAVEL_CC";
+
+export const PLIANT_COMMERCIAL_CHOICE_UNAVAILABLE =
+  "Pliant : la carte Commercial Choice n’est pas disponible sur ce compte.";
+
+export const PLIANT_COMMERCIAL_CHOICE_NO_3DS =
+  "La carte Commercial Choice n’utilise pas le 3DS. Choisissez Visa Travel 3 % pour un commerçant qui l’exige.";
+
 /** Repli lisible quand le compte n’a pas les cartes voyage. */
 export const PLIANT_TRAVEL_WARNING = "Cartes voyage non activées sur le compte Pliant : 3DS possible.";
 
@@ -59,15 +72,17 @@ export function pliantConfigIsSingleUse(cardConfig: string) {
 }
 
 /**
- * Carte voyage : Visa Travel sans 3DS, 3DS frictionless, ou l’ancienne `PLIANT_VIRTUAL_TRAVEL`.
- * Pas une Commercial Choice. Le nom `_N3D` n’est pas la variante 3DS.
+ * Carte voyage : Visa Travel sans 3DS, 3DS frictionless, l’ancienne `PLIANT_VIRTUAL_TRAVEL`,
+ * ou Commercial Choice quand elle a été demandée. Le nom `_N3D` n’est pas la variante 3DS.
+ * Les autres configs `_CC` ne sont pas des cartes voyage.
  */
 export function pliantConfigIsTravel(cardConfig: string) {
   const name = cardConfig.trim();
   return (
     name === PLIANT_TRAVEL_PURCHASING_VIRTUAL_VISA_300_N3D ||
     name === PLIANT_TRAVEL_PURCHASING_VIRTUAL_VISA_300 ||
-    name === PLIANT_VIRTUAL_TRAVEL
+    name === PLIANT_VIRTUAL_TRAVEL ||
+    name === PLIANT_VIRTUAL_TRAVEL_CC
   );
 }
 
@@ -76,9 +91,42 @@ export function pliantConfigIsTravel3ds(cardConfig: string) {
   return cardConfig.trim() === PLIANT_TRAVEL_PURCHASING_VIRTUAL_VISA_300;
 }
 
-/** `PLIANT_VIRTUAL_TRAVEL_CC` et `PLIANT_VIRTUAL_TRAVEL_CC_150` : jamais émises. */
+/** Vrai pour toute config `_CC`, y compris celle qu’on peut demander explicitement. */
 export function pliantConfigIsCommercialChoice(cardConfig: string) {
   return /_CC(?:_|$)/i.test(cardConfig.trim());
+}
+
+/** Seul nom `_CC` qu’un appel explicite peut émettre. */
+export function pliantConfigIsExplicitCommercialChoice(cardConfig: string) {
+  return cardConfig.trim() === PLIANT_VIRTUAL_TRAVEL_CC;
+}
+
+export type PliantCardProduct = "travel_3" | "commercial_choice";
+
+/** `travel_3` si le champ est vide. Toute autre valeur est refusée. */
+export function parsePliantCardProduct(value: unknown): { ok: true; product: PliantCardProduct } | { ok: false } {
+  if (value == null || value === "") return { ok: true, product: "travel_3" };
+  if (typeof value !== "string") return { ok: false };
+  const text = value.trim();
+  if (!text || text === "travel_3") return { ok: true, product: "travel_3" };
+  if (text === "commercial_choice") return { ok: true, product: "commercial_choice" };
+  return { ok: false };
+}
+
+/**
+ * Config à poser sur le corps, ou null pour laisser le défaut Visa Travel 3 %.
+ * Commercial Choice n’a pas de variante 3DS : la combiner avec `trois_ds` est refusé.
+ */
+export function pliantRequestedCardConfig(
+  product: PliantCardProduct,
+  troisDs: boolean
+): { ok: true; cardConfig: string | null } | { ok: false; message: string } {
+  if (product === "commercial_choice") {
+    if (troisDs) return { ok: false, message: PLIANT_COMMERCIAL_CHOICE_NO_3DS };
+    return { ok: true, cardConfig: PLIANT_VIRTUAL_TRAVEL_CC };
+  }
+  if (troisDs) return { ok: true, cardConfig: PLIANT_TRAVEL_PURCHASING_VIRTUAL_VISA_300 };
+  return { ok: true, cardConfig: null };
 }
 
 /** Contrôles vidés. L’API Pliant supprime un contrôle absent ou nul (`nullable`). */
@@ -183,7 +231,7 @@ export function pliantIssuePayload(
   raw: Record<string, unknown>,
   resolved: { organizationId: string; cardConfig: string }
 ) {
-  if (pliantConfigIsCommercialChoice(resolved.cardConfig)) {
+  if (pliantConfigIsCommercialChoice(resolved.cardConfig) && !pliantConfigIsExplicitCommercialChoice(resolved.cardConfig)) {
     throw new Error("Pliant : une configuration Commercial Choice n’est pas utilisée.");
   }
   const rest = { ...raw };

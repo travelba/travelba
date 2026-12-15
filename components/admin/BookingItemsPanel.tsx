@@ -39,6 +39,7 @@ import {
 } from "@/lib/crm/carnet";
 import { flightCountsInStay } from "@/lib/crm/bookings";
 import { journeyDurationLine } from "@/lib/crm/journey-duration";
+import { legScheduleLine } from "@/lib/crm/leg-schedule";
 import { cardPriceError, readCardPriceMode, withCardPriceMode, type StayPriceMode } from "@/lib/crm/card-price";
 import { visibleEmailDuplicates } from "@/lib/crm/le-mail-reconcile";
 import { bookingStepAnchor } from "@/lib/crm/booking-tabs";
@@ -260,7 +261,7 @@ function readingLine(item: CrmBookingItem) {
     const to = detailText(item, "city_to");
     return from && to ? `${from} → ${to}` : from || to;
   }
-  if (item.kind === "flight" || item.kind === "rail") return flightCardSubtitle(item);
+  if (item.kind === "flight" || item.kind === "rail") return legScheduleLine(item) || flightCardSubtitle(item);
   if (item.kind === "hotel") return hotelCityLine(item);
   if (item.kind === "accueil_vip") return accueilVipQuietLine(item);
   return itemClock(item.start_at);
