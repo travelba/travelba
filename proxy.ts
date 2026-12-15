@@ -155,6 +155,15 @@ async function route(request: NextRequest) {
     return response;
   }
 
+  // Voyage partagé, tel que le client le voit : public, sans session, hors i18n. Le jeton est vérifié par la page.
+  if (path === "/voyage" || path.startsWith("/voyage/")) {
+    const response = NextResponse.next();
+    response.headers.set("X-Robots-Tag", "noindex, nofollow");
+    response.headers.set("Cache-Control", "private, no-store");
+    response.headers.set("Referrer-Policy", "no-referrer");
+    return response;
+  }
+
   // Lien carte envoyé à l’hôtel (B-04) : public, sans session, hors i18n.
   if (path === "/k" || path.startsWith("/k/")) {
     return NextResponse.next();

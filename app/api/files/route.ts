@@ -12,6 +12,8 @@ import { customerPathScope, isAgencyCardPath, isInlineSafeFile, isSafeCrmPath } 
 import { rasterPdfPages } from "@/lib/crm/pdf-raster";
 import { isTripShareCode } from "@/lib/crm/trip-share";
 import { sharePathAllowed } from "@/lib/crm/trip-share-load";
+import { isVoyageShareToken } from "@/lib/crm/voyage-share";
+import { voyageFileAllowed } from "@/lib/crm/voyage-share-load";
 import { clientHidesPrices, isClientInvoiceDocument, isClientMoneyFile } from "@/lib/crm/client-price-privacy";
 import { applyClientBookingScope, payerMayReadBilledInvoice } from "@/lib/crm/company-role";
 import { clientBookingScope } from "@/lib/crm/company-peers";
@@ -182,6 +184,10 @@ export async function GET(request: Request) {
   }
 
   const partage = url.searchParams.get("partage");
+  if (partage && isVoyageShareToken(partage)) {
+    if (await voyageFileAllowed(partage, path)) return sendCrmFile(path, url, request);
+    return jsonError("Document introuvable", 404);
+  }
   if (partage && isTripShareCode(partage) && (await sharePathAllowed(partage, path))) {
     return sendCrmFile(path, url, request);
   }
