@@ -47,6 +47,7 @@ import { clientLedgerAdminHref, loadClientLedger } from "@/lib/crm/client-ledger
 import { twinsForCustomers, type TwinPerson } from "@/lib/crm/customer-twins";
 import { ledgerTravelerLabel } from "@/lib/crm/ledger-travelers";
 import { loyaltyLines, type LoyaltyMap } from "@/lib/crm/loyalty";
+import { clientDossierPublicLines, loadClientDossierLinks } from "@/lib/crm/client-dossiers";
 import {
   countDossiersByCustomer,
   CUSTOMER_LIST_SELECT,
@@ -208,15 +209,24 @@ async function withDossierCounts(admin: SupabaseClient, rows: CustomerListRow[])
       acces_hotels: { ...hotelsVides },
     }));
   }
-  const { data, error } = await admin
-    .from("crm_bookings")
-    .select("customer_id")
-    .in(
-      "customer_id",
-      rows.map((row) => row.id)
-    );
-  if (error) logRead("dossiers", error);
-  const counts = countDossiersByCustomer((data || []) as { customer_id: string | null }[]);
+  const links = await loadClientDossierLinks(admin, rows).catch((error: unknown) => {
+    console.error("[mcp] dossiers", error instanceof Error ? error.message : "error");
+    return null;
+  });
+  let counts: Map<string, number>;
+  if (links) {
+    counts = new Map(rows.map((row) => [row.id, links.get(row.id)?.length || 0]));
+  } else {
+    const { data, error } = await admin
+      .from("crm_bookings")
+      .select("customer_id")
+      .in(
+        "customer_id",
+        rows.map((row) => row.id)
+      );
+    if (error) logRead("dossiers", error);
+    counts = countDossiersByCustomer((data || []) as { customer_id: string | null }[]);
+  }
   const listed = await attachTwins(
     admin,
     rows.map((row) => ({ ...customerLine(row), dossiers: counts.get(row.id) || 0 }))
@@ -777,6 +787,10 @@ export async function readFicheClient(input: { id?: string; q?: string }, admin 
     ? []
     : loyaltyLines((loyaltyRead.data || {}) as { loyalty?: LoyaltyMap | null; flying_blue?: string | null });
   const home = await admin.from("crm_customers").select("city").eq("id", customer.id).maybeSingle();
+  const dossiers = await loadClientDossierLinks(admin, [customer]).catch((error: unknown) => {
+    console.error("[mcp] dossiers", error instanceof Error ? error.message : "error");
+    return null;
+  });
   return {
     ...customerLine(customer),
     ville_domicile: home.error ? null : (home.data as { city?: string | null } | null)?.city || null,
@@ -791,6 +805,7 @@ export async function readFicheClient(input: { id?: string; q?: string }, admin 
     en_veille: customer.on_hold === true,
     encours: wallets,
     pieces_a_echeance: pieces.map((doc) => pieceLine(doc)),
+    dossiers: clientDossierPublicLines(dossiers?.get(customer.id) || []),
     compagnons: await companionsOfClient(admin, customer.id),
     jumeaux: (await twinsForCustomers(admin, [customer.id]).catch(() => new Map())).get(customer.id) || [],
     espace_client: portal?.espace_client || {
