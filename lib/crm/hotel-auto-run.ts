@@ -23,9 +23,10 @@ import {
   type HotelAutoSettings,
   type PliantChargeDebit,
 } from "./hotel-auto";
-import { hotelSendTooSoon } from "./hotel-desk";
+import { hotelSendTooSoon, hotelSignatoryName, signHotelLetter } from "./hotel-desk";
 import { formatArrivalAmount, hotelLanguage, linkRequestMail } from "./hotel-arrival";
 import { noteHotelChain } from "./hotel-activity-run";
+import type { HotelDeskMailPayload } from "./hotel-desk-mail";
 import { MYLER_COPY_ADDRESSES } from "./mail-reply";
 import { textContainsCardNumber } from "./pan";
 import { productionOnlySecret } from "./preview-secrets";
@@ -228,7 +229,10 @@ export async function sendAutonomousPayRequest(
     relanceCount: number;
     now: Date;
     littleEmperors?: boolean;
-    deliver?: (mail: { to: string; subject: string; text: string; cc?: string[] }) => Promise<boolean>;
+    /** Carte hôtel du dossier. Sans elle, la ligne d’arrivée est relue. */
+    itemId?: string;
+    /** Même enveloppe que le courrier manuel. Absent : Resend. */
+    mailer?: (payload: HotelDeskMailPayload) => Promise<void>;
   }
 ) {
   if (
@@ -255,6 +259,8 @@ export async function sendAutonomousPayRequest(
     return { sent: false, note };
   }
   const lang = hotelLanguage(input.country);
+  // Même signature que le bouton quand personne n’est connecté : pas de prénom, puis l’agence.
+  const signatory = hotelSignatoryName(null);
   const letter = linkRequestMail({
     lang,
     hotel: input.hotel,
@@ -265,19 +271,42 @@ export async function sendAutonomousPayRequest(
     guest: input.guest,
     relance: input.relance,
     charge: false,
+    signatory,
     littleEmperors: input.littleEmperors === true,
   });
-  if (textContainsCardNumber(`${letter.subject}\n${letter.text}`)) return { sent: false, note: "Le courrier a été refusé." };
-  if (!input.deliver) return { sent: false, note: "Aucun envoi n’est branché." };
+  const body = signHotelLetter(letter.text, signatory);
+  if (textContainsCardNumber(`${letter.subject}\n${body}`)) return { sent: false, note: "Le courrier a été refusé." };
   if (!mayDeliverHotelPayRequest({ to: target.to, live, testInbox: process.env.HOTEL_DIRECT_TEST_TO || null })) {
     return { sent: false, note: "Envoi bloqué hors boîte d’essai." };
   }
   const claimed = await claimArrivalRequest(admin, input);
   if (!claimed) return { sent: false, note: "Cette demande vient d’être envoyée." };
-  const cc = input.littleEmperors ? [...MYLER_COPY_ADDRESSES] : undefined;
-  const sent = await input.deliver({ to: target.to, subject: letter.subject, text: letter.text, cc }).catch(() => false);
-  if (!sent) {
+  const itemId = await resolveArrivalItemId(admin, input);
+  if (!itemId) {
     await releaseArrivalRequest(admin, input);
+    return { sent: false, note: "Aucun hôtel sur cette demande. Rien n’est envoyé." };
+  }
+  try {
+    await ensurePaymentLinkRequest(admin, { bookingId: input.bookingId, itemId });
+    const { sendHotelRequest } = await import("./hotel-desk-run");
+    await sendHotelRequest(admin as never, {
+      bookingId: input.bookingId,
+      itemId,
+      kind: "payment_link",
+      subject: letter.subject,
+      body,
+      recipients: [target.to],
+      cc: input.littleEmperors ? [...MYLER_COPY_ADDRESSES] : [],
+      cardChoice: null,
+      linkOnly: true,
+      origin: (process.env.NEXT_PUBLIC_SITE_URL || siteConfig.url).replace(/\/$/, ""),
+      staffId: null,
+      mailer: input.mailer,
+    });
+  } catch (error) {
+    await releaseArrivalRequest(admin, input);
+    const message = error instanceof Error ? error.message : "";
+    if (message.includes("envoyée")) return { sent: false, note: "Cette demande vient d’être envoyée." };
     return { sent: false, note: "L’envoi n’a pas abouti." };
   }
   await noteHotelChain(admin, input.bookingId, {
@@ -307,6 +336,44 @@ export async function sendAutonomousPayRequest(
     row_hash: "pending",
   });
   return { sent: true, note: target.redirected ? "Demande envoyée vers la boîte d’essai." : "Demande envoyée à l’hôtel." };
+}
+
+async function resolveArrivalItemId(admin: Admin, input: { arrivalId: string; itemId?: string }) {
+  const given = (input.itemId || "").trim();
+  if (given) return given;
+  const { data } = await admin.from("crm_hotel_arrivals").select("booking_item_id").eq("id", input.arrivalId).maybeSingle();
+  return ((data as { booking_item_id?: string | null } | null)?.booking_item_id || "").trim();
+}
+
+/** L’étape « Lien de paiement » du dossier, pour le même envoi que le bouton. Pas de prélèvement carte. */
+async function ensurePaymentLinkRequest(admin: Admin, input: { bookingId: string; itemId: string }) {
+  const found = await admin
+    .from("crm_hotel_requests")
+    .select("id")
+    .eq("booking_id", input.bookingId)
+    .eq("booking_item_id", input.itemId)
+    .eq("kind", "payment_link")
+    .maybeSingle();
+  const row = found.data as { id?: string } | null;
+  if (row?.id) return;
+  const inserted = await admin
+    .from("crm_hotel_requests")
+    .insert({
+      booking_id: input.bookingId,
+      booking_item_id: input.itemId,
+      kind: "payment_link",
+      status: "waiting",
+      recipients: [],
+      subject: "",
+      body: "",
+      card_choice: null,
+      due_on: null,
+    })
+    .select("id")
+    .maybeSingle();
+  if (!inserted.error && (inserted.data as { id?: string } | null)?.id) return;
+  if ((inserted.error as { code?: string } | null)?.code === "23505") return;
+  throw new Error("L’étape du courrier n’a pas été préparée.");
 }
 
 async function claimArrivalRequest(

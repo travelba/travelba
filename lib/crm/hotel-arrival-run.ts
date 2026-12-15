@@ -57,8 +57,8 @@ import { issuePliantCard, pliantConfigured, readPliantCardFace, setPliantCardLim
 import { PLIANT_SINGLE_USE } from "./pliant-controls";
 import { pliantReferenceRates } from "./visa-ecb";
 import { noteHotelChain } from "./hotel-activity-run";
-import { isAutonomousStay, mayDeliverHotelPayRequest, type HotelAutoSettings } from "./hotel-auto";
-import { deliverAgencyNotice, enqueueHotelCharge, loadHotelAutoSettings, sendAutonomousPayRequest } from "./hotel-auto-run";
+import { isAutonomousStay, type HotelAutoSettings } from "./hotel-auto";
+import { enqueueHotelCharge, loadHotelAutoSettings, sendAutonomousPayRequest } from "./hotel-auto-run";
 import { isActiveItem } from "./types";
 import type {
   CrmBookingItem,
@@ -83,7 +83,6 @@ export type ArrivalDeps = {
   setLimit?: (cardId: string, limit: { value: number; currency: string }, count: number | null) => Promise<void>;
   findReplies?: (emails: string[], sinceMs: number) => Promise<Reply[]>;
   auto?: HotelAutoSettings;
-  deliverPayRequest?: (mail: { to: string; subject: string; text: string; cc?: string[] }) => Promise<boolean>;
   /** Saute seulement la fenêtre de deux jours ouvrés. Les autres gardes restent. */
   forceRequest?: boolean;
   /** Rempli par l’étape traitée : un courrier parti, ou le motif du refus. */
@@ -778,22 +777,9 @@ function noteArrivalOutcome(deps: ArrivalDeps, sent: boolean, motif: string | nu
   if (!deps.outcome.sent) deps.outcome.motif = motif;
 }
 
-/** Même envoi que le cron : boîte d’essai, ou l’hôtel si HOTEL_AUTO_PAY_LIVE=1. */
+/** Dépendances du cron. La demande de lien part par le même courrier que le bouton. */
 export function liveHotelArrivalDeps(): ArrivalDeps {
-  return {
-    deliverPayRequest: async (mail) => {
-      if (
-        !mayDeliverHotelPayRequest({
-          to: mail.to,
-          live: process.env.HOTEL_AUTO_PAY_LIVE === "1",
-          testInbox: process.env.HOTEL_DIRECT_TEST_TO || null,
-        })
-      ) {
-        return false;
-      }
-      return deliverAgencyNotice(mail);
-    },
-  };
+  return {};
 }
 
 export async function runHotelArrivals(admin: Admin, deps: ArrivalDeps = {}, onlyItemId?: string) {
@@ -1105,7 +1091,7 @@ async function stepArrival(input: {
         relanceCount: row.relance_count || 0,
         now: input.now,
         littleEmperors: bookedViaLittleEmperors(input.item),
-        deliver: input.deps.deliverPayRequest,
+        itemId: input.item.id,
       });
       if (!result.sent) {
         await save(input.admin, row.id, { task_open: true, task_note: result.note });

@@ -95,10 +95,9 @@ import {
   type ThreadParty,
 } from "./mail-reply";
 import { rememberSentMail } from "./sent-mail";
-import { agencyCopyCc, tokenMailCc } from "./outbound-mail";
+import { hotelDeskSendPayload, type HotelDeskMailPayload } from "./hotel-desk-mail";
 import { cardLinkExpiresAt, cardLinkNote, redactCardLinks } from "./card-link";
 import { createCardLink, settleCardLinks } from "./card-link-run";
-import { siteConfig } from "../site";
 import type {
   CrmBookingItem,
   CrmBookingTraveler,
@@ -1138,6 +1137,10 @@ export async function sendHotelRequest(
     origin: string;
     /** Agent qui envoie : auteur du lien carte. */
     staffId?: string | null;
+    /** Demande de lien seule : pas de lien carte, le choix déjà enregistré reste. */
+    linkOnly?: boolean;
+    /** Même enveloppe que Resend. Absent : l’envoi part. Présent : aucun appel réseau. */
+    mailer?: (payload: HotelDeskMailPayload) => Promise<void>;
   }
 ) {
   if (containsCardNumber(input.body) || containsCardNumber(input.subject)) {
@@ -1159,7 +1162,8 @@ export async function sendHotelRequest(
   // La carte ne part jamais en pièce jointe (B-04). Le lien /k/CODE seulement si la garantie est cochée.
   let cardLinkId: string | null = null;
   const attachments: { filename: string; content: Buffer }[] = [];
-  const chargePayment = input.kind === "payment_link" && (input.cardChoice || row.card_choice) === "pliant";
+  const chargePayment =
+    !input.linkOnly && input.kind === "payment_link" && (input.cardChoice || row.card_choice) === "pliant";
   const guarantee = input.kind === "precheckin" && storedCardChoice("precheckin", input.cardChoice) === "pliant";
   if (input.kind === "precheckin") {
     const pieceIds = input.identityDocumentIds ?? (row.identity_picked ? row.identity_document_ids || [] : null);
@@ -1199,14 +1203,17 @@ export async function sendHotelRequest(
       : letter;
   if (!(await claimHotelSend(admin, row))) throw new Error("Cette demande vient d’être envoyée.");
   try {
-    await deliverHotelMail({
-      to,
-      cc: copy,
-      subject,
-      text,
-      attachments,
-      carriesCardLink: Boolean(cardLinkId),
-    });
+    await deliverHotelMail(
+      {
+        to,
+        cc: copy,
+        subject,
+        text,
+        attachments,
+        carriesCardLink: Boolean(cardLinkId),
+      },
+      input.mailer
+    );
   } catch (error) {
     await releaseHotelSend(admin, row.id);
     if (cardLinkId) await settleCardLinks(admin, { linkId: cardLinkId, requestId: row.id, sent: false });
@@ -1224,7 +1231,9 @@ export async function sendHotelRequest(
       card_choice:
         input.kind === "precheckin"
           ? storedCardChoice("precheckin", input.cardChoice)
-          : storedCardChoice(input.kind, input.cardChoice || row.card_choice),
+          : input.linkOnly
+            ? row.card_choice
+            : storedCardChoice(input.kind, input.cardChoice || row.card_choice),
       ...(input.kind === "precheckin" && input.identityDocumentIds
         ? { identity_document_ids: input.identityDocumentIds, identity_picked: true, attach_passports: input.identityDocumentIds.length > 0 }
         : {}),
@@ -2142,29 +2151,37 @@ async function addressWithAppearedContacts(
   return { to, cc };
 }
 
-async function deliverHotelMail(mail: {
-  to: string[];
-  cc?: string[];
-  subject: string;
-  text: string;
-  attachments: { filename: string; content: Buffer }[];
-  /** Le courrier porte un lien carte : jamais en copie de la boîte partagée de l’agence. */
-  carriesCardLink?: boolean;
-  /** In-Reply-To et References, pour répondre à un message précis. */
-  headers?: Record<string, string>;
-}) {
+async function deliverHotelMail(
+  mail: {
+    to: string[];
+    cc?: string[];
+    subject: string;
+    text: string;
+    attachments: { filename: string; content: Buffer }[];
+    /** Le courrier porte un lien carte : jamais en copie de la boîte partagée de l’agence. */
+    carriesCardLink?: boolean;
+    /** In-Reply-To et References, pour répondre à un message précis. */
+    headers?: Record<string, string>;
+  },
+  mailer?: (payload: HotelDeskMailPayload) => Promise<void>
+) {
+  const payload = hotelDeskSendPayload(mail);
+  if (mailer) {
+    await mailer(payload);
+    return;
+  }
   const apiKey = process.env.RESEND_API_KEY;
   if (!apiKey) throw new Error("L'envoi n'est pas configuré.");
   const resend = new Resend(apiKey);
   const { data, error } = await resend.emails.send({
-    from: `${siteConfig.name} <${HOTEL_DESK_FROM}>`,
-    to: mail.to,
-    cc: mail.carriesCardLink ? tokenMailCc(mail.cc) : agencyCopyCc(mail.to, mail.cc),
-    subject: mail.subject,
-    text: mail.text,
-    replyTo: HOTEL_DESK_FROM,
-    headers: mail.headers,
-    attachments: mail.attachments.map((file) => ({ filename: file.filename, content: file.content })),
+    from: payload.from,
+    to: payload.to,
+    cc: payload.cc,
+    subject: payload.subject,
+    text: payload.text,
+    replyTo: payload.replyTo,
+    headers: payload.headers,
+    attachments: payload.attachments.map((file) => ({ filename: file.filename, content: file.content })),
   });
   if (error) throw new Error("L'envoi du mail a échoué.");
   await rememberSentMail({ subject: mail.subject, resendId: data?.id, source: "hotel-desk" });
