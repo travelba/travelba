@@ -1,6 +1,7 @@
 "use client";
 
 import { FormEvent, KeyboardEvent, Suspense, useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { AnchoredMenu } from "@/components/admin/AnchoredMenu";
 import { DeferredHotels, DeferredLedger, DeferredSlice, type DeferredLedgerValue } from "@/components/admin/BookingDeferred";
 import { SpouseTravelWhatsapp } from "@/components/admin/SpouseTravelWhatsapp";
 import { Mb3mFicheAction } from "@/components/admin/Mb3mFicheAction";
@@ -1544,27 +1545,16 @@ export function BookingEditor({
         {showButton}
       </>
     ) : null;
-  const moreButton = (
-    <button
-      type="button"
-      aria-expanded={more}
-      aria-label="Autres actions du dossier"
-      onClick={() => setMore((open) => !open)}
-      className="admin-tap inline-flex h-11 w-11 items-center justify-center rounded-full border border-[var(--border)] bg-white text-sm font-bold text-[var(--admin-navy)] lg:h-10 lg:w-10"
-    >
-      …
-    </button>
-  );
   const stateChip = (
     <p className="inline-flex items-center gap-2 rounded-full bg-[var(--admin-peach)] px-3 py-1 text-sm font-semibold text-[var(--admin-navy)]">
       <span className="h-2 w-2 rounded-full bg-[var(--admin-gold)]" />
       {staffStayLabel(booking)}
     </p>
   );
-  const menuItem = "admin-tap block w-full rounded-lg px-3 py-2 text-left text-sm font-semibold text-[var(--admin-navy)] disabled:opacity-50";
+  const menuItem = "admin-tap block w-full whitespace-normal break-words rounded-lg px-3 py-2 text-left text-sm font-semibold text-[var(--admin-navy)] disabled:opacity-50";
   const dossierLabel = `${booking.reference} — ${titleEdit.value.trim() || booking.title}`;
   const moreMenu = (
-    <div className="w-64 rounded-2xl border border-[var(--border)] bg-white p-1.5">
+    <div className="w-full min-w-0 max-w-[calc(100vw-16px)] rounded-2xl border border-[var(--border)] bg-white p-1.5">
       {hasFlight ? (
         <button
           type="button"
@@ -1663,10 +1653,9 @@ export function BookingEditor({
     </div>
   );
   const dossierMenu = (open: boolean) => (
-    <div className="relative" data-dossier-menu>
-      {moreButton}
-      {open ? <div className="absolute right-0 z-30 mt-2">{moreMenu}</div> : null}
-    </div>
+    <AnchoredMenu open={open} onToggle={() => setMore((value) => !value)}>
+      {moreMenu}
+    </AnchoredMenu>
   );
 
   return (
