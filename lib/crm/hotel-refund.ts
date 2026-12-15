@@ -5,12 +5,13 @@
  */
 
 import { addIsoDays } from "./dates";
-import { cardLast4Only } from "./hotel-auto";
 import { formatArrivalAmount, formatStayDate, hotelLetterSubject, hotelMailFrame, isBusinessDay } from "./hotel-arrival";
-import { MYLER_COPY_ADDRESSES } from "./mail-reply";
 import { redactPaymentUrlsInText } from "./payment-url";
 import { textContainsCardNumber } from "./pan";
 import { scrubPliantLog } from "./pliant-tx";
+
+/** Mêmes adresses que `MYLER_COPY_ADDRESSES`. Pas d’import de `mail-reply` : il ramène le bureau hôtel. */
+const REFUND_COPY = ["myler.bookings@littleemperors.com", "myler.reservations@littleemperors.com"] as const;
 
 export const REFUND_FOLLOW_UP_CAP = 6;
 
@@ -78,7 +79,7 @@ export function refundHoldsCard(status: HotelRefundStatus) {
 }
 
 export function refundCopyAddresses(littleEmperors: boolean) {
-  return littleEmperors ? [...MYLER_COPY_ADDRESSES] : [];
+  return littleEmperors ? [...REFUND_COPY] : [];
 }
 
 /** Référence courte. Une URL, un jeton ou un numéro de carte ne passe pas. */
@@ -91,7 +92,9 @@ export function safeTransactionRef(value: string | null | undefined) {
 }
 
 export function safeCardLast4(value: string | null | undefined) {
-  return cardLast4Only(value);
+  const digits = (value || "").replace(/\D/g, "");
+  if (digits.length !== 4) return null;
+  return digits;
 }
 
 function money(cents: number, currency: string) {
