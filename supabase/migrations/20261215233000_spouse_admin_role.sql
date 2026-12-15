@@ -1,5 +1,4 @@
 -- Conjoint admin : même société que l’admin lié, tant que le jumelage existe.
--- À JOUER À LA MAIN. Ne pas appliquer en production depuis un agent.
 -- Idempotent : la contrainte est reposée, et seuls les particuliers liés à un
 -- admin société passent en spouse_admin. Un second passage ne réécrit rien.
 
