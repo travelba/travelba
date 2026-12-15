@@ -58,6 +58,17 @@ import { HiddenCardBadge } from "@/components/admin/HiddenCards";
 import { STAY_CURRENCIES } from "@/lib/crm/stay-currency";
 import { documentMoney, leStayAmount, printedStayAmount } from "@/lib/crm/hotel-arrival";
 import { HotelChecklistGlance, HotelDesk } from "@/components/admin/HotelDesk";
+
+/** Paiement hôtel déjà fait sur une carte Pliant. Sans quatre chiffres, on ne les invente pas. */
+function refundPaidOf(arrival: CrmHotelArrival | undefined) {
+  if (!arrival?.pliant_card_id) return null;
+  const paid = arrival.status === "paid" || Boolean(arrival.paid_at);
+  const cents = arrival.amount_cents || 0;
+  if (!paid || cents <= 0) return null;
+  const last4 = (arrival.card_last4 || "").replace(/\D/g, "");
+  if (last4.length !== 4) return null;
+  return { paidCents: cents, currency: arrival.currency || "EUR", cardLast4: last4, paidAt: arrival.paid_at };
+}
 import { ProposedDuplicates } from "@/components/admin/ProposedDuplicates";
 import type { CrmBookingTraveler, CrmCompanion, CrmHotelArrival, CrmHotelMessage, CrmHotelRequest, CrmHotelThreadMessage, CrmTravelDocument } from "@/lib/crm/types";
 import { MovePieceButton } from "@/components/admin/MovePieceButton";
@@ -1417,6 +1428,7 @@ export function BookingItemsPanel({
                           identityDocs={identityDocs}
                           holder={holder}
                           cardLast4={arrivals.find((arrival) => arrival.booking_item_id === item.id)?.card_last4 || null}
+                          refundPaid={refundPaidOf(arrivals.find((arrival) => arrival.booking_item_id === item.id))}
                           printedAmount={printedStayAmount({
                             le: leStayAmount(
                               {

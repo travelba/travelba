@@ -3163,7 +3163,7 @@ export const MCP_TOOLS: ToolDef[] = [
   hotelMailTool(
     "courrier_hotel",
     "envoyer",
-    "Prépare un courrier type à l’hôtel du dossier : Lien de paiement, Upgrade et accueil, Pré-check-in, Note de la maison, Transfert, Concierge, Autre demande ou Demande de remboursement. Pour le pré-check-in, carte_garantie est false par défaut : le mail part avec les passeports seulement, aucun lien sécurisé n’est créé, le corps ne mentionne pas la carte. carte_garantie true joint le lien (3 ouvertures, jusqu’à 3 jours après le départ). La demande de remboursement cite le titulaire de la chambre, la confirmation, les dates, le montant payé et les quatre derniers chiffres. Le PS myLER et les copies Little Emperors ne partent que si la réservation est passée par Little Emperors. Sans confirmer, aperçu seulement : destinataires, objet, corps, carte_incluse. confirmer true envoie. Aucun numéro de carte dans le texte."
+    "Prépare un courrier type à l’hôtel du dossier : Lien de paiement, Upgrade et accueil, Pré-check-in, Note de la maison, Transfert, Concierge, Autre demande ou Demande de remboursement. Pour le pré-check-in, carte_garantie est false par défaut : le mail part avec les passeports seulement, aucun lien sécurisé n’est créé, le corps ne mentionne pas la carte. carte_garantie true joint le lien (3 ouvertures, jusqu’à 3 jours après le départ). La demande de remboursement est toujours disponible. mode carte (paiement Pliant connu) cite le titulaire, la confirmation, les dates, le montant payé et les quatre derniers chiffres. mode virement, ou sans paiement carte, ne cite ni carte ni quatre derniers chiffres et demande un virement sur le compte de l’agence, sans IBAN. montant et devise sont facultatifs : sans montant, aucune somme n’est inventée. L’envoi manuel ne dépend pas de l’interrupteur automatique. Le PS myLER et les copies Little Emperors ne partent que si la réservation est passée par Little Emperors. Sans confirmer, aperçu seulement : destinataires, objet, corps, carte_incluse. confirmer true envoie. Aucun numéro de carte dans le texte."
   ),
   hotelMailTool(
     "relancer_hotel",
@@ -3185,13 +3185,16 @@ export const MCP_TOOLS: ToolDef[] = [
     write: true,
     openWorld: true,
     description:
-      "Lit ou relance la demande de remboursement d’un hôtel déjà payé, après une annulation sans frais ou partielle. dossier_id ou reference, carte_id s’il y a plusieurs hôtels. apercu est vrai par défaut : statut, note, montant attendu, quatre derniers chiffres, aucune écriture. confirmer true envoie ou relance, seulement si l’interrupteur est ouvert et avec la même garde que la demande de lien (HOTEL_AUTO_PAY_LIVE, sinon HOTEL_DIRECT_TEST_TO). Le crédit Pliant correspondant passe le statut à remboursé et alerte l’agence. Aucun crédit au grand livre. Aucun numéro de carte complet.",
+      "Prépare la demande de remboursement d’un hôtel, payé par carte Pliant ou par virement. dossier_id ou reference, carte_id s’il y a plusieurs hôtels. mode : carte ou virement. montant et devise sont facultatifs. Sans paiement carte, ou en virement, le texte ne cite ni carte ni quatre derniers chiffres et demande un virement sur le compte de l’agence, sans IBAN. Sans montant, aucune somme n’est inventée. apercu est vrai par défaut : statut, objet, corps, aucune écriture, aucun envoi. confirmer true envoie. L’envoi manuel ne dépend pas de l’interrupteur auto_hotel_refund_enabled, qui ne concerne que l’automatique. Le crédit Pliant correspondant passe le statut à remboursé et alerte l’agence. Aucun crédit au grand livre. Aucun numéro de carte complet.",
     input: {
       dossier_id: z.string().trim().max(80).optional(),
       reference: z.string().trim().max(80).optional(),
       carte_id: z.string().trim().max(80).optional().describe("Carte hôtel, s’il y en a plusieurs"),
       apercu: z.boolean().optional().describe("true par défaut : rien n’est envoyé. false avec confirmer true envoie"),
-      confirmer: z.boolean().optional().describe("true pour envoyer ou relancer. Sans true : aperçu"),
+      confirmer: z.boolean().optional().describe("true pour envoyer. Sans true : aperçu, rien ne part"),
+      mode: z.enum(["carte", "virement"]).optional().describe("carte si un paiement Pliant est connu. virement : aucun numéro. Absent : carte seulement si les quatre derniers chiffres d’un paiement sont connus"),
+      montant: z.union([z.number(), z.string()]).optional().describe("Montant à rembourser, en unité majeure. Absent : pas de somme inventée sur un virement"),
+      devise: z.string().trim().max(8).optional().describe("Code devise. EUR si elle est absente"),
     },
     run: async (args: ToolArgs) => {
       const { createServiceClient } = await import("@/lib/supabase/admin");
@@ -4085,6 +4088,9 @@ function hotelMailTool(name: string, mode: "envoyer" | "relancer" | "repondre" |
         .describe("Pré-check-in. true joint le lien sécurisé de la carte en garantie : 3 ouvertures, jusqu’à 3 jours après le départ. false par défaut : passeports seulement, aucun lien, le corps ne cite pas la carte. L’aperçu dit carte_incluse."),
       action: z.enum(["pas_besoin", "remettre"]).optional().describe("Pour demande_hotel seulement"),
       confirmer: z.boolean().optional().describe("true pour envoyer ou enregistrer. Sans true : aperçu"),
+      montant: z.union([z.number(), z.string()]).optional().describe("Demande de remboursement : montant, en unité majeure. Absent : aucune somme inventée"),
+      devise: z.string().trim().max(8).optional().describe("Demande de remboursement : code devise"),
+      mode: z.enum(["carte", "virement"]).optional().describe("Demande de remboursement. carte : paiement Pliant connu. virement : aucun numéro, compte de l’agence, sans IBAN"),
     },
     run: (args: ToolArgs) => {
       const action = args.action === "remettre" ? "remettre" : args.action === "pas_besoin" ? "pas_besoin" : mode;

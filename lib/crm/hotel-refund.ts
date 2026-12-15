@@ -18,6 +18,12 @@ export const REFUND_FOLLOW_UP_CAP = 6;
 export const REFUND_MYLER_PS =
   "PS: We are a myLER, the booking was made through Little Emperors platform (in copy). Please refund this booking to the same card and send us the refund confirmation.";
 
+/** Virement : aucun numéro, aucun « same card ». L’IBAN n’est pas dans le texte. */
+export const REFUND_WIRE_MYLER_PS =
+  "PS: We are a myLER, the booking was made through Little Emperors platform (in copy). Please refund this booking by bank transfer to the agency account and send us the refund confirmation.";
+
+export type RefundChannel = "carte" | "virement";
+
 export const REFUND_ALERT = "Remboursement reçu, à traiter";
 
 export const REFUND_HOLD_STATUSES = ["a_demander", "demande", "relance", "partiel"] as const;
@@ -80,6 +86,112 @@ export function refundHoldsCard(status: HotelRefundStatus) {
 
 export function refundCopyAddresses(littleEmperors: boolean) {
   return littleEmperors ? [...REFUND_COPY] : [];
+}
+
+/** `carte` ou `virement`. Toute autre valeur est ignorée. */
+export function parseRefundMode(value: unknown): RefundChannel | null {
+  if (value === "carte" || value === "virement") return value;
+  if (typeof value !== "string") return null;
+  const mode = value.trim().toLowerCase();
+  if (mode === "carte" || mode === "card") return "carte";
+  if (mode === "virement" || mode === "wire") return "virement";
+  return null;
+}
+
+/**
+ * Montant saisi, en unité majeure (1 200,50 € → 120050 centimes).
+ * Absent, nul ou illisible : null. Rien n’est inventé.
+ */
+export function parseRefundAmount(value: unknown): number | null {
+  if (value == null || value === "") return null;
+  if (typeof value === "number") {
+    if (!Number.isFinite(value) || value <= 0) return null;
+    return Math.round(value * 100);
+  }
+  const text = String(value).trim().replace(/\s/g, "").replace(",", ".");
+  if (!/^\d+(\.\d{1,2})?$/.test(text)) return null;
+  const major = Number(text);
+  if (!Number.isFinite(major) || major <= 0) return null;
+  return Math.round(major * 100);
+}
+
+export function parseRefundCurrency(value: unknown, fallback = "EUR") {
+  const code = typeof value === "string" ? value.trim().toUpperCase() : "";
+  if (/^[A-Z]{3}$/.test(code)) return code;
+  const base = (fallback || "EUR").trim().toUpperCase();
+  return /^[A-Z]{3}$/.test(base) ? base : "EUR";
+}
+
+export type RefundMailChoice = {
+  channel: RefundChannel;
+  /** null : le courrier ne cite pas de somme. */
+  amountCents: number | null;
+  currency: string;
+  paidCents: number;
+  expectedCents: number;
+  feeCents: number;
+  cardLast4: string | null;
+  paidAt: string | null;
+  transactionRef: string | null;
+  cancelledAt: string;
+  cancellationRef: string | null;
+};
+
+/**
+ * Carte seulement si un paiement Pliant est connu (montant et quatre derniers chiffres).
+ * `virement` l’emporte. Sans montant saisi, le virement ne reprend pas une somme.
+ */
+export function chooseRefundMail(input: {
+  mode?: unknown;
+  amount?: unknown;
+  currency?: unknown;
+  paidCents?: number | null;
+  cardLast4?: string | null;
+  paidAt?: string | null;
+  expectedCents?: number | null;
+  feeCents?: number | null;
+  transactionRef?: string | null;
+  cancelledAt?: string | null;
+  cancellationRef?: string | null;
+  paymentCurrency?: string | null;
+}): RefundMailChoice {
+  const mode = parseRefundMode(input.mode);
+  const last4 = safeCardLast4(input.cardLast4);
+  const paid = Number.isFinite(input.paidCents) && (input.paidCents || 0) > 0 ? Math.round(input.paidCents || 0) : 0;
+  const cardKnown = paid > 0 && Boolean(last4);
+  const channel: RefundChannel = mode === "virement" ? "virement" : mode === "carte" && cardKnown ? "carte" : mode === "carte" ? "virement" : cardKnown ? "carte" : "virement";
+  const explicit = parseRefundAmount(input.amount);
+  const currency = parseRefundCurrency(input.currency, input.paymentCurrency || "EUR");
+  const expected = Number.isFinite(input.expectedCents) && (input.expectedCents || 0) > 0 ? Math.round(input.expectedCents || 0) : paid;
+  const fee = Number.isFinite(input.feeCents) && (input.feeCents || 0) > 0 ? Math.round(input.feeCents || 0) : 0;
+  if (channel === "carte") {
+    return {
+      channel,
+      amountCents: explicit ?? expected,
+      currency: parseRefundCurrency(input.paymentCurrency, currency),
+      paidCents: paid,
+      expectedCents: explicit ?? expected,
+      feeCents: explicit != null ? 0 : fee,
+      cardLast4: last4,
+      paidAt: input.paidAt || null,
+      transactionRef: safeTransactionRef(input.transactionRef),
+      cancelledAt: input.cancelledAt || "",
+      cancellationRef: input.cancellationRef || null,
+    };
+  }
+  return {
+    channel,
+    amountCents: explicit,
+    currency,
+    paidCents: 0,
+    expectedCents: explicit ?? 0,
+    feeCents: 0,
+    cardLast4: null,
+    paidAt: null,
+    transactionRef: null,
+    cancelledAt: "",
+    cancellationRef: null,
+  };
 }
 
 /** Référence courte. Une URL, un jeton ou un numéro de carte ne passe pas. */
@@ -295,9 +407,11 @@ export function refundRequestLetter(input: RefundLetterInput) {
       : `${who} had a reservation at ${hotel}${from && to ? `, from ${from} to ${to}` : ""} (confirmation ${ref}).`;
   const cancelRef = (input.cancellationRef || "").replace(/\s+/g, " ").trim().slice(0, 40);
   const cancel =
-    lang === "fr"
-      ? `La réservation a été annulée${cancelled ? ` le ${cancelled}` : ""}${cancelRef ? ` (référence d’annulation ${cancelRef})` : ""}.`
-      : `The reservation was cancelled${cancelled ? ` on ${cancelled}` : ""}${cancelRef ? ` (cancellation reference ${cancelRef})` : ""}.`;
+    cancelled || cancelRef
+      ? lang === "fr"
+        ? `La réservation a été annulée${cancelled ? ` le ${cancelled}` : ""}${cancelRef ? ` (référence d’annulation ${cancelRef})` : ""}.`
+        : `The reservation was cancelled${cancelled ? ` on ${cancelled}` : ""}${cancelRef ? ` (cancellation reference ${cancelRef})` : ""}.`
+      : "";
   const card = last4 ? (lang === "fr" ? `, carte se terminant par ${last4}` : `, card ending ${last4}`) : "";
   const proof = tx ? (lang === "fr" ? `, référence ${tx}` : `, reference ${tx}`) : "";
   const settlement =
@@ -312,7 +426,7 @@ export function refundRequestLetter(input: RefundLetterInput) {
       : fee
         ? `Could you please refund ${expected} to the same card (${paid} was paid, less the cancellation fee of ${fee}) and send us the refund confirmation or the credit note? We would be most grateful.`
         : `Could you please refund ${expected} to the same card and send us the refund confirmation or the credit note? We would be most grateful.`;
-  const lines = [...frame.open, "", stay, "", cancel, "", settlement, "", ask, "", ...frame.close];
+  const lines = [...frame.open, "", stay, "", ...(cancel ? [cancel, ""] : []), settlement, "", ask, "", ...frame.close];
   const text = input.littleEmperors ? withRefundMylerPs(lines.join("\n")) : lines.join("\n");
   return {
     subject: hotelLetterSubject({
@@ -329,14 +443,19 @@ export function refundRequestLetter(input: RefundLetterInput) {
   };
 }
 
-export function withRefundMylerPs(text: string) {
-  const stripped = stripGrossPaymentLinkPs(text);
-  if (stripped.includes(REFUND_MYLER_PS)) return stripped.trim();
-  return `${stripped.replace(/\s+$/, "")}\n\n${REFUND_MYLER_PS}`;
+export function withRefundMylerPs(text: string, channel: RefundChannel = "carte") {
+  const ps = channel === "virement" ? REFUND_WIRE_MYLER_PS : REFUND_MYLER_PS;
+  const stripped = stripRefundMylerPs(text);
+  if (stripped.includes(ps)) return stripped.trim();
+  return `${stripped.replace(/\s+$/, "")}\n\n${ps}`;
 }
 
 export function stripRefundMylerPs(text: string) {
-  return stripGrossPaymentLinkPs(text).replaceAll(REFUND_MYLER_PS, "").replace(/\n{3,}/g, "\n\n").trim();
+  return stripGrossPaymentLinkPs(text)
+    .replaceAll(REFUND_MYLER_PS, "")
+    .replaceAll(REFUND_WIRE_MYLER_PS, "")
+    .replace(/\n{3,}/g, "\n\n")
+    .trim();
 }
 
 function stripGrossPaymentLinkPs(text: string) {
@@ -350,10 +469,99 @@ function stripGrossPaymentLinkPs(text: string) {
 }
 
 /** Le PS myLER seulement pour une réservation Little Emperors. Le PS de lien de paiement n’est pas recopié. */
-export function finishRefundLetter(input: { body: string; littleEmperors: boolean }) {
-  const body = input.littleEmperors ? withRefundMylerPs(input.body) : stripRefundMylerPs(input.body);
+export function finishRefundLetter(input: { body: string; littleEmperors: boolean; channel?: RefundChannel }) {
+  const channel = input.channel === "virement" || input.channel === "carte" ? input.channel : "carte";
+  const body = input.littleEmperors ? withRefundMylerPs(input.body, channel) : stripRefundMylerPs(input.body);
   if (textContainsCardNumber(body)) return stripRefundMylerPs(input.body).replace(/\b(?:\d[ -]?){12,19}\b/g, "").trim();
   return body;
+}
+
+export type RefundLetterFrame = {
+  lang: "fr" | "en";
+  guest: string;
+  hotel: string;
+  confirmation: string;
+  checkIn: string;
+  checkOut: string;
+  littleEmperors: boolean;
+  addressee?: string;
+  signatory?: string;
+  relance?: boolean;
+};
+
+/** Sans paiement carte : virement sur le compte de l’agence. Pas d’IBAN, pas de numéro. */
+export function refundWireLetter(
+  input: RefundLetterFrame & {
+    amountCents: number | null;
+    currency: string;
+  }
+) {
+  const lang = input.lang;
+  const guest = showGuest(input.guest);
+  const hotel = input.hotel.trim() || (lang === "fr" ? "l’hôtel" : "the hotel");
+  const ref = (input.confirmation || "").trim() || "—";
+  const from = formatStayDate(day(input.checkIn), lang);
+  const to = formatStayDate(day(input.checkOut) || day(input.checkIn), lang);
+  const frame = hotelMailFrame(lang, input.relance, input.addressee, input.signatory);
+  const who =
+    lang === "fr"
+      ? guest
+        ? `${guest}, qui compte parmi nos clients VIP,`
+        : "Notre invité, qui compte parmi nos clients VIP,"
+      : guest
+        ? `${guest}, one of our VIP clients,`
+        : "Our guest, one of our VIP clients,";
+  const stay =
+    lang === "fr"
+      ? `${who} avait une réservation à ${hotel}${from && to ? `, du ${from} au ${to}` : ""} (confirmation ${ref}).`
+      : `${who} had a reservation at ${hotel}${from && to ? `, from ${from} to ${to}` : ""} (confirmation ${ref}).`;
+  const amount =
+    input.amountCents != null && input.amountCents > 0 ? money(input.amountCents, input.currency) : "";
+  const ask =
+    lang === "fr"
+      ? amount
+        ? `Pourriez-vous rembourser ${amount} par virement sur le compte de l’agence et nous adresser la confirmation du remboursement ou la facture d’avoir ? Nous vous en serions très reconnaissants.`
+        : "Pourriez-vous rembourser ce séjour par virement sur le compte de l’agence et nous adresser la confirmation du remboursement ou la facture d’avoir ? Le montant vous sera précisé si besoin. Nous vous en serions très reconnaissants."
+      : amount
+        ? `Could you please refund ${amount} by bank transfer to the agency account and send us the refund confirmation or the credit note? We would be most grateful.`
+        : "Could you please refund this stay by bank transfer to the agency account and send us the refund confirmation or the credit note? We will confirm the amount if needed. We would be most grateful.";
+  const lines = [...frame.open, "", stay, "", ask, "", ...frame.close];
+  const text = input.littleEmperors ? withRefundMylerPs(lines.join("\n"), "virement") : lines.join("\n");
+  return {
+    subject: hotelLetterSubject({
+      lang,
+      label: lang === "fr" ? "Demande de remboursement" : "Refund request",
+      guest,
+      hotel: input.hotel.trim(),
+      when: from,
+      ref,
+      relance: input.relance,
+    }),
+    text,
+    copie: refundCopyAddresses(input.littleEmperors),
+  };
+}
+
+export function refundLetterFromChoice(choice: RefundMailChoice, frame: RefundLetterFrame) {
+  if (choice.channel === "carte" && choice.paidCents > 0) {
+    return refundRequestLetter({
+      ...frame,
+      cancelledAt: choice.cancelledAt,
+      cancellationRef: choice.cancellationRef,
+      paidCents: choice.paidCents,
+      paidAt: choice.paidAt,
+      currency: choice.currency,
+      cardLast4: choice.cardLast4,
+      transactionRef: choice.transactionRef,
+      expectedCents: choice.expectedCents,
+      feeCents: choice.feeCents,
+    });
+  }
+  return refundWireLetter({
+    ...frame,
+    amountCents: choice.amountCents,
+    currency: choice.currency,
+  });
 }
 
 export function addBusinessDays(iso: string, count: number, holidays: ReadonlySet<string>) {

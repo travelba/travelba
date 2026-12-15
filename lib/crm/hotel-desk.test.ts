@@ -476,6 +476,9 @@ test("chaque courrier est envoyé, pas besoin, ou encore ouvert", () => {
   assert.deepEqual(stay.openTitles, ["Lien de paiement", "Note de la maison"]);
   assert.equal(stay.summary, "Il reste Lien de paiement et Note de la maison");
   assert.equal(stay.lines.find((line) => line.kind === "precheckin")?.caption, "Pas besoin");
+  assert.equal(stay.lines.find((line) => line.kind === "refund")?.caption, "Pas besoin");
+  assert.equal(stay.lines.find((line) => line.kind === "refund")?.mark, "unneeded");
+  assert.equal(stay.openTitles.includes("Demande de remboursement"), false);
   assert.equal(stay.lines.find((line) => line.kind === "concierge")?.caption, "Envoyé · à relancer");
   assert.equal(stay.lines.find((line) => line.kind === "transfer")?.mark, "sent");
   assert.equal(hotelLetterCaption("waiting"), "À faire");
@@ -1733,6 +1736,7 @@ test("Autre demande suit Concierge et coche le destinataire prévu", async () =>
       })
     );
     assert.ok(list.indexOf("Concierge") < list.indexOf("Autre demande"), "Autre demande après Concierge");
+    assert.ok(list.indexOf("Autre demande") < list.indexOf("Demande de remboursement"), "remboursement toujours visible");
     assert.match(list, /Pas besoin/);
     const thread = renderToStaticMarkup(
       createElement(HotelThread, {

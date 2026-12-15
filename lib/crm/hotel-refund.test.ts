@@ -355,7 +355,7 @@ function hotel(patch: Partial<CrmBookingItem> = {}): CrmBookingItem {
   };
 }
 
-test("le modèle du bureau reste masqué tant qu’on ne le demande pas, et cite le titulaire", () => {
+test("sans paiement carte, le modèle est un virement, sans numéro ni somme inventée", () => {
   const item = hotel();
   const draft = hotelDeskDraft({
     kind: "refund",
@@ -368,8 +368,11 @@ test("le modèle du bureau reste masqué tant qu’on ne le demande pas, et cite
   });
   assert.equal(draft.status, "skipped");
   assert.match(draft.subject, /Camille Martin/);
-  assert.match(draft.body, /same card/);
-  assert.doesNotMatch(draft.body, /myLER/);
+  assert.match(draft.body, /Camille Martin/);
+  assert.match(draft.body, /bank transfer/);
+  assert.match(draft.body, /agency account/);
+  assert.doesNotMatch(draft.body, /card|carte/i);
+  assert.doesNotMatch(draft.body, /myLER|IBAN|[A-Z]{2}\d{2}/);
   const le = hotelDeskDraft({
     kind: "refund",
     item: hotel({ supplier: "Little Emperors", confirmation_ref: "64570SH046795" }),
@@ -380,6 +383,63 @@ test("le modèle du bureau reste masqué tant qu’on ne le demande pas, et cite
     holidays: [],
   });
   assert.match(le.body, /myLER/);
+  assert.match(le.body, /bank transfer/);
+  assert.doesNotMatch(le.body, /same card/);
+  const priced = hotelDeskDraft({
+    kind: "refund",
+    item,
+    items: [item],
+    reference: "TB-2026-0001",
+    guest: "Camille Martin",
+    currency: "EUR",
+    holidays: [],
+    refund: { mode: "virement", amountCents: 150050, currency: "EUR" },
+  });
+  assert.match(priced.body, /1500,50 EUR/);
+  assert.match(priced.body, /bank transfer/);
+  assert.doesNotMatch(priced.body, /card/i);
+  const fr = hotelDeskDraft({
+    kind: "refund",
+    item: hotel({ details: { hotel_name: "Sofitel Marrakech", country: "France", email: "reservations@sofitel.test" } }),
+    items: [item],
+    reference: "TB-2026-0350",
+    guest: "Jeremy Lellouche",
+    currency: "EUR",
+    holidays: [],
+  });
+  assert.equal(fr.status, "skipped");
+  assert.match(fr.subject, /Jeremy Lellouche/);
+  assert.match(fr.body, /virement sur le compte de l’agence/);
+  assert.doesNotMatch(fr.body, /carte|IBAN/i);
+});
+
+test("un paiement Pliant garde le modèle carte", () => {
+  const item = hotel();
+  const draft = hotelDeskDraft({
+    kind: "refund",
+    item,
+    items: [item],
+    reference: "TB-2026-0001",
+    guest: "Camille Martin",
+    currency: "EUR",
+    holidays: [],
+    refund: {
+      mode: "carte",
+      paidCents: 120000,
+      expectedCents: 120000,
+      feeCents: 0,
+      currency: "EUR",
+      cardLast4: "4242",
+      paidAt: "2026-11-01",
+      cancelledAt: "2026-11-20",
+      cancellationRef: "CX-1",
+    },
+  });
+  assert.match(draft.body, /ending 4242/);
+  assert.match(draft.body, /same card/);
+  assert.match(draft.body, /1200,00 EUR/);
+  assert.match(draft.subject, /Camille Martin/);
+  assert.doesNotMatch(draft.body, /bank transfer/);
 });
 
 test("l’outil MCP reste en aperçu sans confirmer", async () => {
@@ -428,4 +488,30 @@ test("l’outil MCP reste en aperçu sans confirmer", async () => {
   assert.equal(preview.carte_terminant, "4242");
   assert.equal(writes.length, 0);
   assert.doesNotMatch(JSON.stringify(preview), /424242/);
+  const wire = await runHotelRefundTool(admin as never, {
+    dossier_id: "11111111-1111-4111-8111-111111111111",
+    mode: "virement",
+  });
+  assert.equal(wire.envoye, false);
+  assert.equal(wire.ecrit, false);
+  assert.equal(wire.mode, "virement");
+  assert.equal(wire.carte_terminant, null);
+  assert.equal(wire.montant_attendu, null);
+  assert.match(String(wire.corps), /bank transfer|virement/);
+  assert.doesNotMatch(String(wire.corps), /card|carte/i);
+  assert.doesNotMatch(String(wire.corps), /IBAN/);
+  assert.equal(writes.length, 0);
+  const sent: { body: string }[] = [];
+  await assert.rejects(
+    () =>
+      runHotelRefundTool(
+        admin as never,
+        { dossier_id: "11111111-1111-4111-8111-111111111111", confirmer: true, mode: "virement" },
+        async (letter) => {
+          sent.push({ body: letter.body });
+        }
+      ),
+    /adresse/
+  );
+  assert.equal(sent.length, 0);
 });

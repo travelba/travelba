@@ -11,7 +11,8 @@ import { PrecheckPack } from "@/components/admin/PrecheckPack";
 import { hotelDisplayName } from "@/lib/crm/carnet";
 import { shownPersonName } from "@/lib/crm/identity";
 import { classificationStillHolds } from "@/lib/crm/hotel-courrier-board";
-import { alignHotelMailSubject, applyHotelSalutation, bookingToken, ensureHotelMailIdentity, followUpSubject, hotelDeskDraft, hotelLetterParty, hotelMailSubjectKey, hotelSendDefaults, hotelSendPeople, hotelStayChecklist, hotelThread, precheckGuaranteeStored, requestsForHotelCard, signHotelLetter, type DeskRosterPerson, type HotelMailPiece, type HotelThreadTurn } from "@/lib/crm/hotel-desk";
+import { alignHotelMailSubject, applyHotelSalutation, bookingToken, ensureHotelMailIdentity, followUpSubject, hotelDeskDraft, hotelLetterParty, hotelMailSubjectKey, hotelSendDefaults, hotelSendPeople, hotelStayChecklist, hotelThread, placeholderRefundRequest, precheckGuaranteeStored, requestsForHotelCard, signHotelLetter, type DeskRosterPerson, type HotelMailPiece, type HotelThreadTurn } from "@/lib/crm/hotel-desk";
+import { parseRefundAmount } from "@/lib/crm/hotel-refund";
 import { applyPaymentLinkChoice, bookedViaLittleEmperors, finishPaymentLinkLetter, formatArrivalAmount, hotelLanguage } from "@/lib/crm/hotel-arrival";
 import { hotelContact } from "@/lib/crm/hotel-contact";
 import { followUpBody, followUpLanguage } from "@/lib/crm/mail-followup";
@@ -100,6 +101,7 @@ export function HotelDesk({
   initialReplyId = null,
   printedAmount = null,
   otherHotels = [],
+  refundPaid = null,
 }: {
   bookingId: string;
   item: CrmBookingItem;
@@ -123,8 +125,11 @@ export function HotelDesk({
   /** Montant brut de la confirmation. Le prix de vente n’entre pas dans le courrier. */
   printedAmount?: { cents: number; currency: string } | null;
   otherHotels?: { id: string; name: string }[];
+  /** Paiement Pliant déjà constaté. Absent : le modèle est un virement, sans carte. */
+  refundPaid?: { paidCents: number; currency: string; cardLast4: string | null; paidAt?: string | null } | null;
 }) {
-  const rows = requestsForHotelCard(item.id, requests);
+  const storedRows = requestsForHotelCard(item.id, requests);
+  const rows = storedRows.some((row) => row.kind === "refund") || !storedRows.length ? storedRows : [...storedRows, placeholderRefundRequest(item)];
   const router = useRouter();
   const replyFormRef = useRef<HTMLDivElement>(null);
   const [open, setOpen] = useState<HotelDeskKind | null>(focusReply && !initialRelanceId && !initialReplyId ? "other" : null);
@@ -346,6 +351,7 @@ export function HotelDesk({
           currency={currency}
           leConfirmations={leConfirmations}
           printedAmount={printedAmount}
+          refundPaid={refundPaid}
           onClose={() => setOpen(null)}
         />
       ) : null}
@@ -454,6 +460,7 @@ function HotelDeskEditor({
   currency = "EUR",
   leConfirmations = [],
   printedAmount = null,
+  refundPaid = null,
   onClose,
 }: {
   bookingId: string;
@@ -469,6 +476,7 @@ function HotelDeskEditor({
   currency?: string;
   leConfirmations?: (string | null | undefined)[];
   printedAmount?: { cents: number; currency: string } | null;
+  refundPaid?: { paidCents: number; currency: string; cardLast4: string | null; paidAt?: string | null } | null;
   onClose: () => void;
 }) {
   const router = useRouter();
@@ -477,27 +485,49 @@ function HotelDeskEditor({
   const people = hotelSendPeople(item, row ? [row] : []);
   const letterLang = hotelLanguage(hotelContact(item).country);
   const letterParty = hotelLetterParty({ item, travelers, holder });
-  const fresh = hotelDeskDraft({
-    kind: row?.kind || "other",
-    item,
-    items,
-    reference,
-    guest: letterParty.guest,
-    companions: letterParty.companions,
-    signatory,
-    currency: currency || printedAmount?.currency || "EUR",
-    holidays: [],
-    printedAmount,
-  });
+  const littleEmperors = Boolean(
+    row && (row.kind === "payment_link" || row.kind === "refund") && bookedViaLittleEmperors(item, leConfirmations)
+  );
+  const cardRefund = Boolean(
+    row?.kind === "refund" && refundPaid && refundPaid.paidCents > 0 && (refundPaid.cardLast4 || "").replace(/\D/g, "").length === 4
+  );
+  function refundDraft(cents: number | null, devise: string) {
+    const code = (devise || refundPaid?.currency || currency || "EUR").toUpperCase().slice(0, 3) || "EUR";
+    return hotelDeskDraft({
+      kind: row?.kind || "other",
+      item,
+      items,
+      reference,
+      guest: letterParty.guest,
+      companions: letterParty.companions,
+      signatory,
+      currency: code,
+      holidays: [],
+      printedAmount,
+      refund:
+        row?.kind === "refund"
+          ? cardRefund
+            ? {
+                mode: "carte",
+                paidCents: refundPaid?.paidCents,
+                expectedCents: refundPaid?.paidCents,
+                feeCents: 0,
+                currency: refundPaid?.currency || code,
+                cardLast4: refundPaid?.cardLast4,
+                paidAt: refundPaid?.paidAt || null,
+                littleEmperors,
+              }
+            : { mode: "virement", amountCents: cents, currency: code, littleEmperors }
+          : null,
+    });
+  }
+  const fresh = refundDraft(null, currency || "EUR");
   const alignedSubject = alignHotelMailSubject(row?.subject || "", {
     guest: letterParty.guest,
     ref: bookingToken(item.confirmation_ref) || bookingToken(reference),
     foreign: letterParty.fromCard ? letterParty.dossierClient : "",
   });
   const initialRecipients = row ? hotelSendDefaults(item, [row]) : [];
-  const littleEmperors = Boolean(
-    row && (row.kind === "payment_link" || row.kind === "refund") && bookedViaLittleEmperors(item, leConfirmations)
-  );
   const storedCopy = initialRecipients.filter((email) => isMylerCopyAddress(email));
   const storedTo = initialRecipients.filter((email) => !isMylerCopyAddress(email));
   const [subject, setSubject] = useState(row?.edited ? alignedSubject : fresh.subject);
@@ -518,6 +548,9 @@ function HotelDeskEditor({
     // Un courrier déjà modifié garde le prénom écrit. Le modèle, lui, propose celui de l’agent.
     return row?.edited ? saluted : signHotelLetter(saluted, signatory);
   });
+  const [bodyDirty, setBodyDirty] = useState(Boolean(row?.edited));
+  const [refundAmount, setRefundAmount] = useState("");
+  const [refundCurrency, setRefundCurrency] = useState((refundPaid?.currency || currency || "EUR").toUpperCase().slice(0, 3) || "EUR");
   const [picked, setPicked] = useState<string[] | null>(null);
   const recipients = picked ?? storedTo;
   const [copied, setCopied] = useState<string[] | null>(null);
@@ -641,13 +674,58 @@ function HotelDeskEditor({
           hint="Little Emperors, en copie. Coché quand la chambre est une réservation Little Emperors."
         />
       ) : null}
+      {row.kind === "refund" && !cardRefund ? (
+        <div className="grid gap-2 sm:grid-cols-[minmax(0,1fr)_6rem]">
+          <label className="block text-xs font-semibold text-[#0B192C]">
+            Montant
+            <input
+              inputMode="decimal"
+              className={`${letterFieldClass} mt-1`}
+              value={refundAmount}
+              placeholder="Facultatif"
+              onChange={(event) => {
+                const next = event.target.value;
+                setRefundAmount(next);
+                if (bodyDirty) return;
+                const letter = refundDraft(parseRefundAmount(next), refundCurrency);
+                setSubject(letter.subject);
+                setBody(signHotelLetter(applyHotelSalutation(letter.body, letterLang, people, recipients), signatory));
+              }}
+            />
+          </label>
+          <label className="block text-xs font-semibold text-[#0B192C]">
+            Devise
+            <input
+              className={`${letterFieldClass} mt-1 uppercase`}
+              value={refundCurrency}
+              maxLength={3}
+              onChange={(event) => {
+                const next = event.target.value.toUpperCase().replace(/[^A-Z]/g, "").slice(0, 3);
+                setRefundCurrency(next);
+                if (bodyDirty || next.length !== 3) return;
+                const letter = refundDraft(parseRefundAmount(refundAmount), next);
+                setSubject(letter.subject);
+                setBody(signHotelLetter(applyHotelSalutation(letter.body, letterLang, people, recipients), signatory));
+              }}
+            />
+          </label>
+          <p className="text-xs text-[#3d4654] sm:col-span-2">Sans montant, le courrier ne cite pas de somme. Le virement part sur le compte de l’agence, sans IBAN dans le texte.</p>
+        </div>
+      ) : null}
       <label className="block text-xs font-semibold text-[#0B192C]">
         Objet
         <input className={`${letterFieldClass} mt-1`} value={subject} onChange={(event) => setSubject(event.target.value)} />
       </label>
       <label className="block text-xs font-semibold text-[#0B192C]">
         Message
-        <textarea className={`${letterFieldClass} mt-1 min-h-40`} value={body} onChange={(event) => setBody(event.target.value)} />
+        <textarea
+          className={`${letterFieldClass} mt-1 min-h-40`}
+          value={body}
+          onChange={(event) => {
+            setBodyDirty(true);
+            setBody(event.target.value);
+          }}
+        />
       </label>
       {error ? <p className="text-sm text-red-700">{error}</p> : null}
       <div className="flex flex-wrap items-start gap-2">
