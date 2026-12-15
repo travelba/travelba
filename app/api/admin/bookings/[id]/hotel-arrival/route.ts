@@ -41,6 +41,20 @@ export async function POST(request: Request, ctx: Ctx) {
     .maybeSingle();
   const row = data as CrmHotelArrival | null;
 
+  if (action === "demander") {
+    const { resumeHotelChain } = await import("@/lib/crm/hotel-chain");
+    const { readPliantCardStatus } = await import("@/lib/crm/pliant");
+    const result = await resumeHotelChain(admin, {
+      dossierId: id,
+      carteId: itemId,
+      confirmer: true,
+      maintenant: true,
+      readCardStatus: readPliantCardStatus,
+    });
+    if (!result.ok) return jsonError("message" in result ? result.message : "La demande n’a pas pu partir.", 400);
+    return NextResponse.json(result);
+  }
+
   if (action === "issue-manual") {
     try {
       await issueManualStayCard(admin, {

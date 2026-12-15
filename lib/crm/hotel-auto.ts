@@ -406,6 +406,31 @@ export function chargeWorkerAllowed(flag: string | undefined) {
 
 export const HOTEL_CHARGE_CRON = "9,24,39,54 * * * *";
 export const HOTEL_ARRIVAL_CRON = "11,41 * * * *";
+/** Passage du cron, distinct du dernier courrier. extra.at dans crm_integrations. */
+export const HOTEL_ARRIVAL_PASSAGE = "sync:hotel-arrival";
+export const HOTEL_CHARGE_PASSAGE = "sync:hotel-charge";
+
+export function passageInstant(extra: unknown) {
+  if (!extra || typeof extra !== "object" || Array.isArray(extra)) return null;
+  const at = (extra as { at?: unknown }).at;
+  if (typeof at !== "string" || !Number.isFinite(Date.parse(at))) return null;
+  return at;
+}
+
+/** La date la plus récente. Une valeur vide ne cache pas les autres. */
+export function latestKnownInstant(...values: (string | null | undefined)[]) {
+  let best: string | null = null;
+  let bestMs = Number.NEGATIVE_INFINITY;
+  for (const value of values) {
+    if (!value) continue;
+    const ms = Date.parse(value);
+    if (Number.isFinite(ms) && ms >= bestMs) {
+      best = value;
+      bestMs = ms;
+    }
+  }
+  return best;
+}
 
 /**
  * Lecture seule : la chaîne peut-elle payer seule.

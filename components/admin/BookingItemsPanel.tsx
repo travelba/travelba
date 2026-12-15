@@ -296,6 +296,66 @@ function stepSubtitle(item: CrmBookingItem) {
 
 const flatBtn =
   "admin-tap inline-flex h-11 shrink-0 items-center justify-center whitespace-nowrap rounded-full border border-[var(--border)] bg-white px-3 text-xs font-semibold text-[var(--admin-navy)] disabled:opacity-40 lg:h-8";
+
+function autonomousHotel(details: Record<string, unknown> | null | undefined) {
+  if (!details) return false;
+  if (details.autonomous === true) return true;
+  return typeof details.direct_stay_id === "string" && details.direct_stay_id.length > 0;
+}
+
+function AskHotelLink({ bookingId, itemId }: { bookingId: string; itemId: string }) {
+  const router = useRouter();
+  const [open, setOpen] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const [note, setNote] = useState<string | null>(null);
+  if (!open) {
+    return (
+      <button type="button" className={flatBtn} onClick={() => setOpen(true)}>
+        Demander le lien
+      </button>
+    );
+  }
+  return (
+    <span className="inline-flex flex-wrap items-center gap-2">
+      <button
+        type="button"
+        className="admin-tap inline-flex h-11 items-center justify-center rounded-full bg-[#0B192C] px-3 text-xs font-semibold text-[#faf9f6] disabled:opacity-40 lg:h-8"
+        disabled={busy}
+        onClick={() => {
+          setBusy(true);
+          setNote(null);
+          void fetch(`/api/admin/bookings/${bookingId}/hotel-arrival`, {
+            method: "POST",
+            headers: { "content-type": "application/json" },
+            body: JSON.stringify({ action: "demander", itemId }),
+          })
+            .then(async (res) => {
+              const json = (await res.json().catch(() => null)) as {
+                error?: string;
+                envoi?: boolean;
+                motif?: string | null;
+              } | null;
+              if (!res.ok) {
+                setNote(json?.error || "La demande n’a pas pu partir.");
+                return;
+              }
+              setNote(json?.envoi ? "Demande envoyée." : json?.motif || "Rien n’a été envoyé.");
+              setOpen(false);
+              router.refresh();
+            })
+            .catch(() => setNote("La demande n’a pas pu partir."))
+            .finally(() => setBusy(false));
+        }}
+      >
+        {busy ? "Envoi…" : "Envoyer maintenant"}
+      </button>
+      <button type="button" className={flatBtn} disabled={busy} onClick={() => setOpen(false)}>
+        Annuler
+      </button>
+      {note ? <span className="text-xs font-semibold text-[#0B192C]">{note}</span> : null}
+    </span>
+  );
+}
 const stepPill =
   "inline-flex rounded-full bg-white px-2 py-0.5 text-[10px] font-bold uppercase tracking-wide text-[var(--admin-navy)] ring-1 ring-[var(--border)]";
 
@@ -1465,6 +1525,12 @@ export function BookingItemsPanel({
                         />
                       ) : null}
                     </div>
+                  ) : null}
+                  {item.kind === "hotel" &&
+                  !isDraftStepId(item.id) &&
+                  autonomousHotel(item.details) &&
+                  arrivals.some((row) => row.booking_item_id === item.id && !row.requested_at && !row.chain_paused) ? (
+                    <AskHotelLink bookingId={bookingId} itemId={item.id} />
                   ) : null}
                   {item.kind === "hotel" && !isDraftStepId(item.id) ? (
                     <button

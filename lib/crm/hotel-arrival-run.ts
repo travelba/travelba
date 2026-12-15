@@ -33,6 +33,8 @@ import {
   majorToCents,
   roomGuestName,
   omitOverflowingArrivalCents,
+  arrivalWaitMotif,
+  arrivalWorkRank,
   planHotelArrival,
   principalGuest,
   quotedAmount,
@@ -82,6 +84,10 @@ export type ArrivalDeps = {
   findReplies?: (emails: string[], sinceMs: number) => Promise<Reply[]>;
   auto?: HotelAutoSettings;
   deliverPayRequest?: (mail: { to: string; subject: string; text: string; cc?: string[] }) => Promise<boolean>;
+  /** Saute seulement la fenêtre de deux jours ouvrés. Les autres gardes restent. */
+  forceRequest?: boolean;
+  /** Rempli par l’étape traitée : un courrier parti, ou le motif du refus. */
+  outcome?: { sent: boolean; motif: string | null };
 };
 
 type CardAttempt = {
@@ -762,6 +768,16 @@ async function save(admin: Admin, id: string, patch: Partial<CrmHotelArrival>) {
   await admin.from("crm_hotel_arrivals").update(safe).eq("id", id);
 }
 
+function noteArrivalOutcome(deps: ArrivalDeps, sent: boolean, motif: string | null) {
+  if (!deps.outcome) return;
+  if (sent) {
+    deps.outcome.sent = true;
+    deps.outcome.motif = null;
+    return;
+  }
+  if (!deps.outcome.sent) deps.outcome.motif = motif;
+}
+
 /** Même envoi que le cron : boîte d’essai, ou l’hôtel si HOTEL_AUTO_PAY_LIVE=1. */
 export function liveHotelArrivalDeps(): ArrivalDeps {
   return {
@@ -870,7 +886,10 @@ export async function runHotelArrivals(admin: Admin, deps: ArrivalDeps = {}, onl
 
   const holidayCache = new Map<string, string[]>();
   let acted = 0;
-  for (const arrival of arrivals.values()) {
+  const queue = [...arrivals.values()].sort(
+    (left, right) => arrivalWorkRank(left) - arrivalWorkRank(right) || left.id.localeCompare(right.id)
+  );
+  for (const arrival of queue) {
     if (onlyItemId && arrival.booking_item_id !== onlyItemId) continue;
     const item = items.get(arrival.booking_item_id);
     if (!item) continue;
@@ -1020,9 +1039,13 @@ async function stepArrival(input: {
       paused: row.chain_paused === true || row.blocked_reason === "pause",
       autonomous: isAutonomousStay(input.item.details),
       autoPayRequest: input.deps.auto?.payRequest === true,
+      forceRequest: input.deps.forceRequest === true,
     };
     const plan = planHotelArrival(tick);
-    if (plan.action === "wait") break;
+    if (plan.action === "wait") {
+      noteArrivalOutcome(input.deps, false, arrivalWaitMotif(tick));
+      break;
+    }
     steps += 1;
     if (plan.action === "task") {
       row = {
@@ -1033,9 +1056,11 @@ async function stepArrival(input: {
         task_note: plan.note,
       };
       await save(input.admin, row.id, row);
+      noteArrivalOutcome(input.deps, false, plan.note);
       break;
     }
     if (plan.action === "close") {
+      noteArrivalOutcome(input.deps, false, "Ce n’est pas l’étape de demande de lien.");
       if (row.pliant_card_id) {
         const { cardHeldForHotelRefund } = await import("./hotel-refund-run");
         const held = await cardHeldForHotelRefund(input.admin, input.item.id, row.pliant_card_id).catch(() => false);
@@ -1085,9 +1110,11 @@ async function stepArrival(input: {
       if (!result.sent) {
         await save(input.admin, row.id, { task_open: true, task_note: result.note });
       }
+      noteArrivalOutcome(input.deps, result.sent, result.sent ? null : result.note);
       break;
     }
     if (plan.action === "pay") {
+      noteArrivalOutcome(input.deps, false, "Ce n’est pas l’étape de demande de lien.");
       if (isAutonomousStay(input.item.details) && input.deps.auto?.chargeEnabled && row.payment_url) {
         const outcome = await enqueueHotelCharge(input.admin, {
           bookingItemId: input.item.id,
@@ -1337,14 +1364,19 @@ async function ensureCard(input: {
 }
 
 export async function advanceHotelItem(admin: Admin, bookingId: string, itemId: string, deps: ArrivalDeps = {}) {
+  const outcome = deps.outcome || { sent: false, motif: null as string | null };
   const { data } = await admin
     .from("crm_hotel_arrivals")
     .select("*")
     .eq("booking_id", bookingId)
     .eq("booking_item_id", itemId)
     .maybeSingle();
-  if (!data) return null;
-  await runHotelArrivals(admin, deps, itemId);
+  if (!data) return { row: null, envoi: false as const, motif: "Suivi introuvable." };
+  await runHotelArrivals(admin, { ...deps, outcome }, itemId);
   const { data: fresh } = await admin.from("crm_hotel_arrivals").select("*").eq("id", (data as CrmHotelArrival).id).maybeSingle();
-  return (fresh || null) as CrmHotelArrival | null;
+  return {
+    row: (fresh || null) as CrmHotelArrival | null,
+    envoi: outcome.sent,
+    motif: outcome.sent ? null : outcome.motif || "Rien n’a été envoyé.",
+  };
 }

@@ -1,8 +1,18 @@
 import "server-only";
 
-import { hotelPayReadiness, thawLockedStayCards } from "@/lib/crm/hotel-auto";
+import { hotelPayReadiness, latestKnownInstant, thawLockedStayCards } from "@/lib/crm/hotel-auto";
+import { readHotelCronPassage } from "@/lib/crm/hotel-cron-passage";
 import { lockPliantCard, unlockPliantCard } from "@/lib/crm/pliant";
-import { ARRIVAL_STATUS_LABELS, chainLineHold, pauseArrivalPatch, stayCardResumePlan } from "@/lib/crm/hotel-arrival";
+import {
+  ARRIVAL_STATUS_LABELS,
+  cardIsFrozen,
+  chainActionReport,
+  chainLineHold,
+  mergeCardStatuses,
+  pauseArrivalPatch,
+  previewLinkDispatch,
+  stayCardResumePlan,
+} from "@/lib/crm/hotel-arrival";
 import { advanceHotelItem, liveHotelArrivalDeps } from "@/lib/crm/hotel-arrival-run";
 import { findChromiumBin } from "@/lib/crm/chromium-pack";
 import type { HotelArrivalStatus } from "@/lib/crm/types";
@@ -51,7 +61,12 @@ async function bookingOf(admin: Admin, input: { dossierId?: string | null; refer
 
 async function latestStamp(admin: Admin, table: string, column: string) {
   try {
-    const { data, error } = await admin.from(table).select(column).order(column, { ascending: false }).limit(1);
+    // DESC sans nullsFirst met les dates vides en tête : le passage semblait absent.
+    const { data, error } = await admin
+      .from(table)
+      .select(column)
+      .order(column, { ascending: false, nullsFirst: false })
+      .limit(1);
     if (error) return null;
     const row = Array.isArray(data) ? data[0] : data;
     const value = row && typeof row === "object" ? (row as Record<string, unknown>)[column] : null;
@@ -63,23 +78,29 @@ async function latestStamp(admin: Admin, table: string, column: string) {
 
 /** Variables, worker, cron et dernière exécution. Aucun secret, aucune adresse. */
 export async function readHotelChainProduction(admin: Admin) {
-  const [lastChargeAt, lastArrivalAt] = await Promise.all([
+  const [lastChargeAt, lastArrivalAt, arrivalRun, chargeRun] = await Promise.all([
     latestStamp(admin, "crm_hotel_charge_jobs", "claimed_at"),
     latestStamp(admin, "crm_hotel_arrivals", "requested_at"),
+    readHotelCronPassage(admin, "arrivee"),
+    readHotelCronPassage(admin, "paiement"),
   ]);
   return hotelPayReadiness({
     chargeWorker: process.env.HOTEL_CHARGE_WORKER,
     autoPayLive: process.env.HOTEL_AUTO_PAY_LIVE,
     testInboxSet: (process.env.HOTEL_DIRECT_TEST_TO || "").includes("@"),
     chromium: Boolean(findChromiumBin()),
-    lastChargeAt,
-    lastArrivalAt,
+    lastChargeAt: latestKnownInstant(chargeRun, lastChargeAt),
+    lastArrivalAt: latestKnownInstant(arrivalRun, lastArrivalAt),
   });
 }
 
 export async function readHotelChain(
   admin: Admin,
-  input: { dossierId?: string | null; reference?: string | null }
+  input: {
+    dossierId?: string | null;
+    reference?: string | null;
+    readCardStatus?: (cardId: string) => Promise<string | null>;
+  }
 ) {
   const booking = await bookingOf(admin, input);
   if (!booking) return { ok: false as const, message: "Dossier introuvable." };
@@ -106,19 +127,31 @@ export async function readHotelChain(
   const proofs = (pieces || []) as { booking_item_id?: string | null; file_name?: string | null }[];
   const rows = (arrivals || []) as ArrivalRow[];
   const cardIds = [...new Set(rows.map((row) => row.pliant_card_id).filter((id): id is string => Boolean(id)))];
-  const cardStatus = new Map<string, string>();
+  let cardStatus = new Map<string, string>();
   if (cardIds.length) {
     const [{ data: bookingCards }, { data: registryCards }] = await Promise.all([
       admin.from("crm_booking_cards").select("pliant_card_id, status").in("pliant_card_id", cardIds),
       admin.from("crm_pliant_cards").select("pliant_card_id, status").in("pliant_card_id", cardIds),
     ]);
-    for (const row of (bookingCards || []) as { pliant_card_id?: string; status?: string }[]) {
-      if (row.pliant_card_id && row.status) cardStatus.set(row.pliant_card_id, row.status);
+    const booking = (bookingCards || []) as { pliant_card_id?: string; status?: string }[];
+    const registry = (registryCards || []) as { pliant_card_id?: string; status?: string }[];
+    const local = mergeCardStatuses(booking, registry);
+    const live: { id: string; status: string | null }[] = [];
+    if (input.readCardStatus) {
+      for (const id of cardIds) {
+        const status = await input.readCardStatus(id).catch(() => null);
+        live.push({ id, status });
+        if (cardIsFrozen(status) && !cardIsFrozen(local.get(id))) {
+          try {
+            await admin.from("crm_booking_cards").update({ status: "locked" }).eq("pliant_card_id", id);
+            await admin.from("crm_pliant_cards").update({ status: "locked", updated_at: new Date().toISOString() }).eq("pliant_card_id", id);
+          } catch {
+            // Le gel reste affiché même si la base n’a pas suivi.
+          }
+        }
+      }
     }
-    for (const row of (registryCards || []) as { pliant_card_id?: string; status?: string }[]) {
-      if (!row.pliant_card_id || !row.status) continue;
-      if (row.status === "locked" || !cardStatus.has(row.pliant_card_id)) cardStatus.set(row.pliant_card_id, row.status);
-    }
+    cardStatus = mergeCardStatuses(booking, registry, live);
   }
   const chaines = rows.map((row) => {
     const hotel = hotels.get(row.booking_item_id);
@@ -166,6 +199,18 @@ function resumeEffect(input: { pause?: boolean; nouvelleCarte?: boolean }) {
   return "Une carte gelée est dégelée : c’est la même carte, aucune nouvelle n’est créée. La demande de lien part si la fenêtre est ouverte.";
 }
 
+function scopedChains<T extends { carte_id: string }>(rows: T[], carteId?: string | null) {
+  if (!carteId) return rows;
+  return rows.filter((row) => row.carte_id === carteId);
+}
+
+function linkGuards() {
+  return {
+    live: process.env.HOTEL_AUTO_PAY_LIVE === "1",
+    testInbox: (process.env.HOTEL_DIRECT_TEST_TO || "").includes("@"),
+  };
+}
+
 export async function resumeHotelChain(
   admin: Admin,
   input: {
@@ -174,31 +219,63 @@ export async function resumeHotelChain(
     confirmer: boolean;
     pause?: boolean;
     nouvelleCarte?: boolean;
+    /** Envoie la demande de lien tout de suite, sans attendre les deux jours ouvrés. */
+    maintenant?: boolean;
+    carteId?: string | null;
+    readCardStatus?: (cardId: string) => Promise<string | null>;
   }
 ) {
   const current = await readHotelChain(admin, input);
   if (!current.ok) return current;
-  const held = current.chaines.filter((row) => row.pause);
+  const scope = scopedChains(current.chaines, input.carteId);
+  if (input.carteId && !scope.length) return { ok: false as const, message: "Ligne introuvable." };
+  const held = scope.filter((row) => row.pause);
+  const guards = linkGuards();
+  const preview = scope.length
+    ? previewLinkDispatch({
+        maintenant: input.maintenant === true,
+        pause: input.pause === true || (held.length > 0 && input.pause !== false),
+        deja: scope.every((row) => row.demande_envoyee),
+        live: guards.live,
+        testInbox: guards.testInbox,
+      })
+    : { envoi_programme: false, motif: "Aucune ligne de chaîne." };
+  const demande = scope.some((row) => row.demande_envoyee);
   if (!input.confirmer) {
+    const report = chainActionReport({
+      confirmer: false,
+      sent: false,
+      programmed: input.maintenant === true && preview.envoi_programme,
+      demandeEnvoyee: demande,
+      motif: input.maintenant === true ? preview.motif : resumeEffect(input),
+    });
     return {
       ok: true as const,
-      apercu: true as const,
-      envoi: false as const,
       reference: current.reference,
-      effet: resumeEffect(input),
+      effet: input.maintenant ? preview.motif : resumeEffect(input),
       chaines: current.chaines,
-      a_reprendre: held.length || current.chaines.length,
+      a_reprendre: held.length || scope.length,
+      ...report,
     };
   }
   const { data: arrivals } = await admin.from("crm_hotel_arrivals").select("*").eq("booking_id", current.dossier_id);
-  const rows = (arrivals || []) as ArrivalRow[];
+  const loaded = (arrivals || []) as ArrivalRow[];
+  const rows = input.carteId ? loaded.filter((row) => row.booking_item_id === input.carteId) : loaded;
+  if (input.carteId && !rows.length) return { ok: false as const, message: "Ligne introuvable." };
   if (input.pause === true) {
     for (const row of rows) {
       await admin.from("crm_hotel_arrivals").update(pauseArrivalPatch(true, row)).eq("id", row.id);
     }
     const next = await readHotelChain(admin, input);
     if (!next.ok) return next;
-    return { ...next, apercu: false as const, envoi: false as const };
+    const report = chainActionReport({
+      confirmer: true,
+      sent: false,
+      programmed: false,
+      demandeEnvoyee: scopedChains(next.chaines, input.carteId).some((row) => row.demande_envoyee),
+      motif: "La ligne passe en pause. Aucun lien n’est demandé.",
+    });
+    return { ...next, ...report };
   }
   if (held.length && input.pause !== false) {
     return { ok: false as const, message: "La chaîne est en pause. pause false pour la reprendre." };
@@ -238,10 +315,22 @@ export async function resumeHotelChain(
     }
   }
   const deps = liveHotelArrivalDeps();
+  deps.forceRequest = input.maintenant === true;
+  let sent = false;
+  let motif: string | null = null;
   for (const row of rows) {
-    await advanceHotelItem(admin as never, current.dossier_id, row.booking_item_id, deps);
+    const step = await advanceHotelItem(admin as never, current.dossier_id, row.booking_item_id, deps);
+    if (step.envoi) sent = true;
+    else if (!motif && step.motif) motif = step.motif;
   }
   const next = await readHotelChain(admin, input);
   if (!next.ok) return next;
-  return { ...next, apercu: false as const, envoi: true as const };
+  const report = chainActionReport({
+    confirmer: true,
+    sent,
+    programmed: false,
+    demandeEnvoyee: scopedChains(next.chaines, input.carteId).some((row) => row.demande_envoyee),
+    motif: sent ? null : motif || preview.motif,
+  });
+  return { ...next, ...report };
 }

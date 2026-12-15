@@ -30,6 +30,7 @@ import {
   maskPliantPath,
   pliantAvailableLimit,
   pliantCardFace,
+  pliantCardStatusValue,
   pliantCardLimits,
   pliantHolderId,
   pliantHolderName,
@@ -660,6 +661,16 @@ export async function readPliantHealth(): Promise<{ ok: true } | { ok: false; re
   const holder = await readPliantCardholderName(cardholderId);
   if (!holder.ok) return { ok: false, reason: `Porteur illisible : ${holder.reason}` };
   return { ok: true };
+}
+
+/** Statut réel de la carte. Pas de numéro, pas d’écriture. Lecture impossible : null. */
+export async function readPliantCardStatus(cardId: string): Promise<string | null> {
+  if (!pliantConfigured() || !cardId.trim()) return null;
+  try {
+    return pliantCardStatusValue(unwrapRecord(await pliantGet(`/cards/${encodeURIComponent(cardId)}`)));
+  } catch {
+    return null;
+  }
 }
 
 export async function readPliantCardFace(cardId: string) {
