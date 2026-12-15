@@ -16,8 +16,9 @@ enum WidgetBridge {
 
     @discardableResult
     static func sync(json: String, onEvent: @escaping ([String: Any]) -> Void) -> Bool {
-        guard json.count <= 20_000, WidgetFile.store(json) != nil else { return false }
+        guard json.count <= 40_000, let file = WidgetFile.store(json) else { return false }
         WidgetCenter.shared.reloadAllTimelines()
+        LocalReminders.sync(file.reminders ?? [])
         #if canImport(ActivityKit)
         if #available(iOS 16.2, *) {
             LiveFlightCenter.arm(onEvent: onEvent)

@@ -2,6 +2,8 @@ import Capacitor
 import LocalAuthentication
 import Security
 import UIKit
+import UserNotifications
+import VisionKit
 import WebKit
 
 @objc(PortalPlugin)
@@ -21,7 +23,83 @@ public class PortalPlugin: CAPPlugin, CAPBridgedPlugin {
         CAPPluginMethod(name: "clearVaultKey", returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "openSettings", returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "addCalendarEvents", returnType: CAPPluginReturnPromise),
+        CAPPluginMethod(name: "capabilities", returnType: CAPPluginReturnPromise),
+        CAPPluginMethod(name: "haptic", returnType: CAPPluginReturnPromise),
+        CAPPluginMethod(name: "setBadge", returnType: CAPPluginReturnPromise),
+        CAPPluginMethod(name: "scanDocument", returnType: CAPPluginReturnPromise),
+        CAPPluginMethod(name: "consumeLaunchPath", returnType: CAPPluginReturnPromise),
     ]
+
+    private var scanner: DocumentScanner?
+
+    override public func load() {
+        bridge?.notificationRouter.localNotificationHandler = LocalNotificationHandler.shared
+    }
+
+    /// Fonctions natives de ce binaire, lues par lib/native/portal.ts.
+    @objc func capabilities(_ call: CAPPluginCall) {
+        var features = ["haptics", "badge", "reminders", "quickActions", "pullToRefresh"]
+        if VNDocumentCameraViewController.isSupported { features.append("documentScan") }
+        let version = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? ""
+        call.resolve(["version": version, "features": features])
+    }
+
+    @objc func haptic(_ call: CAPPluginCall) {
+        let kind = call.getString("kind") ?? "light"
+        DispatchQueue.main.async {
+            switch kind {
+            case "success": UINotificationFeedbackGenerator().notificationOccurred(.success)
+            case "warning": UINotificationFeedbackGenerator().notificationOccurred(.warning)
+            case "error": UINotificationFeedbackGenerator().notificationOccurred(.error)
+            case "selection": UISelectionFeedbackGenerator().selectionChanged()
+            case "medium": UIImpactFeedbackGenerator(style: .medium).impactOccurred()
+            default: UIImpactFeedbackGenerator(style: .light).impactOccurred()
+            }
+            call.resolve(["ok": true])
+        }
+    }
+
+    /// Pastille de l’icône : messages non lus du conseiller.
+    @objc func setBadge(_ call: CAPPluginCall) {
+        let count = max(0, min(999, call.getInt("count") ?? 0))
+        DispatchQueue.main.async {
+            if #available(iOS 16.0, *) {
+                UNUserNotificationCenter.current().setBadgeCount(count) { _ in
+                    call.resolve(["ok": true])
+                }
+            } else {
+                UIApplication.shared.applicationIconBadgeNumber = count
+                call.resolve(["ok": true])
+            }
+        }
+    }
+
+    /// Scanner de documents de l’iPhone (VisionKit) : cadrage, redressement, JPEG.
+    @objc func scanDocument(_ call: CAPPluginCall) {
+        DispatchQueue.main.async {
+            guard VNDocumentCameraViewController.isSupported, let presenter = self.bridge?.viewController else {
+                call.resolve(["unavailable": true])
+                return
+            }
+            let scanner = DocumentScanner { [weak self] result in
+                self?.scanner = nil
+                call.resolve(result)
+            }
+            self.scanner = scanner
+            scanner.present(from: presenter)
+        }
+    }
+
+    /// Raccourci de l’icône ou rappel touché pendant que l’app était fermée.
+    @objc func consumeLaunchPath(_ call: CAPPluginCall) {
+        DispatchQueue.main.async {
+            if let path = NativeRoute.consume() {
+                call.resolve(["path": path])
+            } else {
+                call.resolve([:])
+            }
+        }
+    }
 
     private let keychainService = "fr.travelba.client"
     private let unlockAccount = "device-unlock"
@@ -204,5 +282,61 @@ public class PortalPlugin: CAPPlugin, CAPBridgedPlugin {
             webView.load(URLRequest(url: fallback))
         }
         return true
+    }
+}
+
+/// Présente VNDocumentCameraViewController et rend la première page en JPEG (base64).
+final class DocumentScanner: NSObject, VNDocumentCameraViewControllerDelegate {
+    private let done: ([String: Any]) -> Void
+    private var finished = false
+
+    init(done: @escaping ([String: Any]) -> Void) {
+        self.done = done
+    }
+
+    func present(from presenter: UIViewController) {
+        let controller = VNDocumentCameraViewController()
+        controller.delegate = self
+        controller.modalPresentationStyle = .fullScreen
+        presenter.present(controller, animated: true)
+    }
+
+    private func finish(_ controller: VNDocumentCameraViewController, _ result: [String: Any]) {
+        guard !finished else { return }
+        finished = true
+        controller.dismiss(animated: true) { self.done(result) }
+    }
+
+    func documentCameraViewControllerDidCancel(_ controller: VNDocumentCameraViewController) {
+        finish(controller, ["cancelled": true])
+    }
+
+    func documentCameraViewController(_ controller: VNDocumentCameraViewController, didFailWithError error: Error) {
+        finish(controller, ["unavailable": true])
+    }
+
+    func documentCameraViewController(_ controller: VNDocumentCameraViewController, didFinishWith scan: VNDocumentCameraScan) {
+        guard scan.pageCount > 0 else {
+            finish(controller, ["cancelled": true])
+            return
+        }
+        let image = Self.resized(scan.imageOfPage(at: 0), maxSide: 2000)
+        guard let data = image.jpegData(compressionQuality: 0.85) else {
+            finish(controller, ["unavailable": true])
+            return
+        }
+        finish(controller, ["pages": [["base64": data.base64EncodedString(), "mime": "image/jpeg"]]])
+    }
+
+    private static func resized(_ image: UIImage, maxSide: CGFloat) -> UIImage {
+        let side = max(image.size.width, image.size.height)
+        guard side > maxSide else { return image }
+        let scale = maxSide / side
+        let size = CGSize(width: floor(image.size.width * scale), height: floor(image.size.height * scale))
+        let format = UIGraphicsImageRendererFormat.default()
+        format.scale = 1
+        return UIGraphicsImageRenderer(size: size, format: format).image { _ in
+            image.draw(in: CGRect(origin: .zero, size: size))
+        }
     }
 }
