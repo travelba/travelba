@@ -2,6 +2,7 @@ import type { SupabaseClient } from "@supabase/supabase-js";
 import { createServiceClient } from "@/lib/supabase/admin";
 import { listCrmFiles, removeCrmFiles } from "@/lib/crm/files";
 import { customerFilePrefixes, isUuid } from "@/lib/crm/ids";
+import { releaseUnreferencedStorage } from "@/lib/crm/piece-storage";
 import { customerFullName } from "@/lib/crm/types";
 
 export class CustomerDeleteError extends Error {
@@ -110,7 +111,12 @@ export async function deleteCustomerById(customerId: string, deps?: Partial<Dele
   const { error: delError } = await admin.from("crm_customers").delete().eq("id", customerId);
   if (delError) throw new CustomerDeleteError(delError.message);
 
-  await removeFiles(paths);
+  try {
+    await releaseUnreferencedStorage(admin, paths, removeFiles);
+  } catch (err) {
+    if (err instanceof CustomerDeleteError) throw err;
+    throw new CustomerDeleteError(err instanceof Error ? err.message : "Fichiers non vérifiés", 500);
+  }
 
   if (customer.auth_user_id) {
     const { data: staff } = await admin

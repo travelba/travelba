@@ -5,6 +5,7 @@ import { syncBookingTitleFromSteps } from "@/lib/crm/bookings";
 import { deleteItemsKeepingPredecessors } from "@/lib/crm/item-succession";
 import { itemMatchKey } from "@/lib/crm/item-match";
 import { namesReferToSamePerson } from "@/lib/crm/person-match";
+import { adoptPieceFiles, type PieceStorageDeps } from "@/lib/crm/piece-storage";
 
 type ItemRow = {
   id: string;
@@ -167,7 +168,12 @@ async function writeMergeJournal(
  * Une carte bancaire sur le double bloque la réunion.
  * Le journal d’activité nomme le dossier retiré et ce qui a été déplacé.
  */
-export async function mergeDossierInto(admin: SupabaseClient, keepId: string, dropId: string) {
+export async function mergeDossierInto(
+  admin: SupabaseClient,
+  keepId: string,
+  dropId: string,
+  deps?: PieceStorageDeps
+) {
   if (!keepId || !dropId || keepId === dropId) return { ok: true as const, message: null };
   const { data: cards } = await admin.from("crm_booking_cards").select("id").eq("booking_id", dropId);
   if ((cards || []).length) {
@@ -197,7 +203,7 @@ export async function mergeDossierInto(admin: SupabaseClient, keepId: string, dr
       .eq("booking_id", dropId),
     admin.from("crm_booking_travelers").select("id, first_name, last_name").eq("booking_id", keepId),
     admin.from("crm_booking_travelers").select("id, first_name, last_name").eq("booking_id", dropId),
-    admin.from("crm_booking_documents").select("id, file_name").eq("booking_id", dropId),
+    admin.from("crm_booking_documents").select("id, file_name, storage_path").eq("booking_id", dropId),
   ]);
   const trace: DossierMergeTrace = {
     keepReference: (keepBooking?.reference as string | null) || null,
@@ -273,6 +279,19 @@ export async function mergeDossierInto(admin: SupabaseClient, keepId: string, dr
     trace.documentCount = 0;
     await writeMergeJournal(admin, keepId, dropId, customerId, trace);
     return { ok: false as const, proposal: true as const, message: UNVERIFIED_MERGE_HOLD };
+  }
+  try {
+    await adoptPieceFiles(
+      admin,
+      (documents || []) as { id: string; storage_path?: string | null; file_name?: string | null }[],
+      keepId,
+      deps
+    );
+  } catch (err) {
+    return {
+      ok: false as const,
+      message: err instanceof Error ? err.message : "Les fichiers n’ont pas pu être copiés.",
+    };
   }
   await admin.from("crm_booking_documents").update({ booking_id: keepId }).eq("booking_id", dropId);
   await admin.from("crm_le_bookings").update({ crm_booking_id: keepId, status: "linked" }).eq("crm_booking_id", dropId);

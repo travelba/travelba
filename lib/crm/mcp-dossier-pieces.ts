@@ -10,6 +10,7 @@ import {
   type DossierPieceRow,
 } from "@/lib/crm/dossier-piece";
 import { crmFileSizes, downloadCrmFile, signedCrmUrl } from "@/lib/crm/files";
+import { adoptPieceFiles, type PieceStorageDeps } from "@/lib/crm/piece-storage";
 import { currentMcpAccess } from "@/lib/crm/mcp-auth";
 import { McpReadError } from "@/lib/crm/mcp-passport";
 import { McpWriteError } from "@/lib/crm/mcp-write";
@@ -61,6 +62,10 @@ export type DossierPieceDeps = {
   signedUrl?: (path: string, expiresIn: number) => Promise<string>;
   /** Collègue qui déplace la pièce depuis l’admin. Le jeton MCP est lu à part. */
   actor?: PieceMoveActor | null;
+  copyFile?: PieceStorageDeps["copyFile"];
+  removeFiles?: PieceStorageDeps["removeFiles"];
+  /** Horodatage du chemin copié. `now` reste l’horloge ISO du retrait. */
+  fileStamp?: PieceStorageDeps["now"];
 };
 
 function text(value: unknown, max = 80) {
@@ -396,7 +401,7 @@ async function journalPieceMove(
         carte_id: row.carteId,
         mail: row.mail,
         message: false,
-        fichier: "conserve",
+        fichier: "copie",
       },
     })
   );
@@ -418,8 +423,9 @@ async function journalPieceMove(
 }
 
 /**
- * Déplace une pièce vers un autre dossier. Le fichier de stockage reste le même.
- * Sans confirmer : aperçu. La visibilité ne change pas. Aucun message.
+ * Déplace une pièce vers un autre dossier.
+ * Le fichier et sa vignette sont copiés vers le dossier cible, puis le chemin est mis à jour.
+ * L’ancien fichier reste s’il est encore référencé. Sans confirmer : aperçu. Aucun message.
  */
 export async function deplacerPieceDossier(input: Record<string, unknown>, deps: DossierPieceDeps = {}) {
   if (input.confirmer != null && input.confirmer !== true && input.confirmer !== false) {
@@ -458,7 +464,7 @@ export async function deplacerPieceDossier(input: Record<string, unknown>, deps:
     accepter_client_requis: !sameClient,
     carte_id: carteId,
     email_id: piece.email_ingest_id || null,
-    fichier: "conserve" as const,
+    fichier: "copie" as const,
     message: false as const,
     mail: null as "deplace" | "partage" | null,
   };
@@ -476,6 +482,15 @@ export async function deplacerPieceDossier(input: Record<string, unknown>, deps:
     if ((data || []).some((row) => (row as { id: string }).id !== pieceId)) {
       throw new McpWriteError("Cette pièce est déjà sur le dossier cible.");
     }
+  }
+  try {
+    await adoptPieceFiles(admin, [piece], target.id, {
+      copyFile: deps.copyFile,
+      removeFiles: deps.removeFiles,
+      now: deps.fileStamp,
+    });
+  } catch (err) {
+    throw new McpWriteError(err instanceof Error ? err.message : "Le fichier de la pièce n’a pas pu être copié.");
   }
   await savePiece(admin, pieceId, source.id, {
     booking_id: target.id,

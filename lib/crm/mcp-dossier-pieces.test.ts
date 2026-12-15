@@ -12,6 +12,7 @@ import {
   retirerPieceDossier,
 } from "./mcp-dossier-pieces";
 import { previewMcpTool } from "./mcp-registry";
+import { thumbStoragePath } from "./file-missing";
 
 const DOSSIER = "22222222-2222-4222-8222-222222222222";
 const AUTRE = "33333333-3333-4333-8333-333333333333";
@@ -125,6 +126,10 @@ function memory(options: { failExtracted?: boolean } = {}) {
         filters.push([column, value]);
         return api;
       },
+      in(column: string, value: unknown) {
+        filters.push([column, value]);
+        return api;
+      },
       limit(count: number) {
         capped = count;
         return api;
@@ -138,7 +143,11 @@ function memory(options: { failExtracted?: boolean } = {}) {
     };
     function matching() {
       return (tables[table] || [])
-        .filter((row) => filters.every(([column, value]) => row[column] === value))
+        .filter((row) =>
+          filters.every(([column, value]) =>
+            Array.isArray(value) ? value.includes(row[column]) : row[column] === value
+          )
+        )
         .slice(0, capped);
     }
     function apply(single: boolean) {
@@ -454,8 +463,27 @@ test("sans la colonne de classement, le retrait n’efface rien", async () => {
   assert.equal(db.tables.crm_booking_documents.some((item) => item.id === DOC_MAIL), true);
 });
 
-test("déplacer une pièce : aperçu, puis le même fichier, visibilité conservée", async () => {
+const STAMP = 1700000000000;
+
+function fileMove() {
+  const copied: [string, string][] = [];
+  const removed: string[][] = [];
+  return {
+    copied,
+    removed,
+    copyFile: async (from: string, to: string) => {
+      copied.push([from, to]);
+    },
+    removeFiles: async (paths: string[]) => {
+      removed.push(paths);
+    },
+    fileStamp: () => STAMP,
+  };
+}
+
+test("déplacer une pièce copie le fichier et sa vignette, puis retire l’ancien", async () => {
   const db = memory();
+  const files = fileMove();
   const preview = await deplacerPieceDossier(
     { piece_id: DOC, dossier_id: DOSSIER, dossier_cible: "TB-2026-0001" },
     { admin: db.client }
@@ -467,16 +495,18 @@ test("déplacer une pièce : aperçu, puis le même fichier, visibilité conserv
   assert.equal(preview.visibilite, "masquee");
   assert.equal(preview.meme_client, true);
   assert.equal(preview.accepter_client_requis, false);
-  assert.equal(preview.fichier, "conserve");
+  assert.equal(preview.fichier, "copie");
   assert.equal(preview.cible.dossier_id, AUTRE);
   const still = db.tables.crm_booking_documents.find((item) => item.id === DOC);
   assert.equal(still?.booking_id, DOSSIER);
   assert.equal(still?.storage_path, "bookings/222/note.txt");
+  assert.equal(files.copied.length, 0);
 
   const moved = await deplacerPieceDossier(
     { piece_id: DOC, reference: "TB-2026-0148", dossier_cible: AUTRE, confirmer: true },
-    { admin: db.client }
+    { admin: db.client, ...files }
   );
+  const next = `bookings/${AUTRE}/${STAMP}-note.txt`;
   assert.equal(moved.ecrit, true);
   assert.equal(moved.apercu, false);
   assert.equal(moved.visibilite, "masquee");
@@ -484,10 +514,15 @@ test("déplacer une pièce : aperçu, puis le même fichier, visibilité conserv
   assert.equal(still?.booking_id, AUTRE);
   assert.equal(still?.booking_item_id, null);
   assert.equal(still?.visible_to_client, false);
-  assert.equal(still?.storage_path, "bookings/222/note.txt");
+  assert.equal(still?.storage_path, next);
+  assert.deepEqual(files.copied, [
+    ["bookings/222/note.txt", next],
+    [thumbStoragePath("bookings/222/note.txt"), thumbStoragePath(next)],
+  ]);
+  assert.deepEqual(files.removed, [["bookings/222/note.txt", thumbStoragePath("bookings/222/note.txt")]]);
   assert.equal(db.tables.crm_audit_events.length, 1);
   assert.equal(db.tables.crm_audit_events[0]?.action, "deplacer_piece");
-  assert.equal(db.removed.length, 0);
+  assert.equal((db.tables.crm_audit_events[0]?.detail as { fichier?: string } | undefined)?.fichier, "copie");
 });
 
 test("la carte cible est sur le dossier d’arrivée, et une carte ailleurs est refusée", async () => {
@@ -504,7 +539,7 @@ test("la carte cible est sur le dossier d’arrivée, et une carte ailleurs est 
   assert.equal(row?.booking_id, DOSSIER);
   const moved = await deplacerPieceDossier(
     { piece_id: DOC, dossier_id: DOSSIER, dossier_cible: AUTRE, carte_id: CARTE_AUTRE, confirmer: true },
-    { admin: db.client }
+    { admin: db.client, ...fileMove() }
   );
   assert.equal(moved.carte_id, CARTE_AUTRE);
   assert.equal(row?.booking_id, AUTRE);
@@ -542,7 +577,7 @@ test("un autre client est refusé sans accepter_client, et la pièce visible le 
   assert.equal(visible?.visible_to_client, true);
   const moved = await deplacerPieceDossier(
     { piece_id: DOC_MAIL, dossier_id: DOSSIER, dossier_cible: tiers, confirmer: true, accepter_client: true },
-    { admin: db.client }
+    { admin: db.client, ...fileMove() }
   );
   assert.equal(moved.ecrit, true);
   assert.equal(moved.visibilite, "visible");
@@ -556,7 +591,7 @@ test("le mail suit la pièce quand il ne reste plus de pièce de ce mail", async
   db.tables.crm_email_ingest.push({ id: MAIL, status: "attached", created_booking_id: DOSSIER });
   const moved = await deplacerPieceDossier(
     { document_id: DOC_MAIL, dossier_id: DOSSIER, reference_cible: "TB-2026-0001", confirmer: true },
-    { admin: db.client }
+    { admin: db.client, ...fileMove() }
   );
   assert.equal(moved.mail, "deplace");
   assert.equal(moved.visibilite, "visible");
@@ -566,4 +601,76 @@ test("le mail suit la pièce quand il ne reste plus de pièce de ce mail", async
   const piece = db.tables.crm_booking_documents.find((item) => item.id === DOC_MAIL);
   assert.equal(piece?.email_ingest_id, MAIL);
   assert.equal(piece?.booking_id, AUTRE);
+});
+
+test("un fichier encore cité n’est pas retiré, une copie ratée ne déplace pas la pièce", async () => {
+  const db = memory();
+  const shared = "aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee";
+  db.tables.crm_booking_documents.push({
+    id: shared,
+    booking_id: DOSSIER,
+    booking_item_id: null,
+    kind: "other",
+    file_name: "copie.txt",
+    mime_type: "text/plain",
+    storage_path: "bookings/222/note.txt",
+    visible_to_client: false,
+    content_sha256: null,
+    email_ingest_id: null,
+    extracted: null,
+    created_at: "2026-11-05T10:00:00.000Z",
+  });
+  const files = fileMove();
+  const moved = await deplacerPieceDossier(
+    { piece_id: DOC, dossier_id: DOSSIER, dossier_cible: AUTRE, confirmer: true },
+    { admin: db.client, ...files }
+  );
+  assert.equal(moved.ecrit, true);
+  const row = db.tables.crm_booking_documents.find((item) => item.id === DOC);
+  const kept = db.tables.crm_booking_documents.find((item) => item.id === shared);
+  assert.equal(row?.booking_id, AUTRE);
+  assert.equal(String(row?.storage_path).startsWith(`bookings/${AUTRE}/`), true);
+  assert.equal(kept?.storage_path, "bookings/222/note.txt");
+  assert.equal(kept?.booking_id, DOSSIER);
+  assert.deepEqual(files.removed, []);
+
+  const broken = memory();
+  await assert.rejects(
+    () =>
+      deplacerPieceDossier(
+        { piece_id: DOC, dossier_id: DOSSIER, dossier_cible: AUTRE, confirmer: true },
+        {
+          admin: broken.client,
+          copyFile: async () => {
+            throw Object.assign(new Error("Object not found"), { code: "NoSuchKey" });
+          },
+          fileStamp: () => STAMP,
+        }
+      ),
+    /n’a pas pu être copié/
+  );
+  const untouched = broken.tables.crm_booking_documents.find((item) => item.id === DOC);
+  assert.equal(untouched?.booking_id, DOSSIER);
+  assert.equal(untouched?.storage_path, "bookings/222/note.txt");
+});
+
+test("une vignette absente n’empêche pas le déplacement du fichier", async () => {
+  const db = memory();
+  const copied: string[] = [];
+  const moved = await deplacerPieceDossier(
+    { piece_id: DOC, dossier_id: DOSSIER, dossier_cible: AUTRE, confirmer: true },
+    {
+      admin: db.client,
+      fileStamp: () => STAMP,
+      copyFile: async (from) => {
+        copied.push(from);
+        if (from.startsWith("thumbs/")) throw Object.assign(new Error("Object not found"), { code: "NoSuchKey" });
+      },
+      removeFiles: async () => {},
+    }
+  );
+  assert.equal(moved.ecrit, true);
+  const row = db.tables.crm_booking_documents.find((item) => item.id === DOC);
+  assert.equal(row?.storage_path, `bookings/${AUTRE}/${STAMP}-note.txt`);
+  assert.deepEqual(copied, ["bookings/222/note.txt", thumbStoragePath("bookings/222/note.txt")]);
 });

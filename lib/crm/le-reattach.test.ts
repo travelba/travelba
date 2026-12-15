@@ -13,6 +13,7 @@ Module._load = function (request: unknown, parent: unknown, isMain: unknown) {
   if (request === "next/navigation") return { useRouter: () => ({ refresh() {}, push() {} }) };
   return load.call(this, request, parent, isMain);
 };
+import { thumbStoragePath } from "./file-missing";
 import { LittleEmperorsError } from "./little-emperors";
 import { leConfirmationExact, leConfirmationMatches, leStayMatchesClient, moveCarnetStep, reattachLittleEmperorsReservation, searchDossiersForMove } from "./le-reattach";
 
@@ -491,6 +492,56 @@ test("une étape vol se déplace, une ligne de frais non", async () => {
     () => moveCarnetStep({ carteId: "fee-1", dossierReference: "TB-2026-0049", confirmer: true }, { admin: db.client }),
     (err: unknown) => err instanceof Error && /pas une étape/.test(err.message)
   );
+});
+
+test("déplacer une carte copie les pièces vers le dossier cible", async () => {
+  const db = seed();
+  db.tables.crm_booking_items.push({
+    id: "flight-1",
+    booking_id: SOURCE,
+    kind: "flight",
+    title: "Rome → Paris",
+    confirmation_ref: "ABC123",
+    sort_order: 1,
+    amount: "420.00",
+    visible_to_client: false,
+    details: { passengers: [{ first_name: "Jean", last_name: "Morel" }] },
+  });
+  db.tables.crm_booking_travelers = [{ booking_id: TARGET, first_name: "Jean", last_name: "Morel" }];
+  const from = `bookings/${SOURCE}/billet.pdf`;
+  db.tables.crm_booking_documents.push({
+    id: "doc-flight",
+    booking_id: SOURCE,
+    booking_item_id: "flight-1",
+    storage_path: from,
+    file_name: "billet.pdf",
+  });
+  const copied: [string, string][] = [];
+  const removed: string[][] = [];
+  const moved = await moveCarnetStep(
+    { carteId: "flight-1", dossierReference: "TB-2026-0049", confirmer: true, staffId: STAFF },
+    {
+      admin: db.client,
+      journal: async () => {},
+      now: () => 1700000000000,
+      copyFile: async (source, target) => {
+        copied.push([source, target]);
+      },
+      removeFiles: async (paths) => {
+        removed.push(paths);
+      },
+    }
+  );
+  const next = `bookings/${TARGET}/1700000000000-billet.pdf`;
+  assert.equal(moved.ecrit, true);
+  const piece = db.tables.crm_booking_documents.find((row) => row.id === "doc-flight");
+  assert.equal(piece?.booking_id, TARGET);
+  assert.equal(piece?.storage_path, next);
+  assert.deepEqual(copied, [
+    [from, next],
+    [thumbStoragePath(from), thumbStoragePath(next)],
+  ]);
+  assert.deepEqual(removed, [[from, thumbStoragePath(from)]]);
 });
 
 test("la recherche retrouve un dossier par le nom du client", async () => {
