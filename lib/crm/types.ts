@@ -271,6 +271,10 @@ export type CrmTravelDocument = {
   storage_path: string | null;
   file_name: string | null;
   mime_type: string | null;
+  /** Photo reçue, pas encore validée. Elle ne remplace pas le livret en cours. */
+  needs_review?: boolean | null;
+  /** Motif agence, sans numéro de passeport. */
+  review_reason?: string | null;
   created_at: string;
   updated_at: string;
 };

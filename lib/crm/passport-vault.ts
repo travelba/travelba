@@ -2,6 +2,7 @@ import type { CrmBookingTraveler, CrmTravelDocument } from "./types";
 import { isPlaceholderTraveler, type PersonIdentity } from "./person-match";
 import {
   passportMatchesTraveler,
+  passportPendingForTraveler,
   travelerDisplayName,
   type PassportCompanion,
 } from "./trip-documents";
@@ -88,6 +89,11 @@ export function passportVaultRows(
     if (isPlaceholderTraveler(traveler.first_name, traveler.last_name)) continue;
     const name = travelerDisplayName(traveler);
     if (!name || name === "Voyageur") continue;
+    const waiting = docs.some((doc) => passportPendingForTraveler(doc, traveler, holder, companions));
+    if (waiting) {
+      rows.push({ travelerId: traveler.id, name, tone: "alert", label: "Passeport à vérifier" });
+      continue;
+    }
     const passport = passportFor(traveler, docs, holder, companions);
     if (!passport) {
       rows.push({ travelerId: traveler.id, name, tone: "missing", label: "Passeport manquant" });

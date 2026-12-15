@@ -56,6 +56,7 @@ import {
   filterAgencyReceipts,
 } from "@/lib/crm/types";
 import { documentExpiryStatus } from "@/lib/crm/identity";
+import { PASSPORT_REVIEW_REPLACE } from "@/lib/crm/passport-intake";
 import { reviewIdentityPieces } from "@/lib/crm/trip-documents";
 import { listStayTitle } from "@/lib/crm/carnet";
 import { resolveListCovers } from "@/lib/crm/cover-resolve";
@@ -212,6 +213,7 @@ export default async function AdminClientDetailPage({ params }: Props) {
   const identityPieces = reviewIdentityPieces((documents || []) as CrmTravelDocument[]);
   const visiblePieces = reviewIdentityPieces(vaultDocuments);
   const piecesToCheck = identityPieces.filter((doc) => {
+    if (doc.needs_review) return true;
     const tone = documentExpiryStatus(doc.expires_on).tone;
     return tone === "red" || tone === "amber";
   }).length;
@@ -563,7 +565,26 @@ export default async function AdminClientDetailPage({ params }: Props) {
                   </span>
                   <span className="flex shrink-0 items-center gap-3">
                     {preview ? <FilePreviewLink file={preview} /> : null}
-                    <StatusChip tone={expiry.tone}>{expiry.label}</StatusChip>
+                    {doc.needs_review ? (
+                      <>
+                        <StatusChip tone="amber">
+                          {doc.traveler_id || doc.companion_id || doc.review_reason === PASSPORT_REVIEW_REPLACE
+                            ? "À vérifier"
+                            : "À rattacher"}
+                        </StatusChip>
+                        {doc.traveler_id || doc.companion_id || doc.review_reason === PASSPORT_REVIEW_REPLACE ? (
+                          <form method="post" action="/api/admin/travel-documents/accept">
+                            <input type="hidden" name="customer_id" value={c.id} />
+                            <input type="hidden" name="document_id" value={doc.id} />
+                            <button type="submit" className="text-xs font-semibold text-[#0B192C]">
+                              Valider
+                            </button>
+                          </form>
+                        ) : null}
+                      </>
+                    ) : (
+                      <StatusChip tone={expiry.tone}>{expiry.label}</StatusChip>
+                    )}
                   </span>
                 </li>
               );

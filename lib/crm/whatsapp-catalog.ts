@@ -678,12 +678,24 @@ function catalogGroups(): WhatsappCatalogGroup[] {
         message({
           id: "passeport-expire",
           title: "Un passeport expire avant le retour",
-          when: "Le livret est déposé, mais il expire avant la date de retour. Une fois par voyageur. Le prénom est celui du passeport.",
+          when: "Le livret est déposé, mais il expire avant la date de retour. Une fois par voyageur. La photo du nouveau passeport se demande ici.",
           bubble: wiredBubble("passeport_expire", {
             givenName: "Jonas",
             date: "07/02/2027",
             variable: "28/03/2027",
           }),
+        }),
+        message({
+          id: "passeport-photo",
+          title: "Le passeport d’un voyageur manque",
+          when: "Une fois par voyageur, tant que le passeport n’est pas au coffre. Le prénom est celui du voyageur.",
+          bubble: wiredBubble("passeport_photo", { givenName: "Léa" }),
+        }),
+        message({
+          id: "passeport-validite",
+          title: "Un passeport ne couvre pas six mois après le retour",
+          when: "Le livret est déposé, mais il expire moins de six mois après le retour. Une fois par voyageur.",
+          bubble: wiredBubble("passeport_validite", { givenName: "Léa", variable: "01/09/2026" }),
         }),
         message({
           id: "formalite-manquante",

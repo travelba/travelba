@@ -265,6 +265,7 @@ export function passportMatchesTraveler(
   holder?: PersonIdentity | null,
   companions: PassportCompanion[] = []
 ) {
+  if (doc.needs_review === true) return false;
   if (doc.doc_type !== "passport") return false;
   if (documentMatchesTraveler(doc, traveler, holder)) return true;
   if (doc.traveler_id && doc.traveler_id === traveler.id) return true;
@@ -277,6 +278,20 @@ export function passportMatchesTraveler(
   if (!actsAsHolder(traveler, holder, companions)) return false;
   const probe: CrmBookingTraveler = { ...traveler, is_account_holder: true, companion_id: null };
   return documentMatchesTraveler(doc, probe, holder);
+}
+
+/** Photo reçue, rattachée ou seulement homonyme, encore à valider. */
+export function passportPendingForTraveler(
+  doc: CrmTravelDocument,
+  traveler: CrmBookingTraveler,
+  holder?: PersonIdentity | null,
+  companions: PassportCompanion[] = []
+) {
+  if (doc.needs_review !== true || doc.doc_type !== "passport") return false;
+  if (doc.traveler_id && doc.traveler_id === traveler.id) return true;
+  if (doc.companion_id && traveler.companion_id && doc.companion_id === traveler.companion_id) return true;
+  if (doc.companion_id && traveler.companion_id !== doc.companion_id) return false;
+  return namesReferToSamePerson(travelerIdentity(traveler, holder, companions), paperIdentity(doc));
 }
 
 /** Valide le jour du retour : la date d’expiration est après ce jour. Sans date, le livret déposé compte. */

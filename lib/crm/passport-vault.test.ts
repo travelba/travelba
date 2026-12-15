@@ -195,3 +195,13 @@ test("sur un dossier, le passeport se juge au retour, pas à aujourd’hui", () 
     ["Passeport à jour", "Passeport à jour"]
   );
 });
+
+test("un passeport en attente ne compte pas comme un livret à jour", () => {
+  const rows = passportVaultRows(
+    [traveler({ id: "lea", first_name: "Léa", last_name: "Martin", is_account_holder: false })],
+    [doc({ first_name: "Léa", last_name: "Martin", needs_review: true, expires_on: "2030-01-01" })],
+    "2026-06-01"
+  );
+  assert.equal(rows[0]?.label, "Passeport à vérifier");
+  assert.equal(rows[0]?.tone, "alert");
+});
