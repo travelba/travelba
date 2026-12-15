@@ -5,7 +5,9 @@ import {
   PLIANT_TRAVEL_PURCHASING_VIRTUAL_VISA_300,
   PLIANT_TRAVEL_PURCHASING_VIRTUAL_VISA_300_N3D,
   PLIANT_VIRTUAL_TRAVEL,
+  PLIANT_VIRTUAL_TRAVEL_CC,
   pliantConfigIsCommercialChoice,
+  pliantConfigIsExplicitCommercialChoice,
   pliantConfigIsSingleUse,
   pliantConfigIsTravel3ds,
 } from "./pliant-controls";
@@ -428,12 +430,19 @@ export function issuableTravelConfig(configs: PliantAvailableConfig[]) {
 /**
  * Préfère Visa Travel sans 3DS, puis `PLIANT_VIRTUAL_TRAVEL`.
  * Une demande 3DS frictionless est honorée si elle est émissible, sinon rien :
- * l’appelant refuse, sans retomber sur le défaut. Ensuite, le produit demandé.
+ * l’appelant refuse, sans retomber sur le défaut.
+ * `PLIANT_VIRTUAL_TRAVEL_CC` seulement si c’est le nom demandé, et s’il est émissible.
+ * Sinon rien : pas de repli vers le 3 %. Ensuite, le produit demandé.
  * Une demande à usage unique ne retombe pas sur `PLIANT_VIRTUAL`.
  * Une demande virtuelle (formalité, plusieurs paiements) reste sur `PLIANT_VIRTUAL`.
- * Aucune config `_CC`.
+ * Toute autre config `_CC` est ignorée.
  */
 export function pickTravelConfig(preferred: string, configs: PliantAvailableConfig[]) {
+  if (pliantConfigIsExplicitCommercialChoice(preferred)) {
+    return configs.some((item) => item.canBeIssued !== false && item.cardConfig === PLIANT_VIRTUAL_TRAVEL_CC)
+      ? PLIANT_VIRTUAL_TRAVEL_CC
+      : null;
+  }
   if (pliantConfigIsTravel3ds(preferred)) {
     return listedIssuable(configs, PLIANT_TRAVEL_PURCHASING_VIRTUAL_VISA_300)
       ? PLIANT_TRAVEL_PURCHASING_VIRTUAL_VISA_300

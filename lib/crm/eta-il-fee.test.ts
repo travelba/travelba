@@ -17,6 +17,7 @@ import {
   PLIANT_TRAVEL_PURCHASING_VIRTUAL_VISA_300_N3D,
   PLIANT_VIRTUAL,
   PLIANT_VIRTUAL_TRAVEL,
+  PLIANT_VIRTUAL_TRAVEL_CC,
 } from "./pliant-controls";
 import { corridorCeilingCents, ECB_SNAPSHOT, centsToEur } from "./visa-fees";
 import type { Db } from "../supabase/db";
@@ -468,4 +469,20 @@ test("le défaut est Visa Travel sans 3DS, le 3DS se demande, aucune config _CC"
   assert.equal(eta.body.cardConfig, PLIANT_VIRTUAL);
   assert.equal(eta.body.maxTransactionCount >= 2, true);
   assert.equal(pickTravelConfig(eta.body.cardConfig, catalogue), PLIANT_TRAVEL_PURCHASING_VIRTUAL_VISA_300_N3D);
+  assert.equal(pickTravelConfig(PLIANT_VIRTUAL_TRAVEL_CC, catalogue), PLIANT_VIRTUAL_TRAVEL_CC);
+  assert.equal(
+    pickTravelConfig(PLIANT_VIRTUAL_TRAVEL_CC, [
+      { cardConfig: PLIANT_TRAVEL_PURCHASING_VIRTUAL_VISA_300_N3D, type: "VIRTUAL", canBeIssued: true },
+      { cardConfig: PLIANT_VIRTUAL_TRAVEL_CC, type: "VIRTUAL", canBeIssued: false },
+    ]),
+    null
+  );
+  assert.equal(pickTravelConfig("PLIANT_VIRTUAL_TRAVEL_CC_150", catalogue), PLIANT_TRAVEL_PURCHASING_VIRTUAL_VISA_300_N3D);
+  assert.equal(
+    pickTravelConfig(PLIANT_SINGLE_USE, [
+      { cardConfig: PLIANT_VIRTUAL_TRAVEL_CC, type: "VIRTUAL", canBeIssued: true },
+      { cardConfig: PLIANT_SINGLE_USE, type: "SINGLE_USE", canBeIssued: true },
+    ]),
+    PLIANT_SINGLE_USE
+  );
 });

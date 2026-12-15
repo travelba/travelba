@@ -5,7 +5,7 @@ import { recordAgencyJournal } from "@/lib/crm/agency-log";
 import { createServiceClient } from "@/lib/supabase/admin";
 import { parseMoneyToCents, principalGuest } from "./hotel-arrival";
 import { bookingCardValidity, manualStayCardBody, sameCardNameCount } from "./manual-stay-card";
-import { parsePliantTransactionCount, PLIANT_TRAVEL_PURCHASING_VIRTUAL_VISA_300 } from "./pliant-controls";
+import { parsePliantCardProduct, parsePliantTransactionCount, pliantRequestedCardConfig } from "./pliant-controls";
 import { currentMcpAccess } from "./mcp-auth";
 import { McpReadError, journalReference } from "./mcp-passport";
 import { McpWriteError } from "./mcp-write";
@@ -303,6 +303,7 @@ export async function createPliantCard(
     prenom?: string;
     nom_titulaire?: string;
     trois_ds?: boolean;
+    produit?: unknown;
   },
   admin: Admin = openDb(),
   deps: CardDeps = defaultDeps
@@ -355,6 +356,16 @@ export async function createPliantCard(
   if (!counted.ok) {
     await writeCardAudit(admin, { ...auditBase, outcome: "invalide" });
     return { message: "Indiquez un nombre entier de transactions, de 1 à 999999999." };
+  }
+  const product = parsePliantCardProduct(input.produit);
+  if (!product.ok) {
+    await writeCardAudit(admin, { ...auditBase, outcome: "invalide" });
+    return { message: "Produit inconnu. Indiquez travel_3 ou commercial_choice." };
+  }
+  const requested = pliantRequestedCardConfig(product.product, input.trois_ds === true);
+  if (!requested.ok) {
+    await writeCardAudit(admin, { ...auditBase, outcome: "invalide" });
+    return { message: requested.message };
   }
 
   const loaded = await loadBooking(admin, query);
@@ -417,7 +428,7 @@ export async function createPliantCard(
     transactionCount: counted.count,
     currency,
   });
-  if (input.trois_ds === true) body.cardConfig = PLIANT_TRAVEL_PURCHASING_VIRTUAL_VISA_300;
+  if (requested.cardConfig) body.cardConfig = requested.cardConfig;
 
   if (!deps.configured()) {
     await writeCardAudit(admin, {
