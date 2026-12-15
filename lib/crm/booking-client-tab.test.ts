@@ -44,7 +44,7 @@ test("le fil WhatsApp vit dans l’onglet Client", () => {
 
 test("la barre du dossier n’a qu’un geste, le menu tient le reste", () => {
   const editor = readFileSync(join(root, "components/admin/BookingEditor.tsx"), "utf8");
-  const primary = editor.slice(editor.indexOf("const stayAction = clientStayAction(booking)"), editor.indexOf("const moreButton ="));
+  const primary = editor.slice(editor.indexOf("const stayAction = clientStayAction(booking)"), editor.indexOf("const stateChip ="));
   const menu = editor.slice(editor.indexOf("const moreMenu ="), editor.indexOf("const dossierMenu ="));
   assert.match(primary, /stayAction === "montrer"/);
   assert.match(primary, /Montrer au client/);

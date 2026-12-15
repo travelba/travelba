@@ -69,7 +69,7 @@ function ActionTrigger({
         disabled={disabled}
         aria-haspopup="dialog"
         onClick={onClick}
-        className={`admin-tap block w-full rounded-lg px-3 py-2 text-left text-sm font-semibold disabled:opacity-50 ${toneClass}`}
+        className={`admin-tap block w-full whitespace-normal break-words rounded-lg px-3 py-2 text-left text-sm font-semibold disabled:opacity-50 ${toneClass}`}
       >
         {label}
       </button>
