@@ -1,5 +1,8 @@
 import assert from "node:assert/strict";
 import test from "node:test";
+import { sendAutonomousPayRequest } from "./hotel-auto-run";
+import { GROSS_PAYMENT_LINK_PS } from "./hotel-arrival";
+import { MYLER_COPY_ADDRESSES } from "./mail-reply";
 import {
   autonomousArrivalChannel,
   autonomousDeskLines,
@@ -17,6 +20,7 @@ import {
   isAutonomousStay,
   matchHotelChargeDebit,
   mayDeliverHotelPayRequest,
+  thawLockedStayCards,
   noticeRetry,
   readChargePage,
   readHotelAutoSettings,
@@ -452,4 +456,113 @@ test("la lecture de production ne recopie aucun secret", () => {
   assert.equal(armed.cron_paiement, "9,24,39,54 * * * *");
   assert.equal(JSON.stringify(armed).includes("sk_"), false);
   assert.equal(JSON.stringify(armed).includes("@"), false);
+});
+
+test("le lien Little Emperors part avec le PS, le titulaire et les copies, même hors mode réel", async () => {
+  const previousLive = process.env.HOTEL_AUTO_PAY_LIVE;
+  const previousInbox = process.env.HOTEL_DIRECT_TEST_TO;
+  process.env.HOTEL_AUTO_PAY_LIVE = "0";
+  process.env.HOTEL_DIRECT_TEST_TO = "essai@travelba.fr";
+  const sent: { subject: string; text: string; cc?: string[] }[] = [];
+  const terminal = Promise.resolve({ data: [{ id: "arr" }], error: null });
+  const api = {
+    update() {
+      return api;
+    },
+    insert() {
+      return terminal;
+    },
+    eq() {
+      return api;
+    },
+    in() {
+      return api;
+    },
+    select() {
+      return terminal;
+    },
+    maybeSingle() {
+      return Promise.resolve({ data: null, error: null });
+    },
+  };
+  try {
+    for (const relance of [false, true]) {
+      const result = await sendAutonomousPayRequest(
+        { from: () => api } as never,
+        {
+          arrivalId: "arr",
+          bookingId: "booking",
+          hotel: "Sofitel Marrakech Palais Imperial",
+          reference: "3569ALH0636",
+          checkIn: "2026-12-18",
+          checkOut: "2026-12-21",
+          amountCents: 66300,
+          currency: "EUR",
+          emails: ["reservations@sofitel.example"],
+          country: "MA",
+          guest: "Jeremy Lellouche",
+          relance,
+          status: relance ? "link_requested" : "pending",
+          requestedAt: relance ? "2026-12-14T08:00:00.000Z" : null,
+          lastRelanceAt: null,
+          relanceCount: 0,
+          now: new Date("2026-12-16T10:00:00.000Z"),
+          littleEmperors: true,
+          deliver: async (mail) => {
+            sent.push(mail);
+            return true;
+          },
+        }
+      );
+      assert.equal(result.sent, true);
+    }
+  } finally {
+    if (previousLive == null) delete process.env.HOTEL_AUTO_PAY_LIVE;
+    else process.env.HOTEL_AUTO_PAY_LIVE = previousLive;
+    if (previousInbox == null) delete process.env.HOTEL_DIRECT_TEST_TO;
+    else process.env.HOTEL_DIRECT_TEST_TO = previousInbox;
+  }
+  assert.equal(sent.length, 2);
+  for (const mail of sent) {
+    assert.match(mail.subject, /Jeremy Lellouche/);
+    assert.match(mail.text, /Jeremy Lellouche/);
+    assert.equal(mail.text.trimEnd().endsWith(GROSS_PAYMENT_LINK_PS), true);
+    assert.deepEqual(mail.cc, [...MYLER_COPY_ADDRESSES]);
+  }
+  assert.match(sent[1].subject, /^Follow-up — /);
+});
+
+test("une carte gelée est dégelée, pas remplacée", async () => {
+  const unlocked: string[] = [];
+  const updates: { table: string; status: string; card: string }[] = [];
+  const admin = {
+    from(table: string) {
+      return {
+        select() {
+          return this;
+        },
+        eq(_column: string, value: string) {
+          if (this.patch) updates.push({ table, status: this.patch.status, card: value });
+          return this;
+        },
+        update(patch: { status: string }) {
+          this.patch = patch;
+          return this;
+        },
+        maybeSingle() {
+          const status = table === "crm_booking_cards" ? "locked" : "active";
+          return Promise.resolve({ data: { status }, error: null });
+        },
+        patch: null as { status: string } | null,
+      };
+    },
+  };
+  const thawed = await thawLockedStayCards(admin, ["card-6656", "card-6656", ""], async (id) => {
+    unlocked.push(id);
+  });
+  assert.deepEqual(unlocked, ["card-6656"]);
+  assert.deepEqual(thawed, ["card-6656"]);
+  assert.equal(updates.every((row) => row.status === "active" && row.card === "card-6656"), true);
+  assert.equal(updates.some((row) => row.table === "crm_booking_cards"), true);
+  assert.equal(updates.some((row) => row.table === "crm_pliant_cards"), true);
 });

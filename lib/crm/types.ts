@@ -417,6 +417,8 @@ export type CrmHotelArrival = {
   vip_sent_at: string | null;
   card_closed_at: string | null;
   blocked_reason: string | null;
+  /** Vrai : le cron n’envoie pas le lien et ne paie pas. */
+  chain_paused?: boolean | null;
   task_open: boolean;
   task_note: string | null;
   created_at: string;

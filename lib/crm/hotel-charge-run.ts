@@ -5,7 +5,7 @@
  */
 
 import { noteHotelChain } from "./hotel-activity-run";
-import { leReservationUnitsPerEur, parseMoneyToCents } from "./hotel-arrival";
+import { chargeJobPaused, leReservationUnitsPerEur, parseMoneyToCents } from "./hotel-arrival";
 import { listOpenChargeDebits, reconcileHotelCharges } from "./hotel-auto-run";
 import {
   chargeResultHasPan,
@@ -240,10 +240,28 @@ async function nextJob(admin: Admin, now: Date): Promise<Job | null> {
     .order("created_at", { ascending: true })
     .limit(8);
   if (error || !data) return null;
-  const due = (data as (Job & { next_attempt_at?: string | null })[]).find((row) => {
+  const queued = data as (Job & { next_attempt_at?: string | null; arrival_id?: string | null })[];
+  const paused = await pausedArrivalIds(
+    admin,
+    queued.map((row) => row.arrival_id || "")
+  );
+  const due = queued.find((row) => {
+    if (chargeJobPaused(row.arrival_id, paused)) return false;
     if (!row.next_attempt_at) return true;
     const at = Date.parse(row.next_attempt_at);
     return !Number.isFinite(at) || at <= now.getTime();
   });
   return due || null;
+}
+
+async function pausedArrivalIds(admin: Admin, ids: string[]) {
+  const wanted = [...new Set(ids.filter(Boolean))];
+  if (!wanted.length) return new Set<string>();
+  const { data, error } = await admin.from("crm_hotel_arrivals").select("id, chain_paused, blocked_reason").in("id", wanted);
+  if (error || !data) return new Set<string>();
+  return new Set(
+    (data as { id?: string; chain_paused?: boolean | null; blocked_reason?: string | null }[])
+      .filter((row) => row.id && (row.chain_paused === true || row.blocked_reason === "pause"))
+      .map((row) => row.id as string)
+  );
 }

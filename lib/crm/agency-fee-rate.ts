@@ -69,7 +69,7 @@ export function agencyFeeRateKey(rate: number) {
 }
 
 const INHERIT = new Set(["", "compte", "herite", "hérite", "defaut", "défaut", "default"]);
-const NONE = new Set(["0", "aucune", "aucune commission"]);
+const NONE = new Set(["0", "0 %", "0%", "aucune", "aucune commission"]);
 
 /**
  * Saisie agence ou MCP.

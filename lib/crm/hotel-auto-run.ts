@@ -274,7 +274,7 @@ export async function sendAutonomousPayRequest(
   }
   const claimed = await claimArrivalRequest(admin, input);
   if (!claimed) return { sent: false, note: "Cette demande vient d’être envoyée." };
-  const cc = input.littleEmperors && live && !target.redirected ? [...MYLER_COPY_ADDRESSES] : undefined;
+  const cc = input.littleEmperors ? [...MYLER_COPY_ADDRESSES] : undefined;
   const sent = await input.deliver({ to: target.to, subject: letter.subject, text: letter.text, cc }).catch(() => false);
   if (!sent) {
     await releaseArrivalRequest(admin, input);
@@ -375,6 +375,11 @@ export async function enqueueHotelCharge(
     dates?: string | null;
   }
 ) {
+  const held = await admin.from("crm_hotel_arrivals").select("chain_paused, blocked_reason").eq("id", input.arrivalId).maybeSingle();
+  const hold = held.data as { chain_paused?: boolean | null; blocked_reason?: string | null } | null;
+  if (hold?.chain_paused === true || hold?.blocked_reason === "pause") {
+    return { queued: false, note: "Chaîne en pause." };
+  }
   const existing = await admin.from("crm_hotel_charge_jobs").select("id, status").eq("booking_item_id", input.bookingItemId).maybeSingle();
   if (existing.error) return { queued: false, note: "File de paiement indisponible." };
   const prior = existing.data as { id: string; status: string } | null;

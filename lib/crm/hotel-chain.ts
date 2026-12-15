@@ -1,7 +1,8 @@
 import "server-only";
 
-import { hotelPayReadiness } from "@/lib/crm/hotel-auto";
-import { ARRIVAL_STATUS_LABELS } from "@/lib/crm/hotel-arrival";
+import { hotelPayReadiness, thawLockedStayCards } from "@/lib/crm/hotel-auto";
+import { lockPliantCard, unlockPliantCard } from "@/lib/crm/pliant";
+import { ARRIVAL_STATUS_LABELS, chainLineHold, pauseArrivalPatch, stayCardResumePlan } from "@/lib/crm/hotel-arrival";
 import { advanceHotelItem, liveHotelArrivalDeps } from "@/lib/crm/hotel-arrival-run";
 import { findChromiumBin } from "@/lib/crm/chromium-pack";
 import type { HotelArrivalStatus } from "@/lib/crm/types";
@@ -24,6 +25,7 @@ type ArrivalRow = {
   card_limit_cents: number | null;
   amount_cents: number | null;
   currency: string | null;
+  chain_paused?: boolean | null;
 };
 
 function maskLink(url: string | null) {
@@ -102,18 +104,41 @@ export async function readHotelChain(
     )
   );
   const proofs = (pieces || []) as { booking_item_id?: string | null; file_name?: string | null }[];
-  const chaines = ((arrivals || []) as ArrivalRow[]).map((row) => {
+  const rows = (arrivals || []) as ArrivalRow[];
+  const cardIds = [...new Set(rows.map((row) => row.pliant_card_id).filter((id): id is string => Boolean(id)))];
+  const cardStatus = new Map<string, string>();
+  if (cardIds.length) {
+    const [{ data: bookingCards }, { data: registryCards }] = await Promise.all([
+      admin.from("crm_booking_cards").select("pliant_card_id, status").in("pliant_card_id", cardIds),
+      admin.from("crm_pliant_cards").select("pliant_card_id, status").in("pliant_card_id", cardIds),
+    ]);
+    for (const row of (bookingCards || []) as { pliant_card_id?: string; status?: string }[]) {
+      if (row.pliant_card_id && row.status) cardStatus.set(row.pliant_card_id, row.status);
+    }
+    for (const row of (registryCards || []) as { pliant_card_id?: string; status?: string }[]) {
+      if (!row.pliant_card_id || !row.status) continue;
+      if (row.status === "locked" || !cardStatus.has(row.pliant_card_id)) cardStatus.set(row.pliant_card_id, row.status);
+    }
+  }
+  const chaines = rows.map((row) => {
     const hotel = hotels.get(row.booking_item_id);
     const job = chargeByItem.get(row.booking_item_id);
     const files = proofs.filter((piece) => piece.booking_item_id === row.booking_item_id);
+    const hold = chainLineHold({
+      chainPaused: row.chain_paused,
+      blockedReason: row.blocked_reason,
+      cardStatus: row.pliant_card_id ? cardStatus.get(row.pliant_card_id) : null,
+    });
     return {
       carte_id: row.booking_item_id,
       hotel: hotel?.details?.hotel_name || hotel?.title || booking.title,
       fournisseur: hotel?.supplier || null,
       arrivee: face(row.status),
       motif: row.blocked_reason,
+      pause: hold.pause,
       note: row.task_note,
       carte_pliant: Boolean(row.pliant_card_id),
+      carte_gelee: hold.carte_gelee,
       plafond_centimes: row.card_limit_cents,
       montant_centimes: row.amount_cents,
       devise: row.currency,
@@ -131,35 +156,89 @@ export async function readHotelChain(
   return { ok: true as const, reference: booking.reference, dossier_id: booking.id, chaines };
 }
 
+function resumeEffect(input: { pause?: boolean; nouvelleCarte?: boolean }) {
+  if (input.pause === true) return "La ligne passe en pause. Aucun lien n’est demandé et aucun paiement ne part.";
+  if (input.pause === false && input.nouvelleCarte) {
+    return "La pause est levée. L’ancienne carte est gelée et une carte neuve en euros, au montant exact, est émise.";
+  }
+  if (input.pause === false) return "La pause est levée. La carte gelée est dégelée, c’est la même carte.";
+  if (input.nouvelleCarte) return "L’ancienne carte est gelée. Une carte neuve en euros est émise au montant exact du séjour.";
+  return "Une carte gelée est dégelée : c’est la même carte, aucune nouvelle n’est créée. La demande de lien part si la fenêtre est ouverte.";
+}
+
 export async function resumeHotelChain(
   admin: Admin,
-  input: { dossierId?: string | null; reference?: string | null; confirmer: boolean }
+  input: {
+    dossierId?: string | null;
+    reference?: string | null;
+    confirmer: boolean;
+    pause?: boolean;
+    nouvelleCarte?: boolean;
+  }
 ) {
   const current = await readHotelChain(admin, input);
   if (!current.ok) return current;
-  const blocked = current.chaines.filter((row) => row.motif === "pliant" || row.arrivee === "À traiter");
+  const held = current.chaines.filter((row) => row.pause);
   if (!input.confirmer) {
     return {
       ok: true as const,
       apercu: true as const,
       envoi: false as const,
       reference: current.reference,
-      effet:
-        "La ligne bloquée par Pliant redevient en attente. La carte est réémise au montant en euros. La demande de lien part si la fenêtre de deux jours ouvrés est ouverte.",
+      effet: resumeEffect(input),
       chaines: current.chaines,
-      a_reprendre: blocked.length,
+      a_reprendre: held.length || current.chaines.length,
     };
   }
   const { data: arrivals } = await admin.from("crm_hotel_arrivals").select("*").eq("booking_id", current.dossier_id);
-  for (const row of (arrivals || []) as ArrivalRow[]) {
-    if (row.status !== "blocked" || row.blocked_reason !== "pliant") continue;
-    await admin
-      .from("crm_hotel_arrivals")
-      .update({ status: "pending", blocked_reason: null, task_open: false, task_note: null })
-      .eq("id", row.id);
+  const rows = (arrivals || []) as ArrivalRow[];
+  if (input.pause === true) {
+    for (const row of rows) {
+      await admin.from("crm_hotel_arrivals").update(pauseArrivalPatch(true, row)).eq("id", row.id);
+    }
+    const next = await readHotelChain(admin, input);
+    if (!next.ok) return next;
+    return { ...next, apercu: false as const, envoi: false as const };
+  }
+  if (held.length && input.pause !== false) {
+    return { ok: false as const, message: "La chaîne est en pause. pause false pour la reprendre." };
+  }
+  for (const row of rows) {
+    if (input.pause === false || row.blocked_reason === "pause" || row.chain_paused) {
+      await admin.from("crm_hotel_arrivals").update(pauseArrivalPatch(false, row)).eq("id", row.id);
+      row.chain_paused = false;
+      row.blocked_reason = row.blocked_reason === "pause" ? null : row.blocked_reason;
+      row.status = row.requested_at ? "link_requested" : "pending";
+    }
+    const locked = current.chaines.find((line) => line.carte_id === row.booking_item_id)?.carte_gelee === true;
+    const plan = stayCardResumePlan({ cardId: row.pliant_card_id, nouvelleCarte: input.nouvelleCarte === true, locked });
+    if (plan.action === "replace" && plan.cardId) {
+      try {
+        await lockPliantCard(plan.cardId);
+      } catch {
+        return { ok: false as const, message: "L’ancienne carte n’a pas pu être gelée. Aucune carte neuve n’est créée." };
+      }
+      await admin.from("crm_booking_cards").update({ status: "locked" }).eq("pliant_card_id", plan.cardId);
+      await admin.from("crm_pliant_cards").update({ status: "locked" }).eq("pliant_card_id", plan.cardId);
+      await admin.from("crm_hotel_arrivals").update({ pliant_card_id: null, card_last4: null }).eq("id", row.id);
+      row.pliant_card_id = null;
+    }
+    if (plan.action === "thaw" && plan.cardId) {
+      try {
+        await thawLockedStayCards(admin, [plan.cardId], unlockPliantCard);
+      } catch {
+        return { ok: false as const, message: "La carte gelée n’a pas pu être dégelée. Aucune nouvelle carte n’est créée." };
+      }
+    }
+    if (row.status === "blocked" && row.blocked_reason === "pliant") {
+      await admin
+        .from("crm_hotel_arrivals")
+        .update({ status: "pending", blocked_reason: null, task_open: false, task_note: null })
+        .eq("id", row.id);
+    }
   }
   const deps = liveHotelArrivalDeps();
-  for (const row of (arrivals || []) as ArrivalRow[]) {
+  for (const row of rows) {
     await advanceHotelItem(admin as never, current.dossier_id, row.booking_item_id, deps);
   }
   const next = await readHotelChain(admin, input);

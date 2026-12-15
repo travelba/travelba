@@ -132,6 +132,8 @@ export type HotelGesture =
       kind: "chain";
       step: "carte" | "lien" | "relance" | "lien_recu" | "paye" | "arrete" | "gelee" | "justificatif";
       hotel?: string;
+      guest?: string;
+      amount?: string;
       note?: string;
     }
   | { kind: "error"; where: "recherche" | "fiche" | "demande" | "acces"; message: string; place?: string };
@@ -236,7 +238,7 @@ export function presentHotelActivityLines(
         fiche: `/admin/clients/${row.customer_id}`,
         quand: row.created_at,
         action: row.action,
-        resume: hotelActivitySentence(client, row.summary),
+        resume: row.action === "hotel_chain" ? row.summary.trim() : hotelActivitySentence(client, row.summary),
         detail: tidy(row.detail || "", 400) || null,
       };
     });
@@ -378,16 +380,18 @@ function phrase(gesture: HotelGesture): { action: HotelActivityAction; summary: 
   }
   if (gesture.kind === "chain") {
     const hotel = place(gesture.hotel || "");
-    const where = hotel ? ` pour ${hotel}` : "";
+    const guest = place(gesture.guest || "");
+    const amount = compactStayAmount(gesture.amount || "");
+    const house = hotel ? ` — ${hotel}` : "";
     const lines: Record<typeof gesture.step, string> = {
-      carte: `A obtenu la carte Pliant du séjour${where}`,
-      lien: `A lancé la demande de lien de paiement${where}`,
-      relance: `A relancé la demande de lien de paiement${where}`,
-      lien_recu: `A reçu le lien de paiement${where}`,
-      paye: `A vu le paiement aboutir${where}`,
-      arrete: `A vu le paiement s’arrêter${where}`,
-      gelee: `A vu la carte Pliant gelée${where}`,
-      justificatif: `A vu le justificatif enregistré${where}`,
+      carte: agencyCardLine(guest, hotel, amount),
+      lien: `Demande de lien de paiement envoyée à l'hôtel${house}`,
+      relance: `Relance de la demande de lien de paiement envoyée à l'hôtel${house}`,
+      lien_recu: `Lien de paiement reçu de l'hôtel${house}`,
+      paye: `Paiement de l'hôtel effectué par l'agence${house}`,
+      arrete: `Paiement de l'hôtel arrêté${house}`,
+      gelee: `Carte gelée${house}`,
+      justificatif: `Justificatif enregistré par l'agence${house}`,
     };
     return {
       action: "hotel_chain",
@@ -410,6 +414,13 @@ function phrase(gesture: HotelGesture): { action: HotelActivityAction; summary: 
     summary: where ? `A rencontré une erreur ${verb} ${where}` : "A rencontré une erreur dans Hôtels",
     detail: message || null,
   };
+}
+
+function agencyCardLine(guest: string, hotel: string, amount: string) {
+  const stay = guest ? `pour le séjour de ${guest}` : "pour le séjour";
+  const tail = [hotel, amount].filter(Boolean).join(" · ");
+  const head = `Carte Pliant de l'agence créée ${stay}`;
+  return tail ? `${head} — ${tail}` : head;
 }
 
 function compactStayAmount(value: string) {

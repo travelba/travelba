@@ -74,6 +74,7 @@ test("la commission suit le taux et le libellé client ne montre pas le pourcent
   assert.equal(agencyFeeFromGross(1000, 0.075), 75);
   assert.equal(agencyFeeFromGross(1000, 0.05), 50);
   assert.equal(agencyFeeFromGross(1000, 0), 0);
+  assert.equal(agencyCommissionAmount({ enabled: true, status: "confirmed", base: 663, rate: 0, visibleToClient: true }), 0);
   assert.equal(agencyFeeFromGross(1000, 0.12), 100);
   assert.equal(agencyCommissionAmount({ enabled: true, status: "confirmed", base: 2000, rate: 0.05 }), 100);
   assert.equal(agencyCommissionAmount({ enabled: false, status: "confirmed", base: 2000, rate: 0.05 }), 0);

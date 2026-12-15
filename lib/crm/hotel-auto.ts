@@ -587,6 +587,29 @@ export function hotelAutoJournalSummary(action: string, detail: string) {
   return text;
 }
 
+/** Dégèle les cartes déjà posées sur le séjour. Aucune carte nouvelle. */
+export async function thawLockedStayCards(
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  admin: { from: (table: string) => any },
+  cardIds: string[],
+  unlock: (cardId: string) => Promise<void>
+) {
+  const thawed: string[] = [];
+  for (const cardId of [...new Set(cardIds.map((id) => id.trim()).filter(Boolean))]) {
+    const booking = await admin.from("crm_booking_cards").select("status").eq("pliant_card_id", cardId).maybeSingle();
+    const registry = await admin.from("crm_pliant_cards").select("status").eq("pliant_card_id", cardId).maybeSingle();
+    const bookingStatus = booking.data?.status;
+    const registryStatus = registry.data?.status;
+    if (bookingStatus === "terminated" || registryStatus === "terminated") continue;
+    if (bookingStatus !== "locked" && registryStatus !== "locked") continue;
+    await unlock(cardId);
+    await admin.from("crm_booking_cards").update({ status: "active" }).eq("pliant_card_id", cardId);
+    await admin.from("crm_pliant_cards").update({ status: "active" }).eq("pliant_card_id", cardId);
+    thawed.push(cardId);
+  }
+  return thawed;
+}
+
 /** Destinataire de la demande de lien. Hors mode réel, seulement la boîte d’essai. */
 export function hotelPayRequestTarget(input: { live: boolean; hotelEmail: string | null; testInbox: string | null }) {
   const hotel = (input.hotelEmail || "").trim().toLowerCase();

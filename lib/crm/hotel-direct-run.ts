@@ -1282,6 +1282,7 @@ async function placeLeStay(input: {
       kind: "chain",
       step: "carte",
       hotel: input.offer.hotel_name,
+      amount: input.offer.sell_cents ? `${(input.offer.sell_cents / 100).toFixed(2).replace(".", ",")} €` : undefined,
     });
   }
   if (bookingId) {
