@@ -4,7 +4,7 @@ import { useEffect, useRef, useState } from "react";
 import { coverDisplayUrl, coverSrcSet } from "@/lib/crm/covers";
 
 function generatedCoverId(src: string) {
-  const match = src.match(/\/api\/covers\/(photo-city-[A-Za-z0-9_-]+)/);
+  const match = src.match(/\/api\/covers\/(photo-(?:city|country)-[A-Za-z0-9_-]+)/);
   return match?.[1] || null;
 }
 
@@ -77,9 +77,9 @@ export function CoverPhoto({
     };
   }, [phase, generatedId, priority, fallbackSrc]);
 
-  if (phase === "wait") return null;
+  if (phase === "wait" && !fallbackSrc) return null;
 
-  const base = phase === "fallback" && fallbackSrc ? fallbackSrc : src;
+  const base = phase === "show" ? src : fallbackSrc || src;
   const display = coverDisplayUrl(base, width);
   const shown =
     attempt > 0 && phase === "show" && generatedId
@@ -111,7 +111,7 @@ export function CoverPhoto({
           setPhase("wait");
           return;
         }
-        if (img.dataset.fallback === "1" || phase === "fallback") {
+        if (img.dataset.fallback === "1" || phase === "fallback" || phase === "wait") {
           img.style.display = "none";
           return;
         }

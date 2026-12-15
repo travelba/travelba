@@ -1,7 +1,8 @@
 /**
  * Ville d’abord, pays ensuite.
  * Chaque photo a été regardée : pas de paysage générique recopié sur un autre pays.
- * Un pays sans photo vérifiée reste sans image (fond marine).
+ * Un pays sans photo vérifiée n’emprunte pas celle d’une ville : il a sa propre image
+ * générée (`photo-country-{code}`), le même chemin que `photo-city-{lieu}`.
  */
 
 export type CityCover = { country: string; photo: string | null };
@@ -776,6 +777,14 @@ export function cityGeneratedCoverId(key: string) {
   return /^photo-[A-Za-z0-9_-]{6,80}$/.test(id) ? id : null;
 }
 
+/** Pays sans carte postale : même génération que la ville, identifiant `photo-country-sc`. */
+export function generatedCountryCoverId(code: string) {
+  const safe = code.toLowerCase().replace(/[^a-z0-9]+/g, "");
+  if (!safe) return null;
+  const id = `photo-country-${safe}`;
+  return /^photo-[A-Za-z0-9_-]{6,80}$/.test(id) ? id : null;
+}
+
 function titlePlace(key: string) {
   return key
     .split(" ")
@@ -799,6 +808,18 @@ for (const [key, city] of cities) {
   });
 }
 
+const generatedCountrySpec = new Map<string, { place: string; country: string }>();
+for (const [code, photo] of countryPhoto) {
+  if (photo) continue;
+  const id = generatedCountryCoverId(code);
+  if (!id) continue;
+  generatedCountrySpec.set(id, { place: countryLabel.get(code) || code.toUpperCase(), country: "" });
+}
+
+export function countryCoverLabel(code: string) {
+  return countryLabel.get(code) || "";
+}
+
 /** Photo partagée par un pays et une ville : la Tour Eiffel est Paris, pas la France. */
 const cityPhotoOwners = new Map<string, string[]>();
 for (const [name, city] of cities) {
@@ -813,7 +834,7 @@ for (const photo of countryPhoto.values()) {
   if (photo && cityPhotoOwners.has(photo)) countryLandmarkPhotos.add(photo);
 }
 
-const knownCatalogPhotos = new Set<string>(generatedSpec.keys());
+const knownCatalogPhotos = new Set<string>([...generatedSpec.keys(), ...generatedCountrySpec.keys()]);
 for (const photo of countryPhoto.values()) if (photo) knownCatalogPhotos.add(photo);
 for (const city of cities.values()) if (city.photo) knownCatalogPhotos.add(city.photo);
 
@@ -865,7 +886,7 @@ export function generatedPlaceAllowed(key: string) {
  * Ville du catalogue sans photo, ou lieu hors catalogue (`photo-city-valmorel`).
  */
 export function generatedCityCoverSpec(photoId: string) {
-  const known = generatedSpec.get(photoId);
+  const known = generatedSpec.get(photoId) || generatedCountrySpec.get(photoId);
   if (known) return known;
   if (!photoId.startsWith("photo-city-")) return null;
   if (!/^photo-[A-Za-z0-9_-]{6,80}$/.test(photoId)) return null;

@@ -128,11 +128,31 @@ export type CoverPromptGenerator = (prompt: string) => Promise<Buffer | null>;
 
 /**
  * Modèles d’image OpenAI, du premier essayé au dernier.
- * `gpt-image-1` n’est plus servi par la passerelle Vercel (« Model not found ») :
- * la génération échouait en production et les vignettes restaient vides.
+ * `gpt-image-1`, `gpt-image-1.5` et `gpt-image-1-mini` ne sont plus au catalogue
+ * de la passerelle Vercel (« Model not found ») : plus aucune ville n’était générée.
+ * Le catalogue du 2026-12-15 sert `gpt-image-2`, puis `gpt-image-2.5-flare`.
  * `COVER_IMAGE_MODELS` (liste séparée par des virgules) remplace cette liste.
  */
-const DEFAULT_IMAGE_MODEL_IDS = ["gpt-image-1.5", "gpt-image-1-mini"];
+const DEFAULT_IMAGE_MODEL_IDS = ["gpt-image-2", "gpt-image-2.5-flare"];
+
+/**
+ * Taille demandée. GPT Image 2 et 2.5 acceptent 1024x1024, 1024x1536, 1536x1024
+ * et toute taille dont les deux côtés sont multiples de 16 (`@ai-sdk/openai`).
+ * 1536×1024 est donc la taille large. Si la passerelle la refuse, on retombe
+ * sur le carré : `toCoverWebp` recadre ensuite en 1600×900.
+ */
+export const COVER_IMAGE_SIZE = "1536x1024" as const;
+const COVER_IMAGE_SIZE_FALLBACK = "1024x1024" as const;
+
+export function coverImageSizes() {
+  return [COVER_IMAGE_SIZE, COVER_IMAGE_SIZE_FALLBACK] as const;
+}
+
+/** Refus de format, pas un modèle absent : on peut essayer l’autre taille. */
+export function coverSizeRejected(message: string) {
+  if (/model '[^']*' not found/i.test(message)) return false;
+  return /\b(size|dimension|aspect ratio)\b/i.test(message);
+}
 
 export function coverImageModelIds(raw = process.env.COVER_IMAGE_MODELS) {
   const listed = (raw || "")
@@ -179,19 +199,23 @@ async function generateWithModels(
   if (!models.length) return null;
   let last: unknown = null;
   for (const { label, model } of models) {
-    try {
-      const result = await generateImage({
-        model,
-        prompt,
-        size: "1536x1024",
-        maxRetries: 0,
-        abortSignal: AbortSignal.timeout(90_000),
-      });
-      const raw = result.image?.uint8Array;
-      if (raw?.byteLength) return Buffer.from(raw);
-    } catch (err) {
-      last = err;
-      console.error(tag, "modèle", label, describeError(err));
+    for (const size of coverImageSizes()) {
+      try {
+        const result = await generateImage({
+          model,
+          prompt,
+          size,
+          maxRetries: 0,
+          abortSignal: AbortSignal.timeout(90_000),
+        });
+        const raw = result.image?.uint8Array;
+        if (raw?.byteLength) return Buffer.from(raw);
+      } catch (err) {
+        last = err;
+        const detail = describeError(err);
+        console.error(tag, "modèle", label, size, detail);
+        if (!coverSizeRejected(detail)) break;
+      }
     }
   }
   if (last) throw last;
@@ -206,16 +230,65 @@ async function defaultGenerateFromPrompt(prompt: string) {
   return generateWithModels("[cover-generate]", prompt);
 }
 
-let lastCityCoverError = "";
+/** Un échec (modèle absent, clé, délai) ne bloque pas le serveur pour toujours. */
+export const COVER_FAILURE_TTL_MS = 5 * 60 * 1000;
+
+const HARD_COVER_FAILURE =
+  /incorrect api key|authentication failed|no authentication provided|model '[^']*' not found/i;
+
+type CoverFailure = { at: number; message: string };
+
+let globalFailure: CoverFailure | null = null;
+const coverFailures = new Map<string, CoverFailure>();
+
+function freshFailure(mark: CoverFailure | null | undefined, now: number) {
+  if (!mark) return null;
+  if (now - mark.at >= COVER_FAILURE_TTL_MS) return null;
+  return mark;
+}
+
+/** Mémorise un échec pour ce lieu. Un modèle absent ou une clé refusée bloque aussi le lot, le temps du délai. */
+export function noteCoverFailure(key: string, message: string, now = Date.now()) {
+  const mark = { at: now, message };
+  coverFailures.set(key, mark);
+  if (HARD_COVER_FAILURE.test(message)) globalFailure = mark;
+}
+
+export function clearCoverFailure(key: string) {
+  coverFailures.delete(key);
+}
+
+/** Vrai tant que l’échec de ce lieu est plus récent que le délai. */
+export function coverFailureActive(key: string, now = Date.now()) {
+  const mark = coverFailures.get(key);
+  const kept = freshFailure(mark, now);
+  if (!kept) {
+    if (mark) coverFailures.delete(key);
+    return false;
+  }
+  return true;
+}
 
 /**
- * La clé, la passerelle ou le modèle a refusé l’appel.
- * Inutile de relancer tout le catalogue tant que la configuration ne change pas.
+ * La clé ou le modèle a refusé l’appel.
+ * Sans message : le dernier refus, oublié au bout de quelques minutes.
  */
-export function cityCoverAuthFailed(message = lastCityCoverError) {
-  return /incorrect api key|authentication failed|no authentication provided|model '[^']*' not found/i.test(
-    message
-  );
+export function cityCoverAuthFailed(message?: string, now = Date.now()) {
+  if (message !== undefined) return HARD_COVER_FAILURE.test(message);
+  const kept = freshFailure(globalFailure, now);
+  if (!kept) {
+    globalFailure = null;
+    return false;
+  }
+  return true;
+}
+
+function rememberHardFailure(message: string) {
+  globalFailure = { at: Date.now(), message };
+}
+
+function clearHardFailure() {
+  globalFailure = null;
 }
 
 /** Image nouvelle d’une ville, sans photo source. Un essai, puis un retry. */
@@ -226,19 +299,20 @@ export async function generateCityCoverBytes(
   geo?: CoverSceneGeo | null
 ) {
   const prompt = coverGeneratePrompt(place, country, geo);
-  lastCityCoverError = "";
   for (let attempt = 0; attempt < 2; attempt += 1) {
     try {
       const next = await generate(prompt);
       if (next?.byteLength) {
-        lastCityCoverError = "";
+        clearHardFailure();
         return next;
       }
     } catch (err) {
       const detail = describeError(err);
-      lastCityCoverError = detail;
       console.error("[cover-generate]", attempt === 0 ? "retry" : "failed", detail);
-      if (cityCoverAuthFailed(detail)) break;
+      if (cityCoverAuthFailed(detail)) {
+        rememberHardFailure(detail);
+        break;
+      }
     }
   }
   return null;
