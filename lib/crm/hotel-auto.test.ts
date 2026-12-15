@@ -1,7 +1,11 @@
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
 import test from "node:test";
+import { siteConfig } from "../site";
 import { sendAutonomousPayRequest } from "./hotel-auto-run";
-import { GROSS_PAYMENT_LINK_PS } from "./hotel-arrival";
+import { formatArrivalAmount, GROSS_PAYMENT_LINK_PS, linkRequestMail } from "./hotel-arrival";
+import { HOTEL_DESK_FROM, hotelSignatoryName, signHotelLetter } from "./hotel-desk";
+import { hotelDeskSendPayload, type HotelDeskMailPayload } from "./hotel-desk-mail";
 import { MYLER_COPY_ADDRESSES } from "./mail-reply";
 import {
   autonomousArrivalChannel,
@@ -472,78 +476,350 @@ test("la lecture de production ne recopie aucun secret", () => {
   assert.equal(JSON.stringify(armed).includes("@"), false);
 });
 
-test("le lien Little Emperors part avec le PS, le titulaire et les copies, même hors mode réel", async () => {
+function signatureBlock(text: string) {
+  const marker = text.includes("Avec nos remerciements,") ? "Avec nos remerciements," : "With our thanks,";
+  const at = text.lastIndexOf(marker);
+  return text.slice(at).replace(GROSS_PAYMENT_LINK_PS, "").trim();
+}
+
+function manualPaymentLink(input: {
+  lang: "fr" | "en";
+  hotel: string;
+  reference: string;
+  guest: string;
+  relance: boolean;
+  littleEmperors: boolean;
+}) {
+  const signatory = hotelSignatoryName(null);
+  const letter = linkRequestMail({
+    lang: input.lang,
+    hotel: input.hotel,
+    reference: input.reference,
+    checkIn: "2026-12-18",
+    checkOut: "2026-12-21",
+    amount: formatArrivalAmount(66300, "EUR"),
+    guest: input.guest,
+    relance: input.relance,
+    charge: false,
+    signatory,
+    littleEmperors: input.littleEmperors,
+  });
+  return { subject: letter.subject, text: signHotelLetter(letter.text, signatory) };
+}
+
+function payDesk(input: { littleEmperors: boolean; seeded: boolean }) {
+  const calls: { table: string; op: string; row: Record<string, unknown> | null }[] = [];
+  let request: Record<string, unknown> | null = input.seeded
+    ? {
+        id: "req-1",
+        booking_id: "booking",
+        booking_item_id: "item-1",
+        kind: "payment_link",
+        status: "waiting",
+        recipients: [],
+        subject: "",
+        body: "",
+        card_choice: "pliant",
+        sent_at: null,
+        last_follow_up_at: null,
+        follow_up_count: 0,
+        sent_subjects: [],
+        identity_picked: false,
+        updated_at: "2026-01-01T00:00:00.000Z",
+      }
+    : null;
+  const item = {
+    id: "item-1",
+    booking_id: "booking",
+    kind: "hotel",
+    title: "Hôtel",
+    confirmation_ref: input.littleEmperors ? "3569ALH0636" : "DIR-1",
+    supplier: input.littleEmperors ? "Little Emperors" : "Sofitel",
+    start_at: "2026-12-18",
+    end_at: "2026-12-21",
+    details: input.littleEmperors ? { source_family: "little emperors" } : { arrival_channel: "direct" },
+  };
+  function from(table: string) {
+    const q = {
+      op: "select" as "select" | "update" | "insert" | "upsert",
+      columns: "*",
+      row: null as Record<string, unknown> | null,
+    };
+    const api = {
+      select(columns = "*") {
+        q.columns = columns;
+        return api;
+      },
+      update(patch: Record<string, unknown>) {
+        q.op = "update";
+        q.row = patch;
+        calls.push({ table, op: "update", row: patch });
+        return api;
+      },
+      insert(row: Record<string, unknown>) {
+        q.op = "insert";
+        q.row = row;
+        calls.push({ table, op: "insert", row });
+        if (table === "crm_hotel_requests") {
+          request = {
+            id: "req-1",
+            status: "waiting",
+            recipients: [],
+            subject: "",
+            body: "",
+            card_choice: null,
+            sent_at: null,
+            last_follow_up_at: null,
+            follow_up_count: 0,
+            sent_subjects: [],
+            identity_picked: false,
+            updated_at: "2026-01-01T00:00:00.000Z",
+            ...row,
+          };
+        }
+        return api;
+      },
+      upsert(row: Record<string, unknown>) {
+        q.op = "upsert";
+        q.row = row;
+        calls.push({ table, op: "upsert", row });
+        return api;
+      },
+      eq() {
+        return api;
+      },
+      in() {
+        return api;
+      },
+      maybeSingle() {
+        if (q.op === "insert" && table === "crm_hotel_requests") {
+          return Promise.resolve({ data: { id: "req-1" }, error: null });
+        }
+        if (table === "crm_hotel_requests") return Promise.resolve({ data: request, error: null });
+        if (table === "crm_booking_items") return Promise.resolve({ data: item, error: null });
+        if (table === "crm_bookings") {
+          const data = q.columns.includes("reference") ? { reference: "TB", customer_id: null } : { customer_id: "cust-1" };
+          return Promise.resolve({ data, error: null });
+        }
+        if (table === "crm_customers") {
+          return Promise.resolve({ data: { first_name: "Ada", last_name: "Lovelace" }, error: null });
+        }
+        return Promise.resolve({ data: null, error: null });
+      },
+      then(resolve: (value: unknown) => unknown, reject?: (reason: unknown) => unknown) {
+        const data = q.op === "update" ? [{ id: table === "crm_hotel_arrivals" ? "arr" : "req-1" }] : [];
+        return Promise.resolve({ data, error: null }).then(resolve, reject);
+      },
+    };
+    return api;
+  }
+  return { admin: { from } as never, calls };
+}
+
+async function sendPay(input: {
+  littleEmperors: boolean;
+  live: boolean;
+  relance: boolean;
+  seeded: boolean;
+  country: string;
+  guest: string;
+  hotel: string;
+  reference: string;
+  email: string;
+}) {
   const previousLive = process.env.HOTEL_AUTO_PAY_LIVE;
   const previousInbox = process.env.HOTEL_DIRECT_TEST_TO;
-  process.env.HOTEL_AUTO_PAY_LIVE = "0";
+  process.env.HOTEL_AUTO_PAY_LIVE = input.live ? "1" : "0";
   process.env.HOTEL_DIRECT_TEST_TO = "essai@travelba.fr";
-  const sent: { subject: string; text: string; cc?: string[] }[] = [];
-  const terminal = Promise.resolve({ data: [{ id: "arr" }], error: null });
-  const api = {
-    update() {
-      return api;
-    },
-    insert() {
-      return terminal;
-    },
-    eq() {
-      return api;
-    },
-    in() {
-      return api;
-    },
-    select() {
-      return terminal;
-    },
-    maybeSingle() {
-      return Promise.resolve({ data: null, error: null });
-    },
-  };
+  const sent: HotelDeskMailPayload[] = [];
+  const desk = payDesk({ littleEmperors: input.littleEmperors, seeded: input.seeded });
   try {
-    for (const relance of [false, true]) {
-      const result = await sendAutonomousPayRequest(
-        { from: () => api } as never,
-        {
-          arrivalId: "arr",
-          bookingId: "booking",
-          hotel: "Sofitel Marrakech Palais Imperial",
-          reference: "3569ALH0636",
-          checkIn: "2026-12-18",
-          checkOut: "2026-12-21",
-          amountCents: 66300,
-          currency: "EUR",
-          emails: ["reservations@sofitel.example"],
-          country: "MA",
-          guest: "Jeremy Lellouche",
-          relance,
-          status: relance ? "link_requested" : "pending",
-          requestedAt: relance ? "2026-12-14T08:00:00.000Z" : null,
-          lastRelanceAt: null,
-          relanceCount: 0,
-          now: new Date("2026-12-16T10:00:00.000Z"),
-          littleEmperors: true,
-          deliver: async (mail) => {
-            sent.push(mail);
-            return true;
-          },
-        }
-      );
-      assert.equal(result.sent, true);
-    }
+    const result = await sendAutonomousPayRequest(desk.admin, {
+      arrivalId: "arr",
+      bookingId: "booking",
+      itemId: "item-1",
+      hotel: input.hotel,
+      reference: input.reference,
+      checkIn: "2026-12-18",
+      checkOut: "2026-12-21",
+      amountCents: 66300,
+      currency: "EUR",
+      emails: [input.email],
+      country: input.country,
+      guest: input.guest,
+      relance: input.relance,
+      status: input.relance ? "link_requested" : "pending",
+      requestedAt: input.relance ? "2026-12-14T08:00:00.000Z" : null,
+      lastRelanceAt: null,
+      relanceCount: 0,
+      now: new Date("2026-12-16T10:00:00.000Z"),
+      littleEmperors: input.littleEmperors,
+      mailer: async (mail) => {
+        sent.push(mail);
+      },
+    });
+    return { result, sent, calls: desk.calls };
   } finally {
     if (previousLive == null) delete process.env.HOTEL_AUTO_PAY_LIVE;
     else process.env.HOTEL_AUTO_PAY_LIVE = previousLive;
     if (previousInbox == null) delete process.env.HOTEL_DIRECT_TEST_TO;
     else process.env.HOTEL_DIRECT_TEST_TO = previousInbox;
   }
-  assert.equal(sent.length, 2);
-  for (const mail of sent) {
-    assert.match(mail.subject, /Jeremy Lellouche/);
-    assert.match(mail.text, /Jeremy Lellouche/);
+}
+
+test("la demande autonome reprend l’enveloppe et la signature du courrier manuel", async () => {
+  const sent: HotelDeskMailPayload[] = [];
+  for (const relance of [false, true]) {
+    const run = await sendPay({
+      littleEmperors: true,
+      live: false,
+      relance,
+      seeded: true,
+      country: "MA",
+      guest: "Jeremy Lellouche",
+      hotel: "Sofitel Marrakech Palais Imperial",
+      reference: "3569ALH0636",
+      email: "reservations@sofitel.example",
+    });
+    assert.equal(run.result.sent, true);
+    sent.push(...run.sent);
+    const manual = manualPaymentLink({
+      lang: "en",
+      hotel: "Sofitel Marrakech Palais Imperial",
+      reference: "3569ALH0636",
+      guest: "Jeremy Lellouche",
+      relance,
+      littleEmperors: true,
+    });
+    const mail = run.sent[0];
+    const envelope = hotelDeskSendPayload({
+      to: mail.to,
+      cc: [...MYLER_COPY_ADDRESSES],
+      subject: mail.subject,
+      text: mail.text,
+      attachments: [],
+    });
+    assert.equal(mail.from, envelope.from);
+    assert.equal(mail.replyTo, envelope.replyTo);
+    assert.deepEqual(mail.cc, envelope.cc);
+    assert.equal(mail.from, `${siteConfig.name} <${HOTEL_DESK_FROM}>`);
+    assert.equal(mail.replyTo, HOTEL_DESK_FROM);
+    assert.equal(HOTEL_DESK_FROM, siteConfig.contactEmail);
+    assert.deepEqual(mail.cc, [...MYLER_COPY_ADDRESSES, siteConfig.contactEmail]);
+    assert.equal(mail.to[0], "essai@travelba.fr");
+    assert.equal(mail.subject, manual.subject);
+    assert.equal(signatureBlock(mail.text), signatureBlock(manual.text));
     assert.equal(mail.text.trimEnd().endsWith(GROSS_PAYMENT_LINK_PS), true);
-    assert.deepEqual(mail.cc, [...MYLER_COPY_ADDRESSES]);
+    assert.match(mail.subject, /Jeremy Lellouche/);
+    const step = run.calls.find((call) => call.table === "crm_hotel_requests" && call.row?.status === "sent");
+    assert.equal(step?.row?.card_choice, "pliant");
+    assert.equal(mail.text.includes("/k/"), false);
+    const turn = run.calls.find((call) => call.table === "crm_hotel_thread_messages" && call.op === "upsert");
+    assert.equal(turn?.row?.from_email, HOTEL_DESK_FROM);
+    assert.match(String(turn?.row?.body || ""), /Travel Business Agency/);
+    const chain = run.calls.find((call) => call.table === "crm_customer_activity" && call.op === "insert");
+    assert.match(String(chain?.row?.summary || ""), relance ? /Relance de la demande de lien/ : /Demande de lien de paiement/);
   }
+  assert.equal(sent.length, 2);
   assert.match(sent[1].subject, /^Follow-up — /);
+});
+
+test("un hôtel en direct n’a pas les copies myLER, et le mode réel écrit à l’hôtel", async () => {
+  const direct = await sendPay({
+    littleEmperors: false,
+    live: false,
+    relance: false,
+    seeded: false,
+    country: "FR",
+    guest: "Camille Martin",
+    hotel: "Ritz Paris",
+    reference: "DIR-1",
+    email: "reservations@ritz.example",
+  });
+  assert.equal(direct.result.sent, true);
+  const mail = direct.sent[0];
+  const manual = manualPaymentLink({
+    lang: "fr",
+    hotel: "Ritz Paris",
+    reference: "DIR-1",
+    guest: "Camille Martin",
+    relance: false,
+    littleEmperors: false,
+  });
+  assert.equal(mail.from, `${siteConfig.name} <${HOTEL_DESK_FROM}>`);
+  assert.equal(mail.replyTo, HOTEL_DESK_FROM);
+  assert.deepEqual(mail.cc, [siteConfig.contactEmail]);
+  assert.equal(mail.text.includes(GROSS_PAYMENT_LINK_PS), false);
+  assert.equal(mail.text.toLowerCase().includes("myler"), false);
+  assert.equal(signatureBlock(mail.text), signatureBlock(manual.text));
+  assert.match(mail.subject, /Camille Martin/);
+  assert.equal(mail.subject, manual.subject);
+  assert.ok(direct.calls.some((call) => call.table === "crm_hotel_requests" && call.op === "insert"));
+  const live = await sendPay({
+    littleEmperors: true,
+    live: true,
+    relance: false,
+    seeded: true,
+    country: "MA",
+    guest: "Jeremy Lellouche",
+    hotel: "Sofitel Marrakech Palais Imperial",
+    reference: "3569ALH0636",
+    email: "Reservations@Sofitel.example",
+  });
+  assert.equal(live.result.sent, true);
+  assert.deepEqual(live.sent[0].to, ["reservations@sofitel.example"]);
+  assert.deepEqual(live.sent[0].cc, [...MYLER_COPY_ADDRESSES, siteConfig.contactEmail]);
+  assert.equal(live.sent[0].replyTo, HOTEL_DESK_FROM);
+});
+
+test("une demande trop récente ne repart pas", async () => {
+  const now = new Date("2026-12-16T10:00:00.000Z");
+  const sent: HotelDeskMailPayload[] = [];
+  const result = await sendAutonomousPayRequest(
+    {
+      from() {
+        throw new Error("rien à lire");
+      },
+    } as never,
+    {
+      arrivalId: "arr",
+      bookingId: "booking",
+      hotel: "Ritz Paris",
+      reference: "DIR-1",
+      checkIn: "2026-12-18",
+      checkOut: "2026-12-21",
+      amountCents: 100,
+      currency: "EUR",
+      emails: ["reservations@ritz.example"],
+      country: "FR",
+      guest: "Camille Martin",
+      relance: false,
+      status: "link_requested",
+      requestedAt: now.toISOString(),
+      lastRelanceAt: null,
+      relanceCount: 0,
+      now,
+      mailer: async (mail) => {
+        sent.push(mail);
+      },
+    }
+  );
+  assert.equal(result.sent, false);
+  assert.match(result.note, /vient d’être envoyée/);
+  assert.equal(sent.length, 0);
+});
+
+test("la demande autonome appelle le courrier manuel, pas l’avis Resend", () => {
+  const src = readFileSync(new URL("./hotel-auto-run.ts", import.meta.url), "utf8");
+  const start = src.indexOf("export async function sendAutonomousPayRequest");
+  const end = src.indexOf("async function resolveArrivalItemId");
+  const fn = src.slice(start, end);
+  assert.match(fn, /sendHotelRequest/);
+  assert.match(fn, /signHotelLetter/);
+  assert.match(fn, /noteHotelChain/);
+  assert.equal(fn.includes("deliverAgencyNotice"), false);
+  const desk = readFileSync(new URL("./hotel-desk-run.ts", import.meta.url), "utf8");
+  assert.match(desk, /hotelDeskSendPayload/);
 });
 
 test("une carte gelée est dégelée, pas remplacée", async () => {
