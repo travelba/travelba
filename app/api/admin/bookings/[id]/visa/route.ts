@@ -9,6 +9,7 @@ import { customerPliantCardCount, etaIlPliantCard } from "@/lib/crm/eta-il-fee";
 import { pliantLimitIsManual, rememberPliantCard } from "@/lib/crm/pliant-card-run";
 import { issuePliantCard, pliantConfigured, raisePliantLimit } from "@/lib/crm/pliant";
 import { DEFAULT_PLIANT_TRANSACTIONS } from "@/lib/crm/pliant-controls";
+import { familyCustomerIds } from "@/lib/crm/family-vault";
 import { createServiceClient } from "@/lib/supabase/admin";
 import { openAcceptedVisa } from "@/lib/crm/visa-accept";
 import { launchVisaForAgency } from "@/lib/crm/visa-launch";
@@ -149,6 +150,7 @@ export async function POST(request: Request, ctx: Ctx) {
   const { data: booking } = await auth.supabase.from("crm_bookings").select("*").eq("id", id).maybeSingle();
   if (!booking) return jsonError("Réservation introuvable", 404);
   const b = booking as CrmBooking;
+  const familyIds = await familyCustomerIds(createServiceClient(), b.customer_id);
 
   if (body.action === "reset") {
     const patch = visaResetPatch();
@@ -243,9 +245,9 @@ export async function POST(request: Request, ctx: Ctx) {
         auth.supabase.from("crm_visa_requests").select("step, status, answers, accepted_at").eq("booking_id", b.id).eq("country", country).maybeSingle(),
         auth.supabase.from("crm_booking_travelers").select("*").eq("booking_id", b.id),
         auth.supabase.from("crm_booking_items").select("*").eq("booking_id", b.id),
-        auth.supabase.from("crm_travel_documents").select("doc_type, issuing_country, number").eq("customer_id", b.customer_id),
+        auth.supabase.from("crm_travel_documents").select("doc_type, issuing_country, number").in("customer_id", familyIds),
         auth.supabase.from("crm_customers").select("*").eq("id", b.customer_id).maybeSingle(),
-        auth.supabase.from("crm_travel_companions").select("*").eq("customer_id", b.customer_id),
+        auth.supabase.from("crm_travel_companions").select("*").in("customer_id", familyIds),
       ]);
     const priorRow = prior as { step?: ClientVisaStep; status?: string; answers?: unknown; accepted_at?: string | null } | null;
     const party = (travelers || []) as CrmBookingTraveler[];
@@ -321,7 +323,7 @@ export async function POST(request: Request, ctx: Ctx) {
     const { data: documents } = await auth.supabase
       .from("crm_travel_documents")
       .select("doc_type, issuing_country, number")
-      .eq("customer_id", b.customer_id);
+      .in("customer_id", familyIds);
     const block = confirmAllowed({
       already: [],
       country,
@@ -387,7 +389,7 @@ export async function POST(request: Request, ctx: Ctx) {
       auth.supabase
         .from("crm_travel_documents")
         .select("doc_type, issuing_country, number")
-        .eq("customer_id", b.customer_id),
+        .in("customer_id", familyIds),
       auth.supabase.from("crm_customers").select("first_name, last_name").eq("id", b.customer_id).maybeSingle(),
       auth.supabase.from("crm_visa_cards").select("pliant_card_id, ceiling_cents, countries").eq("booking_id", b.id).maybeSingle(),
       customerPliantCardCount(auth.supabase, b.customer_id),

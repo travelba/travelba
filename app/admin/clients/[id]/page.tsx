@@ -37,6 +37,7 @@ import { formatCustomerLoginAt } from "@/lib/crm/customer-login";
 import { repairCustomerDownloads } from "@/lib/crm/download-journal";
 import { getPortalAccess } from "@/lib/crm/invite";
 import { listCustomerTwins } from "@/lib/crm/customer-twins";
+import { familyCustomerIds } from "@/lib/crm/family-vault";
 import { createServiceClient } from "@/lib/supabase/admin";
 import { readPendingAccess } from "@/lib/crm/hotel-access-run";
 import { mb3mRealm } from "@/lib/crm/mb3m";
@@ -100,6 +101,7 @@ export default async function AdminClientDetailPage({ params }: Props) {
       console.error("[fiche] téléchargements", error instanceof Error ? error.message : error);
     });
   });
+  const familyIds = await familyCustomerIds(createServiceClient(), id);
   console.time("[fiche] vague 1");
   const [
     hotelRequest,
@@ -129,8 +131,8 @@ export default async function AdminClientDetailPage({ params }: Props) {
       .eq("customer_id", id)
       .eq("realm", mb3mRealm())
       .then((result) => (result.error ? [] : result.data || [])),
-    supabase.from("crm_travel_companions").select("*").eq("customer_id", id),
-    supabase.from("crm_travel_documents").select("*").eq("customer_id", id),
+    supabase.from("crm_travel_companions").select("*").in("customer_id", familyIds),
+    supabase.from("crm_travel_documents").select("*").in("customer_id", familyIds),
     supabase.from("crm_bookings").select("*").eq("customer_id", id).order("start_date", { ascending: false }),
     supabase
       .from("crm_bookings")

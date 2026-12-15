@@ -3,6 +3,7 @@ import { dbError, jsonError, requireCustomer } from "@/lib/crm/auth";
 import { saveCustomerBillingCompanies } from "@/lib/crm/billing-companies";
 import { isCompanyMember } from "@/lib/crm/company-role";
 import { customerPatchFromBody } from "@/lib/crm/customer-patch";
+import { mirrorSpouseBilling, patchTouchesSpouseBilling } from "@/lib/crm/spouse-billing";
 import { profileActivityDetail, profileActivitySummary, recordCustomerActivity } from "@/lib/crm/customer-activity";
 import { createServiceClient } from "@/lib/supabase/admin";
 
@@ -63,7 +64,13 @@ export async function PATCH(request: Request) {
       body.billing_companies
     );
     if ("error" in saved) return jsonError(saved.error);
+    if (patchTouchesSpouseBilling(patch, true) || ibanTouched) {
+      await mirrorSpouseBilling(createServiceClient(), auth.customer.id).catch(() => undefined);
+    }
     return NextResponse.json({ customer: data, billing_companies: saved.companies });
+  }
+  if (ibanTouched) {
+    await mirrorSpouseBilling(createServiceClient(), auth.customer.id).catch(() => undefined);
   }
   return NextResponse.json({ customer: data });
 }

@@ -2,6 +2,7 @@ import { NextResponse } from "next/server";
 import { jsonError, requireStaff } from "@/lib/crm/auth";
 import { staffAllows } from "@/lib/crm/agency-guard";
 import { setCustomerTwin, TwinLinkError } from "@/lib/crm/customer-twins";
+import { mirrorSpouseBilling } from "@/lib/crm/spouse-billing";
 import { isUuid } from "@/lib/crm/ids";
 import { createServiceClient } from "@/lib/supabase/admin";
 
@@ -26,13 +27,17 @@ export async function POST(request: Request, ctx: Ctx) {
   const twinId = typeof body?.jumeau_id === "string" ? body.jumeau_id : "";
   const action = body?.action === "delier" ? "delier" : "lier";
   try {
-    const result = await setCustomerTwin(createServiceClient(), {
+    const admin = createServiceClient();
+    const result = await setCustomerTwin(admin, {
       clientId: id,
       twinId,
       action,
       confirmer: body?.confirmer === true,
       staff: { id: auth.staff.id, name: auth.staff.full_name || "Agence", path: `/admin/clients/${id}` },
     });
+    if (result.applique && action === "lier") {
+      await mirrorSpouseBilling(admin, id).catch(() => undefined);
+    }
     return NextResponse.json(result);
   } catch (error) {
     if (error instanceof TwinLinkError) return jsonError(error.message, 400);

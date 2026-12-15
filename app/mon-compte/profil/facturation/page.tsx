@@ -9,9 +9,22 @@ import { SharedCompanyRib } from "@/components/account/SharedCompanyRib";
 import { AccountPage } from "@/components/account/AccountPage";
 import { SepaEcheancier } from "@/components/account/SepaEcheancier";
 import { SepaInFlight } from "@/components/account/SepaInFlight";
+import { clientTwinIds } from "@/lib/crm/company-peers";
 import { loadCustomerSepaState } from "@/lib/crm/sepa-ledger";
 import { listSharedForCustomer } from "@/lib/crm/shared-company-store";
 import { createServiceClient } from "@/lib/supabase/admin";
+
+async function loadFamilySepa(customerId: string) {
+  const own = await loadCustomerSepaState({ id: customerId });
+  const schedules = "schedules" in own ? own.schedules || [] : [];
+  if (schedules.length) return own;
+  const twins = await clientTwinIds(customerId);
+  if (!twins[0]) return own;
+  const other = await loadCustomerSepaState({ id: twins[0] });
+  const shared = "schedules" in other ? other.schedules || [] : [];
+  if (!shared.length) return own;
+  return { ...own, holds: own.holds.length ? own.holds : other.holds, failures: own.failures, schedules: shared };
+}
 
 export default async function FacturationPage() {
   const supabase = await createClient();
@@ -27,7 +40,7 @@ export default async function FacturationPage() {
     .order("sort_order");
   const companies = (companyRows || []) as CrmBillingCompany[];
   const shared = await listSharedForCustomer(createServiceClient(), customer.id);
-  const sepa = isCompanyMember(customer) ? { holds: [], failures: [] } : await loadCustomerSepaState(customer);
+  const sepa = isCompanyMember(customer) ? { holds: [], failures: [] } : await loadFamilySepa(customer.id);
 
   let billingParent: CrmCustomer | null = null;
   if (isCompanyMember(customer) && customer.billing_parent_id) {

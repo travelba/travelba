@@ -1,4 +1,5 @@
 import type { SupabaseClient } from "@supabase/supabase-js";
+import { familyCustomerIds } from "@/lib/crm/family-vault";
 import { pieceFin } from "@/lib/crm/fiche-vers-accompagnant";
 import { McpReadError } from "@/lib/crm/mcp-passport";
 import { createServiceClient } from "@/lib/supabase/admin";
@@ -8,6 +9,7 @@ const IDENTITY = ["passport", "id_card"] as const;
 
 type DocRow = {
   id: string;
+  customer_id?: string | null;
   companion_id: string | null;
   doc_type: string | null;
   number: string | null;
@@ -47,24 +49,29 @@ export async function lirePiecesClient(input: Record<string, unknown>, admin?: S
     .maybeSingle();
   if (customerError || !customer) throw new McpReadError("Client introuvable.");
   const holder = customer as { id: string; first_name: string | null; last_name: string | null };
-  const [{ data: docs, error: docError }, { data: companions, error: companionError }] = await Promise.all([
+  const familyIds = await familyCustomerIds(db, clientId);
+  const [{ data: docs, error: docError }, { data: companions, error: companionError }, { data: people }] = await Promise.all([
     db
       .from("crm_travel_documents")
-      .select("id, companion_id, doc_type, number, issuing_country, issued_on, expires_on, storage_path")
-      .eq("customer_id", clientId)
+      .select("id, companion_id, doc_type, number, issuing_country, issued_on, expires_on, storage_path, customer_id")
+      .in("customer_id", familyIds)
       .in("doc_type", [...IDENTITY]),
-    db.from("crm_travel_companions").select("id, first_name, last_name").eq("customer_id", clientId),
+    db.from("crm_travel_companions").select("id, first_name, last_name").in("customer_id", familyIds),
+    db.from("crm_customers").select("id, first_name, last_name").in("id", familyIds),
   ]);
   if (docError || companionError) throw new McpReadError("Lecture impossible.");
   const byCompanion = new Map(((companions || []) as CompanionRow[]).map((row) => [row.id, row]));
+  const byCustomer = new Map(
+    ((people || []) as { id: string; first_name: string | null; last_name: string | null }[]).map((row) => [row.id, row])
+  );
   const pieces = ((docs || []) as DocRow[])
     .map((doc) => {
       const companion = doc.companion_id ? byCompanion.get(doc.companion_id) : null;
-      const person = companion || holder;
+      const person = companion || (doc.customer_id ? byCustomer.get(doc.customer_id) : null) || holder;
       return {
         document_id: doc.id,
         compagnon_id: doc.companion_id,
-        titulaire: !doc.companion_id,
+        titulaire: !doc.companion_id && doc.customer_id === clientId,
         prenom: person?.first_name || null,
         nom: person?.last_name || null,
         type: typeLabel(doc.doc_type),

@@ -16,17 +16,13 @@ import { AccountPage } from "@/components/account/AccountPage";
 import { StayConfirmedNote } from "@/components/account/StayConfirmedNote";
 import { stayTransitionName } from "@/lib/crm/account-motion";
 import { withoutHotelRosterItems } from "@/lib/crm/hotel-contact";
+import { loadFamilyVault } from "@/lib/crm/family-vault";
 import { createServiceClient } from "@/lib/supabase/admin";
 import { loadClientStay, loadClientStayItems } from "@/lib/crm/client-stay-load";
 import { loadFlightPartySources, withFlightPartyPassengers } from "@/lib/crm/flight-party";
 import { ClientStayRest, StayRestSkeleton } from "@/components/account/ClientStayRest";
 import type { ClientVisaStep } from "@/lib/crm/visa-flow";
-import {
-  type CrmBookingDocument,
-  type CrmBookingTraveler,
-  type CrmCompanion,
-  type CrmTravelDocument,
-} from "@/lib/crm/types";
+import { type CrmBookingDocument, type CrmBookingTraveler } from "@/lib/crm/types";
 import { toPublicBooking } from "@/lib/crm/public-booking";
 import { applyClientBookingScope, type ClientBookingScope } from "@/lib/crm/company-role";
 import { clientBookingScope, clientTwinIds } from "@/lib/crm/company-peers";
@@ -85,7 +81,7 @@ export default async function ReservationDetailPage({ params, searchParams }: Pr
   }
   if (booking.archived_at) return <HiddenStayNotice reference={booking.reference} />;
 
-  const [loadedItems, flightSources, { data: travelers }, { data: docs }, { data: identityDocs }, { data: companions }, { data: declined }, { data: visaRows }] =
+  const [loadedItems, flightSources, { data: travelers }, { data: docs }, vault, { data: declined }, { data: visaRows }] =
     await Promise.all([
       loadClientStayItems(booking.id),
       Promise.resolve()
@@ -93,13 +89,12 @@ export default async function ReservationDetailPage({ params, searchParams }: Pr
         .catch(() => null),
       supabase.from("crm_booking_travelers").select("*").eq("booking_id", booking.id),
       supabase.from("crm_booking_documents").select("*").eq("booking_id", booking.id).eq("visible_to_client", true),
-      supabase.from("crm_travel_documents").select("*").eq("customer_id", customer.id),
-      supabase.from("crm_travel_companions").select("*").eq("customer_id", customer.id),
+      loadFamilyVault(createServiceClient(), customer.id),
       supabase.from("crm_declined_services").select("kind, service_leg, place, moment").eq("booking_id", booking.id),
       supabase.from("crm_visa_requests").select("id, country, step, status, accepted_at, traveler_ids").eq("booking_id", booking.id),
     ]);
 
-  const identity = (identityDocs || []) as CrmTravelDocument[];
+  const identity = vault.documents;
   const visaList = (visaRows || []) as {
     id?: string;
     country: string;
@@ -218,7 +213,7 @@ export default async function ReservationDetailPage({ params, searchParams }: Pr
             travelers={(travelers || []) as CrmBookingTraveler[]}
             docs={piecesActives((docs || []) as CrmBookingDocument[])}
             identityDocs={identity}
-            companions={(companions || []) as CrmCompanion[]}
+            companions={vault.companions}
             refusals={refusals}
             visaRows={visaList}
             hidePrices={hideMoney}

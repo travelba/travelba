@@ -30,6 +30,7 @@ import {
   loadDossierAccountingInputs,
   type DossierAccountingInputs,
 } from "@/lib/crm/trip-accounting-view";
+import { twinIdsOf } from "@/lib/crm/customer-twins";
 import { createServiceClient } from "@/lib/supabase/admin";
 import { siteConfig } from "@/lib/site";
 import { serviceRefusalFromRow, type ServiceRefusal } from "@/lib/crm/extras";
@@ -293,8 +294,15 @@ export async function loadAdminBookingCritical(input: {
 }) {
   const { supabase, staff, booking: b } = input;
   const id = b.id;
+  let familyIds = [b.customer_id];
+  try {
+    const twins = await twinIdsOf(createServiceClient(), b.customer_id);
+    familyIds = [...new Set([b.customer_id, ...twins])];
+  } catch {
+    familyIds = [b.customer_id];
+  }
   const relatedIds = Array.from(
-    new Set([b.customer_id, b.billing_customer_id].filter((value): value is string => Boolean(value)))
+    new Set([b.customer_id, b.billing_customer_id, ...familyIds].filter((value): value is string => Boolean(value)))
   );
   const ownerRow = b as CrmBooking & { owner_staff_id?: string | null; created_by_staff_id?: string | null };
   console.time("[dossier] vague 1");
@@ -303,8 +311,8 @@ export async function loadAdminBookingCritical(input: {
     flightSources: loadFlightPartySources(supabase, id),
     travelers: supabase.from("crm_booking_travelers").select("*").eq("booking_id", id),
     documents: supabase.from("crm_booking_documents").select("*").eq("booking_id", id),
-    companions: supabase.from("crm_travel_companions").select("*").eq("customer_id", b.customer_id),
-    identityDocs: supabase.from("crm_travel_documents").select("*").eq("customer_id", b.customer_id),
+    companions: supabase.from("crm_travel_companions").select("*").in("customer_id", familyIds),
+    identityDocs: supabase.from("crm_travel_documents").select("*").in("customer_id", familyIds),
     relatedCustomers: relatedIds.length
       ? supabase.from("crm_customers").select("*").in("id", relatedIds)
       : Promise.resolve({ data: [] as CrmCustomer[] }),

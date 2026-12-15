@@ -7,6 +7,7 @@ import { applyCustomerZeroFees } from "@/lib/crm/zero-fees";
 import { saveCustomerBillingCompanies } from "@/lib/crm/billing-companies";
 import { CUSTOMER_EMAIL_COPY, otherCustomerEmailBlock } from "@/lib/crm/customer-email";
 import { customerPatchFromBody } from "@/lib/crm/customer-patch";
+import { mirrorSpouseBilling, patchTouchesSpouseBilling } from "@/lib/crm/spouse-billing";
 import { customerDeleteConfirmed, DELETE_CUSTOMER_CONFIRM_ERROR } from "@/lib/crm/delete-confirm";
 import { CustomerDeleteError, deleteCustomerById } from "@/lib/crm/delete-customer";
 import { customerFullName } from "@/lib/crm/types";
@@ -140,11 +141,18 @@ export async function PATCH(request: Request, ctx: Ctx) {
       console.error("[crm] commission", syncError instanceof Error ? syncError.message : "error");
     }
   }
+  let companies: unknown;
   if (flags.data.billing_companies) {
     const saved = await saveCustomerBillingCompanies(auth.supabase, id, flags.data.billing_companies);
     if ("error" in saved) return jsonError(saved.error);
-    return NextResponse.json({ customer: data, billing_companies: saved.companies });
+    companies = saved.companies;
   }
+  if (patchTouchesSpouseBilling(patch, Boolean(flags.data.billing_companies))) {
+    await mirrorSpouseBilling(createServiceClient(), id).catch((syncError) => {
+      console.error("[crm] facturation conjoint", syncError instanceof Error ? syncError.message : "error");
+    });
+  }
+  if (companies) return NextResponse.json({ customer: data, billing_companies: companies });
   return NextResponse.json({ customer: data });
 }
 
