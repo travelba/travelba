@@ -304,3 +304,7 @@ Suppression du compte dans l’application, conforme à la guideline 5.1.1(v). M
 Migration à jouer à la main, non appliquée par ce dépôt : `supabase/migrations/20261123200000_account_deletion.sql` (`crm_customers.account_deleted_at`). Sans elle, l’effacement utilise l’adresse `supprime+<id>@compte.invalid`. Rien d’autre n’est détruit.
 
 Le compte de revue `appreview@travelba.fr` peut être supprimé pendant la revue. Le script `scripts/recreate-appreview-account.ts` le recrée. Pas de tag `ios-*` : le build TestFlight se lance à la main, ou avec un tag plus tard.
+
+## Version 1.6
+
+Fonctions natives : notifications riches (photo du séjour, boutons, pastille, urgence), rappels locaux, haptique, transitions, glisser pour revenir, tirer pour actualiser, confettis, écran de lancement animé, raccourcis de l’icône, itinéraire dans Plans, scanner de documents. Une extension de plus : `fr.travelba.client.NotificationService` (créée par le workflow, sans capacité). Migration additive à jouer à la main : `supabase/migrations/20261215213000_ios_device_app_version.sql`. Détail, état et risques : `docs/ios-native-1.6.md`.
