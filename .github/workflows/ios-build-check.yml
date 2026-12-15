@@ -1,0 +1,94 @@
+# Compile le projet iOS (simulateur, sans signature) sur chaque pull request qui touche mobile/.
+# Aucun secret, aucune archive, aucun envoi à App Store Connect. L’envoi TestFlight reste ios-testflight.yml.
+name: iOS build check
+
+on:
+  pull_request:
+    paths:
+      - "mobile/**"
+      - ".github/workflows/ios-build-check.yml"
+  workflow_dispatch:
+
+concurrency:
+  group: ios-build-check-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    name: Compilation iOS (simulateur)
+    runs-on: macos-latest
+    timeout-minutes: 40
+    env:
+      PROJECT: mobile/ios/App/App.xcodeproj
+      NPM_CONFIG_AUDIT: "false"
+      NPM_CONFIG_FUND: "false"
+    steps:
+      - name: Code
+        uses: actions/checkout@v4
+
+      - name: Cache SPM
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/Library/Caches/org.swift.swiftpm
+            ~/Library/org.swift.swiftpm
+            ${{ runner.temp }}/SourcePackages
+          key: ios-check-spm-${{ hashFiles('mobile/ios/App/CapApp-SPM/Package.swift', 'mobile/package-lock.json') }}
+          restore-keys: |
+            ios-check-spm-
+
+      - name: Xcode 26
+        run: |
+          set -euo pipefail
+          sudo xcodebuild -runFirstLaunch
+          xcodebuild -version
+          major="$(xcodebuild -version | awk 'NR==1 { split($2, v, "."); print v[1] }')"
+          if [[ "$major" -lt 26 ]]; then
+            echo "Capacitor 8 demande Xcode 26 ou plus (vu : $major)."
+            exit 1
+          fi
+
+      - name: Node
+        uses: actions/setup-node@v4
+        with:
+          node-version-file: .nvmrc
+          cache: npm
+          cache-dependency-path: mobile/package-lock.json
+
+      - name: Dépendances iOS
+        working-directory: mobile
+        run: npm ci
+
+      - name: Synchroniser Capacitor
+        working-directory: mobile
+        run: npx cap sync ios
+
+      - name: Plists
+        run: |
+          set -euo pipefail
+          for f in mobile/ios/App/App/Info.plist mobile/ios/App/Widgets/Info.plist mobile/ios/App/NotificationService/Info.plist \
+                   mobile/ios/App/App/App.entitlements mobile/ios/App/Widgets/Widgets.entitlements; do
+            plutil -lint "$f"
+          done
+
+      - name: Compiler (App, Widgets, NotificationService)
+        run: |
+          set -euo pipefail
+          xcodebuild \
+            -project "$PROJECT" \
+            -scheme App \
+            -configuration Debug \
+            -destination "generic/platform=iOS Simulator" \
+            -clonedSourcePackagesDirPath "$RUNNER_TEMP/SourcePackages" \
+            -derivedDataPath "$RUNNER_TEMP/DerivedData" \
+            build \
+            CODE_SIGNING_ALLOWED=NO \
+            CODE_SIGNING_REQUIRED=NO \
+            COMPILER_INDEX_STORE_ENABLE=NO
+          app="$(find "$RUNNER_TEMP/DerivedData/Build/Products" -maxdepth 2 -name App.app -type d | head -1)"
+          test -d "$app/PlugIns/Widgets.appex"
+          test -d "$app/PlugIns/NotificationService.appex"
+          echo "Extensions embarquées : $(ls "$app/PlugIns" | tr '\n' ' ')"
