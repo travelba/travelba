@@ -23,6 +23,7 @@ const EMPTY = JSON.stringify({
   flight: null,
   weather: null,
   live: null,
+  reminders: [],
 });
 
 let armed = false;

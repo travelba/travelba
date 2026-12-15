@@ -274,6 +274,7 @@ export async function runTravelNotices(admin: SupabaseClient = createServiceClie
         bookingId: notice.bookingId,
         preferenceChecked: true,
         inApp: true,
+        urgent: /^travel:gate:|^flight:[^:]+:retard:/.test(notice.idempotencyKey),
       });
       const kept =
         Boolean(result.sent) ||
