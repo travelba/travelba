@@ -18,7 +18,7 @@ import {
   type HotelDeskDraftInput,
 } from "@/lib/crm/hotel-desk";
 import { bookedViaLittleEmperors, finishPaymentLinkLetter, formatArrivalAmount, paymentGrossForCard, principalGuest } from "@/lib/crm/hotel-arrival";
-import { finishRefundLetter } from "@/lib/crm/hotel-refund";
+import { chooseRefundMail, finishRefundLetter, parseRefundAmount, parseRefundMode } from "@/lib/crm/hotel-refund";
 import { isMylerCopyAddress, MYLER_COPY_ADDRESSES } from "@/lib/crm/mail-reply";
 import { hotelDisplayName } from "@/lib/crm/carnet";
 import { currentMcpAccess } from "@/lib/crm/mcp-auth";
@@ -307,6 +307,16 @@ export async function loadHotelLetter(admin: SupabaseClient, input: Record<strin
     le: leMoney,
     currency: booking.currency,
   });
+  const arrival = kind === "refund" ? await refundArrival(admin, item.id) : null;
+  const refundChoice = chooseRefundMail({
+    mode: input.mode,
+    amount: input.montant,
+    currency: input.devise || booking.currency,
+    paidCents: arrival?.paidCents ?? null,
+    cardLast4: arrival?.cardLast4 ?? null,
+    paidAt: arrival?.paidAt ?? null,
+    paymentCurrency: arrival?.currency,
+  });
   const composed = hotelDeskDraft({
     kind,
     item,
@@ -319,9 +329,24 @@ export async function loadHotelLetter(admin: SupabaseClient, input: Record<strin
     holidays: [],
     printedAmount: gross,
     relance: mode === "relancer",
+    refund:
+      kind === "refund"
+        ? {
+            mode: refundChoice.channel,
+            amountCents: refundChoice.amountCents,
+            paidCents: refundChoice.paidCents,
+            expectedCents: refundChoice.expectedCents,
+            feeCents: refundChoice.feeCents,
+            currency: refundChoice.currency,
+            cardLast4: refundChoice.cardLast4,
+            paidAt: refundChoice.paidAt,
+            littleEmperors: viaLe,
+          }
+        : null,
   } satisfies HotelDeskDraftInput);
+  const refundAsked = kind === "refund" && (parseRefundMode(input.mode) != null || parseRefundAmount(input.montant) != null);
   const shown = hotelMailShownLetter({
-    edited: Boolean(row?.edited),
+    edited: Boolean(row?.edited) && !refundAsked,
     storedSubject: (row?.subject || "").trim(),
     storedBody: (row?.body || "").trim(),
     composedSubject: composed.subject,
@@ -343,7 +368,7 @@ export async function loadHotelLetter(admin: SupabaseClient, input: Record<strin
       littleEmperors: viaLe,
     });
   }
-  if (kind === "refund") corps = finishRefundLetter({ body: corps, littleEmperors: viaLe });
+  if (kind === "refund") corps = finishRefundLetter({ body: corps, littleEmperors: viaLe, channel: refundChoice.channel });
   let threadId: string | null = null;
   if (mode === "relancer") {
     if (!text(input.objet)) objet = followUpSubject(objet);
@@ -437,6 +462,22 @@ type ThreadRow = {
   from_email: string | null;
   received_at: string | null;
 };
+
+async function refundArrival(admin: SupabaseClient, itemId: string) {
+  const row = await one<{
+    status: string | null;
+    paid_at: string | null;
+    amount_cents: number | null;
+    currency: string | null;
+    card_last4: string | null;
+    pliant_card_id: string | null;
+  }>(admin, "crm_hotel_arrivals", { booking_item_id: itemId }, "status, paid_at, amount_cents, currency, card_last4, pliant_card_id");
+  if (!row?.pliant_card_id) return null;
+  const paid = row.status === "paid" || Boolean(row.paid_at);
+  const cents = row.amount_cents || 0;
+  if (!paid || cents <= 0) return null;
+  return { paidCents: cents, currency: row.currency || "EUR", cardLast4: row.card_last4, paidAt: row.paid_at };
+}
 
 async function many<T>(admin: SupabaseClient, table: string, filters: Record<string, string>, columns: string): Promise<T[]> {
   let query = admin.from(table).select(columns);

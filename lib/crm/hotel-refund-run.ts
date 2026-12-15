@@ -15,12 +15,14 @@ import { hotelDeskRecipients, hotelLetterParty } from "./hotel-desk";
 import { sendHotelFollowUp, sendHotelRequest } from "./hotel-desk-run";
 import {
   assessHotelRefund,
+  chooseRefundMail,
   nextRefundFollowUpOn,
   planRefundDispatch,
   readRefundReplyParts,
   refundCopyAddresses,
   refundHoldsCard,
   refundJournalSummary,
+  refundLetterFromChoice,
   refundRequestLetter,
   refundStatusLabel,
   safeCardLast4,
@@ -814,17 +816,85 @@ export async function noticePliantRefundCredits(admin: SupabaseClient, txs: Plia
   return noted;
 }
 
-export async function runHotelRefundTool(admin: SupabaseClient, input: Record<string, unknown>) {
+type RefundLetterSend = (letter: {
+  bookingId: string;
+  itemId: string;
+  subject: string;
+  body: string;
+  recipients: string[];
+  cc: string[];
+}) => Promise<void>;
+
+export async function runHotelRefundTool(
+  admin: SupabaseClient,
+  input: Record<string, unknown>,
+  send: RefundLetterSend = async (letter) => {
+    await sendHotelRequest(admin, {
+      ...letter,
+      kind: "refund",
+      cardChoice: null,
+      origin: process.env.NEXT_PUBLIC_SITE_URL || "https://travelba.fr",
+      staffId: null,
+    });
+  }
+) {
   const bookingId = await resolveBooking(admin, input);
   const itemId = typeof input.carte_id === "string" ? input.carte_id.trim() : "";
-  const { data: items } = await admin.from("crm_booking_items").select("id, title, details, kind").eq("booking_id", bookingId).eq("kind", "hotel");
-  const hotels = (items || []) as { id: string; title: string | null; details: { hotel_name?: string } | null }[];
+  const { data: items } = await admin.from("crm_booking_items").select("*").eq("booking_id", bookingId).eq("kind", "hotel");
+  const hotels = (items || []) as CrmBookingItem[];
   const hotel = itemId ? hotels.filter((row) => row.id === itemId) : hotels;
   if (!hotel.length) throw new McpWriteError("Cet hôtel n’est pas sur le dossier.");
   if (hotel.length > 1) throw new McpWriteError("Plusieurs hôtels. Indiquez la carte.");
   const row = hotel[0];
   const { data } = await admin.from("crm_hotel_refunds").select("*").eq("booking_item_id", row.id).maybeSingle();
   const stored = data as RefundRow | null;
+  const { data: booking } = await admin.from("crm_bookings").select("reference, currency, customer_id").eq("id", bookingId).maybeSingle();
+  const stay = (booking && !Array.isArray(booking) ? booking : null) as {
+    reference?: string | null;
+    currency?: string | null;
+    customer_id?: string | null;
+  } | null;
+  const { data: travelerData } = await admin
+    .from("crm_booking_travelers")
+    .select("first_name, last_name, is_account_holder")
+    .eq("booking_id", bookingId);
+  const travelers = (Array.isArray(travelerData) ? travelerData : []) as {
+    first_name: string | null;
+    last_name: string | null;
+    is_account_holder: boolean | null;
+  }[];
+  let holder: { first_name: string; last_name: string } | null = null;
+  if (stay?.customer_id) {
+    const { data: customer } = await admin.from("crm_customers").select("first_name, last_name").eq("id", stay.customer_id).maybeSingle();
+    const person = (customer && !Array.isArray(customer) ? customer : null) as { first_name?: string | null; last_name?: string | null } | null;
+    if (person) holder = { first_name: person.first_name || "", last_name: person.last_name || "" };
+  }
+  const paidCents = stored?.paid_cents && stored.paid_cents > 0 ? stored.paid_cents : stored?.expected_cents || null;
+  const choice = chooseRefundMail({
+    mode: input.mode,
+    amount: input.montant,
+    currency: input.devise || stay?.currency,
+    paidCents,
+    cardLast4: stored?.card_last4,
+    paidAt: stored?.paid_at,
+    expectedCents: stored?.expected_cents,
+    feeCents: stored?.fee_cents,
+    transactionRef: stored?.transaction_ref,
+    cancelledAt: stored?.cancelled_at,
+    cancellationRef: stored?.cancellation_ref,
+    paymentCurrency: stored?.paid_currency || stored?.currency,
+  });
+  const contact = hotelContact(row);
+  const party = hotelLetterParty({ item: row, travelers, holder });
+  const letter = refundLetterFromChoice(choice, {
+    lang: hotelLanguage(contact.country),
+    guest: party.guest,
+    hotel: hotelDisplayName(row) || row.title,
+    confirmation: row.confirmation_ref || stay?.reference || "—",
+    checkIn: (row.start_at || "").slice(0, 10),
+    checkOut: (row.end_at || "").slice(0, 10),
+    littleEmperors: bookedViaLittleEmperors(row),
+  });
   const preview = {
     apercu: true,
     envoye: false,
@@ -835,9 +905,12 @@ export async function runHotelRefundTool(admin: SupabaseClient, input: Record<st
     statut: stored?.status || null,
     libelle: stored ? refundStatusLabel(stored.status) : "Aucune demande",
     note: stored?.internal_note || null,
-    montant_attendu: stored?.expected_cents ?? null,
-    devise: stored?.currency || null,
-    carte_terminant: safeCardLast4(stored?.card_last4),
+    montant_attendu: choice.channel === "carte" ? choice.expectedCents : choice.amountCents,
+    devise: choice.currency,
+    mode: choice.channel,
+    objet: letter.subject,
+    corps: letter.text,
+    carte_terminant: choice.channel === "carte" ? safeCardLast4(stored?.card_last4) : null,
     relances: stored?.follow_up_count || 0,
   };
   const confirm = input.confirmer === true && input.apercu !== true;
@@ -845,20 +918,17 @@ export async function runHotelRefundTool(admin: SupabaseClient, input: Record<st
   if (stored?.status === "rembourse" || stored?.status === "refuse") {
     throw new McpWriteError(stored.status === "rembourse" ? "Le remboursement est déjà constaté." : "L’hôtel a refusé le remboursement.");
   }
-  const before = await scanHotelRefunds(admin, { bookingId });
-  if (before.migration) throw new McpWriteError("La migration du remboursement hôtel n’est pas appliquée.");
-  const { data: after } = await admin.from("crm_hotel_refunds").select("status, follow_up_count, internal_note").eq("booking_item_id", row.id).maybeSingle();
-  const next = after as Pick<RefundRow, "status" | "follow_up_count" | "internal_note"> | null;
-  return {
-    ...preview,
-    apercu: false,
-    envoye: before.envoyes + before.relances > 0,
-    ecrit: true,
-    statut: next?.status || preview.statut,
-    libelle: next ? refundStatusLabel(next.status) : preview.libelle,
-    note: next?.internal_note || preview.note,
-    relances: next?.follow_up_count || preview.relances,
-  };
+  const recipients = hotelDeskRecipients(contact, "refund");
+  if (!recipients.length) throw new McpWriteError("Cet hôtel n’a pas d’adresse. Ajoutez un destinataire.");
+  await send({
+    bookingId,
+    itemId: row.id,
+    subject: letter.subject,
+    body: letter.text,
+    recipients,
+    cc: letter.copie,
+  });
+  return { ...preview, apercu: false, envoye: true, ecrit: true };
 }
 
 async function resolveBooking(admin: SupabaseClient, input: Record<string, unknown>) {

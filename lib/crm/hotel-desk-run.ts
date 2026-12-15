@@ -1877,8 +1877,34 @@ async function loadRequest(admin: Admin, bookingId: string, itemId: string, kind
     .eq("booking_item_id", itemId)
     .eq("kind", kind)
     .maybeSingle();
-  if (!data) throw new Error("Étape introuvable.");
-  return data as CrmHotelRequest;
+  if (data) return data as CrmHotelRequest;
+  if (kind !== "refund") throw new Error("Étape introuvable.");
+  const { data: inserted, error } = await admin
+    .from("crm_hotel_requests")
+    .insert({
+      booking_id: bookingId,
+      booking_item_id: itemId,
+      kind: "refund",
+      status: "skipped",
+      recipients: [],
+      subject: "",
+      body: "",
+      due_on: null,
+    })
+    .select("*")
+    .maybeSingle();
+  if (inserted) return inserted as CrmHotelRequest;
+  if (error?.code === "23505") {
+    const { data: again } = await admin
+      .from("crm_hotel_requests")
+      .select("*")
+      .eq("booking_id", bookingId)
+      .eq("booking_item_id", itemId)
+      .eq("kind", "refund")
+      .maybeSingle();
+    if (again) return again as CrmHotelRequest;
+  }
+  throw new Error("La demande de remboursement n’a pas pu être préparée.");
 }
 
 async function loadMailIdentity(admin: Admin, bookingId: string, item: CrmBookingItem) {
