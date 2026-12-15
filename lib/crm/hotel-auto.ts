@@ -4,6 +4,7 @@
  */
 
 import { chooseBrowserLaunch } from "./chromium-pack";
+import { CHARGE_FX_TOLERANCE, convertedChargeCents } from "./hotel-arrival";
 import { redactPans, textContainsCardNumber } from "./pan";
 import type { HotelArrivalChannel } from "./types";
 
@@ -264,13 +265,33 @@ export function decideHotelCharge(input: {
   page: ChargePageView;
   stayCents: number;
   ceilingCents: number;
+  /** Unités de la devise du lien pour 1 euro. Taux de la réservation si la BCE ne le publie pas. */
+  unitsPerEur?: number | null;
 }): { pay: true } | { pay: false; reason: ChargeStop; note: string } {
   if (!chargeUrlAllowed(input.page.url)) {
     return { pay: false, reason: "page", note: "La page de paiement n’est pas en https." };
   }
   if (input.page.challenge) return { pay: false, reason: "3ds", note: "La page demande une authentification. Paiement à la main." };
   if (input.page.confirmed) return { pay: false, reason: "deja", note: "La page indique déjà un paiement." };
-  if (input.page.currency !== "EUR" || input.page.amountCents == null) {
+  const pageCurrency = (input.page.currency || "").toUpperCase();
+  if (pageCurrency && pageCurrency !== "EUR" && input.page.amountCents != null) {
+    const units = input.unitsPerEur;
+    if (units == null || !(units > 0)) {
+      return { pay: false, reason: "devise", note: "Le lien n’est pas en euros et le taux de la réservation manque. Paiement à la main." };
+    }
+    const eur = convertedChargeCents(input.page.amountCents, units);
+    if (eur == null) return { pay: false, reason: "montant", note: "Le montant du lien n’est pas convertible. Paiement à la main." };
+    const gap = Math.abs(eur - input.stayCents) / input.stayCents;
+    if (!(input.stayCents > 0) || gap > CHARGE_FX_TOLERANCE) {
+      return { pay: false, reason: "montant", note: "Le montant converti ne correspond pas au séjour. Paiement à la main." };
+    }
+    if (eur > input.ceilingCents) {
+      return { pay: false, reason: "plafond", note: "Le montant converti dépasse le plafond de la carte. Paiement à la main." };
+    }
+    if (!input.page.hasCardFields) return { pay: false, reason: "page", note: "La page ne présente pas de formulaire de carte." };
+    return { pay: true };
+  }
+  if (pageCurrency !== "EUR" || input.page.amountCents == null) {
     return { pay: false, reason: "montant", note: "Le montant en euros n’est pas lu sur la page." };
   }
   if (input.page.amountCents !== input.stayCents || input.page.amountCents !== input.ceilingCents || input.stayCents !== input.ceilingCents) {
@@ -313,7 +334,7 @@ async function viewOf(page: ChargeFill, hasCardFields: boolean) {
 export async function runChargeSession(
   page: ChargeFill,
   secrets: { pan: string; expiry: string; cvc: string },
-  expect: { stayCents: number; ceilingCents: number }
+  expect: { stayCents: number; ceilingCents: number; unitsPerEur?: number | null }
 ): Promise<ChargeSessionResult> {
   const first = await viewOf(page, await page.hasCardFields());
   const decision = decideHotelCharge({ page: first, ...expect });
@@ -381,6 +402,40 @@ const CHARGE_STALE_MS = 8 * 60 * 1000;
 
 export function chargeWorkerAllowed(flag: string | undefined) {
   return flag === "1";
+}
+
+export const HOTEL_CHARGE_CRON = "9,24,39,54 * * * *";
+export const HOTEL_ARRIVAL_CRON = "11,41 * * * *";
+
+/**
+ * Lecture seule : la chaîne peut-elle payer seule.
+ * Aucune valeur d’environnement n’est recopiée.
+ */
+export function hotelPayReadiness(input: {
+  chargeWorker?: string | null;
+  autoPayLive?: string | null;
+  testInboxSet: boolean;
+  chromium: boolean;
+  lastChargeAt?: string | null;
+  lastArrivalAt?: string | null;
+}) {
+  const worker = input.chargeWorker === "1";
+  const live = input.autoPayLive === "1";
+  const armed = worker && input.chromium;
+  const demande = live ? "hôtel" : input.testInboxSet ? "boîte d’essai" : "fermée";
+  return {
+    operationnel: armed,
+    worker,
+    chromium: input.chromium,
+    demande_lien: demande,
+    cron_paiement: HOTEL_CHARGE_CRON,
+    cron_arrivee: HOTEL_ARRIVAL_CRON,
+    derniere_tentative_paiement: input.lastChargeAt || null,
+    derniere_arrivee: input.lastArrivalAt || null,
+    garantie: armed
+      ? "Le cron peut payer une page simple si le montant correspond au séjour et au plafond. 3DS, page illisible ou écart de montant : arrêt, alerte, paiement à la main."
+      : "Le paiement automatique n’est pas armé. Sans HOTEL_CHARGE_WORKER=1 et sans Chromium dans le bundle, le cron n’ouvre aucune page.",
+  };
 }
 
 /** Chrome local, sinon Chromium empaqueté (la fonction Vercel). */

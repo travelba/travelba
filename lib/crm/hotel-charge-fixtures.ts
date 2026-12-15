@@ -21,6 +21,11 @@ export function worldpayCheckoutHtml(amount: string) {
   return `<main data-checkout="worldpay"><p>Amount due ${amount}</p>${FIELDS}</main>`;
 }
 
+/** Page Accor simulée (link.all.com). Aucun appel au vrai site. */
+export function accorLinkHtml(amount: string) {
+  return `<main data-checkout="accor"><p>Sofitel Marrakech Palais Imperial</p><p>Amount due ${amount}</p>${FIELDS}</main>`;
+}
+
 export function threeDsHtml() {
   return `<main><h1>3D Secure</h1><p>Authentication required</p>${FIELDS}</main>`;
 }

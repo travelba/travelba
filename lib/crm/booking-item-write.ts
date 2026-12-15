@@ -56,6 +56,11 @@ async function writeBookingItem(
   return first;
 }
 
+/** Insert d’une carte. Sans la colonne `price_mode`, l’écriture reprend sans elle. */
+export async function insertItemRow(supabase: SupabaseClient, payload: Record<string, unknown>) {
+  return writeBookingItem(supabase, "insert", payload);
+}
+
 function knownKind(value: unknown) {
   const kind = String(value || "");
   return (BOOKING_ITEM_KINDS as readonly string[]).includes(kind) ? (kind as BookingItemKind) : null;

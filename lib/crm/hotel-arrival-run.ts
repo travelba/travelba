@@ -24,8 +24,13 @@ import {
   pliantStopCovers,
   pliantStopNote,
   documentMoney,
+  autonomousEurBase,
+  exactEurStayProvision,
   exactStayCeiling,
+  isHotelReceiptMail,
+  leReservationUnitsPerEur,
   majorToCents,
+  roomGuestName,
   omitOverflowingArrivalCents,
   planHotelArrival,
   principalGuest,
@@ -48,8 +53,8 @@ import { manualPliantCardIds, rememberPliantCard, setRememberedCardLimit } from 
 import { issuePliantCard, pliantConfigured, readPliantCardFace, setPliantCardLimit } from "./pliant";
 import { PLIANT_SINGLE_USE } from "./pliant-controls";
 import { pliantReferenceRates } from "./visa-ecb";
-import { isAutonomousStay, type HotelAutoSettings } from "./hotel-auto";
-import { enqueueHotelCharge, loadHotelAutoSettings, sendAutonomousPayRequest } from "./hotel-auto-run";
+import { isAutonomousStay, mayDeliverHotelPayRequest, type HotelAutoSettings } from "./hotel-auto";
+import { deliverAgencyNotice, enqueueHotelCharge, loadHotelAutoSettings, sendAutonomousPayRequest } from "./hotel-auto-run";
 import { isActiveItem } from "./types";
 import type {
   CrmBookingItem,
@@ -129,10 +134,34 @@ function safeEmail(value: string) {
   return /^[a-z0-9._%+-]+@[a-z0-9.-]+\.[a-z]{2,}$/i.test(email) ? email : "";
 }
 
-function hotelEmails(item: CrmBookingItem) {
+async function hotelEmails(admin: Admin, item: CrmBookingItem) {
   const contact = hotelContact(item);
   const all = [contact.email, ...contact.people.map((person) => person.email)];
+  const hotelId = leHotelIdFromItem(item);
+  if (hotelId) {
+    const { data } = await admin.from("crm_hotel_contacts").select("email").eq("le_hotel_id", hotelId);
+    for (const row of (data || []) as { email?: string | null }[]) all.push(row.email || "");
+  }
   return [...new Set(all.map(safeEmail).filter(Boolean))];
+}
+
+async function directStayMoney(admin: Admin, item: CrmBookingItem) {
+  const id = item.details?.direct_stay_id;
+  if (typeof id !== "string" || !id) return null;
+  const { data } = await admin.from("crm_hotel_direct_stays").select("state").eq("id", id).maybeSingle();
+  const state = (data as { state?: { hotelCents?: number; sellCents?: number; currency?: string } } | null)?.state;
+  const cents = Number(state?.hotelCents || state?.sellCents);
+  if (!(cents > 0)) return null;
+  return { cents, currency: (state?.currency || "EUR").toUpperCase() };
+}
+
+async function journeyCardIds(admin: Admin, bookingId: string) {
+  const { data } = await admin.from("crm_booking_cards").select("pliant_card_id").eq("booking_id", bookingId);
+  return new Set(
+    ((data || []) as { pliant_card_id?: string | null }[])
+      .map((row) => row.pliant_card_id || "")
+      .filter(Boolean)
+  );
 }
 
 function cardBody(input: {
@@ -316,11 +345,17 @@ async function referenceRates(deps: ArrivalDeps) {
   return rates;
 }
 
-async function eurCeilingFor(provision: { ceilingCents: number; currency: string }, deps: ArrivalDeps) {
+async function eurCeilingFor(
+  provision: { ceilingCents: number; currency: string },
+  deps: ArrivalDeps,
+  fallbackUnits?: number | null
+) {
   const code = currencyCode(provision.currency);
   if (code === "EUR") return pliantEurLimitCents(provision.ceilingCents, "EUR", 1);
   const rates = await referenceRates(deps);
-  return pliantEurLimitCents(provision.ceilingCents, code, rates[code]);
+  const published = rates[code];
+  const units = published != null && published > 0 ? published : fallbackUnits && fallbackUnits > 0 ? fallbackUnits : null;
+  return pliantEurLimitCents(provision.ceilingCents, code, units);
 }
 
 function keptTaskNote(previous: string | null, originNote: string) {
@@ -386,8 +421,30 @@ async function alignStayCard(input: {
     if (row.channel !== input.row.channel) await save(input.admin, row.id, { channel });
     return row;
   }
-  const priced = stayProvisionFor(input.item, row, input.bookingCurrency, input.le);
-  const provision = priced && input.exactEur ? exactStayCeiling(priced) : priced;
+  const direct = input.exactEur ? await directStayMoney(input.admin, input.item) : null;
+  const cardCents = majorToCents(input.item.amount);
+  const storedEur = input.exactEur
+    ? autonomousEurBase({
+        cardCents,
+        bookingCurrency: input.bookingCurrency,
+        directCents: direct?.cents ?? null,
+        directCurrency: direct?.currency,
+      })
+    : null;
+  const eurForRate =
+    storedEur ||
+    ((input.bookingCurrency || "EUR").toUpperCase() === "EUR" && cardCents && cardCents > 0 ? cardCents : null);
+  const fallbackUnits =
+    input.le && eurForRate && (input.le.currency || "EUR").toUpperCase() !== "EUR"
+      ? leReservationUnitsPerEur(input.le.cents, eurForRate)
+      : null;
+  const priced = storedEur != null ? exactEurStayProvision(storedEur) : stayProvisionFor(input.item, row, input.bookingCurrency, input.le);
+  const provision = priced && input.exactEur && storedEur == null ? exactStayCeiling(priced) : priced;
+  const journey = input.exactEur ? await journeyCardIds(input.admin, row.booking_id) : new Set<string>();
+  if (row.pliant_card_id && journey.has(row.pliant_card_id)) {
+    row.pliant_card_id = null;
+    row.card_last4 = null;
+  }
   if (!provision) {
     if (row.channel !== input.row.channel) await save(input.admin, row.id, { channel });
     return row;
@@ -409,7 +466,8 @@ async function alignStayCard(input: {
       if (priceMoved) await save(input.admin, row.id, basePatch);
       return { ...row, ...basePatch };
     }
-    const donor = stayCardDonor(input.item, input.stayItems || [], input.stayArrivals || []);
+    const donorRaw = stayCardDonor(input.item, input.stayItems || [], input.stayArrivals || []);
+    const donor = donorRaw && journey.has(donorRaw.cardId) ? null : donorRaw;
     if (donor) {
       await save(input.admin, donor.arrivalId, { pliant_card_id: null, card_last4: null });
       const previous = (input.stayArrivals || []).find((entry) => entry.id === donor.arrivalId);
@@ -417,7 +475,7 @@ async function alignStayCard(input: {
         previous.pliant_card_id = null;
         previous.card_last4 = null;
       }
-      const eur = await eurCeilingFor(provision, input.deps);
+      const eur = await eurCeilingFor(provision, input.deps, fallbackUnits);
       await save(input.admin, row.id, {
         ...basePatch,
         card_limit_cents: eur ?? row.card_limit_cents,
@@ -443,6 +501,7 @@ async function alignStayCard(input: {
       parisToday: input.parisToday,
       checkOut: isoDate(input.item.end_at),
       deps: input.deps,
+      fallbackUnits,
     });
     const stopped = await saveUnissued(input.admin, row, basePatch, ready);
     if (stopped) return stopped;
@@ -460,7 +519,7 @@ async function alignStayCard(input: {
     await save(input.admin, row.id, patch);
     return { ...ready.row, ...patch };
   }
-  const eurCeiling = await eurCeilingFor(provision, input.deps);
+  const eurCeiling = await eurCeilingFor(provision, input.deps, fallbackUnits);
   const originNote = hotelCardOriginNote(provision.ceilingCents, provision.currency);
   if (
     eurCeiling != null &&
@@ -551,7 +610,6 @@ export async function syncStayCards(
     if (!row) continue;
     const le = leStayAmount({ checkIn: isoDate(item.start_at), hotelName: hotelDisplayName(item) }, leRows);
     const index = rows.findIndex((entry) => entry.id === row.id);
-    const auto = deps.auto;
     rows[index] = await alignStayCard({
       admin,
       row,
@@ -567,7 +625,7 @@ export async function syncStayCards(
       limitManual: Boolean(row.pliant_card_id && manualCards.has(row.pliant_card_id)),
       stayItems: hotels,
       stayArrivals: rows,
-      exactEur: auto?.chargeEnabled === true && isAutonomousStay(item.details),
+      exactEur: isAutonomousStay(item.details),
     });
   }
   await raiseSharedStayLimit(admin, rows, deps, manualCards);
@@ -616,6 +674,54 @@ async function raiseSharedStayLimit(
   }
 }
 
+async function arrivalPayCard(admin: Admin, bookingId: string, cardId: string | null) {
+  if (!cardId) return null;
+  const journey = await journeyCardIds(admin, bookingId);
+  return journey.has(cardId) ? null : cardId;
+}
+
+async function attachHotelReceipts(
+  admin: Admin,
+  input: { bookingId: string; itemId: string; emails: string[] }
+) {
+  if (!input.emails.length) return;
+  const { data } = await admin
+    .from("crm_email_ingest")
+    .select("from_email, subject, body_text, attachments")
+    .order("received_at", { ascending: false })
+    .limit(40);
+  const known = new Set(input.emails.map(emailAddress));
+  const { data: existing } = await admin
+    .from("crm_booking_documents")
+    .select("storage_path")
+    .eq("booking_id", input.bookingId);
+  const have = new Set(
+    ((existing || []) as { storage_path?: string | null }[]).map((row) => row.storage_path || "").filter(Boolean)
+  );
+  for (const row of (data || []) as {
+    from_email?: string | null;
+    subject?: string | null;
+    body_text?: string | null;
+    attachments?: { name?: string; path?: string; mime_type?: string | null }[] | null;
+  }[]) {
+    if (!known.has(emailAddress(row.from_email || ""))) continue;
+    if (!isHotelReceiptMail(row.subject || "", row.body_text || "")) continue;
+    for (const file of row.attachments || []) {
+      if (!file.path || have.has(file.path)) continue;
+      have.add(file.path);
+      await admin.from("crm_booking_documents").insert({
+        booking_id: input.bookingId,
+        booking_item_id: input.itemId,
+        kind: "justificatif",
+        file_name: file.name || "Reçu hôtel",
+        mime_type: file.mime_type || "application/pdf",
+        storage_path: file.path,
+        visible_to_client: false,
+      });
+    }
+  }
+}
+
 async function save(admin: Admin, id: string, patch: Partial<CrmHotelArrival>) {
   const allowed = [
     "channel",
@@ -644,6 +750,24 @@ async function save(admin: Admin, id: string, patch: Partial<CrmHotelArrival>) {
   const safe = omitOverflowingArrivalCents(row);
   if (!Object.keys(safe).length) return;
   await admin.from("crm_hotel_arrivals").update(safe).eq("id", id);
+}
+
+/** Même envoi que le cron : boîte d’essai, ou l’hôtel si HOTEL_AUTO_PAY_LIVE=1. */
+export function liveHotelArrivalDeps(): ArrivalDeps {
+  return {
+    deliverPayRequest: async (mail) => {
+      if (
+        !mayDeliverHotelPayRequest({
+          to: mail.to,
+          live: process.env.HOTEL_AUTO_PAY_LIVE === "1",
+          testInbox: process.env.HOTEL_DIRECT_TEST_TO || null,
+        })
+      ) {
+        return false;
+      }
+      return deliverAgencyNotice(mail);
+    },
+  };
 }
 
 export async function runHotelArrivals(admin: Admin, deps: ArrivalDeps = {}, onlyItemId?: string) {
@@ -786,7 +910,7 @@ async function stepArrival(input: {
   stayArrivals: CrmHotelArrival[];
 }) {
   const contact = hotelContact(input.item);
-  const emails = hotelEmails(input.item);
+  const emails = await hotelEmails(input.admin, input.item);
   const checkIn = isoDate(input.item.start_at);
   const checkOut = isoDate(input.item.end_at) || checkIn;
   const holidays = await holidaysFor(contact.country, checkIn, input.fetchImpl, input.holidayCache);
@@ -815,7 +939,7 @@ async function stepArrival(input: {
     limitManual: Boolean(input.arrival.pliant_card_id && arrivalManual.has(input.arrival.pliant_card_id)),
     stayItems: input.stayItems,
     stayArrivals: input.stayArrivals,
-    exactEur: input.deps.auto?.chargeEnabled === true && isAutonomousStay(input.item.details),
+    exactEur: isAutonomousStay(input.item.details),
   });
   const { data: limitRows } = await input.admin
     .from("crm_hotel_arrivals")
@@ -834,6 +958,11 @@ async function stepArrival(input: {
       sharedRows.map((row) => row.pliant_card_id || "")
     )
   );
+  await attachHotelReceipts(input.admin, {
+    bookingId: input.booking.id,
+    itemId: input.item.id,
+    emails,
+  }).catch(() => undefined);
   if (!row.payment_url && row.requested_at && emails.length) {
     const since = Date.parse(row.requested_at);
     const find = input.deps.findReplies || defaultFindReplies;
@@ -900,7 +1029,13 @@ async function stepArrival(input: {
       break;
     }
     if (plan.action === "request") {
-      const guest = guestName(input.travelers, input.holder);
+      const guest = roomGuestName({
+        guests: typeof input.item.details?.guests === "string" ? input.item.details.guests : "",
+        travelers: input.travelers,
+        holder: input.holder
+          ? { first_name: input.holder.first_name || "", last_name: input.holder.last_name || "" }
+          : null,
+      });
       const result = await sendAutonomousPayRequest(input.admin, {
         arrivalId: row.id,
         bookingId: input.booking.id,
@@ -912,7 +1047,7 @@ async function stepArrival(input: {
         currency: row.currency || "EUR",
         emails,
         country: contact.country || "",
-        guest: [guest.firstName, guest.lastName].filter(Boolean).join(" "),
+        guest,
         relance: plan.relance,
         status: row.status,
         requestedAt: row.requested_at,
@@ -936,7 +1071,7 @@ async function stepArrival(input: {
           paymentUrl: row.payment_url,
           amountCents: row.amount_cents || 0,
           currency: row.currency || "EUR",
-          pliantCardId: row.pliant_card_id,
+          pliantCardId: await arrivalPayCard(input.admin, input.booking.id, row.pliant_card_id),
           cardLast4: row.card_last4,
           cardLimitCents: row.card_limit_cents,
           enabled: true,
@@ -1090,6 +1225,7 @@ async function ensureCard(input: {
   parisToday: string;
   checkOut: string;
   deps: ArrivalDeps;
+  fallbackUnits?: number | null;
 }): Promise<CardAttempt> {
   const empty = (note: string, extra: Partial<CardAttempt> = {}): CardAttempt => ({
     cardId: null,
@@ -1114,7 +1250,11 @@ async function ensureCard(input: {
   if (pliantStopCovers(input.row.task_note, input.limitCents, code)) {
     return empty(input.row.task_note || "", { final: true });
   }
-  const eurCents = await eurCeilingFor({ ceilingCents: input.limitCents, currency: code }, input.deps);
+  const eurCents = await eurCeilingFor(
+    { ceilingCents: input.limitCents, currency: code },
+    input.deps,
+    input.fallbackUnits
+  );
   if (eurCents == null) {
     const message = `Cours indisponible (${code}).`;
     return empty(pliantStopNote(message, input.limitCents, code), { final: true, alert: true });

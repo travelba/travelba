@@ -108,6 +108,11 @@ function memory() {
       ilike() {
         return api;
       },
+      like(col: string, pattern: string) {
+        const raw = String(pattern).replace(/%/g, "");
+        state.filters.push({ kind: "like", col, val: raw });
+        return api;
+      },
       gte() {
         return api;
       },
@@ -132,6 +137,7 @@ function memory() {
         if (filter.kind === "eq") return row[filter.col] === filter.val;
         if (filter.kind === "neq") return row[filter.col] !== filter.val;
         if (filter.kind === "is") return filter.val == null ? row[filter.col] == null : row[filter.col] === filter.val;
+        if (filter.kind === "like") return String(row[filter.col] || "").includes(String(filter.val));
         return Array.isArray(filter.val) && filter.val.includes(row[filter.col]);
       });
     }
@@ -465,6 +471,41 @@ describe("carte d’agence Little Emperors", { concurrency: 1 }, () => {
         assert.equal(tables.crm_agency_alerts[0]?.kind, "pliant");
         assert.equal(tables.crm_transactions.length, 0);
         assert.ok(http.calls.some((call) => call.url.includes("/lock")));
+      } finally {
+        http.restore();
+      }
+    });
+  });
+
+  test("réservation autonome confirmée : carte avec prix, fournisseur, débit de carte, aucune commission", async () => {
+    await withEnv(async () => {
+      const { client, tables } = memory();
+      const http = installFetch("name-unread");
+      try {
+        const opened = await openDirectStay({
+          customer: customer(),
+          offerId: OFFER,
+          guests: ["Benjamin Boukris"],
+          companions: [[]],
+          payMethod: "agency",
+          deps: { admin: client, fetchImpl: globalThis.fetch, sendMail: async () => false },
+        });
+        assert.equal(opened.ok, true, opened.ok ? "" : opened.message);
+        const booking = tables.crm_bookings?.[0];
+        assert.equal(booking?.agency_fee_rate, "0.0000");
+        assert.equal(booking?.visible_to_client, true);
+        const card = tables.crm_booking_items?.[0];
+        assert.equal(card?.kind, "hotel");
+        assert.equal(card?.supplier, "Little Emperors");
+        assert.equal(card?.price_mode, "avec");
+        assert.equal((card?.details as { price_mode?: string } | undefined)?.price_mode, "avec");
+        assert.equal(Number(card?.amount), 142.74);
+        const debits = (tables.crm_transactions || []).filter(
+          (row) => row.direction === "debit" && row.status !== "void"
+        );
+        assert.equal(debits.some((row) => String(row.external_id || "").includes(":item:")), true);
+        assert.equal(debits.some((row) => row.external_id == null && row.kind === "booking"), false);
+        assert.equal(debits.some((row) => String(row.external_id || "").endsWith(":agency-commission")), false);
       } finally {
         http.restore();
       }

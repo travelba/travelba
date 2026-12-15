@@ -185,7 +185,7 @@ import { attachPostedCredit, payerKindFromInput } from "@/lib/crm/attach-credit"
 import { redactPaymentUrlsInText } from "@/lib/crm/payment-url";
 
 /** Plafond = nombre d’outils. Le relever dans le même changement qu’un outil nouveau. */
-export const MCP_TOOL_CAP = 191;
+export const MCP_TOOL_CAP = 194;
 
 async function attachCreditFromRegistry(args: Record<string, unknown>) {
   const id = [args.id, args.mouvement_id].find((value) => typeof value === "string" && value.trim());
@@ -989,7 +989,7 @@ export const MCP_TOOLS: ToolDef[] = [
     name: "mettre_a_jour_dossier",
     write: true,
     description:
-      "Met à jour les notes, les dates, le titre, la couverture, le statut, la commission d’agence, les remises commerciales, la société de facturation ou une dépense (depense : carte_id, libelle, quantite, prix_unitaire, montant, valider ; le montant vaut quantité × prix unitaire, le montant seul recalcule le prix unitaire ; valider affiche au client une dépense automatique « à valider ») d’un dossier, puis le grand livre. titre est le nom du séjour. statut : non_visible, visible ou annule. Les anciens mots restent acceptés : brouillon et devis deviennent non_visible, confirme devient visible. visible montre le séjour et le confirme, sans prévenir le client : publier_carnet envoie le message. Quand le statut passe à visible, la réponse porte hotels_a_completer (cartes hôtel incomplètes). Rien n’est bloqué. Un séjour visible peut recevoir la carte hôtel. non_visible le cache. annule l’annule ; non_visible le rouvre, caché. couverture : « catalogue », un lieu, ou un identifiant photo-… retire la photo importée et affiche la photo du catalogue de ce séjour. Une URL https, ou une image JPEG, PNG ou WebP en base64 (5 Mo maximum), dépose cette image. credit est la mention affichée, « Image générée par IA » par défaut. commission_agence : 10, 7,5, 5, ou compte pour suivre le compte. remise : { type: montant ou pourcentage, valeur } retire des euros du total TTC après commissions et frais, ou null pour l’effacer. Un pourcentage est entre 0 et 100. Le total ne devient pas négatif. societe_id facture une société déjà sur la fiche. particulier : true retire la société du dossier. La réponse renvoie statut non_visible, visible ou annule.",
+      "Met à jour les notes, les dates, le titre, la couverture, le statut, la commission d’agence, les remises commerciales, la société de facturation ou une dépense (depense : carte_id, libelle, quantite, prix_unitaire, montant, valider ; le montant vaut quantité × prix unitaire, le montant seul recalcule le prix unitaire ; valider affiche au client une dépense automatique « à valider ») d’un dossier, puis le grand livre. titre est le nom du séjour. statut : non_visible, visible ou annule. Les anciens mots restent acceptés : brouillon et devis deviennent non_visible, confirme devient visible. visible montre le séjour et le confirme, sans prévenir le client : publier_carnet envoie le message. Quand le statut passe à visible, la réponse porte hotels_a_completer (cartes hôtel incomplètes). Rien n’est bloqué. Un séjour visible peut recevoir la carte hôtel. non_visible le cache. annule l’annule ; non_visible le rouvre, caché. couverture : « catalogue », un lieu, ou un identifiant photo-… retire la photo importée et affiche la photo du catalogue de ce séjour. Une URL https, ou une image JPEG, PNG ou WebP en base64 (5 Mo maximum), dépose cette image. credit est la mention affichée, « Image générée par IA » par défaut. commission_agence : 10, 7,5, 5, 0 (aucune commission), ou compte pour suivre le compte. 0 retire la ligne du grand livre. remise : { type: montant ou pourcentage, valeur } retire des euros du total TTC après commissions et frais, ou null pour l’effacer. Un pourcentage est entre 0 et 100. Le total ne devient pas négatif. societe_id facture une société déjà sur la fiche. particulier : true retire la société du dossier. La réponse renvoie statut non_visible, visible ou annule.",
     input: {
       id: z.string().trim().optional().describe("Identifiant du dossier"),
       reference: z.string().trim().max(80).optional().describe("Référence du dossier"),
@@ -1002,7 +1002,7 @@ export const MCP_TOOLS: ToolDef[] = [
         .trim()
         .max(20)
         .optional()
-        .describe("Taux du dossier : 10, 7,5 ou 5. « compte » retire la dérogation."),
+        .describe("Taux du dossier : 10, 7,5, 5 ou 0 (aucune). « compte » retire la dérogation."),
       societe_id: z
         .string()
         .trim()
@@ -1185,7 +1185,7 @@ export const MCP_TOOLS: ToolDef[] = [
     name: "mettre_a_jour_client",
     write: true,
     description:
-      "Met à jour le prénom, le nom, l’e-mail, le téléphone, la société ou la commission d’agence d’un client déjà identifié. commission_agence : 10, 7,5, 5, ou defaut pour 10 %. Les dossiers sans dérogation suivent. masquer_prix vrai : l’espace client, le carnet, l’aperçu et les partages de ce client ne reçoivent plus aucun prix, montant, solde, transaction, relevé ni lien de paiement, sur tous ses dossiers. Faux les montre de nouveau. zero_frais vrai : aucun frais de billeterie ni commission d’agence automatique sur les dossiers de cette fiche (comme sans_frais). Les frais déjà là sont retirés des dossiers non facturés. Un dossier partagé avec un compte jumeau suit la fiche propriétaire. Faux n’ajoute rien. La société est enregistrée sur la fiche (même SIRET : mise à jour, pas une seconde ligne). supprimer_societe_id retire une société vide, sans raison sociale ni SIRET, qui n’est pas utilisée. Ne crée pas de fiche. Aucun message.",
+      "Met à jour le prénom, le nom, l’e-mail, le téléphone, la société ou la commission d’agence d’un client déjà identifié. commission_agence : 10, 7,5, 5, 0 (aucune) ou defaut pour 10 %. Les dossiers sans dérogation suivent. 0 retire leur commission. masquer_prix vrai : l’espace client, le carnet, l’aperçu et les partages de ce client ne reçoivent plus aucun prix, montant, solde, transaction, relevé ni lien de paiement, sur tous ses dossiers. Faux les montre de nouveau. zero_frais vrai : aucun frais de billeterie ni commission d’agence automatique sur les dossiers de cette fiche (comme sans_frais). Les frais déjà là sont retirés des dossiers non facturés. Un dossier partagé avec un compte jumeau suit la fiche propriétaire. Faux n’ajoute rien. La société est enregistrée sur la fiche (même SIRET : mise à jour, pas une seconde ligne). supprimer_societe_id retire une société vide, sans raison sociale ni SIRET, qui n’est pas utilisée. Ne crée pas de fiche. Aucun message.",
     input: {
       id: z.string().trim().describe("Identifiant du client"),
       prenom: z.string().max(80).optional().describe("Prénom"),
@@ -1198,7 +1198,7 @@ export const MCP_TOOLS: ToolDef[] = [
         .trim()
         .max(20)
         .optional()
-        .describe("Taux du compte : 10, 7,5 ou 5. « defaut » remet 10 %."),
+        .describe("Taux du compte : 10, 7,5, 5 ou 0 (aucune). « defaut » remet 10 %."),
       supprimer_societe_id: z
         .string()
         .trim()
@@ -3971,6 +3971,56 @@ export const MCP_TOOLS: ToolDef[] = [
         actorId: currentMcpAccess().staff?.id ?? null,
       });
       if (!result.ok) throw new McpWriteError(result.error);
+      return result;
+    },
+  },
+  {
+    name: "chaine_hotel_production",
+    description:
+      "Dit si la chaîne autonome peut payer seule en production : worker, Chromium, cron d’arrivée, cron de paiement, dernière tentative, demande de lien (hôtel, boîte d’essai ou fermée). Aucun secret, aucune adresse, aucune valeur d’environnement.",
+    input: {},
+    run: async () => {
+      const { readHotelChainProduction } = await import("@/lib/crm/hotel-chain");
+      const { createServiceClient } = await import("@/lib/supabase/admin");
+      return readHotelChainProduction(createServiceClient());
+    },
+  },
+  {
+    name: "chaine_hotel",
+    description:
+      "État de la chaîne d’une réservation autonome : arrivée, demande de lien, lien reçu (adresse masquée), paiement, justificatif. dossier_id ou reference. Rien n’est envoyé.",
+    input: {
+      dossier_id: z.string().trim().max(80).optional().describe("Identifiant du dossier"),
+      reference: z.string().trim().max(80).optional().describe("Référence TB-…"),
+    },
+    run: async (args) => {
+      const { readHotelChain } = await import("@/lib/crm/hotel-chain");
+      const { createServiceClient } = await import("@/lib/supabase/admin");
+      return readHotelChain(createServiceClient(), {
+        dossierId: str(args, "dossier_id"),
+        reference: str(args, "reference"),
+      });
+    },
+  },
+  {
+    name: "relancer_chaine_hotel",
+    write: true,
+    description:
+      "Reprend la chaîne d’une réservation autonome bloquée (carte Pliant, demande de lien, paiement). Sans confirmer, aperçu : rien n’est envoyé. confirmer true débloque la ligne Pliant, réémet la carte au montant en euros et laisse partir la demande si la fenêtre est ouverte.",
+    input: {
+      dossier_id: z.string().trim().max(80).optional().describe("Identifiant du dossier"),
+      reference: z.string().trim().max(80).optional().describe("Référence TB-…"),
+      confirmer: confirmOpt,
+    },
+    run: async (args) => {
+      const { resumeHotelChain } = await import("@/lib/crm/hotel-chain");
+      const { createServiceClient } = await import("@/lib/supabase/admin");
+      const result = await resumeHotelChain(createServiceClient(), {
+        dossierId: str(args, "dossier_id"),
+        reference: str(args, "reference"),
+        confirmer: args.confirmer === true,
+      });
+      if (!result.ok) throw new McpWriteError("message" in result ? result.message : "Dossier introuvable.");
       return result;
     },
   },

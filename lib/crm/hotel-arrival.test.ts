@@ -2,6 +2,11 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import {
   addIsoDays,
+  autonomousEurBase,
+  exactEurStayProvision,
+  isHotelReceiptMail,
+  leReservationUnitsPerEur,
+  roomGuestName,
   arrivalRowHasNoCardSecrets,
   businessDaysBefore,
   cardCloseDate,
@@ -666,6 +671,27 @@ test("sans départ, la validité part d’aujourd’hui, pas d’une arrivée pa
   assert.notEqual(window.validTo, cardCloseDate("2026-09-01"));
 });
 
+test("un séjour autonome Little Emperors prend l’euro stocké, pas le dirham", () => {
+  assert.equal(
+    autonomousEurBase({ cardCents: 66300, bookingCurrency: "EUR", directCents: 718560, directCurrency: "MAD" }),
+    66300
+  );
+  assert.equal(
+    autonomousEurBase({ cardCents: null, bookingCurrency: "MAD", directCents: 66300, directCurrency: "EUR" }),
+    66300
+  );
+  assert.deepEqual(exactEurStayProvision(66300), {
+    baseCents: 66300,
+    marginCents: 0,
+    ceilingCents: 66300,
+    currency: "EUR",
+  });
+  const rate = leReservationUnitsPerEur(718560, 66300);
+  assert.ok(rate && Math.abs(rate - 718560 / 66300) < 0.0001);
+  assert.equal(roomGuestName({ guests: "Camille Martin, Paul Martin", travelers: [], holder: null }), "Camille Martin");
+  assert.equal(isHotelReceiptMail("Your receipt", "Thank you"), true);
+});
+
 test("5907,49 SGD et 35843,60 HKD deviennent des euros, avec 5 %", () => {
   assert.equal(pliantEurLimitCents(590749, "SGD", 1.4357), 432045);
   assert.equal(pliantEurLimitCents(3584360, "HKD", 8.8097), 427209);
@@ -677,6 +703,8 @@ test("un refus définitif ne se répète pas pour le même montant", () => {
   const note = pliantStopNote("Invalid currency (SGD) in CreateCardRequest: not EUR", 590749, "SGD");
   assert.equal(pliantStopCovers(note, 590749, "SGD"), true);
   assert.equal(pliantStopCovers(note, 100, "SGD"), false);
+  const mad = pliantStopNote("Cours indisponible (MAD).", 718560, "MAD");
+  assert.equal(pliantStopCovers(mad, 66300, "EUR"), false);
   assert.equal(
     pliantRefusalIsFinal("Pliant a refusé la carte : Invalid currency (SGD) in CreateCardRequest: not EUR"),
     true

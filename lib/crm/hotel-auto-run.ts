@@ -313,7 +313,7 @@ async function claimArrivalRequest(
       .from("crm_hotel_arrivals")
       .update({ status: "link_requested", requested_at: now, task_open: false, task_note: null, blocked_reason: null })
       .eq("id", input.arrivalId)
-      .eq("status", "pending")
+      .in("status", ["pending", "blocked"])
       .select("id");
     return Array.isArray(data) && data.length > 0;
   }

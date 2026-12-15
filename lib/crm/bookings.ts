@@ -181,7 +181,7 @@ export function bookingMetaPatch(body: Record<string, unknown>) {
   return patch;
 }
 
-/** Message si le taux envoyé n’est pas 10 %, 7,5 % ou 5 %. Absent du corps : rien. */
+/** Message si le taux envoyé n’est pas 10 %, 7,5 %, 5 % ou aucune. Absent du corps : rien. */
 export function bookingMetaError(body: Record<string, unknown>) {
   if ("agency_fee_rate" in body) {
     const parsed = agencyFeeRateField(body.agency_fee_rate);
@@ -373,11 +373,20 @@ export function bookingTotalFromItems(
   return Math.round(sum * 100) / 100;
 }
 
+async function loadStayCards(supabase: SupabaseClient, bookingId: string, label: string) {
+  const columns = "amount, kind, details, start_at, lifecycle, price_mode";
+  const first = await supabase.from("crm_booking_items").select(columns).eq("booking_id", bookingId);
+  if (first.error && missingDbColumn(first.error, "price_mode")) {
+    return must(
+      await supabase.from("crm_booking_items").select("amount, kind, details, start_at, lifecycle").eq("booking_id", bookingId),
+      label
+    );
+  }
+  return must(first, label);
+}
+
 export async function syncBookingTotalFromItems(supabase: SupabaseClient, bookingId: string) {
-  const items = must(
-    await supabase.from("crm_booking_items").select("amount, kind, details, start_at, lifecycle").eq("booking_id", bookingId),
-    "Cartes du séjour"
-  );
+  const items = await loadStayCards(supabase, bookingId, "Cartes du séjour");
   const pricing = await supabase.from("crm_bookings").select("price_mode, forfait_amount").eq("id", bookingId).maybeSingle();
   const columnMissing =
     Boolean(pricing.error) &&
@@ -622,13 +631,7 @@ export async function syncTicketingFee(_supabase: SupabaseClient, _booking: CrmB
 }
 
 export async function syncAgencyCommission(supabase: SupabaseClient, booking: CrmBooking) {
-  const itemRows = must(
-    await supabase
-      .from("crm_booking_items")
-      .select("amount, kind, details, start_at, lifecycle")
-      .eq("booking_id", booking.id),
-    "Assiette des frais d’agence"
-  );
+  const itemRows = await loadStayCards(supabase, booking.id, "Assiette des frais d’agence");
   const fee = await agencyFeeForBooking(supabase, booking);
   const zeroFees = await ownerHasZeroFees(supabase, booking.customer_id);
   const feesLocked = zeroFees ? await bookingFeesAreLocked(supabase, booking.id) : false;

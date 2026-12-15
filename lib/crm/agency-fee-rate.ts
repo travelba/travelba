@@ -1,7 +1,7 @@
 import type { SupabaseClient } from "@supabase/supabase-js";
 
-/** Choix de la commission d’agence. Le 12 % des devis e-mail n’est pas ici. */
-export const AGENCY_FEE_RATES = [0.1, 0.075, 0.05] as const;
+/** Choix de la commission d’agence. 0 = aucune sur ce dossier. Le 12 % des devis e-mail n’est pas ici. */
+export const AGENCY_FEE_RATES = [0.1, 0.075, 0.05, 0] as const;
 
 export const DEFAULT_AGENCY_FEE_RATE = 0.1;
 
@@ -44,9 +44,10 @@ export function coerceAgencyFeeRate(value: unknown) {
   return parseStoredAgencyFeeRate(value) ?? DEFAULT_AGENCY_FEE_RATE;
 }
 
-/** « 10 % », « 7,5 % » ou « 5 % ». */
+/** « 10 % », « 7,5 % », « 5 % » ou « Aucune ». */
 export function formatAgencyFeePercent(rate: number) {
   const applied = coerceAgencyFeeRate(rate);
+  if (agencyFeeRatesEqual(applied, 0)) return "Aucune";
   if (agencyFeeRatesEqual(applied, 0.075)) return "7,5 %";
   if (agencyFeeRatesEqual(applied, 0.05)) return "5 %";
   return "10 %";
@@ -61,24 +62,28 @@ export function agencyFeeRateColumn(rate: AgencyFeeRateChoice | null) {
 /** Valeur du sélecteur pour un taux explicite. */
 export function agencyFeeRateKey(rate: number) {
   const applied = coerceAgencyFeeRate(rate);
+  if (agencyFeeRatesEqual(applied, 0)) return "0.0000";
   if (agencyFeeRatesEqual(applied, 0.075)) return "0.0750";
   if (agencyFeeRatesEqual(applied, 0.05)) return "0.0500";
   return "0.1000";
 }
 
 const INHERIT = new Set(["", "compte", "herite", "hérite", "defaut", "défaut", "default"]);
+const NONE = new Set(["0", "aucune", "aucune commission"]);
 
 /**
  * Saisie agence ou MCP.
  * Vide, « compte » ou « defaut » : null (le dossier hérite, le compte reprend 10 %).
+ * 0 ou « aucune » : aucune commission sur ce dossier.
  */
 export function agencyFeeRateField(value: unknown): { rate: AgencyFeeRateChoice | null } | { error: string } {
   if (value == null) return { rate: null };
   const text = String(value).trim().toLowerCase().replace(/\s+/g, " ");
   if (INHERIT.has(text)) return { rate: null };
+  if (NONE.has(text)) return { rate: 0 };
   const stored = parseStoredAgencyFeeRate(text.replace("%", "").trim());
   if (stored != null) return { rate: stored };
-  return { error: "Commission d’agence : 10 %, 7,5 % ou 5 %." };
+  return { error: "Commission d’agence : 10 %, 7,5 %, 5 % ou aucune." };
 }
 
 function accountMap(accounts: Map<string, AgencyFeeAccount> | AgencyFeeAccount[] | undefined) {

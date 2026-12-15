@@ -607,6 +607,46 @@ export function exactStayCeiling(provision: StayProvision): StayProvision {
   return { ...provision, ceilingCents: provision.baseCents, marginCents: 0 };
 }
 
+/**
+ * Séjour autonome : l’euro déjà stocké (séjour direct, sinon prix de la carte).
+ * Le montant API en devise locale n’est pas la base de la carte.
+ */
+export function autonomousEurBase(input: {
+  cardCents: number | null;
+  bookingCurrency: string | null;
+  directCents: number | null;
+  directCurrency?: string | null;
+}): number | null {
+  const directCode = (input.directCurrency || "").trim().toUpperCase();
+  if (input.directCents != null && input.directCents > 0 && (directCode === "EUR" || directCode === "")) {
+    return Math.round(input.directCents);
+  }
+  const booking = (input.bookingCurrency || "EUR").trim().toUpperCase();
+  if (input.cardCents != null && input.cardCents > 0 && booking === "EUR") return Math.round(input.cardCents);
+  return null;
+}
+
+/** Carte en euros, au montant exact, sans la marge de 30 %. */
+export function exactEurStayProvision(eurCents: number): StayProvision {
+  const cents = Math.round(eurCents);
+  return { baseCents: cents, marginCents: 0, ceilingCents: cents, currency: "EUR" };
+}
+
+/** Unités de devise locale pour 1 euro, d’après le montant Little Emperors et l’euro stocké. */
+export function leReservationUnitsPerEur(localCents: number, eurCents: number): number | null {
+  if (!(localCents > 0) || !(eurCents > 0) || !Number.isFinite(localCents) || !Number.isFinite(eurCents)) return null;
+  const rate = localCents / eurCents;
+  return Number.isFinite(rate) && rate > 0 ? rate : null;
+}
+
+/** Écart accepté entre le lien converti et le séjour en euros. */
+export const CHARGE_FX_TOLERANCE = 0.03;
+
+export function convertedChargeCents(pageCents: number, unitsPerEur: number): number | null {
+  if (!(pageCents > 0) || !(unitsPerEur > 0) || !Number.isFinite(pageCents) || !Number.isFinite(unitsPerEur)) return null;
+  return Math.round(pageCents / unitsPerEur);
+}
+
 export function shownStayProvision(
   item: { amount: number | null; supplier?: string | null; details?: Record<string, unknown> | null },
   arrival: {
@@ -747,6 +787,26 @@ export function replyPaymentUrl(input: {
   const known = new Set(input.hotelEmails.map(emailAddress).filter(Boolean));
   if (!from || !known.has(from)) return null;
   return paymentUrlFromText(`${input.subject}\n${input.body}`);
+}
+
+/** Nom imprimé sur la chambre, sinon le voyageur du dossier. */
+export function roomGuestName(input: {
+  guests?: string | null;
+  travelers: { first_name: string | null; last_name: string | null; is_account_holder: boolean }[];
+  holder?: { first_name: string; last_name: string } | null;
+}) {
+  const printed = String(input.guests || "")
+    .split(/[,;/]/)
+    .map((part) => part.trim())
+    .find(Boolean);
+  if (printed) return printed;
+  const guest = principalGuest(input);
+  return [guest.firstName, guest.lastName].filter(Boolean).join(" ");
+}
+
+/** Reçu d’hôtel dans un mail (pièce à déposer, masquée). */
+export function isHotelReceiptMail(subject: string, body: string) {
+  return /\b(reçu|recu|receipt|invoice|facture)\b/i.test(`${subject}\n${body}`);
 }
 
 export function principalGuest(input: {
@@ -1238,7 +1298,8 @@ export function planHotelArrival(tick: ArrivalTick): ArrivalPlan {
   if (tick.status === "blocked" && tick.blockedReason === "limit" && tick.cardId) {
     return pausedHotelMail("Transmettre le traitement VIP autrement.", gapNote(tick));
   }
-  if (tick.status === "blocked") return { action: "wait" };
+  // Un refus Pliant n’empêche pas la demande de lien. La carte se réémet avant le paiement.
+  if (tick.status === "blocked" && tick.blockedReason !== "pliant") return { action: "wait" };
   if (tick.status === "paid") return pausedHotelMail("Transmettre le traitement VIP autrement.", gapNote(tick));
   if (tick.paymentUrl && (tick.status === "link_requested" || tick.status === "link_received" || tick.status === "paying")) {
     return { action: "pay" };

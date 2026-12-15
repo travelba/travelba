@@ -12,6 +12,7 @@ import {
   chargeWorkerAllowed,
   decideHotelCharge,
   hotelAutoSettingsPatch,
+  hotelPayReadiness,
   hotelPayRequestTarget,
   isAutonomousStay,
   matchHotelChargeDebit,
@@ -146,6 +147,16 @@ test("la demande de lien ne part à l’hôtel que si le mode réel est ouvert",
   assert.equal(planHotelArrival(tick({ autonomous: true, autoPayRequest: true, channel: "expedia" })).action, "task");
   assert.equal(planHotelArrival(tick({ status: "paid", autonomous: true, autoPayRequest: true })).action, "task");
   assert.equal(planHotelArrival(tick({ autonomous: true, autoPayRequest: true, amountCents: null })).action, "task");
+  assert.equal(
+    planHotelArrival(tick({ autonomous: true, autoPayRequest: true, parisToday: "2026-11-03" })).action,
+    "request"
+  );
+  assert.equal(
+    planHotelArrival(
+      tick({ status: "blocked", blockedReason: "pliant", autonomous: true, autoPayRequest: true, parisToday: "2026-11-03" })
+    ).action,
+    "request"
+  );
   const target = hotelPayRequestTarget({ live: false, hotelEmail: "stay@hotel.test", testInbox: "essai@travelba.fr" });
   assert.equal(target.to, "essai@travelba.fr");
   assert.equal(target.redirected, true);
@@ -175,6 +186,26 @@ test("le paiement exige le même montant en euros, sinon il s’arrête", () => 
   });
   assert.deepEqual(decideHotelCharge({ page: ok, stayCents: 10000, ceilingCents: 10000 }), { pay: true });
   assert.equal(decideHotelCharge({ page: ok, stayCents: 10000, ceilingCents: 13000 }).pay, false);
+  const mad = readChargePage({
+    url: "https://pay.hotel.test/form",
+    text: "7185,60 MAD",
+    amountCents: 718560,
+    currency: "MAD",
+    hasCardFields: true,
+  });
+  const rate = 718560 / 66300;
+  assert.equal(decideHotelCharge({ page: mad, stayCents: 66300, ceilingCents: 66300, unitsPerEur: rate }).pay, true);
+  assert.equal(decideHotelCharge({ page: mad, stayCents: 66300, ceilingCents: 10000, unitsPerEur: rate }).pay, false);
+  const challenge = readChargePage({
+    url: "https://pay.hotel.test/3dsecure",
+    text: "3D Secure",
+    amountCents: 718560,
+    currency: "MAD",
+    hasCardFields: true,
+  });
+  const stopped = decideHotelCharge({ page: challenge, stayCents: 66300, ceilingCents: 66300, unitsPerEur: rate });
+  assert.equal(stopped.pay, false);
+  if (!stopped.pay) assert.equal(stopped.reason, "3ds");
   assert.equal(exactStayCeiling({ baseCents: 10000, marginCents: 3000, ceilingCents: 13000, currency: "EUR" }).ceilingCents, 10000);
   assert.equal(matchHotelChargeDebit({ pliantCardId: "card", amountCents: 10000, status: "submitted" }, [
     { cardId: "card", status: "CONFIRMED", billingCents: 10000, billingCurrency: "EUR" },
@@ -403,4 +434,22 @@ test("le cron hôtel embarque Chromium et ne journalise pas la carte", async () 
   assert.match(browser, /chooseBrowserLaunch/);
   assert.match(worker, /HOTEL_CHARGE_WORKER/);
   assert.equal(worker.includes("console.log(secrets"), false);
+});
+
+test("la lecture de production ne recopie aucun secret", () => {
+  const closed = hotelPayReadiness({ chargeWorker: "0", autoPayLive: "0", testInboxSet: false, chromium: false });
+  assert.equal(closed.operationnel, false);
+  assert.match(closed.garantie, /n’est pas armé/);
+  const armed = hotelPayReadiness({
+    chargeWorker: "1",
+    autoPayLive: "1",
+    testInboxSet: true,
+    chromium: true,
+    lastChargeAt: "2026-12-15T09:00:00.000Z",
+  });
+  assert.equal(armed.operationnel, true);
+  assert.equal(armed.demande_lien, "hôtel");
+  assert.equal(armed.cron_paiement, "9,24,39,54 * * * *");
+  assert.equal(JSON.stringify(armed).includes("sk_"), false);
+  assert.equal(JSON.stringify(armed).includes("@"), false);
 });

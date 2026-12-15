@@ -2818,6 +2818,11 @@ export function BookingEditor({
                   title: "5 %",
                   hint: "Ce dossier garde 5 %, même si le compte change.",
                 },
+                {
+                  value: "0.0000",
+                  title: "Aucune",
+                  hint: "Aucune commission sur ce dossier, même si le compte change.",
+                },
               ]}
             />
             <p className="text-sm text-[var(--admin-navy)]">
