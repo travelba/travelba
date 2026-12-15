@@ -5,8 +5,9 @@ import { readVerifiedUser } from "@/lib/crm/verified-user";
 import { DocumentsManager } from "@/components/account/DocumentsManager";
 import { RememberEspace } from "@/components/account/RememberEspace";
 import { AccountPage } from "@/components/account/AccountPage";
-import type { CrmCompanion, CrmTravelDocument } from "@/lib/crm/types";
 import { clientVaultDocuments } from "@/lib/crm/trip-documents";
+import { loadFamilyVault } from "@/lib/crm/family-vault";
+import { createServiceClient } from "@/lib/supabase/admin";
 
 export default async function DocumentsPage() {
   const supabase = await createClient();
@@ -14,13 +15,12 @@ export default async function DocumentsPage() {
   if (!user) redirect("/connexion");
   const customer = await ensureCustomerForUser(user);
   if (!customer) redirect("/connexion");
-  const [{ data: documents }, { data: companions }, { data: stays }] = await Promise.all([
-    supabase.from("crm_travel_documents").select("*").eq("customer_id", customer.id),
-    supabase.from("crm_travel_companions").select("*").eq("customer_id", customer.id),
+  const [vault, { data: stays }] = await Promise.all([
+    loadFamilyVault(createServiceClient(), customer.id),
     supabase.from("crm_bookings").select("id").eq("visible_to_client", true),
   ]);
 
-  const rows = (documents || []) as CrmTravelDocument[];
+  const rows = vault.documents;
   const visibleBookingIds = ((stays || []) as { id: string }[]).map((row) => row.id);
 
   return (
@@ -40,7 +40,7 @@ export default async function DocumentsPage() {
       </div>
       <DocumentsManager
         documents={rows}
-        companions={(companions || []) as CrmCompanion[]}
+        companions={vault.companions}
         holder={{ first_name: customer.first_name, last_name: customer.last_name }}
         visibleBookingIds={visibleBookingIds}
       />

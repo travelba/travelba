@@ -3,6 +3,7 @@ import { jsonError, requireCustomer } from "@/lib/crm/auth";
 import { carnetVisible } from "@/lib/crm/carnet";
 import { visaProposed } from "@/lib/crm/extras";
 import { continueEtaIlRequest } from "@/lib/crm/eta-il-continue";
+import { familyCustomerIds } from "@/lib/crm/family-vault";
 import { createServiceClient } from "@/lib/supabase/admin";
 import { openAcceptedVisa } from "@/lib/crm/visa-accept";
 import {
@@ -69,10 +70,11 @@ export async function POST(request: Request, ctx: Ctx) {
   if (!booking) return jsonError("Séjour introuvable", 404);
   const b = booking as CrmBooking;
   const service = createServiceClient();
+  const familyIds = await familyCustomerIds(service, auth.customer.id);
   const [{ data: items }, { data: documents }, { data: existing }, { data: travelers }, { data: companions }, storedRows] =
     await Promise.all([
       auth.supabase.from("crm_booking_items").select("*").eq("booking_id", b.id),
-      auth.supabase.from("crm_travel_documents").select("*").eq("customer_id", auth.customer.id),
+      service.from("crm_travel_documents").select("*").in("customer_id", familyIds),
       auth.supabase
         .from("crm_visa_requests")
         .select("country, step, status, answers, accepted_at, traveler_ids")
@@ -80,7 +82,7 @@ export async function POST(request: Request, ctx: Ctx) {
         .eq("country", country)
         .maybeSingle(),
       auth.supabase.from("crm_booking_travelers").select("*").eq("booking_id", b.id),
-      auth.supabase.from("crm_travel_companions").select("*").eq("customer_id", auth.customer.id),
+      service.from("crm_travel_companions").select("*").in("customer_id", familyIds),
       loadVisaTravelerRows(service, b.id),
     ]);
   const list = (items || []) as CrmBookingItem[];

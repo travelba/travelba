@@ -2,6 +2,7 @@ import { cache } from "react";
 import { bookingIdsWhereClientTravels, collaboratorTripOwnerIds, type ClientBookingScope } from "@/lib/crm/company-role";
 import { twinIdsOf } from "@/lib/crm/customer-twins";
 import { isUuid } from "@/lib/crm/ids";
+import { sharedTwinBookingIds } from "@/lib/crm/spouse-access";
 import { createServiceClient } from "@/lib/supabase/admin";
 import type { CrmCustomer } from "@/lib/crm/types";
 
@@ -21,14 +22,12 @@ const twinIdsCached = cache(async (customerId: string) => {
   }
 });
 
-/** Espace client : soi et les jumeaux. Le voyage d’un collaborateur n’y entre pas. */
+/**
+ * Espace client : ses propres dossiers. Ceux du conjoint lié n’y entrent
+ * que s’ils sont partagés (voyageur, enfant ou accompagnant commun).
+ */
 export async function clientTripOwnerIds(customer: PeerCustomer) {
-  try {
-    const twins = await twinIdsCached(customer.id);
-    return mergeTripOwnerIds(collaboratorTripOwnerIds(customer), twins);
-  } catch {
-    return [customer.id];
-  }
+  return collaboratorTripOwnerIds(customer);
 }
 
 /**
@@ -97,11 +96,20 @@ const bookingScopeCached = cache(async (id: string, role: string, first: string,
   };
   const ownerIds = await clientTripOwnerIds(customer);
   const trips = await travelerBookingIds(customer);
-  const scope: ClientBookingScope = { ownerIds, travelerBookingIds: trips };
+  let shared: string[] = [];
+  try {
+    shared = await sharedTwinBookingIds(createServiceClient(), id);
+  } catch {
+    shared = [];
+  }
+  const scope: ClientBookingScope = {
+    ownerIds,
+    travelerBookingIds: [...new Set([...trips, ...shared])],
+  };
   return scope;
 });
 
-/** Périmètre carnet : ses dossiers, ses jumeaux, et les séjours où il voyage. */
+/** Périmètre carnet : ses dossiers, les dossiers partagés du conjoint, et les séjours où il voyage. */
 export async function clientBookingScope(customer: PeerCustomer): Promise<ClientBookingScope> {
   return bookingScopeCached(
     customer.id,

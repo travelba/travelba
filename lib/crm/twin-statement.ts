@@ -2,6 +2,7 @@ import type { SupabaseClient } from "@supabase/supabase-js";
 import { formatDateFr, formatDateRangeShort } from "@/lib/crm/money";
 import { formatStatementMoney, type StatementModel, type StatementStay } from "@/lib/crm/statement";
 import { missingTwinTable, twinIdsOf } from "@/lib/crm/customer-twins";
+import { sharedTwinBookingIds } from "@/lib/crm/spouse-access";
 
 type StayRow = {
   id: string;
@@ -108,7 +109,13 @@ export async function loadSharedStatementStays(admin: SupabaseClient, viewerId: 
     if (missingTwinTable(stays.error)) return [];
     return [];
   }
-  const bookings = (stays.data || []) as StayRow[];
+  let allowed = new Set<string>();
+  try {
+    allowed = new Set(await sharedTwinBookingIds(admin, viewerId));
+  } catch {
+    allowed = new Set();
+  }
+  const bookings = ((stays.data || []) as StayRow[]).filter((row) => allowed.has(row.id));
   const ids = bookings.map((row) => row.id).filter(Boolean);
   if (!ids.length) return [];
   const moves = await admin

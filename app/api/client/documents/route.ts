@@ -13,17 +13,19 @@ import {
   travelDocumentFromForm,
 } from "@/lib/crm/travel-document-write";
 import { documentActivitySummary, pieceActivityDetail, recordCustomerActivity, stayMention } from "@/lib/crm/customer-activity";
+import { loadFamilyVault } from "@/lib/crm/family-vault";
+import { createServiceClient } from "@/lib/supabase/admin";
 
 export async function GET() {
   const auth = await requireCustomer();
   if (auth instanceof NextResponse) return auth;
-  const { data, error } = await auth.supabase
-    .from("crm_travel_documents")
-    .select("*")
-    .eq("customer_id", auth.customer.id)
-    .order("expires_on", { ascending: true, nullsFirst: false });
-  if (error) return dbError(error, 500);
-  return NextResponse.json({ documents: data });
+  const vault = await loadFamilyVault(createServiceClient(), auth.customer.id);
+  const documents = [...vault.documents].sort((a, b) => {
+    const left = a.expires_on || "9999";
+    const right = b.expires_on || "9999";
+    return left.localeCompare(right);
+  });
+  return NextResponse.json({ documents });
 }
 
 export async function POST(request: Request) {

@@ -1,12 +1,14 @@
 import { firstNameOnlyMatches, foldName, nameTokens, sameRecordedIdentity, type PersonIdentity } from "./person-match";
 import { toE164 } from "./phone";
+import { spouseSharesBooking } from "./spouse-share";
 import { foldLetters } from "./text";
 
 /**
  * Infos voyage WhatsApp pour un conjoint et pour un compte jumeau du titulaire.
  * L’argent, le compte et l’espace client n’entrent pas dans cet éventail.
  * Le jumeau a son propre espace : pas de message d’intro, et les liens de séjour restent.
- * Il ne les reçoit que s’il est voyageur de ce dossier.
+ * Il les reçoit si le dossier est partagé : il voyage, ou un enfant ou un accompagnant commun voyage.
+ * Des enfants seuls préviennent les deux. Un conjoint seul, sans membre commun, ne prévient que lui.
  */
 
 const SPOUSE_KEYS = new Set([
@@ -266,13 +268,59 @@ export function twinTravelsOnBooking(input: {
   return aligned.length === 1;
 }
 
+function dedupeCompanions(rows: TravelAudienceCompanion[]) {
+  const seen = new Set<string>();
+  const list: TravelAudienceCompanion[] = [];
+  for (const row of rows) {
+    if (seen.has(row.id)) continue;
+    seen.add(row.id);
+    list.push(row);
+  }
+  return list;
+}
+
+/** Voyageur du dossier, ou enfant / accompagnant commun. Même texte que le titulaire, sans intro. */
+export function twinReceivesTravelNotice(
+  twin: TravelAudienceTwin,
+  holderId: string,
+  travelers: TravelAudienceTraveler[],
+  companions: TravelAudienceCompanion[]
+) {
+  if (twinTravelsOnBooking({ twin, holderId, travelers, companions })) return true;
+  return spouseSharesBooking({
+    ownerId: holderId,
+    spouse: {
+      id: twin.id,
+      first_name: twin.firstName || null,
+      last_name: twin.lastName || null,
+      usage_name: twin.usageName || null,
+      birth_date: twin.birthDate || null,
+    },
+    travelers: travelers.map((row) => ({
+      isAccountHolder: row.isAccountHolder,
+      companionId: row.companionId,
+      firstName: row.firstName,
+      lastName: row.lastName,
+    })),
+    companions: companions.map((row) => ({
+      id: row.id,
+      customerId: row.customerId,
+      relationship: row.relationship,
+      first_name: row.firstName || null,
+      last_name: row.lastName || null,
+      usage_name: row.usageName || null,
+      birth_date: row.birthDate || null,
+    })),
+  }).shared;
+}
+
 /**
- * Titulaire (s’il a déjà accepté WhatsApp), jumeaux voyageurs du dossier, puis conjoints cochés de CE dossier.
- * Le jumeau entre s’il est voyageur, et s’il a un téléphone, un opt-in WhatsApp et pas de Stop. Pas de message d’intro.
+ * Titulaire (s’il a déjà accepté WhatsApp), conjoints liés du dossier partagé, puis conjoints cochés de CE dossier.
+ * Le compte lié entre si le dossier est partagé, et s’il a un téléphone, un opt-in WhatsApp et pas de Stop. Pas de message d’intro.
  * Même numéro (titulaire, jumeau, conjoint) : un seul envoi. Le jumeau passe avant le conjoint.
  * Le téléphone d’un jumeau n’est pas écarté comme une autre fiche.
  * Un non-conjoint, un téléphone invalide ou une case décochée sort de la liste.
- * Le conjoint ne voit que les dossiers où il est voyageur : l’appelant passe les voyageurs de ce dossier-là.
+ * Le compte lié reçoit le même texte si le dossier est partagé, y compris quand seuls les enfants voyagent.
  */
 export function selectTravelWhatsappAudience(input: {
   holder: TravelAudienceHolder;
@@ -280,20 +328,16 @@ export function selectTravelWhatsappAudience(input: {
   companions: TravelAudienceCompanion[];
   twins?: TravelAudienceTwin[];
   otherCustomerPhones?: { customerId: string; phone: string | null }[];
+  /** Compagnons des deux fiches, y compris ceux qui ne sont pas sur ce dossier. */
+  household?: TravelAudienceCompanion[];
 }): { recipients: TravelAudienceRecipient[]; skipped: TravelAudienceSkip[] } {
   const recipients: TravelAudienceRecipient[] = [];
   const skipped: TravelAudienceSkip[] = [];
   const used = new Set<string>();
   const holderSet = new Set(holderPhones(input.holder));
   const twins = (input.twins || []).filter((row) => row.id !== input.holder.id);
-  const traveling = twins.filter((row) =>
-    twinTravelsOnBooking({
-      twin: row,
-      holderId: input.holder.id,
-      travelers: input.travelers,
-      companions: input.companions,
-    })
-  );
+  const household = dedupeCompanions([...input.companions, ...(input.household || [])]);
+  const traveling = twins.filter((row) => twinReceivesTravelNotice(row, input.holder.id, input.travelers, household));
   const twinIds = new Set(traveling.map((row) => row.id));
   const twinHandsets = new Set(traveling.map(twinPhone).filter((value): value is string => Boolean(value)));
   const otherPhones = new Set<string>();

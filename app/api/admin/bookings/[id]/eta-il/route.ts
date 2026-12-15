@@ -7,7 +7,9 @@ import { executeEtaIlFill } from "@/lib/crm/eta-il-run";
 import { pliantConfigured } from "@/lib/crm/pliant";
 import { ensureIlPliantCard } from "@/lib/crm/visa-card";
 import { euroRates } from "@/lib/crm/visa-ecb";
+import { familyCustomerIds } from "@/lib/crm/family-vault";
 import { openaiApiKey } from "@/lib/crm/ingest-types";
+import { createServiceClient } from "@/lib/supabase/admin";
 import type {
   CrmBooking,
   CrmBookingItem,
@@ -48,10 +50,11 @@ export async function POST(request: Request, ctx: Ctx) {
   const { data: booking } = await auth.supabase.from("crm_bookings").select("*").eq("id", id).maybeSingle();
   if (!booking) return jsonError("Réservation introuvable", 404);
   const b = booking as CrmBooking;
+  const familyIds = await familyCustomerIds(createServiceClient(), b.customer_id);
   const [{ data: items }, { data: travelers }, { data: documents }, { data: customer }, { data: visa }] = await Promise.all([
     auth.supabase.from("crm_booking_items").select("*").eq("booking_id", b.id),
     auth.supabase.from("crm_booking_travelers").select("*").eq("booking_id", b.id),
-    auth.supabase.from("crm_travel_documents").select("*").eq("customer_id", b.customer_id),
+    auth.supabase.from("crm_travel_documents").select("*").in("customer_id", familyIds),
     auth.supabase.from("crm_customers").select("first_name, last_name, usage_name").eq("id", b.customer_id).maybeSingle(),
     auth.supabase.from("crm_visa_requests").select("accepted_at, traveler_ids").eq("booking_id", b.id).eq("country", "IL").maybeSingle(),
   ]);

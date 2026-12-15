@@ -89,7 +89,7 @@ function linkMessage(client: string, twin: string, clientVisible: number, twinVi
       : hidden === 1
         ? "1 dossier Non visible reste caché pour les deux."
         : `${hidden} dossiers Non visible restent cachés pour les deux.`;
-  return `${client} et ${twin} voient les mêmes réservations montrées (${countPhrase(clientVisible)} d’un côté, ${countPhrase(twinVisible)} de l’autre). ${hiddenLine} Chacun garde son accès. Un seul dossier, un seul grand livre. Aucun message n’est envoyé.`;
+  return `${client} et ${twin} partagent les dossiers où l’un des deux voyage, ou un enfant ou un accompagnant commun (${countPhrase(clientVisible)} d’un côté, ${countPhrase(twinVisible)} de l’autre, avant ce filtre). ${hiddenLine} Un voyage seul reste à celui qui part. La facturation suit. Chacun garde son accès. Un seul dossier, un seul grand livre. Aucun message n’est envoyé.`;
 }
 
 async function readCustomer(admin: SupabaseClient, id: string) {

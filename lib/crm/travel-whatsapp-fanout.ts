@@ -160,6 +160,41 @@ export async function loadTravelWhatsappAudience(admin: Admin, bookingId: string
   } catch {
     twins = [];
   }
+  let household: TravelAudienceCompanion[] = [];
+  try {
+    const familyIds = [row.customer_id, ...twins.map((item) => item.id)];
+    const home = await admin
+      .from("crm_travel_companions")
+      .select("id, customer_id, relationship, phone, first_name, last_name, usage_name, birth_date, whatsapp_opt_out_at, whatsapp_intro_sent_at")
+      .in("customer_id", familyIds);
+    if (!home.error) {
+      household = ((home.data || []) as {
+        id: string;
+        customer_id: string;
+        relationship: string | null;
+        phone: string | null;
+        first_name: string | null;
+        last_name?: string | null;
+        usage_name?: string | null;
+        birth_date?: string | null;
+        whatsapp_opt_out_at?: string | null;
+        whatsapp_intro_sent_at?: string | null;
+      }[]).map((item) => ({
+        id: item.id,
+        customerId: item.customer_id,
+        relationship: item.relationship,
+        phone: item.phone,
+        firstName: item.first_name,
+        lastName: item.last_name,
+        usageName: item.usage_name,
+        birthDate: item.birth_date,
+        optOutAt: item.whatsapp_opt_out_at || null,
+        introSentAt: item.whatsapp_intro_sent_at || null,
+      }));
+    }
+  } catch {
+    household = [];
+  }
   const phones = companionRows.map((item) => item.phone).filter((value): value is string => Boolean(value));
   const other: { customerId: string; phone: string | null }[] = [];
   if (phones.length) {
@@ -196,6 +231,7 @@ export async function loadTravelWhatsappAudience(admin: Admin, bookingId: string
       holder,
       travelers,
       companions: companionRows,
+      household,
       twins,
       otherCustomerPhones: other,
     }),

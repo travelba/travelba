@@ -2826,7 +2826,7 @@ export const MCP_TOOLS: ToolDef[] = [
   {
     name: "pieces_client",
     description:
-      "Liste les pièces d’identité de la fiche et de ses accompagnants. client_id. Chaque ligne : document_id (celui de supprimer_piece_client), compagnon_id, titulaire, prénom, nom, type (passeport ou carte_identite), pays, fin (quatre derniers caractères), expire_le, delivrance, a_un_scan. Lecture seule. Le numéro complet n’est pas renvoyé. Aucun message.",
+      "Liste les pièces d’identité de la fiche, du conjoint lié et des accompagnants des deux. client_id. Chaque ligne : document_id (celui de supprimer_piece_client), compagnon_id, titulaire, prénom, nom, type (passeport ou carte_identite), pays, fin (quatre derniers caractères), expire_le, delivrance, a_un_scan. Lecture seule. Le numéro complet n’est pas renvoyé. Aucun message.",
     input: {
       client_id: z.string().trim().max(80).describe("Identifiant du client"),
     },
@@ -3742,7 +3742,7 @@ export const MCP_TOOLS: ToolDef[] = [
     write: true,
     selfJournal: true,
     description:
-      "Lie ou délie deux fiches. Chacune garde son accès. Les dossiers de l’une apparaissent dans l’espace de l’autre, sans copie, sans second débit, sans second relevé. client_id et jumeau_id. action lier ou delier. Sans confirmer, aperçu. confirmer true écrit. Aucun e-mail, aucun WhatsApp.",
+      "Lie ou délie deux fiches. Chacune garde son accès. Un dossier de l’une est visible par l’autre s’il en est voyageur, ou si un enfant ou un accompagnant commun de la famille en est voyageur, y compris si seuls les enfants partent. Un voyage seul reste à celui qui part. La facturation (payeur, société, taux, zéro frais, IBAN) est recopiée à la liaison. Les passeports du foyer sont lisibles des deux côtés. Les WhatsApp de voyage d’un dossier partagé partent aux deux numéros, une fois si le numéro est le même. Sans copie de dossier, sans second débit, sans second relevé. client_id et jumeau_id. action lier ou delier. Sans confirmer, aperçu. confirmer true écrit. Aucun e-mail, aucun WhatsApp à la liaison.",
     input: {
       client_id: z.string().trim().max(80).describe("Identifiant de la première fiche"),
       jumeau_id: z.string().trim().max(80).describe("Identifiant de l’autre fiche"),
@@ -3753,13 +3753,21 @@ export const MCP_TOOLS: ToolDef[] = [
       try {
         const { createServiceClient } = await import("@/lib/supabase/admin");
         const staff = currentMcpAccess().staff;
-        return await setCustomerTwin(createServiceClient(), {
-          clientId: typeof args.client_id === "string" ? args.client_id : "",
+        const admin = createServiceClient();
+        const clientId = typeof args.client_id === "string" ? args.client_id : "";
+        const linking = args.action !== "delier";
+        const result = await setCustomerTwin(admin, {
+          clientId,
           twinId: typeof args.jumeau_id === "string" ? args.jumeau_id : "",
-          action: args.action === "delier" ? "delier" : "lier",
+          action: linking ? "lier" : "delier",
           confirmer: args.confirmer === true,
           staff: staff ? { id: staff.id, name: staff.name, path: "/api/mcp" } : null,
         });
+        if (result.applique && linking) {
+          const { mirrorSpouseBilling } = await import("@/lib/crm/spouse-billing");
+          await mirrorSpouseBilling(admin, clientId).catch(() => undefined);
+        }
+        return result;
       } catch (error) {
         if (error instanceof TwinLinkError) throw new McpWriteError(error.message);
         throw error;

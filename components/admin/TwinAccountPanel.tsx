@@ -128,8 +128,10 @@ export function TwinAccountPanel({
         </button>
       </div>
       <p className="mt-2 text-sm text-muted">
-        {customerName} garde son accès. La fiche liée aussi. Elles voient les mêmes réservations. Le dossier, le relevé
-        et l’encours restent uniques. Aucun message n’est envoyé.
+        {customerName} garde son accès. La fiche liée aussi. Un dossier se voit des deux côtés s’il y a l’un des
+        conjoints, un enfant ou un accompagnant commun. Un voyage seul reste à celui qui part. La facturation, les
+        passeports du foyer et les messages de voyage suivent. Le dossier et l’encours restent uniques. Aucun message
+        n’est envoyé.
       </p>
       {twins.length ? (
         <ul className="mt-3 divide-y divide-border text-sm">
