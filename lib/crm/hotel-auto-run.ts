@@ -11,6 +11,7 @@ import {
   buildHotelAutoNotice,
   cardLast4Only,
   chargeMayStart,
+  CHARGE_QUEUED_NOTE,
   claimChargeJob,
   isBufferCeiling,
   hotelAutoJournalSummary,
@@ -538,7 +539,7 @@ export async function enqueueHotelCharge(
     canonical: `hotel-auto-charge|${input.bookingItemId}`,
     row_hash: "pending",
   });
-  return { queued: true, note: "Paiement en file. Le navigateur tourne hors de Vercel." };
+  return { queued: true, note: CHARGE_QUEUED_NOTE };
 }
 
 async function writeChargeJob(admin: Admin, id: string | null, row: Record<string, unknown>) {
@@ -557,7 +558,7 @@ export async function reconcileHotelCharges(
   const { data, error } = await admin
     .from("crm_hotel_charge_jobs")
     .select("id, booking_id, pliant_card_id, amount_cents, status, arrival_id")
-    .in("status", ["submitted", "running"]);
+    .in("status", ["submitted", "succeeded", "running"]);
   if (error || !data) return 0;
   let paid = 0;
   for (const row of data as {

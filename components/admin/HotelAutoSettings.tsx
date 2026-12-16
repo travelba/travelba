@@ -47,7 +47,7 @@ export function HotelAutoSettings({
       <h3 className="font-display text-base font-bold text-[var(--admin-navy)]">Réservation autonome</h3>
       <p className="mt-1 text-sm text-muted">
         Éteint par défaut. La demande de lien part vers HOTEL_DIRECT_TEST_TO, sauf HOTEL_AUTO_PAY_LIVE. Le paiement
-        automatique ouvre la page hors de Vercel.
+        automatique ouvre la page dans le cron Vercel.
       </p>
       <label className="mt-4 flex min-h-11 items-center gap-3 text-sm font-semibold text-[var(--admin-navy)]">
         <input type="checkbox" checked={pay} onChange={(event) => setPay(event.target.checked)} />

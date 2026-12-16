@@ -4068,7 +4068,7 @@ export const MCP_TOOLS: ToolDef[] = [
     name: "relancer_chaine_hotel",
     write: true,
     description:
-      "Reprend ou met en pause une ligne de chaîne hôtel. pause true arrête la demande de lien et le paiement, pause false les rouvre. nouvelle_carte true gèle l’ancienne carte et en émet une neuve en euros au montant exact. Sans nouvelle_carte, une carte gelée est dégelée : c’est la même carte. maintenant true force l’envoi immédiat de la demande de lien pour la ligne demandée, même si la fenêtre de deux jours ouvrés avant l’arrivée n’est pas encore ouverte. Les autres gardes du cron restent : pause, e-mail, montant, interrupteur, HOTEL_AUTO_PAY_LIVE sinon la boîte d’essai. carte_id vise une seule carte hôtel. envoi n’est vrai que si un courrier est parti. envoi_programme est l’aperçu. demande_envoyee dit si la ligne a déjà une demande. Sans confirmer, aperçu : rien n’est envoyé.",
+      "Reprend ou met en pause une ligne de chaîne hôtel. pause true arrête la demande de lien et le paiement, pause false les rouvre. nouvelle_carte true gèle l’ancienne carte et en émet une neuve en euros au montant exact. Sans nouvelle_carte, une carte gelée est dégelée : c’est la même carte. maintenant true force l’envoi immédiat de la demande de lien pour la ligne demandée, même si la fenêtre de deux jours ouvrés avant l’arrivée n’est pas encore ouverte. Les autres gardes du cron restent : pause, e-mail, montant, interrupteur, HOTEL_AUTO_PAY_LIVE sinon la boîte d’essai. paiement true remet le paiement en file pour le prochain cron, sans ouvrir la page et sans second envoi tant qu’une 3DS est encore ouverte. carte_id vise une seule carte hôtel. envoi n’est vrai que si un courrier est parti. envoi_programme est l’aperçu. demande_envoyee dit si la ligne a déjà une demande. Sans confirmer, aperçu : rien n’est envoyé.",
     input: {
       dossier_id: z.string().trim().max(80).optional().describe("Identifiant du dossier"),
       reference: z.string().trim().max(80).optional().describe("Référence TB-…"),
@@ -4082,6 +4082,10 @@ export const MCP_TOOLS: ToolDef[] = [
         .boolean()
         .optional()
         .describe("true : gèle la carte actuelle et émet une carte neuve en euros au montant exact"),
+      paiement: z
+        .boolean()
+        .optional()
+        .describe("true remet le paiement en file pour le prochain cron. N’ouvre pas la page. Une 3DS encore ouverte n’est pas relancée."),
       confirmer: confirmOpt,
     },
     run: async (args) => {
@@ -4095,6 +4099,7 @@ export const MCP_TOOLS: ToolDef[] = [
         confirmer: args.confirmer === true,
         pause: typeof args.pause === "boolean" ? args.pause : undefined,
         maintenant: args.maintenant === true,
+        paiement: args.paiement === true,
         nouvelleCarte: args.nouvelle_carte === true,
         readCardStatus: readPliantCardStatus,
       });

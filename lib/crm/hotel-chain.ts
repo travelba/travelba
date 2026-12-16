@@ -221,12 +221,24 @@ export async function resumeHotelChain(
     nouvelleCarte?: boolean;
     /** Envoie la demande de lien tout de suite, sans attendre les deux jours ouvrés. */
     maintenant?: boolean;
+    /** Remet le paiement en file pour le prochain cron. N’ouvre pas la page. */
+    paiement?: boolean;
     carteId?: string | null;
     readCardStatus?: (cardId: string) => Promise<string | null>;
   }
 ) {
   const current = await readHotelChain(admin, input);
   if (!current.ok) return current;
+  if (input.paiement === true) {
+    const { requeueHotelCharge } = await import("./hotel-charge-run");
+    const replay = await requeueHotelCharge(admin, {
+      bookingId: current.dossier_id,
+      reference: current.reference,
+      carteId: input.carteId,
+      confirmer: input.confirmer,
+    });
+    return { ...replay, chaines: current.chaines };
+  }
   const scope = scopedChains(current.chaines, input.carteId);
   if (input.carteId && !scope.length) return { ok: false as const, message: "Ligne introuvable." };
   const held = scope.filter((row) => row.pause);
