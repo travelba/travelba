@@ -10,7 +10,17 @@ import puppeteer from "puppeteer-core";
 import { chooseBrowserLaunch, findChromiumBin } from "./chromium-pack";
 import { runChargeSession, type ChargeFill, type ChargeSessionResult, type ChargeWatch } from "./hotel-auto";
 import { acceptUnknownReading, codedCheckout, type ChargeSelectors, type UnknownCheckout } from "./hotel-charge-ai";
-import { accorFieldsReady, accorNeedsCookie, isHeraAccorTarget, planAccorFields, type AccorField, type AccorFrame } from "./hotel-charge-accor";
+import {
+  accorFieldsReady,
+  accorNeedsCookie,
+  accorSurface,
+  accorSurfaceNote,
+  chooseAccorAmount,
+  isHeraAccorTarget,
+  planAccorFields,
+  type AccorField,
+  type AccorFrame,
+} from "./hotel-charge-accor";
 import { checkoutAmount } from "./hotel-charge-page";
 
 type BrowserPage = Awaited<ReturnType<Awaited<ReturnType<typeof puppeteer.launch>>["newPage"]>>;
@@ -87,6 +97,12 @@ export async function chargeStayInBrowser(input: {
   try {
     const page = await browser.newPage();
     await page.goto(input.url, { waitUntil: "domcontentloaded", timeout: 20000 });
+    const openedHtml = await page.content();
+    const openedText = await page.evaluate(() => document.body?.innerText || "");
+    const surface = accorSurface(page.url() || input.url, openedText, openedHtml);
+    if (surface !== "checkout") {
+      return { status: "needs_agent" as const, reason: "montant" as const, note: accorSurfaceNote(surface), screenshot: null };
+    }
     if (isHeraAccorTarget(input.url) || isHeraAccorTarget(page.url())) {
       return await chargeHeraPage(page, input);
     }
@@ -217,6 +233,7 @@ async function chargeHeraPage(
     secrets: { pan: string; expiry: string; cvc: string; holder?: string };
     stayCents: number;
     ceilingCents: number;
+    unitsPerEur?: number | null;
     on3ds?: (note: string) => Promise<void>;
     waitMs?: number;
     pollMs?: number;
@@ -226,21 +243,23 @@ async function chargeHeraPage(
 ): Promise<ChargeSessionResult> {
   await acceptChargeCookies(page);
   const ready = await waitForAccorFields(page);
-  const expect = { stayCents: input.stayCents, ceilingCents: input.ceilingCents, unitsPerEur: null };
+  const expect = {
+    stayCents: input.stayCents,
+    ceilingCents: input.ceilingCents,
+    unitsPerEur: input.unitsPerEur,
+  };
+  const visible = await page.evaluate(() => document.body?.innerText || "");
+  const chosen = chooseAccorAmount(visible, expect);
+  if ("refuse" in chosen) {
+    return { status: "needs_agent", reason: chosen.refuse, note: chosen.note, screenshot: null };
+  }
+  if ("empty" in chosen) {
+    const kind = accorSurface(page.url(), visible, await page.content());
+    const note = kind === "checkout" ? "Le montant en euros n’est pas lu sur la page." : accorSurfaceNote(kind);
+    return { status: "needs_agent", reason: "montant", note, screenshot: null };
+  }
   const watch = { ...chargeWatch(input), successStatus: "succeeded" as const };
   if (!ready.ok) {
-    const text = await page.evaluate(() => document.body?.innerText || "");
-    const money = checkoutAmount(text);
-    const challenge = /3d\s*secure|authentication required|verified by visa/i.test(text);
-    if (challenge && money.cents != null && (money.currency || "EUR") === "EUR") {
-      return runChargeSession(passiveFill(page, money), input.secrets, expect, watch);
-    }
-    if (money.currency && money.currency !== "EUR") {
-      return { status: "needs_agent", reason: "devise", note: "Le lien n’est pas en euros. Paiement à la main.", screenshot: null };
-    }
-    if (money.cents == null) {
-      return { status: "needs_agent", reason: "montant", note: "Le montant en euros n’est pas lu sur la page.", screenshot: null };
-    }
     return { status: "needs_agent", reason: "page", note: "Les champs carte ne sont pas lisibles. Paiement à la main.", screenshot: null };
   }
   const fields = ready.fields;
@@ -253,7 +272,9 @@ async function chargeHeraPage(
     },
     async amount() {
       const visible = await page.evaluate(() => document.body?.innerText || "");
-      return checkoutAmount(visible);
+      const money = chooseAccorAmount(visible, expect);
+      if ("cents" in money) return { cents: money.cents, currency: money.currency };
+      return { cents: chosen.cents, currency: chosen.currency };
     },
     async hasCardFields() {
       return true;
@@ -299,33 +320,6 @@ async function chargeHeraPage(
     },
   };
   return runChargeSession(fill, input.secrets, expect, watch);
-}
-
-function passiveFill(page: BrowserPage, money: { cents: number | null; currency: string | null }): ChargeFill {
-  return {
-    async url() {
-      return page.url();
-    },
-    async text() {
-      return page.evaluate(() => document.body?.innerText || "");
-    },
-    async amount() {
-      return money;
-    },
-    async hasCardFields() {
-      return false;
-    },
-    async fill() {
-      throw new Error("champ");
-    },
-    async submit() {
-      throw new Error("envoi");
-    },
-    async clearSecrets() {},
-    async screenshot() {
-      return page.screenshot({ type: "jpeg", quality: 60 });
-    },
-  };
 }
 
 async function acceptChargeCookies(page: BrowserPage) {

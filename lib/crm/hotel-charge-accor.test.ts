@@ -1,18 +1,27 @@
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
 import test from "node:test";
 import { runChargeSession, type ChargeFill } from "./hotel-auto";
 import {
   accorFieldsReady,
   accorFrameRole,
   accorNeedsCookie,
+  accorSurface,
+  accorSurfaceNote,
   chargeHolderName,
+  chooseAccorAmount,
   isHeraAccorHost,
   isHeraAccorTarget,
   planAccorFields,
   readAccorAmount,
+  readAccorMoney,
 } from "./hotel-charge-accor";
-import { heraAccorHtml, heraDeclinedHtml, heraFrameHtml, heraPaidHtml } from "./hotel-charge-fixtures";
 import { visibleCheckoutText } from "./hotel-charge-page";
+import { isHeraAdvisorLoginUrl, isPaymentUrl, redactPaymentUrl, unwrapTrackingUrl } from "./payment-url";
+import { heraAccorHtml, heraDeclinedHtml, heraFrameHtml, heraPaidHtml } from "./hotel-charge-fixtures";
+
+const LOGIN = readFileSync(join(process.cwd(), "lib/crm/fixtures/hera-advisor-login.html"), "utf8");
 
 const PAN = "4242424242424242";
 const FRAMES = [
@@ -38,6 +47,41 @@ test("Hera se reconnaît, les iframes portent les champs, le jeton ne sort pas",
   assert.equal(JSON.stringify(fields).includes("secret-token"), false);
   assert.equal(chargeHolderName("Ada Martin"), "Ada Martin");
   assert.equal(chargeHolderName(PAN), "");
+});
+
+test("la page réelle hera.accor.com/login n’a pas de montant, le lien du mail est déballé", () => {
+  const text = visibleCheckoutText(LOGIN);
+  assert.equal(accorSurface("https://hera.accor.com/login", text, LOGIN), "login");
+  assert.equal(accorSurfaceNote("login").includes("connexion HERA"), true);
+  assert.deepEqual(chooseAccorAmount(text, { stayCents: 66300, ceilingCents: 66300 }), { empty: true });
+  assert.equal(readAccorMoney(text).length, 0);
+  assert.equal(isHeraAdvisorLoginUrl("https://hera.accor.com/login"), true);
+  assert.equal(isPaymentUrl("https://hera.accor.com/login"), false);
+  assert.equal(LOGIN.includes("4242"), false);
+  const wrapped = "https://link.edgepilot.com/x/example?u=https://link.all.com/v1/emailclick?q=secret-token";
+  assert.equal(unwrapTrackingUrl(wrapped), "https://link.all.com/v1/emailclick?q=secret-token");
+  assert.equal(redactPaymentUrl(unwrapTrackingUrl(wrapped)).includes("secret-token"), false);
+  const proof = "https://urldefense.com/v3/__https://link.all.com/v1/emailclick__;!!token!x$";
+  assert.equal(unwrapTrackingUrl(proof), "https://link.all.com/v1/emailclick");
+});
+
+test("663,00 € est lu parmi d’autres chiffres, le dirham suit le taux sans dépasser le plafond", () => {
+  const spaced = `Total à payer 663,00\u202f€\nTaxe de séjour 12,00 EUR`;
+  const picked = chooseAccorAmount(spaced, { stayCents: 66300, ceilingCents: 66300 });
+  assert.deepEqual(picked, { cents: 66300, currency: "EUR" });
+  const rate = 716040 / 66300;
+  const mad = chooseAccorAmount("Montant 7 160,40 DH", { stayCents: 66300, ceilingCents: 66300, unitsPerEur: rate });
+  assert.deepEqual(mad, { cents: 716040, currency: "MAD" });
+  const over = chooseAccorAmount("Montant 9 000,00 MAD", { stayCents: 66300, ceilingCents: 66300, unitsPerEur: rate });
+  assert.equal("refuse" in over && over.refuse, "plafond");
+  const missing = chooseAccorAmount("Montant 7 160,40 MAD", { stayCents: 66300, ceilingCents: 66300 });
+  assert.equal("refuse" in missing && missing.refuse, "devise");
+  const search = accorSurface(
+    "https://all.accor.com/my-stay/en/search",
+    "Find a booking Booking number (received by email) Arrival date Last name Search",
+    "<form></form>"
+  );
+  assert.equal(search, "search");
 });
 
 test("Hera paie 663 EUR, refuse un autre montant, un refus et une devise", async () => {
