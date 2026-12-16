@@ -1,7 +1,8 @@
 import assert from "node:assert/strict";
 import { createServer } from "node:http";
 import test from "node:test";
-import { existsSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
+import { join } from "node:path";
 import { chargeStayInBrowser, localChargeChrome, probeHotelChromium } from "./hotel-charge-browser";
 import {
   accorLinkHtml,
@@ -134,6 +135,7 @@ test("maquettes ouvertes dans Chrome, sans prestataire", { skip: localChargeChro
     ["/hera-refus", heraAccorHtml("663,00 EUR", "/hera-declined")],
     ["/hera-3ds", heraAccorHtml("663,00 EUR", "/hera-3ds-result")],
     ["/hera-expire", heraAccorHtml("663,00 EUR", "/hera-expire-result")],
+    ["/hera-login", readFileSync(join(process.cwd(), "lib/crm/fixtures/hera-advisor-login.html"), "utf8")],
     ["/psp/numero", heraFrameHtml("numero")],
     ["/psp/expiration", heraFrameHtml("expiration")],
     ["/psp/cvc", heraFrameHtml("cvc")],
@@ -247,6 +249,15 @@ test("maquettes ouvertes dans Chrome, sans prestataire", { skip: localChargeChro
     assert.equal(stuck.reason, "3ds_expired");
     assert.equal(posted["/hera-expire-result"], 1);
     assert.equal(JSON.stringify({ a: hera.note, b: three.note, c: stuck.note }).includes("http"), false);
+    const portal = await chargeStayInBrowser({
+      url: `http://127.0.0.1:${port}/hera-login?simulate=hera`,
+      secrets: { pan: PAN, expiry: "12/30", cvc: "123" },
+      stayCents: 66300,
+      ceilingCents: 66300,
+    });
+    assert.equal(portal.reason, "montant");
+    assert.match(portal.note, /connexion HERA/);
+    assert.equal(posted["/hera-login"] || 0, 0);
   } finally {
     await new Promise((resolve) => server.close(resolve));
   }
@@ -425,6 +436,40 @@ test("Hera confirmée pose la capture, une 3DS expirée ne repart pas, la relanc
   assert.equal(live.reprise, false);
   assert.match(live.effet, /3DS/);
   assert.equal(jobs[0]?.status, "3ds_pending");
+
+  jobs[0] = {
+    ...jobs[0],
+    status: "needs_agent",
+    reason: "Le montant en euros n’est pas lu sur la page.",
+    payment_url: "https://hera.accor.com/login",
+    claimed_at: null,
+  };
+  admin.tables.crm_hotel_thread_messages = [
+    {
+      booking_id: "booking-hera",
+      link: "https://link.edgepilot.com/x/example?u=https://link.all.com/v1/emailclick?q=secret-token",
+      received_at: "2026-12-15T19:40:36.000Z",
+    },
+  ];
+  const manual = await requeueHotelCharge(admin, {
+    bookingId: "booking-hera",
+    reference: "TB-2026-0350",
+    confirmer: true,
+  });
+  assert.equal(manual.reprise, true);
+  assert.equal(jobs[0]?.status, "queued");
+  let opened = "";
+  const followed = await runDueHotelCharge(admin, {
+    workerEnabled: true,
+    debits: async () => [],
+    readCard: async () => ({ pan: PAN, expiry: "12/30", cvc: "123" }),
+    charge: async (input) => {
+      opened = input.url;
+      return { status: "needs_agent", reason: "montant", note: "La page Accor demande un numéro de réservation. Aucun montant n’est affiché.", screenshot: null };
+    },
+  });
+  assert.equal(opened, "https://link.all.com/v1/emailclick?q=secret-token");
+  assert.equal(JSON.stringify(followed).includes("secret-token"), false);
 });
 
 function memory(jobs: Record<string, unknown>[]) {

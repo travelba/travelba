@@ -19,6 +19,7 @@ import {
   type PliantChargeDebit,
 } from "./hotel-auto";
 import { chargeHolderName } from "./hotel-charge-accor";
+import { isAccorPaymentHost, isHeraAdvisorLoginUrl, isPaymentUrl, unwrapTrackingUrl } from "./payment-url";
 import { chargeStayInBrowser } from "./hotel-charge-browser";
 import { uploadCrmFile } from "./files";
 import { lockPliantCard, readPliantCardSecrets, setPliantCardLimit } from "./pliant";
@@ -110,8 +111,9 @@ export async function runDueHotelCharge(
   let result: ChargeSessionResult;
   try {
     const unitsPerEur = await loadChargeRate(admin, job);
+    const url = await resolveChargeUrl(admin, job);
     result = await charge({
-      url: job.payment_url,
+      url,
       secrets: { ...secrets, holder: chargeHolderName(job.client_name) },
       stayCents: job.amount_cents,
       ceilingCents: ceiling,
@@ -306,6 +308,25 @@ export async function requeueHotelCharge(
     }
   }
   return { ok: true as const, reference: input.reference, effet, reprise: true, confirmer: true, relances: eligible.length };
+}
+
+/** La connexion HERA n’est pas le lien du mail. On ouvre le lien Accor enveloppé, sans le journaliser. */
+async function resolveChargeUrl(admin: Admin, job: Job) {
+  const stored = unwrapTrackingUrl(job.payment_url);
+  if (!isHeraAdvisorLoginUrl(job.payment_url) && !isHeraAdvisorLoginUrl(stored)) return stored;
+  if (!job.booking_id) return stored;
+  const { data } = await admin
+    .from("crm_hotel_thread_messages")
+    .select("link")
+    .eq("booking_id", job.booking_id)
+    .order("received_at", { ascending: false })
+    .limit(20);
+  for (const row of (data || []) as { link?: string | null }[]) {
+    const link = unwrapTrackingUrl(row.link || "");
+    if (!link || isHeraAdvisorLoginUrl(link)) continue;
+    if (isAccorPaymentHost(link) || isPaymentUrl(link)) return link;
+  }
+  return stored;
 }
 
 async function loadChargeRate(admin: Admin, job: Job): Promise<number | null> {
