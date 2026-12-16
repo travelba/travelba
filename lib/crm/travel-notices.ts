@@ -1,6 +1,7 @@
 import { civilClock, timezoneForIata, zoneOffsetMinutes } from "@/lib/crm/airport-time";
 import { balanceNoticeBody, balanceNoticeKey } from "@/lib/crm/balance-notice";
 import { flightClockLabel, flightNumberLabel, flightRouteLabel } from "@/lib/crm/flight-watch";
+import { departureLead } from "@/lib/crm/home-trip-notice";
 import { flightNoticeKey, flightPushCopy } from "@/lib/crm/push-copy";
 import { stayToday } from "@/lib/crm/stay-moment";
 
@@ -166,7 +167,11 @@ export function planTravelNotices(input: {
     const upcoming = hours == null || hours > -1;
     const urgent = hours != null && hours > -1 && hours <= URGENT_H;
     const allow = !quiet || urgent;
-    const departDay = (flight.startAt || "").slice(0, 10);
+    const departDay = civilClock(flight.startAt)?.slice(0, 10) || (flight.startAt || "").slice(0, 10);
+    const lead = departureLead(flight.startAt, flight.details, input.now, {
+      origin: flight.origin,
+      zone: flight.zone,
+    });
 
     if (flight.gate && !flight.notifiedGate) gates.push({ itemId: flight.id, gate: flight.gate, silent: true });
     if (
@@ -250,7 +255,7 @@ export function planTravelNotices(input: {
       open(prefs?.push_departure) &&
       !quiet &&
       departDay &&
-      shiftDay(departDay, -1) === today &&
+      lead === "tomorrow" &&
       !seenDepart.has(departKey)
     ) {
       seenDepart.add(departKey);

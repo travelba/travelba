@@ -157,6 +157,62 @@ test("un solde qui change garde la même clé, un compte réglé n’a pas de ra
   assert.equal(owed(-40).notices.some((notice) => notice.title === "Reste à régler"), false);
 });
 
+test("un vol déjà parti ne dit plus « Départ demain », même le lendemain du jour enregistré", () => {
+  const plan = planTravelNotices({
+    now: new Date("2026-12-16T08:00:00.000Z"),
+    prefs: null,
+    flights: [
+      flight({
+        reference: "TB-2026-0075",
+        startAt: "2026-12-15T13:25:00+00:00",
+        origin: "CDG",
+        zone: null,
+        details: { flight_number: "AF 650", from: "CDG", to: "CUN" },
+      }),
+    ],
+    transfers: [],
+    balances: [],
+  });
+  assert.equal(plan.notices.some((notice) => notice.title === "Départ demain"), false);
+});
+
+test("la veille se lit dans le fuseau de l’aéroport, pas sur la date de Paris", () => {
+  const plan = planTravelNotices({
+    now: new Date("2026-12-27T10:00:00.000Z"),
+    prefs: null,
+    flights: [
+      flight({
+        reference: "TB-2026-0075",
+        startAt: "2026-12-28T21:00:00+00:00",
+        origin: "CUN",
+        zone: null,
+        details: { flight_number: "AF 651", from: "CUN", to: "CDG" },
+      }),
+    ],
+    transfers: [],
+    balances: [],
+  });
+  const depart = plan.notices.find((notice) => notice.title === "Départ demain");
+  assert.match(depart?.body || "", /CUN → CDG est demain/);
+
+  const rolled = planTravelNotices({
+    now: new Date("2026-12-28T08:30:00.000Z"),
+    prefs: null,
+    flights: [
+      flight({
+        reference: "TB-2026-0075",
+        startAt: "2026-12-28T21:00:00+00:00",
+        origin: "CUN",
+        zone: null,
+        details: { flight_number: "AF 651", from: "CUN", to: "CDG" },
+      }),
+    ],
+    transfers: [],
+    balances: [],
+  });
+  assert.equal(rolled.notices.some((notice) => notice.title === "Départ demain"), false);
+});
+
 test("une première porte est retenue sans message, un vol sans numéro non plus", () => {
   const plan = planTravelNotices({
     now: day,
