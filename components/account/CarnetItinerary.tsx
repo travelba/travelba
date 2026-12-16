@@ -55,6 +55,7 @@ import { flightLegLine, roundTripPriceLabel } from "@/lib/crm/flight-roundtrip";
 import { journeyDurationLine } from "@/lib/crm/journey-duration";
 import { legScheduleLine } from "@/lib/crm/leg-schedule";
 import { statedTicketCount } from "@/lib/crm/item-match";
+import { flightPnrRows, pnrRowsCoverReference } from "@/lib/crm/flight-pnr";
 import { completeFlightRoutes } from "@/lib/crm/flight-route";
 import {
   accueilVipDayTitle,
@@ -66,6 +67,7 @@ import { flightCountsInStay } from "@/lib/crm/bookings";
 import { ServiceOfferCard } from "@/components/crm/ServiceOfferCard";
 import { itemCalendarHref, type PhoneCalendarLink, type PhoneCalendarLinks } from "@/lib/crm/calendar-open";
 import { AddToPhoneCalendar } from "@/components/account/AddToPhoneCalendar";
+import { FlightPnrBlock } from "@/components/account/FlightPnrBlock";
 import { BoardingPassActions } from "@/components/account/BoardingPassActions";
 import { cardsForFlight, type ClientBoardingCard } from "@/lib/crm/client-boarding-pass";
 import { HotelFreeCancel } from "@/components/account/HotelFreeCancel";
@@ -213,6 +215,7 @@ function CardBody({
   const hotelName = item.kind === "hotel" ? hotelDisplayName(item) : "";
   const ticketTravelers =
     item.kind === "flight" || item.kind === "rail" ? ticketTravelerFaces(item.details) : [];
+  const pnrRows = item.kind === "flight" ? flightPnrRows(item) : [];
   const durationLine =
     item.kind === "flight" || item.kind === "rail" || item.kind === "transfer"
       ? journeyDurationLine(item, stayItems)
@@ -312,7 +315,7 @@ function CardBody({
           ) : null}
         </>
       ) : null}
-      {item.confirmation_ref ? (
+      {item.confirmation_ref && !pnrRowsCoverReference(item, pnrRows) ? (
         <p className="text-xs text-muted">Réf. {item.confirmation_ref}</p>
       ) : null}
       {cancelOffer && reference && item.kind === "hotel" ? (
@@ -393,6 +396,7 @@ function CardBody({
           <BrandMark item={item} className="h-10 w-10" />
         )}
         <div className="min-w-0 flex-1 overflow-hidden">
+          {pnrRows.length ? <FlightPnrBlock rows={pnrRows} /> : null}
           <p className="text-[10px] font-bold uppercase tracking-wide text-[var(--aura-blue)]">
             {carFace
               ? carFace.kicker

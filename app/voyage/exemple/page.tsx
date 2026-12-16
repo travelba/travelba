@@ -37,6 +37,7 @@ export default function ExempleVoyagePage() {
         booking_id: BOOKING,
         kind: "flight",
         title: "Paris → Marrakech",
+        confirmation_ref: "EX7PL1",
         start_at: "2026-12-04T10:30:00",
         end_at: "2026-12-04T13:45:00",
         amount: 420,

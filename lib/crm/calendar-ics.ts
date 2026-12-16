@@ -2,6 +2,7 @@ import type { CrmBooking, CrmBookingItem } from "@/lib/crm/types";
 import type { NativeCalendarEvent } from "@/lib/crm/calendar-native";
 import { BOOKING_ITEM_LABELS, isLedgerExpenseKind, visibleServiceCopy } from "@/lib/crm/types";
 import { itemClock, flightCities, flightIata, hotelDisplayName, detailStr } from "@/lib/crm/carnet";
+import { flightPnrRows } from "@/lib/crm/flight-pnr";
 import { accueilVipTitle, readAccueilVipLegs } from "@/lib/crm/accueil-vip";
 import { civilClock, timezoneForIata, zoneOffsetMinutes } from "@/lib/crm/airport-time";
 import { addIsoDays } from "./dates";
@@ -156,12 +157,21 @@ function itemSummary(item: CrmBookingItem) {
   return visibleServiceCopy(`${kind} · ${item.title}`.trim());
 }
 
+function referenceLine(item: CrmBookingItem) {
+  if (item.kind === "flight") {
+    return flightPnrRows(item)
+      .map((row) => (row.label ? `PNR ${row.code} · ${row.label}` : `PNR ${row.code}`))
+      .join("\n");
+  }
+  return item.confirmation_ref ? `Réf. ${item.confirmation_ref}` : "";
+}
+
 function itemDescription(item: CrmBookingItem, booking: CrmBooking) {
   const bits = [
     booking.title,
     booking.reference,
     item.kind === "flight" ? flightCities(item) : "",
-    item.confirmation_ref ? `Réf. ${item.confirmation_ref}` : "",
+    referenceLine(item),
     item.kind === "accueil_vip" ? detailStr(item, "client_info") : "",
   ].filter(Boolean);
   return bits.join("\n");

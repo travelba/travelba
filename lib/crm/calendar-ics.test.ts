@@ -216,7 +216,7 @@ test("vol CDG → NCE : fuseau de l’aéroport, UID stable, lieu", () => {
   assert.match(flat, /DTEND;TZID=Europe\/Paris:20261111T152500/);
   assert.match(flat, /BEGIN:VTIMEZONE[\s\S]*TZID:Europe\/Paris[\s\S]*TZOFFSETTO:\+0100/);
   assert.match(flat, /LOCATION:Paris \(CDG\)/);
-  assert.match(flat, /DESCRIPTION:Anantara Plaza Nice Hotel\\nTB-2026-0075\\nParis → Nice\\nRéf\. YO448B/);
+  assert.match(flat, /DESCRIPTION:Anantara Plaza Nice Hotel\\nTB-2026-0075\\nParis → Nice\\nPNR YO448B/);
   assert.equal(flat.includes("\\\\n"), false);
   assert.equal(/\bDTSTART:\d{8}T\d{6}Z/.test(flat), false);
   assert.equal(first.replace(/\r\n/g, "").includes("\n"), false);
@@ -234,6 +234,50 @@ test("le fuseau enregistré gagne, les chiffres de l’heure restent", () => {
   );
   assert.match(event || "", /DTSTART;TZID=Asia\/Bangkok:20261111T135000/);
   assert.match(event || "", /DTEND;TZID=Asia\/Bangkok:20261111T152500/);
+});
+
+test("Ajouter tout le séjour nomme le PNR du vol", () => {
+  const stay = buildBookingIcs({
+    booking: booking(),
+    items: [
+      item({
+        id: "vol",
+        confirmation_ref: "XTK5W3",
+        details: {
+          pnr: "ZZEUC8",
+          from: "BKK",
+          to: "CDG",
+          city_from: "Bangkok",
+          city_to: "Paris",
+          passengers: [{ first_name: "Léa", last_name: "Durand", pnr: "ZZEUC8" }],
+        },
+      }),
+      item({
+        id: "hotel",
+        kind: "hotel",
+        title: "Riad",
+        confirmation_ref: "64570",
+        start_at: "2026-08-12",
+        end_at: "2026-08-15",
+        details: { hotel_name: "Nantipa", city: "Santa Teresa" },
+      }),
+    ],
+  });
+  const flat = unfold(stay);
+  assert.match(flat, /PNR XTK5W3/);
+  assert.match(flat, /PNR ZZEUC8 · Léa Durand/);
+  assert.match(flat, /Réf\. 64570/);
+  assert.equal(flat.includes("IATA"), false);
+  assert.equal(flat.includes("APST"), false);
+
+  const empty = unfold(
+    buildBookingIcs({
+      booking: booking(),
+      items: [item({ id: "vide", confirmation_ref: null, details: { from: "CDG", to: "NCE", city_from: "Paris" } })],
+      itemId: "vide",
+    })
+  );
+  assert.equal(empty.includes("PNR"), false);
 });
 
 test("aéroport inconnu : pas de fuseau inventé", () => {
