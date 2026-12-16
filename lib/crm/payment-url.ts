@@ -12,7 +12,12 @@ export function paymentHost(url: string) {
 
 export function isAccorPaymentHost(url: string) {
   const host = paymentHost(url);
-  return host === "link.all.com" || host.endsWith(".link.all.com");
+  return (
+    host === "link.all.com" ||
+    host.endsWith(".link.all.com") ||
+    host === "hera.accor.com" ||
+    host.endsWith(".hera.accor.com")
+  );
 }
 
 /** Lien de paiement ou d’autorisation. Le site vitrine de l’hôtel ne compte pas. Un lien Accor (link.all.com) compte. */

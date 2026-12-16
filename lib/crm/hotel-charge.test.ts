@@ -6,6 +6,11 @@ import { chargeStayInBrowser, localChargeChrome, probeHotelChromium } from "./ho
 import {
   accorLinkHtml,
   adyenCheckoutHtml,
+  heraAccorHtml,
+  heraChallengeHtml,
+  heraDeclinedHtml,
+  heraFrameHtml,
+  heraPaidHtml,
   paidHtml,
   stripeCheckoutHtml,
   threeDsHtml,
@@ -13,7 +18,7 @@ import {
 } from "./hotel-charge-fixtures";
 import { readCheckoutHtml } from "./hotel-charge-page";
 import { runChargeSession, type ChargeFill } from "./hotel-auto";
-import { runDueHotelCharge } from "./hotel-charge-run";
+import { requeueHotelCharge, runDueHotelCharge } from "./hotel-charge-run";
 
 const PAN = "4242424242424242";
 const STAY = 73190;
@@ -65,7 +70,7 @@ test("Stripe, Adyen et Worldpay : le montant juste est payé, l’écart et la 3
   assert.equal(wrong.filled, false);
   const secure = fillFrom(threeDsHtml(), "https://pay.hotel.test/3ds");
   const stopped = await runChargeSession(secure, { pan: PAN, expiry: "12/30", cvc: "123" }, { stayCents: STAY, ceilingCents: STAY });
-  assert.equal(stopped.reason, "3ds");
+  assert.equal(stopped.reason, "montant");
   assert.equal(secure.filled, false);
 });
 
@@ -124,9 +129,26 @@ test("maquettes ouvertes dans Chrome, sans prestataire", { skip: localChargeChro
     ["/adyen", adyenCheckoutHtml("731,90 EUR")],
     ["/worldpay", worldpayCheckoutHtml("731,90 EUR")],
     ["/3ds", threeDsHtml()],
+    ["/hera", heraAccorHtml("663,00 EUR", "/hera-result")],
+    ["/hera-bad", heraAccorHtml("900,00 EUR", "/hera-bad-result")],
+    ["/hera-refus", heraAccorHtml("663,00 EUR", "/hera-declined")],
+    ["/hera-3ds", heraAccorHtml("663,00 EUR", "/hera-3ds-result")],
+    ["/hera-expire", heraAccorHtml("663,00 EUR", "/hera-expire-result")],
+    ["/psp/numero", heraFrameHtml("numero")],
+    ["/psp/expiration", heraFrameHtml("expiration")],
+    ["/psp/cvc", heraFrameHtml("cvc")],
   ]);
+  const posts = new Map<string, string>([
+    ["/hera-result", heraPaidHtml()],
+    ["/hera-declined", heraDeclinedHtml()],
+    ["/hera-3ds-result", heraChallengeHtml(true)],
+    ["/hera-expire-result", heraChallengeHtml(false)],
+  ]);
+  const posted: Record<string, number> = {};
   const server = createServer((req, res) => {
-    const html = req.method === "POST" ? paidHtml() : pages.get(req.url || "") || paidHtml();
+    const path = new URL(req.url || "/", "http://127.0.0.1").pathname;
+    const html = req.method === "POST" ? posts.get(path) || paidHtml() : pages.get(path) || paidHtml();
+    if (req.method === "POST") posted[path] = (posted[path] || 0) + 1;
     res.setHeader("content-type", "text/html; charset=utf-8");
     res.end(html);
   });
@@ -148,7 +170,7 @@ test("maquettes ouvertes dans Chrome, sans prestataire", { skip: localChargeChro
       stayCents: STAY,
       ceilingCents: STAY,
     });
-    assert.equal(secure.reason, "3ds");
+    assert.equal(secure.reason, "montant");
     assert.equal(JSON.stringify(secure).includes(PAN), false);
     const unknown = `<form method="post"><p>Total to pay 663,00 EUR</p>
       <input name="card" /><input name="exp" /><input name="cvc" />
@@ -172,6 +194,59 @@ test("maquettes ouvertes dans Chrome, sans prestataire", { skip: localChargeChro
     });
     assert.equal(ai.status, "submitted", ai.note);
     assert.equal(JSON.stringify(ai).includes(PAN), false);
+    const hera = await chargeStayInBrowser({
+      url: `http://127.0.0.1:${port}/hera?simulate=hera`,
+      secrets: { pan: PAN, expiry: "12/30", cvc: "123", holder: "Ada Martin" },
+      stayCents: 66300,
+      ceilingCents: 66300,
+    });
+    assert.equal(hera.status, "succeeded", hera.note);
+    assert.ok((hera.screenshot?.length || 0) > 10);
+    assert.equal(posted["/hera-result"], 1);
+    assert.equal(JSON.stringify({ status: hera.status, reason: hera.reason, note: hera.note }).includes(PAN), false);
+    const gap = await chargeStayInBrowser({
+      url: `http://127.0.0.1:${port}/hera-bad?simulate=hera`,
+      secrets: { pan: PAN, expiry: "12/30", cvc: "123", holder: "Ada Martin" },
+      stayCents: 66300,
+      ceilingCents: 66300,
+    });
+    assert.equal(gap.reason, "montant");
+    assert.equal(posted["/hera-bad-result"] || 0, 0);
+    const refused = await chargeStayInBrowser({
+      url: `http://127.0.0.1:${port}/hera-refus?simulate=hera`,
+      secrets: { pan: PAN, expiry: "12/30", cvc: "123", holder: "Ada Martin" },
+      stayCents: 66300,
+      ceilingCents: 66300,
+    });
+    assert.equal(refused.status, "failed");
+    assert.equal(refused.reason, "refus");
+    let pending = 0;
+    const three = await chargeStayInBrowser({
+      url: `http://127.0.0.1:${port}/hera-3ds?simulate=hera`,
+      secrets: { pan: PAN, expiry: "12/30", cvc: "123", holder: "Ada Martin" },
+      stayCents: 66300,
+      ceilingCents: 66300,
+      waitMs: 4000,
+      pollMs: 100,
+      on3ds: async () => {
+        pending += 1;
+      },
+    });
+    assert.equal(three.status, "succeeded", three.note);
+    assert.equal(pending, 1);
+    assert.equal(posted["/hera-3ds-result"], 1);
+    const stuck = await chargeStayInBrowser({
+      url: `http://127.0.0.1:${port}/hera-expire?simulate=hera`,
+      secrets: { pan: PAN, expiry: "12/30", cvc: "123", holder: "Ada Martin" },
+      stayCents: 66300,
+      ceilingCents: 66300,
+      waitMs: 500,
+      pollMs: 100,
+    });
+    assert.equal(stuck.status, "failed");
+    assert.equal(stuck.reason, "3ds_expired");
+    assert.equal(posted["/hera-expire-result"], 1);
+    assert.equal(JSON.stringify({ a: hera.note, b: three.note, c: stuck.note }).includes("http"), false);
   } finally {
     await new Promise((resolve) => server.close(resolve));
   }
@@ -273,6 +348,83 @@ test("lien Accor simulé : MAD et EUR jusqu’au justificatif, 3DS et écart ale
   assert.equal(stopped.status, "needs_agent");
   assert.match(String(secureAdmin.tables.crm_agency_alerts?.[0]?.summary || ""), /Paiement hôtel à la main/);
   assert.equal(secureAdmin.tables.crm_booking_documents?.length || 0, 0);
+});
+
+test("Hera confirmée pose la capture, une 3DS expirée ne repart pas, la relance remet la file", async () => {
+  const jobs: Record<string, unknown>[] = [
+    {
+      id: "job-hera",
+      booking_id: "booking-hera",
+      booking_item_id: "item-hera",
+      arrival_id: "arrival-hera",
+      payment_url: "https://hera.accor.com/pay/secret-token",
+      amount_cents: 66300,
+      card_limit_cents: 66300,
+      pliant_card_id: "card-hera",
+      attempts: 0,
+      status: "queued",
+      claimed_at: null,
+      next_attempt_at: null,
+      client_name: "Ada Martin",
+    },
+  ];
+  const admin = memory(jobs);
+  const paid = await runDueHotelCharge(admin, {
+    workerEnabled: true,
+    debits: async () => [],
+    readCard: async () => ({ pan: PAN, expiry: "12/30", cvc: "123" }),
+    storeProof: async () => "bookings/booking-hera/hotel-charge/job-hera.jpg",
+    charge: async (input) => {
+      assert.equal(input.secrets.holder, "Ada Martin");
+      await input.on3ds?.("3DS en attente. Validez le paiement dans l’application bancaire. La page reste ouverte.");
+      assert.equal(jobs[0]?.status, "3ds_pending");
+      return {
+        status: "succeeded",
+        reason: null,
+        note: "Page de confirmation. Le débit Pliant n’est pas encore rapproché.",
+        screenshot: new Uint8Array([9]),
+      };
+    },
+  });
+  assert.equal(paid.status, "succeeded");
+  assert.equal(jobs[0]?.status, "succeeded");
+  assert.equal(jobs[0]?.screenshot_path, "bookings/booking-hera/hotel-charge/job-hera.jpg");
+  assert.equal(admin.tables.crm_booking_documents?.[0]?.visible_to_client, false);
+  assert.equal(JSON.stringify(paid).includes(PAN), false);
+  assert.equal(JSON.stringify(paid).includes("secret-token"), false);
+
+  jobs[0] = { ...jobs[0], status: "queued", attempts: 0, screenshot_path: null };
+  const expired = await runDueHotelCharge(admin, {
+    workerEnabled: true,
+    debits: async () => [],
+    readCard: async () => ({ pan: PAN, expiry: "12/30", cvc: "123" }),
+    charge: async (input) => {
+      await input.on3ds?.("3DS en attente. Validez le paiement dans l’application bancaire. La page reste ouverte.");
+      return { status: "failed", reason: "3ds_expired", note: "3DS expirée. Aucune nouvelle soumission.", screenshot: null };
+    },
+  });
+  assert.equal(expired.status, "failed");
+  assert.equal(jobs[0]?.status, "failed");
+  assert.equal(jobs[0]?.next_attempt_at ?? null, null);
+  assert.equal(String(jobs[0]?.reason).includes("http"), false);
+
+  const preview = await requeueHotelCharge(admin, { bookingId: "booking-hera", reference: "TB-2026-0350", confirmer: false });
+  assert.equal(preview.reprise, false);
+  assert.equal(jobs[0]?.status, "failed");
+  const again = await requeueHotelCharge(admin, {
+    bookingId: "booking-hera",
+    reference: "TB-2026-0350",
+    carteId: "item-hera",
+    confirmer: true,
+  });
+  assert.equal(again.reprise, true);
+  assert.equal(jobs[0]?.status, "queued");
+  assert.equal(JSON.stringify(again).includes("secret-token"), false);
+  jobs[0] = { ...jobs[0], status: "3ds_pending", claimed_at: new Date().toISOString() };
+  const live = await requeueHotelCharge(admin, { bookingId: "booking-hera", reference: "TB-2026-0350", confirmer: true });
+  assert.equal(live.reprise, false);
+  assert.match(live.effet, /3DS/);
+  assert.equal(jobs[0]?.status, "3ds_pending");
 });
 
 function memory(jobs: Record<string, unknown>[]) {

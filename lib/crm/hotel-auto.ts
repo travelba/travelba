@@ -197,6 +197,8 @@ export type ChargeStop =
   | "plafond"
   | "carte"
   | "3ds"
+  | "3ds_expired"
+  | "refus"
   | "page"
   | "erreur"
   | "deja";
@@ -242,7 +244,10 @@ export function chargeUrlAllowed(url: string) {
   if (url.startsWith("https://")) return true;
   return /^http:\/\/(127\.0\.0\.1|localhost)(:\d+)?\//.test(url);
 }
-const CONFIRMED = /payment\s+(successful|received|confirmed)|paiement\s+(reçu|confirme|confirmé)|thank you for your payment/i;
+const CONFIRMED =
+  /payment\s+(successful|received|confirmed|accepted)|paiement\s+(reçu|recu|confirme|confirmé|accepte|accepté|valide|validé)|thank you for your payment|merci pour votre paiement/i;
+const DECLINED =
+  /paiement\s+refus[eé]|payment\s+(declined|refused)|transaction\s+(refus[eé]e|declined)|carte\s+refus[eé]e|do not honor|insufficient funds|fonds insuffisants/i;
 
 export function readChargePage(input: { url: string; text: string; amountCents: number | null; currency: string | null; hasCardFields: boolean }): ChargePageView {
   const text = input.text.slice(0, 8000);
@@ -259,7 +264,8 @@ export function readChargePage(input: { url: string; text: string; amountCents: 
 
 /**
  * La page, le séjour et le plafond doivent être le même montant, en euros.
- * 3DS, page inconnue ou écart : on ne saisit pas la carte.
+ * Une page déjà en 3DS sans formulaire n’est pas saisie. Un formulaire,
+ * même s’il annonce la 3DS, est saisi : la validation se fait ensuite.
  */
 export function decideHotelCharge(input: {
   page: ChargePageView;
@@ -271,7 +277,6 @@ export function decideHotelCharge(input: {
   if (!chargeUrlAllowed(input.page.url)) {
     return { pay: false, reason: "page", note: "La page de paiement n’est pas en https." };
   }
-  if (input.page.challenge) return { pay: false, reason: "3ds", note: "La page demande une authentification. Paiement à la main." };
   if (input.page.confirmed) return { pay: false, reason: "deja", note: "La page indique déjà un paiement." };
   const pageCurrency = (input.page.currency || "").toUpperCase();
   if (pageCurrency && pageCurrency !== "EUR" && input.page.amountCents != null) {
@@ -288,6 +293,9 @@ export function decideHotelCharge(input: {
     if (eur > input.ceilingCents) {
       return { pay: false, reason: "plafond", note: "Le montant converti dépasse le plafond de la carte. Paiement à la main." };
     }
+    if (input.page.challenge && !input.page.hasCardFields) {
+      return { pay: false, reason: "3ds", note: "La page demande une authentification. Paiement à la main." };
+    }
     if (!input.page.hasCardFields) return { pay: false, reason: "page", note: "La page ne présente pas de formulaire de carte." };
     return { pay: true };
   }
@@ -296,6 +304,9 @@ export function decideHotelCharge(input: {
   }
   if (input.page.amountCents !== input.stayCents || input.page.amountCents !== input.ceilingCents || input.stayCents !== input.ceilingCents) {
     return { pay: false, reason: "montant", note: "Le montant de la page, du séjour et du plafond ne sont pas les mêmes." };
+  }
+  if (input.page.challenge && !input.page.hasCardFields) {
+    return { pay: false, reason: "3ds", note: "La page demande une authentification. Paiement à la main." };
   }
   if (!input.page.hasCardFields) return { pay: false, reason: "page", note: "La page ne présente pas de formulaire de carte." };
   return { pay: true };
@@ -306,18 +317,39 @@ export type ChargeFill = {
   text(): Promise<string>;
   amount(): Promise<{ cents: number | null; currency: string | null }>;
   hasCardFields(): Promise<boolean>;
-  fill(secrets: { pan: string; expiry: string; cvc: string }): Promise<void>;
+  fill(secrets: { pan: string; expiry: string; cvc: string; holder?: string }): Promise<void>;
   submit(): Promise<void>;
   clearSecrets(): Promise<void>;
   screenshot(): Promise<Uint8Array>;
 };
 
 export type ChargeSessionResult = {
-  status: "submitted" | "needs_agent";
+  status: "submitted" | "succeeded" | "failed" | "needs_agent";
   reason: ChargeStop | null;
   note: string;
   screenshot: Uint8Array | null;
 };
+
+export const CHARGE_3DS_WAIT_MS = 180_000;
+export const CHARGE_3DS_POLL_MS = 2_000;
+export const CHARGE_3DS_NOTE =
+  "3DS en attente. Validez le paiement dans l’application bancaire. La page reste ouverte.";
+export const CHARGE_3DS_EXPIRED = "3DS expirée. Aucune nouvelle soumission.";
+export const CHARGE_QUEUED_NOTE = "Paiement en file. Le cron Vercel ouvre la page.";
+
+export type ChargeWatch = {
+  waitMs?: number;
+  pollMs?: number;
+  now?: () => number;
+  sleep?: (ms: number) => Promise<void>;
+  on3ds?: (note: string) => Promise<void>;
+  successStatus?: "submitted" | "succeeded";
+};
+
+export function chargeDeclineNote(text: string) {
+  if (/insufficient|insuffisant/i.test(text)) return "Paiement refusé. Fonds insuffisants.";
+  return "Paiement refusé.";
+}
 
 /** Saisit la carte seulement si la page est celle du montant attendu. Le résultat ne contient pas la carte. */
 async function viewOf(page: ChargeFill, hasCardFields: boolean) {
@@ -333,12 +365,16 @@ async function viewOf(page: ChargeFill, hasCardFields: boolean) {
 
 export async function runChargeSession(
   page: ChargeFill,
-  secrets: { pan: string; expiry: string; cvc: string },
-  expect: { stayCents: number; ceilingCents: number; unitsPerEur?: number | null }
+  secrets: { pan: string; expiry: string; cvc: string; holder?: string },
+  expect: { stayCents: number; ceilingCents: number; unitsPerEur?: number | null },
+  watch: ChargeWatch = {}
 ): Promise<ChargeSessionResult> {
   const first = await viewOf(page, await page.hasCardFields());
   const decision = decideHotelCharge({ page: first, ...expect });
-  if (!decision.pay) return { status: "needs_agent", reason: decision.reason, note: decision.note, screenshot: null };
+  if (!decision.pay) {
+    if (decision.reason === "3ds") return watchChargeOutcome(page, watch, true);
+    return { status: "needs_agent", reason: decision.reason, note: decision.note, screenshot: null };
+  }
   try {
     await page.fill(secrets);
     await page.submit();
@@ -347,18 +383,52 @@ export async function runChargeSession(
     return { status: "needs_agent", reason: "erreur", note: "La saisie n’a pas abouti.", screenshot: null };
   }
   await page.clearSecrets().catch(() => undefined);
-  const after = await viewOf(page, false);
-  if (after.challenge) {
-    return { status: "needs_agent", reason: "3ds", note: "Une authentification est apparue après l’envoi.", screenshot: null };
+  return watchChargeOutcome(page, watch, false);
+}
+
+/** Après l’envoi : confirmation, refus, ou attente 3DS. Un seul envoi. */
+async function watchChargeOutcome(page: ChargeFill, watch: ChargeWatch, already: boolean): Promise<ChargeSessionResult> {
+  const waitMs = watch.waitMs ?? CHARGE_3DS_WAIT_MS;
+  const pollMs = watch.pollMs ?? CHARGE_3DS_POLL_MS;
+  const now = watch.now ?? (() => Date.now());
+  const sleep = watch.sleep ?? ((ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms)));
+  const start = now();
+  let saw = already;
+  for (let guard = 0; guard < 200; guard += 1) {
+    const after = await viewOf(page, false);
+    if (after.confirmed) {
+      if (textContainsCardNumber(after.text)) {
+        return { status: "needs_agent", reason: "page", note: "La confirmation affiche encore un numéro. Preuve non gardée.", screenshot: null };
+      }
+      const screenshot = await page.screenshot().catch(() => null);
+      const status = saw || watch.successStatus === "succeeded" ? "succeeded" : "submitted";
+      return {
+        status,
+        reason: null,
+        note: "Page de confirmation. Le débit Pliant n’est pas encore rapproché.",
+        screenshot,
+      };
+    }
+    if (DECLINED.test(after.text)) {
+      return { status: "failed", reason: "refus", note: chargeDeclineNote(after.text), screenshot: null };
+    }
+    if (after.challenge) {
+      if (!saw) {
+        saw = true;
+        await watch.on3ds?.(CHARGE_3DS_NOTE);
+      }
+      if (now() - start >= waitMs) break;
+      await sleep(pollMs);
+      continue;
+    }
+    if (!saw) {
+      return { status: "needs_agent", reason: "page", note: "La confirmation n’est pas apparue.", screenshot: null };
+    }
+    if (now() - start >= waitMs) break;
+    await sleep(pollMs);
   }
-  if (!after.confirmed) {
-    return { status: "needs_agent", reason: "page", note: "La confirmation n’est pas apparue.", screenshot: null };
-  }
-  if (textContainsCardNumber(after.text)) {
-    return { status: "needs_agent", reason: "page", note: "La confirmation affiche encore un numéro. Preuve non gardée.", screenshot: null };
-  }
-  const screenshot = await page.screenshot().catch(() => null);
-  return { status: "submitted", reason: null, note: "Page de confirmation. Le débit Pliant n’est pas encore rapproché.", screenshot };
+  if (saw) return { status: "failed", reason: "3ds_expired", note: CHARGE_3DS_EXPIRED, screenshot: null };
+  return { status: "needs_agent", reason: "page", note: "La confirmation n’est pas apparue.", screenshot: null };
 }
 
 export function chargeResultHasPan(result: ChargeSessionResult, pan: string) {
@@ -458,7 +528,7 @@ export function hotelPayReadiness(input: {
     derniere_tentative_paiement: input.lastChargeAt || null,
     derniere_arrivee: input.lastArrivalAt || null,
     garantie: armed
-      ? "Le cron peut payer une page simple si le montant correspond au séjour et au plafond. 3DS, page illisible ou écart de montant : arrêt, alerte, paiement à la main."
+      ? "Le cron Vercel paie la page si le montant en euros correspond au séjour et au plafond. Une 3DS laisse la page ouverte le temps de la validation, puis confirme ou échoue, sans second envoi. Écart de montant : arrêt."
       : "Le paiement automatique n’est pas armé. Sans HOTEL_CHARGE_WORKER=1 et sans Chromium dans le bundle, le cron n’ouvre aucune page.",
   };
 }
@@ -494,7 +564,8 @@ export function staleChargeClaim(claimedAt: string | null, nowMs: number, staleM
 }
 
 /**
- * 3DS, montant ou devise : on s’arrête et l’agence paie à la main.
+ * Écart de montant ou de devise : arrêt, paiement à la main.
+ * Refus ou 3DS expirée : échec, sans nouvel envoi.
  * Le reste reprend, avec un délai. L’alerte ne part qu’au dernier essai.
  */
 export function nextChargeStep(input: {
@@ -502,11 +573,15 @@ export function nextChargeStep(input: {
   reason: ChargeStop | null;
   attempts: number;
   nowMs: number;
-}): { status: "submitted" | "needs_agent" | "queued"; alert: boolean; nextAttemptMs: number | null } {
-  if (input.submitted || input.reason === "deja") {
-    return { status: "submitted", alert: false, nextAttemptMs: null };
+  terminal?: "succeeded" | "failed" | null;
+}): { status: "submitted" | "succeeded" | "needs_agent" | "queued" | "failed"; alert: boolean; nextAttemptMs: number | null } {
+  if (input.terminal === "failed" || input.reason === "3ds" || input.reason === "3ds_expired" || input.reason === "refus") {
+    return { status: "failed", alert: true, nextAttemptMs: null };
   }
-  if (input.reason === "3ds" || input.reason === "montant" || input.reason === "devise" || input.reason === "plafond") {
+  if (input.submitted || input.reason === "deja") {
+    return { status: input.terminal === "succeeded" ? "succeeded" : "submitted", alert: false, nextAttemptMs: null };
+  }
+  if (input.reason === "montant" || input.reason === "devise" || input.reason === "plafond") {
     return { status: "needs_agent", alert: true, nextAttemptMs: null };
   }
   const alert = input.attempts >= CHARGE_RETRY_CAP;
@@ -533,6 +608,8 @@ const JOB_PAYMENT: Record<string, string> = {
   queued: "En file",
   running: "Paiement en cours",
   submitted: "En attente du débit",
+  succeeded: "Payé (confirmation)",
+  "3ds_pending": "3DS en attente",
   paid: "Payé",
   needs_agent: "À payer à la main",
   stopped: "Arrêté",
@@ -573,7 +650,15 @@ export function autonomousDeskLines(input: {
   const bookings = new Set<string>();
   for (const job of input.jobs) {
     if (job.seen && job.status === "paid") continue;
-    if (job.seen && job.status !== "needs_agent" && job.status !== "stopped" && job.status !== "failed") continue;
+    if (
+      job.seen &&
+      job.status !== "needs_agent" &&
+      job.status !== "stopped" &&
+      job.status !== "failed" &&
+      job.status !== "3ds_pending"
+    ) {
+      continue;
+    }
     const bookingId = job.bookingId || "";
     if (bookingId) bookings.add(bookingId);
     lines.push({
@@ -585,7 +670,7 @@ export function autonomousDeskLines(input: {
       hotel: job.hotel || "Hôtel",
       dates: job.dates || "",
       payment: autonomousPaymentLabel(job.status, null),
-      manual: job.status === "needs_agent" || job.status === "stopped" || job.status === "failed",
+      manual: job.status === "needs_agent" || job.status === "stopped" || job.status === "failed" || job.status === "3ds_pending",
     });
   }
   for (const notice of input.notices) {

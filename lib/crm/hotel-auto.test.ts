@@ -186,7 +186,17 @@ test("le paiement exige le même montant en euros, sinon il s’arrête", () => 
     currency: "EUR",
     hasCardFields: true,
   });
-  assert.equal(decideHotelCharge({ page, stayCents: 10000, ceilingCents: 10000 }).pay, false);
+  assert.equal(decideHotelCharge({ page, stayCents: 10000, ceilingCents: 10000 }).pay, true);
+  const acs = readChargePage({
+    url: "https://pay.hotel.test/3dsecure",
+    text: "Verified by Visa",
+    amountCents: 10000,
+    currency: "EUR",
+    hasCardFields: false,
+  });
+  const acsStop = decideHotelCharge({ page: acs, stayCents: 10000, ceilingCents: 10000 });
+  assert.equal(acsStop.pay, false);
+  if (!acsStop.pay) assert.equal(acsStop.reason, "3ds");
   const ok = readChargePage({
     url: "https://pay.hotel.test/form",
     text: "Montant 100,00 EUR",
@@ -214,8 +224,17 @@ test("le paiement exige le même montant en euros, sinon il s’arrête", () => 
     hasCardFields: true,
   });
   const stopped = decideHotelCharge({ page: challenge, stayCents: 66300, ceilingCents: 66300, unitsPerEur: rate });
-  assert.equal(stopped.pay, false);
-  if (!stopped.pay) assert.equal(stopped.reason, "3ds");
+  assert.equal(stopped.pay, true);
+  const bare = readChargePage({
+    url: "https://pay.hotel.test/3dsecure",
+    text: "3D Secure",
+    amountCents: 718560,
+    currency: "MAD",
+    hasCardFields: false,
+  });
+  const waiting = decideHotelCharge({ page: bare, stayCents: 66300, ceilingCents: 66300, unitsPerEur: rate });
+  assert.equal(waiting.pay, false);
+  if (!waiting.pay) assert.equal(waiting.reason, "3ds");
   assert.equal(exactStayCeiling({ baseCents: 10000, marginCents: 3000, ceilingCents: 13000, currency: "EUR" }).ceilingCents, 10000);
   assert.equal(matchHotelChargeDebit({ pliantCardId: "card", amountCents: 10000, status: "submitted" }, [
     { cardId: "card", status: "CONFIRMED", billingCents: 10000, billingCurrency: "EUR" },
@@ -225,35 +244,76 @@ test("le paiement exige le même montant en euros, sinon il s’arrête", () => 
   ]), "declined");
 });
 
-test("la session de paiement ne renvoie pas le numéro et ne saisit pas une page 3DS", async () => {
+test("la session de paiement ne renvoie pas le numéro et attend la 3DS sans second envoi", async () => {
   let filled = false;
+  let submits = 0;
+  let now = 0;
+  let phase = "form";
   const blocked: ChargeFill = {
     async url() {
       return "https://pay.hotel.test/3ds";
     },
     async text() {
-      return "3D Secure challenge";
+      return phase === "form" ? "Montant 100,00 EUR" : phase === "paid" ? "Thank you for your payment" : "3D Secure Authentication required";
     },
     async amount() {
       return { cents: 10000, currency: "EUR" };
     },
     async hasCardFields() {
-      return true;
+      return phase === "form";
     },
     async fill() {
       filled = true;
     },
-    async submit() {},
+    async submit() {
+      submits += 1;
+      phase = "3ds";
+    },
     async clearSecrets() {},
     async screenshot() {
-      return new Uint8Array();
+      return new Uint8Array([1]);
     },
   };
-  const stopped = await runChargeSession(blocked, { pan: PAN, expiry: "12/30", cvc: "123" }, { stayCents: 10000, ceilingCents: 10000 });
-  assert.equal(stopped.status, "needs_agent");
-  assert.equal(stopped.reason, "3ds");
-  assert.equal(filled, false);
-  assert.equal(chargeResultHasPan(stopped, PAN), false);
+  const clock = {
+    waitMs: 180_000,
+    pollMs: 60_000,
+    now: () => now,
+    sleep: async (ms: number) => {
+      now += ms;
+    },
+  };
+  const expired = await runChargeSession(blocked, { pan: PAN, expiry: "12/30", cvc: "123" }, { stayCents: 10000, ceilingCents: 10000 }, clock);
+  assert.equal(expired.status, "failed");
+  assert.equal(expired.reason, "3ds_expired");
+  assert.equal(filled, true);
+  assert.equal(submits, 1);
+  assert.equal(chargeResultHasPan(expired, PAN), false);
+
+  filled = false;
+  submits = 0;
+  now = 0;
+  phase = "form";
+  let pending = 0;
+  const validated = await runChargeSession(
+    blocked,
+    { pan: PAN, expiry: "12/30", cvc: "123", holder: "Ada Martin" },
+    { stayCents: 10000, ceilingCents: 10000 },
+    {
+      ...clock,
+      on3ds: async () => {
+        pending += 1;
+      },
+      sleep: async (ms: number) => {
+        now += ms;
+        if (now >= 60_000) phase = "paid";
+      },
+    }
+  );
+  assert.equal(validated.status, "succeeded");
+  assert.equal(validated.screenshot?.length, 1);
+  assert.equal(pending, 1);
+  assert.equal(submits, 1);
+  assert.equal(JSON.stringify(validated).includes(PAN), false);
 
   const paid: ChargeFill = {
     async url() {
@@ -398,7 +458,10 @@ test("sans les tables, l’accueil et les réglages restent vides et la réserva
 });
 
 test("seules la 3DS et l’écart de montant arrêtent le paiement", () => {
-  assert.equal(nextChargeStep({ submitted: false, reason: "3ds", attempts: 1, nowMs: 0 }).status, "needs_agent");
+  assert.equal(nextChargeStep({ submitted: false, reason: "3ds", attempts: 1, nowMs: 0 }).status, "failed");
+  assert.equal(nextChargeStep({ submitted: false, reason: "3ds_expired", attempts: 1, nowMs: 0 }).nextAttemptMs, null);
+  assert.equal(nextChargeStep({ submitted: false, reason: "refus", attempts: 1, nowMs: 0 }).status, "failed");
+  assert.equal(nextChargeStep({ submitted: true, reason: null, attempts: 1, nowMs: 0, terminal: "succeeded" }).status, "succeeded");
   assert.equal(nextChargeStep({ submitted: false, reason: "montant", attempts: 1, nowMs: 0 }).status, "needs_agent");
   assert.equal(nextChargeStep({ submitted: false, reason: "devise", attempts: 1, nowMs: 0 }).status, "needs_agent");
   const retry = nextChargeStep({ submitted: false, reason: "page", attempts: 2, nowMs: 0 });
