@@ -1,5 +1,5 @@
 import { addIsoDays } from "./dates";
-import { isPaymentUrl, unwrapTrackingUrl } from "./payment-url";
+import { isCmiPaymentHost, isPaymentUrl, unwrapTrackingUrl } from "./payment-url";
 import { findHotelSameStay, type MatchableItem } from "./item-match";
 import { centsToAmount } from "./money";
 import { stayDatesOpen } from "./stay-moment";
@@ -776,7 +776,8 @@ export function paymentUrlFromText(text: string) {
     .map((url) => url.replace(/[.,;]+$/, ""))
     .filter((url) => url.length < 2000 && !SKIP_URL.test(url));
   const opened = clean.map((url) => unwrapTrackingUrl(url));
-  return opened.find((url) => isPaymentUrl(url)) || clean.find((url) => isPaymentUrl(url)) || clean[0] || null;
+  const cmi = opened.find((url) => isCmiPaymentHost(url));
+  return cmi || opened.find((url) => isPaymentUrl(url)) || clean.find((url) => isPaymentUrl(url)) || clean[0] || null;
 }
 
 export function replyPaymentUrl(input: {

@@ -344,6 +344,8 @@ export type ChargeWatch = {
   sleep?: (ms: number) => Promise<void>;
   on3ds?: (note: string) => Promise<void>;
   successStatus?: "submitted" | "succeeded";
+  /** Le montant a déjà été accepté (CMI). On saisit sans redemander l’égalité au centime. */
+  approved?: boolean;
 };
 
 export function chargeDeclineNote(text: string) {
@@ -370,7 +372,7 @@ export async function runChargeSession(
   watch: ChargeWatch = {}
 ): Promise<ChargeSessionResult> {
   const first = await viewOf(page, await page.hasCardFields());
-  const decision = decideHotelCharge({ page: first, ...expect });
+  const decision = watch.approved ? { pay: true as const } : decideHotelCharge({ page: first, ...expect });
   if (!decision.pay) {
     if (decision.reason === "3ds") return watchChargeOutcome(page, watch, true);
     return { status: "needs_agent", reason: decision.reason, note: decision.note, screenshot: null };

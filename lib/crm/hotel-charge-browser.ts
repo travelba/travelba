@@ -21,6 +21,7 @@ import {
   type AccorField,
   type AccorFrame,
 } from "./hotel-charge-accor";
+import { decideCmiAmount, isCmiDocument, readCmiForm } from "./hotel-charge-cmi";
 import { checkoutAmount } from "./hotel-charge-page";
 
 type BrowserPage = Awaited<ReturnType<Awaited<ReturnType<typeof puppeteer.launch>>["newPage"]>>;
@@ -70,6 +71,7 @@ export async function chargeStayInBrowser(input: {
   stayCents: number;
   ceilingCents: number;
   unitsPerEur?: number | null;
+  stayLocalCents?: number | null;
   askUnknown?: (brief: { url: string; html: string }) => Promise<UnknownCheckout>;
   on3ds?: (note: string) => Promise<void>;
   waitMs?: number;
@@ -96,9 +98,22 @@ export async function chargeStayInBrowser(input: {
   });
   try {
     const page = await browser.newPage();
+    let cmiHtml = "";
+    page.on("response", (response) => {
+      void response
+        .text()
+        .then((text) => {
+          if (!cmiHtml && isCmiDocument(response.url(), text)) cmiHtml = text;
+        })
+        .catch(() => undefined);
+    });
     await page.goto(input.url, { waitUntil: "domcontentloaded", timeout: 20000 });
-    const openedHtml = await page.content();
+    if (!cmiHtml) await new Promise((resolve) => setTimeout(resolve, 400));
+    const openedHtml = cmiHtml || (await page.content());
     const openedText = await page.evaluate(() => document.body?.innerText || "");
+    if (isCmiDocument(page.url() || input.url, openedHtml)) {
+      return await chargeCmiPage(page, input, openedHtml);
+    }
     const surface = accorSurface(page.url() || input.url, openedText, openedHtml);
     if (surface !== "checkout") {
       return { status: "needs_agent" as const, reason: "montant" as const, note: accorSurfaceNote(surface), screenshot: null };
@@ -207,6 +222,110 @@ export async function chargeStayInBrowser(input: {
   } finally {
     await browser.close().catch(() => undefined);
   }
+}
+
+async function chargeCmiPage(
+  page: BrowserPage,
+  input: {
+    secrets: { pan: string; expiry: string; cvc: string; holder?: string };
+    stayCents: number;
+    ceilingCents: number;
+    unitsPerEur?: number | null;
+    stayLocalCents?: number | null;
+    on3ds?: (note: string) => Promise<void>;
+    waitMs?: number;
+    pollMs?: number;
+    now?: () => number;
+    sleep?: (ms: number) => Promise<void>;
+  },
+  html: string
+): Promise<ChargeSessionResult> {
+  const form = readCmiForm(html);
+  if (!form) {
+    return { status: "needs_agent", reason: "montant", note: "Le montant CMI n’est pas lu sur la page.", screenshot: null };
+  }
+  const decision = decideCmiAmount({
+    form,
+    stayCents: input.stayCents,
+    ceilingCents: input.ceilingCents,
+    stayLocalCents: input.stayLocalCents,
+    unitsPerEur: input.unitsPerEur,
+  });
+  if (!decision.pay) return { status: "needs_agent", reason: decision.reason, note: decision.note, screenshot: null };
+  const started = page.url();
+  const alreadyCard = await page.$('input[autocomplete="cc-number"], input[name="pan"]');
+  if (!alreadyCard) {
+    await page
+      .waitForFunction((from) => window.location.href !== from, { timeout: 4000 }, started)
+      .catch(() => undefined);
+  }
+  if (!alreadyCard && page.url() === started) {
+    const posted = await page.evaluate(() => {
+      const node = document.querySelector("form");
+      if (!(node instanceof HTMLFormElement)) return false;
+      node.submit();
+      return true;
+    });
+    if (!posted) return { status: "needs_agent", reason: "page", note: "Le formulaire CMI n’a pas pu être envoyé.", screenshot: null };
+    await page.waitForNavigation({ waitUntil: "domcontentloaded", timeout: 15000 }).catch(() => undefined);
+  }
+  const watch = { ...chargeWatch(input), successStatus: "succeeded" as const, approved: true };
+  const fill: ChargeFill = {
+    async url() {
+      return page.url();
+    },
+    async text() {
+      return page.evaluate(() => document.body?.innerText || "");
+    },
+    async amount() {
+      return { cents: decision.eurCents, currency: "EUR" };
+    },
+    async hasCardFields() {
+      const node = await page.$('input[autocomplete="cc-number"], input[name="pan"]');
+      return Boolean(node);
+    },
+    async fill(secrets) {
+      const pan = (await page.$('input[autocomplete="cc-number"]')) || (await page.$('input[name="pan"]'));
+      if (!pan) throw new Error("champ");
+      await pan.type(secrets.pan, { delay: 0 });
+      const exp = await page.$('input[autocomplete="cc-exp"]');
+      if (exp) await exp.type(secrets.expiry, { delay: 0 });
+      else {
+        const month = await page.$('input[name="Ecom_Payment_Card_ExpDate_Month"], input[autocomplete="cc-exp-month"]');
+        const year = await page.$('input[name="Ecom_Payment_Card_ExpDate_Year"], input[autocomplete="cc-exp-year"]');
+        if (month) await month.type(secrets.expiry.slice(0, 2), { delay: 0 });
+        if (year) await year.type(secrets.expiry.slice(-2), { delay: 0 });
+      }
+      const cvc =
+        (await page.$('input[autocomplete="cc-csc"]')) ||
+        (await page.$('input[name="cv2"]')) ||
+        (await page.$('input[name="cvc"]'));
+      if (!cvc) throw new Error("champ");
+      await cvc.type(secrets.cvc, { delay: 0 });
+      if (secrets.holder) {
+        const holder = await page.$('input[autocomplete="cc-name"], input[name="cardholder"]');
+        if (holder) await holder.type(secrets.holder, { delay: 0 });
+      }
+    },
+    async submit() {
+      const button = await page.$('button[type="submit"], input[type="submit"]');
+      if (!button) throw new Error("envoi");
+      await button.click();
+      await page.waitForNetworkIdle({ timeout: 15000 }).catch(() => undefined);
+    },
+    async clearSecrets() {
+      await clearCardInputs(page);
+    },
+    async screenshot() {
+      return page.screenshot({ type: "jpeg", quality: 60 });
+    },
+  };
+  return runChargeSession(
+    fill,
+    input.secrets,
+    { stayCents: decision.eurCents, ceilingCents: input.ceilingCents },
+    watch
+  );
 }
 
 function chargeWatch(input: {

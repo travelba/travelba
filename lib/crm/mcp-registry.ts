@@ -2137,7 +2137,7 @@ export const MCP_TOOLS: ToolDef[] = [
     write: true,
     selfJournal: true,
     description:
-      "Relit une réponse déjà reçue à une demande de lien de paiement et enregistre le lien, y compris s’il est dans un mail joint (.eml ou .msg). demande_id, ou dossier_id, ou reference. Sans cible : toutes les réponses de lien de paiement qui n’ont pas encore de lien. apercu true par défaut : liste ce qui serait rempli, rien n’est écrit. apercu false écrit le lien manquant, sans doublon et sans remplacer un lien déjà là. La réponse donne un lien masqué, le montant, la devise, le titulaire, le numéro de demande et la date limite quand le mail Accor les porte. L’URL complète n’est pas renvoyée. Sans lien : statut « lien introuvable ». Aucun message.",
+      "Relit une réponse déjà reçue à une demande de lien de paiement et enregistre le lien, y compris s’il est dans un mail joint (.eml ou .msg). demande_id, ou dossier_id, ou reference. Sans cible : toutes les réponses de lien de paiement qui n’ont pas encore de lien. apercu true par défaut : liste ce qui serait rempli, rien n’est écrit. apercu false écrit le lien manquant, sans doublon et sans remplacer un lien déjà là. remplacer true avec message_id lit ce message Gmail (contact@travelba.fr puis benjamin@travelba.fr), déballe un lien EdgePilot, remplace le lien de la chaîne (même une connexion HERA) et remet le paiement en file. carte_id vise une seule carte hôtel. apercu false est exigé pour écrire. La réponse donne un lien masqué. L’URL complète n’est pas renvoyée. Sans lien : statut « lien introuvable ». Aucun message.",
     input: {
       demande_id: z.string().trim().max(80).optional().describe("Identifiant de la demande de lien de paiement"),
       dossier_id: z.string().trim().max(80).optional().describe("Identifiant du dossier"),
@@ -2145,7 +2145,18 @@ export const MCP_TOOLS: ToolDef[] = [
       apercu: z
         .boolean()
         .optional()
-        .describe("true par défaut : liste ce qui serait rempli, sans écrire. false enregistre les liens manquants"),
+        .describe("true par défaut : liste ce qui serait rempli, sans écrire. false enregistre les liens manquants, ou le remplacement si remplacer est true"),
+      remplacer: z
+        .boolean()
+        .optional()
+        .describe("true remplace le lien déjà enregistré par celui du message_id et remet le paiement en file"),
+      message_id: z
+        .string()
+        .trim()
+        .max(80)
+        .optional()
+        .describe("Identifiant Gmail du mail qui contient le nouveau lien"),
+      carte_id: z.string().trim().max(80).optional().describe("Identifiant de la carte hôtel, s’il y en a plusieurs"),
     },
     run: async (args) => {
       const { createServiceClient } = await import("@/lib/supabase/admin");
@@ -2157,6 +2168,9 @@ export const MCP_TOOLS: ToolDef[] = [
         dossierId: typeof args.dossier_id === "string" ? args.dossier_id : "",
         reference: typeof args.reference === "string" ? args.reference : "",
         apercu: args.apercu !== false,
+        remplacer: args.remplacer === true,
+        messageId: typeof args.message_id === "string" ? args.message_id : "",
+        carteId: typeof args.carte_id === "string" ? args.carte_id : "",
       });
       if (result.ecrit > 0 && access.staff) {
         await recordAgencyJournal({
