@@ -126,7 +126,7 @@ Cycles rejoués le 2 décembre, e-mail `benjamin@travelba.fr`, puis annulés : 6
 
 Le 10 décembre 2026, sur test.ean.com seulement, puis annulés (DELETE 204) : 616818 `7841756852248` et 616819 `7475695931573` avec `additional_handling`, 616820 `7290232781443` et 616822 `7726388936365` sans cet objet. Le staging France ne renvoie pas `sales_tax` : la ligne « Taxe de vente » est prouvée par le test unitaire.
 
-Le 17 décembre 2026 : l’agence choisit affaires ou loisirs, et paiement à l’hôtel ou prépayé (616818, 616819, 616820). Les profils 616821 et 616822 sont refusés côté serveur. L’acceptation package et les conditions agents sont sur la réservation, pas sur la recherche. Le lit se choisit par le lien de contrôle de prix du groupe. L’historique est dans Dossiers. Le libellé agent est « Partenaire ». Le cycle deux chambres TR6 est journalisé à part.
+Le 17 décembre 2026 : l’agence choisit affaires ou loisirs, et paiement à l’hôtel ou prépayé (616818, 616819, 616820). Les profils 616821 et 616822 sont refusés côté serveur. L’acceptation package et les conditions agents sont sur la réservation, pas sur la recherche. Le lit se choisit par le lien de contrôle de prix du groupe. L’historique est dans Dossiers. Le libellé agent est « Partenaire ». Le cycle deux chambres TR6 (616818, itinerary `7766273360395`) annule chaque chambre par son DELETE, deux fois 204. Journal `tr6-two-rooms-616818.json`.
 
 ## Étape chambre, 2 décembre 2026
 
