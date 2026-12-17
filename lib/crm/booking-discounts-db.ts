@@ -27,6 +27,10 @@ type DiscountRow = {
 
 function missingTable(error: { code?: string; message?: string } | null) {
   if (!error) return false;
+  // 403 : la session n’a pas le droit. Ce n’est pas une table absente.
+  // La traiter comme telle relit les anciennes colonnes ; un GRANT sans policy
+  // renverrait 0 ligne et effacerait les remises déjà au grand livre.
+  if (error.code === "42501" || /permission denied/i.test(error.message || "")) return false;
   if (error.code && MISSING.has(error.code)) return true;
   return /crm_booking_discounts|does not exist|schema cache/i.test(error.message || "");
 }
@@ -56,7 +60,7 @@ function db(supabase?: SupabaseClient) {
   return supabase || createServiceClient();
 }
 
-/** Lecture : sans client et sans clé de service, la table est illisible et les colonnes restent. */
+/** Sans client : service_role. Sans clé, la table est illisible et les colonnes restent. */
 function readDb(supabase?: SupabaseClient): SupabaseClient | null {
   if (supabase) return supabase;
   try {
@@ -66,18 +70,16 @@ function readDb(supabase?: SupabaseClient): SupabaseClient | null {
   }
 }
 
-/**
- * Lignes du dossier, dans l’ordre de saisie.
- * `null` : la table n’est pas encore là, la lecture reste sur les colonnes du dossier.
- */
-export async function loadDiscountLines(
-  bookingIds: string[],
-  supabase?: SupabaseClient
+function permissionDenied(error: { code?: string; message?: string } | null) {
+  if (!error) return false;
+  return error.code === "42501" || /permission denied/i.test(error.message || "");
+}
+
+async function selectDiscountLines(
+  client: SupabaseClient,
+  bookingIds: string[]
 ): Promise<Map<string, DiscountLine[]> | null> {
   const map = new Map<string, DiscountLine[]>();
-  if (!bookingIds.length) return map;
-  const client = readDb(supabase);
-  if (!client) return null;
   const { data, error } = await client
     .from("crm_booking_discounts")
     .select("id, booking_id, label, kind, quantity, unit_price, percent, sort_order")
@@ -86,7 +88,8 @@ export async function loadDiscountLines(
     .order("created_at", { ascending: true });
   if (error) {
     if (missingTable(error)) return null;
-    throw new Error(error.message);
+    const denied = permissionDenied(error);
+    throw Object.assign(new Error(error.message), denied ? { code: "42501" } : {});
   }
   for (const id of bookingIds) map.set(id, []);
   for (const row of (data || []) as DiscountRow[]) {
@@ -97,6 +100,37 @@ export async function loadDiscountLines(
     map.set(row.booking_id, list);
   }
   return map;
+}
+
+/** Vrai client Supabase (session ou service). Un faux de test n’a pas `rest.url`. */
+function liveClient(client: SupabaseClient) {
+  const rest = (client as unknown as { rest?: { url?: unknown } }).rest;
+  return typeof rest?.url === "string";
+}
+
+/**
+ * Lignes du dossier, dans l’ordre de saisie.
+ * `null` : la table n’est pas encore là, la lecture reste sur les colonnes du dossier.
+ * La table n’est ouverte qu’à service_role (`20261120140000`). Une session reçoit 403.
+ * On ne la lit pas : un refus pris pour une table vide effacerait les remises au grand livre.
+ * Un client injecté sans `rest` (test) reste utilisé.
+ */
+export async function loadDiscountLines(
+  bookingIds: string[],
+  session?: SupabaseClient
+): Promise<Map<string, DiscountLine[]> | null> {
+  if (!bookingIds.length) return new Map();
+  if (!session || liveClient(session)) {
+    try {
+      return await selectDiscountLines(createServiceClient(), bookingIds);
+    } catch (err) {
+      if (err instanceof Error && /SUPABASE_SERVICE_ROLE_KEY manquant/.test(err.message)) return null;
+      throw err;
+    }
+  }
+  const client = readDb(session);
+  if (!client) return null;
+  return selectDiscountLines(client, bookingIds);
 }
 
 function draftColumns(draft: DiscountDraft, sortOrder: number) {

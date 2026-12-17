@@ -369,6 +369,7 @@ export async function loadStayPricedDiscounts(supabase: SupabaseClient, bookingI
   const { loadDiscountLines } = await import("@/lib/crm/booking-discounts-db");
   let table: Map<string, DiscountLine[]> | null = null;
   try {
+    // Session agence : la table est lue en service_role (pas de SELECT pour authenticated).
     table = await loadDiscountLines([bookingId], supabase);
   } catch (err) {
     const code = (err as { code?: string }).code;
