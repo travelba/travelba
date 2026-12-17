@@ -590,7 +590,9 @@ export async function runTwoRoomCycle(input: { customerIp: string; checkIn: stri
       { given_name: "Ada", family_name: "Revue" },
       { given_name: "Bea", family_name: "Revue" },
     ],
-    shop.best?.text ? { total: shop.best.text, currency: shop.best.currency, checkIn: input.checkIn, checkOut: input.checkOut } : undefined,
+    shop.best?.text
+      ? { total: (Number(shop.best.text) * 2).toFixed(2), currency: shop.best.currency, checkIn: input.checkIn, checkOut: input.checkOut }
+      : undefined,
   );
   const reservation = redactExpedia({
     ...payload,
@@ -601,7 +603,9 @@ export async function runTwoRoomCycle(input: { customerIp: string; checkIn: stri
   const itineraryId = typeof bookedBody.itinerary_id === "string" ? bookedBody.itinerary_id : null;
   etapes.push(stepStatus("book", booked.status, { chambres: expediaRoomCount(bookedBody), liens: expediaCancelLinks(bookedBody).length }));
   if (!itineraryId) {
-    return { ok: false as const, reason: "book sans itinerary_id", profileId: profile.id, itineraryId: null, etapes };
+    const message = typeof bookedBody.message === "string" ? bookedBody.message.slice(0, 240) : "";
+    const type = typeof bookedBody.type === "string" ? bookedBody.type : "";
+    return { ok: false as const, reason: [type, message].filter(Boolean).join(" — ") || "book sans itinerary_id", profileId: profile.id, itineraryId: null, etapes, reservation };
   }
   let current: unknown = bookedBody;
   let links = expediaCancelLinks(current);
