@@ -10,6 +10,11 @@ export function paymentHost(url: string) {
   }
 }
 
+export function isCmiPaymentHost(url: string) {
+  const host = paymentHost(unwrapTrackingUrl(url));
+  return host === "cmi.co.ma" || host.endsWith(".cmi.co.ma");
+}
+
 export function isAccorPaymentHost(url: string) {
   const host = paymentHost(url);
   return (

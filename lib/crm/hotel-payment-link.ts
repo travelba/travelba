@@ -1,5 +1,5 @@
 import { htmlLinkLines, unfoldMail } from "./nested-mail";
-import { isAccorPaymentHost, isPaymentUrl, redactPaymentUrl } from "./payment-url";
+import { isAccorPaymentHost, isCmiPaymentHost, isPaymentUrl, redactPaymentUrl, unwrapTrackingUrl } from "./payment-url";
 
 /** Réponse d’hôtel à une demande de lien, sans URL exploitable. */
 export const PAYMENT_LINK_MISSING = "Réponse reçue, lien introuvable";
@@ -19,7 +19,7 @@ export type PaymentRereadPlan = {
   link: string | null;
   body: string;
   write: boolean;
-  statut: "serait enregistré" | "enregistré" | "déjà enregistré" | "lien introuvable" | "inchangé";
+  statut: "serait enregistré" | "enregistré" | "déjà enregistré" | "lien introuvable" | "inchangé" | "serait remplacé" | "remplacé";
   hote: string | null;
   lienMasque: string | null;
   montant: string | null;
@@ -179,7 +179,8 @@ function firstPaymentUrl(text: string) {
   const clean = found
     .map((url) => url.replace(/&amp;/gi, "&").replace(/[.,;]+$/, ""))
     .filter((url) => url.length < 2000 && !/\.(png|jpe?g|gif|webp|svg)(\?|$)/i.test(url));
-  return clean.find((url) => isPaymentUrl(url)) || null;
+  const opened = clean.map((url) => unwrapTrackingUrl(url));
+  return opened.find((url) => isCmiPaymentHost(url)) || opened.find((url) => isPaymentUrl(url)) || null;
 }
 
 function looksLikeAccor(text: string, url: string | null) {
@@ -270,24 +271,28 @@ export function planPaymentReread(input: {
   storedBody: string;
   source: string;
   apercu: boolean;
+  /** Remplace un lien déjà enregistré, par exemple la connexion HERA. */
+  remplacer?: boolean;
 }): PaymentRereadPlan {
   const facts = readHotelPayment(input.source);
   const stored = (input.storedLink || "").trim();
   const found = (facts.url || "").trim();
-  const blocked = Boolean(stored) && Boolean(found) && stored !== found;
-  const link = blocked ? stored : stored || found || null;
+  const replace = input.remplacer === true && Boolean(found) && found !== stored;
+  const blocked = Boolean(stored) && Boolean(found) && stored !== found && !replace;
+  const link = replace ? found : blocked ? stored : stored || found || null;
   const accor = Boolean(link && isAccorPaymentHost(link));
-  const merged = mergePaymentFacts(input.storedBody, accor && !blocked ? { ...facts, url: link } : { ...EMPTY_FACTS });
+  const merged = mergePaymentFacts(input.storedBody, accor && !blocked && !replace ? { ...facts, url: link } : { ...EMPTY_FACTS });
   const fillLink = Boolean(found) && !stored;
-  const fillBody = !blocked && merged.changed;
-  const wouldChange = fillLink || fillBody;
+  const fillBody = !blocked && !replace && merged.changed;
+  const wouldChange = fillLink || fillBody || replace;
   let statut: PaymentRereadPlan["statut"] = "inchangé";
   if (!link) statut = "lien introuvable";
+  else if (replace) statut = input.apercu ? "serait remplacé" : "remplacé";
   else if (!wouldChange || blocked) statut = "déjà enregistré";
   else statut = input.apercu ? "serait enregistré" : "enregistré";
   return {
     link,
-    body: wouldChange && !blocked ? merged.body : input.storedBody.trim(),
+    body: wouldChange && !blocked && !replace ? merged.body : input.storedBody.trim(),
     write: !input.apercu && wouldChange && !blocked,
     statut,
     ...shownFacts(accor ? { ...facts, url: link } : facts, link),

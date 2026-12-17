@@ -53,6 +53,7 @@ export async function runDueHotelCharge(
       stayCents: number;
       ceilingCents: number;
       unitsPerEur?: number | null;
+      stayLocalCents?: number | null;
       on3ds?: (note: string) => Promise<void>;
       waitMs?: number;
       pollMs?: number;
@@ -110,14 +111,15 @@ export async function runDueHotelCharge(
   const charge = deps.charge || chargeStayInBrowser;
   let result: ChargeSessionResult;
   try {
-    const unitsPerEur = await loadChargeRate(admin, job);
+    const fx = await loadChargeRate(admin, job);
     const url = await resolveChargeUrl(admin, job);
     result = await charge({
       url,
       secrets: { ...secrets, holder: chargeHolderName(job.client_name) },
       stayCents: job.amount_cents,
       ceilingCents: ceiling,
-      unitsPerEur,
+      unitsPerEur: fx.unitsPerEur,
+      stayLocalCents: fx.localCents,
       on3ds: async (note) => {
         const safe = safeChargeNote(note);
         await admin.from("crm_hotel_charge_jobs").update({ status: "3ds_pending", reason: safe }).eq("id", job.id);
@@ -263,6 +265,37 @@ async function releaseClaim(admin: Admin, now: Date, from: string, to: "queued" 
   }
 }
 
+/** Écrit le nouveau lien et remet le paiement en file. apercu n’écrit pas. */
+export async function applyPaymentLinkReplacement(
+  admin: Admin,
+  input: { bookingId: string; reference: string; carteId?: string | null; link: string; apercu: boolean }
+) {
+  const { data: arrivals } = await admin.from("crm_hotel_arrivals").select("id, booking_item_id, payment_url").eq("booking_id", input.bookingId);
+  let rows = (arrivals || []) as { id: string; booking_item_id: string; payment_url: string | null }[];
+  if (input.carteId) rows = rows.filter((row) => row.booking_item_id === input.carteId);
+  if (input.carteId && !rows.length) return { ok: false as const, message: "Ligne introuvable." };
+  const same = rows.length > 0 && rows.every((row) => (row.payment_url || "") === input.link);
+  if (input.apercu || same) {
+    return { ok: true as const, ecrit: 0, reprise: !same, statut: same ? "déjà enregistré" : "serait remplacé" };
+  }
+  const note = "Lien de paiement remplacé. Paiement en file.";
+  for (const row of rows) {
+    await admin
+      .from("crm_hotel_arrivals")
+      .update({ payment_url: input.link, status: "paying", blocked_reason: null, task_open: false, task_note: note })
+      .eq("id", row.id);
+    await admin.from("crm_hotel_charge_jobs").update({ payment_url: input.link }).eq("booking_item_id", row.booking_item_id);
+  }
+  if (!rows.length) await admin.from("crm_hotel_charge_jobs").update({ payment_url: input.link }).eq("booking_id", input.bookingId);
+  const replay = await requeueHotelCharge(admin, {
+    bookingId: input.bookingId,
+    reference: input.reference,
+    carteId: input.carteId,
+    confirmer: true,
+  });
+  return { ok: true as const, ecrit: 1, reprise: replay.reprise, statut: "remplacé" };
+}
+
 /** Remet un paiement dû pour le prochain cron. N’ouvre pas la page et ne renvoie pas le lien. */
 export async function requeueHotelCharge(
   admin: Admin,
@@ -329,8 +362,8 @@ async function resolveChargeUrl(admin: Admin, job: Job) {
   return stored;
 }
 
-async function loadChargeRate(admin: Admin, job: Job): Promise<number | null> {
-  if (!job.booking_id || !(job.amount_cents > 0)) return null;
+async function loadChargeRate(admin: Admin, job: Job): Promise<{ unitsPerEur: number | null; localCents: number | null }> {
+  if (!job.booking_id || !(job.amount_cents > 0)) return { unitsPerEur: null, localCents: null };
   const { data } = await admin
     .from("crm_le_bookings")
     .select("total_cost, currency")
@@ -341,9 +374,9 @@ async function loadChargeRate(admin: Admin, job: Job): Promise<number | null> {
     if (code === "EUR") continue;
     const local = parseMoneyToCents(row.total_cost);
     if (local == null) continue;
-    return leReservationUnitsPerEur(local, job.amount_cents);
+    return { unitsPerEur: leReservationUnitsPerEur(local, job.amount_cents), localCents: local };
   }
-  return null;
+  return { unitsPerEur: null, localCents: null };
 }
 
 async function nextJob(admin: Admin, now: Date): Promise<Job | null> {

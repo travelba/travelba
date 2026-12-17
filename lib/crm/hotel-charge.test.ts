@@ -118,6 +118,46 @@ test("un débit déjà là ne rouvre pas la page, une page inconnue reprend", as
   assert.equal(JSON.stringify(jobs).includes(PAN), false);
 });
 
+test("page CMI simulée : le formulaire part puis la carte est saisie", { skip: localChargeChrome().length === 0 && !existsSync("/usr/bin/google-chrome") }, async () => {
+  const form = `<form method="post" action="/est3Dgate">
+    <input type="hidden" name="amount" value="7128.40">
+    <input type="hidden" name="currency" value="504">
+    <input type="hidden" name="storetype" value="3D_PAY_HOSTING">
+    <input type="hidden" name="islemtipi" value="PreAuth">
+    <input type="hidden" name="oid" value="RESA-EXAMPLE">
+    <script>document.forms[0].submit()</script>
+  </form>`;
+  const card = `<form method="post" action="/cmi-done">
+    <input autocomplete="cc-number" name="pan">
+    <input autocomplete="cc-exp" name="exp">
+    <input autocomplete="cc-csc" name="cv2">
+    <button type="submit">Payer</button>
+  </form>`;
+  const server = createServer((req, res) => {
+    const path = new URL(req.url || "/", "http://127.0.0.1").pathname;
+    const html = req.method === "POST" && path === "/est3Dgate" ? card : req.method === "POST" ? "<p>Thank you for your payment</p>" : form;
+    res.setHeader("content-type", "text/html; charset=utf-8");
+    res.end(html);
+  });
+  await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", () => resolve()));
+  const address = server.address();
+  const port = address && typeof address === "object" ? address.port : 0;
+  try {
+    const paid = await chargeStayInBrowser({
+      url: `http://127.0.0.1:${port}/cmi`,
+      secrets: { pan: PAN, expiry: "12/30", cvc: "123" },
+      stayCents: 66300,
+      ceilingCents: 66300,
+      unitsPerEur: 718560 / 66300,
+      stayLocalCents: 718560,
+    });
+    assert.equal(paid.status, "succeeded", paid.note);
+    assert.equal(JSON.stringify({ status: paid.status, note: paid.note }).includes(PAN), false);
+  } finally {
+    await new Promise((resolve) => server.close(resolve));
+  }
+});
+
 test("Chromium local ouvre la sonde", { skip: localChargeChrome().length === 0 && !existsSync("/usr/bin/google-chrome") }, async () => {
   const probe = await probeHotelChromium();
   assert.equal(probe.ok, true);

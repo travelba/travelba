@@ -38,7 +38,11 @@ export type PaymentRereadInput = {
   demandeId?: string;
   dossierId?: string;
   reference?: string;
+  carteId?: string;
+  messageId?: string;
+  remplacer?: boolean;
   apercu: boolean;
+  readMessage?: (messageId: string) => Promise<string>;
 };
 
 function attached(mime?: string | null, name?: string | null) {
@@ -82,8 +86,74 @@ function shown(plan: PaymentRereadPlan, input: { demandeId: string; messageId: s
   };
 }
 
-/** Relit les réponses déjà reçues. apercu n’écrit pas. Un lien déjà là n’est pas remplacé. */
+const AGENCY_MAILBOXES = ["contact@travelba.fr", "benjamin@travelba.fr"];
+
+async function readAgencyMail(messageId: string) {
+  const { getMessage } = await import("./gmail");
+  const { htmlLinkLines } = await import("./nested-mail");
+  let last = "Message Gmail introuvable dans les boîtes contact@travelba.fr et benjamin@travelba.fr.";
+  for (const mailbox of AGENCY_MAILBOXES) {
+    try {
+      const message = await getMessage(messageId, mailbox);
+      return [message.subject || "", message.text || "", htmlLinkLines(message.html || "")].filter(Boolean).join("\n");
+    } catch (error) {
+      last = error instanceof Error ? error.message : last;
+    }
+  }
+  throw new Error(last);
+}
+
+/**
+ * Remplace le lien de la chaîne par celui d’un mail, puis remet le paiement en file.
+ * apercu n’écrit pas. L’URL complète n’est pas renvoyée.
+ */
+export async function remplacerLienChaine(admin: SupabaseClient, input: PaymentRereadInput) {
+  const messageId = (input.messageId || "").trim();
+  if (!messageId) throw new Error("Indiquez l’identifiant du message Gmail.");
+  const reference = (input.reference || "").trim();
+  let bookingId = (input.dossierId || "").trim();
+  let bookingReference = reference || null;
+  if (!bookingId && reference) {
+    const { data, error } = await admin.from("crm_bookings").select("id, reference").eq("reference", reference).maybeSingle();
+    if (error) throw new Error("Le dossier n’a pas pu être lu.");
+    const row = data as { id?: string; reference?: string } | null;
+    if (!row?.id) throw new Error("Dossier introuvable.");
+    bookingId = row.id;
+    bookingReference = row.reference || reference;
+  }
+  if (!bookingId) throw new Error("Dossier introuvable.");
+  const source = input.readMessage ? await input.readMessage(messageId) : await readAgencyMail(messageId);
+  const { paymentUrlFromText } = await import("./hotel-arrival");
+  const { isCmiPaymentHost, isPaymentUrl, redactPaymentUrl, paymentHost } = await import("./payment-url");
+  const link = paymentUrlFromText(source);
+  if (!link || !/^https:\/\//i.test(link) || (!isPaymentUrl(link) && !isCmiPaymentHost(link))) {
+    throw new Error("Lien de paiement introuvable dans ce message.");
+  }
+  const { applyPaymentLinkReplacement } = await import("./hotel-charge-run");
+  const applied = await applyPaymentLinkReplacement(admin, {
+    bookingId,
+    reference: bookingReference || "",
+    carteId: input.carteId,
+    link,
+    apercu: input.apercu,
+  });
+  if (!applied.ok) throw new Error(applied.message);
+  return {
+    apercu: input.apercu,
+    ecrit: applied.ecrit,
+    reprise: applied.reprise,
+    reference: bookingReference,
+    dossier_id: bookingId,
+    message_id: messageId,
+    hote: paymentHost(link),
+    lien_masque: redactPaymentUrl(link),
+    statut: applied.statut,
+  };
+}
+
+/** Relit les réponses déjà reçues. apercu n’écrit pas. Un lien déjà là n’est pas remplacé, sauf remplacer. */
 export async function relireLiensPaiement(admin: SupabaseClient, input: PaymentRereadInput) {
+  if ((input.messageId || "").trim() && input.remplacer === true) return remplacerLienChaine(admin, input);
   const demandeId = (input.demandeId || "").trim();
   const dossierId = (input.dossierId || "").trim();
   const reference = (input.reference || "").trim();
