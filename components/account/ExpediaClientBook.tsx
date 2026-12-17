@@ -32,6 +32,9 @@ export function ExpediaClientBook({
   const [prenom, setPrenom] = useState(firstName);
   const [nom, setNom] = useState(lastName);
   const [emailVoyageur, setEmailVoyageur] = useState(accountEmail);
+  const [telephone, setTelephone] = useState("");
+  const [pays, setPays] = useState("FR");
+  const [codePostal, setCodePostal] = useState("92300");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const [booked, setBooked] = useState<Booked | null>(null);
@@ -45,7 +48,16 @@ export function ExpediaClientBook({
       const response = await fetch("/api/client/hotels/expedia", {
         method: "POST",
         headers: { "content-type": "application/json" },
-        body: JSON.stringify({ action: "reserver", hold: rate.hold, prenom, nom, email: emailVoyageur }),
+        body: JSON.stringify({
+          action: "reserver",
+          hold: rate.hold,
+          prenom,
+          nom,
+          email: emailVoyageur,
+          telephone,
+          pays,
+          codePostal,
+        }),
       });
       const payload = await response.json().catch(() => null);
       if (!response.ok || !payload?.itineraryId) {
@@ -139,6 +151,18 @@ export function ExpediaClientBook({
         <label className="text-sm sm:col-span-2">
           E-mail du voyageur
           <input type="email" value={emailVoyageur} onChange={(event) => setEmailVoyageur(event.target.value)} required className="mt-1 h-11 w-full rounded-xl border border-[#e5e3dc] px-3" />
+        </label>
+        <label className="text-sm">
+          Téléphone
+          <input value={telephone} onChange={(event) => setTelephone(event.target.value)} required className="mt-1 h-11 w-full rounded-xl border border-[#e5e3dc] px-3" data-expedia-phone="1" />
+        </label>
+        <label className="text-sm">
+          Pays
+          <input value={pays} onChange={(event) => setPays(event.target.value.toUpperCase().slice(0, 2))} required maxLength={2} className="mt-1 h-11 w-full rounded-xl border border-[#e5e3dc] px-3" />
+        </label>
+        <label className="text-sm sm:col-span-2">
+          Code postal
+          <input value={codePostal} onChange={(event) => setCodePostal(event.target.value)} required className="mt-1 h-11 w-full rounded-xl border border-[#e5e3dc] px-3" />
         </label>
       </div>
       {error ? <p className="mt-2 text-sm text-[#0B192C]">{error}</p> : null}
