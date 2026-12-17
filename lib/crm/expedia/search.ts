@@ -183,16 +183,30 @@ export async function searchExpediaRates(input: {
   profile?: ExpediaProfile;
   customerIp: string | null;
   coords: { lat: number; lng: number } | null;
+  /** Un ou quelques hôtels, sans passer par la région. */
+  propertyIds?: string[];
   preferNames?: string[];
   onlyPreferred?: boolean;
   signal?: AbortSignal;
   fetchImpl?: typeof fetch;
 }): Promise<NormalizedRate[]> {
-  if (!input.coords) return [];
+  const directIds = (input.propertyIds || []).map((id) => id.trim()).filter((id) => /^\d{4,12}$/.test(id)).slice(0, 3);
+  if (!directIds.length && !input.coords) return [];
   const config = loadExpediaConfig();
   if (!config.apiKey || !config.sharedSecret) return [];
   const started = Date.now();
   const left = () => Math.max(1_000, EXPEDIA_SEARCH_BUDGET_MS - (Date.now() - started));
+  if (directIds.length) {
+    const content = new Map<string, ExpediaPropertyContent>();
+    try {
+      const rows = await propertyContent(directIds, input.customerIp, input.signal, input.fetchImpl, Math.min(8_000, left()));
+      for (const [id, row] of rows) content.set(id, row);
+    } catch (err) {
+      console.error("[expedia] contenu", expediaFailureCode(err));
+    }
+    return availabilityRates(input, directIds, content, left);
+  }
+  if (!input.coords) return [];
   const place = input.city || input.destination;
   const region = await cityRegionId({
     coords: input.coords,
@@ -242,13 +256,31 @@ export async function searchExpediaRates(input: {
     if (matched.length) selected = matched.slice(0, EXPEDIA_PROPERTY_BATCH);
     else if (input.onlyPreferred) return [];
   }
+  return availabilityRates(input, selected, content, left);
+}
+
+function availabilityRates(
+  input: {
+    checkIn: string;
+    checkOut: string;
+    rooms: HotelRoomOccupancy[];
+    salesChannel: ExpediaSalesChannel;
+    profile?: ExpediaProfile;
+    customerIp: string | null;
+    signal?: AbortSignal;
+    fetchImpl?: typeof fetch;
+  },
+  selected: string[],
+  content: Map<string, ExpediaPropertyContent>,
+  left: () => number
+) {
   const query = new URLSearchParams();
   query.set("checkin", input.checkIn);
   query.set("checkout", input.checkOut);
   query.set("currency", "EUR");
   query.set("country_code", "FR");
   query.set("language", "fr-FR");
-  query.set("rate_plan_count", "1");
+  query.set("rate_plan_count", "8");
   const profile =
     input.profile ||
     profileForSearch({
@@ -258,33 +290,34 @@ export async function searchExpediaRates(input: {
   applyExpediaProfile(query, profile);
   repeated(query, "occupancy", input.rooms.map(occupancyToken));
   repeated(query, "property_id", selected);
-  const { data } = await eanGet("/properties/availability", query, {
+  return eanGet("/properties/availability", query, {
     customerIp: input.customerIp,
     signal: input.signal,
     fetchImpl: input.fetchImpl,
     timeoutMs: Math.min(12_000, Math.max(4_000, left() - 2_000)),
-  });
-  const properties = Array.isArray(data) ? data : [];
-  const missing = properties
-    .map((row) => (row && typeof row === "object" ? (row as { property_id?: unknown }).property_id : null))
-    .filter((id): id is string => typeof id === "string" && !content.has(id));
-  if (missing.length) {
-    try {
-      const extra = await propertyContent(missing, input.customerIp, input.signal, input.fetchImpl, Math.min(8_000, left()));
-      for (const [id, row] of extra) content.set(id, row);
-    } catch (err) {
-      console.error("[expedia] contenu", expediaFailureCode(err));
+  }).then(async ({ data }) => {
+    const properties = Array.isArray(data) ? data : [];
+    const missing = properties
+      .map((row) => (row && typeof row === "object" ? (row as { property_id?: unknown }).property_id : null))
+      .filter((id): id is string => typeof id === "string" && !content.has(id));
+    if (missing.length) {
+      try {
+        const extra = await propertyContent(missing, input.customerIp, input.signal, input.fetchImpl, Math.min(8_000, left()));
+        for (const [id, row] of extra) content.set(id, row);
+      } catch (err) {
+        console.error("[expedia] contenu", expediaFailureCode(err));
+      }
     }
-  }
-  const rates: NormalizedRate[] = [];
-  for (const property of properties) {
-    const id = property && typeof property === "object" ? String((property as { property_id?: unknown }).property_id || "") : "";
-    const rate = normalizeExpediaProperty({
-      property,
-      content: content.get(id) || null,
-      rooms: input.rooms,
-    });
-    if (rate) rates.push(rate);
-  }
-  return rates;
+    const rates: NormalizedRate[] = [];
+    for (const property of properties) {
+      const id = property && typeof property === "object" ? String((property as { property_id?: unknown }).property_id || "") : "";
+      const rate = normalizeExpediaProperty({
+        property,
+        content: content.get(id) || null,
+        rooms: input.rooms,
+      });
+      if (rate) rates.push(rate);
+    }
+    return rates;
+  });
 }

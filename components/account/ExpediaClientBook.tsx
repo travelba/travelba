@@ -93,11 +93,12 @@ export function ExpediaClientBook({
       <section className="rounded-2xl border border-[#e5e3dc] bg-white p-4" data-expedia-client="confirmation">
         <h2 className="text-sm font-semibold text-[#0B192C]">Confirmation</h2>
         <p className="mt-2 text-sm text-[#0B192C]">{booked.hotel}</p>
-        <p className="text-sm text-[#0B192C]">Itinerary ID {booked.itineraryId}</p>
+        <p className="text-sm text-[#0B192C]">Dossier fournisseur {booked.itineraryId}</p>
         <p className="text-sm text-[#0B192C]">
           {booked.total} {booked.currency}
         </p>
         <p className="mt-1 text-sm text-[#3d3428]">{booked.cancellation}</p>
+        <p className="mt-1 text-sm text-[#0B192C]">La réservation est garantie. L’hôtel débitera la carte à l’arrivée ou au départ, ou peu après la réservation si le tarif n’est pas remboursable.</p>
         <p className="mt-1 text-sm text-[#5c5348]">
           {booked.emailSent
             ? `E-mail envoyé à ${booked.email}.`
@@ -120,7 +121,7 @@ export function ExpediaClientBook({
     <form onSubmit={(event) => void reserve(event)} className="rounded-2xl border border-[#e5e3dc] bg-white p-4" data-expedia-client="form">
       <h2 className="text-sm font-semibold text-[#0B192C]">Réserver — Expedia</h2>
       <p className="mt-1 text-sm text-[#5c5348]">
-        Paiement de test. Aucun numéro de carte n’est saisi ici. En confirmant, vous acceptez les{" "}
+        L’hôtel débite la carte à l’arrivée ou au départ. Pour un tarif non remboursable, le débit peut intervenir peu après la réservation. Aucun numéro de carte n’est saisi ici. En confirmant, vous acceptez les{" "}
         <a className="underline" href={EXPEDIA_CUSTOMER_TERMS_URL} target="_blank" rel="noreferrer">
           conditions du fournisseur
         </a>

@@ -335,7 +335,7 @@ export function HotelCompareDesk({ expediaEnabled }: { expediaEnabled: boolean }
             </a>
             .
           </p>
-          {hold.beds && hold.beds.length > 1 ? (
+          {hold.beds && hold.beds.length ? (
             <fieldset className="mt-3 space-y-2" data-expedia-beds="1">
               <legend className="text-sm font-semibold text-[#0B192C]">Type de lit</legend>
               <p className="text-xs text-[#5c5348]">Chaque choix interroge le fournisseur. C’est une demande, soumise à disponibilité.</p>

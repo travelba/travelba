@@ -234,6 +234,7 @@ export function clientCompares(rates: AgentCompareRate[]): ClientCompareRate[] {
     dueAtPropertyLabel: rate.dueAtPropertyLabel,
     payNowCents: rate.payNowCents,
     payLaterCents: rate.payLaterCents,
+    beds: rate.beds,
     bed: rate.bed,
     checkIn: rate.checkIn,
     baseCents: rate.baseCents,

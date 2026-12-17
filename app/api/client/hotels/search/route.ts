@@ -114,6 +114,48 @@ export async function POST(request: Request) {
       let supplierFailed = false;
       let noted = false;
       try {
+        const propertyId = /^\d{4,12}$/.test(parsed.query.destination) ? parsed.query.destination : "";
+        if (propertyId && expediaOn) {
+          send({ type: "start" });
+          const bookProfile = profileForSearch({ audience: "client", mobile: mobileScreen(request, body) });
+          let secret = "";
+          try {
+            secret = loadExpediaConfig().sharedSecret;
+          } catch {
+            secret = "";
+          }
+          const rates = await searchExpediaRates({
+            destination: parsed.query.destination,
+            city: parsed.query.city,
+            checkIn: parsed.query.checkIn,
+            checkOut: parsed.query.checkOut,
+            rooms: parsed.query.rooms,
+            salesChannel,
+            profile: bookProfile,
+            customerIp: ip,
+            coords: null,
+            propertyIds: [propertyId],
+          });
+          const folded = foldProviderRates({ stays: [], expedia: rates, extra: [], nights: parsed.nights, audience: "client" });
+          for (const created of folded.created) {
+            const compares = clientCompares(
+              attachExpediaHolds(
+                created.compares,
+                rates,
+                { hotelName: created.stay.hotelName, checkIn: parsed.query.checkIn, checkOut: parsed.query.checkOut },
+                bookProfile,
+                secret
+              )
+            );
+            send({
+              type: "hotel",
+              replaced: false,
+              hotel: { ...toClientHotel(created.stay, parsed.nights, null), compares },
+            });
+          }
+          send({ type: "done", tFirstMs: 0, tDoneMs: 0, cached: false, count: folded.created.length });
+          return;
+        }
         const stay = {
           destination: parsed.query.destination,
           city: parsed.query.city,

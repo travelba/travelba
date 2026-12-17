@@ -142,6 +142,51 @@ export async function POST(request: Request) {
     checkOut: parsed.query.checkOut,
     rooms: parsed.query.rooms,
   };
+  const propertyId = /^\d{4,12}$/.test(parsed.query.destination) ? parsed.query.destination : "";
+  if (propertyId && expediaOn) {
+    let expediaRates: NormalizedRate[] = [];
+    let expediaFailed = false;
+    let expediaCode = "";
+    try {
+      expediaRates = await searchExpediaRates({
+        ...stay,
+        profile: deskProfile,
+        salesChannel,
+        customerIp: ip,
+        coords: null,
+        propertyIds: [propertyId],
+      });
+    } catch (err) {
+      expediaFailed = true;
+      expediaCode = expediaFailureCode(err);
+    }
+    const folded = foldProviderRates({ stays: [], expedia: expediaRates, extra: [], nights: parsed.nights, audience: "agent" });
+    const hotels = folded.created.map((created) => {
+      const compares = created.compares
+        .map((compare) => attachExpediaHold(compare, created.stay.hotelName, stay.checkIn, stay.checkOut, expediaRates, deskProfile))
+        .sort((left, right) => left.sellCents - right.sellCents);
+      return {
+        hotelKey: created.stay.hotelKey,
+        name: created.stay.hotelName,
+        city: created.stay.city,
+        photo: created.stay.photoUrl,
+        stars: created.stay.stars,
+        sellCents: compares[0]?.sellCents ?? created.stay.sellCents,
+        currency: created.stay.currency,
+        benefits: created.stay.benefits,
+        compares,
+      };
+    });
+    return NextResponse.json({
+      hotels,
+      reviews: [],
+      sources: [
+        { provider: "little_emperors", ok: true, message: "Non interrogé." },
+        { provider: "expedia", ok: !expediaFailed && expediaRates.length > 0, message: expediaFailed ? expediaFailureText(expediaCode) : "" },
+        { provider: "ratehawk", ok: true, message: "Non interrogé." },
+      ],
+    });
+  }
   const direct = () =>
     loadLittleEmperorsOffers({ ...stay, target: parsed.query.target, timeoutMs: 45_000, fetchImpl: fetch });
   const known =

@@ -50,6 +50,13 @@ export function ProviderRates({
           {rate.refundable ? null : (
             <p className="mt-2 text-[11px] font-semibold uppercase tracking-[0.06em] text-[#8c7352]">Non remboursable</p>
           )}
+          {rate.beds && rate.beds.length ? (
+            <ul className="mt-2 space-y-1 text-xs text-[#3d3428]" data-expedia-beds="1">
+              {rate.beds.map((bed) => (
+                <li key={bed.label}>{bed.label}. Demande soumise à disponibilité.</li>
+              ))}
+            </ul>
+          ) : null}
           {rate.cancellation ? <p className="mt-1 text-xs leading-snug text-[#3d3428]">{rate.cancellation}</p> : null}
           {rate.detailHref ? (
             <a href={rate.detailHref} className="mt-2 inline-block text-xs font-semibold text-[#0B192C] underline">
