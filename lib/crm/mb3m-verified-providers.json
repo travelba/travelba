@@ -1188,5 +1188,25 @@
     "id": "d9e70b94-ac79-4db3-8b44-dbb9a5b8f9f1",
     "name": "YEMEN AIRWAYS",
     "account": false
+  },
+  {
+    "id": "515c9529-391f-4452-895b-95b780760893",
+    "name": "SNCF",
+    "account": false
+  },
+  {
+    "id": "cf0d991a-32a9-4c32-8537-a69549b568b0",
+    "name": "EUROSTAR HORS AMADEUS",
+    "account": false
+  },
+  {
+    "id": "1a87cc03-8589-47a2-a208-a299f7d4de9a",
+    "name": "OUIGO HORS AMADEUS",
+    "account": false
+  },
+  {
+    "id": "e1cf014a-c884-4de5-a290-f57cc1ccbd1f",
+    "name": "TRAINLINE HORS AMADEUS",
+    "account": false
   }
 ]

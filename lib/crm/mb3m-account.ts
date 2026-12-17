@@ -1,7 +1,8 @@
 import { COMMERCIAL_DISCOUNT_LABEL, COMMERCIAL_DISCOUNT_LINE_ID, type DiscountCut } from "@/lib/crm/commercial-discount";
 import { MB3M_ACTIVITY, mb3mChooseActivity, type Mb3mFeeCode } from "@/lib/crm/mb3m-conform";
 import { mb3mActivityId, mb3mConfigured, mb3mRealm } from "@/lib/crm/mb3m";
-import { cardTheoreticalCostEur } from "@/lib/crm/theoretical-cost";
+import type { FxBoard } from "@/lib/crm/eur-fx";
+import { railGroupPurchaseEur, type PurchaseCard } from "@/lib/crm/theoretical-cost";
 import { isAutoTicketingExpense } from "@/lib/crm/ticketing-fee";
 
 /** Facture MB3M ouverte par compte. Le grand livre reste la source des montants. */
@@ -57,6 +58,8 @@ export type Mb3mAccountLine = {
   supplierWarning?: string | null;
   /** Montant global du séjour : hors pièce dès qu’une prestation est détaillée. */
   rollup?: boolean;
+  /** Ni débit pointé, ni prix d’achat. L’envoi est refusé. Les frais d’agence ne le portent pas. */
+  purchaseMissing?: boolean;
 };
 
 /**
@@ -211,10 +214,11 @@ export function withCommercialDiscountLine(lines: Mb3mAccountLine[], euros: numb
 /** Dépenses postées du dossier, avec l’activité de chaque ligne. Le net provisoire vient du prix d’achat saisi. */
 export function mb3mDossierLines(
   rows: Mb3mLedgerRow[],
-  items: { id?: string | null; kind?: string | null; details?: Record<string, unknown> | null }[],
-  margins?: Mb3mMarginMap | null
+  items: PurchaseItem[],
+  margins?: Mb3mMarginMap | null,
+  board?: FxBoard | null
 ) {
-  return mb3mAccountLines(withChargeKinds(rows, items), null, false, mb3mMarginsWithPurchase(rows, items, margins));
+  return mb3mAccountLines(withChargeKinds(rows, items), null, false, mb3mMarginsWithPurchase(rows, items, margins, board));
 }
 
 export function mb3mChargeKind(row: {
@@ -271,7 +275,7 @@ function cents(value: number) {
 
 /**
  * Net fournisseur d’une prestation, en euros.
- * Les deux existent : le plus élevé. Un seul : celui-là. Aucun : null, et l’envoi garde le plancher 0,01.
+ * Les deux existent : le plus élevé. Un seul : celui-là. Aucun : null, et l’envoi est refusé.
  * `pointedEur` null = aucun débit pointé. Zéro est un coût pointé.
  */
 export function mb3mPrestationNet(pointedEur: number | null, purchaseEur: number | null) {
@@ -282,7 +286,7 @@ export function mb3mPrestationNet(pointedEur: number | null, purchaseEur: number
   return purchase;
 }
 
-type PurchaseItem = { id?: string | null; kind?: string | null; details?: Record<string, unknown> | null };
+type PurchaseItem = PurchaseCard;
 
 /**
  * Complète la marge des coûts pointés avec le prix d’achat saisi sur la carte.
@@ -292,9 +296,16 @@ type PurchaseItem = { id?: string | null; kind?: string | null; details?: Record
 export function mb3mMarginsWithPurchase(
   rows: Mb3mLedgerRow[],
   items: PurchaseItem[],
-  margins?: Mb3mMarginMap | null
+  margins?: Mb3mMarginMap | null,
+  board?: FxBoard | null
 ): Mb3mMarginMap | null {
   const byId = new Map(items.flatMap((item) => (item.id ? [[item.id, item] as const] : [])));
+  const billedIds = new Set<string>();
+  for (const row of rows) {
+    if (!posted(row) || !euros(row) || row.direction !== "debit") continue;
+    const itemId = row.external_id?.match(ITEM_ID)?.[1];
+    if (itemId) billedIds.add(itemId);
+  }
   const next = new Map(margins ?? []);
   let touched = false;
   for (const row of rows) {
@@ -312,7 +323,7 @@ export function mb3mMarginsWithPurchase(
     ) {
       continue;
     }
-    const purchase = cardTheoreticalCostEur(item.details);
+    const purchase = railGroupPurchaseEur(item, items, billedIds, board);
     const hit = next.get(row.id);
     if (!hit && purchase == null) continue;
     const amount = cents(Number(row.amount));
@@ -364,9 +375,10 @@ export function mb3mAccountLines(
         activityId: mb3mLineActivityId(chargeKind),
         itemId: row.external_id?.match(ITEM_ID)?.[1] || null,
         chargeKind,
-        // Marge déjà décidée : coûts pointés, ou prix d’achat s’il est plus élevé. Sans rien, la vente entière.
-        // L’envoi pose alors le plancher 0,01. Un débit plus élevé plus tard change cette marge, donc la signature.
-        margin: hit ? Math.round(hit.margin * 100) / 100 : amount,
+        // Marge déjà décidée : coûts pointés, ou prix d’achat s’il est plus élevé.
+        // Sans les deux, la ligne n’a pas de net : l’envoi est refusé, pas ramené à un centime.
+        margin: hit ? Math.round(hit.margin * 100) / 100 : null,
+        purchaseMissing: !hit && chargeKind !== "fee",
         note: hit ? mb3mLineNote(hit.suppliers) : null,
       };
     })

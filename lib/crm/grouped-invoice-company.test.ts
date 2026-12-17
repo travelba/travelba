@@ -325,7 +325,7 @@ function johnContext(reference: string, companyId: string): Mb3mInvoiceContext {
         amount: 100,
         activityId: 7,
         margin: 10,
-        providerId: null,
+        providerId: "013428ca-a71c-4d2a-90a7-75c279281f82",
         note: null,
       },
     ],

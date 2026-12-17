@@ -47,3 +47,94 @@ export function mb3mVerifiedProviderId(name: string | null | undefined) {
   if (/^[a-z0-9]{2}$/.test(key)) return idByIata.get(key) ?? null;
   return null;
 }
+
+/** Travel Business Agency. MB3M la pose quand `<ProviderId>` manque. Interdite sur une ligne Standard. */
+export const MB3M_AGENCY_PROVIDER_ID = "ba3e9d2d-c2a5-4872-b5d2-99e74b483831";
+
+const verifiedIds = new Set(MB3M_VERIFIED_PROVIDERS.map((row) => row.id.toLowerCase()));
+const nameById = new Map(MB3M_VERIFIED_PROVIDERS.map((row) => [row.id.toLowerCase(), row.name]));
+
+/** Banques, cartes et regroupements : pas un fournisseur de prestation. */
+const EXCLUDED_FOLDED = new Set([
+  "pliant",
+  "revolut",
+  "bnp",
+  "banque qonto",
+  "groupement bsp",
+  "travel business agency",
+  "trip",
+]);
+
+/** Seaux génériques : seulement si le champ fournisseur est exactement ce nom, pas dans un libellé. */
+const GENERIC_FOLDED = new Set(["divers terrestre", "hotel divers", "transfert"]);
+
+function excludedFolded(name: string) {
+  return EXCLUDED_FOLDED.has(name) || name.startsWith("banque ");
+}
+
+export function mb3mIsVerifiedProviderId(id: string | null | undefined) {
+  const key = (id || "").trim().toLowerCase();
+  return Boolean(key && verifiedIds.has(key));
+}
+
+export function mb3mVerifiedProviderName(id: string | null | undefined) {
+  return nameById.get((id || "").trim().toLowerCase()) || null;
+}
+
+export function mb3mIsAgencyProviderId(id: string | null | undefined) {
+  return (id || "").trim().toLowerCase() === MB3M_AGENCY_PROVIDER_ID;
+}
+
+function providerHit(id: string) {
+  const name = nameById.get(id.toLowerCase());
+  if (!name || excludedFolded(foldVerifiedName(name))) return null;
+  return { id, name };
+}
+
+/**
+ * Nom du référentiel contenu dans le texte (mot entier, le plus long).
+ * Un nom tronqué du catalogue (« THAI AIRWAYS INTERNATION ») couvre la suite du mot.
+ * Un libellé plus court (« EL AL ») couvre le fournisseur qui commence par ce libellé, s’il n’y en a qu’un.
+ */
+export function mb3mVerifiedProviderInText(text: string | null | undefined) {
+  const folded = foldVerifiedName(text);
+  if (!folded) return null;
+  const padded = ` ${folded} `;
+  const best = { id: "", name: "", len: 0 };
+  const consider = (id: string, len: number) => {
+    const hit = providerHit(id);
+    if (!hit || len <= best.len) return;
+    best.id = hit.id;
+    best.name = hit.name;
+    best.len = len;
+  };
+  for (const row of MB3M_VERIFIED_PROVIDERS) {
+    const key = foldVerifiedName(row.name);
+    if (key.length < 4 || excludedFolded(key) || GENERIC_FOLDED.has(key)) continue;
+    const needle = ` ${key}`;
+    let from = 0;
+    while (from < padded.length) {
+      const at = padded.indexOf(needle, from);
+      if (at < 0) break;
+      const next = padded[at + needle.length] ?? " ";
+      if (next === " " || (key.length >= 12 && /[a-z0-9]/.test(next))) {
+        consider(row.id, key.length);
+        break;
+      }
+      from = at + needle.length;
+    }
+  }
+  const words = folded.split(" ").filter(Boolean);
+  for (let size = 2; size <= Math.min(6, words.length); size += 1) {
+    for (let index = 0; index + size <= words.length; index += 1) {
+      const phrase = words.slice(index, index + size).join(" ");
+      if (phrase.length < 5) continue;
+      const hits = MB3M_VERIFIED_PROVIDERS.filter((row) => {
+        const key = foldVerifiedName(row.name);
+        return !excludedFolded(key) && !GENERIC_FOLDED.has(key) && key.startsWith(`${phrase} `);
+      });
+      if (hits.length === 1) consider(hits[0].id, phrase.length);
+    }
+  }
+  return best.len > 0 ? { id: best.id, name: best.name } : null;
+}
