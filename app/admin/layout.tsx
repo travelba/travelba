@@ -1,3 +1,5 @@
+import { headers } from "next/headers";
+import { CLIENT_PREVIEW_HEADER } from "@/lib/crm/client-preview-path";
 import { siteConfig } from "@/lib/site";
 import { AdminNav } from "@/components/admin/AdminNav";
 import { navAllows } from "@/lib/crm/agency-guard";
@@ -20,6 +22,10 @@ export default async function AdminLayout({
 }: {
   children: React.ReactNode;
 }) {
+  if ((await headers()).get(CLIENT_PREVIEW_HEADER) === "1") {
+    return <div className="min-h-screen bg-[#faf9f6]">{children}</div>;
+  }
+
   const { user } = await getSessionUser();
   const staff = user ? await getStaffForUser(user.id) : null;
   const narrow = !staff || staff.role === "partner" || staff.role === "ratehawk_cert";

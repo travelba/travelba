@@ -34,7 +34,11 @@ export function HotelPlatinum({
 
   return (
     <div className="hotel-theme" data-hotel-platinum="1">
-      <div className="fixed inset-x-0 top-16 bottom-[calc(5.75rem+env(safe-area-inset-bottom,0px))] z-20 mx-auto flex w-full max-w-[480px] flex-col bg-[#f4efe6] px-5 md:bottom-8">
+      <div
+        className={`fixed inset-x-0 bottom-[calc(5.75rem+env(safe-area-inset-bottom,0px))] z-20 mx-auto flex w-full max-w-[480px] flex-col bg-[#f4efe6] px-5 md:bottom-8 ${
+          preview ? "top-28" : "top-16"
+        }`}
+      >
         <div className="pt-8">
           <p className="text-[10px] font-semibold uppercase tracking-[0.18em] text-[#8c7352]">Membres</p>
           <h1 className="mt-2 font-display text-[2rem] font-semibold leading-none text-[#1a1a1a]">{HOTEL_MEMBERSHIP_LABEL}</h1>
