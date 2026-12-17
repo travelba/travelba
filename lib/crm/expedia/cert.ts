@@ -564,8 +564,8 @@ export async function cancelItineraryByEmail(input: { itineraryId: string; email
 }
 
 /** Deux chambres, puis une annulation par lien. Le résumé ne contient pas les URL. */
-export async function runTwoRoomCycle(input: { customerIp: string; checkIn: string; checkOut: string }) {
-  const profile = EXPEDIA_PROFILES["616819"];
+export async function runTwoRoomCycle(input: { customerIp: string; checkIn: string; checkOut: string; profileId?: "616818" | "616819" }) {
+  const profile = EXPEDIA_PROFILES[input.profileId || "616819"];
   const shop = await shopProfilePrice({
     profile,
     checkIn: input.checkIn,
@@ -592,6 +592,10 @@ export async function runTwoRoomCycle(input: { customerIp: string; checkIn: stri
     ],
     shop.best?.text ? { total: shop.best.text, currency: shop.best.currency, checkIn: input.checkIn, checkOut: input.checkOut } : undefined,
   );
+  const reservation = redactExpedia({
+    ...payload,
+    payments: payload.payments.map((row) => ({ ...row, number: "****", security_code: "***" })),
+  });
   const booked = await callExpedia({ method: "POST", href: bookHref, body: payload, customerIp: input.customerIp, testHeader: "standard" });
   const bookedBody = booked.data && typeof booked.data === "object" ? (booked.data as Record<string, unknown>) : {};
   const itineraryId = typeof bookedBody.itinerary_id === "string" ? bookedBody.itinerary_id : null;
@@ -636,6 +640,7 @@ export async function runTwoRoomCycle(input: { customerIp: string; checkIn: stri
     liensAvant: links.length,
     liensApres: left,
     acomptes: expediaDepositFigures(current),
+    reservation,
     etapes,
   };
 }

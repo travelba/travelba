@@ -101,6 +101,10 @@ export type ClientCompareRate = {
   taxesCents: number | null;
   salesTaxCents?: number | null;
   dueAtPropertyCents: number | null;
+  dueAtPropertyLabel?: string | null;
+  payNowCents?: number | null;
+  payLaterCents?: number | null;
+  beds?: { label: string; hold?: string }[];
   cancellation: string;
   refundable: boolean;
   legalLines: string[];
@@ -327,8 +331,8 @@ function childAge(value: unknown) {
   return null;
 }
 
-export function parseStayRooms(value: unknown): HotelRoomOccupancy[] | null {
-  if (!Array.isArray(value) || value.length < 1 || value.length > HOTEL_MAX_ROOMS) return null;
+export function parseStayRooms(value: unknown, maxRooms = HOTEL_MAX_ROOMS): HotelRoomOccupancy[] | null {
+  if (!Array.isArray(value) || value.length < 1 || value.length > maxRooms) return null;
   const rooms: HotelRoomOccupancy[] = [];
   for (const row of value) {
     if (!row || typeof row !== "object") return null;
@@ -358,7 +362,8 @@ function parseSearchTarget(value: unknown): HotelSearchTarget | null {
 
 export function parseHotelSearchQuery(
   input: unknown,
-  today: string
+  today: string,
+  options?: { maxRooms?: number; party?: "le" | "open" }
 ): { ok: true; query: HotelSearchQuery; nights: number } | { ok: false; message: string } {
   const body = input && typeof input === "object" ? (input as Record<string, unknown>) : {};
   const destination = typeof body.destination === "string" ? body.destination.replace(/\s+/g, " ").trim() : "";
@@ -366,8 +371,8 @@ export function parseHotelSearchQuery(
   const checkIn = typeof body.checkIn === "string" ? body.checkIn.trim() : "";
   const checkOut = typeof body.checkOut === "string" ? body.checkOut.trim() : "";
   const rooms = Array.isArray(body.rooms)
-    ? parseStayRooms(body.rooms)
-    : parseStayRooms([{ adults: Number(body.adults), children: [] }]);
+    ? parseStayRooms(body.rooms, options?.maxRooms)
+    : parseStayRooms([{ adults: Number(body.adults), children: [] }], options?.maxRooms);
   if (destination.length < 2 || destination.length > 80) {
     return { ok: false, message: "Indiquez une destination ou un hôtel." };
   }
@@ -379,8 +384,12 @@ export function parseHotelSearchQuery(
   if (nights < 1) return { ok: false, message: "Le départ suit l’arrivée." };
   if (nights > 30) return { ok: false, message: "La recherche couvre trente nuits au plus." };
   if (!rooms) return { ok: false, message: "Indiquez les chambres, les adultes et l’âge de chaque enfant." };
-  const party = leRoomPartyOk(rooms);
-  if (!party.ok) return party;
+  if (options?.party !== "open") {
+    const party = leRoomPartyOk(rooms);
+    if (!party.ok) return party;
+  } else if (rooms.some((room) => room.children.some((child) => !Number.isInteger(child.age) || child.age < 0 || child.age > 17))) {
+    return { ok: false, message: "Indiquez l’âge de chaque enfant." };
+  }
   return { ok: true, query: { destination, city, checkIn, checkOut, rooms, target: parseSearchTarget(body.target) }, nights };
 }
 

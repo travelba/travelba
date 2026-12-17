@@ -13,7 +13,8 @@ export function ExpediaFacts({ facts, audience }: { facts: StayFacts; audience: 
           {value}
         </p>
       ))}
-      <p>{cardRuleSentence(facts.merchant)}</p>
+      {facts.taxes ? <p className="text-xs text-[#5c5348]">{facts.taxLegal}</p> : null}
+      <p>{cardRuleSentence(facts.merchant, audience)}</p>
       <p>
         <a className="underline" href={terms} target="_blank" rel="noreferrer">
           Conditions du fournisseur

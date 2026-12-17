@@ -44,16 +44,24 @@ function plain(value: unknown) {
 
 function checkInTextOf(row: Record<string, unknown>) {
   const checkin = record(row.checkin);
-  if (!checkin) return null;
-  const begin = plain(checkin.begin_time);
-  const instructions = plain(checkin.instructions);
-  const special = plain(checkin.special_instructions);
+  const checkout = record(row.checkout);
+  const fees = record(row.fees);
+  const policies = record(row.policies);
+  const begin = plain(checkin?.begin_time);
+  const end = plain(checkout?.time);
+  const instructions = plain(checkin?.instructions);
+  const special = plain(checkin?.special_instructions);
+  const mandatory = plain(fees?.mandatory);
+  const know = plain(policies?.know_before_you_go);
   const parts = [
     begin ? `Arrivée à partir de ${begin}.` : "",
+    end ? `Départ jusqu’à ${end}.` : "",
     instructions,
     special ? `Consigne : ${special}` : "",
+    mandatory ? `Frais de l’hôtel : ${mandatory}` : "",
+    know ? `À savoir : ${know}` : "",
   ].filter(Boolean);
-  const text = parts.join(" ").slice(0, 280);
+  const text = parts.join(" ").slice(0, 900);
   return text || null;
 }
 

@@ -42,7 +42,9 @@ export function ProviderRates({
           {rate.taxesCents != null ? (
             <p className="mt-2 text-xs text-[#0B192C]">Taxes et frais {money(rate.taxesCents, rate.currency)}</p>
           ) : null}
-          {rate.dueAtPropertyCents != null && rate.dueAtPropertyCents > 0 ? (
+          {rate.dueAtPropertyLabel ? (
+            <p className="mt-1 text-xs text-[#0B192C]">À régler à l’hôtel {rate.dueAtPropertyLabel}</p>
+          ) : rate.dueAtPropertyCents != null && rate.dueAtPropertyCents > 0 ? (
             <p className="mt-1 text-xs text-[#0B192C]">À régler à l’hôtel {money(rate.dueAtPropertyCents, rate.currency)}</p>
           ) : null}
           {rate.refundable ? null : (
@@ -66,17 +68,20 @@ export function ProviderRates({
               Réserver
             </button>
           ) : null}
-          {rate.label === "Expedia" ? (
+          {rate.label === "Expedia" || rate.label === "Partenaire" ? (
             <div className="mt-2">
               <ExpediaFacts
                 audience={audience}
                 facts={stayFacts({
-                  total: money(rate.sellCents, rate.currency),
+                  total: (rate.sellCents / 100).toFixed(2),
                   currency: rate.currency,
                   baseCents: rate.baseCents,
                   taxesCents: rate.taxesCents,
                   salesTaxCents: rate.salesTaxCents,
                   dueCents: rate.dueAtPropertyCents,
+                  dueLabel: rate.dueAtPropertyLabel,
+                  payNowCents: rate.payNowCents,
+                  payLaterCents: rate.payLaterCents,
                   bed: rate.bed,
                   checkIn: rate.checkIn,
                   packaged: rate.packaged,

@@ -80,8 +80,13 @@ export async function POST(request: Request) {
     }
     return NextResponse.json({ propertyId: GRAND_TRAFALGAR_ID, stay: "2027-01-15/2027-01-17", rows });
   }
-  if (action === "chambres") {
-    const cycle = await runTwoRoomCycle({ customerIp: ip, checkIn: "2027-01-15", checkOut: "2027-01-17" });
+  if (action === "chambres" || action === "tr6") {
+    const cycle = await runTwoRoomCycle({
+      customerIp: ip,
+      checkIn: "2027-01-15",
+      checkOut: "2027-01-17",
+      profileId: action === "tr6" ? "616818" : "616819",
+    });
     return NextResponse.json(cycle);
   }
   if (action === "book") {

@@ -126,6 +126,8 @@ Cycles rejoués le 2 décembre, e-mail `benjamin@travelba.fr`, puis annulés : 6
 
 Le 10 décembre 2026, sur test.ean.com seulement, puis annulés (DELETE 204) : 616818 `7841756852248` et 616819 `7475695931573` avec `additional_handling`, 616820 `7290232781443` et 616822 `7726388936365` sans cet objet. Le staging France ne renvoie pas `sales_tax` : la ligne « Taxe de vente » est prouvée par le test unitaire.
 
+Le 17 décembre 2026 : l’agence choisit affaires ou loisirs, et paiement à l’hôtel ou prépayé (616818, 616819, 616820). Les profils 616821 et 616822 sont refusés côté serveur. L’acceptation package et les conditions agents sont sur la réservation, pas sur la recherche. Le lit se choisit par le lien de contrôle de prix du groupe. L’historique est dans Dossiers. Le libellé agent est « Partenaire ». Le cycle deux chambres TR6 est journalisé à part.
+
 ## Étape chambre, 2 décembre 2026
 
 Benoît ouvrait un hôtel par son nom (`37 lodge la defense courbevoie|paris paris city centre`), pas par un numéro Little Emperors. La fiche ne chargeait alors pas Expedia. Le tarif de la carte (« Séjour ») était coché alors qu’il n’avait ni identifiant ni jeton : radio et « Suivant » restaient gris. Le bandeau téléphone n’y est pour rien. Une page déjà ouverte avant ce correctif garde l’ancien JavaScript jusqu’au rechargement.

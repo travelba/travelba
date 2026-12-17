@@ -881,7 +881,7 @@ export function HotelSearch({
         )}
         {sheet ? null : (
           <p className="px-1 pt-2 text-xs h-muted">
-            Carte personnelle : authentification 3DS / DSP2 avant le débit. Les instructions d’arrivée et le dossier figurent sur la confirmation, avec reservations@travelba.fr.
+            L’hôtel débite la carte à l’arrivée ou au départ. Pour un tarif non remboursable, le débit peut intervenir peu après la réservation. Les instructions d’arrivée et le dossier figurent sur la confirmation, avec reservations@travelba.fr.
           </p>
         )}
         {note && !sheet ? <p className="px-1 pt-2 text-sm h-gold">{note}</p> : null}

@@ -1,3 +1,4 @@
+import { formatMoney } from "@/lib/crm/money";
 import { EXPEDIA_CUSTOMER_TERMS_URL, EXPEDIA_TAX_LEGAL_FR } from "./legal";
 
 export type StayMerchant = "property" | "supplier" | "unknown";
@@ -10,7 +11,10 @@ export type StayFacts = {
   salesTax: string | null;
   partner: string;
   due: string;
+  payNow: string;
+  payLater: string;
   deposit: string;
+  taxLegal: string;
   bed: string;
   checkIn: string;
   packaged: boolean;
@@ -31,6 +35,9 @@ export function stayFacts(input: {
   taxesCents?: number | null;
   salesTaxCents?: number | null;
   dueCents?: number | null;
+  dueLabel?: string | null;
+  payNowCents?: number | null;
+  payLaterCents?: number | null;
   bed?: string | null;
   checkIn?: string | null;
   packaged?: boolean;
@@ -40,7 +47,9 @@ export function stayFacts(input: {
   const currency = input.currency || "EUR";
   const packaged = Boolean(input.packaged);
   const taxes = input.taxesCents != null ? money(input.taxesCents, currency) : "";
-  const due = input.dueCents != null && input.dueCents > 0 ? money(input.dueCents, currency) : "";
+  const due = input.dueLabel?.trim() || (input.dueCents != null && input.dueCents > 0 ? money(input.dueCents, currency) : "");
+  const payNow = input.payNowCents != null ? money(input.payNowCents, currency) : "";
+  const payLater = input.payLaterCents != null ? money(input.payLaterCents, currency) : "";
   return {
     total: input.total,
     currency,
@@ -49,6 +58,9 @@ export function stayFacts(input: {
     salesTax: input.salesTaxCents != null ? money(input.salesTaxCents, currency) : null,
     partner: due || "Aucun frais partenaire en plus du total.",
     due: due || "Aucun frais à régler sur place.",
+    payNow: payNow || (input.merchant === "property" ? "Rien n’est débité maintenant." : ""),
+    payLater: payLater || "",
+    taxLegal: EXPEDIA_TAX_LEGAL_FR,
     deposit: "Aucun acompte indiqué par le fournisseur.",
     bed: input.bed?.trim() || "Non communiqué. Le type de lit n’est pas garanti.",
     checkIn: input.checkIn?.trim() || "Les instructions d’arrivée sont celles communiquées par l’hôtel.",
@@ -58,25 +70,32 @@ export function stayFacts(input: {
   };
 }
 
-export function chargeSentence(merchant: StayMerchant) {
+export function chargeSentence(merchant: StayMerchant, refundable = true) {
   if (merchant === "supplier") return "Le montant est prélevé à la confirmation. Le paiement est traité par Expedia.";
-  return "Le paiement sera pris par l’hôtel, à l’arrivée ou plus tôt s’il l’indique.";
+  if (!refundable) return "Tarif non remboursable. L’hôtel peut débiter la carte peu après la réservation.";
+  return "L’hôtel débite la carte à l’arrivée ou au départ.";
 }
 
-export function cardRuleSentence(merchant: StayMerchant) {
+export function cardRuleSentence(merchant: StayMerchant, audience: "client" | "agent" = "client") {
+  if (audience === "agent") {
+    if (merchant === "supplier") return "Le montant est prélevé à la confirmation. Le paiement est traité par le partenaire.";
+    return "La réservation est garantie. L’hôtel débitera la carte.";
+  }
   if (merchant === "supplier") {
     return "Expedia est le marchand. La carte suit ses règles : authentification 3DS / DSP2 lorsque la banque la demande.";
   }
-  return "L’hôtel est le marchand. La carte est présentée à l’hôtel. Authentification 3DS / DSP2 lorsque la banque la demande.";
+  return "L’hôtel débite la carte à l’arrivée ou au départ. Pour un tarif non remboursable, le débit peut intervenir peu après la réservation.";
 }
 
 export function factRows(facts: StayFacts): Array<[string, string]> {
   const rows: Array<[string, string]> = [
-    ["Total TTC", `${facts.total} ${facts.currency}`.trim()],
+    ["Total TTC", Number.isFinite(Number(facts.total)) ? formatMoney(Number(facts.total), facts.currency || "EUR") : `${facts.total} ${facts.currency}`.trim()],
     ["Prix de base", facts.base],
     ["Taxes et frais", facts.taxes],
   ];
   if (facts.salesTax) rows.push(["Taxe de vente", facts.salesTax]);
+  if (facts.payNow) rows.push(["Payé maintenant", facts.payNow]);
+  if (facts.payLater) rows.push(["Payé plus tard", facts.payLater]);
   rows.push(
     ["Frais partenaire", facts.partner],
     ["À régler sur place", facts.due],

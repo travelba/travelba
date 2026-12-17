@@ -74,6 +74,7 @@ type PricedOccupancy = {
   taxCents: number | null;
   salesTaxCents: number | null;
   dueCents: number | null;
+  dueLabel: string | null;
   strikeCents: number | null;
 };
 
@@ -95,6 +96,7 @@ function priceOccupancy(pricing: Record<string, unknown>, roomCount: number): Pr
     taxCents: taxFromNights != null ? taxFromNights : taxFromTotals,
     salesTaxCents,
     dueCents: dueAtPropertyCents(pricing, roomCount),
+    dueLabel: dueLabelOf(pricing, roomCount),
     strikeCents: strike ? strike.cents * roomCount : null,
   };
 }
@@ -118,6 +120,7 @@ function sumOccupancies(
   }
   if (!parts.length) return null;
   const currency = parts[0].currency;
+  const dueLabel = parts.map((part) => part.dueLabel).filter(Boolean).join(" · ") || null;
   if (parts.some((part) => part.currency !== currency)) return null;
   return {
     cents: parts.reduce((sum, part) => sum + part.cents, 0),
@@ -127,6 +130,7 @@ function sumOccupancies(
     taxCents: sumCents(parts.map((part) => part.taxCents)),
     salesTaxCents: sumCents(parts.map((part) => part.salesTaxCents)),
     dueCents: sumCents(parts.map((part) => part.dueCents)),
+    dueLabel,
     strikeCents: sumCents(parts.map((part) => part.strikeCents)),
   };
 }
@@ -197,15 +201,43 @@ function priceCheckHref(rate: Record<string, unknown>): string | null {
   return null;
 }
 
-function bedOf(rate: Record<string, unknown>) {
+function bedChoices(rate: Record<string, unknown>): { label: string; priceCheck: string }[] {
   const groups = rate.bed_groups;
   const list = Array.isArray(groups) ? groups : groups && typeof groups === "object" ? Object.values(groups) : [];
+  const choices: { label: string; priceCheck: string }[] = [];
   for (const group of list) {
     const row = record(group);
     const description = typeof row?.description === "string" ? row.description.replace(/\s+/g, " ").trim() : "";
-    if (description) return description.slice(0, 80);
+    const links = record(row?.links);
+    const node = record(links?.price_check);
+    const href = typeof node?.href === "string" ? node.href : "";
+    if (!description && !href) continue;
+    choices.push({ label: (description || "Lit au choix").slice(0, 80), priceCheck: href });
   }
-  return "";
+  return choices.slice(0, 6);
+}
+
+function bedOf(rate: Record<string, unknown>) {
+  const first = bedChoices(rate)[0];
+  return first?.label || "";
+}
+
+function dueLabelOf(pricing: Record<string, unknown>, rooms: number): string | null {
+  const fees = record(pricing.fees);
+  if (!fees) return null;
+  const parts: string[] = [];
+  for (const key of ["mandatory_tax", "mandatory_fee", "resort_fee"]) {
+    const bag = record(fees[key]);
+    const request = record(bag?.request_currency);
+    const local = record(bag?.billable_currency);
+    const requestText = typeof request?.value === "string" ? `${request.value} ${typeof request.currency === "string" ? request.currency : ""}`.trim() : "";
+    const localText = typeof local?.value === "string" ? `${local.value} ${typeof local.currency === "string" ? local.currency : ""}`.trim() : "";
+    if (localText && requestText && localText !== requestText) parts.push(`${localText} (${requestText})`);
+    else if (requestText) parts.push(requestText);
+    else if (localText) parts.push(localText);
+  }
+  if (!parts.length) return null;
+  return rooms > 1 ? `${parts.join(" · ")} × ${rooms}` : parts.join(" · ");
 }
 
 function packagedOf(rate: Record<string, unknown>) {
@@ -268,10 +300,11 @@ export function normalizeExpediaProperty(input: {
   const payLater = merchant === "property" ? picked.price.cents + (due || 0) : due || 0;
   const rateId = typeof picked.rate.id === "string" ? picked.rate.id : "";
   const priceCheck = priceCheckHref(picked.rate);
+  const beds = bedChoices(picked.rate);
   return {
     provider: "expedia",
     providerHotelId: propertyId,
-    providerRateToken: { propertyId, rateId, priceCheck },
+    providerRateToken: { propertyId, rateId, priceCheck, beds },
     hotel: {
       name,
       city: content?.city || "",
@@ -280,7 +313,7 @@ export function normalizeExpediaProperty(input: {
       coords: content?.lat != null && content?.lng != null ? { lat: content.lat, lng: content.lng } : null,
       address: content?.address || null,
     },
-    room: { label: picked.roomName, bed: bedOf(picked.rate), images: content?.image ? [content.image] : [] },
+    room: { label: picked.roomName, bed: bedOf(picked.rate), beds, images: content?.image ? [content.image] : [] },
     packaged: packagedOf(picked.rate),
     currency: picked.price.currency,
     price: {
@@ -291,6 +324,7 @@ export function normalizeExpediaProperty(input: {
       taxesAndServiceFeesCents: picked.price.taxCents,
       salesTaxCents: picked.price.salesTaxCents,
       dueAtPropertyCents: due,
+      dueAtPropertyLabel: picked.price.dueLabel,
       strikethroughCents: picked.price.strikeCents,
       payNowCents: payNow,
       payLaterCents: payLater,

@@ -5,12 +5,10 @@ import { loadExpediaConfig } from "@/lib/crm/expedia/config";
 import { deliverExpediaConfirmation, expediaConfirmationRecipient, planExpediaConfirmation } from "@/lib/crm/expedia/confirmation-mail";
 import { confirmationHtml, expediaGuestPhone, stayFacts } from "@/lib/crm/expedia/facts";
 import { expediaTestRecipient, readExpediaHold, signExpediaHold } from "@/lib/crm/expedia/hold";
-import { expediaProfile, type ExpediaProfileId } from "@/lib/crm/expedia/profiles";
+import { agentMayBook, expediaProfile } from "@/lib/crm/expedia/profiles";
 
 export const runtime = "nodejs";
 export const maxDuration = 60;
-
-const PROFILES = new Set<ExpediaProfileId>(["616818", "616819", "616820", "616821", "616822"]);
 
 function customerIp(request: Request) {
   const forwarded = request.headers.get("x-forwarded-for") || request.headers.get("x-real-ip") || "";
@@ -56,7 +54,12 @@ export async function POST(request: Request) {
   const given = body && typeof body === "object" ? String((body as { prenom?: string }).prenom || "").trim() : "";
   const family = body && typeof body === "object" ? String((body as { nom?: string }).nom || "").trim() : "";
   if (given.length < 2 || family.length < 2) return jsonError("Indiquez le prénom et le nom du voyageur.", 400);
-  const profileId = (PROFILES.has(hold.profileId) ? hold.profileId : "616819") as ExpediaProfileId;
+  if (!agentMayBook(hold.profileId)) {
+    return jsonError("Ce profil est réservé au site et à l’application. L’agence ne réserve pas dessus.", 403);
+  }
+  const accepted = body && typeof body === "object" && (body as { conditionsAgents?: unknown }).conditionsAgents === true;
+  if (!accepted) return jsonError("Acceptez les conditions agents avant de réserver.", 400);
+  const profileId = hold.profileId;
   const profile = expediaProfile(profileId);
   const typed = body && typeof body === "object" ? String((body as { email?: string }).email || "") : "";
   const email = expediaConfirmationRecipient(typed, auth.user.email || "");
@@ -122,6 +125,21 @@ export async function POST(request: Request) {
     checkOut: hold.checkOut,
     itineraryId: booked.itineraryId,
   });
+  const dossierRef = body && typeof body === "object" ? String((body as { dossier?: string }).dossier || "").trim() : "";
+  let transport: { reference: string; euros: number } | null = null;
+  if (/^TB-\d{4}-\d{4}$/.test(dossierRef)) {
+    const found = await auth.supabase.from("crm_bookings").select("id").eq("reference", dossierRef).maybeSingle();
+    const bookingId = found.data && typeof found.data === "object" ? String((found.data as { id?: string }).id || "") : "";
+    if (bookingId) {
+      const items = await auth.supabase.from("crm_booking_items").select("kind, amount").eq("booking_id", bookingId);
+      const kinds = new Set(["flight", "rail", "transfer", "car"]);
+      const euros = ((items.data || []) as Array<{ kind?: string; amount?: number }>).reduce((sum, item) => {
+        const amount = Number(item.amount);
+        return item.kind && kinds.has(item.kind) && Number.isFinite(amount) ? sum + amount : sum;
+      }, 0);
+      transport = { reference: dossierRef, euros };
+    }
+  }
   const mail = await deliverExpediaConfirmation({
     plan: planExpediaConfirmation({ travellerEmail: email, accountEmail: auth.user.email || "" }),
     subject: `Confirmation de test — ${hold.hotel} — ${booked.itineraryId}`,
@@ -141,5 +159,8 @@ export async function POST(request: Request) {
     emailMotif: mail.motif,
     annuler: cancel,
     voucherHtml: html,
+    dossier: transport?.reference || null,
+    transportEuros: transport?.euros ?? null,
+    totalAvecTransport: transport ? Number(hold.total) + transport.euros : null,
   });
 }

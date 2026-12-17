@@ -115,6 +115,23 @@ export function expediaProfile(id: ExpediaProfileId): ExpediaProfile {
   return EXPEDIA_PROFILES[id];
 }
 
+export type AgentTripPurpose = "affaires" | "loisirs";
+export type AgentPaymentChoice = "hotel" | "prepaye";
+
+/** Affaires + hôtel = 616818, loisirs + hôtel = 616819, prépayé ou package = 616820. */
+export function agentDeskProfile(input: { purpose: AgentTripPurpose; payment: AgentPaymentChoice; packaged: boolean }): ExpediaProfile {
+  if (input.packaged || input.payment === "prepaye") {
+    const profile = EXPEDIA_PROFILES["616820"];
+    return { ...profile, salesEnvironment: input.packaged ? "hotel_package" : "hotel_only" };
+  }
+  return input.purpose === "affaires" ? EXPEDIA_PROFILES["616818"] : EXPEDIA_PROFILES["616819"];
+}
+
+/** L’agence ne réserve jamais sur les profils site ou application. */
+export function agentMayBook(id: string): id is ExpediaProfileId {
+  return id === "616818" || id === "616819" || id === "616820";
+}
+
 /** Profil de la barre Hôtels. Le canal mobile B2C bascule 616822 sur mobile_web. */
 export function profileForSearch(input: { audience: "client" | "agent"; mobile: boolean }): ExpediaProfile {
   if (input.audience === "agent") return EXPEDIA_PROFILES["616819"];

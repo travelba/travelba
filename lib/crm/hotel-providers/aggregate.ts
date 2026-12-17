@@ -46,7 +46,7 @@ function membreRate(stay: PricedStay, nights: number, audience: "client" | "agen
 
 function supplierLabel(rate: NormalizedRate, audience: "client" | "agent") {
   if (rate.provider === "ratehawk") return audience === "agent" ? "RateHawk" : "Tarif partenaire";
-  return "Expedia";
+  return audience === "agent" ? "Partenaire" : "Expedia";
 }
 
 function autreRate(rate: NormalizedRate, nights: number, audience: "client" | "agent"): AgentCompareRate {
@@ -65,6 +65,10 @@ function autreRate(rate: NormalizedRate, nights: number, audience: "client" | "a
     taxesCents: rate.price.taxesAndServiceFeesCents,
     salesTaxCents: rate.price.salesTaxCents ?? null,
     dueAtPropertyCents: rate.price.dueAtPropertyCents,
+    dueAtPropertyLabel: rate.price.dueAtPropertyLabel || null,
+    payNowCents: rate.price.payNowCents,
+    payLaterCents: rate.price.payLaterCents,
+    beds: (rate.room.beds || []).map((bed) => ({ label: bed.label })),
     cancellation: rate.cancellation.text,
     refundable: rate.cancellation.refundable,
     legalLines: rate.legalLines,
@@ -227,6 +231,9 @@ export function clientCompares(rates: AgentCompareRate[]): ClientCompareRate[] {
     taxesCents: rate.taxesCents,
     salesTaxCents: rate.salesTaxCents ?? null,
     dueAtPropertyCents: rate.dueAtPropertyCents,
+    dueAtPropertyLabel: rate.dueAtPropertyLabel,
+    payNowCents: rate.payNowCents,
+    payLaterCents: rate.payLaterCents,
     bed: rate.bed,
     checkIn: rate.checkIn,
     baseCents: rate.baseCents,

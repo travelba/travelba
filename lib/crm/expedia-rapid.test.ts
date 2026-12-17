@@ -7,7 +7,7 @@ import { decimalStringToCents } from "./expedia/money";
 import { normalizeExpediaProperty } from "./expedia/normalize";
 import { expediaFailureCode, expediaFailureText, ExpediaError } from "./expedia/client";
 import { chunkPropertyIds, EXPEDIA_PROPERTY_BATCH } from "./expedia/search";
-import { applyExpediaProfile, EXPEDIA_PROFILES, profileForSearch } from "./expedia/profiles";
+import { agentDeskProfile, agentMayBook, applyExpediaProfile, EXPEDIA_PROFILES, profileForSearch } from "./expedia/profiles";
 import { redactExpedia } from "./expedia/redact";
 import { eanAuthorization, eanSignature } from "./expedia/signature";
 
@@ -98,6 +98,13 @@ test("les cinq profils Expedia posent les paramètres du mail", () => {
   assert.equal(EXPEDIA_PROFILES["616822"].paymentType, "customer_card");
   assert.equal(EXPEDIA_PROFILES["616822"].pending, null);
   assert.equal(profileForSearch({ audience: "client", mobile: true }).salesChannel, "mobile_web");
+  assert.equal(agentDeskProfile({ purpose: "affaires", payment: "hotel", packaged: false }).id, "616818");
+  assert.equal(agentDeskProfile({ purpose: "loisirs", payment: "hotel", packaged: false }).id, "616819");
+  assert.equal(agentDeskProfile({ purpose: "loisirs", payment: "prepaye", packaged: false }).id, "616820");
+  assert.equal(agentDeskProfile({ purpose: "affaires", payment: "hotel", packaged: true }).salesEnvironment, "hotel_package");
+  assert.equal(agentMayBook("616821"), false);
+  assert.equal(agentMayBook("616822"), false);
+  assert.equal(agentMayBook("616819"), true);
   assert.equal(EXPEDIA_PROFILES["616818"].paymentType, "virtual_card");
   assert.equal(EXPEDIA_PROFILES["616821"].paymentType, "customer_card");
   const pan = ["4111", "1111", "1111", "1111"].join("");

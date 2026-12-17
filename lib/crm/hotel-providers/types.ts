@@ -44,6 +44,8 @@ export type NormalizedMoney = {
   /** Présent seulement si le nightly contient des lignes `sales_tax`. */
   salesTaxCents?: number | null;
   dueAtPropertyCents: number | null;
+  /** Frais à l’hôtel : devise locale et devise de la demande, telles que l’API les donne. */
+  dueAtPropertyLabel?: string | null;
   strikethroughCents: number | null;
   payNowCents: number;
   payLaterCents: number;
@@ -75,7 +77,7 @@ export type NormalizedRate = {
     coords?: LatLng | null;
     address?: string | null;
   };
-  room: { label: string; images?: string[]; bed?: string };
+  room: { label: string; images?: string[]; bed?: string; beds?: { label: string; priceCheck: string }[] };
   /** Tarif package : un seul prix, le détail de l’hôtel n’est pas séparé. */
   packaged?: boolean;
   currency: string;

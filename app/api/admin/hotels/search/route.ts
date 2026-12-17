@@ -5,7 +5,7 @@ import { expediaFailureCode, expediaFailureText } from "@/lib/crm/expedia/client
 import { expediaSearchEnabled, loadExpediaConfig, resolveExpediaSalesChannel, safeExpediaConfig } from "@/lib/crm/expedia/config";
 import { signExpediaHold } from "@/lib/crm/expedia/hold";
 import { searchPlace } from "@/lib/crm/expedia/places";
-import { profileForSearch } from "@/lib/crm/expedia/profiles";
+import { agentDeskProfile, type AgentPaymentChoice, type AgentTripPurpose } from "@/lib/crm/expedia/profiles";
 import { EXPEDIA_SEARCH_BUDGET_MS, prefetchExpediaRegion, searchExpediaRates } from "@/lib/crm/expedia/search";
 import { foldProviderRates, type AgentCompareRate } from "@/lib/crm/hotel-providers/aggregate";
 import { hotelNameScore } from "@/lib/crm/hotel-providers/matching";
@@ -32,11 +32,12 @@ function attachExpediaHold(
   hotelName: string,
   checkIn: string,
   checkOut: string,
-  rates: NormalizedRate[]
+  rates: NormalizedRate[],
+  profile: ReturnType<typeof agentDeskProfile>
 ): AgentCompareRate {
   if (compare.provider !== "expedia" || !compare.providerHotelId) return compare;
   const rate = rates.find((item) => item.providerHotelId === compare.providerHotelId);
-  const token = rate?.providerRateToken as { priceCheck?: string | null } | null;
+  const token = rate?.providerRateToken as { priceCheck?: string | null; beds?: { label: string; priceCheck: string }[] } | null;
   const priceCheck = token?.priceCheck || "";
   if (!priceCheck) return compare;
   let secret = "";
@@ -45,24 +46,24 @@ function attachExpediaHold(
   } catch {
     return compare;
   }
-  const profile = profileForSearch({ audience: "agent", mobile: false });
-  const hold = signExpediaHold(
-    {
-      kind: "book",
-      priceCheck,
-      profileId: profile.id,
-      hotel: hotelName,
-      room: rate?.room.label || "",
-      total: (compare.sellCents / 100).toFixed(2),
-      currency: compare.currency,
-      checkIn,
-      checkOut,
-      cancellation: compare.cancellation,
-    },
-    secret
-  );
+  const payload = {
+    kind: "book" as const,
+    profileId: profile.id,
+    hotel: hotelName,
+    room: rate?.room.label || "",
+    total: (compare.sellCents / 100).toFixed(2),
+    currency: compare.currency,
+    checkIn,
+    checkOut,
+    cancellation: compare.cancellation,
+  };
+  const hold = signExpediaHold({ ...payload, priceCheck }, secret);
   if (!hold) return compare;
-  return { ...compare, hold, bookable: true };
+  const beds = (token?.beds || []).slice(0, 6).map((bed) => ({
+    label: bed.label,
+    hold: bed.priceCheck ? signExpediaHold({ ...payload, priceCheck: bed.priceCheck, room: bed.label }, secret) || undefined : undefined,
+  }));
+  return { ...compare, hold, bookable: true, beds };
 }
 
 function catalogCity(destination: string, city: string) {
@@ -119,8 +120,12 @@ export async function POST(request: Request) {
   const auth = await requireStaff();
   if (auth instanceof NextResponse) return auth;
   const body = await request.json().catch(() => null);
-  const parsed = parseHotelSearchQuery(body, parisTodayIso());
+  const parsed = parseHotelSearchQuery(body, parisTodayIso(), { maxRooms: 8, party: "open" });
   if (!parsed.ok) return jsonError(parsed.message, 400);
+  const raw = body && typeof body === "object" ? (body as { purpose?: unknown; payment?: unknown; includePackage?: unknown }) : {};
+  const purpose: AgentTripPurpose = raw.purpose === "affaires" ? "affaires" : "loisirs";
+  const payment: AgentPaymentChoice = raw.payment === "prepaye" ? "prepaye" : "hotel";
+  const deskProfile = agentDeskProfile({ purpose, payment, packaged: raw.includePackage === true });
   const expediaOn = expediaSearchEnabled();
   const place = searchPlace(parsed.query.destination, parsed.query.city);
   const catalogCoords = place.coords;
@@ -195,6 +200,7 @@ export async function POST(request: Request) {
         expediaRates = await deadline(
           searchExpediaRates({
             ...stay,
+            profile: deskProfile,
             city: place.city || stay.city,
             salesChannel,
             customerIp: ip,
@@ -245,7 +251,7 @@ export async function POST(request: Request) {
     const update = folded.updates.find((item) => item.hotelKey === row.hotelKey);
     const created = folded.created.find((item) => item.stay.hotelKey === row.hotelKey);
     const compares = [...(update?.compares || created?.compares || [memberRate(row, parsed.nights)])]
-      .map((compare) => attachExpediaHold(compare, row.hotelName, stay.checkIn, stay.checkOut, expediaRates))
+      .map((compare) => attachExpediaHold(compare, row.hotelName, stay.checkIn, stay.checkOut, expediaRates, deskProfile))
       .sort((left, right) => left.sellCents - right.sellCents);
     return {
       hotelKey: row.hotelKey,

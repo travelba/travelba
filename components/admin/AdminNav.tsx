@@ -210,7 +210,7 @@ export function AdminNav({
           </span>
         </Link>
         {narrow ? null : <div className="mt-5">{newBooking}</div>}
-        <div className="mt-5 min-h-0 flex-1 overflow-y-auto pr-1">
+        <div className="mt-5 min-h-0 flex-1 overflow-y-auto pr-1 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
           <Suspense
             fallback={
               <SidebarGroups
@@ -264,7 +264,7 @@ export function AdminNav({
                 <UserMenu name={staffName} role={staffRole} onSignOut={signOut} />
               </div>
             </header>
-            <main className={`min-w-0 max-w-full px-4 pt-6 sm:px-6 sm:pt-8 lg:px-8 lg:pb-8 lg:pt-8 ${narrow ? "pb-8" : "pb-[calc(5rem+env(safe-area-inset-bottom))]"}`}>
+            <main className={`min-w-0 max-w-full scroll-pt-24 px-4 pt-6 sm:px-6 sm:pt-8 lg:px-8 lg:pb-8 lg:pt-8 ${narrow ? "pb-8" : "pb-[calc(5rem+env(safe-area-inset-bottom))]"}`}>
               {children}
             </main>
           </div>
