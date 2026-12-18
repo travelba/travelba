@@ -80,20 +80,28 @@ function render(props: Record<string, unknown>) {
   );
 }
 
-test("le fil ouvert sur téléphone a Fermer et Réduire, le bureau garde sa croix", async () => {
+test("le fil ouvert sur téléphone a Retour et Fermer au-dessus du chrome, le bureau garde sa croix", async () => {
   const html = await render({
     initialPanelOpen: true,
     initialTabs: [{ key: "+33601020304", expanded: true }],
   });
   assert.match(html, /aria-label="Discussion avec Camille Martin"/);
+  assert.match(html, /data-dock-sheet="conversation"/);
+  const at = html.indexOf('data-dock-sheet="conversation"');
+  const sheet = html.slice(at, at + 500);
+  assert.match(sheet, /z-\[70\]/);
+  assert.doesNotMatch(sheet, /\bz-40\b/);
   assert.match(html, /aria-label="Retour"/);
-  assert.match(html, /aria-label="Réduire Camille Martin"/);
+  assert.match(html, />Retour</);
   assert.match(html, /aria-label="Fermer Camille Martin"/);
+  assert.doesNotMatch(html, /aria-label="Réduire Camille Martin"/);
   assert.match(html, /h-11 w-11/);
+  assert.match(html, /min-h-11 w-full/);
   assert.match(html, /safe-area-inset-top/);
   assert.match(html, /safe-area-inset-bottom/);
   assert.match(html, /lg:hidden/);
   assert.match(html, /Rendre au Concierge/);
+  assert.match(html, /Camille Martin/);
   assert.match(html, /px-1 text-xs text-white\/70/);
   assert.doesNotMatch(html, /max-h-\[70vh\]/);
   assert.match(html, />Replier</);
@@ -103,7 +111,9 @@ test("la liste téléphone est une feuille plein écran avec Fermer", async () =
   const html = await render({ initialDrawer: true });
   assert.match(html, /aria-label="Discussions WhatsApp"/);
   assert.match(html, /aria-label="Fermer les discussions"/);
+  assert.match(html, /data-dock-sheet="list"/);
   assert.match(html, /role="dialog"/);
+  assert.match(html, /z-\[70\]/);
   assert.match(html, /h-11 w-11/);
   assert.match(html, /safe-area-inset-top/);
   assert.doesNotMatch(html, /w-\[min\(100%,22rem\)\]/);

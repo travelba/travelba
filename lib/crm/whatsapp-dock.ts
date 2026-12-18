@@ -123,6 +123,19 @@ export function collapseDockTab(tabs: DockTab[], key: string) {
   return tabs.map((tab) => (tab.key === key ? { ...tab, expanded: false } : tab));
 }
 
+/**
+ * Retour téléphone : le fil se replie et la liste revient.
+ * Fermer retire le fil et laisse la page (la bulle).
+ * La feuille est en z-[70], au-dessus de l’en-tête (z-50), de la barre (z-50) et de la recherche (z-60).
+ */
+export function dockConversationBack(tabs: DockTab[], key: string) {
+  return { tabs: collapseDockTab(tabs, key), drawer: true };
+}
+
+export function dockConversationClose(tabs: DockTab[], key: string) {
+  return { tabs: closeDockTab(tabs, key), drawer: false };
+}
+
 /** L’onglet déplié reste visible. Les autres passent dans le menu. */
 export function splitDockTabs(tabs: DockTab[], max = DOCK_TAB_LIMIT) {
   if (tabs.length <= max) return { visible: tabs, overflow: [] as DockTab[] };

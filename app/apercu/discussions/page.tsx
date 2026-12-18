@@ -134,7 +134,7 @@ export default async function DiscussionsPreviewPage({
       <div className="lg:pl-72">
         <div className="flex min-w-0 items-stretch">
           <div className="min-w-0 flex-1">
-            <header className="sticky top-0 z-40 bg-[#0B192C] pt-[env(safe-area-inset-top)] text-white lg:hidden">
+            <header className="sticky top-0 z-50 bg-[#0B192C] pt-[env(safe-area-inset-top)] text-white lg:hidden">
               <div className="flex h-14 items-center justify-between gap-2 px-3">
                 <p className="truncate text-sm font-semibold">Réservations</p>
                 <button type="button" aria-label="Rechercher" className="inline-flex h-11 w-11 items-center justify-center rounded-lg">

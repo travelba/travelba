@@ -17,6 +17,8 @@ import {
   closeDockTab,
   collapseDockTab,
   defaultBubblePosition,
+  dockConversationBack,
+  dockConversationClose,
   DOCK_MOBILE_MQ,
   DOCK_STORAGE_KEY,
   dockInitials,
@@ -272,10 +274,7 @@ export function WhatsappDock({
   const unread = threads.reduce((sum, thread) => sum + thread.unread, 0);
   const chatFrame = useVisualFrame(Boolean(expanded));
   const listFrame = useVisualFrame(drawer);
-  const chatSwipe = useSwipeDown(() => {
-    const key = expandedKeyRef.current;
-    if (key) setTabs((current) => closeDockTab(current, key));
-  });
+  const chatSwipe = useSwipeDown(() => backToList());
   const listSwipe = useSwipeDown(() => setDrawer(false));
 
   useEffect(() => {
@@ -299,7 +298,8 @@ export function WhatsappDock({
       if (!key && !drawerRef.current) return;
       event.preventDefault();
       if (key) {
-        setTabsRef.current((current) => closeDockTab(current, key));
+        setTabsRef.current((current) => dockConversationBack(current, key).tabs);
+        setDrawer(true);
         return;
       }
       setDrawer(false);
@@ -336,14 +336,25 @@ export function WhatsappDock({
     if (live) void loadThread(key);
   }
 
+  function backToList() {
+    const key = expandedKeyRef.current;
+    if (!key) return;
+    setTabs((current) => dockConversationBack(current, key).tabs);
+    setDrawer(true);
+  }
+
   function closeExpanded() {
-    if (!expanded) return;
-    setTabs((current) => closeDockTab(current, expanded.key));
+    const key = expandedKeyRef.current;
+    if (!key) return;
+    const next = dockConversationClose(tabsRef.current, key);
+    setTabs(next.tabs);
+    setDrawer(next.drawer);
   }
 
   function minimiseExpanded() {
-    if (!expanded) return;
-    setTabs((current) => collapseDockTab(current, expanded.key));
+    const key = expandedKeyRef.current;
+    if (!key) return;
+    setTabs((current) => collapseDockTab(current, key));
   }
 
   function choose(key: string) {
@@ -418,8 +429,8 @@ export function WhatsappDock({
 
   const panel = (
     <section className="flex h-full min-h-0 flex-col bg-white" aria-label="Discussions WhatsApp">
-      <header className="flex items-center justify-between gap-2 border-b border-[var(--border)] bg-[#0B192C] px-3 py-3 text-white max-lg:px-2 max-lg:py-1">
-        <p className="min-w-0 flex-1 truncate text-sm font-medium">Discussions</p>
+      <header className="flex items-center justify-between gap-2 border-b border-[var(--border)] bg-[#0B192C] px-3 py-3 text-white max-lg:min-h-14 max-lg:px-2 max-lg:py-2">
+        <p className="min-w-0 flex-1 truncate px-1 text-sm font-medium max-lg:text-base max-lg:font-semibold">Discussions</p>
         <button type="button" className="text-xs text-[#C5A880] max-lg:hidden" onClick={() => { setPanelOpen(false); setDrawer(false); }}>
           Replier
         </button>
@@ -501,7 +512,8 @@ export function WhatsappDock({
           role="dialog"
           aria-modal="true"
           aria-label="Discussions WhatsApp"
-          className={`fixed inset-x-0 z-40 flex flex-col overflow-hidden bg-white lg:hidden ${listFrame.height ? "" : "h-dvh"}`}
+          data-dock-sheet="list"
+          className={`${mobileSheetFrame} bg-white ${listFrame.height ? "" : "h-dvh"}`}
           style={mobileSheetStyle(listFrame, listSwipe.offset)}
           onPointerDown={(event) => {
             const bounds = event.currentTarget.getBoundingClientRect();
@@ -589,7 +601,8 @@ export function WhatsappDock({
           role="dialog"
           aria-modal="true"
           aria-label={`Discussion avec ${dockLabel(expandedThread)}`}
-          className={`fixed inset-x-0 z-40 flex flex-col overflow-hidden bg-[#efe7da] lg:hidden ${chatFrame.height ? "" : "h-dvh"}`}
+          data-dock-sheet="conversation"
+          className={`${mobileSheetFrame} bg-[#efe7da] ${chatFrame.height ? "" : "h-dvh"}`}
           style={mobileSheetStyle(chatFrame, chatSwipe.offset)}
         >
           <ChatPane
@@ -605,6 +618,7 @@ export function WhatsappDock({
             busy={busy}
             swipe={chatSwipe.binds}
             onClose={closeExpanded}
+            onBack={backToList}
             onMinimise={minimiseExpanded}
             onDraft={setDraft}
             onTemplate={setTemplate}
@@ -621,6 +635,7 @@ function ChatPane({
   sheet = false,
   swipe,
   onClose,
+  onBack,
   onMinimise,
   thread,
   messages,
@@ -639,6 +654,8 @@ function ChatPane({
   sheet?: boolean;
   swipe?: SwipeBinds;
   onClose?: () => void;
+  /** Replie le fil et rouvre la liste. Les liens, eux, appellent onMinimise pour laisser la page. */
+  onBack?: () => void;
   onMinimise?: () => void;
   thread: InboxThread;
   messages: InboxMessage[];
@@ -711,30 +728,33 @@ function ChatPane({
             <span className="h-1 w-10 rounded-full bg-white/40" />
           </div>
           <div className="flex items-center gap-1 px-2 pb-1">
-            <button type="button" aria-label="Retour" className={sheetIconButton} onClick={onMinimise}>
+            <button
+              type="button"
+              aria-label="Retour"
+              className="inline-flex h-11 min-w-11 shrink-0 items-center gap-0.5 rounded-full bg-white/15 pl-1 pr-3 text-sm font-medium text-white"
+              onClick={onBack}
+            >
               <Icon name="chevron_left" className="h-6 w-6" />
+              Retour
             </button>
-            <div className="min-w-0 flex-1">
-              <p className="truncate text-sm font-medium">{label}</p>
+            <div className="min-w-0 flex-1 px-1">
+              <p className="truncate text-base font-semibold leading-tight">{label}</p>
               <p className="truncate text-[10px] uppercase tracking-wide text-[#C5A880]">{conversationBadge(thread.status, held)}</p>
               {held && thread.pausedUntil ? (
                 <p className="truncate text-[10px] text-[#C5A880]">{conciergePauseCaption(thread.pausedUntil)}</p>
               ) : null}
             </div>
-            <button type="button" aria-label={`Réduire ${label}`} className={sheetIconButton} onClick={onMinimise}>
-              <Icon name="minus" className="h-6 w-6" />
-            </button>
             <button type="button" aria-label={`Fermer ${label}`} className={sheetIconButton} onClick={onClose}>
               <Icon name="close" className="h-6 w-6" />
             </button>
           </div>
           {thread.phone ? (
-            <div className="flex justify-end px-3 pb-2">
+            <div className="px-3 pb-3">
               <WhatsappHoldButton
                 phone={thread.phone}
                 customerId={thread.customerId}
                 held={held}
-                className="inline-flex min-h-11 items-center rounded-full bg-[#C5A880] px-3 text-xs font-medium text-[#0B192C] disabled:opacity-60"
+                className="inline-flex min-h-11 w-full items-center justify-center rounded-full bg-[#C5A880] px-3 text-sm font-medium text-[#0B192C] disabled:opacity-60"
                 onResult={onHandoff}
               />
             </div>
@@ -761,7 +781,7 @@ function ChatPane({
         </header>
       )}
       <div
-        className={sheet ? "relative z-10 flex shrink-0 gap-3 bg-[#efe7da] px-3 text-sm" : "relative z-10 flex shrink-0 gap-2 bg-[#efe7da] px-3 py-1 text-[10px]"}
+        className={sheet ? "relative z-10 flex shrink-0 flex-wrap items-center gap-x-4 gap-y-1 bg-[#efe7da] px-3 py-1 text-sm" : "relative z-10 flex shrink-0 gap-2 bg-[#efe7da] px-3 py-1 text-[10px]"}
         onClick={releaseSheet}
       >
         {thread.customerId ? <Link className={linkClass} href={`/admin/clients/${thread.customerId}`}>Fiche</Link> : null}
@@ -875,6 +895,8 @@ function chime() {
 }
 
 const sheetIconButton = "inline-flex h-11 w-11 shrink-0 items-center justify-center rounded-full bg-white/15 text-white";
+/** Au-dessus de l’en-tête téléphone (z-50), de la barre basse (z-50) et de la recherche (z-60). */
+const mobileSheetFrame = "fixed inset-x-0 z-[70] flex min-h-0 flex-col overflow-hidden lg:hidden";
 
 type SwipeBinds = {
   onPointerDown: (event: ReactPointerEvent<HTMLElement>) => void;

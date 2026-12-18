@@ -87,3 +87,9 @@ export const LEGACY_BOITE_ROUTES: Record<string, { tab: BoiteTab; params?: Recor
 export function whatsappThreadHref(key: string) {
   return boiteHref("whatsapp", { fil: key });
 }
+
+/** La liste WhatsApp, en gardant le filtre ouvert. `tous` n’ajoute pas de paramètre. */
+export function whatsappListHref(filter?: string | null) {
+  if (!filter || filter === "tous") return boiteHref("whatsapp");
+  return boiteHref("whatsapp", { filtre: filter });
+}

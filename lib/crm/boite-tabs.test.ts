@@ -13,6 +13,7 @@ import {
   fournisseursViewFromParam,
   hotelsViewFromParam,
   LEGACY_BOITE_ROUTES,
+  whatsappListHref,
   whatsappThreadHref,
 } from "./boite-tabs";
 import { filterThreads, inboxFilterFromParam, type InboxThread } from "./whatsapp-inbox";
@@ -58,6 +59,9 @@ describe("Boîte de réception : quatre onglets, une file par source", () => {
     assert.equal(boiteHref("hotels"), "/admin/boite?onglet=hotels");
     assert.equal(boiteHref("fournisseurs", { vue: null, page: 0, source: "little-emperors" }), "/admin/boite?onglet=fournisseurs&source=little-emperors");
     assert.equal(whatsappThreadHref("+33 6 00"), "/admin/boite?onglet=whatsapp&fil=%2B33+6+00");
+    assert.equal(whatsappListHref(), "/admin/boite?onglet=whatsapp");
+    assert.equal(whatsappListHref("tous"), "/admin/boite?onglet=whatsapp");
+    assert.equal(whatsappListHref("non-lus"), "/admin/boite?onglet=whatsapp&filtre=non-lus");
   });
 
   it("chaque ancienne page redirige vers son onglet ; Little Emperors reste la page des partenaires", () => {

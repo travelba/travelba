@@ -5,6 +5,8 @@ import {
   clampBubblePosition,
   closeDockTab,
   defaultBubblePosition,
+  dockConversationBack,
+  dockConversationClose,
   dockInitials,
   dockLabel,
   dockStatusLabel,
@@ -92,6 +94,21 @@ test("le panneau remonte le fil entrant et ouvre un onglet sans en déplier deux
   assert.deepEqual(readDockState("{"), { panelOpen: false, tabs: [] });
   assert.equal(readDockState(JSON.stringify({ panelOpen: true, tabs: [{ key: older.key, expanded: true }] })).panelOpen, true);
   assert.equal(freshDockThreads([older], next).some((row) => row.key === older.key), true);
+});
+
+test("Retour rouvre la liste, Fermer retire le fil", () => {
+  const tabs = [
+    { key: "+33611111111", expanded: false },
+    { key: "+33601020304", expanded: true },
+  ];
+  const back = dockConversationBack(tabs, "+33601020304");
+  assert.equal(back.drawer, true);
+  assert.equal(back.tabs.find((tab) => tab.key === "+33601020304")?.expanded, false);
+  assert.equal(back.tabs.length, 2);
+  const closed = dockConversationClose(tabs, "+33601020304");
+  assert.equal(closed.drawer, false);
+  assert.equal(closed.tabs.some((tab) => tab.key === "+33601020304"), false);
+  assert.equal(closed.tabs[0]?.key, "+33611111111");
 });
 
 test("sur téléphone un message entrant ne déplie pas le fil", () => {
