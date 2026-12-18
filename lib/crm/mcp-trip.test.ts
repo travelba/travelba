@@ -1632,7 +1632,9 @@ test("ces outils n’envoient ni message ni synchro de formalité", () => {
   const items = readFileSync(new URL("../../app/api/admin/bookings/[id]/items/route.ts", import.meta.url), "utf8");
   assert.match(bookings, /createStaffBooking/);
   assert.match(items, /addStaffBookingCard/);
-  assert.match(items, /refreshBookingDerived/);
+  assert.match(items, /scheduleBookingDerived/);
+  const derived = readFileSync(new URL("./dossier-refresh.ts", import.meta.url), "utf8");
+  assert.match(derived, /refreshBookingDerived\(bookingId, options\)/);
 });
 
 test("le coût net en dirhams garde l’euro indiqué, sans taux inventé", () => {

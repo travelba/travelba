@@ -53,6 +53,13 @@ import {
 } from "@/lib/crm/email-flight-deposit";
 import { enterFlightRematch, leaveFlightRematch } from "@/lib/crm/email-flight-rematch";
 import { missingRematchColumn, rematchRetryBefore } from "@/lib/crm/email-rematch-queue";
+import {
+  AUTO_ATTACH_ATTEMPT_CAP,
+  autoAttachGaveUp,
+  autoAttachNeedsCardChoice,
+  hasCardChoiceMark,
+  markCardChoice,
+} from "@/lib/crm/email-auto-stop";
 import { EMAIL_BODY_MISSING_MARK, bodyBackfillSince, hasBodyMissingMark, markBodyMissing } from "@/lib/crm/email-body-backfill";
 import { parsedItemsFromText, reopenFalseSupplierCancellation } from "@/lib/crm/ingest-parse";
 import {
@@ -623,7 +630,7 @@ export async function rematchEmailIngestRow(row: CrmEmailIngest, siblings?: impo
   );
   const suggestions = await matchAndStoreExtract(admin, row.id, extract, row.warnings || [], row.attachments || []);
   let attached = false;
-  if (!receivedTooOldForAutoAttach(row.received_at)) {
+  if (!receivedTooOldForAutoAttach(row.received_at) && !hasCardChoiceMark(row.warnings) && !autoAttachGaveUp(row.rematch_attempts)) {
     try {
       const { decideStayAutoAttach, decideStayAutoCreate } = await import("@/lib/crm/email-stay-open");
       const { autoCreateStayFromMail, autoSettleStay } = await import("@/lib/crm/email-stay-open-run");
@@ -665,10 +672,30 @@ export async function rematchEmailIngestRow(row: CrmEmailIngest, siblings?: impo
         }
       }
     } catch (err) {
-      console.error("[import] rattachement automatique non fait", err instanceof Error ? err.message : "");
+      await stopAutoAttach(admin, row, err);
     }
   }
   return { suggestions, attached, reparsed: refreshed.reparsed };
+}
+
+async function stopAutoAttach(
+  admin: Admin,
+  row: { id: string; warnings?: unknown; rematch_attempts?: number | null },
+  err: unknown
+) {
+  const message = err instanceof Error ? err.message : "";
+  if (autoAttachNeedsCardChoice(message)) {
+    await admin
+      .from("crm_email_ingest")
+      .update({
+        warnings: markCardChoice(row.warnings),
+        error: message.slice(0, 500),
+        rematch_attempts: AUTO_ATTACH_ATTEMPT_CAP,
+      })
+      .eq("id", row.id);
+    return;
+  }
+  console.error("[import] rattachement automatique non fait", message);
 }
 
 function rematchQueueQuery(admin: Admin) {
@@ -678,6 +705,8 @@ function rematchQueueQuery(admin: Admin) {
     .in("status", ["parsed", "matched"])
     .not("extract", "is", null)
     .is("created_booking_id", null)
+    .lt("rematch_attempts", AUTO_ATTACH_ATTEMPT_CAP)
+    .not("warnings", "cs", JSON.stringify([{ file: "email", message: "choix-carte" }]))
     .gte("received_at", autoAttachNotBefore());
 }
 
@@ -990,7 +1019,7 @@ export async function processEmailIngestRow(
     });
     if (proposalError) console.error("[import] proposition non enregistrée");
   }
-  if (opts?.autoSettle === false) return;
+  if (opts?.autoSettle === false || hasCardChoiceMark(row.warnings) || autoAttachGaveUp(row.rematch_attempts)) return;
   const { decideStayAutoAttach, decideStayAutoCreate, hasUsableHotel } = await import("@/lib/crm/email-stay-open");
   const { autoCreateStayFromMail, autoSettleStay } = await import("@/lib/crm/email-stay-open-run");
   const receivedAt = message.receivedAt || row.received_at;
@@ -1001,7 +1030,7 @@ export async function processEmailIngestRow(
       const result = await autoSettleStay(admin, { ...row, extract, attachments: stored }, decision);
       settled = result.wrote;
     } catch (err) {
-      console.error("[import] rattachement automatique non fait", err instanceof Error ? err.message : "");
+      await stopAutoAttach(admin, row, err);
     }
   } else {
     const create = decideStayAutoCreate(extract, suggestions.candidates, {

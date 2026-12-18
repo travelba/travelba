@@ -3,6 +3,7 @@
 import { useState } from "react";
 import { useRouter } from "next/navigation";
 import { HotelBenefits } from "@/components/crm/HotelBenefits";
+import { readAdminJson } from "@/lib/crm/admin-json";
 import { formatDateFr, formatMoney } from "@/lib/crm/money";
 
 export type HotelRequestView = {
@@ -46,9 +47,9 @@ export function HotelSearchDesk({ rows, canIssue, blockedReason }: { rows: Hotel
         headers: { "content-type": "application/json" },
         body: JSON.stringify({ id, action }),
       });
-      const json = (await response.json().catch(() => null)) as { message?: string; error?: string } | null;
-      setNote(json?.message || json?.error || "Action impossible.");
-      router.refresh();
+      const read = await readAdminJson<{ message?: string; error?: string }>(response, "Action impossible.");
+      setNote(read.ok ? read.data.message || read.data.error || "Fait." : read.error);
+      if (read.ok) router.refresh();
     } finally {
       setPending(null);
     }

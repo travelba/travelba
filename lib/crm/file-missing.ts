@@ -9,10 +9,14 @@ export function isMissingStorageError(error: unknown): boolean {
     status?: unknown;
     originalError?: unknown;
   };
+  if (row && typeof row === "object" && (row as { name?: unknown }).name === "StorageApiError") {
+    const named = typeof (row as { message?: unknown }).message === "string" ? (row as { message: string }).message : "";
+    if (/NoSuchKey|Object not found|not found/i.test(named)) return true;
+  }
   const code = typeof row.code === "string" ? row.code : "";
   if (code === "NoSuchKey" || code === "NotFound") return true;
-  const statusCode = typeof row.statusCode === "string" ? row.statusCode : "";
-  if (statusCode === "404" || row.status === 404) return true;
+  const statusCode = row.statusCode;
+  if (statusCode === "404" || statusCode === 404 || row.status === 404) return true;
   const message = typeof row.message === "string" ? row.message : "";
   if (/NoSuchKey|Object not found/i.test(message)) return true;
   if (row.originalError && row.originalError !== error) return isMissingStorageError(row.originalError);

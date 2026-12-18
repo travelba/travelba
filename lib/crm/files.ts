@@ -1,9 +1,26 @@
 import { createServiceClient } from "@/lib/supabase/admin";
+import { isMissingStorageError } from "@/lib/crm/file-missing";
 import { reusableSignedUrl, signedUrlMarginMs, type SignedCacheEntry } from "@/lib/crm/signed-url-cache";
 
 const SIGNED_CACHE_MAX = 500;
 const signedUrls = new Map<string, SignedCacheEntry>();
 const signedInflight = new Map<string, Promise<string>>();
+const missingFiles = new Map<string, number>();
+const MISSING_FILE_TTL_MS = 10 * 60 * 1000;
+
+function crmFileKnownMissing(path: string, now = Date.now()) {
+  const at = missingFiles.get(path);
+  if (at == null) return false;
+  if (now - at > MISSING_FILE_TTL_MS) {
+    missingFiles.delete(path);
+    return false;
+  }
+  return true;
+}
+
+function rememberMissingCrmFile(path: string) {
+  missingFiles.set(path, Date.now());
+}
 
 export const CRM_BUCKET = "crm-files";
 
@@ -70,9 +87,13 @@ export async function signedCrmUrl(path: string, expiresIn = 600) {
 }
 
 async function createSignedCrmUrl(path: string, expiresIn: number, key: string) {
+  if (crmFileKnownMissing(path)) throw Object.assign(new Error("Object not found"), { code: "NoSuchKey" });
   const supabase = createServiceClient();
   const { data, error } = await supabase.storage.from(CRM_BUCKET).createSignedUrl(path, expiresIn);
-  if (error || !data?.signedUrl) throw error || new Error("URL signée impossible");
+  if (error || !data?.signedUrl) {
+    if (isMissingStorageError(error)) rememberMissingCrmFile(path);
+    throw error || new Error("URL signée impossible");
+  }
   const now = Date.now();
   signedUrls.set(key, { url: data.signedUrl, expiresAtMs: now + expiresIn * 1000 });
   if (signedUrls.size > SIGNED_CACHE_MAX) {

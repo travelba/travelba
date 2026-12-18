@@ -1,5 +1,6 @@
 import "server-only";
 
+import { after } from "next/server";
 import { syncBookingTitleFromSteps } from "@/lib/crm/bookings";
 import { syncEstaForBookingId } from "@/lib/crm/esta-run";
 import { companionNames } from "@/lib/crm/hotel-desk";
@@ -11,6 +12,21 @@ import { ensureTripShareCode } from "@/lib/crm/trip-share-code";
 import { syncUkEtaForBookingId } from "@/lib/crm/uk-eta-run";
 import type { CrmBookingItem, CrmBookingTraveler, CrmCustomer } from "@/lib/crm/types";
 import { createServiceClient } from "@/lib/supabase/admin";
+
+/**
+ * Suites lourdes (Gmail, ESTA, ETA, Pliant, partage) : après la réponse,
+ * pour que l’enregistrement d’une étape ne reste pas sur « Enregistrement… ».
+ */
+export function scheduleBookingDerived(
+  bookingId: string,
+  options?: { signatory?: string; keepTitle?: boolean }
+) {
+  after(() => {
+    void refreshBookingDerived(bookingId, options).catch((error) => {
+      console.info("[dossier] suite", error instanceof Error ? error.message : "ignoré");
+    });
+  });
+}
 
 /**
  * Ce que l’ouverture du dossier faisait en écrivant : titre, cartes hôtel / Pliant,

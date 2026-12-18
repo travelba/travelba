@@ -20,6 +20,7 @@ import {
   ukEtaWebhookBody,
   ukEtaWebhookConfigured,
   ukEtaWebhookHeader,
+  UK_ETA_CRON_BUDGET_MS,
   type UkEtaStatus,
   type UkEtaTravelerLine,
 } from "@/lib/crm/uk-eta";
@@ -676,9 +677,14 @@ export async function runUkEtaCron(admin: Admin) {
     }
   }
   const chosen = pickUkEtaCronBookings(rows, today, 200);
+  const started = Date.now();
   let synced = 0;
   for (const row of chosen) {
-    await syncUkEtaForBookingId(admin, row.id);
+    if (Date.now() - started >= UK_ETA_CRON_BUDGET_MS) break;
+    await Promise.race([
+      syncUkEtaForBookingId(admin, row.id),
+      new Promise((resolve) => setTimeout(resolve, 8_000)),
+    ]);
     synced += 1;
   }
   const mailed = await flushUkEtaNotices(admin);

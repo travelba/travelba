@@ -156,7 +156,7 @@ async function sendCrmFile(path: string, requestUrl: URL, request: Request) {
   });
 }
 
-export async function GET(request: Request) {
+async function readCrmFile(request: Request) {
   const url = new URL(request.url);
   const path = url.searchParams.get("path");
   if (!path) return jsonError("path requis");
@@ -303,4 +303,13 @@ export async function GET(request: Request) {
   }
 
   return sendCrmFile(path, url, request);
+}
+
+export async function GET(request: Request) {
+  try {
+    return await readCrmFile(request);
+  } catch (error) {
+    if (isMissingStorageError(error)) return missingCrmFileResponse(request.headers.get("accept"));
+    throw error;
+  }
 }

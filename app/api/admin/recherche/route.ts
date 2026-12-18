@@ -11,7 +11,7 @@ export async function GET(request: Request) {
   if (auth instanceof NextResponse) return auth;
   const q = new URL(request.url).searchParams.get("q") || "";
   try {
-    const payload = await loadOmnibar(auth.supabase, q);
+    const payload = await loadOmnibar(auth.supabase as never, q);
     return NextResponse.json(await withOmnibarCharge(auth.supabase, payload));
   } catch (error) {
     return dbError(error as DbErrorLike, 500);

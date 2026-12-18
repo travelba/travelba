@@ -434,6 +434,11 @@ function eurosLabel(cents: number | null) {
   return `${cents < 0 ? "-" : ""}${major},${minor} €`;
 }
 
+/** Vrai tant que la relecture n’est pas le plafond demandé. Une seconde lecture rattrape la propagation. */
+export function pliantLimitShouldReread(applied: { ok: boolean }) {
+  return !applied.ok;
+}
+
 /** La relecture ne correspond pas au plafond demandé. */
 export function pliantLimitMismatchMessage(read: { limitCents: number | null; transactionLimitCents: number | null }) {
   return `Pliant n’a pas appliqué le nouveau plafond. Plafond relu : ${eurosLabel(read.limitCents)}. Montant par transaction relu : ${eurosLabel(read.transactionLimitCents)}.`;

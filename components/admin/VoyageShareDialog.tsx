@@ -3,6 +3,7 @@
 import { useEffect, useId, useState } from "react";
 import { createPortal } from "react-dom";
 import { BusyBar } from "@/components/crm/BusyBar";
+import { isAbortError } from "@/lib/crm/admin-json";
 
 /**
  * Lien public du voyage. Rien n’est envoyé.
@@ -25,24 +26,23 @@ export function VoyageShareDialog({
   const [revoked, setRevoked] = useState(false);
 
   useEffect(() => {
-    let cancel = false;
+    const controller = new AbortController();
     void (async () => {
       try {
-        const res = await fetch(`/api/admin/bookings/${bookingId}/partage-voyage`);
+        const res = await fetch(`/api/admin/bookings/${bookingId}/partage-voyage`, { signal: controller.signal });
         const json = await res.json().catch(() => ({}));
-        if (cancel) return;
+        if (controller.signal.aborted) return;
         if (!res.ok) throw new Error(json.error || "Partage impossible.");
         setActif(json.actif === true);
         setShareId(typeof json.partage_id === "string" ? json.partage_id : null);
       } catch (err) {
-        if (!cancel) setError(err instanceof Error ? err.message : "Partage impossible.");
+        if (controller.signal.aborted || isAbortError(err)) return;
+        setError(err instanceof Error ? err.message : "Partage impossible.");
       } finally {
-        if (!cancel) setBusy("idle");
+        if (!controller.signal.aborted) setBusy("idle");
       }
     })();
-    return () => {
-      cancel = true;
-    };
+    return () => controller.abort();
   }, [bookingId]);
 
   async function create(replace: boolean) {

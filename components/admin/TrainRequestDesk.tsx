@@ -1,6 +1,7 @@
 "use client";
 
 import { useState } from "react";
+import { readAdminJson } from "@/lib/crm/admin-json";
 import type { TrainDeskAction } from "@/lib/crm/train-desk";
 
 export type TrainDeskState = {
@@ -55,9 +56,12 @@ export function TrainRequestDesk({
       headers: { "content-type": "application/json" },
       body: JSON.stringify({ demande: requestId, action, texte, ...extra }),
     });
-    const body = (await response.json().catch(() => null)) as { texte?: string; raison?: string; error?: string } | null;
+    const read = await readAdminJson<{ texte?: string; raison?: string; error?: string }>(
+      response,
+      "L’action n’a pas abouti."
+    );
     setBusy(false);
-    setNote(body?.error || body?.raison || body?.texte || "Fait.");
+    setNote(read.ok ? read.data.error || read.data.raison || read.data.texte || "Fait." : read.error);
   }
 
   return (

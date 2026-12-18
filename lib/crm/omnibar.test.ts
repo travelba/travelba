@@ -297,7 +297,7 @@ test("la route staff appelle la fonction, le menu reprend les états des autres 
   assert.match(ui, /role="combobox"/);
   assert.match(ui, /aria-autocomplete="list"/);
   assert.match(ui, /Recherche…/);
-  assert.match(ui, /Aucun client, dossier ni voyageur/);
+  assert.match(ui, /Aucun client, dossier, voyageur ni hôtel/);
 });
 
 test("le menu affiche les groupes, le chargement, le vide et la ligne active", () => {
@@ -326,7 +326,7 @@ test("le menu affiche les groupes, le chargement, le vide et la ligne active", (
       onHover: () => {},
     })
   );
-  assert.match(empty, /Aucun client, dossier ni voyageur/);
+  assert.match(empty, /Aucun client, dossier, voyageur ni hôtel/);
 
   const payload = shapeOmnibar({
     clients: [{ id: clientId, first_name: "Sarah", last_name: "Bensaïd", company_name: "Atelier", siret: "" }],

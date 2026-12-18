@@ -7,6 +7,9 @@ import { exampleSessionEnabled } from "@/lib/crm/example-session";
 import { unifiedHotelSearchEnabled } from "@/lib/crm/hotel-providers/unified-search";
 import { cachedDockSnapshot, emptyDockSnapshot } from "@/lib/crm/whatsapp-dock-load";
 
+/** Dublin : Supabase est en Irlande. RateHawk reste sur ses routes `cdg1`. */
+export const preferredRegion = "dub1";
+
 export const metadata = {
   title: {
     default: `Accueil — ${siteConfig.shortName}`,
