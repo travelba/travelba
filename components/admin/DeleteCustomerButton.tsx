@@ -5,14 +5,17 @@ import { useId, useState } from "react";
 import { BusyBar } from "@/components/crm/BusyBar";
 import { customerDeleteConfirmed } from "@/lib/crm/delete-confirm";
 
-/** Suppression définitive (administrateurs). Le bouton rouge ne s’active qu’une fois le nom complet saisi. */
+/** Suppression d’une fiche vide (administrateurs). Le nom complet confirme. */
 export function DeleteCustomerButton({
   customerId,
   name,
+  blockReason = null,
   redirectTo = "/admin/clients",
 }: {
   customerId: string;
   name: string;
+  /** Dossiers ou mouvements : le bouton reste visible et explique pourquoi. */
+  blockReason?: string | null;
   redirectTo?: string | null;
 }) {
   const router = useRouter();
@@ -30,7 +33,7 @@ export function DeleteCustomerButton({
   }
 
   async function remove() {
-    if (!confirmed || busy) return;
+    if (!confirmed || busy || blockReason) return;
     setBusy(true);
     setError(null);
     const res = await fetch(`/api/admin/clients/${customerId}`, {
@@ -48,6 +51,21 @@ export function DeleteCustomerButton({
     router.refresh();
   }
 
+  if (blockReason) {
+    return (
+      <div className="space-y-2">
+        <button
+          type="button"
+          disabled
+          className="rounded-full px-4 py-2 text-sm font-semibold text-[var(--admin-red)] ring-1 ring-[var(--admin-red)]/30 disabled:cursor-not-allowed disabled:opacity-50"
+        >
+          Supprimer la fiche
+        </button>
+        <p className="text-xs text-muted">{blockReason}</p>
+      </div>
+    );
+  }
+
   if (!confirming) {
     return (
       <div className="space-y-2">
@@ -56,7 +74,7 @@ export function DeleteCustomerButton({
           onClick={() => setConfirming(true)}
           className="rounded-full px-4 py-2 text-sm font-semibold text-[var(--admin-red)] ring-1 ring-[var(--admin-red)]/30"
         >
-          Supprimer
+          Supprimer la fiche
         </button>
         {error ? <p className="text-xs text-[var(--admin-red)]">{error}</p> : null}
       </div>
@@ -73,8 +91,7 @@ export function DeleteCustomerButton({
     >
       <BusyBar active={busy} label="Suppression…" />
       <p className="text-[11px] text-muted">
-        {name} et toutes ses données (pièces, réservations, accès) seront définitivement effacés. Les
-        virements déjà rapprochés reviennent dans l’inbox Revolut.
+        {name} n’a ni dossier ni mouvement. La fiche, les pièces et l’accès seront retirés. Cette action est définitive.
       </p>
       <label htmlFor={inputId} className="block text-xs font-semibold text-[var(--admin-navy)]">
         Saisissez « {name} » pour confirmer

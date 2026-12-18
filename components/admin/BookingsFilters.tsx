@@ -235,9 +235,23 @@ export function BookingsFilters({
           </option>
         ))}
       </select>
+      {vue === "liste" ? (
+        <a
+          href={listHref("/api/admin/reservations/export", {
+            q: value.trim() || null,
+            etat: state || null,
+            visibilite: visibility || null,
+            tri: bookingSortParam(sort),
+            qui: who || null,
+          })}
+          className="admin-tap inline-flex items-center rounded-lg border border-[var(--border)] bg-white px-4 text-sm font-semibold text-[var(--admin-navy)]"
+        >
+          Exporter CSV
+        </a>
+      ) : null}
       {filtering ? (
         <Link
-          href="/admin/reservations"
+          href={listHref("/admin/reservations", { vue: vue === "liste" ? "liste" : null })}
           onClick={() => setValue("")}
           className="admin-tap inline-flex items-center rounded-lg border border-[var(--border)] bg-white px-4 text-sm font-semibold text-[var(--admin-navy)]"
         >

@@ -1,8 +1,8 @@
 import { requireStaffPage } from "@/lib/crm/auth";
 import { PageEyebrow, PageTitle } from "@/components/crm/ui";
+import { ConciergeKnowledgeCards } from "@/components/admin/ConciergeKnowledgeCards";
 import { ConciergeKnowledgeDesk } from "@/components/admin/ConciergeKnowledgeDesk";
 import { ConciergeSubnav } from "@/components/admin/ConciergeSubnav";
-import { conciergeKindLabel } from "@/lib/crm/concierge-kind";
 
 export const metadata = { title: "Concierge" };
 
@@ -29,16 +29,7 @@ export default async function ConciergeKnowledgePage() {
         />
       </div>
       <ConciergeSubnav active="savoir" />
-      <ul className="space-y-3">
-        {rows.map((row) => (
-          <li key={row.id} className="admin-af-card rounded-3xl px-5 py-4">
-            <p className="text-[10px] font-bold uppercase tracking-[0.14em] text-[#9e7e51]">
-              {conciergeKindLabel(row.kind)} · {row.title}
-            </p>
-            <p className="mt-2 whitespace-pre-wrap text-sm text-[var(--admin-navy)]">{row.body}</p>
-          </li>
-        ))}
-      </ul>
+      <ConciergeKnowledgeCards rows={rows} />
       <ConciergeKnowledgeDesk pendingMigration={pendingMigration} />
     </div>
   );

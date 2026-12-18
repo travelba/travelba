@@ -150,7 +150,7 @@ export function primaryWallet<T extends { currency: string }>(wallets: T[]): T |
 }
 
 export function clientLedgerAdminHref(customerId: string) {
-  return `/admin/transactions/client/${customerId}`;
+  return `/admin/clients/${customerId}?onglet=finances`;
 }
 
 /**

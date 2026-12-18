@@ -31,6 +31,7 @@ import { clubRenewalDue, formatClubDate } from "@/lib/crm/signup";
 import { AgencyHistoryPanel } from "@/components/admin/AgencyHistoryPanel";
 import { StatementRequest } from "@/components/account/StatementRequest";
 import { ClientPayFollowUp } from "@/components/admin/ClientPayFollowUp";
+import { ClientTransactionsPanel } from "@/components/account/ClientTransactionsPanel";
 import { CustomerLoginLog } from "@/components/admin/CustomerLoginLog";
 import { agencyPayFollowUp } from "@/lib/crm/client-pay";
 import { formatCustomerLoginAt } from "@/lib/crm/customer-login";
@@ -68,6 +69,8 @@ import { BookingHero } from "@/components/crm/BookingHero";
 import { FilePreviewLink } from "@/components/crm/FilePreview";
 import { identityPreview } from "@/lib/crm/preview-files";
 import { clientLedgerAdminHref } from "@/lib/crm/client-ledger";
+import { loadClientLedger } from "@/lib/crm/client-ledger-load";
+import { customerDeleteBlockReason } from "@/lib/crm/customer-delete-guard";
 import { bookingIdsWhereClientTravels } from "@/lib/crm/company-role";
 import { ficheBookingTravelerLine, ficheTravelerCaption, mergeFicheBookings } from "@/lib/crm/fiche-bookings";
 import { formatDateFr, formatMoney, formatCreditDisponible } from "@/lib/crm/money";
@@ -83,12 +86,16 @@ import { isVercelPreview } from "@/lib/crm/preview-secrets";
 import { threadIsPaused } from "@/lib/crm/whatsapp-takeover";
 import { loadCustomerWhatsappMessages } from "@/lib/crm/whatsapp-dock-load";
 
-type Props = { params: Promise<{ id: string }> };
+type Props = {
+  params: Promise<{ id: string }>;
+  searchParams: Promise<Record<string, string | string[] | undefined>>;
+};
 
 export const metadata = { title: "Fiche client" };
 
-export default async function AdminClientDetailPage({ params }: Props) {
-  const { id } = await params;
+export default async function AdminClientDetailPage({ params, searchParams }: Props) {
+  const [{ id }, query] = await Promise.all([params, searchParams]);
+  const onglet = (Array.isArray(query.onglet) ? query.onglet[0] : query.onglet) === "finances" ? "finances" : "fiche";
   const { supabase, staff } = await requireStaffPage();
   const { data: customer } = await supabase
     .from("crm_customers")
@@ -281,6 +288,27 @@ export default async function AdminClientDetailPage({ params }: Props) {
   });
   const conciergePaused = !pauseRow.data ? false : threadIsPaused(pauseRow.data.paused_until, new Date());
   const threadMessages = whatsappMessages;
+  const { count: movementCount } = await supabase
+    .from("crm_transactions")
+    .select("id", { count: "exact", head: true })
+    .eq("customer_id", id);
+  const deleteBlock = customerDeleteBlockReason({
+    bookings: ownedRows.length + foreignBilled.length,
+    movements: movementCount || 0,
+  });
+  const finance =
+    onglet === "finances"
+      ? {
+          view: await loadClientLedger(supabase, c, "staff"),
+          schedules: await (await import("@/lib/crm/sepa-schedule")).loadSepaScheduleViews(createServiceClient(), {
+            customerId: c.id,
+          }),
+        }
+      : null;
+  const tabClass = (active: boolean) =>
+    `admin-tap inline-flex min-h-10 items-center rounded-full border px-4 text-sm font-semibold ${
+      active ? "border-[var(--admin-navy)] bg-[var(--admin-navy)] text-white" : "border-[var(--border)] bg-white text-[var(--admin-navy)]"
+    }`;
   return (
     <div className="space-y-5">
       <header className="admin-af-hero-band overflow-hidden rounded-3xl">
@@ -356,7 +384,7 @@ export default async function AdminClientDetailPage({ params }: Props) {
               href={clientLedgerAdminHref(c.id)}
               className="inline-flex rounded-full border border-white/40 px-5 py-2.5 text-sm font-semibold text-white hover:bg-white/10"
             >
-              Transactions
+              Finances / Solde
             </Link>
           </div>
         </div>
@@ -408,6 +436,37 @@ export default async function AdminClientDetailPage({ params }: Props) {
         </div>
       </header>
 
+      <nav className="flex flex-wrap gap-2" aria-label="Fiche client">
+        <Link href={`/admin/clients/${c.id}`} aria-current={onglet === "fiche" ? "page" : undefined} className={tabClass(onglet === "fiche")}>
+          Fiche & dossiers
+        </Link>
+        <Link
+          href={`/admin/clients/${c.id}?onglet=finances`}
+          aria-current={onglet === "finances" ? "page" : undefined}
+          className={tabClass(onglet === "finances")}
+        >
+          Finances / Solde
+        </Link>
+      </nav>
+      {onglet === "finances" && finance ? (
+        <div className="max-w-[480px] space-y-4">
+          {payFollowUp ? (
+            <ClientPayFollowUp
+              title={payFollowUp.title}
+              next={payFollowUp.next}
+              links={payFollowUp.href ? [{ href: payFollowUp.href, label: "Ouvrir À encaisser" }] : []}
+            />
+          ) : null}
+          <ClientTransactionsPanel
+            view={finance.view}
+            statementEndpoint={`/api/admin/clients/${c.id}/releve`}
+            statementAudience="staff"
+            statementFicheHref={`/admin/clients/${c.id}#telephone`}
+            schedules={finance.schedules}
+          />
+        </div>
+      ) : (
+      <>
       <HotelAccessCard
         customerId={c.id}
         enabled={c.hotel_booking_enabled === true}
@@ -539,7 +598,7 @@ export default async function AdminClientDetailPage({ params }: Props) {
           title={payFollowUp.title}
           next={payFollowUp.next}
           links={[
-            { href: `/admin/transactions/client/${c.id}`, label: "Voir le solde dû" },
+            { href: clientLedgerAdminHref(c.id), label: "Finances / Solde" },
             ...(payFollowUp.href ? [{ href: payFollowUp.href, label: "Ouvrir À encaisser" }] : []),
           ]}
         />
@@ -658,11 +717,13 @@ export default async function AdminClientDetailPage({ params }: Props) {
       {staff.role === "admin" ? (
         <div className="space-y-3">
           <MergeCustomersButton customerId={c.id} name={customerFullName(c)} />
-          <DeleteCustomerButton customerId={c.id} name={customerFullName(c)} />
+          <DeleteCustomerButton customerId={c.id} name={customerFullName(c)} blockReason={deleteBlock} />
         </div>
       ) : null}
         </aside>
       </div>
+      </>
+      )}
     </div>
   );
 }

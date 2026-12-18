@@ -243,12 +243,30 @@ export function sortBookingsByProximity<T extends ProximityDated>(rows: T[], tod
 }
 
 /** Filtres de la liste Clients : `?filtre=`. Pièces à échéance est une vue de la même liste. */
-export const CLIENT_FILTERS = ["veille", "echeance", "debiteur"] as const;
+export const CLIENT_FILTERS = ["veille", "echeance", "debiteur", "whatsapp", "sans_dossier"] as const;
 export type ClientFilter = (typeof CLIENT_FILTERS)[number];
 
 export function parseClientFilter(value: SearchParamValue): ClientFilter | null {
   const raw = firstParam(value);
   return (CLIENT_FILTERS as readonly string[]).includes(raw || "") ? (raw as ClientFilter) : null;
+}
+
+/** Tri de `/admin/clients`. Le nom A–Z est le défaut, absent de l’URL. */
+export const CLIENT_SORTS = {
+  nom: "Nom A–Z",
+  solde: "Solde dû décroissant",
+  sejour: "Dernier séjour",
+} as const;
+export type ClientSort = keyof typeof CLIENT_SORTS;
+export const DEFAULT_CLIENT_SORT: ClientSort = "nom";
+
+export function parseClientSort(value: SearchParamValue): ClientSort {
+  const raw = firstParam(value);
+  return raw && raw in CLIENT_SORTS ? (raw as ClientSort) : DEFAULT_CLIENT_SORT;
+}
+
+export function clientSortParam(sort: ClientSort) {
+  return sort === DEFAULT_CLIENT_SORT ? null : sort;
 }
 
 /** `?limite=` d’une liste « Charger plus » : arrondi au pas, borné. Absent ou invalide → un pas. */

@@ -5,9 +5,10 @@ import type { CrmBalance } from "@/lib/crm/types";
 import { customerFullName } from "@/lib/crm/types";
 import { customerDirectoryName, type CustomerListRow } from "@/lib/crm/customer-search";
 import { clientLedgerAdminHref } from "@/lib/crm/client-ledger";
-import { formatCreditDisponible, formatMoney } from "@/lib/crm/money";
+import { formatCreditDisponible, formatDateFr, formatMoney } from "@/lib/crm/money";
 import { formatPhoneDisplay } from "@/lib/crm/phone";
-import { ADMIN_PAGE_SIZE, listHref, type ClientFilter } from "@/lib/crm/admin-list";
+import { ADMIN_PAGE_SIZE, clientSortParam, DEFAULT_CLIENT_SORT, listHref, type ClientFilter, type ClientSort } from "@/lib/crm/admin-list";
+import { passportReminderLinks, type PassportReminder } from "@/lib/crm/passport-reminder";
 
 function clientSearchText(c: CustomerListRow) {
   const phone = c.phone || "";
@@ -28,17 +29,22 @@ export function ClientsTable({
   balances,
   query = "",
   filter = null,
+  sort = DEFAULT_CLIENT_SORT,
   page = 1,
   pageSize = ADMIN_PAGE_SIZE,
   total = customers.length,
+  reminders = null,
 }: {
   customers: CustomerListRow[];
   balances: CrmBalance[];
   query?: string;
   filter?: ClientFilter | null;
+  sort?: ClientSort;
   page?: number;
   pageSize?: number;
   total?: number;
+  /** Pièces à échéance : une ligne par livret, avec relance WhatsApp ou e-mail. */
+  reminders?: PassportReminder[] | null;
 }) {
   const bal = new Map<string, CrmBalance[]>();
   for (const row of balances) {
@@ -47,12 +53,24 @@ export function ClientsTable({
     bal.set(row.customer_id, list);
   }
   const filtered = customers;
-  const urlFilters = { q: query, filtre: filter };
+  const urlFilters = { q: query, filtre: filter, tri: clientSortParam(sort) };
   const hrefFor = (next: number) => listHref("/admin/clients", urlFilters, next);
+
+  if (reminders) {
+    const expired = reminders.filter((row) => row.expired);
+    const upcoming = reminders.filter((row) => !row.expired);
+    return (
+      <div className="mt-6 space-y-3">
+        <ClientsFilters q={query} filtre={filter} tri={sort} revision="echeance" />
+        <PassportDeadlineList title="Déjà expirées" rows={expired} empty="Aucune pièce déjà expirée." />
+        <PassportDeadlineList title="Dans les 90 jours" rows={upcoming} empty="Aucune pièce dans les 90 jours." />
+      </div>
+    );
+  }
 
   return (
     <div className="mt-6 space-y-3">
-      <ClientsFilters q={query} filtre={filter} revision={customers.map((c) => c.id).join(",")} />
+      <ClientsFilters q={query} filtre={filter} tri={sort} revision={customers.map((c) => c.id).join(",")} />
       <Pagination page={page} pageSize={pageSize} total={total} label={total > 1 ? "clients" : "client"} hrefFor={hrefFor} />
       <div id="clients-liste" className="admin-af-card max-w-full overflow-hidden rounded-2xl">
         <ul className="divide-y divide-border lg:hidden">
@@ -210,5 +228,49 @@ export function ClientsTable({
         <Pagination page={page} pageSize={pageSize} total={total} label={total > 1 ? "clients" : "client"} hrefFor={hrefFor} />
       ) : null}
     </div>
+  );
+}
+
+function PassportDeadlineList({ title, rows, empty }: { title: string; rows: PassportReminder[]; empty: string }) {
+  return (
+    <section className="admin-af-card overflow-hidden rounded-2xl">
+      <h2 className="bg-[var(--admin-sky)]/50 px-5 py-2 font-label text-[10px] font-bold uppercase tracking-[0.12em] text-muted">
+        {title}
+      </h2>
+      <ul className="divide-y divide-border text-sm">
+        {rows.map((row) => {
+          const links = passportReminderLinks(row);
+          return (
+            <li key={row.id} className="flex flex-col gap-3 px-5 py-3 sm:flex-row sm:items-center sm:justify-between">
+              <Link href={`/admin/clients/${row.customerId}`} prefetch={false} className="font-semibold text-[var(--admin-navy)]">
+                {row.piece} · {row.holder}
+              </Link>
+              <div className="flex flex-wrap items-center gap-2">
+                <span className="font-semibold text-[var(--admin-red)]">{formatDateFr(row.expiresOn)}</span>
+                {links.whatsapp ? (
+                  <a
+                    href={links.whatsapp}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="admin-tap inline-flex min-h-9 items-center rounded-full border border-[var(--border)] px-3 text-xs font-semibold text-[var(--admin-navy)]"
+                  >
+                    WhatsApp
+                  </a>
+                ) : null}
+                {links.email ? (
+                  <a
+                    href={links.email}
+                    className="admin-tap inline-flex min-h-9 items-center rounded-full border border-[var(--border)] px-3 text-xs font-semibold text-[var(--admin-navy)]"
+                  >
+                    E-mail
+                  </a>
+                ) : null}
+              </div>
+            </li>
+          );
+        })}
+        {!rows.length ? <li className="px-5 py-4 text-muted">{empty}</li> : null}
+      </ul>
+    </section>
   );
 }

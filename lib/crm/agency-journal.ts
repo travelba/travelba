@@ -4,6 +4,7 @@
  * Aucun secret n’entre dans le résumé ni dans le diff.
  */
 
+import { csvCell, csvDocument } from "./csv";
 import { redactPaymentUrlsInText } from "./payment-url";
 
 const SECRET_KEY = /password|secret|token|api[_-]?key|authorization|cvv|cvc|pan|card_number|hashed|service_role/i;
@@ -145,11 +146,6 @@ export async function journalRowsMatch(
   return true;
 }
 
-function csvCell(value: string) {
-  if (/[",\n\r]/.test(value)) return `"${value.replace(/"/g, '""')}"`;
-  return value;
-}
-
 export function journalCsv(
   rows: readonly {
     occurred_at: string;
@@ -160,17 +156,13 @@ export function journalCsv(
     summary: string;
   }[]
 ) {
-  const header = ["Quand", "Qui", "Action", "Entité", "Identifiant", "Résumé"];
-  const lines = [header.join(",")];
-  for (const row of rows) {
-    lines.push(
-      [row.occurred_at, row.actor, row.action, row.entity_type, row.entity_id, row.summary]
-        .map((cell) => csvCell(cell))
-        .join(",")
-    );
-  }
-  return `${lines.join("\n")}\n`;
+  return csvDocument(
+    ["Quand", "Qui", "Action", "Entité", "Identifiant", "Résumé"],
+    rows.map((row) => [row.occurred_at, row.actor, row.action, row.entity_type, row.entity_id, row.summary])
+  );
 }
+
+export { csvCell };
 
 export function auditSummary(action: JournalAction, entity: JournalEntity) {
   return `${JOURNAL_ACTION_LABELS[action]} · ${JOURNAL_ENTITY_LABELS[entity]}`;
