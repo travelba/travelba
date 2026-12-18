@@ -10,6 +10,7 @@ import { CUSTOMER_LIST_SELECT, CUSTOMER_NAME_SELECT, type CustomerListRow, type 
 import { customerSearchBlob, sortByDirectoryRank } from "@/lib/crm/directory-search";
 import { loadCustomerDirectory, type DirectoryDb } from "@/lib/crm/directory-query";
 import { formatDateFr, isoDateInDays } from "@/lib/crm/money";
+import { identityHolderLabel, loadIdentityDeadlines } from "@/lib/crm/identity-deadlines";
 import {
   ADMIN_PAGE_SIZE,
   firstParam,
@@ -45,17 +46,11 @@ export default async function AdminClientsPage({
   const { supabase } = await requireStaffPage();
   console.time("[clients] vague 1");
   if (filter === "echeance") {
-    const { data } = await supabase
-      .from("crm_travel_documents")
-      .select("id, customer_id, doc_type, expires_on")
-      .not("expires_on", "is", null)
-      .lte("expires_on", isoDateInDays(90))
-      .order("expires_on")
-      .limit(200);
-    const listed = (data || []) as CrmTravelDocument[];
     const today = isoDateInDays(0);
-    const upcoming = listed.filter((doc) => (doc.expires_on || "") >= today);
-    const expired = listed.filter((doc) => (doc.expires_on || "") < today);
+    const deadlines = await loadIdentityDeadlines(supabase, today, isoDateInDays(90));
+    const listed = deadlines.rows as CrmTravelDocument[];
+    const upcoming = deadlines.upcoming as CrmTravelDocument[];
+    const expired = deadlines.expired as CrmTravelDocument[];
     const ownerIds = [...new Set(listed.map((doc) => doc.customer_id).filter(Boolean))];
     const { data: owners } = ownerIds.length
       ? await supabase.from("crm_customers").select(CUSTOMER_NAME_SELECT).in("id", ownerIds)
@@ -79,10 +74,11 @@ export default async function AdminClientsPage({
             </li>
             {expired.map((doc) => {
               const owner = ownerById.get(doc.customer_id);
+              const holder = identityHolderLabel(doc, owner ? customerFullName(owner) : "");
               return (
                 <li key={doc.id} className="flex items-center justify-between gap-3 px-5 py-3">
                   <Link href={`/admin/clients/${doc.customer_id}`} prefetch={false} className="font-semibold text-[var(--admin-navy)]">
-                    {DOC_TYPE_LABELS[doc.doc_type] || doc.doc_type} · {owner ? customerFullName(owner) : "Client"}
+                    {DOC_TYPE_LABELS[doc.doc_type] || doc.doc_type} · {holder}
                   </Link>
                   <span className="font-semibold text-[var(--admin-red)]">{formatDateFr(doc.expires_on)}</span>
                 </li>
@@ -94,10 +90,11 @@ export default async function AdminClientsPage({
             </li>
             {upcoming.map((doc) => {
               const owner = ownerById.get(doc.customer_id);
+              const holder = identityHolderLabel(doc, owner ? customerFullName(owner) : "");
               return (
                 <li key={doc.id} className="flex items-center justify-between gap-3 px-5 py-3">
                   <Link href={`/admin/clients/${doc.customer_id}`} prefetch={false} className="font-semibold text-[var(--admin-navy)]">
-                    {DOC_TYPE_LABELS[doc.doc_type] || doc.doc_type} · {owner ? customerFullName(owner) : "Client"}
+                    {DOC_TYPE_LABELS[doc.doc_type] || doc.doc_type} · {holder}
                   </Link>
                   <span className="font-semibold text-[var(--admin-red)]">{formatDateFr(doc.expires_on)}</span>
                 </li>

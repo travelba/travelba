@@ -7,6 +7,7 @@ import { foldThreads, unreadThreadCount, type InboxMessage } from "@/lib/crm/wha
 import { loadRecentWhatsappRows } from "@/lib/crm/whatsapp-dock-load";
 import { countHotelRepliesToTreat } from "@/lib/crm/dashboard-mails";
 import { readAllPages } from "@/lib/crm/postgrest-page";
+import { loadIdentityDeadlines } from "@/lib/crm/identity-deadlines";
 
 export type AdminBadges = {
   /** Virements Revolut reçus, pas encore rapprochés. */
@@ -17,7 +18,7 @@ export type AdminBadges = {
   emails: number;
   /** Réservations Little Emperors sans dossier. */
   le: number;
-  /** Pièces d’identité qui expirent entre aujourd’hui et 90 jours. Les déjà expirées n’entrent pas. */
+  /** Pièces à échéance : déjà expirées et celles des 90 jours, sans doublon. Même nombre que la liste. */
   pieces: number;
   /** Fils WhatsApp avec un message client non lu. */
   whatsapp: number;
@@ -85,11 +86,13 @@ function counterNumber(data: unknown, key: string) {
 
 /** Comptes chiffrés. Une lecture si la fonction est en base, sinon les comptes d’aujourd’hui. */
 async function loadSharedBadgeParts(admin: BadgeClient) {
-  const [packed, emails, whatsappRows, hotels] = await Promise.all([
-    admin.rpc("crm_admin_counters", { today: isoDateInDays(0) }),
+  const today = isoDateInDays(0);
+  const [packed, emails, whatsappRows, hotels, deadlines] = await Promise.all([
+    admin.rpc("crm_admin_counters", { today }),
     emailInboxCount(admin as unknown as ReturnType<typeof createServiceClient>),
     loadRecentWhatsappRows(),
     countHotelRepliesToTreat(admin as unknown as ReturnType<typeof createServiceClient>),
+    loadIdentityDeadlines(admin as unknown as Parameters<typeof loadIdentityDeadlines>[0], today, isoDateInDays(90)),
   ]);
   const whatsapp = whatsappRows || (await fallbackWhatsappRows(admin as unknown as ReturnType<typeof createServiceClient>));
   const numbers = packed.error || counterNumber(packed.data, "revolut") == null ? null : packed.data;
@@ -102,7 +105,7 @@ async function loadSharedBadgeParts(admin: BadgeClient) {
     stripe: numbers ? counterNumber(numbers, "stripe") || 0 : legacy?.stripe || 0,
     emails,
     le: numbers ? counterNumber(numbers, "le") || 0 : legacy?.le || 0,
-    pieces: numbers ? counterNumber(numbers, "pieces") || 0 : legacy?.pieces || 0,
+    pieces: deadlines.error ? (numbers ? counterNumber(numbers, "pieces") || 0 : legacy?.pieces || 0) : deadlines.rows.length,
     whatsapp: unreadWhatsapp(whatsapp),
     hotels,
     costs: numbers

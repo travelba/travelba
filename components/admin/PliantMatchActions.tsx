@@ -8,6 +8,7 @@ import { StatusChip } from "@/components/crm/ui";
 import { ATTACH_SEARCH_DEBOUNCE_MS, ATTACH_SEARCH_MIN_CHARS } from "@/lib/crm/attach-search";
 import { formatMoney } from "@/lib/crm/money";
 import { pliantLinkPhase, pliantLinkPhaseLabel } from "@/lib/crm/pliant-link";
+import { readAdminJson } from "@/lib/crm/admin-json";
 import { costConfidenceLabel, costSuggestionSummary, type OutgoingLine } from "@/lib/crm/trip-costs";
 import { AttachTargetList, type TargetOption } from "@/components/admin/OutgoingAttach";
 
@@ -75,10 +76,10 @@ export function PliantMatchActions({
     const controller = new AbortController();
     const timer = setTimeout(() => {
       fetch(`/api/admin/comptabilite/cibles?q=${encodeURIComponent(trimmed)}`, { signal: controller.signal })
-        .then((res) => res.json())
-        .then((json: { bookings?: TargetOption[] }) => {
-          if (controller.signal.aborted) return;
-          setOptions(json.bookings || []);
+        .then((res) => readAdminJson<{ bookings?: TargetOption[] }>(res, "La recherche de dossier n’a pas abouti."))
+        .then((read) => {
+          if (controller.signal.aborted || !read.ok) return;
+          setOptions(read.data.bookings || []);
           setLoadedFor(trimmed);
         })
         .catch(() => {

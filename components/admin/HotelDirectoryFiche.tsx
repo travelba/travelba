@@ -3,6 +3,7 @@
 import { useEffect, useRef, useState } from "react";
 import Image from "next/image";
 import { useRouter } from "next/navigation";
+import { isAbortError, readAdminJson } from "@/lib/crm/admin-json";
 import { hotelPhotoSourceLabel, isStoredHotelPhoto } from "@/lib/crm/hotel-photos";
 
 type Contact = { email: string | null; phone: string | null; email_status: "a_verifier" | "verifie" | null };
@@ -47,21 +48,28 @@ export function HotelDirectoryFiche({
   const [busy, setBusy] = useState(false);
 
   useEffect(() => {
-    let cancel = false;
-    void fetch(`/api/admin/bookings/${bookingId}/hotel-fiche?itemId=${encodeURIComponent(itemId)}`)
-      .then((res) => res.json())
-      .then((payload: { fiche?: Fiche | null; message?: string }) => {
-        if (cancel) return;
-        setFiche(payload.fiche || null);
-        setMissing(!payload.fiche);
-        setNote(payload.message || "");
+    const controller = new AbortController();
+    void fetch(`/api/admin/bookings/${bookingId}/hotel-fiche?itemId=${encodeURIComponent(itemId)}`, {
+      signal: controller.signal,
+    })
+      .then((res) => readAdminJson<{ fiche?: Fiche | null; message?: string }>(res, "La fiche hôtel n’a pas pu être lue."))
+      .then((read) => {
+        if (controller.signal.aborted) return;
+        if (!read.ok) {
+          setFiche(null);
+          setMissing(true);
+          setNote(read.error);
+          return;
+        }
+        setFiche(read.data.fiche || null);
+        setMissing(!read.data.fiche);
+        setNote(read.data.message || "");
       })
-      .catch(() => {
-        if (!cancel) setMissing(true);
+      .catch((err: unknown) => {
+        if (controller.signal.aborted || isAbortError(err)) return;
+        setMissing(true);
       });
-    return () => {
-      cancel = true;
-    };
+    return () => controller.abort();
   }, [bookingId, itemId, revision]);
 
   async function relancer() {

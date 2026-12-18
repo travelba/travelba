@@ -44,6 +44,7 @@ import { cardPriceError, readCardPriceMode, withCardPriceMode, type StayPriceMod
 import { visibleEmailDuplicates } from "@/lib/crm/le-mail-reconcile";
 import { bookingStepAnchor } from "@/lib/crm/booking-tabs";
 import { justificatifsRetiresAvec, mentionRetraitJustificatifs } from "@/lib/crm/stay-documents";
+import { isAbortError } from "@/lib/crm/admin-json";
 import { DRAFT_STEP_PREFIX, isDraftStepId, stepCommitPlan, type StepSnapshot } from "@/lib/crm/step-draft";
 import { formatMoney } from "@/lib/crm/money";
 import { shortStayDay, shortStayRange } from "@/lib/crm/staff-stay";
@@ -519,16 +520,16 @@ export function BookingItemsPanel({
     document.getElementById(`hotel-desk-${openHotelItemId}`)?.scrollIntoView({ block: "center" });
   }, [deskFor, openHotelItemId]);
   useEffect(() => {
-    let gone = false;
-    void fetch(`/api/admin/bookings/${bookingId}/hotel-refund`)
+    const controller = new AbortController();
+    void fetch(`/api/admin/bookings/${bookingId}/hotel-refund`, { signal: controller.signal })
       .then((response) => (response.ok ? response.json() : null))
       .then((json: { lignes?: { carte_id: string; libelle: string; note: string | null; statut: string }[] } | null) => {
-        if (!gone && json?.lignes) setRefundLines(json.lignes);
+        if (!controller.signal.aborted && json?.lignes) setRefundLines(json.lignes);
       })
-      .catch(() => undefined);
-    return () => {
-      gone = true;
-    };
+      .catch((err: unknown) => {
+        if (isAbortError(err)) return;
+      });
+    return () => controller.abort();
   }, [bookingId]);
 
   const highlightDoneRef = useRef(onHighlightDone);
@@ -831,46 +832,54 @@ export function BookingItemsPanel({
     }
     setBusy(true);
     setError(null);
-    const res = await fetch(`/api/admin/bookings/${bookingId}/items`, {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      signal: AbortSignal.timeout(20000),
-      body: JSON.stringify({
-        commit: true,
-        deleted: plan.deleted,
-        updated: plan.updated,
-        created: plan.created.map((step) => ({ ...step, client_id: step.id })),
-        order: plan.order,
-      }),
-    });
-    const json = (await res.json().catch(() => ({}))) as {
-      error?: string;
-      ids?: Record<string, string>;
-      warning?: string;
-    };
-    setBusy(false);
-    if (!res.ok) {
-      const message =
-        typeof json.error === "string" && json.error ? json.error : "Les étapes n’ont pas été enregistrées.";
+    try {
+      const res = await fetch(`/api/admin/bookings/${bookingId}/items`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        signal: AbortSignal.timeout(20000),
+        body: JSON.stringify({
+          commit: true,
+          deleted: plan.deleted,
+          updated: plan.updated,
+          created: plan.created.map((step) => ({ ...step, client_id: step.id })),
+          order: plan.order,
+        }),
+      });
+      const json = (await res.json().catch(() => ({}))) as {
+        error?: string;
+        ids?: Record<string, string>;
+        warning?: string;
+      };
+      if (!res.ok) {
+        const message =
+          typeof json.error === "string" && json.error ? json.error : "Les étapes n’ont pas été enregistrées.";
+        setError(message);
+        onStepErrorRef.current?.(message);
+        return false;
+      }
+      onStepErrorRef.current?.(null);
+      if (json.warning) setNotice(json.warning);
+      setLedgerNote(readLedgerWarning(json));
+      const ids = (json.ids || {}) as Record<string, string>;
+      const remapped = current.map((item) => {
+        const real = ids[item.id];
+        return real ? { ...item, id: real } : item;
+      });
+      rowsRef.current = remapped;
+      cardRowsRef.current = stayCards(remapped);
+      baselineRef.current = cardRowsRef.current;
+      pendingRef.current = false;
+      setPending(false);
+      setRows(remapped);
+      return true;
+    } catch {
+      const message = "L’enregistrement n’a pas abouti. Réessayez.";
       setError(message);
       onStepErrorRef.current?.(message);
       return false;
+    } finally {
+      setBusy(false);
     }
-    onStepErrorRef.current?.(null);
-    if (json.warning) setNotice(json.warning);
-    setLedgerNote(readLedgerWarning(json));
-    const ids = (json.ids || {}) as Record<string, string>;
-    const remapped = current.map((item) => {
-      const real = ids[item.id];
-      return real ? { ...item, id: real } : item;
-    });
-    rowsRef.current = remapped;
-    cardRowsRef.current = stayCards(remapped);
-    baselineRef.current = cardRowsRef.current;
-    pendingRef.current = false;
-    setPending(false);
-    setRows(remapped);
-    return true;
   }
 
   const editingRef = useRef(editingId);

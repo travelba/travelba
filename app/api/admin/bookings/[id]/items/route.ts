@@ -4,7 +4,7 @@ import type { SupabaseClient } from "@supabase/supabase-js";
 import { dbError, jsonError, requireStaff } from "@/lib/crm/auth";
 import { dbErrorMessage } from "@/lib/crm/db-error";
 import { missingDbColumn } from "@/lib/crm/optional-column";
-import { refreshBookingDerived } from "@/lib/crm/dossier-refresh";
+import { scheduleBookingDerived } from "@/lib/crm/dossier-refresh";
 import { schedulePendingFlightRematch } from "@/lib/crm/email-flight-rematch";
 import { hotelSignatoryName } from "@/lib/crm/hotel-desk";
 import { parseBillingCompanyId } from "@/lib/crm/billing-companies";
@@ -587,7 +587,7 @@ async function commitStaySteps(
     warning =
       warning || dbErrorMessage(error as { message?: string; code?: string }, "L’accueil VIP n’a pas été recalculé.");
   }
-  await refreshBookingDerived(bookingId, { signatory });
+  scheduleBookingDerived(bookingId, { signatory });
   await noteCarnetAdditions(supabase, bookingId, shown);
   if (staffId) await journalVerifiedCards(bookingId, staffId, verified);
   const deletedRows = deleted.map((id) => stepIdentity(known.get(id)));
@@ -619,7 +619,7 @@ export async function POST(request: Request, ctx: Ctx) {
   const saved = await addStaffBookingCard(auth.supabase, id, (body || {}) as Record<string, unknown>);
   if ("error" in saved) return jsonError(saved.error, saved.status);
   schedulePendingFlightRematch();
-  await refreshBookingDerived(id, { signatory: hotelSignatoryName(auth.staff.full_name) });
+  scheduleBookingDerived(id, { signatory: hotelSignatoryName(auth.staff.full_name) });
   revalidatePath(`/admin/reservations/${id}`);
   revalidatePath("/admin/argent");
   revalidatePath("/mon-compte/transactions");
@@ -665,7 +665,7 @@ export async function PATCH(request: Request, ctx: Ctx) {
       return dbError(error as { message?: string; code?: string }, 400);
     }
   }
-  await refreshBookingDerived(bookingId, { signatory: hotelSignatoryName(auth.staff.full_name) });
+  scheduleBookingDerived(bookingId, { signatory: hotelSignatoryName(auth.staff.full_name) });
   return NextResponse.json({
     item: updated.item,
     ...(await ledgerAfterItemWrite(auth.supabase, bookingId, "Modification enregistrée")),
@@ -716,7 +716,7 @@ export async function DELETE(request: Request, ctx: Ctx) {
   } catch (syncError) {
     return dbError(syncError as { message?: string; code?: string }, 400);
   }
-  await refreshBookingDerived(bookingId, { signatory: hotelSignatoryName(auth.staff.full_name) });
+  scheduleBookingDerived(bookingId, { signatory: hotelSignatoryName(auth.staff.full_name) });
   return NextResponse.json({
     ok: true,
     ...(await ledgerAfterItemWrite(auth.supabase, bookingId, "Suppression enregistrée")),

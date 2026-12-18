@@ -15,10 +15,11 @@ import {
   type OmnibarPayload,
 } from "@/lib/crm/omnibar";
 
-const GROUP_ICON: Record<OmnibarGroupId, "person" | "luggage" | "group"> = {
+const GROUP_ICON: Record<OmnibarGroupId, "person" | "luggage" | "group" | "hotel"> = {
   clients: "person",
   dossiers: "luggage",
   voyageurs: "group",
+  hotels: "hotel",
 };
 
 const menuClass =
@@ -61,7 +62,7 @@ export function OmnibarMenu({
       {loading && flat.length === 0 ? <li className="px-3 py-2 text-sm text-muted">Recherche…</li> : null}
       {error ? <li className="px-3 py-2 text-sm text-accent">{error}</li> : null}
       {showEmpty ? (
-        <li className="px-3 py-2 text-sm text-muted">Aucun client, dossier ni voyageur.</li>
+        <li className="px-3 py-2 text-sm text-muted">Aucun client, dossier, voyageur ni hôtel.</li>
       ) : null}
       {sections.map(({ group, rows, offset }) => {
         return (

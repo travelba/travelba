@@ -26,7 +26,7 @@ export default async function AdminSearchPage({
     );
   }
 
-  const ranked = await withOmnibarCharge(supabase, await loadOmnibar(supabase, query, 20));
+  const ranked = await withOmnibarCharge(supabase, await loadOmnibar(supabase as never, query, 20));
   const href = pickSearchHref(query, { bookings: ranked.dossiers, customers: ranked.clients });
   if (href) redirect(href);
   const groups = OMNIBAR_GROUPS.map((group) => ({ ...group, rows: ranked[group.id] })).filter((group) => group.rows.length);

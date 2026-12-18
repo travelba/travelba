@@ -4,6 +4,7 @@ import { useEffect, useId, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { useRouter } from "next/navigation";
 import { Icon } from "@/components/crm/icons";
+import { isAbortError } from "@/lib/crm/admin-json";
 import { useIsClient } from "@/lib/crm/use-is-client";
 
 export type DossierChoice = {
@@ -72,12 +73,14 @@ export function MoveToDossier({
     if (!open || picked) return;
     const needle = query.trim();
     if (needle.length < 2) return;
+    const controller = new AbortController();
     const timer = window.setTimeout(() => {
       setSearching(true);
       const url = `/api/admin/dossiers/recherche?q=${encodeURIComponent(needle)}&sauf=${encodeURIComponent(bookingId)}`;
-      void fetch(url)
+      void fetch(url, { signal: controller.signal })
         .then(async (res) => {
           const json = await res.json().catch(() => ({}));
+          if (controller.signal.aborted) return;
           if (!res.ok) {
             setError(typeof json.error === "string" ? json.error : "Recherche impossible.");
             setChoices([]);
@@ -86,10 +89,18 @@ export function MoveToDossier({
           setError(null);
           setChoices(Array.isArray(json.dossiers) ? (json.dossiers as DossierChoice[]) : []);
         })
-        .catch(() => setError("Connexion interrompue. Réessayez."))
-        .finally(() => setSearching(false));
+        .catch((err: unknown) => {
+          if (controller.signal.aborted || isAbortError(err)) return;
+          setError("Connexion interrompue. Réessayez.");
+        })
+        .finally(() => {
+          if (!controller.signal.aborted) setSearching(false);
+        });
     }, 280);
-    return () => window.clearTimeout(timer);
+    return () => {
+      window.clearTimeout(timer);
+      controller.abort();
+    };
   }, [open, query, picked, bookingId]);
 
   function close() {

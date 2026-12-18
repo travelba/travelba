@@ -188,6 +188,21 @@ function legsOf(raw: unknown) {
   });
 }
 
+const missingRevolutAccounts = new Set<string>();
+
+/** Un 404 Revolut : le compte est clos ou inaccessible. On ne le redemande pas sur cette instance. */
+export function noteRevolutAccountMissing(id: string) {
+  if (id) missingRevolutAccounts.add(id);
+}
+
+export function revolutAccountKnownMissing(id: string) {
+  return missingRevolutAccounts.has(id);
+}
+
+export function resetRevolutMissingAccounts() {
+  missingRevolutAccounts.clear();
+}
+
 /**
  * Comptes vus dans les mouvements et absents de la liste Revolut.
  * Quatre au plus, dans l’ordre d’apparition. Les lignes arrivent de la plus récente

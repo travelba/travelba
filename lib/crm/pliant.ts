@@ -35,6 +35,7 @@ import {
   pliantHolderId,
   pliantHolderName,
   pliantLimitMismatchMessage,
+  pliantLimitShouldReread,
   pliantLimitsApplied,
   pliantLimitUpdateBody,
   pliantTransactionPage,
@@ -720,6 +721,7 @@ export async function setPliantCardLimit(
     console.error("[pliant] plafond", res.status);
     throw new Error("Pliant n’a pas modifié le plafond.");
   }
+  const expected = { limit, transactionLimit: perTransaction };
   let card: unknown;
   try {
     card = unwrapRecord(await pliantGet(`/cards/${encodeURIComponent(cardId)}`));
@@ -727,7 +729,16 @@ export async function setPliantCardLimit(
     rethrowTokenFailure(err);
     throw new Error("Pliant n’a pas confirmé le nouveau plafond.");
   }
-  const applied = pliantLimitsApplied(card, { limit, transactionLimit: perTransaction });
+  let applied = pliantLimitsApplied(card, expected);
+  if (pliantLimitShouldReread(applied)) {
+    await new Promise((resolve) => setTimeout(resolve, 400));
+    try {
+      card = unwrapRecord(await pliantGet(`/cards/${encodeURIComponent(cardId)}`));
+      applied = pliantLimitsApplied(card, expected);
+    } catch (err) {
+      rethrowTokenFailure(err);
+    }
+  }
   if (!applied.ok) {
     console.error("[pliant] plafond", "relu", applied.limitCents, applied.transactionLimitCents);
     throw new Error(pliantLimitMismatchMessage(applied));

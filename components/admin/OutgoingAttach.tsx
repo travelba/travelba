@@ -5,6 +5,7 @@ import { ConfirmAction } from "@/components/crm/ConfirmAction";
 import { useRouter } from "next/navigation";
 import { ATTACH_SEARCH_DEBOUNCE_MS, ATTACH_SEARCH_MIN_CHARS, attachTargetCaption } from "@/lib/crm/attach-search";
 import { formatDateFr, formatMoney } from "@/lib/crm/money";
+import { readAdminJson } from "@/lib/crm/admin-json";
 import { costConfidenceLabel, costSuggestionSummary, dossierMatchLabel, isSureSuggestion, type OutgoingLine } from "@/lib/crm/trip-costs";
 
 export type TargetOption = {
@@ -136,10 +137,10 @@ export function OutgoingAttach({
           : "/api/admin/comptabilite/cibles";
     const timer = setTimeout(() => {
       fetch(url, { signal: controller.signal })
-        .then((res) => res.json())
-        .then((json: { bookings?: TargetOption[] }) => {
-          if (controller.signal.aborted) return;
-          const next = json.bookings || [];
+        .then((res) => readAdminJson<{ bookings?: TargetOption[] }>(res, "La recherche de dossier n’a pas abouti."))
+        .then((read) => {
+          if (controller.signal.aborted || !read.ok) return;
+          const next = read.data.bookings || [];
           setOptions((prev) => {
             if (!bookingId || next.some((row) => row.id === bookingId)) return next;
             const kept = prev.find((row) => row.id === bookingId);

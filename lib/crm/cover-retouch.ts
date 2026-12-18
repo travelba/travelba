@@ -189,10 +189,20 @@ function describeError(err: unknown) {
   return detail.replace(/sk-\S+/g, "sk-REDACTED").slice(0, 240);
 }
 
+/** Une génération de couverture reste sous la minute : deux essais de 90 s dépassaient le plafond Vercel. */
+export const COVER_GENERATE_BUDGET_MS = 40_000;
+
+export function coverAttemptTimeout(now: number, deadline: number, cap = 20_000) {
+  const left = deadline - now;
+  if (left < 2_000) return 0;
+  return Math.min(cap, left);
+}
+
 /** Un modèle après l’autre. Un modèle inconnu de la passerelle ne bloque pas le suivant. */
 async function generateWithModels(
   tag: string,
-  prompt: Parameters<typeof generateImage>[0]["prompt"]
+  prompt: Parameters<typeof generateImage>[0]["prompt"],
+  deadline = Date.now() + COVER_GENERATE_BUDGET_MS
 ) {
   if (!aiGatewayConfigured()) return null;
   const models = coverImageModels();
@@ -200,13 +210,15 @@ async function generateWithModels(
   let last: unknown = null;
   for (const { label, model } of models) {
     for (const size of coverImageSizes()) {
+      const timeout = coverAttemptTimeout(Date.now(), deadline);
+      if (!timeout) return null;
       try {
         const result = await generateImage({
           model,
           prompt,
           size,
           maxRetries: 0,
-          abortSignal: AbortSignal.timeout(90_000),
+          abortSignal: AbortSignal.timeout(timeout),
         });
         const raw = result.image?.uint8Array;
         if (raw?.byteLength) return Buffer.from(raw);
@@ -226,8 +238,8 @@ async function defaultGenerate(prompt: string, bytes: Buffer) {
   return generateWithModels("[cover-retouch]", { text: prompt, images: [bytes] });
 }
 
-async function defaultGenerateFromPrompt(prompt: string) {
-  return generateWithModels("[cover-generate]", prompt);
+async function defaultGenerateFromPrompt(prompt: string, deadline = Date.now() + COVER_GENERATE_BUDGET_MS) {
+  return generateWithModels("[cover-generate]", prompt, deadline);
 }
 
 /** Un échec (modèle absent, clé, délai) ne bloque pas le serveur pour toujours. */
@@ -299,9 +311,13 @@ export async function generateCityCoverBytes(
   geo?: CoverSceneGeo | null
 ) {
   const prompt = coverGeneratePrompt(place, country, geo);
+  const deadline = Date.now() + COVER_GENERATE_BUDGET_MS;
+  const bounded =
+    generate === defaultGenerateFromPrompt ? (text: string) => defaultGenerateFromPrompt(text, deadline) : generate;
   for (let attempt = 0; attempt < 2; attempt += 1) {
+    if (Date.now() >= deadline) break;
     try {
-      const next = await generate(prompt);
+      const next = await bounded(prompt);
       if (next?.byteLength) {
         clearHardFailure();
         return next;

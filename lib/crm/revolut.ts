@@ -10,7 +10,9 @@ import { revolutBalancePockets } from "@/lib/crm/account-balances";
 import {
   collectHiddenRevolutAccounts,
   isRevolutAccountId,
+  noteRevolutAccountMissing,
   parseRevolutAccounts,
+  revolutAccountKnownMissing,
   pickEurSepaWire,
   revolutAccountsForBalances,
   type AgencyWire,
@@ -407,11 +409,16 @@ async function hiddenRevolutAccountClues(knownIds: string[]) {
 }
 
 async function loadHiddenRevolutFetches(ids: string[], timeoutMs: number) {
+  const open = ids.filter((id) => !revolutAccountKnownMissing(id));
   const fetched = await Promise.all(
-    ids.map(async (id) => {
+    open.map(async (id) => {
       try {
         return [id, await fetchRevolutAccount(id, timeoutMs)] as const;
       } catch (err) {
+        if (err instanceof RevolutHttpError && err.status === 404) {
+          noteRevolutAccountMissing(id);
+          return [id, null] as const;
+        }
         const detail = err instanceof RevolutHttpError ? err.status : err instanceof Error ? err.message : "échec";
         console.error("[revolut] trésorerie", detail);
         return [id, null] as const;

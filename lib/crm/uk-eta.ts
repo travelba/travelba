@@ -724,6 +724,9 @@ export function ukEtaCronDeparture(input: {
   return earliest;
 }
 
+/** Le passage s’arrête avant le plafond de 120 s. Le suivant reprend les départs les plus proches. */
+export const UK_ETA_CRON_BUDGET_MS = 70_000;
+
 /** Les départs les plus proches d’abord, puis l’id. Plafond du passage. */
 export function pickUkEtaCronBookings(
   rows: { id: string; departure: string | null }[],

@@ -3,6 +3,7 @@
 import { useEffect, useRef, useState } from "react";
 import { useVisiblePoll } from "@/components/crm/useVisiblePoll";
 import { PAGE_POLL_MS } from "@/lib/crm/page-poll";
+import { isAbortError } from "@/lib/crm/admin-json";
 import { etaIlLiveFramePath, PORTAL_KIND_LABEL, type PortalLogEvent, type PortalLogKind } from "@/lib/crm/eta-il-log";
 
 type Payload = {
@@ -35,29 +36,32 @@ export function EtaIlMonitor({ bookingId }: { bookingId: string }) {
   const loadRef = useRef<() => void>(() => {});
 
   useEffect(() => {
-    let stop = false;
+    const controller = new AbortController();
     async function load() {
-      const res = await fetch(`/api/admin/bookings/${bookingId}/eta-il`);
-      if (stop) return;
-      if (!res.ok) {
+      try {
+        const res = await fetch(`/api/admin/bookings/${bookingId}/eta-il`, { signal: controller.signal });
+        if (controller.signal.aborted) return;
+        if (!res.ok) {
+          setDown(true);
+          return;
+        }
+        const json = (await res.json().catch(() => null)) as Payload | null;
+        if (controller.signal.aborted || !json) return;
+        setDown(false);
+        setEvents(Array.isArray(json.events) ? json.events : []);
+        setLive(Boolean(json.live));
+        setNote(json.note || null);
+        setTick((value) => value + 1);
+      } catch (err) {
+        if (controller.signal.aborted || isAbortError(err)) return;
         setDown(true);
-        return;
       }
-      const json = (await res.json().catch(() => null)) as Payload | null;
-      if (stop || !json) return;
-      setDown(false);
-      setEvents(Array.isArray(json.events) ? json.events : []);
-      setLive(Boolean(json.live));
-      setNote(json.note || null);
-      setTick((value) => value + 1);
     }
     loadRef.current = () => {
       void load();
     };
     void load();
-    return () => {
-      stop = true;
-    };
+    return () => controller.abort();
   }, [bookingId]);
 
   useVisiblePoll(() => loadRef.current(), PAGE_POLL_MS.etaIl, live);

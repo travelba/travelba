@@ -5,6 +5,7 @@ import { PAGE_POLL_MS, pollRunsWhileVisible } from "@/lib/crm/page-poll";
 import { BusyBar } from "@/components/crm/BusyBar";
 import { fieldControlClass, Field } from "@/components/crm/fields";
 import { CERTIFICATION_HOTELS } from "@/lib/crm/ratehawk/catalog";
+import { readAdminJson } from "@/lib/crm/admin-json";
 import { ratehawkSearchUi } from "@/lib/crm/ratehawk/search-ui";
 import { CHARGE_EXPLANATION, purchasePriceText, PURCHASE_PRICE_LABEL, staffRatePriceLine, starLabel, stayLine } from "@/lib/crm/ratehawk/display";
 import { assembleFinishGuests, validateUserPhone, type RoomGuests } from "@/lib/crm/ratehawk/limits";
@@ -277,14 +278,21 @@ export function RatehawkDesk({
         headers: { "content-type": "application/json" },
         body: JSON.stringify({ partner_order_id: orderId }),
       });
-      const payload = (await response.json()) as { status?: string; reason?: string | null; error?: string };
+      const read = await readAdminJson<{ status?: string; reason?: string | null; error?: string }>(
+        response,
+        "Le suivi de la réservation n’a pas abouti."
+      );
       if (cancelled) return;
-      if (payload.status) setOrderStatus(payload.status);
-      setOrderReason(payload.reason || payload.error || null);
-      if (payload.status && payload.status !== "in_progress") {
+      if (!read.ok) {
+        setOrderReason(read.error);
+        return;
+      }
+      if (read.data.status) setOrderStatus(read.data.status);
+      setOrderReason(read.data.reason || read.data.error || null);
+      if (read.data.status && read.data.status !== "in_progress") {
         const fresh = await fetch("/api/admin/ratehawk/orders");
-        const body = (await fresh.json()) as { orders?: RatehawkOrder[] };
-        if (body.orders) setList(body.orders);
+        const orders = await readAdminJson<{ orders?: RatehawkOrder[] }>(fresh, "Les commandes n’ont pas pu être relues.");
+        if (!cancelled && orders.ok && orders.data.orders) setList(orders.data.orders);
       }
     };
     let timer: number | null = null;
@@ -321,8 +329,16 @@ export function RatehawkDesk({
       return;
     }
     const response = await fetch(`/api/admin/ratehawk/destinations?q=${encodeURIComponent(value.trim())}`);
-    const payload = (await response.json()) as { regions?: Destination[]; hotels?: Destination[] };
-    setChoices([...(payload.regions || []), ...(payload.hotels || [])]);
+    const read = await readAdminJson<{ regions?: Destination[]; hotels?: Destination[] }>(
+      response,
+      "La recherche de destination n’a pas abouti."
+    );
+    if (!read.ok) {
+      setChoices([]);
+      setError(read.error);
+      return;
+    }
+    setChoices([...(read.data.regions || []), ...(read.data.hotels || [])]);
   }
 
   function applyCertification(kind: "multi" | "uz" | "mc" | "increase") {
@@ -446,7 +462,7 @@ export function RatehawkDesk({
       headers: { "content-type": "application/json" },
       body: JSON.stringify({ hash: rate.book_hash, hid: hotel.hid, show_amount: rate.show_amount, amount: rate.amount }),
     });
-    const payload = (await response.json()) as {
+    const read = await readAdminJson<{
       rate?: ShownRate;
       quote?: string;
       price?: {
@@ -460,12 +476,15 @@ export function RatehawkDesk({
         charge_currency: string;
       };
       error?: string;
-    };
+    }>(response, "Ce tarif n’est plus disponible.");
     setBusy(null);
-    if (!response.ok || !payload.quote || !payload.rate) {
-      setError(payload.error || "Ce tarif n’est plus disponible.");
+    const chosenRate = read.ok ? read.data.rate : undefined;
+    const quote = read.ok ? read.data.quote : undefined;
+    if (!read.ok || !quote || !chosenRate) {
+      setError((read.ok ? read.data.error : read.error) || "Ce tarif n’est plus disponible.");
       return;
     }
+    const payload = { ...read.data, rate: chosenRate, quote };
     setChosen(payload.rate);
     setQuote(payload.quote);
     setPickedHash(rate.book_hash);
@@ -564,14 +583,22 @@ export function RatehawkDesk({
       setError("La réservation n’a pas pu partir. Réessayez.");
       return;
     }
-    const payload = (await response.json()) as {
+    const booked = await readAdminJson<{
       status?: string;
       error?: string;
       partner_order_id?: string;
       amount?: string;
       currency_code?: string;
       frontend?: string;
-    };
+    }>(response, "La réservation n’a pas pu partir. Réessayez.");
+    if (!booked.ok) {
+      setBusy(null);
+      setReserving(false);
+      setBookError(booked.error);
+      setError(booked.error);
+      return;
+    }
+    const payload = booked.data;
     setBusy(null);
     setReserving(false);
     if (payload.amount && payload.currency_code) {
