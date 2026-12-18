@@ -51,7 +51,17 @@ export async function MessagesPanel({ params }: { params: Record<string, SearchP
         <section className="rounded-2xl border border-[#e5e3dc] bg-white p-4">
           <div className="flex flex-wrap items-center justify-between gap-2">
             <h2 className="text-base font-semibold text-[var(--admin-navy)]">{names.get(opened.thread.customerId) || "Client"}</h2>
-            <Link href={boiteHref("messages")} className="text-sm font-semibold text-[var(--admin-navy)] underline-offset-2 hover:underline">
+            <Link
+              href={boiteHref("messages")}
+              aria-label="Retour aux fils"
+              className="inline-flex min-h-11 items-center text-sm font-semibold text-[var(--admin-navy)] lg:hidden"
+            >
+              ← Retour
+            </Link>
+            <Link
+              href={boiteHref("messages")}
+              className="hidden text-sm font-semibold text-[var(--admin-navy)] underline-offset-2 hover:underline lg:inline"
+            >
               Tous les fils
             </Link>
           </div>
@@ -91,7 +101,7 @@ export async function MessagesPanel({ params }: { params: Record<string, SearchP
           <MessageReply threadId={opened.thread.id} />
         </section>
       ) : null}
-      <ul className="space-y-2">
+      <ul className={`space-y-2 ${opened ? "max-lg:hidden" : ""}`}>
         {threads.length ? (
           threads.map((thread) => (
             <li key={thread.id}>

@@ -124,3 +124,53 @@ test("une note vocale montre le lecteur et la transcription, sans télécharger 
   assert.doesNotMatch(player, /preload="auto"|preload="metadata"/);
 });
 });
+
+test("sur téléphone le fil ouvert a un Retour vers la liste, le bureau garde les deux colonnes", async () => {
+  const { WhatsappInbox } = await inboxModule;
+  const html = renderToStaticMarkup(
+    createElement(WhatsappInbox, {
+      threads: [thread],
+      messages: [message({ id: "new", createdAt: "2026-10-21T12:00:00.000Z", body: "Message récent" })],
+      activeKey: thread.key,
+      proposals: [],
+      templates: [],
+      windowOpen: false,
+      previewBlocked: true,
+      initialFilter: "non-lus",
+    })
+  );
+  assert.match(html, /aria-label="Retour aux conversations"/);
+  assert.match(html, />Retour</);
+  assert.match(html, /href="\/admin\/boite\?onglet=whatsapp&amp;filtre=non-lus"/);
+  assert.match(html, /min-h-11/);
+  assert.match(html, /lg:hidden/);
+  assert.match(html, /max-lg:hidden/);
+  assert.match(html, /top-\[calc\(env\(safe-area-inset-top\)\+3\.5rem\)\]/);
+  assert.match(html, /Camille Martin/);
+  const embedded = renderToStaticMarkup(
+    createElement(WhatsappInbox, {
+      threads: [thread],
+      messages: [message({ id: "new", createdAt: "2026-10-21T12:00:00.000Z", body: "Message récent" })],
+      activeKey: thread.key,
+      proposals: [],
+      templates: [],
+      windowOpen: true,
+      previewBlocked: true,
+      embedded: true,
+    })
+  );
+  assert.doesNotMatch(embedded, /Retour aux conversations/);
+  const list = renderToStaticMarkup(
+    createElement(WhatsappInbox, {
+      threads: [thread],
+      messages: [],
+      activeKey: null,
+      proposals: [],
+      templates: [],
+      windowOpen: false,
+      previewBlocked: true,
+    })
+  );
+  assert.doesNotMatch(list, /Retour aux conversations/);
+  assert.match(list, /Choisissez une conversation/);
+});

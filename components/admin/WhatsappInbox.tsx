@@ -1,9 +1,10 @@
 "use client";
 
 import Link from "next/link";
-import { whatsappThreadHref } from "@/lib/crm/boite-tabs";
+import { whatsappListHref, whatsappThreadHref } from "@/lib/crm/boite-tabs";
 import { useMemo, useState } from "react";
 import { useRouter } from "next/navigation";
+import { Icon } from "@/components/crm/icons";
 import { useVisiblePoll } from "@/components/crm/useVisiblePoll";
 import { PAGE_POLL_MS } from "@/lib/crm/page-poll";
 import { ConciergeProposalDesk } from "@/components/admin/ConciergeProposalDesk";
@@ -154,7 +155,7 @@ export function WhatsappInbox({
   return (
     <div className={embedded ? "" : "grid gap-4 lg:grid-cols-[320px_minmax(0,1fr)]"}>
       {embedded ? null : (
-        <aside className="rounded-3xl border border-[var(--border)] bg-white">
+        <aside className={`rounded-3xl border border-[var(--border)] bg-white ${active ? "max-lg:hidden" : ""}`}>
           <div className="space-y-3 border-b border-[var(--border)] p-3">
             <input
               value={query}
@@ -207,26 +208,40 @@ export function WhatsappInbox({
         </aside>
       )}
 
-      <section className="flex min-h-[70vh] flex-col rounded-3xl border border-[var(--border)] bg-[#efe7da]">
+      <section className={`flex min-h-[70vh] flex-col rounded-3xl border border-[var(--border)] bg-[#efe7da] ${!embedded && !active ? "max-lg:hidden" : ""}`}>
         {active ? (
-          <header className="flex flex-wrap items-center justify-between gap-2 rounded-t-3xl bg-[#0B192C] px-4 py-3 text-white">
-            <div>
-              <p className="text-sm font-medium">{active.customerName || active.phone}</p>
-              <p className="text-xs text-[#C5A880]">
+          <header
+            className={`flex shrink-0 flex-col gap-2 rounded-t-3xl bg-[#0B192C] px-3 py-2 text-white ${
+              embedded ? "" : "sticky top-[calc(env(safe-area-inset-top)+3.5rem)] z-30 lg:static lg:top-auto lg:z-auto"
+            }`}
+          >
+            {embedded ? null : (
+              <Link
+                href={whatsappListHref(filter)}
+                className="inline-flex min-h-11 w-fit items-center gap-0.5 rounded-full bg-white/15 pl-1 pr-3 text-sm font-medium lg:hidden"
+                aria-label="Retour aux conversations"
+              >
+                <Icon name="chevron_left" className="h-6 w-6" />
+                Retour
+              </Link>
+            )}
+            <div className="min-w-0">
+              <p className="truncate text-base font-semibold leading-tight">{active.customerName || active.phone}</p>
+              <p className="truncate text-xs text-[#C5A880]">
                 {conversationBadge(active.status, held)}
                 {held && active.pausedUntil ? ` · ${conciergePauseCaption(active.pausedUntil)}` : ""}
                 {active.bookingReference ? ` · ${active.bookingReference}` : ""}
                 {active.customerId ? "" : " · Prospect"}
               </p>
             </div>
-            <div className="flex flex-wrap items-start gap-2 text-xs">
+            <div className="flex flex-wrap items-center gap-2 text-sm">
               {active.customerId ? (
-                <Link className="rounded-full bg-white/10 px-3 py-1" href={`/admin/clients/${active.customerId}`}>
+                <Link className="inline-flex min-h-11 items-center rounded-full bg-white/10 px-3" href={`/admin/clients/${active.customerId}`}>
                   Fiche
                 </Link>
               ) : null}
               {active.bookingId ? (
-                <Link className="rounded-full bg-white/10 px-3 py-1" href={`/admin/reservations/${active.bookingId}?onglet=whatsapp`}>
+                <Link className="inline-flex min-h-11 items-center rounded-full bg-white/10 px-3" href={`/admin/reservations/${active.bookingId}?onglet=whatsapp`}>
                   Séjour
                 </Link>
               ) : null}
@@ -235,7 +250,7 @@ export function WhatsappInbox({
                   phone={active.phone}
                   customerId={active.customerId}
                   held={held}
-                  className="rounded-full bg-[#C5A880] px-3 py-1 text-[#0B192C] disabled:opacity-60"
+                  className="inline-flex min-h-11 items-center rounded-full bg-[#C5A880] px-4 text-sm font-medium text-[#0B192C] disabled:opacity-60"
                   onResult={(result) => applyHandoff(active, result, serverHeld, setLocalHold, () => router.refresh())}
                 />
               ) : null}
@@ -245,7 +260,7 @@ export function WhatsappInbox({
           <p className="p-6 text-sm text-[var(--color-ink-soft)]">Choisissez une conversation.</p>
         )}
 
-        <div className="flex-1 space-y-3 overflow-y-auto px-3 py-4">
+        <div className="min-h-0 flex-1 space-y-3 overflow-y-auto overscroll-contain px-3 py-4">
           {ordered.map((message) => {
             if (isHandoffNote(message)) {
               return (
