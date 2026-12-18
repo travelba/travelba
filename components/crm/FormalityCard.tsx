@@ -189,6 +189,7 @@ export function FormalityCard({
                   status: row.status,
                   fillState: row.fillState,
                   sentAt: row.storedSentAt,
+                  updatedAt: row.updatedAt,
                 })
               )
               .map((row) => row.travelerId),
@@ -279,7 +280,13 @@ export function FormalityCard({
 
   const missing = board.rows.filter((row) => row.action === "demander");
   const unfilled = board.rows.filter((row) =>
-    travelerNeedsPortalFill({ country, status: row.status, fillState: row.fillState, sentAt: row.storedSentAt })
+    travelerNeedsPortalFill({
+      country,
+      status: row.status,
+      fillState: row.fillState,
+      sentAt: row.storedSentAt,
+      updatedAt: row.updatedAt,
+    })
   );
   const groupMissing = missing.length > 1;
   const count = picked.length || 1;
@@ -361,7 +368,7 @@ export function FormalityCard({
             }}
             className="mt-5 inline-flex min-h-11 w-full items-center justify-center rounded-full bg-[var(--admin-navy)] px-4 text-sm font-semibold text-[#faf9f6] disabled:opacity-50"
           >
-            Demander pour les voyageurs manquants
+            {missing.length ? "Demander pour les voyageurs manquants" : "Relancer le remplissage"}
           </button>
         ) : null}
         {confirmOpen ? (
@@ -599,15 +606,23 @@ function numericDate(value: string, withYear: boolean) {
 }
 
 function clientDetail(
-  row: { status: TravelerFormalityStatus; validUntil: string | null; sentAt: string | null; fillState: string | null; storedSentAt: string | null },
+  row: {
+    status: TravelerFormalityStatus;
+    validUntil: string | null;
+    sentAt: string | null;
+    fillState: string | null;
+    fillStale?: boolean;
+    storedSentAt: string | null;
+  },
   country: string
 ) {
   if (row.status === "pret" && row.validUntil) return `Valable jusqu’au ${numericDate(row.validUntil, true)}`;
   if (row.status === "pret") return "Autorisation prête";
   if (row.status === "en_cours" && country === "IL") {
     if (row.fillState === "pret") return "Formulaire prêt";
+    if (row.fillStale || row.fillState === "bloque") return "Remplissage bloqué";
     if (row.fillState === "en_cours") return "Remplissage en cours";
-    if (row.fillState === "bloque" || row.fillState === "a_lancer" || !row.storedSentAt) return "Remplissage à lancer";
+    if (row.fillState === "a_lancer" || !row.storedSentAt) return "Remplissage à lancer";
   }
   if (row.status === "en_cours" && row.sentAt) return `Envoyée le ${numericDate(row.sentAt, false)}`;
   if (row.status === "en_cours") return "Demande en cours";

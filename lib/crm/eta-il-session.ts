@@ -6,7 +6,15 @@ import {
   type EtaIlPhase,
 } from "./eta-il-draft";
 import { eventForPortalAction, portalEvent, type PortalLogEvent } from "./eta-il-log";
-import { MAILBOX_CODE_ENTERED, MAILBOX_CODE_MISSING, MAILBOX_CODE_UNTYPED, mailboxCodeAsked } from "./mailbox-code";
+import {
+  MAILBOX_CODE_ENTERED,
+  MAILBOX_CODE_MISSING,
+  MAILBOX_CODE_UNREAD,
+  MAILBOX_CODE_UNTYPED,
+  MailboxReadError,
+  mailboxCodeAsked,
+  mailboxReadFailure,
+} from "./mailbox-code";
 
 const SUBMIT = /submit|envoyer|envoi|\bpay\b|paiement|\bpayment\b|checkout|carte bancaire|card number|אשר|שלם/i;
 
@@ -308,8 +316,10 @@ export async function runEtaIlSession(opts: {
   pollMs?: number;
   onEvent?: (event: PortalLogEvent) => Promise<void> | void;
   onFrame?: (bytes: Uint8Array) => Promise<void> | void;
-  /** Lit le code à 6 chiffres dans la boîte agence. Null si le courriel n’est pas arrivé. */
+  /** Lit le code à 6 chiffres dans la boîte agence. Null si le courriel n’est pas arrivé. Une erreur de lecture est levée. */
   readMailboxCode?: () => Promise<string | null>;
+  /** Pouls pendant les attentes longues. Une erreur ici n’arrête pas le portail. */
+  onPulse?: () => Promise<void> | void;
 }): Promise<{ phase: EtaIlPhase; summary: string | null; message: string | null; filled: boolean }> {
   const fetchImpl = opts.fetchImpl || fetch;
   const pollMs = opts.pollMs ?? 750;
@@ -323,6 +333,16 @@ export async function runEtaIlSession(opts: {
   let input: unknown = buildEtaIlRequest(opts.draft).input;
   let mailboxCode: string | null | undefined;
   let mailboxTries = 0;
+  let mailboxFailure: string | null = null;
+
+  const pulse = async () => {
+    if (!opts.onPulse) return;
+    try {
+      await opts.onPulse();
+    } catch {
+      // Le pouls ne bloque pas le portail.
+    }
+  };
 
   const notify = async (kind: PortalLogEvent["kind"], text: string) => {
     if (!opts.onEvent) return;
@@ -333,16 +353,34 @@ export async function runEtaIlSession(opts: {
     }
   };
 
-  const enterMailboxCode = async (seen: string): Promise<"entered" | "missing" | "untyped" | "skip"> => {
+  const mailboxHalt = (mailbox: "entered" | "missing" | "untyped" | "skip" | "failed", summary: string | null = null) => {
+    if (mailbox !== "failed" && mailbox !== "missing" && mailbox !== "untyped") return null;
+    return {
+      phase: "bloqué" as const,
+      summary: mailbox === "failed" ? null : summary,
+      message:
+        mailbox === "failed"
+          ? mailboxFailure || MAILBOX_CODE_UNREAD
+          : mailbox === "untyped"
+            ? MAILBOX_CODE_UNTYPED
+            : MAILBOX_CODE_MISSING,
+      filled: false,
+    };
+  };
+
+  const enterMailboxCode = async (seen: string): Promise<"entered" | "missing" | "untyped" | "skip" | "failed"> => {
     if (!opts.readMailboxCode || mailboxTries >= 2 || !mailboxCodeAsked(seen)) return "skip";
     mailboxTries += 1;
+    await pulse();
     await notify("attente", "Lecture du code dans la boîte agence.");
     if (mailboxCode === undefined) {
       try {
         mailboxCode = await opts.readMailboxCode();
       } catch (err) {
+        const failure = err instanceof MailboxReadError ? err : mailboxReadFailure(err);
+        mailboxFailure = failure?.message || MAILBOX_CODE_UNREAD;
         console.error("[eta-il] boîte", err instanceof Error ? err.message : "échec");
-        mailboxCode = null;
+        return "failed";
       }
     }
     if (!mailboxCode || !/^\d{6}$/.test(mailboxCode)) return "missing";
@@ -359,6 +397,7 @@ export async function runEtaIlSession(opts: {
   };
 
   for (let turn = 0; turn < maxSteps; turn += 1) {
+    await pulse();
     const request = previous
       ? { ...astraTurn(), previous_response_id: previous, input }
       : buildEtaIlRequest(opts.draft);
@@ -398,14 +437,10 @@ export async function runEtaIlSession(opts: {
           input = await continuationInput(opts.page, parsed.callId, `${MAILBOX_CODE_ENTERED} ${seen}`, 0);
           continue;
         }
-        if (mailbox === "missing" || mailbox === "untyped") {
+        const halted = mailboxHalt(mailbox, summary);
+        if (halted) {
           await publishFrame(opts.page, opts.onFrame);
-          return {
-            phase: "bloqué",
-            summary,
-            message: mailbox === "untyped" ? MAILBOX_CODE_UNTYPED : MAILBOX_CODE_MISSING,
-            filled: false,
-          };
+          return halted;
         }
       }
       const named =
@@ -446,13 +481,9 @@ export async function runEtaIlSession(opts: {
       if (mailbox === "entered") {
         const seen = redactPassportNumbers(await opts.page.describe().catch(() => ""), numbers);
         note = `${MAILBOX_CODE_ENTERED} ${seen}`;
-      } else if (mailbox === "missing" || mailbox === "untyped") {
-        return {
-          phase: "bloqué",
-          summary: null,
-          message: mailbox === "untyped" ? MAILBOX_CODE_UNTYPED : MAILBOX_CODE_MISSING,
-          filled: false,
-        };
+      } else {
+        const halted = mailboxHalt(mailbox);
+        if (halted) return halted;
       }
     } catch (err) {
       misses += 1;
@@ -463,21 +494,17 @@ export async function runEtaIlSession(opts: {
         misses = 0;
         const after = redactPassportNumbers(await opts.page.describe().catch(() => ""), numbers);
         note = `${MAILBOX_CODE_ENTERED} ${after}`;
-      } else if (mailbox === "missing" || mailbox === "untyped") {
-        return {
-          phase: "bloqué",
-          summary: null,
-          message: mailbox === "untyped" ? MAILBOX_CODE_UNTYPED : MAILBOX_CODE_MISSING,
-          filled: false,
-        };
-      } else if (misses >= 3) {
-        return {
-          phase: "bloqué",
-          summary: null,
-          message: blockedPortalMessage(seen),
-          filled: false,
-        };
       } else {
+        const halted = mailboxHalt(mailbox);
+        if (halted) return halted;
+        if (misses >= 3) {
+          return {
+            phase: "bloqué",
+            summary: null,
+            message: blockedPortalMessage(seen),
+            filled: false,
+          };
+        }
         const why = err instanceof Error && err.message === "immobile" ? "Le clic n’a pas changé la page." : "Contrôle introuvable.";
         note = `${why} Choisis un libellé listé. Si une image de caractères est jointe, lis-la et saisis-la. ${seen}`;
       }

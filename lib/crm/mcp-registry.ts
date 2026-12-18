@@ -3686,7 +3686,7 @@ export const MCP_TOOLS: ToolDef[] = [
     name: "relancer_remplissage_visa",
     write: true,
     description:
-      "Relance le remplissage ETA-IL d’un voyageur déjà ajouté à une demande lancée, même si l’étape n’est plus Préparation. reference ou dossier_id, pays (Israël ou IL), voyageur_id. Sans confirmer, aperçu : rien n’est lancé. confirmer true ne concerne que ce voyageur. L’étape, les pièces et les paiements des autres ne changent pas. Si le formulaire est déjà prêt ou déjà en cours, rien n’est relancé. Rien n’est envoyé, rien n’est payé, aucun forfait, aucun message.",
+      "Relance le remplissage ETA-IL d’un voyageur déjà ajouté à une demande lancée, même si l’étape n’est plus Préparation. reference ou dossier_id, pays (Israël ou IL), voyageur_id. Sans confirmer, aperçu : rien n’est lancé. confirmer true ne concerne que ce voyageur. L’étape, les pièces et les paiements des autres ne changent pas. Si le formulaire est déjà prêt, ou en cours depuis moins de dix minutes, rien n’est relancé. Un remplissage sans nouvelle depuis dix minutes est bloqué et peut être relancé. Rien n’est envoyé, rien n’est payé, aucun forfait, aucun message.",
     input: {
       dossier_id: z.string().trim().max(80).optional().describe("Identifiant du dossier"),
       reference: z.string().trim().max(80).optional().describe("Référence du dossier"),

@@ -1,10 +1,10 @@
-import { after, NextResponse } from "next/server";
+import { NextResponse } from "next/server";
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { jsonError, jsonIssues, requireStaff } from "@/lib/crm/auth";
 import { BookingIssuesError } from "@/lib/crm/booking-issues";
 import { openStayForVisa } from "@/lib/crm/bookings";
 import { notifyStayPublished, remindMissingPieces, safeConcierge } from "@/lib/crm/concierge-send";
-import { continueEtaIlRequest } from "@/lib/crm/eta-il-continue";
+import { scheduleEtaIlFill } from "@/lib/crm/eta-il-schedule";
 import { customerPliantCardCount, etaIlPliantCard } from "@/lib/crm/eta-il-fee";
 import { pliantLimitIsManual, rememberPliantCard } from "@/lib/crm/pliant-card-run";
 import { issuePliantCard, pliantConfigured, raisePliantLimit } from "@/lib/crm/pliant";
@@ -226,7 +226,7 @@ export async function POST(request: Request, ctx: Ctx) {
     });
     if (!result.ok) return jsonError(result.error);
     if (!result.launched) return NextResponse.json(result.preview);
-    if (result.fillIsrael) after(() => continueEtaIlRequest(b.id, result.fillTravelerIds));
+    if (result.fillIsrael) scheduleEtaIlFill(b.id, result.fillTravelerIds);
     const phase = phaseForSavedStep(result.step);
     return NextResponse.json({
       country,
@@ -294,7 +294,7 @@ export async function POST(request: Request, ctx: Ctx) {
       if (err instanceof BookingIssuesError) return jsonIssues(err.issues);
       throw err;
     }
-    if (astraFillsCountry(country) && decision.step === "preparation") after(() => continueEtaIlRequest(b.id));
+    if (astraFillsCountry(country) && decision.step === "preparation") scheduleEtaIlFill(b.id);
     const phase = phaseForSavedStep(decision.step);
     return NextResponse.json({
       country,

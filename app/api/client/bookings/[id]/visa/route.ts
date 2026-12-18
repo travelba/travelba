@@ -1,8 +1,8 @@
-import { after, NextResponse } from "next/server";
+import { NextResponse } from "next/server";
 import { jsonError, requireCustomer } from "@/lib/crm/auth";
 import { carnetVisible } from "@/lib/crm/carnet";
 import { visaProposed } from "@/lib/crm/extras";
-import { continueEtaIlRequest } from "@/lib/crm/eta-il-continue";
+import { scheduleEtaIlFill } from "@/lib/crm/eta-il-schedule";
 import { familyCustomerIds } from "@/lib/crm/family-vault";
 import { createServiceClient } from "@/lib/supabase/admin";
 import { openAcceptedVisa } from "@/lib/crm/visa-accept";
@@ -152,12 +152,13 @@ export async function POST(request: Request, ctx: Ctx) {
         status: prior?.status || "en_cours",
         fillState: prior?.fill_state,
         sentAt: prior?.sent_at,
+        updatedAt: prior?.updated_at,
       });
     });
     if (!pending.length) {
       return NextResponse.json({ country, step: current.step, accepted: true, remplissage: false, deja: true });
     }
-    after(() => continueEtaIlRequest(b.id, pending));
+    scheduleEtaIlFill(b.id, pending);
     return NextResponse.json({
       country,
       step: current.step,
@@ -271,9 +272,10 @@ export async function POST(request: Request, ctx: Ctx) {
         status: prior?.status || "en_cours",
         fillState: prior?.fill_state,
         sentAt: prior?.sent_at,
+        updatedAt: prior?.updated_at,
       });
     });
-    if (astraFillsCountry(country) && fillIds.length) after(() => continueEtaIlRequest(b.id, fillIds));
+    if (astraFillsCountry(country) && fillIds.length) scheduleEtaIlFill(b.id, fillIds);
     await recordCustomerActivity({
       customerId: auth.customer.id,
       authUserId: auth.user.id,
@@ -311,7 +313,7 @@ export async function POST(request: Request, ctx: Ctx) {
     country,
     travelerIds: plan.travelerIds,
   });
-  if (astraFillsCountry(country) && plan.step === "preparation") after(() => continueEtaIlRequest(b.id, plan.fillIds));
+  if (astraFillsCountry(country) && plan.step === "preparation") scheduleEtaIlFill(b.id, plan.fillIds);
   await recordCustomerActivity({
     customerId: auth.customer.id,
     authUserId: auth.user.id,
