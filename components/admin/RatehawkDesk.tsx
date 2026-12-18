@@ -5,6 +5,7 @@ import { PAGE_POLL_MS, pollRunsWhileVisible } from "@/lib/crm/page-poll";
 import { BusyBar } from "@/components/crm/BusyBar";
 import { fieldControlClass, Field } from "@/components/crm/fields";
 import { CERTIFICATION_HOTELS } from "@/lib/crm/ratehawk/catalog";
+import { ratehawkSearchUi } from "@/lib/crm/ratehawk/search-ui";
 import { CHARGE_EXPLANATION, purchasePriceText, PURCHASE_PRICE_LABEL, staffRatePriceLine, starLabel, stayLine } from "@/lib/crm/ratehawk/display";
 import { assembleFinishGuests, validateUserPhone, type RoomGuests } from "@/lib/crm/ratehawk/limits";
 
@@ -345,8 +346,9 @@ export function RatehawkDesk({
   }
 
   async function search() {
-    setBusy("Recherche des disponibilités…");
-    setError(null);
+    const started = ratehawkSearchUi("start");
+    setBusy(started.busy);
+    setError(started.error);
     setHotel(null);
     setFacts(null);
     setListOpen(true);
@@ -356,33 +358,43 @@ export function RatehawkDesk({
     const mode = destination?.kind === "region" ? "region" : latitude && longitude && !destination ? "geo" : "hids";
     const hids = destination?.kind === "hotel" ? [destination.hid] : mode === "hids" ? [] : undefined;
     if (mode === "hids" && !hids?.length) {
-      setBusy(null);
-      setError("Choisissez une destination, un hôtel, ou des coordonnées.");
+      const missing = ratehawkSearchUi("http", "Choisissez une destination, un hôtel, ou des coordonnées.");
+      setBusy(missing.busy);
+      setError(missing.error);
       return;
     }
-    const response = await fetch("/api/admin/ratehawk/search", {
-      method: "POST",
-      headers: { "content-type": "application/json" },
-      body: JSON.stringify({
-        mode,
-        region_id: destination?.kind === "region" ? destination.id : undefined,
-        latitude: latitude ? Number(latitude) : undefined,
-        longitude: longitude ? Number(longitude) : undefined,
-        hids,
-        checkin,
-        checkout,
-        residency,
-        guests,
-      }),
-    });
-    const payload = (await response.json()) as { hotels?: HotelCard[]; error?: string };
-    setBusy(null);
-    if (!response.ok) {
-      setError(payload.error || "Recherche impossible.");
-      return;
+    try {
+      const response = await fetch("/api/admin/ratehawk/search", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({
+          mode,
+          region_id: destination?.kind === "region" ? destination.id : undefined,
+          latitude: latitude ? Number(latitude) : undefined,
+          longitude: longitude ? Number(longitude) : undefined,
+          hids,
+          checkin,
+          checkout,
+          residency,
+          guests,
+        }),
+      });
+      const payload = (await response.json().catch(() => null)) as { hotels?: HotelCard[]; error?: string } | null;
+      if (!response.ok) {
+        const failed = ratehawkSearchUi("http", payload?.error);
+        setBusy(failed.busy);
+        setError(failed.error);
+        return;
+      }
+      const done = ratehawkSearchUi("ok", payload?.error && !(payload.hotels || []).length ? payload.error : null);
+      setBusy(done.busy);
+      setError(done.error);
+      setResults(payload?.hotels || []);
+    } catch {
+      const failed = ratehawkSearchUi("network");
+      setBusy(failed.busy);
+      setError(failed.error);
     }
-    setResults(payload.hotels || []);
-    if (payload.error && !(payload.hotels || []).length) setError(payload.error);
   }
 
   async function openHotel(hid: number, name: string) {

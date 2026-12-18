@@ -23,6 +23,9 @@ test("fiche client : l’e-mail est enregistré seulement s’il est valide", ()
   assert.equal(saved.patch.email, "ada@exemple.fr");
   const client = customerPatchFromBody({ email: "ada@exemple.fr" });
   assert.equal("email" in client.patch, false);
+  const blank = customerPatchFromBody({ email: "  " }, { allowEmail: true });
+  assert.equal(blank.error, undefined);
+  assert.equal(blank.patch.email, null);
 });
 
 test("e-mail client : refuse une adresse déjà prise par un autre client", () => {

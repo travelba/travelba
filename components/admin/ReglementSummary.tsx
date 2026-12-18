@@ -30,6 +30,7 @@ export function ReglementSummary({
   checks,
   commissionCaption = null,
   showMargins = true,
+  onRetryCosts,
 }: {
   amount: number;
   currency: string;
@@ -41,6 +42,7 @@ export function ReglementSummary({
   checks: ReglementCheck[];
   commissionCaption?: string | null;
   showMargins?: boolean;
+  onRetryCosts?: () => void;
 }) {
   const todo = checks.filter((check) => check.state === "todo").length;
   return (
@@ -112,6 +114,11 @@ export function ReglementSummary({
             >
               {check.label}
             </span>
+            {check.retry && onRetryCosts ? (
+              <button type="button" onClick={onRetryCosts} className="admin-tap text-sm font-semibold text-[#9e7e51] underline">
+                Réessayer
+              </button>
+            ) : null}
           </li>
         ))}
       </ul>

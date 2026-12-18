@@ -223,6 +223,7 @@ export function BookingIngest({
   aiConfigured,
   redirectTo,
   preserveTitle,
+  initialCustomer = null,
 }: {
   role: "admin" | "client";
   mode: "create" | "append";
@@ -234,6 +235,8 @@ export function BookingIngest({
   redirectTo?: (booking: { id: string; reference: string }) => string;
   /** Titre déjà choisi (dossier ou carte e-mail). La relecture ne le remplace pas par le sujet. */
   preserveTitle?: string | null;
+  /** Fiche depuis laquelle on ouvre Nouveau dossier. */
+  initialCustomer?: PickableCustomer | null;
 }) {
   const router = useRouter();
   const inputRef = useRef<HTMLInputElement>(null);
@@ -254,10 +257,10 @@ export function BookingIngest({
     rows: [],
   });
   const [warnings, setWarnings] = useState<IngestWarning[]>([]);
-  const [extract, setExtract] = useState<BookingExtract | null>(null);
+  const [extract, setExtract] = useState<BookingExtract | null>(initialCustomer ? emptyBookingExtract() : null);
   const [seenInDocuments, setSeenInDocuments] = useState<PersonName[]>([]);
   // Client du dossier (mode création) : choisi dans le sélecteur ou proposé par la lecture.
-  const [customerPick, setCustomerPick] = useState<PickableCustomer | null>(null);
+  const [customerPick, setCustomerPick] = useState<PickableCustomer | null>(initialCustomer);
   const customerId = customerPick?.id || "";
   const holder = householdHolder || customerPick;
   const fetchedCompanions = fetched.customerId === customerId ? fetched.rows : [];

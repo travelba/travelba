@@ -6,6 +6,7 @@ import { isoDateInDays } from "@/lib/crm/money";
 import { foldThreads, unreadThreadCount, type InboxMessage } from "@/lib/crm/whatsapp-inbox";
 import { loadRecentWhatsappRows } from "@/lib/crm/whatsapp-dock-load";
 import { countHotelRepliesToTreat } from "@/lib/crm/dashboard-mails";
+import { readAllPages } from "@/lib/crm/postgrest-page";
 
 export type AdminBadges = {
   /** Virements Revolut reçus, pas encore rapprochés. */
@@ -192,19 +193,46 @@ function inboxColumnMissing(error: { code?: string; message?: string } | null) {
   return error.code === "42703" || error.code === "PGRST204" || /passenger_keys|has_flight/.test(message);
 }
 
-/** Une carte par fil. Le JSON du mail n’est pas chargé. */
-async function emailInboxCount(admin: ReturnType<typeof createServiceClient>) {
-  const grouped = await admin
-    .from("crm_email_ingest")
-    .select(EMAIL_INBOX_COUNT_SELECT)
-    .in("status", [...EMAIL_INBOX_QUEUE_STATUSES]);
-  if (!grouped.error) return countInboxCards(grouped.data || []);
-  if (inboxColumnMissing(grouped.error)) {
-    const slim = await admin
+async function readInboxRows(admin: ReturnType<typeof createServiceClient>, columns: string) {
+  return readAllPages<{
+    id: string;
+    gmail_thread_id?: string | null;
+    subject?: string | null;
+    received_at?: string | null;
+    grouped_into?: string | null;
+    confirmation_refs?: string[] | null;
+    passenger_keys?: string[] | null;
+    has_flight?: boolean | null;
+  }>((from, to) => {
+    const query = admin
       .from("crm_email_ingest")
-      .select(EMAIL_INBOX_COUNT_SELECT_BASE)
-      .in("status", [...EMAIL_INBOX_QUEUE_STATUSES]);
-    if (!slim.error) return countInboxCards(slim.data || []);
+      .select(columns)
+      .in("status", [...EMAIL_INBOX_QUEUE_STATUSES])
+      .order("id")
+      .range(from, to);
+    return query as unknown as PromiseLike<{
+      data: {
+        id: string;
+        gmail_thread_id?: string | null;
+        subject?: string | null;
+        received_at?: string | null;
+        grouped_into?: string | null;
+        confirmation_refs?: string[] | null;
+        passenger_keys?: string[] | null;
+        has_flight?: boolean | null;
+      }[] | null;
+      error: { message?: string } | null;
+    }>;
+  });
+}
+
+/** Une carte par fil. Le JSON du mail n’est pas chargé. Au-delà de 1 000 lignes, on continue. */
+async function emailInboxCount(admin: ReturnType<typeof createServiceClient>) {
+  const grouped = await readInboxRows(admin, EMAIL_INBOX_COUNT_SELECT);
+  if (!grouped.error) return countInboxCards(grouped.rows);
+  if (inboxColumnMissing({ message: grouped.error })) {
+    const slim = await readInboxRows(admin, EMAIL_INBOX_COUNT_SELECT_BASE);
+    if (!slim.error) return countInboxCards(slim.rows);
   }
   const head = await admin
     .from("crm_email_ingest")

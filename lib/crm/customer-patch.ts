@@ -48,7 +48,12 @@ export function customerPatchFromBody(
     if (!(key in body)) continue;
     if (key === "email") {
       if (!opts.allowEmail) continue;
-      const email = normalizeCustomerEmail(String(body.email || ""));
+      const raw = String(body.email ?? "").trim();
+      if (!raw) {
+        patch.email = null;
+        continue;
+      }
+      const email = normalizeCustomerEmail(raw);
       const emailErr = customerEmailError(email);
       if (emailErr) return { patch, error: emailErr };
       patch.email = email;

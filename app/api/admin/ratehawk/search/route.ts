@@ -1,6 +1,7 @@
 import { RatehawkConfigError, safeConfig } from "@/lib/crm/ratehawk/config";
 import { fillThinHotelFacts } from "@/lib/crm/ratehawk/content";
 import { ratehawkJson, staffOrResponse } from "@/lib/crm/ratehawk/http";
+import { readAllPages } from "@/lib/crm/postgrest-page";
 import { validateStay, type RoomGuests } from "@/lib/crm/ratehawk/limits";
 import { searchGeo, searchHids, searchRegion, withStoredFacts, type HotelCard, type StoredHotelFacts } from "@/lib/crm/ratehawk/search";
 import { ratehawkDb } from "@/lib/crm/ratehawk/store";
@@ -68,12 +69,21 @@ export async function POST(request: Request) {
   }
 }
 
-/** Nom, étoiles, adresse et photo du contenu statique. Le slug et le hid ne sortent pas. */
-const HOTEL_FACT_COLUMNS = "hid, name, address, star_rating, images, images_ext:raw->images_ext";
+/** Nom, étoiles, adresse et photo du contenu statique. Pas le JSON `raw` : il fait tomber la fonction. */
+const HOTEL_FACT_COLUMNS = "hid, name, address, star_rating, images, images_ext";
 
 async function readFacts(reader: SupabaseClient, hids: number[]): Promise<StoredHotelFacts[]> {
-  const { data } = await reader.from("crm_ratehawk_hotels").select(HOTEL_FACT_COLUMNS).in("hid", hids);
-  return (data || []).map((row) => ({
+  const unique = [...new Set(hids.filter((hid) => Number.isInteger(hid) && hid > 0))];
+  if (!unique.length) return [];
+  const rows: Record<string, unknown>[] = [];
+  for (let index = 0; index < unique.length; index += 80) {
+    const slice = unique.slice(index, index + 80);
+    const page = await readAllPages<Record<string, unknown>>((from, to) =>
+      reader.from("crm_ratehawk_hotels").select(HOTEL_FACT_COLUMNS).in("hid", slice).order("hid").range(from, to)
+    );
+    rows.push(...page.rows);
+  }
+  return rows.map((row) => ({
     hid: Number(row.hid),
     name: typeof row.name === "string" ? row.name : null,
     address: typeof row.address === "string" ? row.address : null,
@@ -90,7 +100,10 @@ async function withStaticFacts(
 ): Promise<HotelCard[]> {
   if (!hotels.length) return hotels;
   const hids = hotels.map((hotel) => hotel.hid);
-  await fillThinHotelFacts(hids.slice(0, 8), config).catch(() => undefined);
+  await Promise.race([
+    fillThinHotelFacts(hids.slice(0, 8), config, reader, 4_000).catch(() => undefined),
+    new Promise((resolve) => setTimeout(resolve, 4_500)),
+  ]);
   const own = await readFacts(reader, hids).catch(() => []);
   if (own.length) return withStoredFacts(hotels, own);
   try {

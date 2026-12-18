@@ -42,6 +42,7 @@ import { fold } from "@/lib/crm/text";
 import { type ScanResult } from "@/components/crm/IdentityScan";
 import { primaryIdentityDoc, vaultDocumentsForPerson } from "@/lib/crm/trip-documents";
 import type { PickableCustomer } from "@/lib/crm/customer-search";
+import { CUSTOMER_EMAIL_COPY, customerEmailError, normalizeCustomerEmail } from "@/lib/crm/customer-email";
 
 function applyIdentityState(
   id: ExtractedIdentity,
@@ -130,6 +131,10 @@ export function CustomerEditor({
   const router = useRouter();
   const [firstName, setFirstName] = useState(customer.first_name);
   const [lastName, setLastName] = useState(customer.last_name);
+  const [shownName, setShownName] = useState({
+    first: customer.first_name || "",
+    last: customer.last_name || "",
+  });
   const [usageName, setUsageName] = useState(customer.usage_name || "");
   const [email, setEmail] = useState(customer.email || "");
   const [phone, setPhone] = useState(customer.phone || "");
@@ -233,9 +238,9 @@ export function CustomerEditor({
     if (savingLock.current) return;
     const normalizedIban = normalizeIban(iban);
     const err = ibanError(normalizedIban);
-    if (!email.trim()) {
+    if (email.trim() && customerEmailError(normalizeCustomerEmail(email))) {
       setOpenContact(true);
-      setSaveError("L’e-mail est obligatoire.");
+      setSaveError(CUSTOMER_EMAIL_COPY.invalid);
       return;
     }
     if (err) {
@@ -298,6 +303,7 @@ export function CustomerEditor({
         setSaveError(json.error || "Enregistrement impossible");
         return;
       }
+      setShownName({ first: firstName, last: lastName });
       const nextDrafts = Array.isArray(json.billing_companies)
         ? billingCompanyDrafts(json.billing_companies, customer, profileAddress)
         : companyDrafts;
@@ -376,6 +382,7 @@ export function CustomerEditor({
       </div>
       <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
       <form
+        noValidate
         onSubmit={save}
         className={`admin-af-card h-full rounded-3xl px-5 py-4 ${holderOpen ? "space-y-6 sm:col-span-2" : ""}`}
       >
@@ -387,7 +394,7 @@ export function CustomerEditor({
         >
           <span className="min-w-0 flex-1">
             <span className="block truncate font-display text-base font-bold text-[var(--admin-navy)]">
-              {firstName} {lastName}
+              {shownName.first} {shownName.last}
             </span>
             <span className="block truncate text-xs text-muted">{holderLine}</span>
           </span>
@@ -507,15 +514,15 @@ export function CustomerEditor({
             <div className="grid gap-4 sm:grid-cols-2">
               <Field
                 label="E-mail"
-                hint="Adresse de connexion. L’invitation et l’accès suivent ce changement."
+                hint="Facultatif. L’invitation et l’accès suivent cette adresse quand elle est renseignée."
                 className="sm:col-span-2"
               >
                 <input
                   type="email"
-                  required
                   value={email}
                   onChange={(e) => setEmail(e.target.value)}
                   autoComplete="off"
+                  placeholder="Facultatif"
                   className={`${fieldControlClass} admin-tap`}
                 />
               </Field>

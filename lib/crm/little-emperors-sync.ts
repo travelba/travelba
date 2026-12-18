@@ -38,12 +38,14 @@ import {
 } from "@/lib/crm/little-emperors";
 import { leBookingNeedsWork, lePayloadMatches, type LeSnap } from "@/lib/crm/sync-delta";
 import type { LeHotelCatalog } from "@/lib/crm/hotel-contact";
-import { countsAsCarnetCard, isActiveItem, type CrmBookingItem, type CrmCustomer } from "@/lib/crm/types";
+import { countsAsCarnetCard, isActiveItem, type CrmBookingItem } from "@/lib/crm/types";
 import { recordPliantAlert } from "@/lib/crm/agency-log";
 import { lockPliantCard } from "@/lib/crm/pliant";
 import { pliantIdFromStayState } from "@/lib/crm/le-stay-card";
 import { createServiceClient } from "@/lib/supabase/admin";
 import type { SupabaseClient } from "@supabase/supabase-js";
+import type { TripBooking } from "@/lib/crm/email-match";
+import { readAllPages } from "@/lib/crm/postgrest-page";
 
 const PROVIDER = "little_emperors";
 
@@ -170,20 +172,63 @@ function hotelCatalogCache(admin: SupabaseClient, fetchImpl?: typeof fetch) {
 }
 
 async function loadMatchContext(admin: SupabaseClient) {
-  const [{ data: bookings }, { data: items }, { data: hotels }, { data: customers }, { data: travelers }] = await Promise.all([
-    admin
-      .from("crm_bookings")
-      .select("id, reference, title, destination, customer_id, status, start_date, end_date, visible_to_client, archived_at")
-      .neq("status", "cancelled")
-      .is("archived_at", null),
-    admin.from("crm_booking_items").select("booking_id, confirmation_ref"),
-    admin
-      .from("crm_booking_items")
-      .select("booking_id, kind, title, confirmation_ref, start_at, end_at, details, lifecycle")
-      .eq("kind", "hotel"),
-    admin.from("crm_customers").select("id, first_name, last_name, usage_name, company_name, email"),
-    admin.from("crm_booking_travelers").select("booking_id, first_name, last_name"),
+  const [bookings, items, hotels, customers, travelers] = await Promise.all([
+    readAllPages<{
+      id: string;
+      reference: string;
+      title: string | null;
+      destination: string | null;
+      customer_id: string | null;
+      status: string | null;
+      start_date: string | null;
+      end_date: string | null;
+      visible_to_client: boolean | null;
+      archived_at: string | null;
+    }>((from, to) =>
+      admin
+        .from("crm_bookings")
+        .select("id, reference, title, destination, customer_id, status, start_date, end_date, visible_to_client, archived_at")
+        .neq("status", "cancelled")
+        .is("archived_at", null)
+        .order("id")
+        .range(from, to)
+    ),
+    readAllPages<{ booking_id: string; confirmation_ref: string | null }>((from, to) =>
+      admin.from("crm_booking_items").select("booking_id, confirmation_ref").order("id").range(from, to)
+    ),
+    readAllPages<{
+      booking_id: string;
+      kind: string | null;
+      title: string | null;
+      confirmation_ref: string | null;
+      start_at: string | null;
+      end_at: string | null;
+      details: Record<string, unknown> | null;
+      lifecycle: string | null;
+    }>((from, to) =>
+      admin
+        .from("crm_booking_items")
+        .select("booking_id, kind, title, confirmation_ref, start_at, end_at, details, lifecycle")
+        .eq("kind", "hotel")
+        .order("id")
+        .range(from, to)
+    ),
+    readAllPages<{
+      id: string;
+      first_name: string | null;
+      last_name: string | null;
+      usage_name: string | null;
+      company_name: string | null;
+      email: string | null;
+    }>((from, to) =>
+      admin.from("crm_customers").select("id, first_name, last_name, usage_name, company_name, email").order("id").range(from, to)
+    ),
+    readAllPages<{ booking_id: string; first_name: string | null; last_name: string | null }>((from, to) =>
+      admin.from("crm_booking_travelers").select("booking_id, first_name, last_name").order("id").range(from, to)
+    ),
   ]);
+  const failed = [bookings, items, hotels, customers, travelers].find((page) => page.error);
+  if (failed?.error) throw new Error(failed.error);
   const itemsByBooking = new Map<
     string,
     (Pick<CrmBookingItem, "confirmation_ref"> & {
@@ -195,24 +240,28 @@ async function loadMatchContext(admin: SupabaseClient) {
       lifecycle?: string | null;
     })[]
   >();
-  for (const item of items || []) {
+  for (const item of items.rows) {
     const list = itemsByBooking.get(item.booking_id) || [];
     list.push({ confirmation_ref: item.confirmation_ref });
     itemsByBooking.set(item.booking_id, list);
   }
-  for (const hotel of hotels || []) {
+  for (const hotel of hotels.rows) {
     const list = itemsByBooking.get(hotel.booking_id) || [];
     list.push(hotel);
     itemsByBooking.set(hotel.booking_id, list);
   }
   return {
-    bookings: bookings || [],
+    bookings: bookings.rows as TripBooking[],
     itemsByBooking,
-    travelers: travelers || [],
-    customers: (customers || []) as (Pick<
-      CrmCustomer,
-      "id" | "first_name" | "last_name" | "company_name" | "email"
-    > & { usage_name?: string | null })[],
+    travelers: travelers.rows,
+    customers: customers.rows.map((row) => ({
+      id: row.id,
+      first_name: row.first_name || "",
+      last_name: row.last_name || "",
+      company_name: row.company_name,
+      email: row.email || "",
+      usage_name: row.usage_name,
+    })),
   };
 }
 

@@ -1,3 +1,4 @@
+import { joinOrFilters, orSearchFilter, phoneSearchFilter, searchPattern } from "./admin-list";
 import { attachSearchFold } from "./attach-search";
 import { customerSearchBlob, directoryRank, sortByDirectoryRank } from "./directory-search";
 import { formatDateFr } from "./dates";
@@ -29,8 +30,17 @@ export type CustomerNameRow = Pick<CrmCustomer, "id" | "first_name" | "last_name
 
 export const CUSTOMER_NAME_SELECT = "id, first_name, last_name";
 
-/** Plafond typeahead ; pagination liste complète = suivi. */
+/** Plafond d’un écran qui charge encore sa liste d’un coup (boîte fournisseurs). Le sélecteur interroge `q`. */
 export const CUSTOMER_PICK_LIMIT = 300;
+
+/** Filtre PostgREST du sélecteur. Vide : toute la liste, paginée par l’appelant. */
+export function customerPickOr(query: string) {
+  const pattern = searchPattern(query);
+  const text = pattern
+    ? orSearchFilter(pattern, ["first_name", "last_name", "usage_name", "company_name", "email"])
+    : "";
+  return joinOrFilters(text, phoneSearchFilter(query, ["phone", "phone_secondary"]));
+}
 
 /** Annuaire : nom de famille d’abord, pour que la liste se lise de A à Z. */
 export function customerDirectoryName(c: Pick<CrmCustomer, "first_name" | "last_name">) {

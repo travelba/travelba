@@ -359,10 +359,17 @@ function asRows<T>(value: unknown): T[] {
 
 /** Une lecture du bureau hôtel. Null si la fonction n’est pas encore en base : l’ancien chemin reprend. */
 async function hotelInboxFromBundle(supabase: SupabaseClient, nowMs: number): Promise<HotelInbox | null> {
-  const rpc = (supabase as unknown as { rpc?: (fn: string, args: { today: string }) => Promise<{ data: unknown; error: { code?: string; message?: string } | null }> }).rpc;
-  if (typeof rpc !== "function") return null;
   const today = parisIsoDate(new Date(nowMs));
-  const { data, error } = await rpc("crm_hotel_desk_bundle", { today }).catch(() => ({ data: null, error: { message: "lecture" } }));
+  let data: unknown = null;
+  let error: { code?: string; message?: string } | null = null;
+  try {
+    const result = await supabase.rpc("crm_hotel_desk_bundle", { today });
+    data = result.data;
+    error = result.error;
+  } catch (caught) {
+    console.error("[hotel-inbox]", caught instanceof Error ? caught.message : "lecture");
+    return null;
+  }
   if (error) {
     const failure = error as { code?: string; message?: string };
     if (!bundleMissing(failure)) console.error("[hotel-inbox]", failure.message || failure.code || "lecture");

@@ -1,3 +1,4 @@
+import { Suspense } from "react";
 import { ArgentTabs } from "@/components/admin/argent/ArgentTabs";
 import { ComptesPanel } from "@/components/admin/argent/ComptesPanel";
 import { EncaisserPanel } from "@/components/admin/argent/EncaisserPanel";
@@ -35,7 +36,9 @@ export default async function ArgentPage({ searchParams }: { searchParams: Promi
             canBackfill={staff.role === "admin"}
           />
         ) : tab === "a-pointer" ? (
-          <PointerPanel params={params} />
+          <Suspense fallback={<p className="text-sm text-muted">Lecture des sorties…</p>}>
+            <PointerPanel params={params} />
+          </Suspense>
         ) : tab === "grand-livre" ? (
           <GrandLivrePanel supabase={supabase} />
         ) : (

@@ -1,6 +1,6 @@
 "use client";
 
-import { useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { CustomerPickDialog } from "@/components/admin/CustomerPickDialog";
 import { fieldControlClass } from "@/components/crm/fields";
 import { Icon } from "@/components/crm/icons";
@@ -38,29 +38,40 @@ export function CustomerPickField({
   const [customers, setCustomers] = useState<PickableCustomer[]>(selected ? [selected] : []);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const selectedRef = useRef(value);
+  const requestRef = useRef(0);
+  useEffect(() => {
+    selectedRef.current = value;
+  }, [value]);
 
-  async function openPicker() {
-    setOpen(true);
+  const loadCustomers = useCallback(async (q: string) => {
+    const token = ++requestRef.current;
     setError(null);
     setLoading(true);
     try {
-      const res = await fetch("/api/admin/clients?pick=1");
+      const params = new URLSearchParams({ pick: "1" });
+      const query = q.trim();
+      if (query) params.set("q", query);
+      const res = await fetch(`/api/admin/clients?${params}`);
       const json = await res.json().catch(() => ({}));
+      if (token !== requestRef.current) return;
       if (!res.ok) {
         setError(typeof json.error === "string" ? json.error : "Recherche clients impossible.");
         return;
       }
       const rows = Array.isArray(json.customers) ? (json.customers as PickableCustomer[]) : [];
-      if (value && !rows.some((row) => row.id === value.id)) {
-        setCustomers([value, ...rows]);
-      } else {
-        setCustomers(rows);
-      }
+      const current = selectedRef.current;
+      if (current && !rows.some((row) => row.id === current.id)) setCustomers([current, ...rows]);
+      else setCustomers(rows);
     } catch {
-      setError("Connexion interrompue. Réessayez.");
+      if (token === requestRef.current) setError("Connexion interrompue. Réessayez.");
     } finally {
-      setLoading(false);
+      if (token === requestRef.current) setLoading(false);
     }
+  }, []);
+
+  function openPicker() {
+    setOpen(true);
   }
 
   return (
@@ -101,6 +112,7 @@ export function CustomerPickField({
           onPick?.(customer);
         }}
         onClose={() => setOpen(false)}
+        onQueryChange={loadCustomers}
       />
     </label>
   );

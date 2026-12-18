@@ -2744,6 +2744,7 @@ export function BookingEditor({
               state={tripState}
               invoiceNumber={invoiceNumber}
               checks={checklist}
+              onRetryCosts={proposals.retry}
             />
           </div>
 

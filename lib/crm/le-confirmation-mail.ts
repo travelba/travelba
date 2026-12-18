@@ -1,4 +1,5 @@
 import type { SupabaseClient } from "@supabase/supabase-js";
+import { readAllPages } from "@/lib/crm/postgrest-page";
 import { confirmationRefsAlign, referenceTokens } from "@/lib/crm/email-match";
 import { hotelBookingStem, hotelRefsShareBooking } from "@/lib/crm/item-match";
 import { firstLeMadeAt, leInstant } from "@/lib/crm/le-made-at";
@@ -107,14 +108,15 @@ export function leListMadeAt(
 
 export async function loadLeConfirmationMails(admin: SupabaseClient): Promise<LeMailStamp[]> {
   try {
-    const query = admin.from("crm_email_ingest").select("received_at, subject, extract, label");
-    const filtered =
-      typeof (query as { ilike?: (column: string, pattern: string) => typeof query }).ilike === "function"
-        ? query.ilike("label", "%emperor%")
-        : query;
-    const { data, error } = await filtered;
-    if (error || !Array.isArray(data)) return [];
-    return (data as LeMailStamp[]).filter((mail) => !mail.label || EMPEROR.test(mail.label));
+    const probe = admin.from("crm_email_ingest").select("id");
+    const canFilter = typeof (probe as { ilike?: unknown }).ilike === "function";
+    const page = await readAllPages<LeMailStamp>((from, to) => {
+      let query = admin.from("crm_email_ingest").select("received_at, subject, extract, label").order("id");
+      if (canFilter) query = query.ilike("label", "%emperor%");
+      return query.range(from, to);
+    });
+    if (page.error) return [];
+    return page.rows.filter((mail) => !mail.label || EMPEROR.test(mail.label));
   } catch {
     // Un client de test sans cette requête, ou une lecture refusée : on retombe sur created_at.
     return [];

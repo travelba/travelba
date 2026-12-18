@@ -1,4 +1,5 @@
 import Link from "next/link";
+import { QueueRetry } from "@/components/admin/argent/QueueRetry";
 import { after } from "next/server";
 import { OutgoingQueue } from "@/components/admin/OutgoingQueue";
 import { PliantAccount, type PliantLine } from "@/components/admin/PliantAccount";
@@ -14,7 +15,7 @@ import { revolutConfigured, revolutConnected } from "@/lib/crm/revolut";
 import { repairRevolutDebitQueue } from "@/lib/crm/revolut-debit";
 import { revolutDebitLine } from "@/lib/crm/revolut-inbox";
 import type { OutgoingLine, TripCostSource } from "@/lib/crm/trip-costs";
-import { itemLabelFor, loadLatestTripCostEvents, loadOutgoingQueue } from "@/lib/crm/trip-costs-db";
+import { itemLabelFor, loadLatestTripCostEvents, loadOutgoingQueue, OutgoingQueueTimeout } from "@/lib/crm/trip-costs-db";
 import type { CrmPliantTransaction, CrmRevolutTransaction } from "@/lib/crm/types";
 import { createServiceClient } from "@/lib/supabase/admin";
 
@@ -26,6 +27,20 @@ const SOURCES: { value: "" | TripCostSource; label: string }[] = [
 ];
 const PLIANT_PAGE = 500;
 const PLIANT_MAX = 4000;
+const QUEUE_BUDGET_MS = 8_000;
+
+function QueueFailure() {
+  return (
+    <div className="rounded-2xl border border-[#e7e1d6] bg-[#faf9f6] px-4 py-3" role="alert">
+      <p className="text-sm text-[var(--admin-navy)]">La lecture des sorties n’a pas abouti.</p>
+      <QueueRetry />
+    </div>
+  );
+}
+
+function within<T>(promise: Promise<T>, ms: number, fallback: T): Promise<T> {
+  return Promise.race([promise, new Promise<T>((resolve) => setTimeout(() => resolve(fallback), ms))]);
+}
 
 function day(value: SearchParamValue) {
   const raw = (firstParam(value) || "").trim();
@@ -112,6 +127,7 @@ export async function PointerPanel({ params }: { params: Record<string, SearchPa
     const accountPromise = configured ? loadPliantAccountBalance() : Promise.resolve(null);
     let lines: PliantLine[] = [];
     let more = false;
+    let failed = false;
     try {
       const rows: CrmPliantTransaction[] = [];
       for (let from = 0; from < limit; from += PLIANT_PAGE) {
@@ -132,7 +148,7 @@ export async function PointerPanel({ params }: { params: Record<string, SearchPa
       const cardIds = [...new Set(rows.map((row) => row.card_id).filter((id): id is string => Boolean(id)))];
       const [stays, queue, costById, audits] = await Promise.all([
         loadPliantStayRefs(admin, cardIds),
-        loadOutgoingQueue({ source: "pliant", limit: PLIANT_MAX }, admin),
+        loadOutgoingQueue({ source: "pliant", limit: PLIANT_MAX, budgetMs: QUEUE_BUDGET_MS }, admin),
         costRefs(
           admin,
           "pliant",
@@ -183,11 +199,20 @@ export async function PointerPanel({ params }: { params: Record<string, SearchPa
         };
       });
     } catch (err) {
-      console.error("[admin/argent/pliant]", err instanceof Error ? err.message : err);
+      failed = true;
+      if (!(err instanceof OutgoingQueueTimeout)) console.error("[admin/argent/pliant]", err instanceof Error ? err.message : err);
       lines = [];
       more = false;
     }
-    const account = await accountPromise;
+    if (failed) {
+      return (
+        <div className="space-y-4">
+          <ViewPills view={view} />
+          <QueueFailure />
+        </div>
+      );
+    }
+    const account = await within(accountPromise, 5_000, null);
     console.timeEnd("[argent] pliant");
     return (
       <div className="space-y-4">
@@ -209,6 +234,7 @@ export async function PointerPanel({ params }: { params: Record<string, SearchPa
 
   if (view === "revolut") {
     let debits: RevolutDebitRow[] = [];
+    let failed = false;
     after(() => {
       void repairRevolutDebitQueue(admin).catch((error: unknown) => {
         console.error("[argent] débits", error instanceof Error ? error.message : error);
@@ -224,7 +250,10 @@ export async function PointerPanel({ params }: { params: Record<string, SearchPa
           .eq("direction", "debit")
           .order("booked_at", { ascending: false, nullsFirst: false })
           .limit(200),
-        loadOutgoingQueue({ source: "revolut", limit: 400 }, admin).catch(() => []),
+        loadOutgoingQueue({ source: "revolut", limit: 400, budgetMs: QUEUE_BUDGET_MS }, admin).catch((error: unknown) => {
+          if (error instanceof OutgoingQueueTimeout) throw error;
+          return [];
+        }),
       ]);
       const outRows = (outs.data || []) as CrmRevolutTransaction[];
       const outgoing = new Map(queue.map((line) => [line.id, line]));
@@ -239,10 +268,20 @@ export async function PointerPanel({ params }: { params: Record<string, SearchPa
         outgoing: outgoing.get(row.id) || null,
         cost: costById.get(row.id) || null,
       }));
-    } catch {
+    } catch (err) {
+      failed = true;
+      if (!(err instanceof OutgoingQueueTimeout)) console.error("[admin/argent/revolut]", err instanceof Error ? err.message : err);
       debits = [];
     }
-    const connected = await connectedPromise;
+    if (failed) {
+      return (
+        <div className="space-y-4">
+          <ViewPills view={view} />
+          <QueueFailure />
+        </div>
+      );
+    }
+    const connected = await within(connectedPromise, 5_000, false);
     console.timeEnd("[argent] revolut");
     return (
       <div className="space-y-4">
@@ -260,9 +299,10 @@ export async function PointerPanel({ params }: { params: Record<string, SearchPa
   const to = day(params.au);
   let lines: OutgoingLine[] = [];
   let outside = { pliant: 0, revolut: 0 };
+  let failed = false;
   try {
     const [queue, pliantOutside, revolutOutside] = await Promise.all([
-      loadOutgoingQueue({ source, from, to, limit: 500 }, admin),
+      loadOutgoingQueue({ source, from, to, limit: 500, budgetMs: QUEUE_BUDGET_MS }, admin),
       admin.from("crm_pliant_transactions").select("id", { count: "exact", head: true }).eq("match_status", "ignored"),
       admin
         .from("crm_revolut_transactions")
@@ -273,7 +313,16 @@ export async function PointerPanel({ params }: { params: Record<string, SearchPa
     lines = queue;
     outside = { pliant: pliantOutside.count || 0, revolut: revolutOutside.count || 0 };
   } catch (err) {
-    console.error("[admin/argent/pointer]", err instanceof Error ? err.message : err);
+    failed = true;
+    if (!(err instanceof OutgoingQueueTimeout)) console.error("[admin/argent/pointer]", err instanceof Error ? err.message : err);
+  }
+  if (failed) {
+    return (
+      <div className="space-y-4">
+        <ViewPills view="file" />
+        <QueueFailure />
+      </div>
+    );
   }
   const withSuggestion = lines.filter((line) => line.suggestions.length > 0).length;
   const shown =
