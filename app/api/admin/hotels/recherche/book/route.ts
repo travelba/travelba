@@ -4,12 +4,28 @@ import { requireStaff } from "@/lib/crm/auth";
 import { bookRatehawkReservation } from "@/lib/crm/hotel-providers/ratehawk-reserve";
 import { RatehawkConfigError } from "@/lib/crm/ratehawk/config";
 import { ratehawkJson, requestIp } from "@/lib/crm/ratehawk/http";
+import { createClient } from "@/lib/supabase/server";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
 /** Paris : l’appel sortant RateHawk part d’ici. */
 export const preferredRegion = "cdg1";
 export const maxDuration = 120;
+
+const BOOKING_ID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+/** L’identifiant du dossier déjà ouvert, par identifiant ou par référence. */
+async function linkedBookingId(supabase: Awaited<ReturnType<typeof createClient>>, dossier: string) {
+  const ref = dossier.trim();
+  if (ref.length < 2) return null;
+  const found = await supabase
+    .from("crm_bookings")
+    .select("id")
+    .eq(BOOKING_ID.test(ref) ? "id" : "reference", ref)
+    .maybeSingle();
+  const id = (found.data as { id?: string } | null)?.id;
+  return id || null;
+}
 
 /** Réservation RateHawk. Le même tarif et le même dossier ne partent pas deux fois. */
 export async function POST(request: Request) {
@@ -37,6 +53,7 @@ export async function POST(request: Request) {
       partnerOrderId: body.partnerOrderId,
       userIp: requestIp(request),
     }, auth.supabase);
+    let bookingId: string | null = null;
     if ("partner_order_id" in result && result.partner_order_id) {
       await auth.supabase.from("crm_audit_events").insert(
         toAuditRow({
@@ -47,9 +64,11 @@ export async function POST(request: Request) {
           detail: { partner_order_id: result.partner_order_id, dossier, statut: result.status },
         })
       );
+      bookingId = await linkedBookingId(auth.supabase, dossier);
     }
-    if (!result.ok && result.status !== "price_increase") return ratehawkJson(result, 409);
-    return ratehawkJson(result);
+    const payload = bookingId ? { ...result, booking_id: bookingId, bookingId } : result;
+    if (!result.ok && result.status !== "price_increase") return ratehawkJson(payload, 409);
+    return ratehawkJson(payload);
   } catch (caught) {
     const message = caught instanceof RatehawkConfigError ? caught.message : "La réservation a échoué.";
     return ratehawkJson({ error: message }, 502);

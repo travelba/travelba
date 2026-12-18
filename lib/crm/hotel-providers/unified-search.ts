@@ -16,6 +16,7 @@ import { hotelCountryCode } from "./country";
 import { loadRatehawkCatalogFacts } from "./ratehawk-catalog";
 import { ratehawkReservationState, signRatehawkSearch } from "./ratehawk-reserve";
 import { searchRatehawkRates, type RatehawkAdapterQuery } from "./ratehawk-search";
+import { unifiedHotelSearchEnabled } from "./search-flag";
 import {
   DESTINATION_EXTRA_HOTEL_CAP,
   DESTINATION_EXTRA_RADIUS_M,
@@ -43,10 +44,7 @@ import {
 } from "./types";
 
 /** Coupé tant que UNIFIED_HOTEL_SEARCH_ENABLED n’est pas 1, true ou on. */
-export function unifiedHotelSearchEnabled(env: Record<string, string | undefined> = process.env) {
-  const flag = (env.UNIFIED_HOTEL_SEARCH_ENABLED || "").trim().toLowerCase();
-  return flag === "1" || flag === "true" || flag === "on";
-}
+export { unifiedHotelSearchEnabled };
 
 /** Délai d’un fournisseur. Les autres ne l’attendent pas. */
 export const UNIFIED_PROVIDER_TIMEOUT_MS = 25_000;

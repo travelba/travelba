@@ -1,16 +1,23 @@
 "use client";
 
-import { FormEvent, useState } from "react";
+import { FormEvent, useEffect, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
 import { BusyBar } from "@/components/crm/BusyBar";
 
 const fieldClass = "rounded-xl border border-border bg-white px-3 py-2.5";
 const labelClass = "flex flex-col gap-1 text-xs font-semibold text-muted";
 
-export function NewCustomerForm() {
+export function NewCustomerForm({ focus = false }: { focus?: boolean }) {
   const router = useRouter();
+  const formRef = useRef<HTMLFormElement>(null);
   const [error, setError] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
+
+  useEffect(() => {
+    if (!focus || !formRef.current) return;
+    formRef.current.scrollIntoView({ block: "center" });
+    formRef.current.querySelector<HTMLInputElement>("input[name=first_name]")?.focus();
+  }, [focus]);
 
   async function onSubmit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -38,7 +45,7 @@ export function NewCustomerForm() {
   }
 
   return (
-    <form onSubmit={onSubmit} className="admin-af-card grid gap-3 rounded-2xl p-5 sm:grid-cols-4">
+    <form ref={formRef} id="nouveau" onSubmit={onSubmit} className="admin-af-card grid gap-3 rounded-2xl p-5 sm:grid-cols-4">
       <label className={labelClass}>
         Prénom(s)
         <input name="first_name" required autoComplete="off" disabled={saving} className={fieldClass} />

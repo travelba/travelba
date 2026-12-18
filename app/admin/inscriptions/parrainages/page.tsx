@@ -1,6 +1,6 @@
 import Link from "next/link";
 import { RewardNoteForm } from "@/components/admin/RewardNoteForm";
-import { PageEyebrow, PageTitle } from "@/components/crm/ui";
+import { PageEyebrow, PageTitle, StatusChip } from "@/components/crm/ui";
 import { roleAllows } from "@/lib/crm/agency-access";
 import { loadPermissionMatrix } from "@/lib/crm/agency-guard";
 import { requireStaffPage } from "@/lib/crm/auth";
@@ -34,25 +34,47 @@ export default async function ParrainagesPage() {
       ) : board.groups.length === 0 ? (
         <p className="text-sm text-muted">Aucun parrainage.</p>
       ) : (
-        board.groups.map((group) => (
+        board.groups.map((group) => {
+          const validated = group.lignes.filter((row) => row.status === "valide");
+          const groupReward =
+            validated.length === 0
+              ? null
+              : validated.every((row) => (row.rewardNote || "").trim())
+                ? "Récompense remise"
+                : "Récompense à attribuer";
+          return (
           <section key={group.id} className="rounded-2xl border border-[var(--border)] bg-white p-4">
-            <h2 className="font-semibold text-[var(--admin-navy)]">
-              {group.name} · {group.code}
+            <h2 className="flex flex-wrap items-center gap-2 font-semibold text-[var(--admin-navy)]">
+              <Link href={`/admin/clients/${group.id}`} className="underline-offset-2 hover:underline">
+                {group.name}
+              </Link>
+              <span>· {group.code}</span>
+              {groupReward ? (
+                <StatusChip tone={groupReward === "Récompense remise" ? "green" : "amber"}>{groupReward}</StatusChip>
+              ) : null}
             </h2>
             <p className="mt-1 text-sm text-muted">
               {group.valides} validé{group.valides > 1 ? "s" : ""} · {group.enAttente} en attente
             </p>
             <ul className="mt-3 space-y-3">
-              {group.lignes.map((row) => (
+              {group.lignes.map((row) => {
+                const rewarded = Boolean((row.rewardNote || "").trim());
+                const reward = row.status === "valide" ? (rewarded ? "Récompense remise" : "Récompense à attribuer") : null;
+                return (
                 <li key={row.id} className="text-sm">
-                  <span className="font-semibold">{row.status === "valide" ? "Validé" : "En attente"}</span>
-                  {row.filleul ? ` · ${row.filleul}` : ""}
+                  <span className="inline-flex flex-wrap items-center gap-2">
+                    <span className="font-semibold">{row.status === "valide" ? "Validé" : "En attente"}</span>
+                    {reward ? <StatusChip tone={rewarded ? "green" : "amber"}>{reward}</StatusChip> : null}
+                    {row.filleul ? <span>· {row.filleul}</span> : null}
+                  </span>
                   <RewardNoteForm id={row.id} note={row.rewardNote || ""} />
                 </li>
-              ))}
+                );
+              })}
             </ul>
           </section>
-        ))
+          );
+        })
       )}
     </div>
   );

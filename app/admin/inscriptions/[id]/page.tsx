@@ -1,7 +1,8 @@
 import Link from "next/link";
 import { notFound } from "next/navigation";
 import { SignupReview } from "@/components/admin/SignupReview";
-import { PageEyebrow, PageTitle } from "@/components/crm/ui";
+import { PageEyebrow, PageTitle, StatusChip } from "@/components/crm/ui";
+import { signupStatusLabel, signupStatusTone } from "@/lib/crm/signup-labels";
 import { roleAllows } from "@/lib/crm/agency-access";
 import { loadPermissionMatrix } from "@/lib/crm/agency-guard";
 import { requireStaffPage } from "@/lib/crm/auth";
@@ -32,11 +33,13 @@ export default async function InscriptionDetailPage({ params }: { params: Promis
         <PageEyebrow>Clients</PageEyebrow>
         <PageTitle
           title={`${row.first_name} ${row.last_name}`}
-          subtitle={row.status.replaceAll("_", " ")}
           actions={
-            <Link href="/admin/inscriptions" className="text-sm font-semibold underline">
-              Retour à la file
-            </Link>
+            <>
+              <StatusChip tone={signupStatusTone(row.status)}>{signupStatusLabel(row.status)}</StatusChip>
+              <Link href="/admin/inscriptions" className="text-sm font-semibold underline">
+                Retour à la file
+              </Link>
+            </>
           }
         />
       </div>

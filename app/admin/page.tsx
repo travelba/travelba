@@ -1,5 +1,9 @@
+import Link from "next/link";
 import { Suspense } from "react";
 import { requireStaffPage } from "@/lib/crm/auth";
+import { roleAllows } from "@/lib/crm/agency-access";
+import { loadPermissionMatrix } from "@/lib/crm/agency-guard";
+import { unifiedHotelSearchEnabled } from "@/lib/crm/hotel-providers/search-flag";
 import { formatDateFr } from "@/lib/crm/money";
 import { stayToday } from "@/lib/crm/stay-moment";
 import { PageEyebrow, PageTitle } from "@/components/crm/ui";
@@ -13,12 +17,42 @@ export default async function AdminHomePage() {
   const { staff } = await requireStaffPage();
   const today = stayToday();
   const staffFirst = (staff.full_name || "l’agence").split(" ")[0];
+  const matrix = await loadPermissionMatrix();
+  const canCreate = roleAllows(staff.role, "create_dossiers", matrix);
+  const narrow = staff.role === "partner" || staff.role === "ratehawk_cert";
+  const hotelHref = unifiedHotelSearchEnabled() ? "/admin/hotels/recherche" : "/admin/ratehawk";
+  const quick = (
+    <>
+      {canCreate ? (
+        <Link href="/admin/reservations/nouveau" className="admin-af-btn-accent admin-tap inline-flex min-h-10 items-center rounded-full px-4 text-sm">
+          + Nouveau dossier
+        </Link>
+      ) : null}
+      {canCreate ? (
+        <Link href="/admin/clients?nouveau=1" className="admin-af-btn admin-tap inline-flex min-h-10 items-center rounded-full px-4 text-sm">
+          + Nouveau client
+        </Link>
+      ) : null}
+      {narrow ? null : (
+        <Link
+          href={hotelHref}
+          className="admin-tap inline-flex min-h-10 items-center rounded-full border border-[var(--border)] bg-white px-4 text-sm font-semibold text-[var(--admin-navy)]"
+        >
+          Recherche hôtels
+        </Link>
+      )}
+    </>
+  );
 
   return (
     <div className="space-y-6">
       <div>
         <PageEyebrow>Espace agence</PageEyebrow>
-        <PageTitle title="Accueil" subtitle={`Bonjour ${staffFirst}, ${formatDateFr(today)}.`} />
+        <PageTitle
+          title="Accueil"
+          subtitle={`Bonjour ${staffFirst}, ${formatDateFr(today)}.`}
+          actions={canCreate || !narrow ? quick : undefined}
+        />
       </div>
 
       <Suspense fallback={<BlockSkeleton label="À faire aujourd’hui" />}>

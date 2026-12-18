@@ -4,19 +4,8 @@ import { SignupInviteForm } from "@/components/admin/SignupInviteForm";
 import { roleAllows } from "@/lib/crm/agency-access";
 import { loadPermissionMatrix } from "@/lib/crm/agency-guard";
 import { requireStaffPage } from "@/lib/crm/auth";
+import { signupStatusLabel } from "@/lib/crm/signup-labels";
 import { customerForInvitation, listSignupQueue } from "@/lib/crm/signup-run";
-
-const LABELS: Record<string, string> = {
-  brouillon: "Brouillon",
-  en_attente: "En attente",
-  a_completer: "À compléter",
-  validee: "Validée",
-  refusee: "Refusée",
-  envoyee: "Envoyée",
-  ouverte: "Ouverte",
-  demande_deposee: "Demande déposée",
-  expiree: "Expirée",
-};
 
 export const metadata = { title: "Inscriptions" };
 
@@ -69,7 +58,7 @@ export default async function InscriptionsPage({
                   (params.statut || "") === status ? "bg-[var(--admin-navy)] text-white" : "bg-white ring-1 ring-[var(--border)]"
                 }`}
               >
-                {status ? LABELS[status] : "Toutes"}
+                {status ? signupStatusLabel(status) : "Toutes"}
               </Link>
             ))}
           </div>
@@ -88,7 +77,7 @@ export default async function InscriptionsPage({
                       {row.referral_code ? ` · Parrain ${row.referral_code}` : ""}
                     </span>
                   </span>
-                  <span className="shrink-0 text-sm font-semibold">{LABELS[row.status] || row.status}</span>
+                  <span className="shrink-0 text-sm font-semibold">{signupStatusLabel(row.status)}</span>
                 </Link>
               </li>
             ))}
@@ -118,7 +107,7 @@ export default async function InscriptionsPage({
                     {row.first_name} {row.last_name}
                     <span className="block text-muted">{row.phone}</span>
                   </span>
-                  <span className="font-semibold">{LABELS[row.shown] || row.shown}</span>
+                  <span className="font-semibold">{signupStatusLabel(row.shown)}</span>
                 </li>
               ))}
             </ul>

@@ -25,7 +25,8 @@ export function AdminSearchField({ initial = "" }: { initial?: string }) {
           ref={field}
           name="q"
           defaultValue={initial}
-          aria-label="Recherche"
+          aria-label="Rechercher un client, un dossier, un voyageur ou un hôtel"
+          placeholder="Client, dossier, voyageur ou hôtel"
           className="admin-af-input mt-2 w-full"
         />
       </label>

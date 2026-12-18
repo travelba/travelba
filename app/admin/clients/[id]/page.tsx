@@ -252,7 +252,7 @@ export default async function AdminClientDetailPage({ params }: Props) {
       : null;
   const travelerCount = 1 + ((companions || []) as CrmCompanion[]).length;
   const lastVisit = formatCustomerLoginAt(logins[0]?.created_at || portal.lastSignInAt) || "Jamais";
-  const contactLine = [c.email, c.phone].filter(Boolean).join(" · ");
+  const phoneLinks = clientPhoneLinks(c.phone);
   const coverInput = activeBookings.map((row) => ({ id: row.id, booking: row }));
   console.time("[fiche] vague 2");
   const [travelerRows, pauseRow, places] = await Promise.all([
@@ -311,11 +311,37 @@ export default async function AdminClientDetailPage({ params }: Props) {
                 </span>
               ) : null}
             </h1>
-            <p className="mt-2 max-w-xl break-words text-sm text-white/70">
-              {[contactLine, `Dernière visite · ${lastVisit}`].filter(Boolean).join("  ·  ")}
+            <p className="mt-2 flex max-w-xl flex-wrap items-center gap-x-2 gap-y-1 break-words text-sm text-white/70">
+              {c.email ? (
+                <a href={`mailto:${c.email}`} className="underline decoration-white/40 underline-offset-2 hover:text-white">
+                  {c.email}
+                </a>
+              ) : null}
+              {c.phone && phoneLinks.tel ? (
+                <a href={phoneLinks.tel} className="underline decoration-white/40 underline-offset-2 hover:text-white">
+                  {c.phone}
+                </a>
+              ) : null}
+              {phoneLinks.wa ? (
+                <a
+                  href={phoneLinks.wa}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="font-semibold text-[var(--admin-gold)] underline-offset-2 hover:underline"
+                >
+                  WhatsApp
+                </a>
+              ) : null}
+              <span>Dernière visite · {lastVisit}</span>
             </p>
           </div>
           <div className="flex flex-wrap items-center gap-3">
+            <Link
+              href={`/admin/reservations/nouveau?client=${encodeURIComponent(c.id)}`}
+              className="admin-af-btn-accent inline-flex rounded-full px-5 py-2.5 text-sm"
+            >
+              + Nouveau dossier
+            </Link>
             <div className="w-56 [&>div]:mt-0">
               <Suspense fallback={null}>
                 <StatementRequest
@@ -328,7 +354,7 @@ export default async function AdminClientDetailPage({ params }: Props) {
             <GroupedInvoicePanel customerId={c.id} />
             <Link
               href={clientLedgerAdminHref(c.id)}
-              className="admin-af-btn-accent inline-flex rounded-full px-5 py-2.5 text-sm"
+              className="inline-flex rounded-full border border-white/40 px-5 py-2.5 text-sm font-semibold text-white hover:bg-white/10"
             >
               Transactions
             </Link>
@@ -421,17 +447,9 @@ export default async function AdminClientDetailPage({ params }: Props) {
         <ClientPaymentsSlot customer={c} />
       </Suspense>
       <section className="admin-af-card rounded-3xl px-5 py-4">
-        <div className="flex items-end justify-between gap-3">
-          <div>
-            <p className="text-[10px] font-bold uppercase tracking-[0.18em] text-[var(--admin-gold-dark)]">Séjours</p>
-            <h2 className="mt-1 font-display text-2xl font-bold tracking-tight text-[var(--admin-navy)]">Dossiers</h2>
-          </div>
-          <Link
-            href={`/admin/reservations/nouveau?client=${encodeURIComponent(c.id)}`}
-            className="text-xs font-semibold text-[var(--admin-navy)] underline-offset-2 hover:underline"
-          >
-            Nouveau dossier
-          </Link>
+        <div>
+          <p className="text-[10px] font-bold uppercase tracking-[0.18em] text-[var(--admin-gold-dark)]">Séjours</p>
+          <h2 className="mt-1 font-display text-2xl font-bold tracking-tight text-[var(--admin-navy)]">Dossiers</h2>
         </div>
         {hiddenTeamTrips ? (
           <p className="mt-2 text-xs text-muted">
@@ -492,7 +510,7 @@ export default async function AdminClientDetailPage({ params }: Props) {
         )}
         {archivedBookings.length ? (
           <div className="mt-4 border-t border-[var(--border)] pt-3">
-            <h3 className="text-[10px] font-bold uppercase tracking-[0.16em] text-muted">Archivées</h3>
+            <h3 className="text-[10px] font-bold uppercase tracking-[0.16em] text-muted">Archivés</h3>
             <ul className="mt-1 divide-y divide-border text-sm">
               {archivedBookings.map((b) => {
                 const travelerLine = ficheBookingTravelerLine(b, id, travelerNames);
@@ -707,6 +725,16 @@ async function loadDirectStays(customerId: string): Promise<DirectDeskStay[]> {
   } catch {
     return [];
   }
+}
+
+function clientPhoneLinks(phone: string | null | undefined) {
+  const raw = (phone || "").trim();
+  const tel = raw.replace(/[^\d+]/g, "");
+  const wa = raw.replace(/\D/g, "");
+  return {
+    tel: tel ? `tel:${tel}` : "",
+    wa: wa ? `https://wa.me/${wa}` : "",
+  };
 }
 
 async function TravelClubSlot({
