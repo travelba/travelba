@@ -893,6 +893,8 @@ export type CrmCustomerActivity = {
   created_at: string;
 };
 
-export function customerFullName(c: Pick<CrmCustomer, "first_name" | "last_name">) {
+export function customerFullName(
+  c: Pick<CrmCustomer, "first_name" | "last_name"> & { middle_name?: string | null }
+) {
   return listedPersonName(c) || "Client";
 }

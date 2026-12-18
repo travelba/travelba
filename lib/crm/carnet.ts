@@ -1,3 +1,4 @@
+import { bookingDocumentKindLabel } from "@/lib/crm/booking-document-kind";
 import type { CrmBooking, CrmBookingDocument, CrmBookingItem } from "@/lib/crm/types";
 import {
   BOOKING_ITEM_LABELS,
@@ -400,11 +401,7 @@ export function documentLabel(doc: CrmBookingDocument, items: CrmBookingItem[]) 
   }
   const related = items.find((item) => item.source_document_id === doc.id);
   if (!related && doc.kind === "invoice") return visibleServiceCopy(doc.file_name || "Facture");
-  const metier = related
-    ? BOOKING_ITEM_LABELS[related.kind]
-    : doc.kind === "pdf" || doc.kind === "image"
-      ? "Confirmation"
-      : doc.kind;
+  const metier = related ? BOOKING_ITEM_LABELS[related.kind] : bookingDocumentKindLabel(doc.kind);
   const name = doc.file_name || "";
   return visibleServiceCopy(name ? `${metier} · ${name}` : metier);
 }

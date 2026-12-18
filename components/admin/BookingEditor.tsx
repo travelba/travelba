@@ -9,10 +9,12 @@ import type { DossierPanels } from "@/lib/crm/admin-booking-load";
 import dynamic from "next/dynamic";
 import { usePathname, useRouter, useSearchParams } from "next/navigation";
 import Link from "next/link";
+import { BOOKING_ATTACH_OPTIONS } from "@/lib/crm/booking-document-kind";
 import { greetingGivenName, shownPersonName } from "@/lib/crm/identity";
 import { completeFlightRoutes } from "@/lib/crm/flight-route";
 import {
   countsAsCarnetCard,
+  customerFullName,
   isActiveItem,
   type CrmBooking,
   type CrmBookingCard,
@@ -1762,7 +1764,7 @@ export function BookingEditor({
           <div className="flex min-w-0 flex-1 flex-col gap-2 lg:flex-row lg:items-start lg:gap-3">
             <DossierBackLink
               customerId={booking.customer_id}
-              name={customer ? shownPersonName(customer) : null}
+              name={customer ? customerFullName(customer) : null}
             />
             <div className="min-w-0 flex-1">
               <label className="block min-w-0">
@@ -2470,9 +2472,12 @@ export function BookingEditor({
         </summary>
         <form onSubmit={addDoc} className="flex flex-wrap items-center gap-3 border-t border-[var(--border)] px-4 py-3">
           <p className="basis-full text-xs text-muted">Le fichier arrive dans Pièces, sans créer d’étape.</p>
-          <select name="kind" defaultValue="other" disabled={docBusy} aria-label="Type de pièce" className="rounded-full border border-[var(--border)] bg-white px-3 py-2 text-sm text-[var(--admin-navy)]">
-            <option value="other">Confirmation</option>
-            <option value="carte d'embarquement">Carte d’embarquement</option>
+          <select name="kind" defaultValue="confirmation" disabled={docBusy} aria-label="Type de pièce" className="rounded-full border border-[var(--border)] bg-white px-3 py-2 text-sm text-[var(--admin-navy)]">
+            {BOOKING_ATTACH_OPTIONS.map((option) => (
+              <option key={option.value} value={option.value}>
+                {option.label}
+              </option>
+            ))}
           </select>
           <input name="file" type="file" accept=".pdf,.pkpass,application/pdf,application/vnd.apple.pkpass,image/*,.eml,.docx,.xlsx,.txt,.ics" required disabled={docBusy} aria-label="PDF, photo ou passe Apple Wallet" className="text-sm" />
           <button disabled={docBusy} className="admin-af-btn admin-tap rounded-full px-3 py-2 text-sm disabled:opacity-50">

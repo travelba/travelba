@@ -24,6 +24,7 @@ import {
   isFixedCostParty,
   isOwnAccountTransfer,
   mapTripCost,
+  outgoingQueueBanks,
   saleLines,
   suggestCostTargets,
   suggestItem,
@@ -620,7 +621,8 @@ export class OutgoingQueueTimeout extends Error {
 
 export type OutgoingQueueFilter = {
   bookingId?: string | null;
-  source?: TripCostSource | null;
+  /** `stripe` : aucune sortie. Une autre valeur inconnue non plus. */
+  source?: TripCostSource | "stripe" | null;
   from?: string | null;
   to?: string | null;
   limit?: number;
@@ -1181,6 +1183,8 @@ export async function loadOutgoingQueue(
   filter: OutgoingQueueFilter = {},
   admin: SupabaseClient = createServiceClient()
 ): Promise<OutgoingLine[]> {
+  const banks = new Set(outgoingQueueBanks(filter.source));
+  if (!banks.size) return [];
   const limit = filter.limit ?? 500;
   const deadline = filter.deadline ?? (filter.budgetMs != null ? Date.now() + filter.budgetMs : undefined);
   await pace(deadline);
@@ -1192,7 +1196,7 @@ export async function loadOutgoingQueue(
   const pendingIds = new Set<string>();
   let authorizationCovers = new Map<string, { debitId: string; note: string }>();
 
-  if (filter.source !== "revolut") {
+  if (banks.has("pliant")) {
     const pliantQuery = (statuses: string[], rowLimit: number) => {
       let query = admin
         .from("crm_pliant_transactions")
@@ -1293,7 +1297,7 @@ export async function loadOutgoingQueue(
     }
   }
 
-  if (filter.source !== "pliant") {
+  if (banks.has("revolut")) {
     let query = admin
       .from("crm_revolut_transactions")
       .select(REVOLUT_SELECT)

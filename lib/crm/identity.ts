@@ -256,13 +256,25 @@ export function shownPersonName(
   return [given, last].filter(Boolean).join(" ").trim();
 }
 
-/** Titre de fiche et liste clients : tous les prénoms, y compris le second. */
+/** Titre de fiche, liste clients et retour de dossier : tous les prénoms, y compris `middle_name`. */
 export function listedPersonName(
-  person: { first_name?: string | null; last_name?: string | null } | null | undefined
+  person: {
+    first_name?: string | null;
+    middle_name?: string | null;
+    last_name?: string | null;
+  } | null | undefined
 ) {
-  const given = normalizeGivenNames(person?.first_name);
+  const seen = new Set<string>();
+  const given: string[] = [];
+  const raw = [person?.first_name, person?.middle_name].filter((part) => (part || "").trim()).join(" ");
+  for (const token of givenNameTokens(raw)) {
+    const key = foldNameToken(token);
+    if (!key || seen.has(key)) continue;
+    seen.add(key);
+    given.push(token);
+  }
   const last = (person?.last_name || "").trim();
-  return [given, last].filter(Boolean).join(" ").trim();
+  return [given.join(" "), last].filter(Boolean).join(" ").trim();
 }
 
 export function normalizeGivenNames(value: string | null | undefined): string | null {
