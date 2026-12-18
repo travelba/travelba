@@ -28,6 +28,7 @@ import { detachAttachedEmail } from "@/lib/crm/email-detach-run";
 import { closeIngestSiblings, loadEmailIngestFiles, noteIngestDecision, rematchEmailIngestRow } from "@/lib/crm/email-ingest";
 import { sanitizeEmailHtml } from "@/lib/crm/email-source";
 import type { CrmEmailIngest } from "@/lib/crm/types";
+import { businessAuditRows, withoutUiUsage } from "@/lib/crm/ui-usage";
 
 export const runtime = "nodejs";
 export const maxDuration = 300;
@@ -35,9 +36,11 @@ export const maxDuration = 300;
 type Ctx = { params: Promise<{ id: string }> };
 
 async function emailActions(admin: ReturnType<typeof createServiceClient>, id: string) {
-  const { data, error } = await admin.from("crm_audit_events").select("action").eq("email_ingest_id", id).limit(40);
+  const { data, error } = await withoutUiUsage(
+    admin.from("crm_audit_events").select("action, entity_type").eq("email_ingest_id", id).limit(40)
+  );
   if (error || !data) return [];
-  return (data as { action?: string | null }[]).map((row) => row.action || "");
+  return businessAuditRows(data as { action?: string | null; entity_type?: string | null }[]).map((row) => row.action || "");
 }
 
 /** Corps du mail, à l’ouverture d’une carte. La liste ne le charge pas. */

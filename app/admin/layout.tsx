@@ -1,5 +1,6 @@
 import { siteConfig } from "@/lib/site";
 import { AdminNav } from "@/components/admin/AdminNav";
+import { AdminUsageTracker } from "@/components/admin/AdminUsageTracker";
 import { navAllows } from "@/lib/crm/agency-guard";
 import { getSessionUser, getStaffForUser } from "@/lib/crm/auth";
 import { cachedAdminBadges, EMPTY_ADMIN_BADGES } from "@/lib/crm/admin-badges";
@@ -33,6 +34,7 @@ export default async function AdminLayout({
 
   return (
     <div className="admin-af min-h-screen">
+      {staff ? <AdminUsageTracker /> : null}
       <AdminNav
         countsPromise={countsPromise}
         dockPromise={dockPromise}

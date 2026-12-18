@@ -19,6 +19,7 @@ import type { DbErrorLike } from "@/lib/crm/db-error";
 import { hotelLeApiBooking } from "@/lib/crm/hotel-access";
 import { HOTEL_OPTION_TEMPLATE_KEY } from "@/lib/crm/hotel-option-whatsapp";
 import { queryWithOptionalColumn } from "@/lib/crm/optional-column";
+import { businessAuditRows, withoutUiUsage } from "@/lib/crm/ui-usage";
 
 export const PASSWORD_SAVED_SUMMARY = "A enregistré son mot de passe";
 export const CONNEXION_TEMPLATE_KEY = "connexion";
@@ -376,13 +377,15 @@ export async function loadClientPortal(
         .limit(10)
     ),
     quiet(() =>
-      admin
-        .from("crm_audit_events")
-        .select("created_at, summary, detail")
-        .eq("customer_id", customer.id)
-        .eq("action", "invitation_client")
-        .order("created_at", { ascending: true })
-        .limit(10)
+      withoutUiUsage(
+        admin
+          .from("crm_audit_events")
+          .select("created_at, summary, detail, entity_type, action")
+          .eq("customer_id", customer.id)
+          .eq("action", "invitation_client")
+          .order("created_at", { ascending: true })
+          .limit(10)
+      )
     ),
     emails.length
       ? quiet(() =>
@@ -452,7 +455,7 @@ export async function loadClientPortal(
     Boolean(derniereClient);
   const invitations: { at: string; canal: PortalChannel | null }[] = [];
   if (audits.ok) {
-    for (const row of asRows(audits.data)) {
+    for (const row of businessAuditRows(asRows(audits.data))) {
       if (row.summary !== "Invitation envoyée") continue;
       const at = iso(row.created_at);
       if (at) invitations.push({ at, canal: detailCanal(row.detail) });

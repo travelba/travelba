@@ -9,6 +9,7 @@ import {
 } from "@/lib/crm/agency-fee-rate";
 import { BookingIssuesError, collectPublishIssues } from "@/lib/crm/booking-issues";
 import { toAuditRow } from "@/lib/crm/audit-events";
+import { businessAuditRows, withoutUiUsage } from "@/lib/crm/ui-usage";
 import { bookingCoverPlan, catalogCoverChoice, catalogPhotoFromPlan } from "@/lib/crm/covers";
 import {
   classifyProvidedCover,
@@ -1174,8 +1175,14 @@ export async function settleEmail(input: Record<string, unknown>, admin?: McpAdm
   const row = data as CrmEmailIngest | null;
   if (!row) throw new McpWriteError("E-mail introuvable.");
   const { emailDepositedFilesOnly, treatedEmailGate } = await import("@/lib/crm/email-reattach");
-  const audited = await db.from("crm_audit_events").select("action").eq("email_ingest_id", row.id).limit(40);
-  const actions = audited.error ? [] : ((audited.data || []) as { action?: string | null }[]).map((entry) => entry.action || "");
+  const audited = await withoutUiUsage(
+    db.from("crm_audit_events").select("action, entity_type").eq("email_ingest_id", row.id).limit(40)
+  );
+  const actions = audited.error
+    ? []
+    : businessAuditRows((audited.data || []) as { action?: string | null; entity_type?: string | null }[]).map(
+        (entry) => entry.action || ""
+      );
   const gate = treatedEmailGate(
     row.status,
     row.created_booking_id,
