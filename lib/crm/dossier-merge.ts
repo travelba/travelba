@@ -1,6 +1,7 @@
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { journalCanonical } from "@/lib/crm/agency-journal";
 import { toAuditRow } from "@/lib/crm/audit-events";
+import { businessAuditRows, withoutUiUsage } from "@/lib/crm/ui-usage";
 import { syncBookingTitleFromSteps } from "@/lib/crm/bookings";
 import { deleteItemsKeepingPredecessors } from "@/lib/crm/item-succession";
 import { itemMatchKey } from "@/lib/crm/item-match";
@@ -98,14 +99,16 @@ function mergeDetail(keepId: string, dropId: string, trace: DossierMergeTrace) {
 }
 
 async function proposalAlreadyNoted(admin: SupabaseClient, keepId: string, dropId: string) {
-  const { data } = await admin
-    .from("crm_audit_events")
-    .select("id, detail")
-    .eq("booking_id", keepId)
-    .eq("action", "reunion_proposee");
-  return ((data || []) as { detail?: { dossier_retire?: string } }[]).some(
-    (row) => row.detail?.dossier_retire === dropId
+  const { data } = await withoutUiUsage(
+    admin
+      .from("crm_audit_events")
+      .select("id, detail, entity_type, action")
+      .eq("booking_id", keepId)
+      .eq("action", "reunion_proposee")
   );
+  return businessAuditRows(
+    (data || []) as { entity_type?: string | null; action?: string | null; detail?: { dossier_retire?: string } }[]
+  ).some((row) => row.detail?.dossier_retire === dropId);
 }
 
 async function writeMergeJournal(

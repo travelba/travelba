@@ -1,4 +1,5 @@
 import { toAuditRow } from "@/lib/crm/audit-events";
+import { businessAuditRows, withoutUiUsage } from "@/lib/crm/ui-usage";
 import { deleteBookingById } from "@/lib/crm/delete-booking";
 import { cancellationApplyPlan, confirmationLookupTokens, confirmationRefsAlign } from "@/lib/crm/email-match";
 import { applyCancellationToBooking, persistNewBookingFromExtract } from "@/lib/crm/ingest-booking";
@@ -393,16 +394,24 @@ async function noteLeCancelNotApplied(
 ) {
   const summary = leCancelMissedSummary(input.result, leCancelRef(input.booking));
   try {
-    const existing = await admin
-      .from("crm_audit_events")
-      .select("id, detail")
-      .eq("action", "le_annulation_non_reportee")
-      .eq("booking_id", input.bookingId)
-      .limit(40);
+    const existing = await withoutUiUsage(
+      admin
+        .from("crm_audit_events")
+        .select("id, detail, entity_type, action")
+        .eq("action", "le_annulation_non_reportee")
+        .eq("booking_id", input.bookingId)
+        .limit(40)
+    );
     if (existing.error) {
       console.error("[little-emperors] annulation", "journal non lu");
     } else {
-      const seen = ((existing.data || []) as { detail?: { le_booking_id?: unknown; result?: unknown } }[]).some(
+      const seen = businessAuditRows(
+        (existing.data || []) as {
+          entity_type?: string | null;
+          action?: string | null;
+          detail?: { le_booking_id?: unknown; result?: unknown };
+        }[]
+      ).some(
         (row) => Number(row.detail?.le_booking_id) === input.booking.id && row.detail?.result === input.result
       );
       if (!seen) {
