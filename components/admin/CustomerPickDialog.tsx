@@ -27,6 +27,7 @@ export function CustomerPickDialog({
   onSelectCompany,
   onClose,
   onQueryChange,
+  loading = false,
 }: {
   open: boolean;
   customers: PickableCustomer[];
@@ -44,6 +45,8 @@ export function CustomerPickDialog({
   onClose: () => void;
   /** Recherche côté serveur. Absent : le filtre reste sur la liste déjà chargée. */
   onQueryChange?: (query: string) => void;
+  /** Vrai pendant le premier chargement : on n’affiche pas « aucun client ». */
+  loading?: boolean;
 }) {
   const titleId = useId();
   const inputRef = useRef<HTMLInputElement>(null);
@@ -178,7 +181,9 @@ export function CustomerPickDialog({
               <p className="mt-1 text-sm text-[#0b192c]">{pendingCompany.detail}</p>
             </div>
           ) : null}
-          {!customers.length && !companies.length ? (
+          {loading && !customers.length && !companies.length ? (
+            <p className="px-3 py-8 text-center text-sm text-[#44474c]">Chargement des clients…</p>
+          ) : !customers.length && !companies.length ? (
             <p className="px-3 py-8 text-center text-sm text-[#44474c]">Aucun client dans le CRM.</p>
           ) : !suggested.length && !rest.length && !companyHits.length && !pendingCompany ? (
             <p className="px-3 py-8 text-center text-sm text-[#44474c]">Aucun client pour cette recherche.</p>

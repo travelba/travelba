@@ -32,7 +32,7 @@ describe("customer-search", () => {
     );
     assert.equal(
       customerDirectoryName(customer({ first_name: "Maelle Louise Rosalie", last_name: "Dupont" })),
-      "Dupont Maelle"
+      "Dupont Maelle Louise Rosalie"
     );
     const rows = [
       customer({ id: "1", first_name: "Zoé", last_name: "Bernard" }),

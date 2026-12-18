@@ -2,7 +2,7 @@ import { joinOrFilters, orSearchFilter, phoneSearchFilter, searchPattern } from 
 import { attachSearchFold } from "./attach-search";
 import { customerSearchBlob, directoryRank, sortByDirectoryRank } from "./directory-search";
 import { formatDateFr } from "./dates";
-import { greetingGivenName } from "./identity";
+import { normalizeGivenNames } from "./identity";
 import { customerFullName, type CrmCustomer } from "./types";
 
 export type PickableCustomer = Pick<
@@ -45,7 +45,7 @@ export function customerPickOr(query: string) {
 /** Annuaire : nom de famille d’abord, pour que la liste se lise de A à Z. */
 export function customerDirectoryName(c: Pick<CrmCustomer, "first_name" | "last_name">) {
   const last = (c.last_name || "").trim();
-  const first = greetingGivenName(c.first_name) || "";
+  const first = normalizeGivenNames(c.first_name) || "";
   return [last, first].filter(Boolean).join(" ") || "Client";
 }
 

@@ -9,6 +9,7 @@ import { isStayAmountKind } from "./bookings";
 import {
   accountLines,
   marginByTransaction,
+  previewSaleLinesFromItems,
   saleLines,
   tripAccountingState,
   tripTotals,
@@ -85,6 +86,7 @@ export async function buildTripAccountingView(
     agency_fee_rate?: number | string | null;
     client_settles_stay?: boolean | null;
     currency?: string | null;
+    visible_to_client?: boolean | null;
   },
   items: Mb3mConformItem[],
   inputs: DossierAccountingInputs,
@@ -107,7 +109,9 @@ export async function buildTripAccountingView(
     : [];
   // Lignes synthétiques, sommées une fois par tripTotals. Les charges MB3M restent les débits :
   // withCommercialDiscountLines ajoute les remises de la pro forma, sans seconde ligne.
-  const sales = withCommercialDiscountSales(saleLines(inputs.charges, booking.id), cuts);
+  const posted = saleLines(inputs.charges, booking.id);
+  const preview = booking.visible_to_client === false && posted.length === 0 ? previewSaleLinesFromItems(items) : [];
+  const sales = withCommercialDiscountSales(preview.length ? preview : posted, cuts);
   const { lines: accounted, unsold } = accountLines(sales, [...inputs.costs, ...pending]);
   const cardCostByItem = new Map<string, number>();
   for (const item of items) {
@@ -115,8 +119,13 @@ export async function buildTripAccountingView(
     const cardCost = cardTheoreticalCostEur(item.details);
     if (cardCost != null) cardCostByItem.set(item.id, cardCost);
   }
+  const hiddenPreview = preview.length > 0;
   const lines = accounted.map((line) => {
     const cardCost = line.itemId ? cardCostByItem.get(line.itemId) ?? null : null;
+    if (hiddenPreview && line.cost === 0 && cardCost != null) {
+      const cost = cardCost;
+      return { ...line, cost, margin: Math.round((line.sale - cost) * 100) / 100, cardCost };
+    }
     return cardCost == null ? line : { ...line, cardCost };
   });
   // La signature stockée porte le libellé conformé (« Frais Agence Tourisme », « Frais agence 10 % »).

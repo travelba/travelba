@@ -26,6 +26,17 @@ export function VoyageShareDialog({
   const [revoked, setRevoked] = useState(false);
 
   useEffect(() => {
+    function onKey(event: KeyboardEvent) {
+      if (event.key !== "Escape" || event.defaultPrevented) return;
+      event.preventDefault();
+      event.stopImmediatePropagation();
+      onClose();
+    }
+    window.addEventListener("keydown", onKey, true);
+    return () => window.removeEventListener("keydown", onKey, true);
+  }, [onClose]);
+
+  useEffect(() => {
     const controller = new AbortController();
     void (async () => {
       try {

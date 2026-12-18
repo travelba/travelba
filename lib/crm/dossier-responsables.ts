@@ -42,22 +42,29 @@ export async function loadDossierPeople(
 ): Promise<DossierPeople> {
   const ownerId = booking.owner_staff_id ?? null;
   const createdById = booking.created_by_staff_id ?? null;
-  let journalStaffIds: (string | null)[] = [];
+  let journalRows: { staff_id: string | null; action: string | null }[] = [];
   try {
     const { data } = await admin
       .from("crm_agency_journal")
-      .select("staff_id")
+      .select("staff_id, action")
       .eq("entity_type", "dossier")
       .eq("entity_id", booking.id)
-      .order("seq", { ascending: false })
+      .order("seq", { ascending: true })
       .limit(500);
-    journalStaffIds = ((data || []) as { staff_id: string | null }[]).map((row) => row.staff_id);
+    journalRows = (data || []) as { staff_id: string | null; action: string | null }[];
   } catch {
-    journalStaffIds = [];
+    journalRows = [];
   }
-  const names = await loadStaffNames(admin, [...journalStaffIds, ownerId, createdById]);
+  const journalStaffIds = journalRows.map((row) => row.staff_id);
+  const creatorRow = journalRows.find((row) => row.action === "create" && row.staff_id) || journalRows.find((row) => row.staff_id);
+  const names = await loadStaffNames(admin, [...journalStaffIds, ownerId, createdById, creatorRow?.staff_id]);
+  const createdBy = createdById
+    ? { id: createdById, name: names.get(createdById) || "Collègue" }
+    : creatorRow?.staff_id
+      ? { id: creatorRow.staff_id, name: names.get(creatorRow.staff_id) || "Collègue" }
+      : { id: "", name: "Système" };
   return {
-    createdBy: createdById ? { id: createdById, name: names.get(createdById) || "Collègue" } : null,
+    createdBy,
     owner: ownerId ? { id: ownerId, name: names.get(ownerId) || "Collègue" } : null,
     intervenants: dossierIntervenants({ journalStaffIds, createdById, ownerId, names }),
   };

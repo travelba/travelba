@@ -71,6 +71,7 @@ export function CustomerPickField({
   }, []);
 
   function openPicker() {
+    setLoading(true);
     setOpen(true);
   }
 
@@ -113,6 +114,7 @@ export function CustomerPickField({
         }}
         onClose={() => setOpen(false)}
         onQueryChange={loadCustomers}
+        loading={loading}
       />
     </label>
   );

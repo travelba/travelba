@@ -52,7 +52,10 @@ export function FrCalendar({
   useEffect(() => {
     if (!open) return;
     function onKey(event: KeyboardEvent) {
-      if (event.key === "Escape") onClose();
+      if (event.key !== "Escape") return;
+      event.preventDefault();
+      event.stopImmediatePropagation();
+      onClose();
     }
     function onPointer(event: MouseEvent) {
       const target = event.target;
@@ -62,10 +65,10 @@ export function FrCalendar({
       if (target instanceof Element && target.closest("[data-fr-calendar-trigger]")) return;
       onClose();
     }
-    window.addEventListener("keydown", onKey);
+    window.addEventListener("keydown", onKey, true);
     window.addEventListener("mousedown", onPointer);
     return () => {
-      window.removeEventListener("keydown", onKey);
+      window.removeEventListener("keydown", onKey, true);
       window.removeEventListener("mousedown", onPointer);
     };
   }, [open, onClose, titleId]);
@@ -98,6 +101,7 @@ export function FrCalendar({
       role="dialog"
       aria-label={calendarMonthLabel(cursor.year, cursor.monthIndex)}
       style={{ top, left, width }}
+      data-fr-calendar=""
       className="admin-af fixed z-[80] rounded-3xl border border-[var(--border)] bg-white p-3 text-[var(--admin-navy)] shadow-[0_18px_40px_-18px_rgba(11,25,44,0.45)]"
     >
       <div className="mb-2 flex items-center justify-between gap-2 px-1">

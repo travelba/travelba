@@ -398,7 +398,6 @@ export default async function AdminClientDetailPage({ params }: Props) {
       <TwinAccounts customerId={c.id} customerName={customerFullName(c)} />
       <SharedCompanies customerId={c.id} />
       <CustomerEditor
-        key={c.updated_at}
         customer={c}
         companions={(companions || []) as CrmCompanion[]}
         documents={vaultDocuments}

@@ -27,6 +27,7 @@ export type BookingUpload = {
 export function bookingDocumentKind(raw: string) {
   const value = raw.replace(/\s+/g, " ").trim().slice(0, 40);
   if (value === "carte d'embarquement" || value === "carte d’embarquement") return "carte d'embarquement";
+  if (/^confirmations?$/i.test(value)) return "confirmation";
   return value || "other";
 }
 

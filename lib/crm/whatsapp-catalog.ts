@@ -527,7 +527,7 @@ function catalogGroups(): WhatsappCatalogGroup[] {
       id: "travel-club",
       title: "Travel Club TBA",
       intro:
-        "Prolongation du 1er janvier. Le modèle n’est pas envoyé tant que NEW_YEAR_EXTENSION_ENABLED n’est pas à 1. La variable est « Bonjour Camille. » ou « Bonjour. » si le prénom est vide.",
+        "Prolongation du 1er janvier. Le modèle n’est pas envoyé tant que la prolongation n’est pas ouverte. La variable est « Bonjour Camille. » ou « Bonjour. » si le prénom est vide.",
       messages: [
         message({
           id: "bonne-annee",

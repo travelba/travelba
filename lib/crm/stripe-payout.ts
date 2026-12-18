@@ -62,7 +62,7 @@ export type StripeLineDetail = {
 
 export type SplitDraft = {
   revolut_transaction_id: string;
-  category: "stripe_paiement" | "frais" | "remboursement";
+  category: "stripe_paiement" | "frais" | "remboursement" | "reserve";
   status: "unmatched" | "ignored" | "matched";
   amount: number;
   currency: string;
@@ -229,9 +229,15 @@ function isPayment(line: BalanceLineSnapshot) {
   return (line.type === "charge" || line.type === "payment") && line.amountCents > 0;
 }
 
+function isReserveHold(line: BalanceLineSnapshot) {
+  const type = (line.type || "").toLowerCase();
+  const text = `${line.description || ""} ${line.type || ""}`.toLowerCase();
+  return type.includes("reserve") || /held reserved funds|reserved funds/.test(text);
+}
+
 function isRefund(line: BalanceLineSnapshot) {
   if (line.type === "payout") return false;
-  if (isPayment(line)) return false;
+  if (isPayment(line) || isReserveHold(line)) return false;
   return line.type === "refund" || line.type === "payment_refund" || line.amountCents < 0;
 }
 
@@ -249,10 +255,12 @@ export function buildStripeSplit(input: {
   const parentCents = moneyCents(input.parent.amount);
   const kept = input.balance.filter((line) => line.type !== "payout");
   const payments = kept.filter(isPayment);
+  const reserves = kept.filter(isReserveHold);
   const refunds = kept.filter(isRefund);
   const paymentCents = payments.reduce((sum, line) => sum + line.amountCents, 0);
   const refundCents = refunds.reduce((sum, line) => sum + line.amountCents, 0);
-  const feeCents = parentCents - paymentCents - refundCents;
+  const reserveCents = reserves.reduce((sum, line) => sum + line.amountCents, 0);
+  const feeCents = parentCents - paymentCents - refundCents - reserveCents;
   const seen = new Set<string>();
   const stable = (line: BalanceLineSnapshot) => {
     const base = line.paymentIntentId || line.chargeId || line.sourceId || line.id;
@@ -296,6 +304,37 @@ export function buildStripeSplit(input: {
         net,
         currency,
         deja_encaisse: Boolean(linked.posted),
+      },
+    });
+  }
+  for (const line of reserves) {
+    const key = stable(line);
+    drafts.push({
+      revolut_transaction_id: `${input.parent.revolutTransactionId}:stripe:reserve:${key}`,
+      category: "reserve",
+      status: "ignored",
+      amount: eurosFromCents(line.amountCents),
+      currency,
+      counterparty_name: "Fonds réservés Stripe",
+      reference: line.description || null,
+      booked_at: input.parent.bookedAt,
+      matched_customer_id: null,
+      matched_transaction_id: null,
+      stripe_line: {
+        kind: "cache",
+        payout_id: input.payoutId,
+        payment_id: line.chargeId || line.sourceId,
+        payment_intent_id: line.paymentIntentId,
+        email: null,
+        name: "Fonds réservés Stripe",
+        dossier_ref: null,
+        customer_id: null,
+        booking_id: null,
+        gross: eurosFromCents(line.amountCents),
+        fee: eurosFromCents(line.feeCents),
+        net: eurosFromCents(line.netCents),
+        currency,
+        deja_encaisse: false,
       },
     });
   }

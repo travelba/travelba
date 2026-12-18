@@ -26,7 +26,8 @@ test("les anciennes pages Formalités et Services redirigent vers la vue de Doss
   assert.equal(LEGACY_DOSSIERS_ROUTES["/admin/services"], "services");
   for (const route of ["formalites", "services"]) {
     const page = readFileSync(join(root, `app/admin/${route}/page.tsx`), "utf8");
-    assert.match(page, /redirect\(dossiersHref\(LEGACY_DOSSIERS_ROUTES\[/, route);
+    assert.match(page, /dossiersHref\(LEGACY_DOSSIERS_ROUTES\[/, route);
+    assert.match(page, /redirectWithSearch\(/, route);
   }
   const list = readFileSync(join(root, "app/admin/reservations/page.tsx"), "utf8");
   assert.match(list, /title="Dossiers"/);

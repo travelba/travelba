@@ -39,8 +39,8 @@ export default async function HotelAccessSettingsPage() {
         refundEnabled={refundEnabled === true}
       />
       <p className="mt-8 text-sm text-muted">
-        Aperçu local de l’écran {visibility === HOTEL_BUTTON_EVERYONE ? "ouvert à tous" : "réservé"}. Ce réglage en
-        production reste « {visibility === HOTEL_BUTTON_AUTHORIZED ? "Clients autorisés seulement" : "Tous les clients"} ».
+        Aperçu de l’écran {visibility === HOTEL_BUTTON_EVERYONE ? "ouvert à tous" : "réservé aux clients autorisés"}. Ce
+        réglage en production reste « {visibility === HOTEL_BUTTON_AUTHORIZED ? "Clients autorisés seulement" : "Tous les clients"} ».
         L’aperçu n’enregistre rien.
       </p>
       <div className="mt-4 grid gap-6 lg:grid-cols-2">
@@ -51,7 +51,7 @@ export default async function HotelAccessSettingsPage() {
           <HotelPlatinum pending preview />
         </div>
       </div>
-      <p className="sr-only">{HOTEL_BUTTON_EVERYONE}</p>
+      <p className="sr-only">{visibility === HOTEL_BUTTON_EVERYONE ? "Tous les clients" : "Clients autorisés seulement"}</p>
     </div>
   );
 }

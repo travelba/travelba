@@ -21,7 +21,7 @@ export async function GET(_request: Request, ctx: Ctx) {
   if (!BOOKING_ID.test(id)) return jsonError("Dossier introuvable.", 404);
 
   const result = await Promise.race([
-    loadOutgoingQueue({ bookingId: id, deadline: Date.now() + 8_000 }, createServiceClient())
+    loadOutgoingQueue({ bookingId: id, deadline: Date.now() + 11_000 }, createServiceClient())
       .then((proposed) => ({ ok: true as const, proposed }))
       .catch((error: unknown) => {
         const expired = error instanceof OutgoingQueueTimeout;

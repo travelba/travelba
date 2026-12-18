@@ -8,6 +8,7 @@ import { loadRecentWhatsappRows } from "@/lib/crm/whatsapp-dock-load";
 import { countHotelRepliesToTreat } from "@/lib/crm/dashboard-mails";
 import { readAllPages } from "@/lib/crm/postgrest-page";
 import { loadIdentityDeadlines } from "@/lib/crm/identity-deadlines";
+import { isFixedCostParty } from "@/lib/crm/trip-costs";
 
 export type AdminBadges = {
   /** Virements Revolut reçus, pas encore rapprochés. */
@@ -160,10 +161,39 @@ async function legacyBadgeCounts(admin: BadgeClient) {
   };
 }
 
+/** Même filtre que la file À pointer : un coût fixe ou un virement interne ne compte pas. */
+async function countAlignedCosts(admin: ReturnType<typeof createServiceClient>) {
+  const [pliant, revolut] = await Promise.all([
+    admin
+      .from("crm_pliant_transactions")
+      .select("merchant")
+      .eq("match_status", "unmatched")
+      .in("status", ["BOOKED", "CONFIRMED"])
+      .in("type", ["PURCHASE", "CASH_WITHDRAWAL", "REFUND", "CHARGEBACK"])
+      .limit(2000),
+    admin
+      .from("crm_revolut_transactions")
+      .select("counterparty_name, reference")
+      .eq("direction", "debit")
+      .eq("status", "unmatched")
+      .limit(2000),
+  ]);
+  if (pliant.error || revolut.error) return null;
+  const pliantRows = (pliant.data || []) as { merchant: string | null }[];
+  const revolutRows = (revolut.data || []) as { counterparty_name: string | null; reference: string | null }[];
+  if (pliantRows.length >= 2000 || revolutRows.length >= 2000) return null;
+  const pliantCount = pliantRows.filter((row) => !isFixedCostParty(row.merchant)).length;
+  const revolutCount = revolutRows.filter((row) => !isFixedCostParty(row.counterparty_name) && !isFixedCostParty(row.reference)).length;
+  return pliantCount + revolutCount;
+}
+
 export const adminBadges = cache(async (): Promise<AdminBadges> => {
   try {
     const admin = createServiceClient();
-    return await loadSharedBadgeParts(admin as unknown as BadgeClient);
+    const badges = await loadSharedBadgeParts(admin as unknown as BadgeClient);
+    const costs = await countAlignedCosts(admin).catch(() => null);
+    if (costs != null) badges.costs = costs;
+    return badges;
   } catch (err) {
     console.error("[admin/badges]", err instanceof Error ? err.message : err);
     return EMPTY_ADMIN_BADGES;

@@ -32,9 +32,32 @@ function foldedName(row: Pick<IdentityDeadlineRow, "first_name" | "last_name">) 
     .trim();
 }
 
-/** Même fiche, même personne, même type, même date : une seule ligne. */
+/**
+ * Même fiche, même personne, même type, même jour : une seule ligne.
+ * Le compagnon n’entre pas dans la clé : un titulaire et un accompagnateur du même nom,
+ * ou « Raphaël » et « Raphael », sont la même pièce. Deux accompagnateurs différents
+ * restent deux lignes, à condition que leur nom soit déjà posé sur la ligne.
+ */
 export function identityDeadlineKey(row: IdentityDeadlineRow) {
-  return [row.customer_id, row.companion_id || "", row.doc_type, row.expires_on || "", foldedName(row)].join("\u0000");
+  const type = (row.doc_type || "").trim().toLowerCase();
+  const day = (row.expires_on || "").slice(0, 10);
+  return [row.customer_id, type, day, foldedName(row)].join("\u0000");
+}
+
+export type DeadlinePerson = { id: string; first_name?: string | null; last_name?: string | null };
+
+/**
+ * Une pièce sans nom reprend l’accompagnateur. Sinon l’écran répète le titulaire
+ * et deux voyageurs distincts ont l’air d’un doublon.
+ */
+export function nameDeadlinesFromCompanions<T extends IdentityDeadlineRow>(rows: T[], people: DeadlinePerson[]): T[] {
+  const byId = new Map(people.map((person) => [person.id, person]));
+  return rows.map((row) => {
+    if (foldedName(row) || !row.companion_id) return row;
+    const person = byId.get(row.companion_id);
+    if (!person || !foldedName(person)) return row;
+    return { ...row, first_name: person.first_name || null, last_name: person.last_name || null };
+  });
 }
 
 function preferDeadline(next: IdentityDeadlineRow, prev: IdentityDeadlineRow) {
@@ -86,6 +109,31 @@ export async function loadIdentityDeadlines(supabase: IdentityDeadlineClient, to
     .order("expires_on", { ascending: true })
     .limit(500);
   if (error) return { rows: [] as IdentityDeadlineRow[], expired: [] as IdentityDeadlineRow[], upcoming: [] as IdentityDeadlineRow[], error };
-  const split = splitIdentityDeadlines((data || []) as IdentityDeadlineRow[], today);
+  const named = await withCompanionNames(supabase, (data || []) as IdentityDeadlineRow[]);
+  const split = splitIdentityDeadlines(named, today);
   return { ...split, error: null };
+}
+
+async function withCompanionNames(supabase: IdentityDeadlineClient, rows: IdentityDeadlineRow[]) {
+  const ids = [...new Set(rows.map((row) => row.companion_id).filter((id): id is string => Boolean(id)))];
+  if (!ids.length) return rows;
+  const people: DeadlinePerson[] = [];
+  const reader = supabase as unknown as {
+    from: (table: string) => {
+      select: (columns: string) => {
+        in: (column: string, values: string[]) => PromiseLike<{ data: unknown; error: { message?: string } | null }>;
+      };
+    };
+  };
+  try {
+    for (let index = 0; index < ids.length; index += 100) {
+      const slice = ids.slice(index, index + 100);
+      const { data, error } = await reader.from("crm_travel_companions").select("id, first_name, last_name").in("id", slice);
+      if (error || !data) continue;
+      people.push(...(data as DeadlinePerson[]));
+    }
+  } catch {
+    return rows;
+  }
+  return nameDeadlinesFromCompanions(rows, people);
 }

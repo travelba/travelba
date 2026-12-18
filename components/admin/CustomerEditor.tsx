@@ -678,7 +678,7 @@ export function CustomerEditor({
             }
           />
         ))}
-        <div className={addingCompanion ? "sm:col-span-2" : ""}>
+        <div className={`relative z-30 ${addingCompanion ? "sm:col-span-2" : ""}`}>
           <AddCompanionForm customerId={customer.id} onOpenChange={setAddingCompanion} />
         </div>
       </div>

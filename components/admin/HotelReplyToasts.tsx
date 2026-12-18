@@ -301,7 +301,7 @@ export function HotelReplyToastStack({
   if (!notices.length) return null;
   const waitingLabel = popupWaitingLabel(waiting);
   return (
-    <div className="pointer-events-none fixed right-4 top-[4.5rem] z-[60] flex w-[min(22rem,calc(100vw-2rem))] flex-col items-end gap-2 lg:top-20">
+    <div className="pointer-events-none fixed right-4 top-[4.5rem] z-40 flex w-[min(22rem,calc(100vw-2rem))] flex-col items-end gap-2 lg:top-20">
       <div className="pointer-events-auto flex max-h-[calc(100dvh_-_8rem)] w-full flex-col gap-2 overflow-y-auto">
         {waitingLabel ? (
           <p className="self-end rounded-full bg-[#0B192C]/90 px-3 py-1 text-xs font-semibold text-[#C5A880] shadow-[0_8px_24px_rgba(11,25,44,0.18)]">

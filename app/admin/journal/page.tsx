@@ -42,11 +42,14 @@ export default async function JournalPage({
   }));
   const names = new Map(agents.map((agent) => [agent.id, agent.name]));
 
+  const pageSize = 50;
+  const page = Math.max(1, Number(pick(params, "page")) || 1);
+  const from = (page - 1) * pageSize;
   let query = admin
     .from("crm_agency_journal")
     .select("seq, occurred_at, staff_id, action, entity_type, entity_id, summary, canonical, prev_hash, row_hash")
     .order("seq", { ascending: false })
-    .limit(200);
+    .range(from, from + pageSize);
   if (filters.agent && isUuid(filters.agent)) query = query.eq("staff_id", filters.agent);
   if (/^\d{4}-\d{2}-\d{2}$/.test(filters.from)) query = query.gte("occurred_at", `${filters.from}T00:00:00.000Z`);
   if (/^\d{4}-\d{2}-\d{2}$/.test(filters.to)) query = query.lte("occurred_at", `${filters.to}T23:59:59.999Z`);
@@ -68,7 +71,9 @@ export default async function JournalPage({
         prev_hash: string | null;
         row_hash: string;
       }[]);
-  const rows: JournalRow[] = stored.map((row) => ({
+  const hasMore = stored.length > pageSize;
+  const pageRows = stored.slice(0, pageSize);
+  const rows: JournalRow[] = pageRows.map((row) => ({
     seq: row.seq,
     occurred_at: row.occurred_at,
     actor: journalActorName(row.staff_id, names.get(row.staff_id || ""), row.summary),
@@ -77,7 +82,7 @@ export default async function JournalPage({
     entity_id: row.entity_id,
     summary: row.summary,
   }));
-  const chainIntact = stored.length ? await journalRowsMatch([...stored].reverse()) : null;
+  const chainIntact = pageRows.length ? await journalRowsMatch([...pageRows].reverse()) : null;
   let alerts: JournalAlert[] = [];
   if (!error) {
     const { data: alertRows } = await admin
@@ -114,6 +119,8 @@ export default async function JournalPage({
         filters={filters}
         canExport={await staffAllows(staff, "export_data")}
         chainIntact={chainIntact}
+        page={page}
+        hasMore={hasMore}
       />
     </div>
   );

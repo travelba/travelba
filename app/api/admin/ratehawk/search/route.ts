@@ -51,7 +51,11 @@ export async function POST(request: Request) {
     if (body.mode === "region") {
       if (!Number.isInteger(body.region_id)) return ratehawkJson({ error: "Choisissez une destination." }, 400);
       const result = await searchRegion(input, body.region_id as number, config);
-      return ratehawkJson({ hotels: await withStaticFacts(result.hotels, config, auth.supabase), error: result.call.error });
+      return ratehawkJson({
+        hotels: await withStaticFacts(result.hotels, config, auth.supabase),
+        total: result.call.serpTotal,
+        error: result.call.error,
+      });
     }
     if (body.mode === "geo") {
       if (typeof body.latitude !== "number" || typeof body.longitude !== "number") {
@@ -59,7 +63,11 @@ export async function POST(request: Request) {
       }
       const radius = Math.min(70_000, Math.max(1, Math.trunc(body.radius || 5_000)));
       const result = await searchGeo(input, body.latitude, body.longitude, radius, config);
-      return ratehawkJson({ hotels: await withStaticFacts(result.hotels, config, auth.supabase), error: result.call.error });
+      return ratehawkJson({
+        hotels: await withStaticFacts(result.hotels, config, auth.supabase),
+        total: result.call.serpTotal,
+        error: result.call.error,
+      });
     }
     const result = await searchHids(input, body.hids || [], config);
     return ratehawkJson({ hotels: await withStaticFacts(result.hotels, config, auth.supabase), error: result.call.error });
@@ -69,8 +77,8 @@ export async function POST(request: Request) {
   }
 }
 
-/** Nom, étoiles, adresse et photo du contenu statique. Pas le JSON `raw` : il fait tomber la fonction. */
-const HOTEL_FACT_COLUMNS = "hid, name, address, star_rating, images, images_ext";
+/** Nom, étoiles, adresse et une photo. Pas `images_ext` ni le JSON `raw` : ils font tomber la fonction. */
+const HOTEL_FACT_COLUMNS = "hid, name, address, star_rating, images";
 
 async function readFacts(reader: SupabaseClient, hids: number[]): Promise<StoredHotelFacts[]> {
   const unique = [...new Set(hids.filter((hid) => Number.isInteger(hid) && hid > 0))];

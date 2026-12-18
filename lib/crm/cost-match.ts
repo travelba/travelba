@@ -263,6 +263,47 @@ function activeItems(booking: CostTargetBooking) {
   return booking.items.filter((item) => item.lifecycle !== "superseded" && item.lifecycle !== "cancelled");
 }
 
+type BookingFacts = {
+  sig: string;
+  items: CostTargetItem[];
+  people: { first: string; last: string; label: string }[];
+  moneys: Money[];
+  pnrs: { pnr: string; itemId: string | null }[];
+  blobs: Map<string, string>;
+  place: string;
+};
+
+const bookingFacts = new WeakMap<CostTargetBooking, BookingFacts>();
+
+function bookingFactsSig(booking: CostTargetBooking) {
+  let cents = booking.items.length;
+  for (const item of booking.items) cents += Math.round(Number(item.amount || 0) * 100);
+  return `${cents}:${booking.travelers?.length || 0}:${booking.hints?.pnrs?.length || 0}:${booking.hints?.texts?.length || 0}:${booking.paid?.length || 0}`;
+}
+
+/**
+ * Nom, montants, PNR et textes d’une carte, calculés une fois par dossier.
+ * La file les relisait pour chaque sortie : des centaines de dossiers × des centaines de paiements.
+ */
+function factsOf(booking: CostTargetBooking): BookingFacts {
+  const sig = bookingFactsSig(booking);
+  const hit = bookingFacts.get(booking);
+  if (hit && hit.sig === sig) return hit;
+  const items = booking.items.filter((item) => item.lifecycle !== "superseded" && item.lifecycle !== "cancelled");
+  const blobs = new Map(items.map((item) => [item.id, itemBlob(item)]));
+  const facts: BookingFacts = {
+    sig,
+    items,
+    people: peopleOf(booking),
+    moneys: moneysOf(booking),
+    pnrs: pnrsOf(booking),
+    blobs,
+    place: placeBlob(booking),
+  };
+  bookingFacts.set(booking, facts);
+  return facts;
+}
+
 function textOf(value: unknown) {
   return typeof value === "string" ? value.trim() : "";
 }
@@ -489,8 +530,9 @@ function add(signals: CostSignal[], signal: CostSignal) {
 
 function scoreOne(input: CostMatchInput, booking: CostTargetBooking, cards: Set<string>): Scored {
   const payment = `${input.party || ""} ${input.text || ""}`.trim();
-  const items = activeItems(booking);
-  const people = peopleOf(booking);
+  const facts = factsOf(booking);
+  const items = facts.items;
+  const people = facts.people;
   const signals: CostSignal[] = [];
   let score = 0;
   let itemId: string | null = null;
@@ -501,14 +543,14 @@ function scoreOne(input: CostMatchInput, booking: CostTargetBooking, cards: Set<
     score += 92;
   }
 
-  const pnr = pnrsOf(booking).find((row) => paymentHasPnr(payment, row.pnr));
+  const pnr = facts.pnrs.find((row) => paymentHasPnr(payment, row.pnr));
   if (pnr) {
     add(signals, "pnr");
     score += 94;
     itemId = pnr.itemId;
   }
 
-  const paid = moneyHits(input, moneysOf(booking));
+  const paid = moneyHits(input, facts.moneys);
   if (paid.exact) {
     add(signals, "amount");
     score += 46;
@@ -526,7 +568,7 @@ function scoreOne(input: CostMatchInput, booking: CostTargetBooking, cards: Set<
 
   const airline = mentionsAirline(payment);
   const airlineItem = airline
-    ? items.find((item) => (item.kind === "flight" || item.kind === "train") && mentionsAirline(itemBlob(item)) === airline)
+    ? items.find((item) => (item.kind === "flight" || item.kind === "train") && mentionsAirline(facts.blobs.get(item.id) || "") === airline)
     : null;
   if (airline && airlineItem) {
     add(signals, "airline");
@@ -599,18 +641,19 @@ function scoreOne(input: CostMatchInput, booking: CostTargetBooking, cards: Set<
 }
 
 function hotelMatch(payment: string, booking: CostTargetBooking) {
+  const facts = factsOf(booking);
   const wanted = distinctive(payment);
   const brand = brands(payment);
   let best: { item: CostTargetItem; overlap: number } | null = null;
-  for (const item of activeItems(booking)) {
+  for (const item of facts.items) {
     if (item.kind === "flight" || item.kind === "train" || item.kind === "fee" || item.kind === "expense") continue;
-    const have = new Set(distinctive(itemBlob(item)));
+    const have = new Set(distinctive(facts.blobs.get(item.id) || ""));
     const overlap = wanted.filter((token) => have.has(token)).length;
     if (!best || overlap > best.overlap) best = { item, overlap };
   }
-  const places = new Set(distinctive(placeBlob(booking)));
+  const places = new Set(distinctive(facts.place));
   const place = wanted.some((token) => places.has(token));
-  const brandOk = brand.some((token) => brands(placeBlob(booking)).includes(token));
+  const brandOk = brand.some((token) => brands(facts.place).includes(token));
   if (wanted.length && !place && !(best && best.overlap > 0)) return { item: null, overlap: 0, place: false };
   if (best && best.overlap > 0) return { item: best.item, overlap: best.overlap, place };
   if (brandOk && place) {

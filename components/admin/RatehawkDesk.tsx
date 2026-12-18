@@ -230,6 +230,7 @@ export function RatehawkDesk({
   const [busy, setBusy] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [results, setResults] = useState<HotelCard[]>([]);
+  const [resultTotal, setResultTotal] = useState<number | null>(null);
   const [hotel, setHotel] = useState<HotelCard | null>(null);
   const [facts, setFacts] = useState<HotelFacts | null>(null);
   const [policies, setPolicies] = useState<string[]>([]);
@@ -395,7 +396,7 @@ export function RatehawkDesk({
           guests,
         }),
       });
-      const payload = (await response.json().catch(() => null)) as { hotels?: HotelCard[]; error?: string } | null;
+      const payload = (await response.json().catch(() => null)) as { hotels?: HotelCard[]; total?: number; error?: string } | null;
       if (!response.ok) {
         const failed = ratehawkSearchUi("http", payload?.error);
         setBusy(failed.busy);
@@ -405,7 +406,9 @@ export function RatehawkDesk({
       const done = ratehawkSearchUi("ok", payload?.error && !(payload.hotels || []).length ? payload.error : null);
       setBusy(done.busy);
       setError(done.error);
-      setResults(payload?.hotels || []);
+      const hotels = payload?.hotels || [];
+      setResults(hotels);
+      setResultTotal(typeof payload?.total === "number" && payload.total > hotels.length ? payload.total : null);
     } catch {
       const failed = ratehawkSearchUi("network");
       setBusy(failed.busy);
@@ -813,7 +816,14 @@ export function RatehawkDesk({
         listOpen ? (
           <section className="space-y-3">
             <div className="flex flex-wrap items-center justify-between gap-2">
-              <h2 className="text-lg font-semibold text-[var(--admin-navy)]">Résultats</h2>
+              <h2 className="text-lg font-semibold text-[var(--admin-navy)]">
+                Résultats
+                {resultTotal ? (
+                  <span className="ml-2 text-sm font-medium text-muted">
+                    {results.length} hôtels les moins chers sur {resultTotal}
+                  </span>
+                ) : null}
+              </h2>
               {hotel ? (
                 <button
                   type="button"
