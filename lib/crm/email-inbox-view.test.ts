@@ -150,3 +150,41 @@ test("une annulation nouvelle propose de barrer la carte, une ancienne non", asy
   );
   assert.equal(past.includes("Barrer / annuler cette carte"), false);
 });
+
+test("un import d’après la coupure propose de revenir en arrière, même hors des 24 h", async () => {
+  const { EmailIngestInbox } = await inboxModule;
+  const html = renderToStaticMarkup(
+    createElement(EmailIngestInbox, {
+      rows: [
+        {
+          ...row,
+          id: "inverse-1",
+          warnings: [
+            { file: "vague1", message: "prochain" },
+            {
+              file: "inverses",
+              message: JSON.stringify([
+                {
+                  version: 1,
+                  id: "create_item:carte:2020",
+                  action: "create_item",
+                  at: "2020-01-01T00:00:00.000Z",
+                  booking_id: "b1",
+                  item_id: "carte",
+                  document_id: null,
+                  avant: null,
+                  apres: { title: "Vol", amount: 0, lifecycle: "active", visible_to_client: false },
+                },
+              ]),
+            },
+          ],
+        },
+      ],
+      initialOpenId: "inverse-1",
+      customers: [],
+      mode: "partiel",
+    })
+  );
+  assert.match(html, /Revenir en arrière/);
+  assert.match(html, /même après 24 h/);
+});

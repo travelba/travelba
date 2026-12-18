@@ -7,6 +7,7 @@ import { ViewPills } from "@/components/admin/TabLinks";
 import { ADMIN_PAGE_SIZE, firstParam, pageRange, parsePage, type SearchParamValue } from "@/lib/crm/admin-list";
 import {
   boiteHref,
+  FOURNISSEURS_LENS_VIEWS,
   FOURNISSEURS_VIEW_LABELS,
   FOURNISSEURS_VIEWS,
   fournisseursViewFromParam,
@@ -20,6 +21,9 @@ import { leStaysInSupplierQueue } from "@/lib/crm/le-queue";
 import { sortByLeMadeAt } from "@/lib/crm/le-made-at";
 import { littleEmperorsConfigured, littleEmperorsProductionBlocked, littleEmperorsWebhookConfigured } from "@/lib/crm/little-emperors";
 import { readDecisionJournal } from "@/lib/crm/email-decision";
+import { countSupplierLenses, supplierInboxLens } from "@/lib/crm/email-inbox-lenses";
+import { INVERSE_FILE } from "@/lib/crm/email-inverse";
+import { WAVE1_MARK } from "@/lib/crm/email-wave1";
 import { EMAIL_INBOX_QUEUE_STATUSES, type CrmEmailIngest, type CrmLeBooking } from "@/lib/crm/types";
 
 /** Colonnes de la file. Le corps HTML et le texte partent au GET d’une carte ouverte. */
@@ -99,15 +103,53 @@ export async function FournisseursPanel({ supabase, params }: { supabase: Supaba
   const { from, to } = pageRange(page);
   const onlyLe = source === "little-emperors";
 
-  let mailQuery = supabase.from("crm_email_ingest").select(EMAIL_LIST_COLUMNS, { count: "exact" });
-  if (view === "hors") mailQuery = mailQuery.eq("status", "ignored").ilike("ignore_reason", "Hors réservation%");
-  else if (view === "classes") {
-    mailQuery = mailQuery.eq("status", "ignored").or("ignore_reason.is.null,ignore_reason.not.ilike.Hors réservation%");
-  } else if (view === "rattaches") mailQuery = mailQuery.eq("status", "attached").gte("updated_at", appliedSinceIso());
-  else mailQuery = mailQuery.in("status", [...EMAIL_INBOX_QUEUE_STATUSES]);
+  const lensView = (FOURNISSEURS_LENS_VIEWS as readonly string[]).includes(view);
+  const listed = () => supabase.from("crm_email_ingest").select(EMAIL_LIST_COLUMNS);
+  const wavePromise = onlyLe
+    ? Promise.resolve({ data: [] as unknown[] })
+    : listed().contains("warnings", [{ ...WAVE1_MARK }]).order("received_at", { ascending: false, nullsFirst: false }).limit(500);
 
-  const [{ data: rows, count }, { data: customers }, le, horsCount] = await Promise.all([
-    onlyLe ? Promise.resolve({ data: [], count: 0 }) : mailQuery.order("received_at", { ascending: false, nullsFirst: false }).range(from, to),
+  const mailPromise = onlyLe
+    ? Promise.resolve({ data: [] as unknown[], count: 0 })
+    : lensView
+      ? Promise.resolve({ data: [] as unknown[], count: 0 })
+      : view === "rattaches"
+        ? Promise.all([
+            supabase
+              .from("crm_email_ingest")
+              .select(EMAIL_LIST_COLUMNS, { count: "exact" })
+              .eq("status", "attached")
+              .gte("updated_at", appliedSinceIso())
+              .order("updated_at", { ascending: false })
+              .range(from, to),
+            page === 1
+              ? listed()
+                  .eq("status", "attached")
+                  .contains("warnings", [{ file: INVERSE_FILE }])
+                  .lt("updated_at", appliedSinceIso())
+                  .order("updated_at", { ascending: false })
+                  .limit(50)
+              : Promise.resolve({ data: [] as unknown[], error: null }),
+          ]).then(([recent, older]) => {
+            const seen = new Set((recent.data || []).map((row) => (row as { id?: string }).id).filter(Boolean));
+            const extra = ((older.error ? [] : older.data) || []).filter((row) => {
+              const id = (row as { id?: string }).id;
+              return Boolean(id) && !seen.has(id);
+            });
+            return { data: [...extra, ...(recent.data || [])], count: (recent.count || 0) + extra.length };
+          })
+        : (() => {
+            let mailQuery = supabase.from("crm_email_ingest").select(EMAIL_LIST_COLUMNS, { count: "exact" });
+            if (view === "hors") mailQuery = mailQuery.eq("status", "ignored").ilike("ignore_reason", "Hors réservation%");
+            else if (view === "classes") {
+              mailQuery = mailQuery.eq("status", "ignored").or("ignore_reason.is.null,ignore_reason.not.ilike.Hors réservation%");
+            } else mailQuery = mailQuery.in("status", [...EMAIL_INBOX_QUEUE_STATUSES]);
+            return mailQuery.order("received_at", { ascending: false, nullsFirst: false }).range(from, to);
+          })();
+
+  const [mail, wave, { data: customers }, le, horsCount] = await Promise.all([
+    mailPromise,
+    wavePromise,
     supabase.from("crm_customers").select(CUSTOMER_PICK_SELECT).order("last_name").limit(CUSTOMER_PICK_LIMIT),
     view === "file" ? loadLittleEmperors(supabase, !onlyLe) : Promise.resolve(null),
     supabase
@@ -117,7 +159,11 @@ export async function FournisseursPanel({ supabase, params }: { supabase: Supaba
       .ilike("ignore_reason", "Hors réservation%"),
   ]);
 
-  const inbox = (rows || []) as unknown as CrmEmailIngest[];
+  const waveRows = (wave.data || []) as unknown as CrmEmailIngest[];
+  const lensCounts = countSupplierLenses(waveRows);
+  const lensRows = lensView ? waveRows.filter((row) => supplierInboxLens(row) === view) : [];
+  const inbox = (lensView ? lensRows.slice(from, to + 1) : mail.data || []) as unknown as CrmEmailIngest[];
+  const total = lensView ? lensRows.length : (mail.count ?? inbox.length);
   const ids = inbox.map((row) => row.id);
   const proposals: { emailIngestId: string; ops: ProposalOp[]; conflict: boolean }[] = [];
   if (ids.length) {
@@ -138,7 +184,6 @@ export async function FournisseursPanel({ supabase, params }: { supabase: Supaba
   }
   const pickable = (customers || []) as PickableCustomer[];
   const decisionJournals = inbox.filter((row) => readDecisionJournal(row.warnings)).length;
-  const total = count ?? inbox.length;
 
   return (
     <div className="space-y-4">
@@ -153,7 +198,9 @@ export async function FournisseursPanel({ supabase, params }: { supabase: Supaba
               label:
                 id === "hors"
                   ? `Hors réservation (${horsCount.count ?? 0})`
-                  : FOURNISSEURS_VIEW_LABELS[id],
+                  : id === "decider" || id === "partiel" || id === "erreur"
+                    ? `${FOURNISSEURS_VIEW_LABELS[id]} (${lensCounts[id]})`
+                    : FOURNISSEURS_VIEW_LABELS[id],
             })),
             { id: "little-emperors", href: viewHref("file", 1, "little-emperors"), label: "Little Emperors" },
           ]}
@@ -179,7 +226,15 @@ export async function FournisseursPanel({ supabase, params }: { supabase: Supaba
           <EmailIngestInbox
             rows={inbox}
             customers={pickable}
-            mode={view === "rattaches" ? "appliques" : view === "classes" || view === "hors" ? "ignores" : "file"}
+            mode={
+              view === "rattaches"
+                ? "appliques"
+                : view === "classes" || view === "hors"
+                  ? "ignores"
+                  : view === "decider" || view === "partiel" || view === "erreur"
+                    ? view
+                    : "file"
+            }
             proposals={proposals}
           />
           {total > ADMIN_PAGE_SIZE ? <Pagination page={page} total={total} hrefFor={(next) => viewHref(view, next)} label="e-mails" /> : null}

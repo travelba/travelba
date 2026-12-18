@@ -15,6 +15,8 @@ import {
   type FlightAutoDecision,
 } from "@/lib/crm/email-flight-deposit";
 import { guardAutomaticExtract } from "@/lib/crm/auto-card-guard-run";
+import { loadBookingDocumentLinks, loadBookingItems, rememberDepositInverse } from "@/lib/crm/email-inverse-run";
+import { hasWave1Mark } from "@/lib/crm/email-wave1";
 import { applyBookingSteps } from "@/lib/crm/email-step-run";
 import { enterFlightRematch, leaveFlightRematch } from "@/lib/crm/email-flight-rematch";
 import { parseExtractPayloadSafe, type BookingExtract } from "@/lib/crm/ingest-types";
@@ -126,6 +128,7 @@ export async function depositFlightsOnBooking(
     return { wrote: false as const, message: "Plus aucun passager : le mail reste une annulation. La carte n’est pas retirée.", removed: false };
   }
   let toWrite = prepared;
+  const wave1 = Boolean(opts?.automatic) || hasWave1Mark(row.warnings);
   if (opts?.automatic) {
     const kept = await guardAutomaticExtract(admin, {
       bookingId,
@@ -136,6 +139,8 @@ export async function depositFlightsOnBooking(
     if (!kept.extract) return { wrote: false as const, message: "", removed: kept.removed };
     toWrite = kept.extract;
   }
+  const beforeItems = wave1 ? await loadBookingItems(admin, bookingId) : [];
+  const beforeDocuments = wave1 ? await loadBookingDocumentLinks(admin, bookingId) : [];
   await applyBookingSteps({
     admin,
     bookingId,
@@ -175,6 +180,13 @@ export async function depositFlightsOnBooking(
     cards: true,
     auditAction: opts?.automatic ? "auto_attach" : "attach_flights",
   });
+  if (wave1) {
+    try {
+      await rememberDepositInverse(admin, row, bookingId, beforeItems, beforeDocuments);
+    } catch (err) {
+      console.error("[import] inverse non enregistré", err instanceof Error ? err.message : "");
+    }
+  }
   return { wrote: true as const, message, pieces: deposited.added, cartes: planFlightDeposit(toWrite).cartes.length, removed: false };
   } finally {
     leaveFlightRematch();

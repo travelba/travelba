@@ -5,8 +5,12 @@ import { loadSuppressions } from "@/lib/crm/booking-suppression";
 import {
   decideMailImport,
   extractForDecision,
+  serviceKind,
+  serviceSegmentKey,
   withDecisionWarnings,
   type ActiveFlightSegment,
+  type ActiveServiceSegment,
+  type CardSnapshot,
   type MailCandidate,
 } from "@/lib/crm/email-decision";
 import { parseExtractPayloadSafe, type BookingExtract } from "@/lib/crm/ingest-types";
@@ -29,8 +33,33 @@ function pnrsOf(extract: BookingExtract) {
   return [...tokens];
 }
 
-async function loadActiveSegments(admin: Admin, customerIds: string[], pnrs: string[]): Promise<ActiveFlightSegment[]> {
-  if (!customerIds.length || !pnrs.length) return [];
+function snapshotOf(item: {
+  title?: string | null;
+  supplier?: string | null;
+  confirmation_ref?: string | null;
+  start_at?: string | null;
+  end_at?: string | null;
+  amount?: number | string | null;
+}): CardSnapshot {
+  const amount =
+    typeof item.amount === "number"
+      ? item.amount
+      : typeof item.amount === "string" && item.amount.trim()
+        ? Number(item.amount.replace(/\s/g, "").replace(",", "."))
+        : null;
+  return {
+    title: text(item.title) || null,
+    supplier: text(item.supplier) || null,
+    confirmation_ref: text(item.confirmation_ref) || null,
+    start_at: text(item.start_at) || null,
+    end_at: text(item.end_at) || null,
+    amount: amount != null && Number.isFinite(amount) ? amount : null,
+  };
+}
+
+async function loadActiveCards(admin: Admin, customerIds: string[], pnrs: string[]) {
+  const empty = { flights: [] as ActiveFlightSegment[], services: [] as ActiveServiceSegment[] };
+  if (!customerIds.length) return empty;
   const { data: bookings } = await admin
     .from("crm_bookings")
     .select("id, customer_id, reference, status, archived_at")
@@ -39,36 +68,67 @@ async function loadActiveSegments(admin: Admin, customerIds: string[], pnrs: str
     .neq("status", "cancelled");
   const rows = bookings || [];
   const ids = rows.map((row) => row.id as string);
-  if (!ids.length) return [];
+  if (!ids.length) return empty;
   const { data: items } = await admin
     .from("crm_booking_items")
-    .select("booking_id, confirmation_ref, start_at, details, lifecycle, kind")
+    .select("booking_id, title, supplier, confirmation_ref, start_at, end_at, amount, details, lifecycle, kind")
     .in("booking_id", ids)
-    .eq("kind", "flight");
+    .in("kind", ["flight", "rail", "car", "transfer", "activity", "hotel"]);
   const bookingOf = new Map(rows.map((row) => [row.id as string, row]));
   const wanted = new Set(pnrs);
-  const out: ActiveFlightSegment[] = [];
+  const flights: ActiveFlightSegment[] = [];
+  const services: ActiveServiceSegment[] = [];
   for (const item of items || []) {
     if (item.lifecycle === "cancelled" || item.lifecycle === "superseded") continue;
     const details = (item.details || {}) as Record<string, unknown>;
-    const tokens = [text(item.confirmation_ref), text(details.pnr)].map((value) => value.toUpperCase()).filter(Boolean);
     const booking = bookingOf.get(item.booking_id as string);
     if (!booking?.customer_id) continue;
-    const day = text(item.start_at).slice(0, 10);
-    const flightNumber = text(details.flight_number);
-    for (const pnr of new Set(tokens)) {
-      if (!wanted.has(pnr) || !day || !flightNumber) continue;
-      out.push({
+    const snapshot = snapshotOf(item);
+    const label = text(booking.reference) || null;
+    if (item.kind === "flight") {
+      const tokens = [text(item.confirmation_ref), text(details.pnr)].map((value) => value.toUpperCase()).filter(Boolean);
+      const day = text(item.start_at).slice(0, 10);
+      const flightNumber = text(details.flight_number);
+      for (const pnr of new Set(tokens)) {
+        if (!wanted.has(pnr) || !day || !flightNumber) continue;
+        flights.push({
+          bookingId: item.booking_id as string,
+          customerId: booking.customer_id as string,
+          pnr,
+          flightNumber,
+          day,
+          label,
+          snapshot,
+        });
+      }
+      continue;
+    }
+    if (item.kind === "hotel") {
+      const ref = text(item.confirmation_ref).toUpperCase().replace(/\s+/g, "");
+      if (!ref) continue;
+      services.push({
         bookingId: item.booking_id as string,
         customerId: booking.customer_id as string,
-        pnr,
-        flightNumber,
-        day,
-        label: text(booking.reference) || null,
+        kind: "hotel",
+        key: `hotel:${ref}`,
+        label,
+        snapshot,
       });
+      continue;
     }
+    const kind = serviceKind(item.kind);
+    const key = serviceSegmentKey({ ...item, details });
+    if (!kind || !key) continue;
+    services.push({
+      bookingId: item.booking_id as string,
+      customerId: booking.customer_id as string,
+      kind,
+      key,
+      label,
+      snapshot,
+    });
   }
-  return out;
+  return { flights, services };
 }
 
 function fold(value: string) {
@@ -104,6 +164,8 @@ async function persistJournal(admin: Admin, row: CrmEmailIngest, decision: Await
         candidats: decision.journal.candidats,
         etapes: decision.journal.etapes,
         effets: decision.journal.effets,
+        evenement: decision.journal.evenement || null,
+        diff: decision.journal.diff || [],
       },
     })
   );
@@ -137,9 +199,9 @@ export async function applyMailDecision(
       )
     ),
   ];
-  const [suppressions, activeSegments, customer] = await Promise.all([
+  const [suppressions, cards, customer] = await Promise.all([
     loadSuppressions(admin),
-    loadActiveSegments(admin, customerIds, pnrsOf(extract)),
+    loadActiveCards(admin, customerIds, pnrsOf(extract)),
     row.suggested_customer_id
       ? admin
           .from("crm_customers")
@@ -161,7 +223,8 @@ export async function applyMailDecision(
     mailId: row.id,
     siblings: input.siblings || [],
     suppressions,
-    activeSegments,
+    activeSegments: cards.flights,
+    activeServices: cards.services,
     unreadTicket: (row.warnings || []).some((warning) => warning.message === "Le billet électronique n’a pas pu être lu."),
   };
   let decision = decideMailImport(base);

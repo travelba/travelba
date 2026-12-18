@@ -33,6 +33,7 @@ import { emailHtmlHasText, sanitizeEmailHtml } from "@/lib/crm/email-source";
 import { collapseSharedTicketPrice } from "@/lib/crm/item-match";
 import { collapseInboxRows } from "@/lib/crm/email-thread";
 import { proposalLine, type ProposalOp } from "@/lib/crm/import-proposal";
+import { openInverses } from "@/lib/crm/email-inverse";
 import { cancellationClick, hasWave1Mark } from "@/lib/crm/email-wave1";
 import { planFlightDeposit } from "@/lib/crm/email-flight-deposit";
 import { planServiceDeposit } from "@/lib/crm/email-service-deposit";
@@ -235,6 +236,8 @@ function doneLabel(action: string) {
     return "Les pièces sont déposées. Les étapes n’ont pas changé.";
   }
   if (action === "update_steps") return "Les étapes sont mises à jour. Le prix de vente n’a pas changé.";
+  if (action === "revenir") return "Le geste d’import est annulé.";
+  if (action === "annuler_carte") return "La carte est barrée. Le séjour n’est pas créé.";
   return "Le mail est classé sur le dossier.";
 }
 
@@ -267,8 +270,8 @@ export function EmailIngestInbox({
 }: {
   rows: CrmEmailIngest[];
   customers: PickableCustomer[];
-  /** file : à traiter. appliques : 24 h, avec Annuler. ignores : à récupérer. */
-  mode?: "file" | "appliques" | "ignores";
+  /** file : à traiter. decider, partiel, erreur : vues d’après la coupure. appliques : déposés. ignores : classés. */
+  mode?: "file" | "decider" | "partiel" | "erreur" | "appliques" | "ignores";
   proposals?: { emailIngestId: string; ops: ProposalOp[]; conflict: boolean }[];
   /** Carte déjà ouverte (test). La liste reste repliée. */
   initialOpenId?: string | null;
@@ -1146,6 +1149,17 @@ export function EmailIngestInbox({
               ) : null}
 
               <div className="mt-3 flex flex-wrap gap-2">
+                {hasWave1Mark(row.warnings) && openInverses(row.warnings).length ? (
+                  <button
+                    type="button"
+                    disabled={isBusy}
+                    title="Annule le dernier geste d’import, même après 24 h. Une modification faite ensuite par l’agence est signalée et n’est pas écrasée."
+                    className="admin-tap rounded-lg border border-[#C5A880] px-3 py-2 text-sm font-semibold text-[#0B192C] disabled:opacity-40"
+                    onClick={() => act(row.id, { action: "revenir" })}
+                  >
+                    {isBusy && busy?.action === "revenir" ? "Retour…" : "Revenir en arrière"}
+                  </button>
+                ) : null}
                 {mode === "appliques" ? (
                   <button
                     type="button"
@@ -1166,7 +1180,7 @@ export function EmailIngestInbox({
                     {isBusy && busy?.action === "restore" ? "Retour…" : "Remettre à traiter"}
                   </button>
                 ) : null}
-                {mode === "file" ? (
+                {mode === "file" || mode === "decider" || mode === "erreur" || (mode === "partiel" && row.status !== "attached") ? (
                   <button
                     type="button"
                     disabled={isBusy}
@@ -1176,7 +1190,7 @@ export function EmailIngestInbox({
                     {isBusy && busy?.action === "dismiss_duplicate" ? "Écart…" : "Écarter le doublon"}
                   </button>
                 ) : null}
-                {mode === "file" ? (
+                {mode === "file" || mode === "decider" || mode === "erreur" || (mode === "partiel" && row.status !== "attached") ? (
                 <>
                 {(() => {
                   const click = cancellationClick({
