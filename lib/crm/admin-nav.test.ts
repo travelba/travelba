@@ -23,7 +23,7 @@ test("cinq entrées puis Réglages ; les agents n’y voient que les modèles et
   );
   assert.deepEqual(
     agent.find((g) => g.id === "reglages")?.items.map((item) => item.label),
-    ["Modèles WhatsApp", "E-mails au client", "Frais de billeterie"]
+    ["Modèles WhatsApp", "E-mails client"]
   );
   const admin = adminNavGroups({ role: "admin", showExample: true });
   const reglages = admin.find((g) => g.id === "reglages")!;
@@ -62,8 +62,9 @@ test("l’entrée active suit le chemin, l’onglet l’emporte, le premier ongl
   assert.equal(activeAdminNavHref(groups, "/admin/reglages"), "/admin/reglages");
   assert.equal(activeAdminNavHref(groups, "/admin/recherche", "?q=rome"), null);
   assert.equal(activeAdminNavHref(groups, "/admin/reservations/nouveau"), "/admin/reservations");
-  assert.equal(activeAdminNavHref(groups, "/admin/reservations", "?vue=formalites"), "/admin/reservations?vue=formalites");
-  assert.equal(activeAdminNavHref(groups, "/admin/reservations", "?vue=services"), "/admin/reservations?vue=services");
+  assert.equal(activeAdminNavHref(groups, "/admin/reservations", "?vue=formalites"), "/admin/reservations");
+  assert.equal(activeAdminNavHref(groups, "/admin/reservations", "?vue=services"), "/admin/reservations");
+  assert.equal(activeAdminNavHref(groups, "/admin/reservations", "?vue=semaine"), "/admin/reservations");
   assert.equal(activeAdminNavHref(groups, "/admin/reservations", "?vue=liste&q=rome"), "/admin/reservations");
 });
 

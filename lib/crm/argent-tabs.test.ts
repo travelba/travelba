@@ -42,12 +42,19 @@ describe("Argent : quatre onglets, un par geste", () => {
   });
 
   it("chaque ancienne page redirige vers son onglet", () => {
+    const config = readFileSync(join(root, "next.config.ts"), "utf8");
+    const destinations: Record<string, string> = {
+      "/admin/transactions": "/admin/argent?onglet=grand-livre",
+      "/admin/revolut": "/admin/argent?onglet=a-encaisser",
+      "/admin/stripe": "/admin/argent?onglet=a-encaisser",
+      "/admin/pliant": "/admin/argent?onglet=a-pointer&vue=pliant",
+      "/admin/comptabilite": "/admin/argent?onglet=a-pointer",
+    };
     for (const [route, tab] of Object.entries(LEGACY_ARGENT_ROUTES)) {
-      const source = readFileSync(join(root, `app${route}/page.tsx`), "utf8");
-      assert.match(source, /redirect\(/, route);
-      assert.ok(source.includes(`argentHref("${tab}"`), `${route} → ${tab}`);
+      assert.match(config, new RegExp(`${route.replace(/\//g, "\\/")}", destination: "${destinations[route].replace(/[?&=]/g, "\\$&")}"`), route);
+      assert.ok(destinations[route].includes(tab), `${route} → ${tab}`);
     }
-    assert.ok(readFileSync(join(root, "app/admin/pliant/page.tsx"), "utf8").includes('vue: "pliant"'));
+    assert.match(config, /vue=pliant/);
   });
 
   it("la barre d’onglets marque l’onglet ouvert et porte les pastilles", () => {

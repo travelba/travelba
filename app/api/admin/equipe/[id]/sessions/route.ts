@@ -1,5 +1,6 @@
 import { NextResponse } from "next/server";
-import { jsonError, requireAdmin } from "@/lib/crm/auth";
+import { jsonError } from "@/lib/crm/auth";
+import { requireManageUsers } from "@/lib/crm/agency-guard";
 import { recordAgencyJournal } from "@/lib/crm/agency-log";
 import { isUuid } from "@/lib/crm/ids";
 import { STAFF_COPY } from "@/lib/crm/staff-team";
@@ -12,7 +13,7 @@ export const runtime = "nodejs";
 type Ctx = { params: Promise<{ id: string }> };
 
 export async function GET(_request: Request, ctx: Ctx) {
-  const auth = await requireAdmin();
+  const auth = await requireManageUsers();
   if (auth instanceof NextResponse) return auth;
   const { id } = await ctx.params;
   if (!isUuid(id)) return jsonError(STAFF_COPY.notFound, 404);
@@ -33,7 +34,7 @@ export async function GET(_request: Request, ctx: Ctx) {
 }
 
 export async function DELETE(_request: Request, ctx: Ctx) {
-  const auth = await requireAdmin();
+  const auth = await requireManageUsers();
   if (auth instanceof NextResponse) return auth;
   const { id } = await ctx.params;
   if (!isUuid(id)) return jsonError(STAFF_COPY.notFound, 404);

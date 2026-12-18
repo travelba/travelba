@@ -2,32 +2,46 @@
 
 import Link from "next/link";
 import { usePathname } from "next/navigation";
+import { visibleReglagesSections, type ReglagesLink } from "@/lib/crm/admin-nav";
+import type { Permission } from "@/lib/crm/agency-access";
 
 export type ReglagesTab = { href: string; label: string; newTab?: boolean; exact?: boolean };
 
-/** Onglets de Réglages : Mise en service, modèles, e-mails client ; accès hôtels et Gmail pour les admins. */
-export function reglagesTabs(input: { admin: boolean; showExample: boolean }): ReglagesTab[] {
-  return [
-    ...(input.admin ? [{ href: "/admin/reglages", label: "Mise en service", exact: true }] : []),
-    { href: "/admin/reglages/whatsapp", label: "Modèles WhatsApp" },
-    { href: "/admin/reglages/mails", label: "E-mails au client" },
-    ...(input.admin
-      ? [
-          { href: "/admin/reglages/hotels", label: "Accès Hôtels" },
-          { href: "/admin/reglages/liens-hotels", label: "Liens d’hôtels" },
-          { href: "/admin/reglages/gmail", label: "Diagnostic Gmail" },
-        ]
-      : []),
-    ...(input.showExample ? [{ href: "/exemple", label: "Aperçu espace client", newTab: true }] : []),
-  ];
+/** Onglets de Réglages, dans l’ordre des trois groupes. Facture et Dépenses types y sont. */
+export function reglagesTabs(input: {
+  admin: boolean;
+  showExample: boolean;
+  allows?: Partial<Record<Permission, boolean>> | null;
+  unifiedHotelSearch?: boolean;
+}): ReglagesTab[] {
+  const links: ReglagesTab[] = [];
+  if (input.admin) links.push({ href: "/admin/reglages", label: "Mise en service", exact: true });
+  for (const section of visibleReglagesSections(input)) {
+    for (const item of section.items) {
+      if (!item.tab) continue;
+      links.push({ href: item.href, label: item.label, exact: item.exact });
+    }
+  }
+  if (input.showExample) links.push({ href: "/exemple", label: "Aperçu espace client", newTab: true });
+  return links;
 }
 
-export function ReglagesTabs({ admin = false, showExample = false }: { admin?: boolean; showExample?: boolean }) {
+export function ReglagesTabs({
+  admin = false,
+  showExample = false,
+  allows = null,
+  unifiedHotelSearch = false,
+}: {
+  admin?: boolean;
+  showExample?: boolean;
+  allows?: Partial<Record<Permission, boolean>> | null;
+  unifiedHotelSearch?: boolean;
+}) {
   const pathname = usePathname();
   return (
     <nav className="mt-6 flex gap-6 overflow-x-auto border-b border-[var(--border)]" aria-label="Onglets Réglages">
-      {reglagesTabs({ admin, showExample }).map((tab) => {
-        const active = tab.exact ? pathname === tab.href : pathname === tab.href || pathname.startsWith(`${tab.href}/`);
+      {reglagesTabs({ admin, showExample, allows, unifiedHotelSearch }).map((tab) => {
+        const active = tabActive(tab, pathname);
         return (
           <Link
             key={tab.href}
@@ -48,4 +62,9 @@ export function ReglagesTabs({ admin = false, showExample = false }: { admin?: b
       })}
     </nav>
   );
+}
+
+function tabActive(tab: Pick<ReglagesLink, "href" | "exact"> & { newTab?: boolean }, pathname: string) {
+  if (tab.newTab) return false;
+  return tab.exact ? pathname === tab.href : pathname === tab.href || pathname.startsWith(`${tab.href}/`);
 }

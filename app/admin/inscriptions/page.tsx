@@ -1,5 +1,6 @@
 import Link from "next/link";
 import { PageEyebrow, PageTitle } from "@/components/crm/ui";
+import { TabLinks } from "@/components/admin/TabLinks";
 import { SignupInviteForm } from "@/components/admin/SignupInviteForm";
 import { roleAllows } from "@/lib/crm/agency-access";
 import { loadPermissionMatrix } from "@/lib/crm/agency-guard";
@@ -36,13 +37,16 @@ export default async function InscriptionsPage({
         <PageTitle
           title="Inscriptions"
           subtitle="Chaque demande reste en file jusqu’au clic. Rien n’est rattaché tout seul."
-          actions={
-            <Link href="/admin/inscriptions/parrainages" className="text-sm font-semibold underline">
-              Parrainages
-            </Link>
-          }
         />
       </div>
+      <TabLinks
+        ariaLabel="Inscriptions"
+        active="demandes"
+        tabs={[
+          { id: "demandes", href: "/admin/inscriptions", label: "Demandes" },
+          { id: "parrainages", href: "/admin/inscriptions/parrainages", label: "Parrainages" },
+        ]}
+      />
       {!queue.ready ? (
         <p className="rounded-2xl bg-[var(--admin-peach)] px-4 py-3 text-sm font-semibold">
           La migration des inscriptions n’est pas encore appliquée.

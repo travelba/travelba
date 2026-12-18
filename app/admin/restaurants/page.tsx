@@ -1,7 +1,7 @@
-import Link from "next/link";
 import { cookies } from "next/headers";
 import { redirect } from "next/navigation";
 import { RestaurantEveningDesk } from "@/components/admin/RestaurantEveningDesk";
+import { TabLinks } from "@/components/admin/TabLinks";
 import { PageEyebrow, PageTitle } from "@/components/crm/ui";
 import { requireStaffPage } from "@/lib/crm/auth";
 import { restrictedRoleHome } from "@/lib/crm/session";
@@ -39,13 +39,16 @@ export default async function AdminRestaurantsPage() {
         <PageTitle
           title="Restaurants du soir"
           subtitle="Deux tables, un envoi, une annulation. Le compte à rebours va jusqu’à 18 h."
-          actions={
-            <Link href="/admin/restaurants/catalogue" className="admin-tap inline-flex min-h-11 items-center rounded-full border border-[#0B192C] px-4 text-sm font-semibold text-[#0B192C]">
-              Catalogue
-            </Link>
-          }
         />
       </div>
+      <TabLinks
+        ariaLabel="Restaurants"
+        active="soir"
+        tabs={[
+          { id: "soir", href: "/admin/restaurants", label: "Ce soir" },
+          { id: "catalogue", href: "/admin/restaurants/catalogue", label: "Catalogue" },
+        ]}
+      />
       <p className="rounded-3xl bg-[#faf9f6] px-5 py-3 text-sm text-[#0B192C]">
         {allowlist.length
           ? `Liste d’essai : ${allowlist.join(", ")}. Les WhatsApp restaurant ne partent que pour ${allowlist.length > 1 ? "ces dossiers" : "ce dossier"}.`

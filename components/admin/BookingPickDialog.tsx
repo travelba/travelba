@@ -15,13 +15,14 @@ export type RevolutBookingChoice = {
 
 export function BookingPickDialog({
   open,
-  customerId,
+  customerId = "",
   selectedId = "",
   onSelect,
   onClose,
 }: {
   open: boolean;
-  customerId: string;
+  /** Vide : la recherche parcourt les dossiers de l’agence. */
+  customerId?: string;
   selectedId?: string;
   onSelect: (booking: RevolutBookingChoice) => void;
   onClose: () => void;
@@ -44,29 +45,37 @@ export function BookingPickDialog({
       setQuery("");
       setRows([]);
       setFailed(false);
-      setLoading(true);
+      setLoading(Boolean(customerId));
     }
   }
 
+  const browseQuery = customerId ? "" : query.trim();
+  const waitingQuery = !customerId && browseQuery.length < 2;
   useEffect(() => {
-    if (!open || !customerId) return;
+    if (!open || waitingQuery) return;
     let cancelled = false;
-    fetch(`/api/admin/revolut/bookings?customer_id=${encodeURIComponent(customerId)}`)
-      .then(async (res) => {
-        const json = (await res.json().catch(() => ({}))) as { bookings?: RevolutBookingChoice[] };
-        if (!res.ok || !Array.isArray(json.bookings)) throw new Error("load");
-        if (!cancelled) setRows(json.bookings);
-      })
-      .catch(() => {
-        if (!cancelled) setFailed(true);
-      })
-      .finally(() => {
-        if (!cancelled) setLoading(false);
-      });
+    const handle = window.setTimeout(() => {
+      const url = customerId
+        ? `/api/admin/revolut/bookings?customer_id=${encodeURIComponent(customerId)}`
+        : `/api/admin/revolut/bookings?q=${encodeURIComponent(browseQuery)}`;
+      fetch(url)
+        .then(async (res) => {
+          const json = (await res.json().catch(() => ({}))) as { bookings?: RevolutBookingChoice[] };
+          if (!res.ok || !Array.isArray(json.bookings)) throw new Error("load");
+          if (!cancelled) setRows(json.bookings);
+        })
+        .catch(() => {
+          if (!cancelled) setFailed(true);
+        })
+        .finally(() => {
+          if (!cancelled) setLoading(false);
+        });
+    }, customerId ? 0 : 200);
     return () => {
       cancelled = true;
+      window.clearTimeout(handle);
     };
-  }, [open, customerId]);
+  }, [open, customerId, browseQuery, waitingQuery]);
 
   useEffect(() => {
     if (!open) return;
@@ -138,7 +147,11 @@ export function BookingPickDialog({
               id={`${titleId}-q`}
               ref={inputRef}
               value={query}
-              onChange={(event) => setQuery(event.target.value)}
+              onChange={(event) => {
+                const next = event.target.value;
+                setQuery(next);
+                if (!customerId && next.trim().length >= 2) setLoading(true);
+              }}
               onKeyDown={(event) => {
                 if (event.key === "Enter" && first) {
                   event.preventDefault();
@@ -154,14 +167,18 @@ export function BookingPickDialog({
           </div>
         </div>
         <div className="min-h-0 flex-1 overflow-y-auto bg-white px-2 py-2">
-          {loading ? (
+          {waitingQuery ? (
+            <p className="px-3 py-8 text-center text-sm text-[#44474c]">Tapez une référence, une ville ou un titre.</p>
+          ) : loading ? (
             <p className="px-3 py-8 text-center text-sm text-[#44474c]">Chargement des réservations…</p>
           ) : failed ? (
             <p className="px-3 py-8 text-center text-sm text-[#44474c]">
               Dossiers indisponibles. Fermez et réessayez.
             </p>
           ) : !rows.length ? (
-            <p className="px-3 py-8 text-center text-sm text-[#44474c]">Ce client n’a pas de réservation.</p>
+            <p className="px-3 py-8 text-center text-sm text-[#44474c]">
+              {customerId ? "Ce client n’a pas de réservation." : "Aucun dossier pour cette recherche."}
+            </p>
           ) : !shown.length ? (
             <p className="px-3 py-8 text-center text-sm text-[#44474c]">Aucun dossier pour cette recherche.</p>
           ) : (

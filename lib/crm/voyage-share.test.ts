@@ -313,8 +313,8 @@ test("créer, régénérer et désactiver gardent l’empreinte et ne touchent p
 test("le menu ajoute l’entrée sans changer le cadre du menu", () => {
   const editor = readFileSync(new URL("../../components/admin/BookingEditor.tsx", import.meta.url), "utf8");
   const menu = editor.slice(editor.indexOf("const moreMenu ="), editor.indexOf("const dossierMenu ="));
-  assert.ok(menu.indexOf("Partager en interne") < menu.indexOf("Partager le voyage"));
-  assert.ok(menu.indexOf("Partager le voyage") < menu.indexOf("Voir comme le client"));
+  assert.ok(menu.indexOf("Lien interne équipe") < menu.indexOf("Partager le carnet au client"));
+  assert.ok(menu.indexOf("Partager le carnet au client") < menu.indexOf("Aperçu public du carnet"));
   assert.match(menu, /setVoyageOpen\(true\)/);
   assert.match(editor, /<VoyageShareDialog/);
   assert.match(editor, /<AnchoredMenu/);

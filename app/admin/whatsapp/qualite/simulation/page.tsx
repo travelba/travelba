@@ -1,11 +1,11 @@
 import { requireStaffPage } from "@/lib/crm/auth";
 import { PageEyebrow, PageTitle } from "@/components/crm/ui";
-import { ConciergeQualityTabs } from "@/components/admin/ConciergeQualityTabs";
+import { ConciergeSubnav } from "@/components/admin/ConciergeSubnav";
 import { ConciergeSimulationLaunch } from "@/components/admin/ConciergeSimulationLaunch";
 import { schemaMissesRelation } from "@/lib/crm/concierge-quality-desk";
 import { pairStoredSimulations, summarizeReservationResults, type EngineRunKind } from "@/lib/crm/concierge-reservation-sim";
 
-export const metadata = { title: "Simulation sur les réservations" };
+export const metadata = { title: "Simulation" };
 
 const MIGRATION =
   "Appliquer supabase/migrations/20261126120000_concierge_reservation_sim.sql à la main. Rien n’est appliqué depuis cet écran.";
@@ -71,11 +71,11 @@ export default async function ReservationSimulationPage({
       <div>
         <PageEyebrow>Espace agence</PageEyebrow>
         <PageTitle
-          title="Simulation sur les réservations"
-          subtitle="Le routeur et le moteur ombre, sur des demandes inventées à partir des dossiers. Aucun message n’est envoyé."
+          title="Simulation"
+          subtitle="Simulation sans envoi sur des demandes types."
         />
       </div>
-      <ConciergeQualityTabs current="simulation" />
+      <ConciergeSubnav active="simulation" />
       {pending ? (
         <p className="admin-af-card rounded-3xl px-5 py-4 text-sm">{MIGRATION}</p>
       ) : (
@@ -83,7 +83,7 @@ export default async function ReservationSimulationPage({
           <ConciergeSimulationLaunch />
           <section className="admin-af-card rounded-3xl px-5 py-4 text-sm">
             <p>
-              Routeur {summary.routerRate} % · {reel ? "Vrai Concierge" : "Moteur simulé"} {summary.engineRate} % · {summary.total} demandes
+              Parcours {summary.routerRate} % · {reel ? "Vrai Concierge" : "Moteur simulé"} {summary.engineRate} % · {summary.total} demandes
               {reel ? ` · ${appels} appels` : ""}
             </p>
           </section>
@@ -92,7 +92,7 @@ export default async function ReservationSimulationPage({
             <ul className="space-y-2">
               {summary.byPhase.map((row) => (
                 <li key={row.phase} className="admin-af-card rounded-3xl px-5 py-3 text-sm">
-                  {row.phase} · routeur {row.router}/{row.total} · moteur {row.engine}/{row.total}
+                  {row.phase} · parcours {row.router}/{row.total} · moteur {row.engine}/{row.total}
                 </li>
               ))}
             </ul>
@@ -102,7 +102,7 @@ export default async function ReservationSimulationPage({
             <ul className="space-y-2">
               {summary.byKind.map((row) => (
                 <li key={row.kind} className="admin-af-card rounded-3xl px-5 py-3 text-sm">
-                  {row.kind} · routeur {row.router}/{row.total} · moteur {row.engine}/{row.total}
+                  {row.kind} · parcours {row.router}/{row.total} · moteur {row.engine}/{row.total}
                 </li>
               ))}
             </ul>

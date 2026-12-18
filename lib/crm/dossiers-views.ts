@@ -1,7 +1,7 @@
 import { ADMIN_ROUTES } from "./admin-nav";
 
-/** Vues de la liste Dossiers : `?vue=`. La semaine est la vue par défaut. */
-export const DOSSIERS_VIEWS = ["semaine", "liste", "formalites", "services"] as const;
+/** Vues de la liste Dossiers : `?vue=`. La liste est la vue par défaut, La semaine le second onglet. */
+export const DOSSIERS_VIEWS = ["liste", "semaine", "formalites", "services"] as const;
 
 export type DossiersView = (typeof DOSSIERS_VIEWS)[number];
 
@@ -19,15 +19,15 @@ export const DOSSIERS_VIEW_HELP: Record<DossiersView, string> = {
   services: "Chauffeur, accueil et enregistrement encore ouverts.",
 };
 
-/** `?vue=formalites` → `formalites`. Inconnu ou absent → `semaine`. */
+/** `?vue=formalites` → `formalites`. Inconnu ou absent → `liste`. */
 export function dossiersViewFromParam(value: string | null | undefined): DossiersView {
   const slug = (value || "").trim().toLowerCase();
-  return (DOSSIERS_VIEWS as readonly string[]).includes(slug) ? (slug as DossiersView) : "semaine";
+  return (DOSSIERS_VIEWS as readonly string[]).includes(slug) ? (slug as DossiersView) : "liste";
 }
 
-/** Lien vers une vue de Dossiers. La semaine est l’URL nue. */
+/** Lien vers une vue de Dossiers. La liste est l’URL nue. */
 export function dossiersHref(view: DossiersView) {
-  return view === "semaine" ? ADMIN_ROUTES.dossiers : `${ADMIN_ROUTES.dossiers}?vue=${view}`;
+  return view === "liste" ? ADMIN_ROUTES.dossiers : `${ADMIN_ROUTES.dossiers}?vue=${view}`;
 }
 
 /** Anciennes pages : chacune est une vue de Dossiers. */

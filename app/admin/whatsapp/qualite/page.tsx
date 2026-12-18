@@ -2,7 +2,7 @@ import Link from "next/link";
 import { requireStaffPage } from "@/lib/crm/auth";
 import { PageEyebrow, PageTitle } from "@/components/crm/ui";
 import { ConciergeQualityRecord } from "@/components/admin/ConciergeQualityRecord";
-import { ConciergeQualityTabs } from "@/components/admin/ConciergeQualityTabs";
+import { ConciergeSubnav } from "@/components/admin/ConciergeSubnav";
 import {
   groupQualityRuns,
   parisStamp,
@@ -11,7 +11,7 @@ import {
   type QualityRunRow,
 } from "@/lib/crm/concierge-quality-desk";
 
-export const metadata = { title: "Qualité du concierge" };
+export const metadata = { title: "Tests automatiques" };
 
 const MIGRATION =
   "Appliquer d’abord supabase/migrations/20261126004500_concierge_scenarios.sql, puis supabase/migrations/20261126070000_concierge_scenario_run_detail.sql. Rien n’est appliqué depuis cet écran.";
@@ -94,9 +94,9 @@ export default async function ConciergeQualityPage() {
     <div className="space-y-6">
       <div>
         <PageEyebrow>Espace agence</PageEyebrow>
-        <PageTitle title="Qualité du concierge" subtitle="Passages du routeur sur des dossiers fictifs, et réponses marquées À revoir." />
+        <PageTitle title="Tests automatiques" subtitle="Tests automatiques sur des dossiers fictifs, et réponses marquées À revoir." />
       </div>
-      <ConciergeQualityTabs current="qualite" />
+      <ConciergeSubnav active="tests" />
       {pending ? (
         <p className="admin-af-card rounded-3xl px-5 py-4 text-sm">
           Les scénarios ne sont pas encore en base. {MIGRATION}
@@ -105,7 +105,7 @@ export default async function ConciergeQualityPage() {
         <>
           <ConciergeQualityRecord />
           <section className="space-y-2">
-            <h2 className="text-sm font-semibold">Passages</h2>
+            <h2 className="text-sm font-semibold">Tests automatiques</h2>
             {batches.length ? (
               <ul className="space-y-2">
                 {batches.map((batch) => (
@@ -123,7 +123,7 @@ export default async function ConciergeQualityPage() {
                 ))}
               </ul>
             ) : (
-              <p className="text-sm text-muted">Aucun passage enregistré.</p>
+              <p className="text-sm text-muted">Aucun test enregistré.</p>
             )}
           </section>
         </>

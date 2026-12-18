@@ -1,8 +1,17 @@
+import { notFound, redirect } from "next/navigation";
 import { HotelLinkReview, type HotelLinkReviewRow } from "@/components/admin/HotelLinkReview";
-import { requireAdminPage } from "@/lib/crm/auth";
+import { HotelSupplierReview } from "@/components/admin/HotelSupplierReview";
+import { TabLinks } from "@/components/admin/TabLinks";
+import { requireStaffPage } from "@/lib/crm/auth";
+import { restrictedRoleHome } from "@/lib/crm/session";
+import { listProposedReviews } from "@/lib/crm/hotel-providers/review-store";
+import { unifiedHotelSearchEnabled } from "@/lib/crm/hotel-providers/unified-search";
 import { createServiceClient } from "@/lib/supabase/admin";
 
-export const metadata = { title: "Liens d’hôtels" };
+export const metadata = { title: "Correspondances hôtels" };
+export const dynamic = "force-dynamic";
+/** Paris : l’appel sortant RateHawk part d’ici. */
+export const preferredRegion = "cdg1";
 
 type LinkRow = {
   id: string;
@@ -27,21 +36,58 @@ const METHOD_LABEL: Record<string, string> = {
   mapping_code: "Code de correspondance",
 };
 
+const TABS = [
+  { id: "fiches", href: "/admin/reglages/liens-hotels?onglet=fiches", label: "Fiches canoniques ↔ fournisseurs" },
+  { id: "liens", href: "/admin/reglages/liens-hotels?onglet=liens", label: "Liens entre fournisseurs" },
+];
+
 function supplierLabel(supplier: string) {
   return SUPPLIER_LABEL[supplier] || supplier;
 }
 
-export default async function HotelLinksPage() {
-  const { staff } = await requireAdminPage();
-  if (staff.role !== "admin") {
-    return (
-      <div>
-        <h2 className="mt-6 font-display text-lg font-bold text-[var(--admin-navy)]">Liens d’hôtels</h2>
-        <p className="mt-1 text-sm text-muted">Réservé aux administrateurs.</p>
-      </div>
-    );
-  }
+/** Correspondances hôtels : fiches canoniques et liens entre fournisseurs. */
+export default async function HotelCorrespondencePage({
+  searchParams,
+}: {
+  searchParams: Promise<{ onglet?: string }>;
+}) {
+  const { staff } = await requireStaffPage();
+  const home = restrictedRoleHome(staff.role);
+  if (home) redirect(home);
+  const { onglet } = await searchParams;
+  const unified = unifiedHotelSearchEnabled();
+  const tab = onglet === "liens" || onglet === "fiches" ? onglet : unified ? "fiches" : "liens";
+  if (tab === "fiches" && !unified) notFound();
 
+  return (
+    <div>
+      <h2 className="mt-6 font-display text-lg font-bold text-[var(--admin-navy)]">Correspondances hôtels</h2>
+      <p className="mt-1 max-w-2xl text-sm text-muted">
+        {tab === "fiches"
+          ? "Liens douteux entre une fiche canonique et un fournisseur. Confirmer les relie. Rejeter laisse les deux fiches séparées."
+          : "Le même établissement chez deux fournisseurs. Confirmer relie les fiches. Refuser les laisse séparées. Les chambres restent chacune chez leur fournisseur, avec leur nom."}
+      </p>
+      <TabLinks tabs={TABS} active={tab} ariaLabel="Correspondances hôtels" />
+      {tab === "fiches" ? <CanonicalReviews /> : <SupplierLinks admin={staff.role === "admin"} />}
+    </div>
+  );
+}
+
+async function CanonicalReviews() {
+  const listed = await listProposedReviews();
+  return listed.ok ? (
+    <div className="mt-4">
+      <HotelSupplierReview rows={listed.rows} />
+    </div>
+  ) : (
+    <p className="mt-6 text-sm text-[var(--admin-navy)]">{listed.message}</p>
+  );
+}
+
+async function SupplierLinks({ admin }: { admin: boolean }) {
+  if (!admin) {
+    return <p className="mt-6 text-sm text-muted">Réservé aux administrateurs.</p>;
+  }
   const db = createServiceClient();
   const { data, error } = await db
     .from("crm_hotel_links")
@@ -49,16 +95,7 @@ export default async function HotelLinksPage() {
     .eq("status", "pending_review")
     .order("match_score", { ascending: false })
     .limit(100);
-
-  if (error) {
-    return (
-      <div>
-        <h2 className="mt-6 font-display text-lg font-bold text-[var(--admin-navy)]">Liens d’hôtels</h2>
-        <p className="mt-1 text-sm text-muted">La liste n’est pas encore en place.</p>
-      </div>
-    );
-  }
-
+  if (error) return <p className="mt-6 text-sm text-muted">La liste n’est pas encore en place.</p>;
   const links = (data || []) as LinkRow[];
   const names = await loadNames(db, links);
   const rows: HotelLinkReviewRow[] = links.map((row) => ({
@@ -68,14 +105,8 @@ export default async function HotelLinksPage() {
     score: Number(row.match_score),
     method: METHOD_LABEL[row.match_method] || row.match_method,
   }));
-
   return (
-    <div>
-      <h2 className="mt-6 font-display text-lg font-bold text-[var(--admin-navy)]">Liens d’hôtels</h2>
-      <p className="mt-1 max-w-2xl text-sm text-muted">
-        Le même établissement chez deux fournisseurs. Confirmer relie les fiches. Refuser les laisse séparées.
-        Les chambres restent chacune chez leur fournisseur, avec leur nom.
-      </p>
+    <div className="mt-4">
       <HotelLinkReview rows={rows} />
     </div>
   );

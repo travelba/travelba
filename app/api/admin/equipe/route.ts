@@ -1,5 +1,6 @@
 import { NextResponse } from "next/server";
-import { jsonError, requireAdmin } from "@/lib/crm/auth";
+import { jsonError } from "@/lib/crm/auth";
+import { requireManageUsers } from "@/lib/crm/agency-guard";
 import { appOrigin } from "@/lib/crm/invite";
 import { addColleague, StaffTeamError } from "@/lib/crm/staff-directory";
 import { colleagueEmailError, colleagueNameError, normalizeColleagueEmail, parseStaffRole, STAFF_COPY } from "@/lib/crm/staff-team";
@@ -13,7 +14,7 @@ function teamError(err: unknown) {
 }
 
 export async function POST(request: Request) {
-  const auth = await requireAdmin();
+  const auth = await requireManageUsers();
   if (auth instanceof NextResponse) return auth;
   const body = await request.json().catch(() => null);
   if (!body || typeof body !== "object") {

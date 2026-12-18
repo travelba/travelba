@@ -2,19 +2,14 @@ import Link from "next/link";
 import { redirect } from "next/navigation";
 import { AdminLaunchStatus } from "@/components/admin/AdminLaunchStatus";
 import { requireStaffPage } from "@/lib/crm/auth";
+import { visibleReglagesSections } from "@/lib/crm/admin-nav";
 import { buildLaunchItems } from "@/lib/crm/launch-status";
 import { revolutConfigured, revolutConnected } from "@/lib/crm/revolut";
 import { stripeConfigured, stripeWebhookConfigured } from "@/lib/crm/stripe";
 
 export const metadata = { title: "Réglages" };
 
-const LINKS = [
-  { href: "/admin/equipe", title: "Équipe", text: "Collègues et partenaire MyLER." },
-  { href: "/admin/cles", title: "Clés API", text: "Une clé par personne, pour brancher son assistant sur le CRM." },
-  { href: "/admin/reglages/facture", title: "Facture", text: "RIB de repli, échéance et mentions imprimées." },
-  { href: "/admin/reglages/depenses", title: "Dépenses types", text: "Raccourcis du bloc Dépenses : libellé et montant, en un clic." },
-  { href: "/admin/concierge", title: "Savoir du Concierge", text: "Ce que le Concierge sait répondre au client." },
-];
+const SECTIONS = visibleReglagesSections({ admin: true, allows: null, unifiedHotelSearch: true });
 
 /** Mise en service et raccourcis d’administration. Les agents arrivent sur les modèles WhatsApp. */
 export default async function ReglagesPage() {
@@ -53,21 +48,23 @@ export default async function ReglagesPage() {
     <div className="mt-6 space-y-8">
       <AdminLaunchStatus items={items} />
 
-      <section aria-labelledby="reglages-liens-titre">
-        <h2 id="reglages-liens-titre" className="font-display text-lg font-bold text-[var(--admin-navy)]">
-          Administration
-        </h2>
-        <ul className="mt-3 grid gap-3 sm:grid-cols-2">
-          {LINKS.map((item) => (
-            <li key={item.href}>
-              <Link href={item.href} className="admin-af-card block rounded-2xl p-5 text-[var(--admin-navy)]">
-                <span className="font-display text-lg font-bold">{item.title}</span>
-                <span className="mt-2 block text-sm text-muted">{item.text}</span>
-              </Link>
-            </li>
-          ))}
-        </ul>
-      </section>
+      {SECTIONS.map((section) => (
+        <section key={section.id} aria-labelledby={`reglages-${section.id}`}>
+          <h2 id={`reglages-${section.id}`} className="font-display text-lg font-bold text-[var(--admin-navy)]">
+            {section.label}
+          </h2>
+          <ul className="mt-3 grid gap-3 sm:grid-cols-2">
+            {section.items.map((item) => (
+              <li key={item.href}>
+                <Link href={item.href} className="admin-af-card block rounded-2xl p-5 text-[var(--admin-navy)]">
+                  <span className="font-display text-lg font-bold">{item.label}</span>
+                  <span className="mt-2 block text-sm text-muted">{item.description}</span>
+                </Link>
+              </li>
+            ))}
+          </ul>
+        </section>
+      ))}
     </div>
   );
 }

@@ -89,21 +89,76 @@ export function joinOrFilters(...parts: string[]) {
   return parts.filter(Boolean).join(",");
 }
 
-/** `a-venir` : départ aujourd’hui ou plus tard, ni archivé ni annulé (liens « départs » du tableau de bord). */
-export const BOOKING_STATE_FILTERS = ["a-venir", "preparation", "montre", "annule", "archive"] as const;
+/**
+ * `a-venir` : départ aujourd’hui ou plus tard, ni archivé ni annulé.
+ * `preparation` et `montre` restent lus (anciens liens) : ce sont la visibilité du carnet, pas le statut du voyage.
+ */
+export const BOOKING_STATE_FILTERS = ["a-venir", "en-cours", "passes", "preparation", "montre", "annule", "archive"] as const;
 export type BookingStateFilter = (typeof BOOKING_STATE_FILTERS)[number];
+
+/** Statut du voyage, distinct de la visibilité du carnet. */
+export const TRIP_STATUS_FILTERS = ["a-venir", "en-cours", "passes", "annule", "archive"] as const;
+export type TripStatusFilter = (typeof TRIP_STATUS_FILTERS)[number];
+
+export const TRIP_STATUS_LABELS: Record<TripStatusFilter, string> = {
+  "a-venir": "À venir",
+  "en-cours": "En cours",
+  passes: "Passés",
+  annule: "Annulé",
+  archive: "Archivé",
+};
+
+/** Visibilité du carnet client. */
+export const CARNET_VISIBILITY_FILTERS = ["visible", "non-visible"] as const;
+export type CarnetVisibilityFilter = (typeof CARNET_VISIBILITY_FILTERS)[number];
+
+export const CARNET_VISIBILITY_LABELS: Record<CarnetVisibilityFilter, string> = {
+  visible: "Visible client",
+  "non-visible": "Non visible",
+};
 
 const BOOKING_STATE_ALIASES: Record<string, BookingStateFilter> = {
   non_visible: "preparation",
   nonvisible: "preparation",
   visible: "montre",
   annule: "annule",
+  encours: "en-cours",
+  en_cours: "en-cours",
+  passe: "passes",
+  passees: "passes",
 };
 
 export function parseBookingState(value: SearchParamValue): BookingStateFilter | null {
   const raw = firstParam(value) || "";
   if ((BOOKING_STATE_FILTERS as readonly string[]).includes(raw)) return raw as BookingStateFilter;
   return BOOKING_STATE_ALIASES[raw] || null;
+}
+
+/** Statut du voyage porté par `?etat=`. Les anciens `preparation` / `montre` n’en sont pas. */
+export function tripStatusFromState(state: BookingStateFilter | null): TripStatusFilter | null {
+  if (state && (TRIP_STATUS_FILTERS as readonly string[]).includes(state)) return state as TripStatusFilter;
+  return null;
+}
+
+/**
+ * `?visibilite=`. Sans ce paramètre, `etat=montre` et `etat=preparation` gardent l’ancien sens.
+ */
+export function carnetVisibilityFromParams(
+  raw: SearchParamValue,
+  state: BookingStateFilter | null
+): CarnetVisibilityFilter | null {
+  const value = (firstParam(raw) || "").trim().toLowerCase();
+  if (value === "visible" || value === "montre") return "visible";
+  if (value === "non-visible" || value === "non_visible" || value === "cache" || value === "preparation") return "non-visible";
+  if (value) return null;
+  if (state === "montre") return "visible";
+  if (state === "preparation") return "non-visible";
+  return null;
+}
+
+/** Ancien `?etat=preparation|montre` sans `?visibilite=` : le statut annulé reste exclu, comme avant. */
+export function legacyCarnetVisibilityOnly(raw: SearchParamValue, state: BookingStateFilter | null) {
+  return !firstParam(raw) && (state === "montre" || state === "preparation");
 }
 
 export function parseBookingStatus(value: SearchParamValue): BookingStatus | null {
@@ -188,7 +243,7 @@ export function sortBookingsByProximity<T extends ProximityDated>(rows: T[], tod
 }
 
 /** Filtres de la liste Clients : `?filtre=`. Pièces à échéance est une vue de la même liste. */
-export const CLIENT_FILTERS = ["veille", "echeance"] as const;
+export const CLIENT_FILTERS = ["veille", "echeance", "debiteur"] as const;
 export type ClientFilter = (typeof CLIENT_FILTERS)[number];
 
 export function parseClientFilter(value: SearchParamValue): ClientFilter | null {
@@ -209,6 +264,7 @@ export type FilterableQuery = {
   eq(column: string, value: unknown): FilterableQuery;
   neq(column: string, value: unknown): FilterableQuery;
   gte(column: string, value: unknown): FilterableQuery;
+  lt(column: string, value: unknown): FilterableQuery;
   in(column: string, values: string[]): FilterableQuery;
   is(column: string, value: null): FilterableQuery;
   not(column: string, operator: string, value: null): FilterableQuery;

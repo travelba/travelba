@@ -61,7 +61,27 @@ export async function GET(request: Request) {
     });
   }
   const customerId = url.searchParams.get("customer_id") || "";
-  if (!isUuid(customerId)) return jsonError("Client invalide");
+  const query = (url.searchParams.get("q") || "").trim();
+  if (!isUuid(customerId)) {
+    const safe = query.replace(/[%_,.()]/g, " ").replace(/\s+/g, " ").trim().slice(0, 40);
+    if (safe.length < 2) return NextResponse.json({ bookings: [] });
+    const like = `%${safe}%`;
+    const found = await auth.supabase
+      .from("crm_bookings")
+      .select(COLUMNS)
+      .or(`reference.ilike.${like},title.ilike.${like},destination.ilike.${like}`)
+      .order("start_date", { ascending: false, nullsFirst: false })
+      .limit(30);
+    if (found.error) return jsonError("Réservations indisponibles. Réessayez.", 500);
+    return NextResponse.json({
+      bookings: ((found.data || []) as StayRow[]).map((stay) => ({
+        id: stay.id,
+        reference: stay.reference,
+        label: revolutBookingPickLabel(stay),
+        status: staffStayLabel(stay),
+      })),
+    });
+  }
 
   const [asTraveler, asPayer] = await Promise.all([
     auth.supabase.from("crm_bookings").select(COLUMNS).eq("customer_id", customerId),

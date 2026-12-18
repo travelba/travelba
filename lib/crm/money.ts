@@ -17,6 +17,39 @@ export function formatMoney(amount: number, currency = "EUR", opts?: { lang?: Mo
   });
 }
 
+const REMAINING_DUE_ORDER = ["EUR", "USD", "GBP", "CHF"];
+
+/** Reste à encaisser par devise. Un avoir (solde positif) ne réduit pas une autre devise. */
+export function remainingDueByCurrency(
+  rows: { balance: number | string | null; currency?: string | null }[]
+): { currency: string; amount: number }[] {
+  const totals = new Map<string, number>();
+  for (const row of rows) {
+    const due = Math.max(0, -Number(row.balance) || 0);
+    if (due <= 0) continue;
+    const currency = (row.currency || "EUR").trim().toUpperCase() || "EUR";
+    totals.set(currency, (totals.get(currency) || 0) + due);
+  }
+  return [...totals.entries()]
+    .filter(([, amount]) => amount > 0)
+    .sort((a, b) => {
+      const left = REMAINING_DUE_ORDER.indexOf(a[0]);
+      const right = REMAINING_DUE_ORDER.indexOf(b[0]);
+      if (left === -1 && right === -1) return a[0].localeCompare(b[0]);
+      if (left === -1) return 1;
+      if (right === -1) return -1;
+      return left - right;
+    })
+    .map(([currency, amount]) => ({ currency, amount }));
+}
+
+/** « 12 450 € » ou « 12 450 € · 3 200 $ ». Jamais la somme de devises différentes. */
+export function formatRemainingDue(rows: { balance: number | string | null; currency?: string | null }[]) {
+  const parts = remainingDueByCurrency(rows);
+  if (!parts.length) return formatMoney(0);
+  return parts.map((part) => formatMoney(part.amount, part.currency)).join(" · ");
+}
+
 /** Montant décimal → centimes entiers (Stripe, Pliant). */
 export function amountToCents(amount: number) {
   return Math.round(amount * 100);

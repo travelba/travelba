@@ -28,8 +28,13 @@ test("la sidebar rend les cinq entrées, Réglages, l’entrée active et les ba
   assert.equal((html.match(/aria-current="page"/g) || []).length, 1);
   assert.match(html, /aria-current="page"[^>]*href="\/admin\/argent\?onglet=a-encaisser"/);
   assert.match(html, /href="\/admin\/reservations"/);
-  assert.match(html, /href="\/admin\/reservations\?vue=formalites"/);
-  assert.match(html, /href="\/admin\/reservations\?vue=services"/);
+  assert.doesNotMatch(html, /vue=formalites/);
+  assert.doesNotMatch(html, /vue=services/);
+  assert.match(html, /href="\/admin\/reglages\/facture"/);
+  assert.match(html, /href="\/admin\/reglages\/depenses"/);
+  assert.match(html, /Correspondances hôtels/);
+  assert.match(html, />Agence</);
+  assert.match(html, />Facturation</);
   assert.match(html, /href="\/admin\/clients\?filtre=echeance"/);
   assert.match(html, /<a(?=[^>]*target="_blank")[^>]*href="\/exemple"/);
   assert.match(html, /aria-expanded="false"[^>]*aria-controls="admin-nav-reglages"/);

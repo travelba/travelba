@@ -2,8 +2,9 @@ import Link from "next/link";
 import { after } from "next/server";
 import { Suspense } from "react";
 import { requireStaffPage } from "@/lib/crm/auth";
+import { staffAllows } from "@/lib/crm/agency-guard";
 import { customerFullName, type CrmBalance, type CrmBooking } from "@/lib/crm/types";
-import { formatMoney } from "@/lib/crm/money";
+import { formatRemainingDue } from "@/lib/crm/money";
 import { addIsoDays } from "@/lib/crm/dates";
 import { loadAgencyAccounts } from "@/lib/crm/agency-accounts";
 import { AgencyAccountBalances } from "@/components/admin/AccountBalance";
@@ -137,12 +138,13 @@ export async function AccueilWeek({ today }: { today: string }) {
 
 export async function AccueilMoney() {
   console.time("[accueil] argent");
-  const { supabase } = await requireStaffPage();
+  const { supabase, staff } = await requireStaffPage();
+  if (!(await staffAllows(staff, "view_finances"))) {
+    console.timeEnd("[accueil] argent");
+    return null;
+  }
   const { data: balances } = await supabase.from("crm_customer_balances").select("balance, currency");
-  const remainingDue = ((balances || []) as Pick<CrmBalance, "balance" | "currency">[]).reduce(
-    (sum, row) => sum + Math.max(0, -Number(row.balance) || 0),
-    0
-  );
+  const remainingDue = formatRemainingDue((balances || []) as Pick<CrmBalance, "balance" | "currency">[]);
   console.timeEnd("[accueil] argent");
   return (
     <section aria-labelledby="argent-titre" className="space-y-3">
@@ -156,12 +158,12 @@ export async function AccueilMoney() {
       </div>
       <div className="grid gap-3 sm:grid-cols-[repeat(auto-fit,minmax(13.5rem,1fr))]">
         <Link
-          href={`${ADMIN_ROUTES.argent}?onglet=grand-livre`}
+          href={`${ADMIN_ROUTES.clients}?filtre=debiteur`}
           className="rounded-2xl border border-[var(--admin-gold)]/40 bg-[#f8f4ed] px-5 py-4 text-[var(--admin-navy)] transition hover:border-[var(--admin-gold)]"
         >
           <p className="text-[10px] font-bold uppercase tracking-[0.14em] text-[#9e7e51]">Reste à encaisser</p>
-          <p className="mt-2 font-display text-3xl font-bold tabular-nums">{formatMoney(remainingDue)}</p>
-          <p className="mt-1 text-xs text-muted">Somme des comptes débiteurs</p>
+          <p className="mt-2 font-display text-3xl font-bold tabular-nums">{remainingDue}</p>
+          <p className="mt-1 text-xs text-muted">Somme des comptes débiteurs, par devise</p>
         </Link>
         <Suspense fallback={<p className="text-sm text-muted">Soldes…</p>}>
           <DashboardAccountStrip />

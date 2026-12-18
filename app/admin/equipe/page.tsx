@@ -3,23 +3,14 @@ import { RightsMatrix } from "@/components/admin/RightsMatrix";
 import { TeamDesk } from "@/components/admin/TeamDesk";
 import { PageEyebrow, PageTitle } from "@/components/crm/ui";
 import { rightsGrid } from "@/lib/crm/agency-access";
-import { loadPermissionMatrix } from "@/lib/crm/agency-guard";
+import { loadPermissionMatrix, requirePermissionPage } from "@/lib/crm/agency-guard";
 import { loadAgencySettings } from "@/lib/crm/agency-log";
-import { requireAdminPage } from "@/lib/crm/auth";
 import { listColleagues } from "@/lib/crm/staff-directory";
 
 export const metadata = { title: "Équipe" };
 
 export default async function AdminTeamPage() {
-  const { staff } = await requireAdminPage();
-  if (staff.role !== "admin") {
-    return (
-      <div>
-        <PageEyebrow>Espace agence</PageEyebrow>
-        <PageTitle title="Équipe" subtitle="Réservé aux administrateurs." />
-      </div>
-    );
-  }
+  const { staff } = await requirePermissionPage("manage_users");
   console.time("[equipe] vague 1");
   const [colleagues, matrix, settings] = await Promise.all([
     listColleagues().catch((error: unknown) => {

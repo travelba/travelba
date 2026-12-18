@@ -1,10 +1,9 @@
-import Link from "next/link";
 import { requireStaffPage } from "@/lib/crm/auth";
 import { PageEyebrow, PageTitle } from "@/components/crm/ui";
 import { ConciergeFollowupSend } from "@/components/admin/ConciergeFollowupSend";
 import { CARNET_ADDITION_KIND, CARNET_ADDITION_LABEL } from "@/lib/crm/carnet-addition";
 import { isVercelPreview } from "@/lib/crm/preview-secrets";
-import { ConciergeQualityTabs } from "@/components/admin/ConciergeQualityTabs";
+import { ConciergeSubnav } from "@/components/admin/ConciergeSubnav";
 import { weeklyReview, type QualityFlag, type QualityMark } from "@/lib/crm/concierge-quality";
 
 export const metadata = { title: "Revue WhatsApp" };
@@ -65,10 +64,7 @@ export default async function ConciergeReviewPage() {
         <PageEyebrow>Espace agence</PageEyebrow>
         <PageTitle title="Revue de la semaine" subtitle={`Du ${report.from} au ${report.to}. Les fils escaladés et les tentatives hors dossier.`} />
       </div>
-      <ConciergeQualityTabs current="revue" />
-      <Link href="/admin/boite?onglet=whatsapp" className="text-sm font-semibold underline-offset-2 hover:underline">
-        Retour à la file
-      </Link>
+      <ConciergeSubnav active="revue" />
       {pendingMigration ? <p className="text-sm text-muted">La revue s’ouvre après la migration du Concierge.</p> : null}
       <section className="space-y-2">
         <h2 className="text-sm font-semibold">Relances prévues</h2>

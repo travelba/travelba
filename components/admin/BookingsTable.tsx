@@ -20,12 +20,14 @@ import {
   DEFAULT_BOOKING_SORT,
   listHref,
   type BookingSort,
-  type BookingStateFilter,
+  type CarnetVisibilityFilter,
+  type TripStatusFilter,
 } from "@/lib/crm/admin-list";
 
 export type BookingsListFilters = {
   q: string;
-  etat: BookingStateFilter | null;
+  etat: TripStatusFilter | null;
+  visibilite?: CarnetVisibilityFilter | null;
   tri: BookingSort;
   vue?: "liste" | null;
   /** `moi`, `personne`, ou l’identifiant du collègue en charge. */
@@ -77,11 +79,12 @@ export function BookingsTable({
   const urlFilters = {
     q: filters.q,
     etat: filters.etat,
+    visibilite: filters.visibilite || null,
     tri: bookingSortParam(filters.tri),
     vue: filters.vue === "liste" ? "liste" : null,
     qui: filters.qui || null,
   };
-  const filtering = Boolean(filters.q || filters.etat);
+  const filtering = Boolean(filters.q || filters.etat || filters.visibilite);
   const archivedOnly = filters.etat === "archive";
 
   return (
@@ -89,6 +92,7 @@ export function BookingsTable({
       <BookingsFilters
         q={filters.q}
         etat={filters.etat}
+        visibilite={filters.visibilite}
         tri={filters.tri}
         vue={filters.vue}
         qui={filters.qui}

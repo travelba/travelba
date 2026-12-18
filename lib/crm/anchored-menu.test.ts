@@ -5,9 +5,9 @@ import { placeAnchoredMenu } from "./anchored-menu";
 
 const labels = [
   "Cartes d’embarquement",
-  "Ouvrir l’espace client",
-  "Partager en interne",
-  "Voir comme le client",
+  "Impersonner l’espace client (compte complet)",
+  "Lien interne équipe",
+  "Aperçu public du carnet",
   "Couverture",
   "Dupliquer",
   "Annuler le dossier",

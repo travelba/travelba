@@ -363,7 +363,7 @@ test("l’écran, le menu et les outils ne publient pas le dossier", () => {
   assert.match(page, /Aperçu interne – non visible par le client/);
   assert.match(shared, /amount: null/);
   assert.equal(page.includes("InternalShareView"), false);
-  assert.match(menu, /Partager en interne/);
+  assert.match(menu, /Lien interne équipe/);
   assert.match(route, /recordAgencyJournal/);
   assert.match(route, /Partage interne créé|shareCreatedSummary/);
   assert.match(route, /shareRevokedSummary/);

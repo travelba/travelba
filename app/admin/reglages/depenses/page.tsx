@@ -27,7 +27,7 @@ export default async function DepensesReglagesPage() {
       <h2 className="mt-6 font-display text-lg font-bold text-[var(--admin-navy)]">Dépenses types</h2>
       <p className="mt-1 max-w-xl text-sm text-muted">
         Un clic sur le dossier ajoute la dépense, quantité 1, comme le formulaire. Le libellé et le montant se modifient
-        ensuite sur la ligne. Les frais de billeterie automatiques (25 € par voyageur dès qu’il y a un vol) restent à
+        ensuite sur la ligne. Les frais de billetterie automatiques (25 € par voyageur dès qu’il y a un vol) restent à
         part. Un raccourci coché « déjà couvert » ne s’ajoute pas tant que cette ligne automatique est sur le dossier.
       </p>
       {ready ? (

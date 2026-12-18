@@ -6,11 +6,16 @@ import { useRouter } from "next/navigation";
 import {
   BOOKING_SORTS,
   bookingSortParam,
+  CARNET_VISIBILITY_FILTERS,
+  CARNET_VISIBILITY_LABELS,
   DEFAULT_BOOKING_SORT,
   LIST_SEARCH_DEBOUNCE_MS,
   listHref,
+  TRIP_STATUS_FILTERS,
+  TRIP_STATUS_LABELS,
   type BookingSort,
-  type BookingStateFilter,
+  type CarnetVisibilityFilter,
+  type TripStatusFilter,
 } from "@/lib/crm/admin-list";
 import { smartSearchMatch } from "@/lib/crm/smart-search";
 
@@ -20,20 +25,13 @@ const DEFAULT_CHARGE_OPTIONS = [
   { value: "personne", label: "En charge : Personne" },
 ];
 
-const STATE_LABELS: Record<BookingStateFilter, string> = {
-  "a-venir": "À venir",
-  preparation: "Non visible",
-  montre: "Visible",
-  annule: "Annulé",
-  archive: "Archivée",
-};
-
 const APPLY_MS = LIST_SEARCH_DEBOUNCE_MS;
 
 /** La saisie filtre tout de suite, puis l’URL aligne la liste serveur. */
 export function BookingsFilters({
   q,
   etat,
+  visibilite = null,
   tri,
   vue = null,
   qui = null,
@@ -41,7 +39,9 @@ export function BookingsFilters({
   revision,
 }: {
   q: string;
-  etat: BookingStateFilter | null;
+  /** Statut du voyage. Les anciens `preparation` / `montre` arrivent déjà traduits en visibilité. */
+  etat: TripStatusFilter | null;
+  visibilite?: CarnetVisibilityFilter | null;
   tri: BookingSort;
   /** Garde la liste quand l’agence l’a ouverte elle-même. */
   vue?: "liste" | null;
@@ -58,17 +58,19 @@ export function BookingsFilters({
   const timer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const [value, setValue] = useState(q);
   const [state, setState] = useState(etat || "");
+  const [visibility, setVisibility] = useState(visibilite || "");
   const [sort, setSort] = useState<BookingSort>(tri);
   const [who, setWho] = useState(qui || "");
-  const filtersKey = `${etat || ""}|${tri}|${qui || ""}`;
+  const filtersKey = `${etat || ""}|${visibilite || ""}|${tri}|${qui || ""}`;
   const [seenFilters, setSeenFilters] = useState(filtersKey);
   if (filtersKey !== seenFilters) {
     setSeenFilters(filtersKey);
     setState(etat || "");
+    setVisibility(visibilite || "");
     setSort(tri);
     setWho(qui || "");
   }
-  const filtering = Boolean(q || etat || tri !== DEFAULT_BOOKING_SORT || qui);
+  const filtering = Boolean(q || etat || visibilite || tri !== DEFAULT_BOOKING_SORT || qui);
   const listed = chargeOptions.length ? chargeOptions : DEFAULT_CHARGE_OPTIONS;
   const options =
     qui && !listed.some((option) => option.value === qui)
@@ -101,15 +103,20 @@ export function BookingsFilters({
     []
   );
 
-  function apply(form: HTMLFormElement, patch: { q?: string; etat?: string; tri?: string; qui?: string } = {}) {
+  function apply(
+    form: HTMLFormElement,
+    patch: { q?: string; etat?: string; visibilite?: string; tri?: string; qui?: string } = {}
+  ) {
     const data = new FormData(form);
     const query = (patch.q ?? String(data.get("q") || "")).trim();
     const stateValue = patch.etat ?? String(data.get("etat") || "");
+    const visibilityValue = patch.visibilite ?? String(data.get("visibilite") || "");
     const sortValue = patch.tri ?? String(data.get("tri") || "");
     const whoValue = patch.qui ?? String(data.get("qui") || "");
     const href = listHref("/admin/reservations", {
       q: query || null,
       etat: stateValue || null,
+      visibilite: visibilityValue || null,
       tri: bookingSortParam((sortValue || DEFAULT_BOOKING_SORT) as BookingSort),
       vue: vue === "liste" ? "liste" : null,
       qui: whoValue || null,
@@ -117,7 +124,10 @@ export function BookingsFilters({
     router.replace(href, { scroll: false });
   }
 
-  function applyNow(form: HTMLFormElement, patch: { q?: string; etat?: string; tri?: string; qui?: string } = {}) {
+  function applyNow(
+    form: HTMLFormElement,
+    patch: { q?: string; etat?: string; visibilite?: string; tri?: string; qui?: string } = {}
+  ) {
     if (timer.current) clearTimeout(timer.current);
     apply(form, patch);
   }
@@ -154,8 +164,8 @@ export function BookingsFilters({
       <select
         name="etat"
         value={state}
-        aria-label="État du dossier"
-        className="admin-af-input text-sm sm:w-48"
+        aria-label="Statut du voyage"
+        className="admin-af-input text-sm sm:w-40"
         onChange={(event) => {
           const next = event.target.value;
           setState(next);
@@ -163,10 +173,29 @@ export function BookingsFilters({
           if (form) applyNow(form, { etat: next });
         }}
       >
-        <option value="">Tous les états</option>
-        {(Object.keys(STATE_LABELS) as BookingStateFilter[]).map((stateId) => (
+        <option value="">Tous</option>
+        {TRIP_STATUS_FILTERS.map((stateId) => (
           <option key={stateId} value={stateId}>
-            {STATE_LABELS[stateId]}
+            {TRIP_STATUS_LABELS[stateId]}
+          </option>
+        ))}
+      </select>
+      <select
+        name="visibilite"
+        value={visibility}
+        aria-label="Visibilité du carnet"
+        className="admin-af-input text-sm sm:w-44"
+        onChange={(event) => {
+          const next = event.target.value;
+          setVisibility(next);
+          const form = event.currentTarget.form;
+          if (form) applyNow(form, { visibilite: next });
+        }}
+      >
+        <option value="">Tous</option>
+        {CARNET_VISIBILITY_FILTERS.map((id) => (
+          <option key={id} value={id}>
+            {CARNET_VISIBILITY_LABELS[id]}
           </option>
         ))}
       </select>

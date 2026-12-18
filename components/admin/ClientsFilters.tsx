@@ -119,6 +119,7 @@ export function ClientsFilters({
         <option value="">Tous</option>
         <option value="veille">En veille</option>
         <option value="echeance">Pièces à échéance</option>
+        <option value="debiteur">Solde débiteur</option>
       </select>
       {filtering ? (
         <Link

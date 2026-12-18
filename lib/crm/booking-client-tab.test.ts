@@ -39,7 +39,7 @@ test("le fil WhatsApp vit dans l’onglet Client", () => {
   assert.equal(editor.includes('tab === "whatsapp"'), false);
   assert.equal(editor.includes('tab === "interface"'), false);
   assert.equal(editor.includes("Aperçu de l’espace client"), false);
-  assert.match(editor, /Voir comme le client/);
+  assert.match(editor, /Aperçu public du carnet/);
 });
 
 test("la barre du dossier n’a qu’un geste, le menu tient le reste", () => {
@@ -53,14 +53,15 @@ test("la barre du dossier n’a qu’un geste, le menu tient le reste", () => {
   assert.equal(primary.includes("Cacher au client"), false);
   assert.match(primary, /: null;/);
   assert.match(menu, /Cartes d’embarquement/);
-  assert.match(menu, /Ouvrir l’espace client/);
-  assert.match(menu, /Partager en interne/);
-  assert.ok(menu.indexOf("Ouvrir l’espace client") < menu.indexOf("Voir comme le client"));
+  assert.match(menu, /Impersonner l’espace client \(compte complet\)/);
+  assert.match(menu, /Lien interne équipe/);
+  assert.ok(menu.indexOf("Impersonner l’espace client (compte complet)") < menu.indexOf("Aperçu public du carnet"));
   assert.match(menu, /clientSpace\.start\(\)/);
-  assert.match(menu, /Voir comme le client/);
+  assert.match(menu, /Aperçu public du carnet/);
   assert.match(menu, /Couverture/);
   assert.match(menu, /Cacher au client/);
-  assert.match(menu, /Mettre à jour le carnet/);
+  assert.match(primary, /Mettre à jour le carnet/);
+  assert.equal(menu.includes("Mettre à jour le carnet"), false);
   assert.match(menu, /Annuler le dossier/);
   assert.equal(menu.includes("Autre version"), false);
   assert.equal(menu.includes("Aperçu de l’espace client"), false);

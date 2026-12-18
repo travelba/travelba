@@ -20,12 +20,15 @@ test("accueil client : le bloc Encours ouvre les transactions", () => {
   assert.equal(src.includes("crm_customer_balances"), true);
 });
 
-test("accueil agence : les encours négatifs ouvrent le grand livre", () => {
+test("accueil agence : les encours négatifs ouvrent les clients débiteurs", () => {
   const src = source("app/admin/accueil-blocks.tsx");
+  const home = source("app/admin/page.tsx");
   assert.match(src, /Somme des comptes débiteurs/);
   assert.match(src, /Reste à encaisser/);
-  assert.match(src, /\$\{ADMIN_ROUTES\.argent\}\?onglet=grand-livre/);
-  assert.match(src, /Math\.max\(0, -Number\(row\.balance\)/);
+  assert.match(src, /ADMIN_ROUTES\.clients\}\?filtre=debiteur/);
+  assert.match(src, /formatRemainingDue/);
+  assert.match(src, /staffAllows\(staff, "view_finances"\)/);
+  assert.match(home, /canFinances \?/);
 });
 
 test("fiche client : la carte Encours ouvre le grand livre du client", () => {

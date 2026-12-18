@@ -4,7 +4,7 @@ import { AgencyHistoryPanel } from "@/components/admin/AgencyHistoryPanel";
 import { StaffDeparture } from "@/components/admin/StaffDeparture";
 import { StaffSessions } from "@/components/admin/StaffSessions";
 import { PageEyebrow, PageTitle } from "@/components/crm/ui";
-import { requireAdminPage } from "@/lib/crm/auth";
+import { requirePermissionPage } from "@/lib/crm/agency-guard";
 import { isUuid } from "@/lib/crm/ids";
 import { staffRoleLabel, type StaffRole } from "@/lib/crm/staff-team";
 import { createServiceClient } from "@/lib/supabase/admin";
@@ -12,7 +12,7 @@ import { createServiceClient } from "@/lib/supabase/admin";
 export const metadata = { title: "Collègue" };
 
 export default async function ColleaguePage({ params }: { params: Promise<{ id: string }> }) {
-  const { staff } = await requireAdminPage();
+  const { staff } = await requirePermissionPage("manage_users");
   const { id } = await params;
   if (!isUuid(id)) notFound();
   const admin = createServiceClient({ allowPreview: true });

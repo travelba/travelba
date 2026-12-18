@@ -130,7 +130,7 @@ export function ExpensePresetSettingsForm({ presets }: { presets: ExpensePreset[
                     checked={row.guard}
                     onChange={(event) => patch(row.key, { guard: event.target.checked })}
                   />
-                  Déjà couvert par les frais de billeterie automatiques
+                  Déjà couvert par les frais de billetterie automatiques
                 </label>
               </div>
               <div className="mt-2 flex flex-wrap gap-3 text-xs font-semibold">

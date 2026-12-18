@@ -2,6 +2,7 @@
 
 import { useState } from "react";
 import Link from "next/link";
+import { BookingPickDialog } from "@/components/admin/BookingPickDialog";
 import { BusyBar } from "@/components/crm/BusyBar";
 import { DateFrInput, Field, fieldControlClass } from "@/components/crm/fields";
 import { StatusChip } from "@/components/crm/ui";
@@ -77,6 +78,8 @@ function durationLabel(ms: number | undefined) {
 function RatehawkReserve({ rate }: { rate: RateRow }) {
   const [open, setOpen] = useState(false);
   const [dossier, setDossier] = useState("");
+  const [dossierLabel, setDossierLabel] = useState("");
+  const [pickDossier, setPickDossier] = useState(false);
   const [prenom, setPrenom] = useState("");
   const [nom, setNom] = useState("");
   const [telephone, setTelephone] = useState("");
@@ -161,7 +164,38 @@ function RatehawkReserve({ rate }: { rate: RateRow }) {
       {open ? (
         <div className="space-y-2 rounded-xl border border-[var(--border)] bg-[var(--paper)] p-3">
           <p className="text-xs text-muted">Paiement sur le dépôt RateHawk. Le prix de vente se saisit dans le dossier.</p>
-          <input className={fieldControlClass} placeholder="Référence du dossier" value={dossier} onChange={(event) => setDossier(event.target.value)} />
+          {dossier ? (
+            <div className="flex items-center justify-between gap-2 rounded-xl border border-[var(--border)] bg-white px-3 py-2">
+              <span className="min-w-0 truncate text-sm font-semibold text-[var(--admin-navy)]">{dossierLabel || dossier}</span>
+              <button
+                type="button"
+                className="shrink-0 text-xs font-semibold underline"
+                onClick={() => {
+                  setDossier("");
+                  setDossierLabel("");
+                }}
+              >
+                Retirer
+              </button>
+            </div>
+          ) : (
+            <button
+              type="button"
+              className="admin-tap inline-flex min-h-10 items-center rounded-full border border-[var(--admin-navy)] px-3 text-xs font-semibold text-[var(--admin-navy)]"
+              onClick={() => setPickDossier(true)}
+            >
+              Choisir le dossier
+            </button>
+          )}
+          <BookingPickDialog
+            open={pickDossier}
+            onClose={() => setPickDossier(false)}
+            onSelect={(booking) => {
+              setDossier(booking.reference);
+              setDossierLabel(booking.label);
+              setPickDossier(false);
+            }}
+          />
           <div className="grid grid-cols-2 gap-2">
             <input className={fieldControlClass} placeholder="Prénom" value={prenom} onChange={(event) => setPrenom(event.target.value)} />
             <input className={fieldControlClass} placeholder="Nom" value={nom} onChange={(event) => setNom(event.target.value)} />
@@ -415,7 +449,7 @@ function SearchResults({ result, hotels }: { result: SearchResponse; hotels: Hot
                       </StatusChip>
                     ))}
                     {badge ? (
-                      <Link href="/admin/hotels/rapprochements">
+                      <Link href="/admin/reglages/liens-hotels?onglet=fiches">
                         <StatusChip tone="gold">{badge}</StatusChip>
                       </Link>
                     ) : null}

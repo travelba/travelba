@@ -2,10 +2,10 @@ import Link from "next/link";
 import { notFound } from "next/navigation";
 import { requireStaffPage } from "@/lib/crm/auth";
 import { PageEyebrow, PageTitle } from "@/components/crm/ui";
-import { ConciergeQualityTabs } from "@/components/admin/ConciergeQualityTabs";
+import { ConciergeSubnav } from "@/components/admin/ConciergeSubnav";
 import { parisStamp, schemaMissesRelation, scrubQualityText, type StoredTurn } from "@/lib/crm/concierge-quality-desk";
 
-export const metadata = { title: "Passage du concierge" };
+export const metadata = { title: "Test automatique" };
 
 const ID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
@@ -42,8 +42,8 @@ export default async function ConciergeQualityRunPage({ params }: { params: Prom
     return (
       <div className="space-y-6">
         <PageEyebrow>Espace agence</PageEyebrow>
-        <PageTitle title="Passage" subtitle="Les scénarios ne sont pas encore en base." />
-        <ConciergeQualityTabs current="qualite" />
+        <PageTitle title="Test automatique" subtitle="Les scénarios ne sont pas encore en base." />
+        <ConciergeSubnav active="tests" />
         <p className="text-sm text-muted">
           Appliquer supabase/migrations/20261126004500_concierge_scenarios.sql puis 20261126070000_concierge_scenario_run_detail.sql.
         </p>
@@ -69,11 +69,11 @@ export default async function ConciergeQualityRunPage({ params }: { params: Prom
     <div className="space-y-6">
       <div>
         <PageEyebrow>Espace agence</PageEyebrow>
-        <PageTitle title="Passage du routeur" subtitle={parisStamp(started)} />
+        <PageTitle title="Test automatique" subtitle={parisStamp(started)} />
       </div>
-      <ConciergeQualityTabs current="qualite" />
+      <ConciergeSubnav active="tests" />
       <Link href="/admin/whatsapp/qualite" className="text-sm font-semibold underline-offset-2 hover:underline">
-        Tous les passages
+        Tous les tests
       </Link>
       <ul className="space-y-3">
         {rows.map((row) => {

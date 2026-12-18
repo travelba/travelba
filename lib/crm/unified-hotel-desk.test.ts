@@ -22,13 +22,15 @@ test("le menu agence montre la recherche unifiée seulement si le drapeau est ou
   const open = adminNavGroups({ role: "agent", unifiedHotelSearch: true });
   const hrefs = (groups: ReturnType<typeof adminNavGroups>) => groups.flatMap((group) => group.items.map((item) => item.href));
   assert.equal(hrefs(closed).includes("/admin/hotels/recherche"), false);
-  assert.equal(hrefs(closed).includes("/admin/hotels/rapprochements"), false);
+  assert.ok(hrefs(closed).includes("/admin/ratehawk"));
+  assert.ok(hrefs(closed).includes("/admin/reglages/liens-hotels"));
   assert.ok(hrefs(open).includes("/admin/hotels/recherche"));
-  assert.ok(hrefs(open).includes("/admin/hotels/rapprochements"));
+  assert.equal(hrefs(open).includes("/admin/ratehawk"), false);
+  assert.ok(hrefs(open).includes("/admin/reglages/liens-hotels"));
   const partner = adminNavGroups({ role: "partner", unifiedHotelSearch: true });
   assert.equal(hrefs(partner).includes("/admin/hotels/recherche"), false);
   assert.equal(adminPageTitle(open, "/admin/hotels/recherche"), "Recherche hôtels");
-  assert.equal(adminPageTitle(open, "/admin/hotels/rapprochements"), "Rapprochements");
+  assert.equal(adminPageTitle(open, "/admin/reglages/liens-hotels"), "Correspondances hôtels");
   const dossiers = ADMIN_MOBILE_TABS.find((tab) => tab.id === "dossiers")!;
   assert.equal(mobileTabActive(dossiers, "/admin/hotels/recherche"), true);
 });
@@ -104,7 +106,7 @@ test("l’écran montre le net, la commission, le badge, et la distance", () => 
 });
 
 test("les pages agence sont coupées par défaut et le parcours client ne les lit pas", () => {
-  for (const file of ["app/admin/hotels/recherche/page.tsx", "app/admin/hotels/rapprochements/page.tsx"]) {
+  for (const file of ["app/admin/hotels/recherche/page.tsx", "app/admin/reglages/liens-hotels/page.tsx"]) {
     const src = readFileSync(join(root, file), "utf8");
     assert.match(src, /notFound/);
     assert.match(src, /unifiedHotelSearchEnabled/);

@@ -37,16 +37,16 @@ export default function PartageVoyageMenuPreview() {
                   Cartes d’embarquement
                 </button>
                 <button type="button" className={item}>
-                  Ouvrir l’espace client
+                  Impersonner l’espace client (compte complet)
                 </button>
                 <button type="button" className={item}>
-                  Partager en interne
+                  Lien interne équipe
                 </button>
                 <button type="button" className={item}>
-                  Partager le voyage
+                  Partager le carnet au client
                 </button>
                 <a className={item} href="#voyage">
-                  Voir comme le client
+                  Aperçu public du carnet
                 </a>
                 <button type="button" className={item}>
                   Couverture
