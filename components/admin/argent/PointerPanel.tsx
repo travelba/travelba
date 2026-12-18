@@ -14,7 +14,7 @@ import { pliantRefusalLabel, pliantStayForCard } from "@/lib/crm/pliant-tx";
 import { revolutConfigured, revolutConnected } from "@/lib/crm/revolut";
 import { repairRevolutDebitQueue } from "@/lib/crm/revolut-debit";
 import { revolutDebitLine } from "@/lib/crm/revolut-inbox";
-import type { OutgoingLine, TripCostSource } from "@/lib/crm/trip-costs";
+import { outgoingQueueBanks, type OutgoingLine, type TripCostSource } from "@/lib/crm/trip-costs";
 import { itemLabelFor, loadLatestTripCostEvents, loadOutgoingQueue, OutgoingQueueTimeout } from "@/lib/crm/trip-costs-db";
 import type { CrmPliantTransaction, CrmRevolutTransaction } from "@/lib/crm/types";
 import { createServiceClient } from "@/lib/supabase/admin";
@@ -292,8 +292,9 @@ export async function PointerPanel({ params }: { params: Record<string, SearchPa
     );
   }
 
-  const sourceParam = firstParam(params.source);
-  const source: TripCostSource | null = sourceParam === "pliant" || sourceParam === "revolut" ? sourceParam : null;
+  const sourceParam = (firstParam(params.source) || "").trim().toLowerCase();
+  const source: TripCostSource | "stripe" | null =
+    sourceParam === "pliant" || sourceParam === "revolut" || sourceParam === "stripe" ? sourceParam : null;
   const propositionParam = firstParam(params.proposition);
   const proposition = propositionParam === "suggerees" || propositionParam === "sans" ? propositionParam : "";
   const from = day(params.du);
@@ -303,7 +304,9 @@ export async function PointerPanel({ params }: { params: Record<string, SearchPa
   let failed = false;
   try {
     const [queue, pliantOutside, revolutOutside] = await Promise.all([
-      loadOutgoingQueue({ source, from, to, limit: 500, budgetMs: QUEUE_BUDGET_MS }, admin),
+      outgoingQueueBanks(source).length
+        ? loadOutgoingQueue({ source, from, to, limit: 500, budgetMs: QUEUE_BUDGET_MS }, admin)
+        : Promise.resolve([]),
       admin.from("crm_pliant_transactions").select("id", { count: "exact", head: true }).eq("match_status", "ignored"),
       admin
         .from("crm_revolut_transactions")
@@ -336,7 +339,7 @@ export async function PointerPanel({ params }: { params: Record<string, SearchPa
         <input type="hidden" name="onglet" value="a-pointer" />
         <div className="flex flex-wrap gap-2" role="group" aria-label="Source">
           {SOURCES.map((option) => {
-            const active = (source || "") === option.value;
+            const active = (source === "stripe" ? "stripe" : source || "") === option.value;
             return (
               <Link
                 key={option.value || "all"}

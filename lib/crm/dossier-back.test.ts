@@ -3,6 +3,7 @@ import { readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import test from "node:test";
 import { fileURLToPath } from "node:url";
+import { customerFullName } from "./types";
 import { dossierBackLink } from "./dossier-back";
 
 const root = join(dirname(fileURLToPath(import.meta.url)), "../..");
@@ -35,13 +36,22 @@ test("sans client, le retour reste la liste des dossiers", () => {
   }
 });
 
+test("le retour d’un dossier garde le second prénom", () => {
+  const split = customerFullName({ first_name: "Jean", middle_name: "Michel", last_name: "VERIF V3" });
+  const joined = customerFullName({ first_name: "Jean Michel", last_name: "VERIF V3" });
+  assert.equal(split, "Jean Michel VERIF V3");
+  assert.equal(joined, "Jean Michel VERIF V3");
+  assert.equal(dossierBackLink({ customerId: "cus-jean", name: split }).label, "← Jean Michel VERIF V3");
+});
+
 test("l’en-tête du dossier utilise ce retour, au même endroit", () => {
   const editor = readFileSync(join(root, "components/admin/BookingEditor.tsx"), "utf8");
   const link = readFileSync(join(root, "components/admin/DossierBackLink.tsx"), "utf8");
   const header = editor.slice(editor.indexOf('<header className="relative space-y-4">'), editor.indexOf("Référence {booking.reference}"));
   assert.match(header, /<DossierBackLink/);
   assert.match(header, /customerId=\{booking\.customer_id\}/);
-  assert.match(header, /shownPersonName\(customer\)/);
+  assert.match(header, /customerFullName\(customer\)/);
+  assert.equal(header.includes("shownPersonName(customer)"), false);
   assert.equal(header.includes('href="/admin/reservations"'), false);
   assert.equal(header.includes("← Réservations"), false);
   assert.match(link, /admin-tap/);

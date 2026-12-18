@@ -35,6 +35,18 @@ export {
 
 export type TripCostSource = "pliant" | "revolut";
 
+/**
+ * Banques lues par la file À pointer.
+ * Stripe encaisse les clients : il n’a pas de sortie à rattacher.
+ * Une source inconnue ne retombe pas sur « toutes ».
+ */
+export function outgoingQueueBanks(source: string | null | undefined): TripCostSource[] {
+  const value = (source || "").trim().toLowerCase();
+  if (value === "pliant" || value === "revolut") return [value];
+  if (!value) return ["pliant", "revolut"];
+  return [];
+}
+
 /** Comment l’agence a réglé le fournisseur : déduit de la source au rattachement. */
 export type TripCostInstrument = "pliant_card" | "revolut_transfer" | "revolut_card" | "revolut_other";
 

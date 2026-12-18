@@ -6,6 +6,7 @@ import { isUuid } from "@/lib/crm/ids";
 import { missingDbColumn } from "@/lib/crm/optional-column";
 import { syncCheckinWithPasses } from "@/lib/crm/online-checkin-db";
 import { BOARDING_PASS_KIND } from "@/lib/crm/boarding-pass-whatsapp";
+import { bookingDocumentKind } from "@/lib/crm/booking-document-kind";
 import {
   chooseWalletItem,
   isWalletPassName,
@@ -16,20 +17,14 @@ import {
 } from "@/lib/crm/pkpass";
 import { uploadIssue } from "@/lib/crm/upload-policy";
 
+export { bookingDocumentKind };
+
 export type BookingUpload = {
   name: string;
   type: string;
   size: number;
   bytes: Buffer;
 };
-
-/** Même libellé que le formulaire Documents du dossier. */
-export function bookingDocumentKind(raw: string) {
-  const value = raw.replace(/\s+/g, " ").trim().slice(0, 40);
-  if (value === "carte d'embarquement" || value === "carte d’embarquement") return "carte d'embarquement";
-  if (/^confirmations?$/i.test(value)) return "confirmation";
-  return value || "other";
-}
 
 type WalletPlacement = {
   kind: typeof BOARDING_PASS_KIND;
