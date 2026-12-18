@@ -8,6 +8,7 @@ import { PageEyebrow, PageTitle } from "@/components/crm/ui";
 import { cachedAdminBadges } from "@/lib/crm/admin-badges";
 import { firstParam, type SearchParamValue } from "@/lib/crm/admin-list";
 import { ARGENT_TAB_HELP, ARGENT_TAB_LABELS, argentTabFromParam } from "@/lib/crm/argent-tabs";
+import { parseLedgerPeriod } from "@/lib/crm/ledger-period";
 import { requirePermissionPage } from "@/lib/crm/agency-guard";
 
 export const metadata = { title: "Argent" };
@@ -40,7 +41,7 @@ export default async function ArgentPage({ searchParams }: { searchParams: Promi
             <PointerPanel params={params} />
           </Suspense>
         ) : tab === "grand-livre" ? (
-          <GrandLivrePanel supabase={supabase} />
+          <GrandLivrePanel supabase={supabase} period={parseLedgerPeriod(firstParam(params.periode))} />
         ) : (
           <ComptesPanel />
         )}

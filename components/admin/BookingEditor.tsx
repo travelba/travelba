@@ -2,6 +2,7 @@
 
 import { FormEvent, KeyboardEvent, Suspense, useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { AnchoredMenu } from "@/components/admin/AnchoredMenu";
+import { ArgentSynopsis } from "@/components/admin/ArgentSynopsis";
 import { DeferredHotels, DeferredLedger, DeferredSlice, type DeferredLedgerValue } from "@/components/admin/BookingDeferred";
 import { SpouseTravelWhatsapp } from "@/components/admin/SpouseTravelWhatsapp";
 import { Mb3mFicheAction } from "@/components/admin/Mb3mFicheAction";
@@ -1616,6 +1617,9 @@ export function BookingEditor({
           Aperçu public du carnet
         </a>
       ) : null}
+      <a href={`/admin/reservations/${booking.id}/carnet-pdf`} className={menuItem}>
+        Carnet PDF
+      </a>
       <button
         type="button"
         className={menuItem}
@@ -2267,7 +2271,7 @@ export function BookingEditor({
             )}
           </section>
 
-          <section className={`order-2 admin-af-card space-y-5 rounded-3xl p-5 ${tab === "argent" ? "" : "hidden"}`}>
+          <section id="argent-qui-regle" className={`order-2 scroll-mt-28 admin-af-card space-y-5 rounded-3xl p-5 ${tab === "argent" ? "" : "hidden"}`}>
             <div className="flex flex-wrap items-center justify-between gap-2">
               <CoverMark>Qui règle et comment</CoverMark>
               <p className="shrink-0 text-xs text-muted">Enregistrer applique ces choix.</p>
@@ -2714,6 +2718,14 @@ export function BookingEditor({
 
       {tab === "argent" ? (
         <>
+          <ArgentSynopsis
+            sale={stayAmount}
+            cost={accounting?.totals.cost ?? null}
+            margin={accounting?.totals.margin ?? null}
+            currency={stayCurrency(booking.currency)}
+            invoice={invoiceNumber}
+            pliantCount={bookingCards.length}
+          />
           {sepaSchedules.length ||
           (shownLedger?.sepaHolds || []).filter((hold) => !hold.bookingId || hold.bookingId === booking.id).length ? (
             <div className="order-1 space-y-3">
@@ -2835,6 +2847,7 @@ export function BookingEditor({
                 ? " La ligne est dans les dépenses."
                 : " Cochez la commission pour l’ajouter aux dépenses."}
             </p>
+            <div id="argent-depenses" className="scroll-mt-28">
             <BookingExpensesPanel
               bookingId={booking.id}
               items={pricedItems}
@@ -2848,6 +2861,7 @@ export function BookingEditor({
               onArgentRefresh={refreshArgent}
               presets={expensePresets}
             />
+            </div>
           </section>
 
           <div className="order-4">
@@ -2883,7 +2897,7 @@ export function BookingEditor({
             )}
           </div>
 
-          <div className="order-5">
+          <div id="argent-facture" className="order-5 scroll-mt-28">
             <InvoiceBlock
               bookingId={booking.id}
               busy={busy !== "idle"}
@@ -2943,7 +2957,7 @@ export function BookingEditor({
           ) : (
             <p className="order-6 text-sm text-muted">Les transactions ne sont pas lisibles pour le moment.</p>
           )}
-          <details className="order-6 admin-af-card group rounded-3xl">
+          <details id="argent-compte" className="order-6 scroll-mt-28 admin-af-card group rounded-3xl">
             <summary className="admin-tap flex cursor-pointer list-none flex-wrap items-baseline justify-between gap-x-4 gap-y-1 px-5 py-4 [&::-webkit-details-marker]:hidden">
               <span className="space-y-0.5">
                 <span className="block font-display text-lg font-bold text-[var(--admin-navy)]">Compte du client</span>
@@ -2980,7 +2994,7 @@ export function BookingEditor({
             </div>
           </details>
 
-          <div className="order-7 space-y-4">
+          <div id="argent-pliant" className="order-7 scroll-mt-28 space-y-4">
             <CoverMark>Carte Pliant</CoverMark>
             {pliantBalance}
             <BookingCards

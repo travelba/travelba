@@ -3,6 +3,7 @@ import { PageEyebrow, PageTitle } from "@/components/crm/ui";
 import { ConciergeSubnav } from "@/components/admin/ConciergeSubnav";
 import { ConciergeSimulationLaunch } from "@/components/admin/ConciergeSimulationLaunch";
 import { schemaMissesRelation } from "@/lib/crm/concierge-quality-desk";
+import { simulationCategoryLabel } from "@/lib/crm/concierge-simulation-label";
 import { pairStoredSimulations, summarizeReservationResults, type EngineRunKind } from "@/lib/crm/concierge-reservation-sim";
 
 export const metadata = { title: "Simulation" };
@@ -92,7 +93,7 @@ export default async function ReservationSimulationPage({
             <ul className="space-y-2">
               {summary.byPhase.map((row) => (
                 <li key={row.phase} className="admin-af-card rounded-3xl px-5 py-3 text-sm">
-                  {row.phase} · parcours {row.router}/{row.total} · moteur {row.engine}/{row.total}
+                  {simulationCategoryLabel(row.phase)} · parcours {row.router}/{row.total} · score {row.engine}/{row.total}
                 </li>
               ))}
             </ul>
@@ -102,7 +103,7 @@ export default async function ReservationSimulationPage({
             <ul className="space-y-2">
               {summary.byKind.map((row) => (
                 <li key={row.kind} className="admin-af-card rounded-3xl px-5 py-3 text-sm">
-                  {row.kind} · parcours {row.router}/{row.total} · moteur {row.engine}/{row.total}
+                  {simulationCategoryLabel(row.kind)} · parcours {row.router}/{row.total} · score {row.engine}/{row.total}
                 </li>
               ))}
             </ul>
@@ -113,7 +114,7 @@ export default async function ReservationSimulationPage({
               {summary.worst.map((row) => (
                 <li key={`${row.reference}-${row.kind}-${row.clientText}`} className="admin-af-card rounded-3xl px-5 py-4 text-sm">
                   <p className="font-semibold">
-                    {row.reference} · {row.kind}
+                    {row.reference} · {simulationCategoryLabel(row.kind)}
                   </p>
                   <p className="mt-1">{row.clientText}</p>
                   <p className="mt-2 text-muted">

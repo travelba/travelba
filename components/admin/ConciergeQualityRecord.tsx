@@ -32,7 +32,7 @@ export function ConciergeQualityRecord() {
       <button type="button" className="admin-af-btn rounded-full px-4 py-2 text-sm" disabled={busy} onClick={() => void record()}>
         {busy ? "Passage en cours…" : "Enregistrer un passage"}
       </button>
-      <p className="text-sm text-muted">Le routeur répond aux dossiers fictifs. Aucun message ne part, aucun client n’est lu.</p>
+      <p className="text-sm text-muted">L’assistant répond aux dossiers fictifs. Aucun message ne part, aucun client n’est lu.</p>
       {note ? <p className="text-sm">{note}</p> : null}
     </div>
   );

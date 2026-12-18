@@ -48,6 +48,10 @@ const MOVE: [string, string][] = [
   ["crm_pliant_transactions", "customer_id"],
   ["crm_pliant_cards", "customer_id"],
   ["crm_customers", "billing_parent_id"],
+  ["crm_sepa_schedules", "customer_id"],
+  ["crm_grouped_invoices", "customer_id"],
+  ["crm_mb3m_parties", "customer_id"],
+  ["crm_mb3m_account_invoices", "customer_id"],
 ];
 
 function numberKey(value: string | null | undefined) {

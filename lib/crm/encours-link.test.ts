@@ -34,6 +34,7 @@ test("accueil agence : les encours négatifs ouvrent les clients débiteurs", ()
 test("fiche client : la carte Encours ouvre le grand livre du client", () => {
   const src = source("app/admin/clients/[id]/page.tsx");
   assert.match(src, /\? "Crédit" : "Encours"/);
-  assert.match(src, />\s*Transactions\s*</);
+  assert.match(src, /Finances \/ Solde/);
+  assert.match(src, /onglet=finances/);
   assert.match(src, /href=\{clientLedgerAdminHref\(c\.id\)\}/);
 });

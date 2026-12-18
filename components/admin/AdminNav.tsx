@@ -183,7 +183,7 @@ export function AdminNav({
 
   return (
     <>
-      <header className="sticky top-0 z-50 w-full max-w-full overflow-x-clip bg-[var(--admin-navy)] pt-[env(safe-area-inset-top)] text-white lg:hidden">
+      <header className="admin-chrome sticky top-0 z-50 w-full max-w-full overflow-x-clip bg-[var(--admin-navy)] pt-[env(safe-area-inset-top)] text-white lg:hidden">
         <div className="flex h-14 items-center justify-between gap-2 px-3">
           <div className="flex min-w-0 items-center gap-2">
             <Link href={home} aria-label={partner ? "Little Emperors" : ratehawkCert ? "Ratehawk" : "Accueil"} className="shrink-0">
@@ -230,7 +230,7 @@ export function AdminNav({
       ) : null}
       <aside
         aria-label={partner ? "Little Emperors" : ratehawkCert ? "Ratehawk" : "Barre latérale agence"}
-        className="z-50 hidden w-72 flex-col bg-[var(--admin-navy)] px-5 py-6 text-white lg:fixed lg:left-0 lg:top-0 lg:flex lg:h-full lg:shrink-0"
+        className="admin-chrome z-50 hidden w-72 flex-col bg-[var(--admin-navy)] px-5 py-6 text-white lg:fixed lg:left-0 lg:top-0 lg:flex lg:h-full lg:shrink-0"
       >
         <Link href={home} className="flex items-center gap-3 px-1">
           <AgencyLogo className="h-10 w-10" />
@@ -277,10 +277,10 @@ export function AdminNav({
         </div>
       </aside>
 
-      <div className="lg:pl-72">
+      <div className="admin-shell lg:pl-72">
         <div className="flex min-w-0 items-stretch">
           <div className="min-w-0 flex-1">
-            <header className="sticky top-0 z-40 hidden h-20 items-center justify-between border-b border-[var(--border)] bg-[rgba(250,249,246,0.9)] px-8 shadow-[0_1px_8px_rgba(11,25,44,0.04)] backdrop-blur-xl lg:flex">
+            <header className="admin-chrome sticky top-0 z-40 hidden h-20 items-center justify-between border-b border-[var(--border)] bg-[rgba(250,249,246,0.9)] px-8 shadow-[0_1px_8px_rgba(11,25,44,0.04)] backdrop-blur-xl lg:flex">
               {partner ? (
                 <p className="font-display text-lg font-bold text-[var(--admin-navy)]">Little Emperors</p>
               ) : ratehawkCert ? (
@@ -302,16 +302,21 @@ export function AdminNav({
               {children}
             </main>
           </div>
-          {narrow ? null : dockPromise ? (
-            <Suspense fallback={null}>
-              <LiveDock promise={dockPromise} />
-            </Suspense>
-          ) : (
-            <WhatsappDock threads={whatsappThreads} templates={whatsappTemplates} previewBlocked={whatsappPreview} />
+          {narrow ? null : (
+            <div className="admin-chrome">
+              {dockPromise ? (
+                <Suspense fallback={null}>
+                  <LiveDock promise={dockPromise} />
+                </Suspense>
+              ) : (
+                <WhatsappDock threads={whatsappThreads} templates={whatsappTemplates} previewBlocked={whatsappPreview} />
+              )}
+            </div>
           )}
         </div>
       </div>
       {narrow ? null : (
+        <div className="admin-chrome">
         <Suspense fallback={<MobileTabBar pathname={pathname} counts={EMPTY_NAV_COUNTS} />}>
           {countsPromise ? (
             <LiveTabs pathname={pathname} promise={countsPromise} />
@@ -319,6 +324,7 @@ export function AdminNav({
             <MobileTabBar pathname={pathname} counts={counts} />
           )}
         </Suspense>
+        </div>
       )}
       {narrow ? null : <HotelReplyToasts />}
       <ActionNoticeHost />

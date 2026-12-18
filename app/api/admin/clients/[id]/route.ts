@@ -9,6 +9,7 @@ import { CUSTOMER_EMAIL_COPY, otherCustomerEmailBlock } from "@/lib/crm/customer
 import { customerPatchFromBody } from "@/lib/crm/customer-patch";
 import { mirrorSpouseBilling, patchTouchesSpouseBilling } from "@/lib/crm/spouse-billing";
 import { customerDeleteConfirmed, DELETE_CUSTOMER_CONFIRM_ERROR } from "@/lib/crm/delete-confirm";
+import { customerDeleteBlockReason } from "@/lib/crm/customer-delete-guard";
 import { CustomerDeleteError, deleteCustomerById } from "@/lib/crm/delete-customer";
 import { customerFullName } from "@/lib/crm/types";
 import { createServiceClient } from "@/lib/supabase/admin";
@@ -174,6 +175,18 @@ export async function DELETE(request: Request, ctx: Ctx) {
   if (!customerDeleteConfirmed(body?.confirm, customerFullName(customer))) {
     return jsonError(DELETE_CUSTOMER_CONFIRM_ERROR, 400);
   }
+  const admin = createServiceClient();
+  const [owned, billed, movements] = await Promise.all([
+    admin.from("crm_bookings").select("id", { count: "exact", head: true }).eq("customer_id", id),
+    admin.from("crm_bookings").select("id", { count: "exact", head: true }).eq("billing_customer_id", id).neq("customer_id", id),
+    admin.from("crm_transactions").select("id", { count: "exact", head: true }).eq("customer_id", id),
+  ]);
+  if (owned.error || billed.error || movements.error) return jsonError("Suppression impossible", 500);
+  const blocked = customerDeleteBlockReason({
+    bookings: (owned.count || 0) + (billed.count || 0),
+    movements: movements.count || 0,
+  });
+  if (blocked) return jsonError(blocked, 409);
   try {
     const result = await deleteCustomerById(id);
     return NextResponse.json(result);

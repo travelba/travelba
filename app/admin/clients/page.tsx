@@ -1,23 +1,26 @@
 import { NewCustomerForm } from "@/components/admin/NewCustomerForm";
 import { ClientsTable } from "@/components/admin/ClientsTable";
-import { ClientsFilters } from "@/components/admin/ClientsFilters";
 import { PageEyebrow, PageTitle } from "@/components/crm/ui";
-import Link from "next/link";
 import { redirect } from "next/navigation";
 import { requireStaffPage } from "@/lib/crm/auth";
 import { customerFullName, DOC_TYPE_LABELS, type CrmBalance, type CrmTravelDocument } from "@/lib/crm/types";
-import { CUSTOMER_LIST_SELECT, CUSTOMER_NAME_SELECT, type CustomerListRow, type CustomerNameRow } from "@/lib/crm/customer-search";
+import { CUSTOMER_LIST_SELECT, type CustomerListRow } from "@/lib/crm/customer-search";
 import { customerSearchBlob, sortByDirectoryRank } from "@/lib/crm/directory-search";
 import { loadCustomerDirectory, type DirectoryDb } from "@/lib/crm/directory-query";
-import { formatDateFr, isoDateInDays } from "@/lib/crm/money";
+import { isoDateInDays } from "@/lib/crm/money";
 import { identityHolderLabel, loadIdentityDeadlines } from "@/lib/crm/identity-deadlines";
+import { greetingGivenName } from "@/lib/crm/identity";
+import { loadShapedClients } from "@/lib/crm/client-list-load";
+import type { PassportReminder } from "@/lib/crm/passport-reminder";
 import {
   ADMIN_PAGE_SIZE,
+  clientSortParam,
   firstParam,
   listHref,
   pageOverflow,
   pageRange,
   parseClientFilter,
+  parseClientSort,
   parsePage,
   type SearchParamValue,
 } from "@/lib/crm/admin-list";
@@ -42,8 +45,9 @@ export default async function AdminClientsPage({
   const q = (firstParam(params.q) || "").trim();
   const page = parsePage(params.page);
   const filter = parseClientFilter(params.filtre);
+  const sort = parseClientSort(params.tri);
   // Ancien lien `?pieces=echeance` : la même vue, en filtre de la liste.
-  if (firstParam(params.pieces) === "echeance") redirect(listHref("/admin/clients", { q: q || null, filtre: "echeance" }));
+  if (firstParam(params.pieces) === "echeance") redirect(listHref("/admin/clients", { q: q || null, filtre: "echeance", tri: clientSortParam(sort) }));
   const { supabase } = await requireStaffPage();
   console.time("[clients] vague 1");
   if (filter === "echeance") {
@@ -54,9 +58,31 @@ export default async function AdminClientsPage({
     const expired = deadlines.expired as CrmTravelDocument[];
     const ownerIds = [...new Set(listed.map((doc) => doc.customer_id).filter(Boolean))];
     const { data: owners } = ownerIds.length
-      ? await supabase.from("crm_customers").select(CUSTOMER_NAME_SELECT).in("id", ownerIds)
-      : { data: [] as CustomerNameRow[] };
-    const ownerById = new Map(((owners || []) as CustomerNameRow[]).map((row) => [row.id, row]));
+      ? await supabase.from("crm_customers").select("id, first_name, last_name, email, phone").in("id", ownerIds)
+      : { data: [] as { id: string; first_name: string | null; last_name: string | null; email: string | null; phone: string | null }[] };
+    const ownerById = new Map(
+      ((owners || []) as { id: string; first_name: string | null; last_name: string | null; email: string | null; phone: string | null }[]).map(
+        (row) => [row.id, row]
+      )
+    );
+    const reminder = (doc: CrmTravelDocument, expired: boolean): PassportReminder => {
+      const owner = ownerById.get(doc.customer_id);
+      return {
+        id: doc.id,
+        customerId: doc.customer_id,
+        piece: DOC_TYPE_LABELS[doc.doc_type] || doc.doc_type,
+        holder: identityHolderLabel(doc, owner ? customerFullName({ first_name: owner.first_name || "", last_name: owner.last_name || "" }) : ""),
+        firstName: greetingGivenName(owner?.first_name) || greetingGivenName(doc.first_name) || "",
+        expiresOn: doc.expires_on || "",
+        phone: owner?.phone || null,
+        email: owner?.email || null,
+        expired,
+      };
+    };
+    const reminders = [
+      ...expired.map((doc) => reminder(doc, true)),
+      ...upcoming.map((doc) => reminder(doc, false)),
+    ];
     console.timeEnd("[clients] vague 1");
     return (
       <div>
@@ -65,55 +91,31 @@ export default async function AdminClientsPage({
           title="Clients"
           subtitle="Pièces à échéance : déjà expirées, puis celles qui expirent dans les 90 jours. Le nom ouvre la fiche."
         />
-        <div className="mt-6">
-          <ClientsFilters q="" filtre={filter} revision="echeance" />
-        </div>
-        <section className="admin-af-card mt-4 overflow-hidden rounded-2xl">
-          <ul className="divide-y divide-border text-sm">
-            <li className="bg-[var(--admin-sky)]/50 px-5 py-2 font-label text-[10px] font-bold uppercase tracking-[0.12em] text-muted">
-              Déjà expirées
-            </li>
-            {expired.map((doc) => {
-              const owner = ownerById.get(doc.customer_id);
-              const holder = identityHolderLabel(doc, owner ? customerFullName(owner) : "");
-              return (
-                <li key={doc.id} className="flex items-center justify-between gap-3 px-5 py-3">
-                  <Link href={`/admin/clients/${doc.customer_id}`} prefetch={false} className="font-semibold text-[var(--admin-navy)]">
-                    {DOC_TYPE_LABELS[doc.doc_type] || doc.doc_type} · {holder}
-                  </Link>
-                  <span className="font-semibold text-[var(--admin-red)]">{formatDateFr(doc.expires_on)}</span>
-                </li>
-              );
-            })}
-            {!expired.length ? <li className="px-5 py-4 text-muted">Aucune pièce déjà expirée.</li> : null}
-            <li className="bg-[var(--admin-sky)]/50 px-5 py-2 font-label text-[10px] font-bold uppercase tracking-[0.12em] text-muted">
-              Dans les 90 jours
-            </li>
-            {upcoming.map((doc) => {
-              const owner = ownerById.get(doc.customer_id);
-              const holder = identityHolderLabel(doc, owner ? customerFullName(owner) : "");
-              return (
-                <li key={doc.id} className="flex items-center justify-between gap-3 px-5 py-3">
-                  <Link href={`/admin/clients/${doc.customer_id}`} prefetch={false} className="font-semibold text-[var(--admin-navy)]">
-                    {DOC_TYPE_LABELS[doc.doc_type] || doc.doc_type} · {holder}
-                  </Link>
-                  <span className="font-semibold text-[var(--admin-red)]">{formatDateFr(doc.expires_on)}</span>
-                </li>
-              );
-            })}
-            {!upcoming.length ? <li className="px-5 py-4 text-muted">Aucune pièce dans les 90 jours.</li> : null}
-          </ul>
-        </section>
+        <ClientsTable customers={[]} balances={[]} query={q} filter={filter} sort={sort} reminders={reminders} />
       </div>
     );
   }
 
   const debtorIds = filter === "debiteur" ? await loadDebtorIds(supabase) : null;
   const { from, to } = pageRange(page);
+  const needsShape = filter === "whatsapp" || filter === "sans_dossier" || sort !== "nom";
   let rows: CustomerListRow[] = [];
   let count: number | null = null;
   let customersError: { code?: string; message?: string } | null = null;
-  if (q && !debtorIds) {
+  let shapedBalances: CrmBalance[] | null = null;
+  if (needsShape) {
+    try {
+      const shaped = await loadShapedClients(supabase, { q, filter, sort });
+      count = shaped.rows.length;
+      rows = shaped.rows.slice(from, to + 1);
+      const shown = new Set(rows.map((row) => row.id));
+      shapedBalances = shaped.balances.filter((row) => shown.has(row.customer_id)) as CrmBalance[];
+    } catch (error) {
+      customersError = error as { code?: string; message?: string };
+      count = 0;
+      rows = [];
+    }
+  } else if (q && !debtorIds) {
     let indexed: { rows: CustomerListRow[]; count: number } | null = null;
     try {
       indexed = await loadCustomerDirectory<CustomerListRow>(supabase as unknown as DirectoryDb, {
@@ -134,7 +136,7 @@ export default async function AdminClientsPage({
       count = indexed.count;
     }
   }
-  if (q && !rows.length && count == null && !customersError) {
+  if (!needsShape && q && !rows.length && count == null && !customersError) {
     const [listed, companies, companions] = await Promise.all([
       supabase.from("crm_customers").select(`${CUSTOMER_LIST_SELECT}, phone_secondary`).limit(2000),
       supabase.from("crm_billing_companies").select("customer_id, company_name").limit(2000),
@@ -178,7 +180,7 @@ export default async function AdminClientsPage({
     );
     count = ranked.length;
     rows = ranked.slice(from, to + 1);
-  } else if (!q) {
+  } else if (!needsShape && !q) {
     let query = supabase.from("crm_customers").select(CUSTOMER_LIST_SELECT, { count: "exact" });
     if (filter === "veille") query = query.eq("on_hold", true);
     if (debtorIds) query = debtorIds.length ? query.in("id", debtorIds) : query.in("id", ["00000000-0000-4000-8000-000000000000"]);
@@ -195,8 +197,10 @@ export default async function AdminClientsPage({
     console.error("[admin/clients]", customersError.code ?? "?", customersError.message ?? "");
   }
   const lastPage = pageOverflow(page, count);
-  if (lastPage != null) redirect(listHref("/admin/clients", { q, filtre: filter }, lastPage));
-  const { data: balances } = rows.length
+  if (lastPage != null) redirect(listHref("/admin/clients", { q, filtre: filter, tri: clientSortParam(sort) }, lastPage));
+  const { data: balances } = shapedBalances
+    ? { data: shapedBalances }
+    : rows.length
     ? await supabase
         .from("crm_customer_balances")
         .select("customer_id, balance, currency")
@@ -215,7 +219,11 @@ export default async function AdminClientsPage({
         subtitle={
           filter === "debiteur"
             ? "Solde débiteur : fiches dont au moins un compte est négatif. Le nom ouvre la fiche."
-            : "Fiches, invitation du titulaire, encours. Sans téléphone, le client le renseigne dans Vous au premier accès."
+            : filter === "whatsapp"
+              ? "WhatsApp actif : le client a accepté les messages et n’a pas demandé Stop."
+              : filter === "sans_dossier"
+                ? "Fiches qui n’ont encore aucun dossier."
+                : "Fiches, invitation du titulaire, encours. Sans téléphone, le client le renseigne dans Vous au premier accès."
         }
       />
       <div className="mt-6">
@@ -231,6 +239,7 @@ export default async function AdminClientsPage({
         balances={(balances || []) as CrmBalance[]}
         query={q}
         filter={filter}
+        sort={sort}
         page={page}
         pageSize={ADMIN_PAGE_SIZE}
         total={count ?? rows.length}
