@@ -1,6 +1,7 @@
 import "server-only";
 
 import type { SupabaseClient } from "@supabase/supabase-js";
+import { readAllPages } from "@/lib/crm/postgrest-page";
 import { createEntryLink, entryButtonSuffix, entryCodeFromLink } from "./entry-link";
 import { countryForIata } from "./airports";
 import { countryName } from "./countries";
@@ -299,34 +300,56 @@ export async function runFlightWatch(
 
   const from = new Date(now.getTime() - 18 * 60 * 60 * 1000).toISOString();
   const to = new Date(now.getTime() + 31 * 24 * 60 * 60 * 1000).toISOString();
-  const { data: rows, error } = await admin
-    .from("crm_booking_items")
-    .select("id, booking_id, kind, start_at, end_at, details, source_document_id")
-    .eq("kind", "flight")
-    .gte("start_at", from)
-    .lte("start_at", to);
-  if (error) {
-    quiet(error);
+  const listed = await readAllPages<ItemRow>((start, end) =>
+    admin
+      .from("crm_booking_items")
+      .select("id, booking_id, kind, start_at, end_at, details, source_document_id")
+      .eq("kind", "flight")
+      .gte("start_at", from)
+      .lte("start_at", to)
+      .order("id")
+      .range(start, end)
+  );
+  if (listed.error) {
+    quiet(new Error(listed.error));
     return { ok: false as const, reason: "items", calls: 0, updated: 0, notified: 0 };
   }
-  const items = (rows || []) as ItemRow[];
+  const items = listed.rows;
   const bookingIds = [...new Set(items.map((item) => item.booking_id))];
   const bookings = new Map<string, BookingRow>();
-  if (bookingIds.length) {
-    const { data } = await admin
-      .from("crm_bookings")
-      .select("id, status, reference, visible_to_client, customer_id, archived_at, end_date")
-      .in("id", bookingIds);
-    for (const row of (data || []) as BookingRow[]) bookings.set(row.id, row);
+  for (let index = 0; index < bookingIds.length; index += 80) {
+    const slice = bookingIds.slice(index, index + 80);
+    const page = await readAllPages<BookingRow>((start, end) =>
+      admin
+        .from("crm_bookings")
+        .select("id, status, reference, visible_to_client, customer_id, archived_at, end_date")
+        .in("id", slice)
+        .order("id")
+        .range(start, end)
+    );
+    if (page.error) {
+      quiet(new Error(page.error));
+      return { ok: false as const, reason: "items", calls: 0, updated: 0, notified: 0 };
+    }
+    for (const row of page.rows) bookings.set(row.id, row);
   }
-  const customerIds = [...new Set([...bookings.values()].map((row) => row.customer_id))];
+  const customerIds = [...new Set([...bookings.values()].map((row) => row.customer_id).filter((id): id is string => Boolean(id)))];
   const customers = new Map<string, CustomerRow>();
-  if (customerIds.length) {
-    const { data } = await admin
-      .from("crm_customers")
-      .select("id, email, phone, whatsapp_opt_in_at, whatsapp_opt_out_at")
-      .in("id", customerIds);
-    for (const row of (data || []) as CustomerRow[]) customers.set(row.id, row);
+  for (let index = 0; index < customerIds.length; index += 80) {
+    const slice = customerIds.slice(index, index + 80);
+    const page = await readAllPages<CustomerRow>((start, end) =>
+      admin
+        .from("crm_customers")
+        .select("id, email, phone, whatsapp_opt_in_at, whatsapp_opt_out_at")
+        .in("id", slice)
+        .order("id")
+        .range(start, end)
+    );
+    if (page.error) {
+      quiet(new Error(page.error));
+      return { ok: false as const, reason: "items", calls: 0, updated: 0, notified: 0 };
+    }
+    for (const row of page.rows) customers.set(row.id, row);
   }
 
   const today = stayToday(now);

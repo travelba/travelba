@@ -57,15 +57,18 @@ export async function PATCH(request: Request, ctx: Ctx) {
   if (!current) return jsonError("Client introuvable", 404);
 
   if ("email" in patch) {
-    const email = String(patch.email || "");
+    const email = typeof patch.email === "string" ? patch.email.trim() : "";
+    if (!email) patch.email = null;
     const admin = createServiceClient();
-    const { data: matches } = await admin.from("crm_customers").select("id").eq("email", email);
-    const taken = otherCustomerEmailBlock({
-      customerId: id,
-      matches: (matches || []) as { id: string }[],
-    });
-    if (taken) return jsonError(taken);
-    if (current.auth_user_id && current.email !== email) {
+    if (email) {
+      const { data: matches } = await admin.from("crm_customers").select("id").eq("email", email);
+      const taken = otherCustomerEmailBlock({
+        customerId: id,
+        matches: (matches || []) as { id: string }[],
+      });
+      if (taken) return jsonError(taken);
+    }
+    if (email && current.auth_user_id && current.email !== email) {
       const { error: authError } = await admin.auth.admin.updateUserById(current.auth_user_id, {
         email,
         email_confirm: true,

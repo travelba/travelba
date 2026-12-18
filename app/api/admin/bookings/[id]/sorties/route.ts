@@ -1,7 +1,7 @@
 import { NextResponse } from "next/server";
 import { jsonError, requireStaff } from "@/lib/crm/auth";
 import { TRIP_PROPOSAL_WAIT_MS, type OutgoingLine } from "@/lib/crm/trip-costs";
-import { loadOutgoingQueue } from "@/lib/crm/trip-costs-db";
+import { loadOutgoingQueue, OutgoingQueueTimeout } from "@/lib/crm/trip-costs-db";
 import { createServiceClient } from "@/lib/supabase/admin";
 
 export const runtime = "nodejs";
@@ -21,14 +21,15 @@ export async function GET(_request: Request, ctx: Ctx) {
   if (!BOOKING_ID.test(id)) return jsonError("Dossier introuvable.", 404);
 
   const result = await Promise.race([
-    loadOutgoingQueue({ bookingId: id }, createServiceClient())
+    loadOutgoingQueue({ bookingId: id, deadline: Date.now() + 8_000 }, createServiceClient())
       .then((proposed) => ({ ok: true as const, proposed }))
       .catch((error: unknown) => {
-        console.error("[sorties]", error instanceof Error ? error.message : error);
-        return { ok: false as const, expired: false };
+        const expired = error instanceof OutgoingQueueTimeout;
+        if (!expired) console.error("[sorties]", error instanceof Error ? error.message : error);
+        return { ok: false as const, expired };
       }),
     new Promise<{ ok: false; expired: true }>((resolve) => {
-      setTimeout(() => resolve({ ok: false, expired: true }), TRIP_PROPOSAL_WAIT_MS);
+      setTimeout(() => resolve({ ok: false, expired: true }), Math.min(TRIP_PROPOSAL_WAIT_MS, 12_000));
     }),
   ]);
   if (!result.ok) {

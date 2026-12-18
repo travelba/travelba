@@ -1,5 +1,6 @@
 import "server-only";
 
+import { readAllPages } from "@/lib/crm/postgrest-page";
 import { hotelCardBookingStatus } from "./dossier-status";
 import { pliantCardCaption, pliantCardNomination, pliantDesignation } from "./eta-il-fee";
 import { gmailConfigured, searchInbox } from "./gmail";
@@ -787,25 +788,36 @@ export async function runHotelArrivals(admin: Admin, deps: ArrivalDeps = {}, onl
   const parisToday = parisIsoDate(now);
   const fetchImpl = deps.fetchImpl || fetch;
   if (!deps.auto) deps.auto = await loadHotelAutoSettings(admin);
-  const { data: openRows } = await admin.from("crm_hotel_arrivals").select("*").neq("status", "closed");
-  const open = (openRows || []) as CrmHotelArrival[];
   const windowStart = addIsoDays(parisToday, -8);
   const windowEnd = addIsoDays(parisToday, 45);
-  const { data: upcoming } = await admin
-    .from("crm_booking_items")
-    .select("*, booking:crm_bookings!inner(id, status, currency, reference, customer_id, end_date)")
-    .eq("kind", "hotel")
-    .gte("start_at", windowStart)
-    .lte("start_at", `${windowEnd}T23:59:59.999Z`);
+  const itemSelect = "*, booking:crm_bookings!inner(id, status, currency, reference, customer_id, end_date)";
+  const [openPage, upcomingPage] = await Promise.all([
+    readAllPages<CrmHotelArrival>((from, to) =>
+      admin.from("crm_hotel_arrivals").select("*").neq("status", "closed").order("id").range(from, to)
+    ),
+    readAllPages<ItemRow>((from, to) =>
+      admin
+        .from("crm_booking_items")
+        .select(itemSelect)
+        .eq("kind", "hotel")
+        .gte("start_at", windowStart)
+        .lte("start_at", `${windowEnd}T23:59:59.999Z`)
+        .order("id")
+        .range(from, to)
+    ),
+  ]);
+  if (openPage.error || upcomingPage.error) throw new Error(openPage.error || upcomingPage.error || "lecture");
+  const open = openPage.rows;
   const items = new Map<string, ItemRow>();
-  for (const row of (upcoming || []) as ItemRow[]) items.set(row.id, row);
+  for (const row of upcomingPage.rows) items.set(row.id, row);
   const missing = open.map((row) => row.booking_item_id).filter((id) => !items.has(id));
-  if (missing.length) {
-    const { data: extra } = await admin
-      .from("crm_booking_items")
-      .select("*, booking:crm_bookings!inner(id, status, currency, reference, customer_id, end_date)")
-      .in("id", missing);
-    for (const row of (extra || []) as ItemRow[]) items.set(row.id, row);
+  for (let index = 0; index < missing.length; index += 80) {
+    const slice = missing.slice(index, index + 80);
+    const extra = await readAllPages<ItemRow>((from, to) =>
+      admin.from("crm_booking_items").select(itemSelect).in("id", slice).order("id").range(from, to)
+    );
+    if (extra.error) throw new Error(extra.error);
+    for (const row of extra.rows) items.set(row.id, row);
   }
   const arrivals = new Map(open.map((row) => [row.booking_item_id, row]));
   for (const item of items.values()) {

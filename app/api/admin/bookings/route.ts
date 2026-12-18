@@ -4,17 +4,22 @@ import { dbError, jsonError, jsonIssues, requireStaff } from "@/lib/crm/auth";
 import { collectManualCreateIssues } from "@/lib/crm/booking-issues";
 import { createStaffBooking, StaffWriteError } from "@/lib/crm/booking-create";
 import { stampBookingCreator } from "@/lib/crm/dossier-responsables";
+import { readAllPages } from "@/lib/crm/postgrest-page";
 import { createServiceClient } from "@/lib/supabase/admin";
 
 export async function GET() {
   const auth = await requireStaff();
   if (auth instanceof NextResponse) return auth;
-  const { data, error } = await auth.supabase
-    .from("crm_bookings")
-    .select("*")
-    .order("start_date", { ascending: false, nullsFirst: false });
-  if (error) return dbError(error, 500);
-  return NextResponse.json({ bookings: data });
+  const listed = await readAllPages<Record<string, unknown>>((from, to) =>
+    auth.supabase
+      .from("crm_bookings")
+      .select("*")
+      .order("start_date", { ascending: false, nullsFirst: false })
+      .order("id")
+      .range(from, to)
+  );
+  if (listed.error) return dbError({ message: listed.error }, 500);
+  return NextResponse.json({ bookings: listed.rows });
 }
 
 export async function POST(request: Request) {

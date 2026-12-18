@@ -362,7 +362,12 @@ async function upsertContent(supabase: SupabaseClient, rows: Record<string, unkn
 }
 
 /** Complète les hôtels sans nom public ou sans adresse, avant de les montrer. Vingt au plus. */
-export async function fillThinHotelFacts(hids: number[], config = requireConfig(), supabase = ratehawkDb()) {
+export async function fillThinHotelFacts(
+  hids: number[],
+  config = requireConfig(),
+  supabase = ratehawkDb(),
+  timeoutMs = 60_000
+) {
   const unique = [...new Set(hids.filter((hid) => Number.isInteger(hid) && hid > 0))].slice(0, 20);
   if (!unique.length) return;
   try {
@@ -376,7 +381,7 @@ export async function fillThinHotelFacts(hids: number[], config = requireConfig(
     });
     for (let offset = 0; offset < missing.length; offset += CONTENT_CHUNK) {
       const slice = missing.slice(offset, offset + CONTENT_CHUNK);
-      const call = await etgPost("/api/content/v1/hotel_content_by_ids/", { hids: slice, language: config.language }, 60_000, null, config);
+      const call = await etgPost("/api/content/v1/hotel_content_by_ids/", { hids: slice, language: config.language }, timeoutMs, null, config);
       const rows = hotelsOf(call.data)
         .map((hotel) => hotelRecord(hotel as Record<string, unknown>, config.language))
         .filter((row): row is NonNullable<typeof row> => Boolean(row));

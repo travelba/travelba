@@ -6,6 +6,8 @@ export type ReglementCheck = {
   id: "payer" | "prices" | "ledger" | "costs" | "invoice";
   label: string;
   state: ReglementCheckState;
+  /** La recherche des paiements peut être relancée. */
+  retry?: boolean;
 };
 
 export type ReglementChecklistInput = {
@@ -75,7 +77,7 @@ export function reglementChecklist(input: ReglementChecklistInput): ReglementChe
   if (input.costsSearch === "pending") {
     checks.push({ id: "costs", label: "Recherche des paiements à rattacher…", state: "info" });
   } else if (input.costsSearch === "failed") {
-    checks.push({ id: "costs", label: "Recherche des paiements interrompue", state: "info" });
+    checks.push({ id: "costs", label: "Recherche des paiements interrompue", state: "info", retry: true });
   } else {
     checks.push(
       input.costsToPoint > 0

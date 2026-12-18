@@ -16,6 +16,8 @@ import {
   rematchStoredEmailIngest,
 } from "@/lib/crm/email-ingest";
 import { gmailConfigured } from "@/lib/crm/gmail";
+import { gmailRetryAfter, isGmailRateLimit } from "@/lib/crm/gmail-rate";
+import { gmailCoolingDown, rememberGmailCooldown } from "@/lib/crm/gmail-rate-store";
 import { refreshStaleHotelThreads } from "@/lib/crm/hotel-desk-run";
 import { createServiceClient } from "@/lib/supabase/admin";
 
@@ -39,81 +41,41 @@ export async function GET(request: Request) {
     return NextResponse.json({ skipped: true, reason: "ai_not_configured" });
   }
   try {
-    // Rattrapage (au cas où une notification push aurait été manquée), puis traitement.
-    let captured = 0;
-    try {
-      const catchUp = await catchUpGmailHistory();
-      captured = catchUp.captured;
-    } catch (err) {
-      console.error(
-        "[cron/gmail-ingest] catchup",
-        err instanceof Error ? err.message : err
-      );
+    // Un 429 arrête les balayages Gmail suivants. Le traitement des mails déjà en base continue.
+    let rateLimited = await gmailCoolingDown();
+    if (rateLimited) console.error("[cron/gmail-ingest]", "délai Gmail");
+    async function gmail<T>(label: string, fallback: T, run: () => Promise<T>): Promise<T> {
+      if (rateLimited) return fallback;
+      try {
+        return await run();
+      } catch (err) {
+        if (isGmailRateLimit(err)) {
+          rateLimited = true;
+          await rememberGmailCooldown(gmailRetryAfter(err));
+          console.error("[cron/gmail-ingest]", label, "limite Gmail");
+          return fallback;
+        }
+        console.error("[cron/gmail-ingest]", label, err instanceof Error ? err.message : err);
+        return fallback;
+      }
     }
-    let backfill = { captured: 0, scanned: 0 };
-    try {
-      backfill = await backfillBilletAvionMessages();
-    } catch (err) {
-      console.error(
-        "[cron/gmail-ingest] billet-avion",
-        err instanceof Error ? err.message : err
-      );
-    }
-    let cancellationBackfill = { captured: 0, scanned: 0 };
-    try {
-      cancellationBackfill = await backfillBookingCancellationMessages();
-    } catch (err) {
-      console.error(
-        "[cron/gmail-ingest] booking-cancellation",
-        err instanceof Error ? err.message : err
-      );
-    }
-    let crmBackfill = { captured: 0, scanned: 0 };
-    try {
-      crmBackfill = await backfillCrmMessages();
-    } catch (err) {
-      console.error(
-        "[cron/gmail-ingest] crm",
-        err instanceof Error ? err.message : err
-      );
-    }
-    let reservationsTbaBackfill = { captured: 0, scanned: 0 };
-    try {
-      reservationsTbaBackfill = await backfillReservationsTbaMessages();
-    } catch (err) {
-      console.error(
-        "[cron/gmail-ingest] reservations-tba",
-        err instanceof Error ? err.message : err
-      );
-    }
-    let cdsgroupeBackfill = { captured: 0, scanned: 0 };
-    try {
-      cdsgroupeBackfill = await backfillCdsgroupeMessages();
-    } catch (err) {
-      console.error(
-        "[cron/gmail-ingest] cdsgroupe.com",
-        err instanceof Error ? err.message : err
-      );
-    }
-    const result = await processReceivedEmailIngest(10);
+    const emptyScan = { captured: 0, scanned: 0 };
+    const catchUp = await gmail("catchup", { captured: 0, historyId: "" }, () => catchUpGmailHistory());
+    const captured = catchUp.captured;
+    const backfill = await gmail("billet-avion", emptyScan, () => backfillBilletAvionMessages());
+    const cancellationBackfill = await gmail("booking-cancellation", emptyScan, () => backfillBookingCancellationMessages());
+    const crmBackfill = await gmail("crm", emptyScan, () => backfillCrmMessages());
+    const reservationsTbaBackfill = await gmail("reservations-tba", emptyScan, () => backfillReservationsTbaMessages());
+    const cdsgroupeBackfill = await gmail("cdsgroupe.com", emptyScan, () => backfillCdsgroupeMessages());
+    const result = await gmail("traitement", { scanned: 0, processed: 0, failed: 0 }, () => processReceivedEmailIngest(10));
     let reopened = { scanned: 0, reopened: 0 };
     try {
       reopened = await reopenDistinctPassengerTickets(20);
     } catch (err) {
       console.error("[cron/gmail-ingest] reopen", err instanceof Error ? err.message : err);
     }
-    let recent = { captured: 0, scanned: 0 };
-    try {
-      recent = await backfillRecentGmailMessages(30);
-    } catch (err) {
-      console.error("[cron/gmail-ingest] recent", err instanceof Error ? err.message : err);
-    }
-    let threads = { captured: 0, scanned: 0 };
-    try {
-      threads = await backfillSeenGmailThreads(8);
-    } catch (err) {
-      console.error("[cron/gmail-ingest] threads", err instanceof Error ? err.message : err);
-    }
+    const recent = await gmail("recent", emptyScan, () => backfillRecentGmailMessages(30));
+    const threads = await gmail("threads", emptyScan, () => backfillSeenGmailThreads(8));
     let rematch = { scanned: 0, rematched: 0, failed: 0 };
     try {
       rematch = await rematchStoredEmailIngest(8);
@@ -124,22 +86,12 @@ export async function GET(request: Request) {
       );
     }
     // Corps des mails de la file encore vides : relus ici, plus sur le GET de /admin/emails (A-26).
-    let bodies = { scanned: 0, filled: 0 };
-    try {
-      bodies = await backfillQueuedEmailBodies(20);
-    } catch (err) {
-      console.error(
-        "[cron/gmail-ingest] bodies",
-        err instanceof Error ? err.message : err
-      );
-    }
-    let hotelThreads = 0;
-    try {
-      hotelThreads = await refreshStaleHotelThreads(createServiceClient(), { limit: 6, budgetMs: 12000 });
-    } catch (err) {
-      console.error("[cron/gmail-ingest] hotel-threads", err instanceof Error ? err.message : err);
-    }
+    const bodies = await gmail("bodies", { scanned: 0, filled: 0, marked: 0 }, () => backfillQueuedEmailBodies(20));
+    const hotelThreads = await gmail("hotel-threads", 0, () =>
+      refreshStaleHotelThreads(createServiceClient(), { limit: 6, budgetMs: 12000 })
+    );
     return NextResponse.json({
+      rateLimited,
       captured,
       backfill,
       cancellationBackfill,

@@ -43,6 +43,7 @@ import {
   type TripCostRow,
   type TripCostSource,
 } from "./trip-costs";
+import { readAllPages } from "@/lib/crm/postgrest-page";
 import { createServiceClient } from "@/lib/supabase/admin";
 
 const COST_SELECT =
@@ -610,13 +611,29 @@ export async function setOutgoingOutsideTrip(
   await markSource(admin, source, sourceId, outside ? "ignored" : "unmatched");
 }
 
+export class OutgoingQueueTimeout extends Error {
+  constructor() {
+    super("délai");
+    this.name = "OutgoingQueueTimeout";
+  }
+}
+
 export type OutgoingQueueFilter = {
   bookingId?: string | null;
   source?: TripCostSource | null;
   from?: string | null;
   to?: string | null;
   limit?: number;
+  /** Horodatage epoch. Au-delà, la lecture s’arrête au lieu de bloquer l’écran. */
+  deadline?: number;
+  /** Budget en millisecondes, mesuré au début de la lecture. */
+  budgetMs?: number;
 };
+
+async function pace(deadline?: number) {
+  await Promise.resolve();
+  if (deadline != null && Date.now() > deadline) throw new OutgoingQueueTimeout();
+}
 
 type ItemRow = {
   id: string;
@@ -656,16 +673,18 @@ export async function loadCostTargets(admin: SupabaseClient, bookingId?: string 
     created_at: string | null;
   }[];
   if (!rows.length) return [];
-  const items = await chunked(
-    rows.map((row) => row.id),
-    async (slice) => {
-      const { data } = await admin
+  const items = await chunked(rows.map((row) => row.id), async (slice) => {
+    const page = await readAllPages<ItemRow>((from, to) =>
+      admin
         .from("crm_booking_items")
         .select("id, booking_id, kind, title, supplier, amount, details, lifecycle, start_at, end_at, confirmation_ref")
-        .in("booking_id", slice);
-      return (data || []) as ItemRow[];
-    }
-  );
+        .in("booking_id", slice)
+        .order("id")
+        .range(from, to)
+    );
+    if (page.error) throw new Error(page.error);
+    return page.rows;
+  });
   const byBooking = new Map<string, ItemRow[]>();
   for (const item of items) {
     const list = byBooking.get(item.booking_id) || [];
@@ -827,41 +846,44 @@ async function attachMatchHints(admin: SupabaseClient, bookings: CostTargetBooki
     }
   };
   try {
-    const people = await chunked(ids, async (slice) => {
-      const { data, error } = await admin.from("crm_booking_travelers").select("booking_id, first_name, last_name").in("booking_id", slice);
-      if (error) return [];
-      return (data || []) as { booking_id: string; first_name: string | null; last_name: string | null }[];
-    });
+    const [people, mails, threads] = await Promise.all([
+      chunked(ids, async (slice) => {
+        const page = await readAllPages<{ booking_id: string; first_name: string | null; last_name: string | null }>((from, to) =>
+          admin.from("crm_booking_travelers").select("booking_id, first_name, last_name").in("booking_id", slice).order("id").range(from, to)
+        );
+        return page.error ? [] : page.rows;
+      }),
+      chunked(ids, async (slice) => {
+        const { data, error } = await admin
+          .from("crm_email_ingest")
+          .select("created_booking_id, subject, extract")
+          .in("created_booking_id", slice)
+          .order("received_at", { ascending: false })
+          .limit(80);
+        if (error) return [];
+        return (data || []) as { created_booking_id: string | null; subject: string | null; extract: unknown }[];
+      }),
+      chunked(ids, async (slice) => {
+        const { data, error } = await admin
+          .from("crm_hotel_messages")
+          .select("booking_id, subject, reply_subject")
+          .in("booking_id", slice)
+          .limit(80);
+        if (error) return [];
+        return (data || []) as { booking_id: string; subject: string | null; reply_subject: string | null }[];
+      }),
+    ]);
     for (const row of people) {
       const list = travelers.get(row.booking_id) || [];
       list.push({ first: row.first_name, last: row.last_name });
       travelers.set(row.booking_id, list);
     }
-    const mails = await chunked(ids, async (slice) => {
-      const { data, error } = await admin
-        .from("crm_email_ingest")
-        .select("created_booking_id, subject, body_text, extract")
-        .in("created_booking_id", slice)
-        .order("received_at", { ascending: false })
-        .limit(200);
-      if (error) return [];
-      return (data || []) as { created_booking_id: string | null; subject: string | null; body_text: string | null; extract: unknown }[];
-    });
     for (const mail of mails) {
-      pushText(mail.created_booking_id, `${mail.subject || ""} ${mail.body_text || ""}`);
+      pushText(mail.created_booking_id, mail.subject || "");
       addHints(mail.created_booking_id, mail.extract);
     }
-    const threads = await chunked(ids, async (slice) => {
-      const { data, error } = await admin
-        .from("crm_hotel_messages")
-        .select("booking_id, subject, body, reply_subject, reply_body")
-        .in("booking_id", slice)
-        .limit(200);
-      if (error) return [];
-      return (data || []) as { booking_id: string; subject: string | null; body: string | null; reply_subject: string | null; reply_body: string | null }[];
-    });
     for (const thread of threads) {
-      pushText(thread.booking_id, `${thread.subject || ""} ${thread.body || ""} ${thread.reply_subject || ""} ${thread.reply_body || ""}`);
+      pushText(thread.booking_id, `${thread.subject || ""} ${thread.reply_subject || ""}`);
     }
   } catch {
     return bookings;
@@ -1110,7 +1132,10 @@ export async function loadOutgoingQueue(
   admin: SupabaseClient = createServiceClient()
 ): Promise<OutgoingLine[]> {
   const limit = filter.limit ?? 500;
+  const deadline = filter.deadline ?? (filter.budgetMs != null ? Date.now() + filter.budgetMs : undefined);
+  await pace(deadline);
   const targets = await loadCostTargets(admin, null);
+  await pace(deadline);
   const lines: OutgoingLine[] = [];
   const pendingIds = new Set<string>();
   let authorizationCovers = new Map<string, { debitId: string; note: string }>();
@@ -1159,6 +1184,7 @@ export async function loadOutgoingQueue(
       rows.map((row) => row.id)
     );
     for (const row of rows) {
+      await pace(deadline);
       const status = (row.status || "").toUpperCase();
       if (pliantStatusBlocksAttach(status)) continue;
       const settlement = pliantSpendSettlement(row);
@@ -1234,6 +1260,7 @@ export async function loadOutgoingQueue(
       revolutRows.map((row) => row.id)
     );
     for (const row of revolutRows) {
+      await pace(deadline);
       const line = revolutDebitLine(row);
       if (isFixedCostParty(line.party) || isFixedCostParty(row.counterparty_name)) continue;
       const draft = tripCostFromRevolut(row, null);

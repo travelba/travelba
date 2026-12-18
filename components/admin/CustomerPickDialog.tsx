@@ -26,6 +26,7 @@ export function CustomerPickDialog({
   pendingCompany = null,
   onSelectCompany,
   onClose,
+  onQueryChange,
 }: {
   open: boolean;
   customers: PickableCustomer[];
@@ -41,6 +42,8 @@ export function CustomerPickDialog({
   onCreate?: (query: string) => void;
   createLabel?: string;
   onClose: () => void;
+  /** Recherche côté serveur. Absent : le filtre reste sur la liste déjà chargée. */
+  onQueryChange?: (query: string) => void;
 }) {
   const titleId = useId();
   const inputRef = useRef<HTMLInputElement>(null);
@@ -56,6 +59,12 @@ export function CustomerPickDialog({
     setWasOpen(open);
     if (open) setQuery("");
   }
+
+  useEffect(() => {
+    if (!open || !onQueryChange) return;
+    const handle = window.setTimeout(() => onQueryChange(query), query.trim() ? 250 : 0);
+    return () => window.clearTimeout(handle);
+  }, [open, query, onQueryChange]);
 
   useEffect(() => {
     if (!open) return;

@@ -1302,11 +1302,11 @@ test("la synchro des fils lit le lot en un in, pas un select par dossier", () =>
   assert.match(stale, /loadHotelDeskSnapshot\(admin, ids\)/);
 });
 
-test("un 429 Gmail répond 429, pas 500", () => {
+test("un 429 Gmail accuse réception, Pub/Sub ne repart pas en boucle", () => {
   const route = readFileSync(join(process.cwd(), "app/api/webhooks/gmail/route.ts"), "utf8");
-  assert.match(route, /status: 429/);
-  assert.match(route, /Retry-After/);
-  const limited = route.slice(route.indexOf("status === 429"), route.indexOf("capture_failed"));
+  const limited = route.slice(route.indexOf("isGmailRateLimit"), route.indexOf("capture_failed"));
+  assert.match(limited, /status: 204/);
+  assert.equal(limited.includes("status: 429"), false);
   assert.equal(limited.includes("status: 500"), false);
 });
 

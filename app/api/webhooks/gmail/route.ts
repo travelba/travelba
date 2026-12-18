@@ -1,6 +1,8 @@
 import { NextResponse } from "next/server";
 import { decodeGmailPushBody } from "@/lib/crm/gmail-parse";
 import { gmailConfigured } from "@/lib/crm/gmail";
+import { isGmailRateLimit, gmailRetryAfter } from "@/lib/crm/gmail-rate";
+import { gmailCoolingDown, rememberGmailCooldown } from "@/lib/crm/gmail-rate-store";
 import { captureGmailHistory } from "@/lib/crm/email-ingest";
 import { productionOnlySecret } from "@/lib/crm/preview-secrets";
 import { secretEquals } from "@/lib/crm/secret-equals";
@@ -36,18 +38,19 @@ export async function POST(request: Request) {
     return new NextResponse(null, { status: 204 });
   }
 
+  if (await gmailCoolingDown()) {
+    return new NextResponse(null, { status: 204 });
+  }
+
   try {
     const { captured } = await captureGmailHistory(decoded.historyId);
     return NextResponse.json({ ok: true, captured });
   } catch (err) {
-    const status = err && typeof err === "object" && "status" in err ? Number((err as { status?: number }).status) : 0;
-    if (status === 429) {
-      const retryAfter =
-        err && typeof err === "object" && "retryAfter" in err ? (err as { retryAfter?: number | null }).retryAfter : null;
-      const headers: Record<string, string> = {};
-      if (retryAfter != null) headers["Retry-After"] = String(retryAfter);
+    if (isGmailRateLimit(err)) {
+      await rememberGmailCooldown(gmailRetryAfter(err));
       console.error("[webhooks/gmail]", "limite Gmail");
-      return NextResponse.json({ error: "gmail_rate_limit" }, { status: 429, headers });
+      // 204 : Pub/Sub n’enchaîne pas. Le cron reprend après le délai, depuis le curseur déjà stocké.
+      return new NextResponse(null, { status: 204 });
     }
     console.error("[webhooks/gmail]", err instanceof Error ? err.message : err);
     // 500 → Pub/Sub réessaiera la notification.

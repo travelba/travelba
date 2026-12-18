@@ -1,5 +1,6 @@
 import "server-only";
 import type { SupabaseClient } from "@supabase/supabase-js";
+import { isGmailRateLimit } from "@/lib/crm/gmail-rate";
 import { createServiceClient } from "@/lib/supabase/admin";
 import { resolveStoredMime } from "@/lib/crm/file-mime";
 import {
@@ -1261,6 +1262,7 @@ export async function processReceivedEmailIngest(limit = 10) {
       await processEmailIngestRow(row);
       processed += 1;
     } catch (err) {
+      if (isGmailRateLimit(err)) throw err;
       failed += 1;
       const message = err instanceof Error ? err.message : "Traitement impossible";
       await admin
