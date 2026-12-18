@@ -27,9 +27,8 @@ import {
 } from "@/lib/crm/visa-flow";
 import type { VisaCorridor } from "@/lib/crm/visa-fees";
 import { frenchPassportTrip } from "@/lib/crm/visa-trip";
-import { continueEtaIlRequest } from "@/lib/crm/eta-il-continue";
+import { scheduleEtaIlFill } from "@/lib/crm/eta-il-schedule";
 import { createServiceClient } from "@/lib/supabase/admin";
-import { after } from "next/server";
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
@@ -322,7 +321,7 @@ export async function lancerFormalite(args: Record<string, unknown>) {
   if (result.complement && result.fillIsrael && result.fillTravelerIds.length) {
     const bookingId = rows[0].id;
     const added = result.fillTravelerIds;
-    after(() => continueEtaIlRequest(bookingId, added));
+    scheduleEtaIlFill(bookingId, added);
   }
   return {
     lance: true,

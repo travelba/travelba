@@ -10,6 +10,7 @@ import { travelerDisplayName } from "@/lib/crm/trip-documents";
 import type { CrmBooking, CrmBookingItem, CrmBookingTraveler, CrmCompanion, CrmCustomer } from "@/lib/crm/types";
 import { formalityName } from "@/lib/crm/visa-flow";
 import type { VisaCorridor } from "@/lib/crm/visa-fees";
+import { ETA_IL_FILL_STALE_MS, etaIlFillRunnable } from "@/lib/crm/eta-il-fill";
 import {
   last4Reference,
   nextVisaFee,
@@ -21,7 +22,7 @@ import {
 } from "@/lib/crm/visa-traveler";
 
 export const VISA_TRAVELER_COLUMNS =
-  "traveler_id, customer_id, country, status, sent_at, decided_at, refusal_reason, relaunch_count, last_relaunch_at, relaunched_by, external_ref_last4";
+  "traveler_id, customer_id, country, status, sent_at, decided_at, refusal_reason, relaunch_count, last_relaunch_at, relaunched_by, external_ref_last4, updated_at";
 
 const VISA_TRAVELER_COLUMNS_FILL = `${VISA_TRAVELER_COLUMNS}, fill_state`;
 
@@ -42,6 +43,7 @@ export type VisaTravelerRow = {
   relaunched_by: string | null;
   external_ref_last4: string | null;
   fill_state?: string | null;
+  updated_at?: string | null;
 };
 
 export function missingVisaTravelerTable(error: { code?: string; message?: string } | null | undefined) {
@@ -145,6 +147,144 @@ export async function setTravelerFillState(
     return false;
   }
   return true;
+}
+
+/** Prend les voyageurs encore lançables. Un « en cours » récent ou un formulaire prêt n’est pas repris. */
+export async function claimEtaIlTravelers(
+  supabase: SupabaseClient,
+  bookingId: string,
+  travelerIds: string[],
+  nowMs = Date.now()
+) {
+  const ids = [...new Set(travelerIds.map((id) => id.trim()).filter(Boolean))];
+  if (!ids.length) return [] as string[];
+  const rows = await loadVisaTravelerRows(supabase, bookingId);
+  const known = rows.filter((row) => row.country === "IL" && ids.includes(row.traveler_id));
+  const runnable = etaIlFillRunnable(
+    known.map((row) => ({
+      travelerId: row.traveler_id,
+      fillState: row.fill_state || null,
+      updatedAt: row.updated_at || null,
+    })),
+    ids,
+    nowMs
+  );
+  if (!runnable.length) return [] as string[];
+  const present = new Set(known.map((row) => row.traveler_id));
+  const missing = runnable.filter((id) => !present.has(id));
+  const open = runnable.filter((id) => known.find((row) => row.traveler_id === id)?.fill_state !== "en_cours");
+  const stale = runnable.filter((id) => known.find((row) => row.traveler_id === id)?.fill_state === "en_cours");
+  const nowIso = new Date(nowMs).toISOString();
+  const staleBefore = new Date(nowMs - ETA_IL_FILL_STALE_MS).toISOString();
+  const claimed = new Set<string>(missing);
+
+  const take = (data: { traveler_id: string }[] | null) => {
+    for (const row of data || []) claimed.add(row.traveler_id);
+  };
+  const giveUp = (error: { code?: string; message?: string } | null) =>
+    Boolean(error && (missingVisaFillColumn(error) || missingVisaTravelerTable(error)));
+
+  if (open.length) {
+    const { data, error } = await supabase
+      .from("crm_visa_traveler_status")
+      .update({ fill_state: "en_cours", updated_at: nowIso })
+      .eq("booking_id", bookingId)
+      .eq("country", "IL")
+      .in("traveler_id", open)
+      .or("fill_state.eq.a_lancer,fill_state.eq.bloque,fill_state.is.null")
+      .select("traveler_id");
+    if (giveUp(error)) return ids;
+    if (error) console.error("[visa] prise du remplissage", error.code || "illisible");
+    else take((data || []) as { traveler_id: string }[]);
+  }
+  if (stale.length) {
+    const aged = await supabase
+      .from("crm_visa_traveler_status")
+      .update({ fill_state: "en_cours", updated_at: nowIso })
+      .eq("booking_id", bookingId)
+      .eq("country", "IL")
+      .eq("fill_state", "en_cours")
+      .in("traveler_id", stale)
+      .lt("updated_at", staleBefore)
+      .select("traveler_id");
+    if (giveUp(aged.error)) return ids;
+    if (aged.error) console.error("[visa] prise du remplissage", aged.error.code || "illisible");
+    else take((aged.data || []) as { traveler_id: string }[]);
+    const undated = await supabase
+      .from("crm_visa_traveler_status")
+      .update({ fill_state: "en_cours", updated_at: nowIso })
+      .eq("booking_id", bookingId)
+      .eq("country", "IL")
+      .eq("fill_state", "en_cours")
+      .in("traveler_id", stale)
+      .is("updated_at", null)
+      .select("traveler_id");
+    if (!undated.error) take((undated.data || []) as { traveler_id: string }[]);
+  }
+  return [...claimed];
+}
+
+/** Pouls d’un remplissage encore vivant. Ne change pas l’état. */
+export async function touchEtaIlFill(supabase: SupabaseClient, bookingId: string, travelerIds: string[]) {
+  const ids = [...new Set(travelerIds.map((id) => id.trim()).filter(Boolean))];
+  if (!ids.length) return;
+  const { error } = await supabase
+    .from("crm_visa_traveler_status")
+    .update({ updated_at: new Date().toISOString() })
+    .eq("booking_id", bookingId)
+    .eq("country", "IL")
+    .eq("fill_state", "en_cours")
+    .in("traveler_id", ids);
+  if (error && !missingVisaTravelerTable(error) && !missingVisaFillColumn(error)) {
+    console.error("[visa] pouls remplissage", error.code || "illisible");
+  }
+}
+
+/** Passe en bloqué les remplissages ETA-IL sans pouls. */
+export async function releaseStaleEtaIlFills(supabase: SupabaseClient, nowMs = Date.now()) {
+  const staleBefore = new Date(nowMs - ETA_IL_FILL_STALE_MS).toISOString();
+  const nowIso = new Date(nowMs).toISOString();
+  const aged = await supabase
+    .from("crm_visa_traveler_status")
+    .update({ fill_state: "bloque", updated_at: nowIso })
+    .eq("country", "IL")
+    .eq("fill_state", "en_cours")
+    .lt("updated_at", staleBefore)
+    .select("booking_id, traveler_id");
+  if (aged.error) {
+    if (!missingVisaTravelerTable(aged.error) && !missingVisaFillColumn(aged.error)) {
+      console.error("[visa] remplissage figé", aged.error.code || "illisible");
+    }
+    return [] as { booking_id: string; traveler_id: string }[];
+  }
+  const undated = await supabase
+    .from("crm_visa_traveler_status")
+    .update({ fill_state: "bloque", updated_at: nowIso })
+    .eq("country", "IL")
+    .eq("fill_state", "en_cours")
+    .is("updated_at", null)
+    .select("booking_id, traveler_id");
+  const rows = [...((aged.data || []) as { booking_id: string; traveler_id: string }[])];
+  if (!undated.error) rows.push(...((undated.data || []) as { booking_id: string; traveler_id: string }[]));
+  return rows;
+}
+
+/** Remplissages ETA-IL encore à lancer, du plus ancien au plus récent. */
+export async function listEtaIlWaitingFill(supabase: SupabaseClient) {
+  const { data, error } = await supabase
+    .from("crm_visa_traveler_status")
+    .select("booking_id, traveler_id, updated_at")
+    .eq("country", "IL")
+    .eq("fill_state", "a_lancer")
+    .order("updated_at", { ascending: true })
+    .limit(40);
+  if (error) {
+    if (!missingVisaTravelerTable(error) && !missingVisaFillColumn(error)) {
+      console.error("[visa] file de remplissage", error.code || "illisible");
+    }
+    return [] as { booking_id: string; traveler_id: string }[];
+  }
+  return (data || []) as { booking_id: string; traveler_id: string }[];
 }
 
 /** Passe les voyageurs ajoutés ou repris en cours, sans toucher aux autres. */

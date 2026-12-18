@@ -53,6 +53,12 @@ export const CRON_CADENCE: CronCadence[] = [
       "Trois passages le matin (6 h 23, 8 h 23 et 10 h 23 UTC) pour relancer une formalité du jour, au lieu de trois heures pile d’affilée.",
   },
   {
+    path: "/api/cron/eta-il-fill",
+    schedule: "38,53 * * * *",
+    reason:
+      "Un remplissage ETA-IL figé depuis dix minutes passe en bloqué, et une ligne encore à lancer est reprise. Deux fois par heure, minutes 38 et 53, à l’écart des autres lectures.",
+  },
+  {
     path: "/api/cron/little-emperors-sync",
     schedule: "14,44 * * * *",
     reason:

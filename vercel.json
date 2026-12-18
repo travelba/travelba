@@ -31,6 +31,10 @@
       "schedule": "23 6,8,10 * * *"
     },
     {
+      "path": "/api/cron/eta-il-fill",
+      "schedule": "38,53 * * * *"
+    },
+    {
       "path": "/api/cron/little-emperors-sync",
       "schedule": "14,44 * * * *"
     },

@@ -160,7 +160,14 @@ test("refus, expiration avant le retour, passeport manquant, relance après 3 jo
     false
   );
   assert.equal(
-    travelerNeedsPortalFill({ country: "IL", status: "en_cours", fillState: "en_cours", sentAt: null }),
+    travelerNeedsPortalFill({
+      country: "IL",
+      status: "en_cours",
+      fillState: "en_cours",
+      sentAt: null,
+      updatedAt: "2026-12-08T11:00:00.000Z",
+      nowMs: Date.parse("2026-12-08T11:05:00.000Z"),
+    }),
     false
   );
   assert.equal(
@@ -172,6 +179,90 @@ test("refus, expiration avant le retour, passeport manquant, relance après 3 jo
     travelerNeedsPortalFill({ country: "IL", status: "en_cours", fillState: "a_lancer", sentAt: null }),
     true
   );
+});
+
+test("sans date d’envoi, un remplissage en cours ne dit pas que la demande est envoyée", () => {
+  const now = Date.parse("2026-12-17T11:30:00.000Z");
+  const running = travelerFormality({
+    travelerId: "ada",
+    firstName: "Ada",
+    country: "IL",
+    on,
+    hasPassport: true,
+    documents: [],
+    onRequest: true,
+    requestAccepted: true,
+    requestAcceptedAt: "2026-12-17T11:18:00.000Z",
+    nowMs: now,
+    stored: {
+      status: "en_cours",
+      sent_at: null,
+      fill_state: "en_cours",
+      updated_at: "2026-12-17T11:25:00.000Z",
+    },
+  });
+  assert.equal(running.sentAt, null);
+  assert.equal(running.phrase, "Le formulaire officiel est en cours de remplissage.");
+  assert.equal(running.phrase.includes("Demande envoyée"), false);
+  assert.equal(
+    travelerNeedsPortalFill({
+      country: "IL",
+      status: "en_cours",
+      fillState: "en_cours",
+      sentAt: null,
+      updatedAt: "2026-12-17T11:25:00.000Z",
+      nowMs: now,
+    }),
+    false
+  );
+
+  const stuck = travelerFormality({
+    travelerId: "ada",
+    firstName: "Ada",
+    country: "IL",
+    on,
+    hasPassport: true,
+    documents: [],
+    onRequest: true,
+    requestAccepted: true,
+    requestAcceptedAt: "2026-12-17T11:18:00.000Z",
+    nowMs: Date.parse("2026-12-17T11:40:00.000Z"),
+    stored: {
+      status: "en_cours",
+      sent_at: null,
+      fill_state: "en_cours",
+      updated_at: "2026-12-17T11:25:00.000Z",
+    },
+  });
+  assert.equal(stuck.phrase, "Le remplissage n’a pas abouti.");
+  assert.equal(stuck.sentAt, null);
+  assert.equal(stuck.fillStale, true);
+  assert.equal(
+    travelerNeedsPortalFill({
+      country: "IL",
+      status: "en_cours",
+      fillState: "en_cours",
+      sentAt: null,
+      updatedAt: "2026-12-17T11:25:00.000Z",
+      nowMs: Date.parse("2026-12-17T11:40:00.000Z"),
+    }),
+    true
+  );
+
+  const ready = travelerFormality({
+    travelerId: "ada",
+    firstName: "Ada",
+    country: "IL",
+    on,
+    hasPassport: true,
+    documents: [],
+    onRequest: true,
+    requestAccepted: true,
+    requestAcceptedAt: "2026-12-17T11:18:00.000Z",
+    stored: { status: "en_cours", sent_at: null, fill_state: "pret" },
+  });
+  assert.equal(ready.phrase, "Formulaire prêt. L’envoi reste à confirmer.");
+  assert.equal(ready.phrase.includes("Demande envoyée"), false);
 });
 
 test("une pièce valable passe devant un refus enregistré, la référence ne garde que 4 caractères", () => {

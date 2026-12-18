@@ -1,4 +1,5 @@
 import { formatDateFr } from "./dates";
+import { etaIlFillIsStale, etaIlFillPhrase } from "./eta-il-fill";
 import { VISA_EUR, visaFeeTitle } from "./extras";
 import {
   acceptVisaDecision,
@@ -39,6 +40,7 @@ export type StoredTravelerFormality = {
   relaunched_by?: string | null;
   external_ref_last4?: string | null;
   fill_state?: string | null;
+  updated_at?: string | null;
 };
 
 export type FormalityTravelerView = {
@@ -60,6 +62,8 @@ export type FormalityTravelerView = {
   filePath: string | null;
   daysWaiting: number | null;
   fillState: string | null;
+  fillStale: boolean;
+  updatedAt: string | null;
   storedSentAt: string | null;
 };
 
@@ -173,6 +177,7 @@ export function travelerFormality(input: {
   requestStatus?: string | null;
   requestAcceptedAt?: string | null;
   noticeRefused?: boolean;
+  nowMs?: number;
   stored?: StoredTravelerFormality | null;
 }): FormalityTravelerView {
   const firstName = input.firstName.trim() || "ce voyageur";
@@ -199,13 +204,9 @@ export function travelerFormality(input: {
 
   const storedSent = stored?.sent_at || null;
   const fillState = typeof stored?.fill_state === "string" ? stored.fill_state : null;
-  const needsFill = travelerNeedsPortalFill({
-    country: input.country,
-    status,
-    fillState,
-    sentAt: storedSent,
-  });
-  const sentAt = storedSent || (status === "en_cours" && input.onRequest && !needsFill ? input.requestAcceptedAt || null : null);
+  const nowMs = input.nowMs ?? Date.now();
+  const fillStale = etaIlFillIsStale(fillState, stored?.updated_at, nowMs);
+  const sentAt = storedSent;
   const sentDay = day(sentAt);
   const daysWaiting = sentDay ? Math.max(0, daysBetween(sentDay, input.on)) : null;
   const validUntil = covering?.expires || null;
@@ -240,6 +241,10 @@ export function travelerFormality(input: {
       phrase = `Demande envoyée le ${dated(sentDay)}, rien à faire`;
       button = null;
       action = null;
+    } else if (input.country === "IL" && etaIlFillPhrase(fillState, fillStale)) {
+      phrase = etaIlFillPhrase(fillState, fillStale) || "Demande en cours, rien à faire";
+      button = null;
+      action = null;
     } else {
       phrase = "Demande en cours, rien à faire";
       button = null;
@@ -266,6 +271,8 @@ export function travelerFormality(input: {
     filePath: covering?.path || null,
     daysWaiting: status === "en_cours" ? daysWaiting : null,
     fillState,
+    fillStale,
+    updatedAt: stored?.updated_at || null,
     storedSentAt: storedSent,
   };
 }
@@ -289,15 +296,18 @@ export function formalityCountCopy(ready: number, total: number) {
   return `${ready} sur ${total} ${adjective}`;
 }
 
-/** ETA-IL déjà en cours, formulaire jamais prêt. Un envoi déjà noté sans état de remplissage n’est pas relancé. */
+/** ETA-IL déjà en cours, formulaire jamais prêt. Un envoi déjà noté sans état de remplissage n’est pas relancé. Un « en cours » sans pouls depuis dix minutes l’est. */
 export function travelerNeedsPortalFill(input: {
   country: string;
   status: string;
   fillState?: string | null;
   sentAt?: string | null;
+  updatedAt?: string | null;
+  nowMs?: number;
 }) {
   if (input.country !== "IL" || input.status !== "en_cours") return false;
-  if (input.fillState === "pret" || input.fillState === "en_cours") return false;
+  if (input.fillState === "pret") return false;
+  if (input.fillState === "en_cours") return etaIlFillIsStale(input.fillState, input.updatedAt, input.nowMs ?? Date.now());
   if (input.fillState === "a_lancer" || input.fillState === "bloque") return true;
   return !input.sentAt;
 }

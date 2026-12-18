@@ -2,6 +2,8 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import {
   extractVerificationCode,
+  MAILBOX_CODE_LIMIT,
+  MAILBOX_CODE_UNREAD,
   mailboxCodeAsked,
   pickVerificationCode,
   pollVerificationCode,
@@ -68,5 +70,49 @@ test("la lecture attend le courriel puis s’arrête", async () => {
     },
   });
   assert.equal(code, "482913");
+  assert.equal(calls, 2);
+});
+
+test("une limite Gmail arrête la lecture tout de suite", async () => {
+  let calls = 0;
+  await assert.rejects(
+    () =>
+      pollVerificationCode({
+        sinceMs: Date.parse("2026-12-17T11:25:00.000Z"),
+        query: verificationMailQuery(),
+        attempts: 4,
+        waitMs: 1,
+        sleep: async () => {},
+        search: async () => {
+          calls += 1;
+          const error = new Error("Gmail 429 User-rate limit exceeded") as Error & { status?: number };
+          error.status = 429;
+          throw error;
+        },
+      }),
+    (error: unknown) => error instanceof Error && error.message === MAILBOX_CODE_LIMIT
+  );
+  assert.equal(calls, 1);
+});
+
+test("deux lectures impossibles disent que la boîte n’a pas pu être lue", async () => {
+  let calls = 0;
+  await assert.rejects(
+    () =>
+      pollVerificationCode({
+        sinceMs: Date.parse("2026-12-17T11:25:00.000Z"),
+        query: verificationMailQuery(),
+        attempts: 4,
+        waitMs: 1,
+        sleep: async () => {},
+        search: async () => {
+          calls += 1;
+          const error = new Error("Gmail 500") as Error & { status?: number };
+          error.status = 500;
+          throw error;
+        },
+      }),
+    (error: unknown) => error instanceof Error && error.message === MAILBOX_CODE_UNREAD
+  );
   assert.equal(calls, 2);
 });

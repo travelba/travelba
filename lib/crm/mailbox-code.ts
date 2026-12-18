@@ -4,6 +4,32 @@ export const MAILBOX_CODE_MISSING = "Le code à six chiffres n’est pas dans la
 
 export const MAILBOX_CODE_UNTYPED = "Le code à six chiffres n’a pas pu être saisi.";
 
+export const MAILBOX_CODE_LIMIT =
+  "La boîte agence limite temporairement la lecture du code. Le remplissage est bloqué.";
+
+export const MAILBOX_CODE_UNREAD = "La boîte agence n’a pas pu être lue. Le remplissage est bloqué.";
+
+export class MailboxReadError extends Error {
+  readonly kind: "limite" | "erreur";
+
+  constructor(kind: "limite" | "erreur", message: string) {
+    super(message);
+    this.name = "MailboxReadError";
+    this.kind = kind;
+  }
+}
+
+/** Limite Gmail ou lecture impossible. Null si l’erreur n’est pas une lecture de boîte. */
+export function mailboxReadFailure(error: unknown): MailboxReadError | null {
+  if (error instanceof MailboxReadError) return error;
+  const status = typeof (error as { status?: unknown })?.status === "number" ? (error as { status: number }).status : 0;
+  const message = error instanceof Error ? error.message : "";
+  const limited = status === 429 || /rate limit|user-rate|quota exceeded|too many requests/i.test(message);
+  if (limited) return new MailboxReadError("limite", MAILBOX_CODE_LIMIT);
+  if (status === 403 || status >= 500) return new MailboxReadError("erreur", MAILBOX_CODE_UNREAD);
+  return null;
+}
+
 export const MAILBOX_CODE_ENTERED =
   "Code à 6 chiffres saisi depuis la boîte agence. Ne le redemande pas. Continue le formulaire.";
 
@@ -65,17 +91,31 @@ export async function pollVerificationCode(opts: {
   attempts?: number;
   waitMs?: number;
   max?: number;
+  onTick?: () => Promise<void> | void;
 }): Promise<string | null> {
   const attempts = opts.attempts ?? 8;
   const waitMs = opts.waitMs ?? 4000;
   const sleep = opts.sleep ?? ((ms: number) => new Promise((resolve) => setTimeout(resolve, ms)));
+  let hard = 0;
   for (let attempt = 0; attempt < attempts; attempt += 1) {
+    if (opts.onTick) {
+      try {
+        await opts.onTick();
+      } catch {
+        // Le pouls ne bloque pas la lecture.
+      }
+    }
     try {
       const messages = await opts.search(opts.query, opts.max ?? 8);
       const code = pickVerificationCode(messages, opts.sinceMs);
       if (code) return code;
-    } catch {
-      // La boîte peut répondre trop tôt. On réessaie.
+      hard = 0;
+    } catch (err) {
+      const failure = err instanceof MailboxReadError ? err : mailboxReadFailure(err);
+      if (failure?.kind === "limite") throw failure;
+      hard += 1;
+      const last = attempt + 1 >= attempts;
+      if (hard >= 2 || last) throw failure || new MailboxReadError("erreur", MAILBOX_CODE_UNREAD);
     }
     if (attempt + 1 < attempts) await sleep(waitMs);
   }

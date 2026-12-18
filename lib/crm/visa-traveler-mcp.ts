@@ -1,7 +1,6 @@
 import "server-only";
-import { after } from "next/server";
 import { recordAgencyJournal } from "@/lib/crm/agency-log";
-import { continueEtaIlRequest } from "@/lib/crm/eta-il-continue";
+import { scheduleEtaIlFill } from "@/lib/crm/eta-il-schedule";
 import { currentMcpAccess } from "@/lib/crm/mcp-auth";
 import { McpReadError } from "@/lib/crm/mcp-passport";
 import { McpWriteError } from "@/lib/crm/mcp-write";
@@ -302,6 +301,7 @@ export async function relancerRemplissageVisa(args: Record<string, unknown>) {
     status: row?.status || "en_cours",
     fillState: fill,
     sentAt: row?.sent_at,
+    updatedAt: row?.updated_at,
   });
   if (!needs) {
     return {
@@ -334,7 +334,7 @@ export async function relancerRemplissageVisa(args: Record<string, unknown>) {
       fillState: "a_lancer",
     });
   }
-  after(() => continueEtaIlRequest(booking.id, [travelerId]));
+  scheduleEtaIlFill(booking.id, [travelerId]);
   return {
     lance: true,
     voyageur_id: travelerId,

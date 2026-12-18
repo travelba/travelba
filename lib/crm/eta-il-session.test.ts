@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { buildEtaIlDraft } from "./eta-il-draft";
-import { MAILBOX_CODE_MISSING } from "./mailbox-code";
+import { MAILBOX_CODE_LIMIT, MAILBOX_CODE_MISSING, MailboxReadError } from "./mailbox-code";
 import {
   astraRefusalMessage,
   buildEtaIlRequest,
@@ -202,6 +202,35 @@ test("sans code dans la boîte, la saisie s’arrête", async () => {
   assert.equal(result.filled, false);
   assert.equal(result.phase, "bloqué");
   assert.equal(result.message, MAILBOX_CODE_MISSING);
+});
+
+test("une limite de la boîte agence bloque le remplissage avec la cause", async () => {
+  const events: string[] = [];
+  const result = await runEtaIlSession({
+    apiKey: "sk-test",
+    draft: draft(),
+    maxSteps: 1,
+    pollMs: 0,
+    readMailboxCode: async () => {
+      throw new MailboxReadError("limite", MAILBOX_CODE_LIMIT);
+    },
+    onEvent: async (event) => {
+      events.push(event.text);
+    },
+    page: page(),
+    fetchImpl: async () =>
+      new Response(
+        stepBody("resp_1", "call_1", {
+          action: "hold",
+          summary: "veuillez fournir le code de vérification à six chiffres",
+        }),
+        { status: 200 }
+      ),
+  });
+  assert.equal(result.phase, "bloqué");
+  assert.equal(result.filled, false);
+  assert.equal(result.message, MAILBOX_CODE_LIMIT);
+  assert.equal(events.some((text) => text.includes("482913") || /\d{6}/.test(text)), false);
 });
 
 test("un clic d’envoi s’arrête, un autre site et une carte sont refusés", () => {
