@@ -3,6 +3,7 @@ import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import test from "node:test";
 import { parseClientFilter, parseClientSort } from "./admin-list";
+import { simulationCategoryLabel } from "./concierge-simulation-label";
 import { applyBookingListFilters } from "./booking-export";
 import { carnetPrintLines } from "./carnet-print";
 import { clientDebt, shapeClients, whatsappActive } from "./client-list";
@@ -172,6 +173,16 @@ test("une fiche avec dossier ou mouvement ne se supprime pas", () => {
   assert.match(merge, /\["crm_bookings", "billing_customer_id"\]/);
   assert.match(merge, /\["crm_travel_companions", "customer_id"\]/);
   assert.match(merge, /\["crm_transactions", "customer_id"\]/);
+});
+
+test("les catégories de simulation ont un libellé français", () => {
+  assert.equal(simulationCategoryLabel("sejour"), "Séjour");
+  assert.equal(simulationCategoryLabel("avant_depart"), "Avant départ");
+  assert.equal(simulationCategoryLabel("petit_dejeuner"), "Petit-déjeuner");
+  assert.equal(simulationCategoryLabel("aeroport"), "Aéroport");
+  assert.equal(simulationCategoryLabel("formalite"), "Formalité");
+  assert.equal(simulationCategoryLabel("ecriture"), "Écriture");
+  assert.equal(simulationCategoryLabel("  Meteo "), "Météo");
 });
 
 test("l’export des dossiers reprend les filtres de la liste", () => {
