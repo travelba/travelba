@@ -8,6 +8,7 @@ import {
   completeGivenNames,
   givenNameTokens,
   greetingGivenName,
+  listedPersonName,
   shownPersonName,
   humanizeMrzName,
   maskDocumentNumber,
@@ -86,6 +87,7 @@ test("l’accueil ne garde que le premier prénom", () => {
   assert.equal(greetingGivenName(null), null);
   assert.equal(shownPersonName({ first_name: "Maelle Louise Rosalie", last_name: "Dupont" }), "Maelle Dupont");
   assert.equal(shownPersonName({ first_name: "JEAN-PIERRE Marie", last_name: "Martin" }), "Jean-Pierre Martin");
+  assert.equal(listedPersonName({ first_name: "Jean Pierre", last_name: "Martin" }), "Jean Pierre Martin");
 });
 
 test("à côté de la naissance : l’âge du jour et le sexe", () => {

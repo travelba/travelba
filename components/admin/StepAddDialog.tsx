@@ -113,7 +113,9 @@ export function StepAddDialog({
 
   useEffect(() => {
     function onKey(event: KeyboardEvent) {
-      if (event.key === "Escape") void closeRef.current();
+      if (event.key !== "Escape" || event.defaultPrevented) return;
+      if (document.querySelector("[data-fr-calendar]")) return;
+      void closeRef.current();
     }
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);

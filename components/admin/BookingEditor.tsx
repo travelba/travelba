@@ -1813,7 +1813,7 @@ export function BookingEditor({
             ) : null}
             {trainButton}
             {primaryAction}
-            {dossierMenu(more && !compact)}
+            {compact ? null : dossierMenu(more)}
           </div>
         </div>
         <p className="flex flex-wrap items-center gap-x-2 text-sm text-muted">

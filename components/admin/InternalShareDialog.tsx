@@ -1,6 +1,6 @@
 "use client";
 
-import { useId, useState } from "react";
+import { useEffect, useId, useState } from "react";
 import { createPortal } from "react-dom";
 import { BusyBar } from "@/components/crm/BusyBar";
 import { formatDateTimeFr } from "@/lib/crm/money";
@@ -18,6 +18,16 @@ export function InternalShareDialog({
   onClose: () => void;
 }) {
   const titleId = useId();
+  useEffect(() => {
+    function onKey(event: KeyboardEvent) {
+      if (event.key !== "Escape" || event.defaultPrevented) return;
+      event.preventDefault();
+      event.stopImmediatePropagation();
+      onClose();
+    }
+    window.addEventListener("keydown", onKey, true);
+    return () => window.removeEventListener("keydown", onKey, true);
+  }, [onClose]);
   const [avecCouts, setAvecCouts] = useState(false);
   const [busy, setBusy] = useState<"idle" | "create" | "revoke">("idle");
   const [url, setUrl] = useState<string | null>(null);

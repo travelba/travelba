@@ -63,8 +63,8 @@ export function AgencyHistoryPanel({
       {rows && rows.length === 0 ? <p className="text-sm text-muted">Aucune action enregistrée.</p> : null}
       {rows && rows.length ? (
         <ol className="divide-y divide-[var(--border)]">
-          {rows.map((row) => {
-            const lines = journalDiffLines(row.diff);
+          {rows.filter((row) => row.summary.trim() !== "Création · Client" || journalDiffLines(row.diff).some((line) => line.after !== "—" && line.after !== "")).map((row) => {
+            const lines = journalDiffLines(row.diff).filter((line) => line.after !== "—" || line.before != null);
             return (
               <li key={row.seq} className="grid gap-1 py-3 text-sm sm:grid-cols-[11rem_1fr] sm:gap-4">
                 <div className="text-xs text-muted sm:text-sm">

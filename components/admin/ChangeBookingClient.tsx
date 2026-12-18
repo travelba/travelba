@@ -131,6 +131,7 @@ export function ChangeBookingClient({ bookingId, onChanged }: { bookingId: strin
         onSelect={(customer) => void choose(customer)}
         onCreate={startCreate}
         onClose={() => setSearch(false)}
+        loading={loading}
       />
       {draft && mounted
         ? createPortal(

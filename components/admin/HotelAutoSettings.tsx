@@ -46,8 +46,8 @@ export function HotelAutoSettings({
     <div className="mt-8 rounded-2xl border border-[#e5e3dc] bg-white p-4">
       <h3 className="font-display text-base font-bold text-[var(--admin-navy)]">Réservation autonome</h3>
       <p className="mt-1 text-sm text-muted">
-        Éteint par défaut. La demande de lien part vers HOTEL_DIRECT_TEST_TO, sauf HOTEL_AUTO_PAY_LIVE. Le paiement
-        automatique ouvre la page dans le cron Vercel.
+        Éteint par défaut. La demande de lien part vers la boîte d’essai, tant que l’envoi réel aux hôtels n’est pas ouvert.
+        Le paiement automatique ouvre la page dans le cron.
       </p>
       <label className="mt-4 flex min-h-11 items-center gap-3 text-sm font-semibold text-[var(--admin-navy)]">
         <input type="checkbox" checked={pay} onChange={(event) => setPay(event.target.checked)} />
@@ -62,7 +62,7 @@ export function HotelAutoSettings({
         Demander le remboursement d’un hôtel déjà payé
       </label>
       <p className="mt-1 text-sm text-muted">
-        Éteint par défaut. Après une annulation sans frais, le courrier part vers HOTEL_DIRECT_TEST_TO, sauf HOTEL_AUTO_PAY_LIVE.
+        Éteint par défaut. Après une annulation sans frais, le courrier part vers la boîte d’essai, tant que l’envoi réel n’est pas ouvert.
         La relance suit à J+3 ouvrés, puis chaque semaine, six fois au plus.
       </p>
       <label className="mt-3 block text-sm font-semibold text-[var(--admin-navy)]">

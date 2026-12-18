@@ -18,6 +18,7 @@ export function revolutInboxStatus(row: {
   if (row.category === "interet") return { label: "Hors encaissement", tone: "navy" };
   if (row.category === "interne") return { label: "Virement interne", tone: "navy" };
   if (row.category === "frais") return { label: "Frais d’agence", tone: "navy" };
+  if (row.category === "reserve") return { label: "Fonds réservés", tone: "navy" };
   if (row.category === "remboursement") return { label: "Remboursement", tone: "navy" };
   if (row.category === "stripe") return { label: "Versement Stripe", tone: "navy" };
   if (row.category === "stripe_paiement" && (row.status === "matched" || row.stripe_line?.deja_encaisse)) {

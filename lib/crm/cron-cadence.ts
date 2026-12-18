@@ -149,6 +149,6 @@ export const CRON_CADENCE: CronCadence[] = [
     path: "/api/cron/club-new-year",
     schedule: "30 23 31 12 *",
     reason:
-      "Une fois par an : 31 décembre 23 h 30 UTC, soit le 1er janvier à 0 h 30, heure de Paris. Sans NEW_YEAR_EXTENSION_ENABLED=1, le passage ne fait que lister.",
+      "Une fois par an : 31 décembre 23 h 30 UTC, soit le 1er janvier à 0 h 30, heure de Paris. Tant que la prolongation n’est pas ouverte, le passage ne fait que lister.",
   },
 ];

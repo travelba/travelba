@@ -233,3 +233,15 @@ export function listHref(base: string, params: Record<string, string | number | 
   const query = search.toString();
   return query ? `${base}?${query}` : base;
 }
+
+/** Redirection d’une ancienne URL : le chemin change, la requête reste. */
+export function redirectWithSearch(path: string, params: Record<string, string | string[] | undefined>) {
+  const search = new URLSearchParams();
+  for (const [key, value] of Object.entries(params)) {
+    if (typeof value === "string" && value) search.append(key, value);
+    else if (Array.isArray(value)) for (const item of value) if (item) search.append(key, item);
+  }
+  const query = search.toString();
+  if (!query) return path;
+  return `${path}${path.includes("?") ? "&" : "?"}${query}`;
+}

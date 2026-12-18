@@ -1,4 +1,4 @@
-import { shownPersonName } from "./identity";
+import { listedPersonName } from "./identity";
 
 export const BOOKING_STATUSES = ["draft", "quoted", "confirmed", "cancelled"] as const;
 
@@ -718,7 +718,7 @@ export type CrmRevolutTransaction = {
    * client, interet, interne, remboursement, frais, stripe (versement entier),
    * stripe_paiement (une ligne du versement).
    */
-  category?: "client" | "interet" | "interne" | "remboursement" | "frais" | "stripe" | "stripe_paiement" | null;
+  category?: "client" | "interet" | "interne" | "remboursement" | "frais" | "stripe" | "stripe_paiement" | "reserve" | null;
   /** Ligne découpée d’un versement Stripe. */
   parent_id?: string | null;
   /** Paiement Stripe ou cache du versement. Pas de PAN. */
@@ -894,5 +894,5 @@ export type CrmCustomerActivity = {
 };
 
 export function customerFullName(c: Pick<CrmCustomer, "first_name" | "last_name">) {
-  return shownPersonName(c) || "Client";
+  return listedPersonName(c) || "Client";
 }

@@ -85,7 +85,7 @@ export function ResponsableForm({ bookingId }: { bookingId: string }) {
         <dl className="grid gap-3 text-sm sm:grid-cols-3">
           <div className="rounded-2xl bg-[var(--admin-sky)]/60 px-4 py-3">
             <dt className="text-[11px] font-semibold uppercase tracking-[0.08em] text-muted">Créé par</dt>
-            <dd className="mt-1 font-semibold text-[var(--admin-navy)]">{people.created_by?.name || "Inconnu"}</dd>
+            <dd className="mt-1 font-semibold text-[var(--admin-navy)]">{people.created_by?.name || "Système"}</dd>
           </div>
           <div className="rounded-2xl bg-[var(--admin-sky)]/60 px-4 py-3">
             <dt className="text-[11px] font-semibold uppercase tracking-[0.08em] text-muted">En charge</dt>

@@ -307,7 +307,9 @@ export function LittleEmperorsInbox({
                       ? copy.stateBooked
                       : isCancelledState(row.state)
                         ? copy.stateCancelled
-                        : row.state || copy.stateMissing}
+                        : isBlockedState(row.state)
+                          ? "Échec"
+                          : row.state || copy.stateMissing}
                   </p>
                   <p className="text-sm text-[var(--admin-navy)]">
                     {copy.bookedOn} · {formatBookedOn(row.booked_on, !agency)}

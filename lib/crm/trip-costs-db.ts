@@ -650,16 +650,51 @@ type ItemRow = {
 };
 
 async function chunked<T>(ids: string[], run: (slice: string[]) => Promise<T[]>) {
-  const out: T[] = [];
-  for (let index = 0; index < ids.length; index += 100) out.push(...(await run(ids.slice(index, index + 100))));
-  return out;
+  const slices: string[][] = [];
+  for (let index = 0; index < ids.length; index += 100) slices.push(ids.slice(index, index + 100));
+  const parts = await Promise.all(slices.map((slice) => run(slice)));
+  return parts.flat();
 }
 
 /** Dossiers ouverts (non annulés) avec leurs lignes : la base des propositions. */
 export async function loadCostTargets(admin: SupabaseClient, bookingId?: string | null): Promise<CostTargetBooking[]> {
+  return readCostTargets(admin, bookingId ? { id: bookingId } : { recent: 400 });
+}
+
+/**
+ * Dossier ouvert : lui, les autres séjours du même client, et les dossiers récents.
+ * Assez pour départager un paiement ambigu, sans relire tout le parc.
+ */
+async function loadFocusedCostTargets(admin: SupabaseClient, bookingId: string): Promise<CostTargetBooking[]> {
+  const primary = await readCostTargets(admin, { id: bookingId });
+  const customerId = primary[0]?.customerId || null;
+  const [recent, same] = await Promise.all([
+    admin.from("crm_bookings").select("id").neq("status", "cancelled").order("created_at", { ascending: false }).limit(80),
+    customerId
+      ? admin.from("crm_bookings").select("id").eq("customer_id", customerId).neq("status", "cancelled").limit(40)
+      : Promise.resolve({ data: [] as { id: string }[] }),
+  ]);
+  const ids = [
+    ...new Set(
+      [...((recent.data || []) as { id: string }[]), ...((same.data || []) as { id: string }[])]
+        .map((row) => row.id)
+        .filter((id) => id && id !== bookingId)
+    ),
+  ];
+  if (!ids.length) return primary;
+  const peers = await readCostTargets(admin, { ids });
+  return [...primary, ...peers];
+}
+
+async function readCostTargets(
+  admin: SupabaseClient,
+  scope: { id?: string; ids?: string[]; recent?: number }
+): Promise<CostTargetBooking[]> {
   const select = "id, reference, title, destination, customer_id, billing_company_id, start_date, end_date, created_at";
-  let query = admin.from("crm_bookings").select(select).neq("status", "cancelled").order("created_at", { ascending: false }).limit(400);
-  if (bookingId) query = admin.from("crm_bookings").select(select).eq("id", bookingId);
+  let query = admin.from("crm_bookings").select(select);
+  if (scope.id) query = query.eq("id", scope.id);
+  else if (scope.ids?.length) query = query.in("id", scope.ids.slice(0, 120));
+  else query = query.neq("status", "cancelled").order("created_at", { ascending: false }).limit(scope.recent || 400);
   const { data: bookings } = await query;
   const rows = (bookings || []) as {
     id: string;
@@ -691,7 +726,7 @@ export async function loadCostTargets(admin: SupabaseClient, bookingId?: string 
     list.push(item);
     byBooking.set(item.booking_id, list);
   }
-  const built = rows.map((row) => ({
+  const built: CostTargetBooking[] = rows.map((row) => ({
     id: row.id,
     reference: row.reference,
     title: row.title,
@@ -714,7 +749,22 @@ export async function loadCostTargets(admin: SupabaseClient, bookingId?: string 
       confirmationRef: item.confirmation_ref || null,
     })),
   }));
-  return attachClientFaces(admin, await attachPaidCosts(admin, await attachMatchHints(admin, built)));
+  const [hinted, paid, faced] = await Promise.all([
+    attachMatchHints(admin, built),
+    attachPaidCosts(admin, built),
+    attachClientFaces(admin, built),
+  ]);
+  return built.map((booking, index) => ({
+    ...booking,
+    travelers: hinted[index]?.travelers,
+    hints: hinted[index]?.hints,
+    paid: paid[index]?.paid,
+    clientName: faced[index]?.clientName,
+    clientFirst: faced[index]?.clientFirst,
+    clientLast: faced[index]?.clientLast,
+    clientUsage: faced[index]?.clientUsage,
+    companyName: faced[index]?.companyName,
+  }));
 }
 
 /**
@@ -1134,7 +1184,9 @@ export async function loadOutgoingQueue(
   const limit = filter.limit ?? 500;
   const deadline = filter.deadline ?? (filter.budgetMs != null ? Date.now() + filter.budgetMs : undefined);
   await pace(deadline);
-  const targets = await loadCostTargets(admin, null);
+  const targets = filter.bookingId
+    ? await loadFocusedCostTargets(admin, filter.bookingId)
+    : await loadCostTargets(admin, null);
   await pace(deadline);
   const lines: OutgoingLine[] = [];
   const pendingIds = new Set<string>();
@@ -1184,7 +1236,6 @@ export async function loadOutgoingQueue(
       rows.map((row) => row.id)
     );
     for (const row of rows) {
-      await pace(deadline);
       const status = (row.status || "").toUpperCase();
       if (pliantStatusBlocksAttach(status)) continue;
       const settlement = pliantSpendSettlement(row);
@@ -1260,7 +1311,6 @@ export async function loadOutgoingQueue(
       revolutRows.map((row) => row.id)
     );
     for (const row of revolutRows) {
-      await pace(deadline);
       const line = revolutDebitLine(row);
       if (isFixedCostParty(line.party) || isFixedCostParty(row.counterparty_name)) continue;
       const draft = tripCostFromRevolut(row, null);

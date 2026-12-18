@@ -13,6 +13,7 @@ import {
   type CostTargetItem,
 } from "./cost-match";
 import { COMMERCIAL_DISCOUNT_LABEL, COMMERCIAL_DISCOUNT_LINE_ID, type DiscountCut } from "./commercial-discount";
+import { flightsInStayTotal, itemSellingAmount } from "./bookings";
 import { isStayRollupDebit } from "./ledger-display";
 import { amountFromMinor, currencyMinorFactor } from "./money";
 import { matchTokens, normalizeMatchText } from "./revolut-match";
@@ -327,6 +328,43 @@ export function saleLines(rows: SaleLedgerRow[], bookingId: string): SaleLine[] 
       };
     })
     .filter((line) => line.sale > 0);
+}
+
+/**
+ * Vente lue sur les cartes quand le séjour est encore masqué : rien n’est au grand livre,
+ * le tableau ne doit pas rester à 0 €.
+ */
+export function previewSaleLinesFromItems(
+  items: {
+    id?: string | null;
+    kind?: string | null;
+    title?: string | null;
+    amount?: number | null;
+    lifecycle?: string | null;
+    start_at?: string | null;
+    details?: Record<string, unknown> | null;
+  }[]
+): SaleLine[] {
+  const active = items.filter((item) => item.id && item.lifecycle !== "cancelled" && item.lifecycle !== "superseded");
+  const countedFlights = new Set(
+    flightsInStayTotal(active)
+      .map((item) => item.id)
+      .filter((id): id is string => Boolean(id))
+  );
+  const lines: SaleLine[] = [];
+  for (const item of active) {
+    if (item.kind === "flight" && !countedFlights.has(item.id as string)) continue;
+    const sale = itemSellingAmount(item);
+    if (sale == null || sale <= 0) continue;
+    lines.push({
+      transactionId: `apercu:${item.id}`,
+      itemId: item.id as string,
+      nature: "item",
+      label: (item.title || "").trim() || "Étape",
+      sale,
+    });
+  }
+  return lines;
 }
 
 export type AccountedLine = SaleLine & {

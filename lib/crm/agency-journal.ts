@@ -178,16 +178,52 @@ export function auditSummary(action: JournalAction, entity: JournalEntity) {
 
 export type JournalDiffLine = { key: string; label: string; before: string | null; after: string };
 
-function diffScalar(value: unknown): string {
+const DIFF_LABELS: Record<string, string> = {
+  title: "Titre",
+  cartes: "Cartes",
+  cards: "Cartes",
+  items: "Étapes",
+  amount: "Montant",
+  visible_to_client: "Visible au client",
+  status: "Statut",
+  first_name: "Prénom",
+  last_name: "Nom",
+  reference: "Référence",
+};
+
+function diffScalar(value: unknown, depth = 0): string {
   if (value == null || value === "") return "—";
   if (typeof value === "boolean") return value ? "oui" : "non";
-  if (typeof value === "string" || typeof value === "number") return String(value);
-  if (Array.isArray(value)) return value.map((item) => diffScalar(item)).join(", ");
-  return JSON.stringify(value);
+  if (typeof value === "number") return String(value);
+  if (typeof value === "string") {
+    if (/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}/.test(value)) {
+      const date = new Date(value);
+      if (!Number.isNaN(date.getTime())) {
+        return date.toLocaleString("fr-FR", { dateStyle: "medium", timeStyle: "short", timeZone: "Europe/Paris" });
+      }
+    }
+    return value.length > 180 ? `${value.slice(0, 180)}…` : value;
+  }
+  if (depth > 2) return "…";
+  if (Array.isArray(value)) {
+    const parts = value.slice(0, 6).map((item) => diffScalar(item, depth + 1)).filter((item) => item && item !== "—");
+    return parts.join(", ") || "—";
+  }
+  const entries = Object.entries(value as Record<string, unknown>).slice(0, 6);
+  if (!entries.length) return "—";
+  return entries.map(([key, item]) => `${diffLabel(key)} ${diffScalar(item, depth + 1)}`).join(" · ");
 }
 
 function diffLabel(key: string) {
-  return key.replace(/_/g, " ").replace(/^\w/, (letter) => letter.toUpperCase());
+  return DIFF_LABELS[key] || key.replace(/_/g, " ").replace(/^\w/, (letter) => letter.toUpperCase());
+}
+
+/** Ligne générique « Création · Client » sans contenu : le bruit d’un enregistrement. */
+export function isEmptyGenericJournal(row: { action: string; entity_type: string; summary: string; diff?: unknown }) {
+  const generic = `${JOURNAL_ACTION_LABELS[row.action as JournalAction] || ""} · ${JOURNAL_ENTITY_LABELS[row.entity_type as JournalEntity] || ""}`;
+  if (row.summary.trim() !== generic) return false;
+  const lines = journalDiffLines(row.diff);
+  return lines.length === 0 || lines.every((line) => (line.before == null || line.before === "—") && (line.after === "—" || line.after === ""));
 }
 
 /**

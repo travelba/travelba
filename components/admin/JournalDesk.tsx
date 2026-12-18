@@ -38,6 +38,8 @@ export function JournalDesk({
   filters,
   canExport,
   chainIntact,
+  page = 1,
+  hasMore = false,
 }: {
   rows: JournalRow[];
   alerts: JournalAlert[];
@@ -45,6 +47,8 @@ export function JournalDesk({
   filters: { agent: string; from: string; to: string; entity: string; action: string };
   canExport: boolean;
   chainIntact: boolean | null;
+  page?: number;
+  hasMore?: boolean;
 }) {
   const query = new URLSearchParams();
   if (filters.agent) query.set("agent", filters.agent);
@@ -163,6 +167,32 @@ export function JournalDesk({
           </ul>
         )}
       </section>
+      {page > 1 || hasMore ? (
+        <p className="flex items-center justify-between text-sm">
+          {page > 1 ? (
+            <Link href={`/admin/journal?${pageQuery(query, page - 1)}`} className="font-semibold text-[var(--admin-navy)] underline">
+              Page précédente
+            </Link>
+          ) : (
+            <span />
+          )}
+          <span className="text-muted">Page {page}</span>
+          {hasMore ? (
+            <Link href={`/admin/journal?${pageQuery(query, page + 1)}`} className="font-semibold text-[var(--admin-navy)] underline">
+              Page suivante
+            </Link>
+          ) : (
+            <span />
+          )}
+        </p>
+      ) : null}
     </div>
   );
+}
+
+function pageQuery(query: URLSearchParams, page: number) {
+  const next = new URLSearchParams(query);
+  if (page > 1) next.set("page", String(page));
+  else next.delete("page");
+  return next.toString();
 }

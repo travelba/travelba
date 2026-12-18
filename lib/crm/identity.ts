@@ -247,11 +247,20 @@ export function greetingGivenName(value: string | null | undefined) {
   return givenNameTokens(value)[0] || null;
 }
 
-/** Nom affiché : le premier prénom, puis le nom. Les autres prénoms restent sur la fiche. */
+/** Nom affiché : le premier prénom, puis le nom. L’accueil et les rapprochements restent ainsi. */
 export function shownPersonName(
   person: { first_name?: string | null; last_name?: string | null } | null | undefined
 ) {
   const given = greetingGivenName(person?.first_name);
+  const last = (person?.last_name || "").trim();
+  return [given, last].filter(Boolean).join(" ").trim();
+}
+
+/** Titre de fiche et liste clients : tous les prénoms, y compris le second. */
+export function listedPersonName(
+  person: { first_name?: string | null; last_name?: string | null } | null | undefined
+) {
+  const given = normalizeGivenNames(person?.first_name);
   const last = (person?.last_name || "").trim();
   return [given, last].filter(Boolean).join(" ").trim();
 }

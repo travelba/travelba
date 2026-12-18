@@ -27,7 +27,7 @@ const SOURCES: { value: "" | TripCostSource; label: string }[] = [
 ];
 const PLIANT_PAGE = 500;
 const PLIANT_MAX = 4000;
-const QUEUE_BUDGET_MS = 8_000;
+const QUEUE_BUDGET_MS = 12_000;
 
 function QueueFailure() {
   return (
@@ -125,6 +125,7 @@ export async function PointerPanel({ params }: { params: Record<string, SearchPa
     const configured = pliantConfigured();
     console.time("[argent] pliant");
     const accountPromise = configured ? loadPliantAccountBalance() : Promise.resolve(null);
+    const queuePromise = loadOutgoingQueue({ source: "pliant", limit: 400, budgetMs: QUEUE_BUDGET_MS }, admin);
     let lines: PliantLine[] = [];
     let more = false;
     let failed = false;
@@ -148,7 +149,7 @@ export async function PointerPanel({ params }: { params: Record<string, SearchPa
       const cardIds = [...new Set(rows.map((row) => row.card_id).filter((id): id is string => Boolean(id)))];
       const [stays, queue, costById, audits] = await Promise.all([
         loadPliantStayRefs(admin, cardIds),
-        loadOutgoingQueue({ source: "pliant", limit: PLIANT_MAX, budgetMs: QUEUE_BUDGET_MS }, admin),
+        queuePromise,
         costRefs(
           admin,
           "pliant",

@@ -7,6 +7,7 @@ import {
   JOURNAL_ENTITIES,
   JOURNAL_ENTITY_LABELS,
   journalCsv,
+  isEmptyGenericJournal,
   journalActorName,
   journalRowsMatch,
   type JournalAction,
@@ -91,7 +92,8 @@ export async function GET(request: Request) {
   }
   const rows = (data || []) as JournalDb[];
   const names = await actorNames(admin, rows.map((row) => row.staff_id));
-  const shaped = rows.map((row) => ({
+  const visible = scoped ? rows.filter((row) => !isEmptyGenericJournal(row)) : rows;
+  const shaped = visible.map((row) => ({
     seq: row.seq,
     occurred_at: row.occurred_at,
     actor: journalActorName(row.staff_id, names.get(row.staff_id || ""), row.summary),

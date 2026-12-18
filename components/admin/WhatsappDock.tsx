@@ -501,7 +501,7 @@ export function WhatsappDock({
           role="dialog"
           aria-modal="true"
           aria-label="Discussions WhatsApp"
-          className={`fixed inset-x-0 z-[70] flex flex-col overflow-hidden bg-white lg:hidden ${listFrame.height ? "" : "h-dvh"}`}
+          className={`fixed inset-x-0 z-40 flex flex-col overflow-hidden bg-white lg:hidden ${listFrame.height ? "" : "h-dvh"}`}
           style={mobileSheetStyle(listFrame, listSwipe.offset)}
           onPointerDown={(event) => {
             const bounds = event.currentTarget.getBoundingClientRect();
@@ -521,7 +521,7 @@ export function WhatsappDock({
         <DockBubble unread={unread} hidden={Boolean(expanded)} onOpen={() => setDrawer(true)} />
       )}
 
-      <div className={`fixed bottom-0 z-50 hidden items-end gap-2 lg:flex ${panelOpen ? "right-80" : "right-11"}`}>
+      <div className={`fixed bottom-0 z-40 hidden items-end gap-2 lg:flex ${panelOpen ? "right-80" : "right-11"}`}>
         {overflow.length ? (
           <div className="relative mb-3">
             <button
@@ -589,7 +589,7 @@ export function WhatsappDock({
           role="dialog"
           aria-modal="true"
           aria-label={`Discussion avec ${dockLabel(expandedThread)}`}
-          className={`fixed inset-x-0 z-[80] flex flex-col overflow-hidden bg-[#efe7da] lg:hidden ${chatFrame.height ? "" : "h-dvh"}`}
+          className={`fixed inset-x-0 z-40 flex flex-col overflow-hidden bg-[#efe7da] lg:hidden ${chatFrame.height ? "" : "h-dvh"}`}
           style={mobileSheetStyle(chatFrame, chatSwipe.offset)}
         >
           <ChatPane
@@ -1046,8 +1046,8 @@ function DockBubble({ unread, hidden, onOpen }: { unread: number; hidden: boolea
       style={point ? { left: point.x, top: point.y, right: "auto", bottom: "auto", touchAction: "none" } : { touchAction: "none" }}
       className={
         point
-          ? "fixed z-[55] inline-flex h-14 w-14 items-center justify-center rounded-full bg-[#0B192C] text-[#C5A880] shadow-lg lg:hidden"
-          : "fixed bottom-[calc(4.75rem+env(safe-area-inset-bottom))] right-4 z-[55] inline-flex h-14 w-14 items-center justify-center rounded-full bg-[#0B192C] text-[#C5A880] shadow-lg lg:hidden"
+          ? "fixed z-40 inline-flex h-14 w-14 items-center justify-center rounded-full bg-[#0B192C] text-[#C5A880] shadow-lg lg:hidden"
+          : "fixed bottom-[calc(4.75rem+env(safe-area-inset-bottom))] right-4 z-40 inline-flex h-14 w-14 items-center justify-center rounded-full bg-[#0B192C] text-[#C5A880] shadow-lg lg:hidden"
       }
     >
       <Icon name="forum" className="h-6 w-6" />

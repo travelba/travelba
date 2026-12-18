@@ -3,6 +3,7 @@ import { ProxyAgent, fetch as undiciFetch } from "undici";
 import { sandboxSuffixOf, type SandboxOrderSuffix } from "./catalog";
 import { loadRatehawkConfig, requireConfig, type RatehawkConfig } from "./config";
 import { clipJson, redact } from "./redact";
+import { capSerpHotels, serpHotelCount, serpReviver } from "./serp-slim";
 
 export type EtgCall = {
   httpStatus: number;
@@ -12,6 +13,8 @@ export type EtgCall = {
   detail?: string | null;
   data: unknown;
   durationMs: number;
+  /** Hôtels lus sur une recherche région ou geo, avant la coupe mémoire. */
+  serpTotal?: number;
 };
 
 const DETAIL_MAX = 240;
@@ -140,7 +143,9 @@ async function etgRequest(
       const text = await response.text();
       if (text) {
         try {
-          parsed = JSON.parse(text) as unknown;
+          // Région / geo : le corps complet (Paris) fait tomber l’instance. On allège à la lecture.
+          const serp = endpoint.includes("/search/serp/");
+          parsed = (serp ? JSON.parse(text, serpReviver) : JSON.parse(text)) as unknown;
         } catch {
           error = "decoding_json";
           parsed = { raw: text.slice(0, 500) };
@@ -154,6 +159,13 @@ async function etgRequest(
   const record = parsed && typeof parsed === "object" ? (parsed as Record<string, unknown>) : null;
   const status = typeof record?.status === "string" ? record.status : null;
   const apiError = typeof record?.error === "string" ? record.error : error;
+  const serp = endpoint.includes("/search/serp/");
+  let serpTotal: number | undefined;
+  if (serp && record && "data" in record) {
+    const capped = capSerpHotels(record.data);
+    record.data = capped.data;
+    serpTotal = capped.total;
+  }
   const call: EtgCall = {
     httpStatus,
     status,
@@ -161,13 +173,17 @@ async function etgRequest(
     detail: etgValidationDetail(parsed),
     data: record?.data ?? null,
     durationMs: Date.now() - started,
+    serpTotal,
   };
+  const logged = serp
+    ? { serp: true, hotels: serpHotelCount(call.data), total: serpTotal ?? null, status }
+    : (parsed ?? { error: apiError });
   await writeLog(config, {
     endpoint,
     httpStatus,
     durationMs: call.durationMs,
     request: method === "POST" ? body : { method },
-    response: parsed ?? { error: apiError },
+    response: logged,
     error: apiError,
     partnerOrderId,
   });
