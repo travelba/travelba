@@ -1,7 +1,8 @@
-import Link from "next/link";
 import { requireStaffPage } from "@/lib/crm/auth";
 import { PageEyebrow, PageTitle } from "@/components/crm/ui";
 import { ConciergeKnowledgeDesk } from "@/components/admin/ConciergeKnowledgeDesk";
+import { ConciergeSubnav } from "@/components/admin/ConciergeSubnav";
+import { conciergeKindLabel } from "@/lib/crm/concierge-kind";
 
 export const metadata = { title: "Concierge" };
 
@@ -23,20 +24,16 @@ export default async function ConciergeKnowledgePage() {
       <div>
         <PageEyebrow>Espace agence</PageEyebrow>
         <PageTitle
-          title="Savoir du Concierge"
+          title="Savoir Concierge"
           subtitle="Services, ton, conditions, questions, partenaires, formalités. Les exemples importés règlent la voix, pas les faits."
         />
       </div>
-      <p className="text-sm">
-        <Link href="/admin/boite?onglet=whatsapp" className="font-semibold underline-offset-2 hover:underline">
-          Retour à la file WhatsApp
-        </Link>
-      </p>
+      <ConciergeSubnav active="savoir" />
       <ul className="space-y-3">
         {rows.map((row) => (
           <li key={row.id} className="admin-af-card rounded-3xl px-5 py-4">
             <p className="text-[10px] font-bold uppercase tracking-[0.14em] text-[#9e7e51]">
-              {row.kind} · {row.title}
+              {conciergeKindLabel(row.kind)} · {row.title}
             </p>
             <p className="mt-2 whitespace-pre-wrap text-sm text-[var(--admin-navy)]">{row.body}</p>
           </li>

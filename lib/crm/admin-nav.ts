@@ -37,6 +37,8 @@ export type AdminNavGroup = {
   /** Titre de la page quand les entrées du groupe sont ses onglets (`?onglet=`). Sinon l’entrée active. */
   title?: string;
   items: AdminNavItem[];
+  /** Sous-groupes affichés dans la barre (Réglages). `items` reste la liste plate. */
+  sections?: { id: string; label: string; items: AdminNavItem[] }[];
 };
 
 export const ADMIN_ROUTES = {
@@ -47,6 +49,166 @@ export const ADMIN_ROUTES = {
   argent: "/admin/argent",
   reglages: "/admin/reglages",
 } as const;
+
+export type ReglagesAudience = "all" | "admin" | "manage_users" | "view_journal";
+
+/** Une entrée de Réglages. Même liste pour la barre, les onglets et les cartes. */
+export type ReglagesLink = {
+  href: string;
+  label: string;
+  description: string;
+  icon: string;
+  audience: ReglagesAudience;
+  /** Visible aussi pour l’agence quand la recherche hôtelière unifiée est ouverte. */
+  alsoWhenUnified?: boolean;
+  tab: boolean;
+  exact?: boolean;
+};
+
+export type ReglagesSection = {
+  id: "agence" | "facturation" | "communications";
+  label: string;
+  items: ReglagesLink[];
+};
+
+/** Source unique des Réglages : Agence, Facturation, Communications & Hôtels. */
+export const REGLAGES_SECTIONS: ReglagesSection[] = [
+  {
+    id: "agence",
+    label: "Agence",
+    items: [
+      {
+        href: "/admin/equipe",
+        label: "Équipe",
+        description: "Collègues et partenaire MyLER.",
+        icon: "user_cog",
+        audience: "manage_users",
+        tab: true,
+      },
+      {
+        href: "/admin/cles",
+        label: "Clés API",
+        description: "Une clé par personne, pour brancher son assistant sur le CRM.",
+        icon: "key",
+        audience: "admin",
+        tab: true,
+      },
+      {
+        href: "/admin/journal",
+        label: "Journal",
+        description: "Ce que l’agence a fait, et qui.",
+        icon: "history_edu",
+        audience: "view_journal",
+        tab: true,
+      },
+    ],
+  },
+  {
+    id: "facturation",
+    label: "Facturation",
+    items: [
+      {
+        href: "/admin/reglages/facture",
+        label: "Facture",
+        description: "RIB de repli, échéance et mentions imprimées.",
+        icon: "description",
+        audience: "admin",
+        tab: true,
+      },
+      {
+        href: "/admin/reglages/depenses",
+        label: "Dépenses types",
+        description: "Raccourcis du bloc Dépenses : libellé et montant, en un clic.",
+        icon: "receipt_long",
+        audience: "admin",
+        tab: true,
+      },
+    ],
+  },
+  {
+    id: "communications",
+    label: "Communications & Hôtels",
+    items: [
+      {
+        href: "/admin/reglages/hotels",
+        label: "Accès hôtels",
+        description: "Qui peut chercher et réserver un hôtel depuis l’espace client.",
+        icon: "lock",
+        audience: "admin",
+        tab: true,
+      },
+      {
+        href: "/admin/reglages/liens-hotels",
+        label: "Correspondances hôtels",
+        description: "Fiches canoniques et liens entre fournisseurs, au même endroit.",
+        icon: "verified",
+        audience: "admin",
+        alsoWhenUnified: true,
+        tab: true,
+      },
+      {
+        href: "/admin/concierge",
+        label: "Savoir Concierge",
+        description: "Ce que le Concierge sait répondre au client.",
+        icon: "menu_book",
+        audience: "admin",
+        tab: true,
+      },
+      {
+        href: "/admin/reglages/whatsapp",
+        label: "Modèles WhatsApp",
+        description: "Textes prêts pour le client.",
+        icon: "chat",
+        audience: "all",
+        tab: true,
+      },
+      {
+        href: "/admin/reglages/mails",
+        label: "E-mails client",
+        description: "Aperçu des e-mails que le client reçoit.",
+        icon: "mail",
+        audience: "all",
+        tab: true,
+      },
+      {
+        href: "/admin/reglages/gmail",
+        label: "Diagnostic Gmail",
+        description: "État de la boîte qui alimente la file.",
+        icon: "activity",
+        audience: "admin",
+        tab: true,
+      },
+    ],
+  },
+];
+
+export function reglagesLinkVisible(
+  item: ReglagesLink,
+  input: { admin: boolean; allows?: Partial<Record<Permission, boolean>> | null; unifiedHotelSearch?: boolean }
+) {
+  if (item.alsoWhenUnified && input.unifiedHotelSearch) return true;
+  if (input.admin || item.audience === "all") return true;
+  if (item.audience === "admin") return false;
+  const allows = input.allows;
+  if (allows == null) return false;
+  return allows[item.audience] === true;
+}
+
+/** Sections visibles pour ce rôle. Les groupes vides disparaissent. */
+export function visibleReglagesSections(input: {
+  admin: boolean;
+  allows?: Partial<Record<Permission, boolean>> | null;
+  unifiedHotelSearch?: boolean;
+}): ReglagesSection[] {
+  return REGLAGES_SECTIONS.map((section) => ({
+    ...section,
+    items: section.items.filter((item) => reglagesLinkVisible(item, input)),
+  })).filter((section) => section.items.length > 0);
+}
+
+export function reglagesNavItem(item: ReglagesLink): AdminNavItem {
+  return { href: item.href, label: item.label, icon: item.icon, exact: item.exact };
+}
 
 /**
  * Les cinq entrées du menu, puis Réglages. Le libellé de l’entrée est le H1 de la page.
@@ -80,7 +242,18 @@ export function adminNavGroups(input: {
   const admin = input.role === "admin";
   const allows = input.allows ?? null;
   const show = (permission: Permission) => !allows || allows[permission] === true;
-  const manageUsers = admin || (allows != null && show("manage_users"));
+  const reglagesSections = visibleReglagesSections({
+    admin,
+    allows,
+    unifiedHotelSearch: input.unifiedHotelSearch,
+  });
+  const reglagesItems: AdminNavItem[] = [
+    ...(admin ? [{ href: ADMIN_ROUTES.reglages, label: "Réglages", icon: "build", exact: true } satisfies AdminNavItem] : []),
+    ...reglagesSections.flatMap((section) => section.items.map(reglagesNavItem)),
+    ...(input.showExample
+      ? [{ href: "/exemple", label: "Aperçu espace client", icon: "eye", newTab: true } satisfies AdminNavItem]
+      : []),
+  ];
   const groups: AdminNavGroup[] = [
     {
       id: "accueil",
@@ -94,15 +267,9 @@ export function adminNavGroups(input: {
       items: [
         { href: ADMIN_ROUTES.dossiers, label: "Dossiers", icon: "luggage" },
         { href: "/admin/restaurants", label: "Restaurants", icon: "restaurant" },
-        { href: `${ADMIN_ROUTES.dossiers}?vue=formalites`, label: "Formalités", icon: "shield_check" },
-        { href: `${ADMIN_ROUTES.dossiers}?vue=services`, label: "Services à confirmer", icon: "headset" },
-        { href: "/admin/ratehawk", label: "Ratehawk", icon: "hotel" },
         ...(input.unifiedHotelSearch
-          ? [
-              { href: "/admin/hotels/recherche", label: "Recherche hôtels", icon: "search" } satisfies AdminNavItem,
-              { href: "/admin/hotels/rapprochements", label: "Rapprochements", icon: "verified" } satisfies AdminNavItem,
-            ]
-          : []),
+          ? [{ href: "/admin/hotels/recherche", label: "Recherche hôtels", icon: "search" } satisfies AdminNavItem]
+          : [{ href: "/admin/ratehawk", label: "Ratehawk", icon: "hotel" } satisfies AdminNavItem]),
       ],
     },
     {
@@ -125,7 +292,7 @@ export function adminNavGroups(input: {
         { href: `${ADMIN_ROUTES.boite}?onglet=fournisseurs`, label: "Fournisseurs", icon: "inbox", badge: ["emails", "le"] },
         { href: `${ADMIN_ROUTES.boite}?onglet=hotels`, label: "Hôtels", icon: "hotel", badge: "hotels" },
         { href: `${ADMIN_ROUTES.boite}?onglet=whatsapp`, label: "WhatsApp", icon: "forum", badge: "whatsapp" },
-        { href: `${ADMIN_ROUTES.boite}?onglet=messages`, label: "Messages", icon: "chat", badge: "messages" },
+        { href: `${ADMIN_ROUTES.boite}?onglet=messages`, label: "Espace client", icon: "chat", badge: "messages" },
       ],
     },
     {
@@ -142,34 +309,12 @@ export function adminNavGroups(input: {
     {
       id: "reglages",
       label: "Réglages",
-      items: admin
-        ? [
-            { href: ADMIN_ROUTES.reglages, label: "Réglages", icon: "build", exact: true },
-            { href: "/admin/equipe", label: "Équipe", icon: "user_cog" },
-            { href: "/admin/cles", label: "Clés API", icon: "key" },
-            { href: "/admin/journal", label: "Journal", icon: "history_edu" },
-            { href: `${ADMIN_ROUTES.reglages}/whatsapp`, label: "Modèles WhatsApp", icon: "chat" },
-            { href: `${ADMIN_ROUTES.reglages}/mails`, label: "E-mails au client", icon: "mail" },
-            { href: `${ADMIN_ROUTES.reglages}/facture`, label: "Facture", icon: "description" },
-            { href: `${ADMIN_ROUTES.reglages}/depenses`, label: "Dépenses types", icon: "receipt_long" },
-            { href: `${ADMIN_ROUTES.reglages}/billeterie`, label: "Frais de billeterie", icon: "airplane_ticket" },
-            { href: "/admin/concierge", label: "Savoir du Concierge", icon: "menu_book" },
-            { href: `${ADMIN_ROUTES.reglages}/hotels`, label: "Accès Hôtels", icon: "lock" },
-            { href: `${ADMIN_ROUTES.reglages}/liens-hotels`, label: "Liens d’hôtels", icon: "pin" },
-            { href: `${ADMIN_ROUTES.reglages}/gmail`, label: "Diagnostic Gmail", icon: "activity" },
-            ...(input.showExample
-              ? [{ href: "/exemple", label: "Aperçu espace client", icon: "eye", newTab: true } satisfies AdminNavItem]
-              : []),
-          ]
-        : [
-            ...(manageUsers ? [{ href: "/admin/equipe", label: "Équipe", icon: "user_cog" } satisfies AdminNavItem] : []),
-            ...(allows != null && show("view_journal")
-              ? [{ href: "/admin/journal", label: "Journal", icon: "history_edu" } satisfies AdminNavItem]
-              : []),
-            { href: `${ADMIN_ROUTES.reglages}/whatsapp`, label: "Modèles WhatsApp", icon: "chat" },
-            { href: `${ADMIN_ROUTES.reglages}/mails`, label: "E-mails au client", icon: "mail" },
-            { href: `${ADMIN_ROUTES.reglages}/billeterie`, label: "Frais de billeterie", icon: "airplane_ticket" },
-          ],
+      sections: reglagesSections.map((section) => ({
+        id: section.id,
+        label: section.label,
+        items: section.items.map(reglagesNavItem),
+      })),
+      items: reglagesItems,
     },
   ];
   if (!allows || admin) return groups;
@@ -301,11 +446,11 @@ export function adminPageTitle(groups: AdminNavGroup[], pathname: string, search
   if (/^\/admin\/clients\/[^/]+/.test(pathname)) return "Fiche client";
   if (pathname.startsWith("/admin/inscriptions")) return "Inscriptions";
   if (pathname.startsWith("/admin/transactions/client/")) return "Transactions du client";
-  if (pathname === "/admin/restaurants/catalogue") return "Catalogue";
+  if (pathname === "/admin/restaurants/catalogue") return "Catalogue restaurants";
   if (pathname === "/admin/restaurants/aujourdhui" || pathname === "/admin/restaurants") return "Restaurants";
   if (pathname === "/admin/recherche") return "Recherche";
   if (pathname === "/admin/hotels/recherche") return "Recherche hôtels";
-  if (pathname === "/admin/hotels/rapprochements") return "Rapprochements";
+  if (pathname === "/admin/hotels/rapprochements" || pathname === "/admin/reglages/liens-hotels") return "Correspondances hôtels";
   if (pathname === "/admin/reglages" || pathname.startsWith("/admin/reglages/")) return "Réglages";
   if (pathname === "/admin/journal") return "Journal";
   if (/^\/admin\/equipe\/[^/]+/.test(pathname)) return "Collègue";

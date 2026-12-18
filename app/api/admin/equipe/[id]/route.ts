@@ -1,6 +1,7 @@
 import { NextResponse } from "next/server";
 import { recordAgencyJournal } from "@/lib/crm/agency-log";
-import { jsonError, requireAdmin } from "@/lib/crm/auth";
+import { jsonError } from "@/lib/crm/auth";
+import { requireManageUsers } from "@/lib/crm/agency-guard";
 import { appOrigin } from "@/lib/crm/invite";
 import { removeColleague, resendColleagueAccess, setColleagueActive, setColleagueRole, StaffTeamError } from "@/lib/crm/staff-directory";
 import { isUuid } from "@/lib/crm/ids";
@@ -19,7 +20,7 @@ function teamError(err: unknown) {
 }
 
 export async function POST(request: Request, ctx: Ctx) {
-  const auth = await requireAdmin();
+  const auth = await requireManageUsers();
   if (auth instanceof NextResponse) return auth;
   const { id } = await ctx.params;
   if (!isUuid(id)) return jsonError(STAFF_COPY.notFound, 404);
@@ -32,7 +33,7 @@ export async function POST(request: Request, ctx: Ctx) {
 }
 
 export async function PATCH(request: Request, ctx: Ctx) {
-  const auth = await requireAdmin();
+  const auth = await requireManageUsers();
   if (auth instanceof NextResponse) return auth;
   const { id } = await ctx.params;
   if (!isUuid(id)) return jsonError(STAFF_COPY.notFound, 404);
@@ -86,7 +87,7 @@ export async function PATCH(request: Request, ctx: Ctx) {
 }
 
 export async function DELETE(_request: Request, ctx: Ctx) {
-  const auth = await requireAdmin();
+  const auth = await requireManageUsers();
   if (auth instanceof NextResponse) return auth;
   const { id } = await ctx.params;
   if (!isUuid(id)) return jsonError(STAFF_COPY.notFound, 404);

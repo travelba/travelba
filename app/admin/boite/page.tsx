@@ -2,6 +2,7 @@ import { FournisseursPanel } from "@/components/admin/boite/FournisseursPanel";
 import { HotelsPanel } from "@/components/admin/boite/HotelsPanel";
 import { MessagesPanel } from "@/components/admin/boite/MessagesPanel";
 import { WhatsappPanel } from "@/components/admin/boite/WhatsappPanel";
+import { ConciergeSubnav } from "@/components/admin/ConciergeSubnav";
 import { TabLinks } from "@/components/admin/TabLinks";
 import { PageEyebrow, PageTitle } from "@/components/crm/ui";
 import { cachedAdminBadges } from "@/lib/crm/admin-badges";
@@ -42,7 +43,12 @@ export default async function BoitePage({ searchParams }: { searchParams: Promis
         ) : tab === "messages" ? (
           <MessagesPanel params={params} />
         ) : (
-          <WhatsappPanel params={params} />
+          <>
+            <ConciergeSubnav active="conversations" />
+            <div className="mt-6">
+              <WhatsappPanel params={params} />
+            </div>
+          </>
         )}
       </div>
     </div>

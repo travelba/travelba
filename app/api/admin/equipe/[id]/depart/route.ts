@@ -1,5 +1,6 @@
 import { NextResponse } from "next/server";
-import { jsonError, requireAdmin } from "@/lib/crm/auth";
+import { jsonError } from "@/lib/crm/auth";
+import { requireManageUsers } from "@/lib/crm/agency-guard";
 import { createServiceClient } from "@/lib/supabase/admin";
 import { isUuid } from "@/lib/crm/ids";
 import { loadAssignableColleagues } from "@/lib/crm/dossier-responsables";
@@ -13,7 +14,7 @@ type Ctx = { params: Promise<{ id: string }> };
 
 /** Dossiers en charge du collègue et les collègues qui peuvent les reprendre. */
 export async function GET(_request: Request, ctx: Ctx) {
-  const auth = await requireAdmin();
+  const auth = await requireManageUsers();
   if (auth instanceof NextResponse) return auth;
   const { id } = await ctx.params;
   if (!isUuid(id)) return jsonError(STAFF_COPY.notFound, 404);
@@ -30,7 +31,7 @@ export async function GET(_request: Request, ctx: Ctx) {
  * donne ses dossiers en charge à un collègue (null : ils restent à prendre). Chaque geste est journalisé.
  */
 export async function POST(request: Request, ctx: Ctx) {
-  const auth = await requireAdmin();
+  const auth = await requireManageUsers();
   if (auth instanceof NextResponse) return auth;
   const { id } = await ctx.params;
   if (!isUuid(id)) return jsonError(STAFF_COPY.notFound, 404);

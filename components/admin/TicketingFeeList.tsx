@@ -66,7 +66,7 @@ export function TicketingFeeList({ rows }: { rows: TicketingFeeRow[] }) {
   }
 
   if (!rows.length) {
-    return <p className="mt-4 text-sm text-muted">Aucun frais de billeterie automatique en attente.</p>;
+    return <p className="mt-4 text-sm text-muted">Aucun frais de billetterie automatique en attente.</p>;
   }
 
   return (

@@ -19,6 +19,7 @@ import {
   staffInitials,
   type AdminNavCounts,
   type AdminNavGroup,
+  type AdminNavItem,
 } from "@/lib/crm/admin-nav";
 
 /** Pastille or des compteurs du menu. */
@@ -31,6 +32,52 @@ export function NavBadge({ value, className = "" }: { value: number | null; clas
       {value}
     </span>
   );
+}
+
+function renderNavItems(
+  items: AdminNavItem[],
+  input: {
+    activeHref: string | null;
+    counts: AdminNavCounts;
+    onNavigate?: () => void;
+    dark: boolean;
+  }
+) {
+  return items.map((item) => {
+    const active = item.href === input.activeHref;
+    const badge = adminNavBadge(item, input.counts);
+    return (
+      <li key={item.href}>
+        <Link
+          href={item.href}
+          onClick={input.onNavigate}
+          aria-current={active ? "page" : undefined}
+          target={item.newTab ? "_blank" : undefined}
+          rel={item.newTab ? "noreferrer" : undefined}
+          className={`admin-tap flex items-center justify-between gap-2 rounded-lg px-3 py-2.5 text-sm transition ${
+            input.dark
+              ? active
+                ? "bg-white/10 font-semibold text-[var(--admin-gold)]"
+                : "text-[#c5c6cd] hover:bg-white/5 hover:text-white"
+              : active
+                ? "bg-[var(--admin-navy)] font-semibold text-[var(--admin-gold-soft)]"
+                : "text-[var(--admin-navy)] hover:bg-[var(--surface-2)]"
+          }`}
+        >
+          <span className="flex min-w-0 items-center gap-2.5">
+            <Icon name={item.icon} className="h-4 w-4 shrink-0" />
+            <span className="truncate">{item.label}</span>
+            {item.newTab ? (
+              <span aria-hidden className="text-xs opacity-60">
+                ↗
+              </span>
+            ) : null}
+          </span>
+          <NavBadge value={badge} />
+        </Link>
+      </li>
+    );
+  });
 }
 
 /**
@@ -86,37 +133,24 @@ export function SidebarGroups({
               </span>
             </button>
             <ul id={listId} hidden={!expanded} className="mt-1 flex flex-col gap-0.5">
-              {group.items.map((item) => {
-                const active = item.href === activeHref;
-                const badge = adminNavBadge(item, counts);
-                return (
-                  <li key={item.href}>
-                    <Link
-                      href={item.href}
-                      onClick={onNavigate}
-                      aria-current={active ? "page" : undefined}
-                      target={item.newTab ? "_blank" : undefined}
-                      rel={item.newTab ? "noreferrer" : undefined}
-                      className={`admin-tap flex items-center justify-between gap-2 rounded-lg px-3 py-2.5 text-sm transition ${
-                        dark
-                          ? active
-                            ? "bg-white/10 font-semibold text-[var(--admin-gold)]"
-                            : "text-[#c5c6cd] hover:bg-white/5 hover:text-white"
-                          : active
-                            ? "bg-[var(--admin-navy)] font-semibold text-[var(--admin-gold-soft)]"
-                            : "text-[var(--admin-navy)] hover:bg-[var(--surface-2)]"
-                      }`}
-                    >
-                      <span className="flex min-w-0 items-center gap-2.5">
-                        <Icon name={item.icon} className="h-4 w-4 shrink-0" />
-                        <span className="truncate">{item.label}</span>
-                        {item.newTab ? <span aria-hidden className="text-xs opacity-60">↗</span> : null}
-                      </span>
-                      <NavBadge value={badge} />
-                    </Link>
-                  </li>
-                );
-              })}
+              {renderNavItems(
+                group.sections?.length ? group.items.filter((item) => item.exact || item.newTab) : group.items,
+                { activeHref, counts, onNavigate, dark }
+              )}
+              {group.sections?.map((section) => (
+                <li key={section.id} className="mt-2">
+                  <p
+                    className={`px-3 pb-1 font-label text-[10px] font-bold uppercase tracking-[0.14em] ${
+                      dark ? "text-white/45" : "text-muted"
+                    }`}
+                  >
+                    {section.label}
+                  </p>
+                  <ul className="flex flex-col gap-0.5">
+                    {renderNavItems(section.items, { activeHref, counts, onNavigate, dark })}
+                  </ul>
+                </li>
+              ))}
             </ul>
           </section>
         );

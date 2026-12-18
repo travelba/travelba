@@ -8,27 +8,26 @@ import { DOSSIERS_VIEW_LABELS, DOSSIERS_VIEWS, dossiersHref, dossiersViewFromPar
 const root = join(dirname(fileURLToPath(import.meta.url)), "../..");
 
 test("Dossiers a quatre vues : La semaine, Liste, Formalités, Services à confirmer", () => {
-  assert.deepEqual([...DOSSIERS_VIEWS], ["semaine", "liste", "formalites", "services"]);
+  assert.deepEqual([...DOSSIERS_VIEWS], ["liste", "semaine", "formalites", "services"]);
   assert.deepEqual(
     DOSSIERS_VIEWS.map((view) => DOSSIERS_VIEW_LABELS[view]),
-    ["La semaine", "Liste", "Formalités", "Services à confirmer"]
+    ["Liste", "La semaine", "Formalités", "Services à confirmer"]
   );
-  assert.equal(dossiersViewFromParam(undefined), "semaine");
+  assert.equal(dossiersViewFromParam(undefined), "liste");
   assert.equal(dossiersViewFromParam("liste"), "liste");
   assert.equal(dossiersViewFromParam("Formalites"), "formalites");
-  assert.equal(dossiersViewFromParam("ailleurs"), "semaine");
-  assert.equal(dossiersHref("semaine"), "/admin/reservations");
+  assert.equal(dossiersViewFromParam("ailleurs"), "liste");
+  assert.equal(dossiersHref("liste"), "/admin/reservations");
+  assert.equal(dossiersHref("semaine"), "/admin/reservations?vue=semaine");
   assert.equal(dossiersHref("services"), "/admin/reservations?vue=services");
 });
 
 test("les anciennes pages Formalités et Services redirigent vers la vue de Dossiers", () => {
   assert.equal(LEGACY_DOSSIERS_ROUTES["/admin/formalites"], "formalites");
   assert.equal(LEGACY_DOSSIERS_ROUTES["/admin/services"], "services");
-  for (const route of ["formalites", "services"]) {
-    const page = readFileSync(join(root, `app/admin/${route}/page.tsx`), "utf8");
-    assert.match(page, /dossiersHref\(LEGACY_DOSSIERS_ROUTES\[/, route);
-    assert.match(page, /redirectWithSearch\(/, route);
-  }
+  const config = readFileSync(join(root, "next.config.ts"), "utf8");
+  assert.match(config, /\/admin\/formalites", destination: "\/admin\/reservations\?vue=formalites"/);
+  assert.match(config, /\/admin\/services", destination: "\/admin\/reservations\?vue=services"/);
   const list = readFileSync(join(root, "app/admin/reservations/page.tsx"), "utf8");
   assert.match(list, /title="Dossiers"/);
   assert.equal(list.includes('title="Réservations"'), false);

@@ -3,8 +3,9 @@
  */
 
 import { cache } from "react";
+import { NextResponse } from "next/server";
 import { createServiceClient } from "@/lib/supabase/admin";
-import { jsonError } from "@/lib/crm/auth";
+import { jsonError, requireStaff } from "@/lib/crm/auth";
 import {
   matrixFromRows,
   roleAllows,
@@ -62,6 +63,15 @@ export async function assertStaffPermission(staff: Pick<CrmStaff, "role">, permi
   if (legacy) return null;
   if (roleAllows(staff.role as StaffRole, permission, matrix)) return null;
   return jsonError("Cette action n’est pas ouverte pour votre rôle.", 403);
+}
+
+/** Route d’équipe : le droit Gérer l’équipe, pas seulement le rôle administrateur. */
+export async function requireManageUsers() {
+  const auth = await requireStaff();
+  if (auth instanceof NextResponse) return auth;
+  const denied = await assertStaffPermission(auth.staff, "manage_users");
+  if (denied) return denied;
+  return auth;
 }
 
 export async function requirePermissionPage(permission: Permission) {

@@ -2,7 +2,7 @@ import Link from "next/link";
 import { Suspense } from "react";
 import { requireStaffPage } from "@/lib/crm/auth";
 import { roleAllows } from "@/lib/crm/agency-access";
-import { loadPermissionMatrix } from "@/lib/crm/agency-guard";
+import { loadPermissionMatrix, staffAllows } from "@/lib/crm/agency-guard";
 import { unifiedHotelSearchEnabled } from "@/lib/crm/hotel-providers/search-flag";
 import { formatDateFr } from "@/lib/crm/money";
 import { stayToday } from "@/lib/crm/stay-moment";
@@ -19,6 +19,7 @@ export default async function AdminHomePage() {
   const staffFirst = (staff.full_name || "l’agence").split(" ")[0];
   const matrix = await loadPermissionMatrix();
   const canCreate = roleAllows(staff.role, "create_dossiers", matrix);
+  const canFinances = await staffAllows(staff, "view_finances");
   const narrow = staff.role === "partner" || staff.role === "ratehawk_cert";
   const hotelHref = unifiedHotelSearchEnabled() ? "/admin/hotels/recherche" : "/admin/ratehawk";
   const quick = (
@@ -63,9 +64,11 @@ export default async function AdminHomePage() {
         <AccueilWeek today={today} />
       </Suspense>
 
-      <Suspense fallback={<BlockSkeleton label="Argent" />}>
-        <AccueilMoney />
-      </Suspense>
+      {canFinances ? (
+        <Suspense fallback={<BlockSkeleton label="Argent" />}>
+          <AccueilMoney />
+        </Suspense>
+      ) : null}
 
       <Suspense fallback={<BlockSkeleton label="Activité clients" />}>
         <AccueilActivity today={today} />

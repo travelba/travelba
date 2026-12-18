@@ -1521,6 +1521,13 @@ export function BookingEditor({
         Montrer au client
       </button>
     ) : null;
+  const carnetUpdateCount = revealItems.length + revealDocs.length;
+  const promoteCarnetUpdate = stayAction === "cacher" && !unsaved && updatesPending;
+  const carnetUpdateButton = promoteCarnetUpdate ? (
+    <button type="button" disabled={busy !== "idle"} onClick={() => setConfirm("publish")} className={showButtonClass}>
+      {busy === "publish" ? "Mise à jour…" : `Mettre à jour le carnet${carnetUpdateCount > 0 ? ` +${carnetUpdateCount}` : ""}`}
+    </button>
+  ) : null;
   const primaryAction =
     stayAction === "restaurer" ? (
       <>
@@ -1548,7 +1555,9 @@ export function BookingEditor({
         {saveButton}
         {showButton}
       </>
-    ) : null;
+    ) : (
+      carnetUpdateButton
+    );
   const stateChip = (
     <p className="inline-flex items-center gap-2 rounded-full bg-[var(--admin-peach)] px-3 py-1 text-sm font-semibold text-[var(--admin-navy)]">
       <span className="h-2 w-2 rounded-full bg-[var(--admin-gold)]" />
@@ -1580,7 +1589,7 @@ export function BookingEditor({
           void clientSpace.start();
         }}
       >
-        Ouvrir l’espace client
+        Impersonner l’espace client (compte complet)
       </button>
       <button
         type="button"
@@ -1590,7 +1599,7 @@ export function BookingEditor({
           setShareOpen(true);
         }}
       >
-        Partager en interne
+        Lien interne équipe
       </button>
       <button
         type="button"
@@ -1600,11 +1609,11 @@ export function BookingEditor({
           setVoyageOpen(true);
         }}
       >
-        Partager le voyage
+        Partager le carnet au client
       </button>
       {shareUrl ? (
         <a href={shareUrl} target="_blank" rel="noreferrer" className={menuItem}>
-          Voir comme le client
+          Aperçu public du carnet
         </a>
       ) : null}
       <button
@@ -1622,19 +1631,6 @@ export function BookingEditor({
       <DuplicateBookingButton bookingId={booking.id} label={dossierLabel} plain />
       {booking.archived_at ? null : (
         <div className="mt-1 border-t border-[var(--border)] pt-1">
-          {stayAction === "cacher" && !unsaved && updatesPending ? (
-            <button
-              type="button"
-              className={menuItem}
-              disabled={busy !== "idle"}
-              onClick={() => {
-                setMore(false);
-                setConfirm("publish");
-              }}
-            >
-              Mettre à jour le carnet
-            </button>
-          ) : null}
           {stayAction === "cacher" ? (
             <button
               type="button"

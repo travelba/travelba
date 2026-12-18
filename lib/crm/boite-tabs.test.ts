@@ -39,7 +39,7 @@ function thread(partial: Partial<InboxThread>): InboxThread {
 describe("Boîte de réception : quatre onglets, une file par source", () => {
   it("les onglets sont Fournisseurs, Hôtels, WhatsApp et Messages", () => {
     assert.deepEqual(BOITE_TAB_IDS, ["fournisseurs", "hotels", "whatsapp", "messages"]);
-    assert.deepEqual(Object.values(BOITE_TAB_LABELS), ["Fournisseurs", "Hôtels", "WhatsApp", "Messages"]);
+    assert.deepEqual(Object.values(BOITE_TAB_LABELS), ["Fournisseurs", "Hôtels", "WhatsApp", "Espace client"]);
   });
 
   it("un paramètre inconnu ouvre Fournisseurs ; les anciens noms et vues sont des alias", () => {
@@ -61,14 +61,21 @@ describe("Boîte de réception : quatre onglets, une file par source", () => {
   });
 
   it("chaque ancienne page redirige vers son onglet ; Little Emperors reste la page des partenaires", () => {
+    const config = readFileSync(join(root, "next.config.ts"), "utf8");
     for (const [route, target] of Object.entries(LEGACY_BOITE_ROUTES)) {
-      const source = readFileSync(join(root, `app${route}/page.tsx`), "utf8");
-      assert.match(source, /redirect\(/, route);
       if (route === "/admin/little-emperors") {
+        const source = readFileSync(join(root, "app/admin/little-emperors/page.tsx"), "utf8");
         assert.match(source, /staff\.role !== "partner"/);
         assert.match(source, /crm_le_bookings_partner/);
+        assert.match(source, /\/admin\/boite\?onglet=fournisseurs/);
       } else {
-        assert.ok(source.includes(`LEGACY_BOITE_ROUTES["${route}"]`), route);
+        const destination =
+          route === "/admin/whatsapp"
+            ? "/admin/boite?onglet=whatsapp"
+            : route === "/admin/hotels-demandes"
+              ? "/admin/boite?onglet=hotels&vue=demandes"
+              : "/admin/boite?onglet=fournisseurs";
+        assert.match(config, new RegExp(`${route.replace(/\//g, "\\/")}", destination: "${destination.replace(/[?&=]/g, "\\$&")}"`), route);
       }
       assert.equal(target.tab, route === "/admin/whatsapp" ? "whatsapp" : route === "/admin/hotels-demandes" ? "hotels" : "fournisseurs");
     }

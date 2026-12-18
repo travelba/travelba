@@ -28,8 +28,9 @@ export async function generateMetadata({
   searchParams: Promise<Record<string, SearchParamValue>>;
 }) {
   const params = await searchParams;
-  const expiry = firstParam(params.pieces) === "echeance" || parseClientFilter(params.filtre) === "echeance";
-  return { title: expiry ? "Clients · Pièces à échéance" : "Clients" };
+  const filtre = parseClientFilter(params.filtre);
+  const expiry = firstParam(params.pieces) === "echeance" || filtre === "echeance";
+  return { title: expiry ? "Clients · Pièces à échéance" : filtre === "debiteur" ? "Clients · Solde débiteur" : "Clients" };
 }
 
 export default async function AdminClientsPage({
@@ -107,11 +108,12 @@ export default async function AdminClientsPage({
     );
   }
 
+  const debtorIds = filter === "debiteur" ? await loadDebtorIds(supabase) : null;
   const { from, to } = pageRange(page);
   let rows: CustomerListRow[] = [];
   let count: number | null = null;
   let customersError: { code?: string; message?: string } | null = null;
-  if (q) {
+  if (q && !debtorIds) {
     let indexed: { rows: CustomerListRow[]; count: number } | null = null;
     try {
       indexed = await loadCustomerDirectory<CustomerListRow>(supabase as unknown as DirectoryDb, {
@@ -162,6 +164,10 @@ export default async function AdminClientsPage({
     }
     let pool = (listed.data || []) as (CustomerListRow & { phone_secondary?: string | null })[];
     if (filter === "veille") pool = pool.filter((row) => row.on_hold);
+    if (debtorIds) {
+      const allowed = new Set(debtorIds);
+      pool = pool.filter((row) => allowed.has(row.id));
+    }
     const ranked = sortByDirectoryRank(pool, q, (row) =>
       customerSearchBlob({
         ...row,
@@ -175,6 +181,7 @@ export default async function AdminClientsPage({
   } else if (!q) {
     let query = supabase.from("crm_customers").select(CUSTOMER_LIST_SELECT, { count: "exact" });
     if (filter === "veille") query = query.eq("on_hold", true);
+    if (debtorIds) query = debtorIds.length ? query.in("id", debtorIds) : query.in("id", ["00000000-0000-4000-8000-000000000000"]);
     const listed = await query
       .order("last_name", { ascending: true, nullsFirst: false })
       .order("first_name", { ascending: true, nullsFirst: false })
@@ -205,7 +212,11 @@ export default async function AdminClientsPage({
       <PageEyebrow>Espace agence</PageEyebrow>
       <PageTitle
         title="Clients"
-        subtitle="Fiches, invitation du titulaire, encours. Sans téléphone, le client le renseigne dans Vous au premier accès."
+        subtitle={
+          filter === "debiteur"
+            ? "Solde débiteur : fiches dont au moins un compte est négatif. Le nom ouvre la fiche."
+            : "Fiches, invitation du titulaire, encours. Sans téléphone, le client le renseigne dans Vous au premier accès."
+        }
       />
       <div className="mt-6">
         <NewCustomerForm focus={firstParam(params.nouveau) === "1"} />
@@ -226,4 +237,14 @@ export default async function AdminClientsPage({
       />
     </div>
   );
+}
+
+/** Clients dont au moins une devise du grand livre est négative. */
+async function loadDebtorIds(supabase: Awaited<ReturnType<typeof requireStaffPage>>["supabase"]) {
+  const { data } = await supabase.from("crm_customer_balances").select("customer_id, balance").lt("balance", 0);
+  const ids = new Set<string>();
+  for (const row of (data || []) as { customer_id: string | null; balance: number | string | null }[]) {
+    if (row.customer_id && (Number(row.balance) || 0) < 0) ids.add(row.customer_id);
+  }
+  return [...ids];
 }

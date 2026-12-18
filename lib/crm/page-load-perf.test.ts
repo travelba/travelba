@@ -102,7 +102,6 @@ describe("page-load-perf", () => {
     for (const file of [
       "app/admin/reservations/page.tsx",
       "app/admin/clients/page.tsx",
-      "app/admin/transactions/page.tsx",
       "app/admin/page.tsx",
       "app/api/admin/bookings/ingest/route.ts",
     ]) {

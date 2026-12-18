@@ -27,9 +27,12 @@ import {
   listHref,
   pageOverflow,
   pageRange,
+  carnetVisibilityFromParams,
+  legacyCarnetVisibilityOnly,
   parseBookingSort,
   parseBookingState,
   parsePage,
+  tripStatusFromState,
   sortBookingsByProximity,
   type FilterableQuery,
   type SearchParamValue,
@@ -74,12 +77,15 @@ export default async function AdminReservationsPage({ searchParams }: Props) {
   const page = parsePage(params.page);
   const q = (firstParam(params.q) || "").trim();
   const state = parseBookingState(params.etat);
+  const trip = tripStatusFromState(state);
+  const visibility = carnetVisibilityFromParams(params.visibilite, state);
+  const legacyVisibility = legacyCarnetVisibilityOnly(params.visibilite, state);
   const sort = parseBookingSort(params.tri);
   const view = dossiersViewFromParam(firstParam(params.vue));
   const vue = view === "liste" ? "liste" : null;
   const charge = parseOwnerFilter(firstParam(params.qui));
   const qui = ownerFilterParam(charge);
-  const listView = view === "liste" || Boolean(q || state || sort !== "proche" || page > 1);
+  const listView = view !== "semaine" || Boolean(q || trip || visibility || sort !== "proche" || page > 1);
   const today = stayToday();
   const { supabase, staff } = await requireStaffPage();
 
@@ -100,7 +106,8 @@ export default async function AdminReservationsPage({ searchParams }: Props) {
     "/admin/reservations",
     {
       q: q || null,
-      etat: state,
+      etat: trip,
+      visibilite: visibility,
       tri: bookingSortParam(sort),
       vue: "liste",
       qui,
@@ -194,6 +201,7 @@ export default async function AdminReservationsPage({ searchParams }: Props) {
           <BookingsFilters
             q=""
             etat={null}
+            visibilite={null}
             tri={sort}
             qui={qui}
             chargeOptions={chargeSelectOptions(colleagues)}
@@ -220,16 +228,16 @@ export default async function AdminReservationsPage({ searchParams }: Props) {
     if (charge.kind === "mine") next = next.eq("owner_staff_id", staff.id);
     if (charge.kind === "none") next = next.is("owner_staff_id", null);
     if (charge.kind === "staff") next = next.eq("owner_staff_id", charge.id);
-    if (!archivedOnly && state === "preparation") {
-      next = next.eq("visible_to_client", false).neq("status", "cancelled");
+    const today = todayIsoDate();
+    if (!archivedOnly && trip === "annule") next = next.eq("status", "cancelled");
+    if (!archivedOnly && trip === "a-venir") next = next.gte("start_date", today).neq("status", "cancelled");
+    if (!archivedOnly && trip === "en-cours") {
+      next = next.lt("start_date", today).or(`end_date.gte.${today},end_date.is.null`).neq("status", "cancelled");
     }
-    if (!archivedOnly && state === "montre") {
-      next = next.eq("visible_to_client", true).neq("status", "cancelled");
-    }
-    if (!archivedOnly && state === "annule") next = next.eq("status", "cancelled");
-    if (!archivedOnly && state === "a-venir") {
-      next = next.gte("start_date", todayIsoDate()).neq("status", "cancelled");
-    }
+    if (!archivedOnly && trip === "passes") next = next.lt("end_date", today).neq("status", "cancelled");
+    if (visibility === "visible") next = next.eq("visible_to_client", true);
+    if (visibility === "non-visible") next = next.eq("visible_to_client", false);
+    if (!archivedOnly && legacyVisibility) next = next.neq("status", "cancelled");
     return next;
   }
 
@@ -286,9 +294,12 @@ export default async function AdminReservationsPage({ searchParams }: Props) {
   const textPage = q
     ? await (async () => {
         try {
-          const indexed = await loadBookingDirectory<CrmBooking>(supabase as unknown as DirectoryDb, {
+          const indexed =
+            trip === "en-cours" || trip === "passes" || visibility
+              ? null
+              : await loadBookingDirectory<CrmBooking>(supabase as unknown as DirectoryDb, {
             q,
-            archived: state === "archive",
+            archived: trip === "archive",
             state,
             ownerId: charge.kind === "mine" ? staff.id : charge.kind === "staff" ? charge.id : null,
             unassigned: charge.kind === "none",
@@ -303,7 +314,7 @@ export default async function AdminReservationsPage({ searchParams }: Props) {
           throw new Error("Dossiers indisponibles");
         }
         if (!directoryTokens(q).length) return { rows: [] as CrmBooking[], count: 0, archivedCount: 0 };
-        const main = await directoryIlike(filtered(state === "archive", true), "list_text", q)
+        const main = await directoryIlike(filtered(trip === "archive", true), "list_text", q)
           .order("start_date", { ascending: false, nullsFirst: false })
           .order("id")
           .range(from, to);
@@ -313,7 +324,7 @@ export default async function AdminReservationsPage({ searchParams }: Props) {
           throw new Error("Dossiers indisponibles");
         }
         let archivedCount = 0;
-        if (state !== "archive") {
+        if (trip !== "archive") {
           const archived = await directoryIlike(filtered(true, true), "list_text", q).order("id").range(0, 0);
           if (!archived.error) archivedCount = archived.count ?? 0;
         }
@@ -337,8 +348,8 @@ export default async function AdminReservationsPage({ searchParams }: Props) {
     : q
     ? await (async () => {
         const [main, archived] = await Promise.all([
-          ordered(state === "archive", false).limit(SEARCH_SCAN),
-          state === "archive"
+          ordered(trip === "archive", false).limit(SEARCH_SCAN),
+          trip === "archive"
             ? Promise.resolve({ data: [] as CrmBooking[] | null, error: null })
             : ordered(true, false).limit(SEARCH_SCAN),
         ]);
@@ -352,9 +363,9 @@ export default async function AdminReservationsPage({ searchParams }: Props) {
         };
       })()
     : order.proximity
-      ? await loadByProximity(state === "archive")
+      ? await loadByProximity(trip === "archive")
       : await (async () => {
-          const main = await ordered(state === "archive", true).range(from, to);
+          const main = await ordered(trip === "archive", true).range(from, to);
           return {
             scanned: (main.data || []) as CrmBooking[],
             archived: [] as CrmBooking[],
@@ -487,7 +498,9 @@ export default async function AdminReservationsPage({ searchParams }: Props) {
   // `?page=999` : on renvoie sur la dernière page plutôt qu’un résumé « 301-312 » au-dessus d’une liste vide.
   const lastPage = pageOverflow(page, total);
   if (lastPage != null) {
-    redirect(listHref("/admin/reservations", { q, etat: state, tri: bookingSortParam(sort), qui }, lastPage));
+    redirect(
+      listHref("/admin/reservations", { q, etat: trip, visibilite: visibility, tri: bookingSortParam(sort), vue, qui }, lastPage)
+    );
   }
   const rows = listResult.paged ? matched : q || order.proximity ? matched.slice(from, to + 1) : matched;
   const coverRows = rows.map((row) => ({ id: row.id, booking: row, places: maps.arrival[row.id] }));
@@ -499,7 +512,7 @@ export default async function AdminReservationsPage({ searchParams }: Props) {
   });
   const hiddenArchiveHits = listResult.paged
     ? listResult.archivedCount
-    : q && state !== "archive"
+    : q && trip !== "archive"
       ? listResult.archived.filter((row) => matchesSearch(row.id)).length
       : 0;
   const rowIds = new Set(rows.map((row) => row.id));
@@ -531,7 +544,7 @@ export default async function AdminReservationsPage({ searchParams }: Props) {
           page={page}
           pageSize={ADMIN_PAGE_SIZE}
           total={total}
-          filters={{ q, etat: state, tri: sort, vue, qui }}
+          filters={{ q, etat: trip, visibilite: visibility, tri: sort, vue, qui }}
           hiddenArchiveHits={hiddenArchiveHits}
           covers={covers}
           chargeOptions={chargeSelectOptions(colleagues)}

@@ -1,5 +1,6 @@
 import Link from "next/link";
 import { RewardNoteForm } from "@/components/admin/RewardNoteForm";
+import { TabLinks } from "@/components/admin/TabLinks";
 import { PageEyebrow, PageTitle, StatusChip } from "@/components/crm/ui";
 import { roleAllows } from "@/lib/crm/agency-access";
 import { loadPermissionMatrix } from "@/lib/crm/agency-guard";
@@ -22,13 +23,16 @@ export default async function ParrainagesPage() {
         <PageTitle
           title="Parrainages"
           subtitle="Compteurs par parrain. La récompense est une note, sans mouvement d’argent."
-          actions={
-            <Link href="/admin/inscriptions" className="text-sm font-semibold underline">
-              Demandes
-            </Link>
-          }
         />
       </div>
+      <TabLinks
+        ariaLabel="Inscriptions"
+        active="parrainages"
+        tabs={[
+          { id: "demandes", href: "/admin/inscriptions", label: "Demandes" },
+          { id: "parrainages", href: "/admin/inscriptions/parrainages", label: "Parrainages" },
+        ]}
+      />
       {!board.ready ? (
         <p className="text-sm font-semibold">La migration n’est pas encore appliquée.</p>
       ) : board.groups.length === 0 ? (

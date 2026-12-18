@@ -29,6 +29,25 @@ const nextConfig: NextConfig = {
     return [...securityHeaders(), ...staticCacheHeaders()];
   },
   async redirects() {
+    const legacy = [
+      { source: "/admin/comptabilite", destination: "/admin/argent?onglet=a-pointer" },
+      { source: "/admin/emails", destination: "/admin/boite?onglet=fournisseurs" },
+      { source: "/admin/formalites", destination: "/admin/reservations?vue=formalites" },
+      { source: "/admin/hotels-demandes", destination: "/admin/boite?onglet=hotels&vue=demandes" },
+      { source: "/admin/outils", destination: "/admin/reglages" },
+      { source: "/admin/outils/:path*", destination: "/admin/reglages/:path*" },
+      { source: "/admin/pliant", destination: "/admin/argent?onglet=a-pointer&vue=pliant" },
+      { source: "/admin/restaurants/aujourdhui", destination: "/admin/restaurants" },
+      { source: "/admin/revolut", destination: "/admin/argent?onglet=a-encaisser" },
+      { source: "/admin/services", destination: "/admin/reservations?vue=services" },
+      { source: "/admin/stripe", destination: "/admin/argent?onglet=a-encaisser" },
+      { source: "/admin/transactions", destination: "/admin/argent?onglet=grand-livre" },
+      { source: "/admin/whatsapp", destination: "/admin/boite?onglet=whatsapp" },
+      { source: "/admin/concierge/qualite", destination: "/admin/whatsapp/qualite" },
+      { source: "/admin/concierge/simulation", destination: "/admin/whatsapp/qualite/simulation" },
+      { source: "/admin/reglages/billeterie", destination: "/admin/reglages/billetterie" },
+      { source: "/admin/hotels/rapprochements", destination: "/admin/reglages/liens-hotels?onglet=fiches" },
+    ];
     return [
       {
         source: "/",
@@ -42,6 +61,7 @@ const nextConfig: NextConfig = {
         destination: "https://travelba.fr/:path*",
         permanent: true,
       },
+      ...legacy.map((entry) => ({ ...entry, permanent: false })),
     ];
   },
 };

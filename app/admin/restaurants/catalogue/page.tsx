@@ -1,6 +1,6 @@
-import Link from "next/link";
 import { redirect } from "next/navigation";
 import { RestaurantCatalog } from "@/components/admin/RestaurantCatalog";
+import { TabLinks } from "@/components/admin/TabLinks";
 import { PageEyebrow, PageTitle } from "@/components/crm/ui";
 import { requireStaffPage } from "@/lib/crm/auth";
 import { restrictedRoleHome } from "@/lib/crm/session";
@@ -21,15 +21,18 @@ export default async function RestaurantCatalogPage({ searchParams }: { searchPa
       <div>
         <PageEyebrow>Espace agence</PageEyebrow>
         <PageTitle
-          title="Catalogue"
+          title="Catalogue restaurants"
           subtitle="Une carte par restaurant. La fiche est complète quand la salle, le plat, la description, le prix et le lien sont là."
-          actions={
-            <Link href="/admin/restaurants" className="admin-tap inline-flex min-h-11 items-center rounded-full bg-[#0B192C] px-4 text-sm font-semibold text-white">
-              Restaurants du soir
-            </Link>
-          }
         />
       </div>
+      <TabLinks
+        ariaLabel="Restaurants"
+        active="catalogue"
+        tabs={[
+          { id: "soir", href: "/admin/restaurants", label: "Ce soir" },
+          { id: "catalogue", href: "/admin/restaurants/catalogue", label: "Catalogue" },
+        ]}
+      />
       {catalog.ready ? null : (
         <p className="rounded-3xl bg-[#faf9f6] px-5 py-4 text-sm text-[#0B192C]">
           {"error" in catalog && catalog.error ? catalog.error : "Le module restaurants n’est pas encore en place."}
