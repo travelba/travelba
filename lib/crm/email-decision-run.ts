@@ -147,9 +147,36 @@ async function homonymCustomers(admin: Admin, firstName: string, lastName: strin
   return hits.length > 1;
 }
 
-async function persistJournal(admin: Admin, row: CrmEmailIngest, decision: Awaited<ReturnType<typeof decideMailImport>>) {
+function waitingJournal(motif: string) {
+  return {
+    version: 2 as const,
+    regle: "en-attente",
+    resume: motif,
+    candidats: [],
+    cible: { action: "hold", booking_id: null, customer_id: null, motif },
+    etapes: [],
+    effets: {
+      visible_to_client: false as const,
+      invitation: false as const,
+      prix_vente_conserve: true as const,
+      cartes_masquees: true as const,
+    },
+  };
+}
+
+async function persistJournal(
+  admin: Admin,
+  row: CrmEmailIngest,
+  decision: {
+    journal: import("@/lib/crm/email-decision").MailDecisionJournal;
+    bookingId: string | null;
+    customerId: string | null;
+  }
+) {
   const warnings = withDecisionWarnings(row.warnings, decision.journal);
-  await admin.from("crm_email_ingest").update({ warnings }).eq("id", row.id);
+  const { error: warningError } = await admin.from("crm_email_ingest").update({ warnings }).eq("id", row.id);
+  if (warningError) console.error("[import] journal de décision non enregistré");
+  row.warnings = warnings as CrmEmailIngest["warnings"];
   const { error } = await admin.from("crm_audit_events").insert(
     toAuditRow({
       actorKind: "auto",
@@ -183,6 +210,8 @@ export async function applyMailDecision(
     wave1: boolean;
     siblings?: import("@/lib/crm/reservation-open").ReservationMail[] | null;
     receivedAt?: string | null;
+    /** Faux : le journal est écrit, aucun dossier n’est ouvert. */
+    apply?: boolean;
   }
 ) {
   if (!input.wave1) return { applied: false, bookingId: null as string | null, skipped: true };
@@ -199,18 +228,40 @@ export async function applyMailDecision(
       )
     ),
   ];
-  const [suppressions, cards, customer] = await Promise.all([
-    loadSuppressions(admin),
-    loadActiveCards(admin, customerIds, pnrsOf(extract)),
-    row.suggested_customer_id
-      ? admin
-          .from("crm_customers")
-          .select("id, first_name, last_name, usage_name, email")
-          .eq("id", row.suggested_customer_id)
-          .maybeSingle()
-          .then((result) => result.data)
-      : Promise.resolve(null),
-  ]);
+  let suppressions: Awaited<ReturnType<typeof loadSuppressions>> = [];
+  let cards = { flights: [] as ActiveFlightSegment[], services: [] as ActiveServiceSegment[] };
+  let customer: {
+    id: string;
+    first_name: string | null;
+    last_name: string | null;
+    usage_name: string | null;
+    email: string | null;
+  } | null = null;
+  try {
+    const loaded = await Promise.all([
+      loadSuppressions(admin),
+      loadActiveCards(admin, customerIds, pnrsOf(extract)),
+      row.suggested_customer_id
+        ? admin
+            .from("crm_customers")
+            .select("id, first_name, last_name, usage_name, email")
+            .eq("id", row.suggested_customer_id)
+            .maybeSingle()
+            .then((result) => result.data)
+        : Promise.resolve(null),
+    ]);
+    suppressions = loaded[0];
+    cards = loaded[1];
+    customer = loaded[2];
+  } catch (err) {
+    console.error("[import] dossiers non lus pour la décision", err instanceof Error ? err.message : "");
+    await persistJournal(admin, row, {
+      journal: waitingJournal("La décision n’a pas pu lire les dossiers. La file attend."),
+      bookingId: null,
+      customerId: null,
+    });
+    return { applied: false, bookingId: null, skipped: false };
+  }
   const receivedAt = input.receivedAt || row.received_at;
   const base = {
     extract,
@@ -251,6 +302,7 @@ export async function applyMailDecision(
     }
   }
   await persistJournal(admin, row, decision);
+  if (input.apply === false) return { applied: false, bookingId: decision.bookingId, skipped: false };
   const writable = extractForDecision(extract, decision);
   if (!writable.items?.length || decision.action === "hold" || decision.action === "skip") {
     return { applied: false, bookingId: decision.bookingId, skipped: false };

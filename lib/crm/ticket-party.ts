@@ -135,6 +135,43 @@ export function passengerIsTariffNoise(person: { first_name?: string | null; las
   return tokens.every((token) => TARIFF_TOKEN.has(token));
 }
 
+type NamedPassenger = {
+  first_name?: string | null;
+  last_name?: string | null;
+  ticket_number?: string;
+  ticket_last4?: string;
+  baggage?: string;
+};
+
+/**
+ * « Gregory / Jules » est un prénom coupé quand « Gregory Jules / Baraban » est déjà là.
+ * Le billet du nom court rejoint le nom complet.
+ */
+export function preferFullPassengerNames<T extends NamedPassenger>(people: T[]): T[] {
+  const kept: T[] = [];
+  for (const person of people) {
+    const last = foldName(person.last_name);
+    const first = foldName(person.first_name).split(" ").filter(Boolean);
+    const richer = people.find((other) => {
+      if (other === person) return false;
+      const otherFirst = foldName(other.first_name).split(" ").filter(Boolean);
+      const otherLast = foldName(other.last_name);
+      if (!first.length || !otherFirst.length || !last || !otherLast || otherLast === last) return false;
+      return otherFirst[0] === first[0] && otherFirst.includes(last);
+    });
+    if (!richer) {
+      kept.push(person);
+      continue;
+    }
+    if (person.ticket_number && !richer.ticket_number) {
+      richer.ticket_number = person.ticket_number;
+      richer.ticket_last4 = person.ticket_last4 || person.ticket_number.slice(-4);
+    }
+    if (person.baggage && !richer.baggage) richer.baggage = person.baggage;
+  }
+  return kept;
+}
+
 type TariffExtract = {
   travelers?: { first_name?: string | null; last_name?: string | null }[] | null;
   customer_first_name?: string | null;

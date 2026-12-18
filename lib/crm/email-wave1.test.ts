@@ -27,6 +27,24 @@ import {
 
 const CUTOFF = "2026-12-18T15:00:00.000Z";
 
+test("chaque mail vague 1 du cron écrit son journal avant l’ancien rattachement", () => {
+  const ingest = readFileSync(new URL("./email-ingest.ts", import.meta.url), "utf8");
+  const row = ingest.slice(ingest.indexOf("export async function processEmailIngestRow"));
+  const mark = row.indexOf('file: "vague1"');
+  const decide = row.indexOf("applyMailDecision(");
+  const legacy = row.indexOf("decideStayAutoAttach");
+  const waveReturn = row.indexOf("if (organized?.status", decide);
+  assert.ok(mark > 0 && decide > mark);
+  assert.ok(legacy > decide);
+  assert.ok(waveReturn > decide && waveReturn < legacy);
+  assert.match(row.slice(decide, legacy), /apply:\s*!skipSettle/);
+  const run = readFileSync(new URL("./email-decision-run.ts", import.meta.url), "utf8");
+  const journal = run.indexOf("await persistJournal");
+  const settle = run.indexOf("autoSettleStay");
+  assert.ok(journal > 0 && journal < settle);
+  assert.match(run, /input\.apply === false/);
+});
+
 test("un 429 Gmail ne court-circuite plus le parse des mails déjà en base", () => {
   const route = readFileSync(new URL("../../app/api/cron/gmail-ingest/route.ts", import.meta.url), "utf8");
   assert.equal(route.includes('gmail("traitement"'), false);

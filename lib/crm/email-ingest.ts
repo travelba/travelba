@@ -1154,7 +1154,8 @@ export async function processEmailIngestRow(
     });
     if (proposalError) console.error("[import] proposition non enregistrée");
   }
-  if (opts?.autoSettle === false || hasCardChoiceMark(row.warnings) || autoAttachGaveUp(row.rematch_attempts)) return;
+  const skipSettle =
+    opts?.autoSettle === false || hasCardChoiceMark(row.warnings) || autoAttachGaveUp(row.rematch_attempts);
   const receivedAt = message.receivedAt || row.received_at;
   if (wave1) {
     const { applyMailDecision } = await import("@/lib/crm/email-decision-run");
@@ -1173,14 +1174,14 @@ export async function processEmailIngestRow(
         wave1: true,
         siblings,
         receivedAt,
+        apply: !skipSettle,
       }
     );
-  }
-  if (wave1) {
     const { data: organized } = await admin.from("crm_email_ingest").select("status").eq("id", row.id).maybeSingle();
     if (organized?.status !== "attached") await foldParsedConfirmation(admin, row.id, queueParent?.id || null);
     return;
   }
+  if (skipSettle) return;
   const { decideStayAutoAttach, decideStayAutoCreate, hasUsableHotel } = await import("@/lib/crm/email-stay-open");
   const { autoCreateStayFromMail, autoSettleStay } = await import("@/lib/crm/email-stay-open-run");
   const decision = decideStayAutoAttach(extract, suggestions.candidates, { receivedAt });
