@@ -11,6 +11,7 @@ import {
   isAirlinePnrPair,
   passengerIsTariffNoise,
   passengerIsInvented,
+  preferFullPassengerNames,
   realTicketList,
 } from "./ticket-party";
 import { tripCityPlan } from "./layover";
@@ -41,6 +42,7 @@ const AIRPORTS: { re: RegExp; iata: string; city: string }[] = [
   { re: /ATH[EÈ]NES|ATHENS|ATHINA|\bATH\b/i, iata: "ATH", city: "Athènes" },
   { re: /\bDXB\b/i, iata: "DXB", city: "Dubaï" },
   { re: /CHANGI|SINGAPOUR/i, iata: "SIN", city: "Singapour" },
+  { re: /M[ÉE]NARA|MARRAKECH|\bRAK\b/i, iata: "RAK", city: "Marrakech" },
 ];
 
 const MONTHS: Record<string, string> = {
@@ -179,9 +181,11 @@ function monthNum(token: string) {
 
 function itineraryYear(text: string): string | null {
   const weekday = text.match(
-    /(?:lundi|mardi|mercredi|jeudi|vendredi|samedi|dimanche)\s+\d{1,2}\s+[a-zàâéèêëïîôùûüç.]+\s+(20\d{2})/i
+    /(?:lundi|mardi|mercredi|jeudi|vendredi|samedi|dimanche|monday|tuesday|wednesday|thursday|friday|saturday|sunday)\s+\d{1,2}\s+[a-zàâéèêëïîôùûüç.]+\s+(20\d{2})/i
   );
-  return weekday?.[1] || null;
+  if (weekday?.[1]) return weekday[1];
+  const compact = text.match(/\b\d{1,2}(?:JAN|FEB|MAR|APR|MAY|JUN|JUL|AUG|SEP|OCT|NOV|DEC)(20\d{2})\b/i);
+  return compact?.[1] || null;
 }
 
 /** `10 August 2026`, `18 août 2026`, `Pickup on 18 Septembre 2026 at 16:00`, ou `03 August 09:45` + année. */
@@ -244,8 +248,12 @@ export type ParsedAmadeusFlight = {
   cabin: string | null;
   baggage: string | null;
   terminal: string | null;
+  /** Terminal d’arrivée, distinct du terminal de départ. */
+  arrival_terminal?: string | null;
   seat: string | null;
   duration?: string | null;
+  aircraft?: string | null;
+  nonstop?: boolean;
 };
 
 function knownAirport(code: string): ParsedAirport | null {
@@ -253,22 +261,26 @@ function knownAirport(code: string): ParsedAirport | null {
   return row ? { iata: row.iata, city: row.city } : null;
 }
 
-/** « SIN SQ PAR » sur la ligne de calcul, quand la ville n’a pas de code à côté. */
+/** « SIN SQ PAR » ou « PAR AT RAK667 », même si le libellé et la valeur sont sur deux lignes. */
 function fareAirports(text: string): { from: string; to: string } | null {
-  const window = text.match(/(?:calcul(?:\s+du)?\s+tarif|fare calculation|fare calc)[^\n]{0,240}/i)?.[0] || "";
-  if (!window) return null;
-  const match = window.match(/\b([A-Z]{3})\s+([A-Z][A-Z0-9])\s+(?:[A-Z]\/)?([A-Z]{3})\b/);
+  const at = text.search(/(?:calcul(?:\s+du)?\s+tarif|fare calculation|fare calc)/i);
+  if (at < 0) return null;
+  const window = text.slice(at, at + 500);
+  const match = window.match(/\b([A-Z]{3})\s+([A-Z][A-Z0-9])\s+(?:[A-Z]\/)?([A-Z]{3})(?![A-Z])/);
   if (!match) return null;
   return { from: match[1], to: match[3] };
 }
 
 function flightDuration(block: string): string | null {
   const labeled = block.match(
-    /(?:dur[ée]e(?:\s+du\s+vol)?|temps de vol|flight time|flying time)\s*:?\s*(\d{1,2})\s*h\s*(\d{2})/i
+    /(?:dur[ée]e(?:\s+du\s+vol)?|temps de vol|flight time|flying time)\s*:?\s*(\d{1,2})\s*(?:h\s*(\d{2})|:(\d{2})\s*h)/i
   );
-  const hit = labeled || block.match(/\b(\d{1,2})\s*h\s*(\d{2})\b/);
-  if (!hit) return null;
-  return `${Number(hit[1])}h${hit[2]}`;
+  const hours = labeled?.[1];
+  const minutes = labeled?.[2] || labeled?.[3];
+  if (hours && minutes) return `${Number(hours)}h${minutes}`;
+  const fallback = block.match(/\b(\d{1,2})\s*h\s*(\d{2})\b/);
+  if (!fallback) return null;
+  return `${Number(fallback[1])}h${fallback[2]}`;
 }
 
 function taxesInEur(text: string) {
@@ -285,6 +297,67 @@ function moneyForAmadeus(text: string, money: { amount: number; currency: string
   return { money: null, taxCurrency: "EUR" as const };
 }
 
+function contentLines(block: string) {
+  return block
+    .split(/\n/)
+    .map((line) => line.replace(/\r/g, "").trim())
+    .filter(Boolean);
+}
+
+/** Le libellé est suivi d’une date seule puis de l’heure, pas l’inverse. */
+function labelLeadsSplitClock(block: string, label: RegExp) {
+  const match = block.match(label);
+  if (!match || match.index == null) return false;
+  const lines = contentLines(block.slice(match.index + match[0].length)).slice(0, 4);
+  return /^\d{1,2}\s+[A-Za-zàâéèêëïîôùûüç.]+$/.test(lines[0] || "") && /^\d{1,2}:\d{2}$/.test(lines[1] || "");
+}
+
+function legLines(block: string, label: RegExp, stop: RegExp) {
+  const match = block.match(label);
+  if (!match || match.index == null) return [];
+  const after = block.slice(match.index + match[0].length);
+  const stopAt = after.search(stop);
+  return contentLines(stopAt >= 0 ? after.slice(0, stopAt) : after).slice(0, 8);
+}
+
+function terminalCode(line: string) {
+  const match = line.match(/^Terminal\s*:\s*([A-Z0-9]+)/i);
+  return match?.[1] || null;
+}
+
+/** Départ ou arrivée : date, heure, aéroport et terminal, libellé puis valeur. */
+function readSplitLeg(block: string, label: RegExp, stop: RegExp, year: string | null) {
+  const lines = legLines(block, label, stop);
+  if (!lines.length) return null;
+  const date = lines.find((line) => /^\d{1,2}\s+[A-Za-zàâéèêëïîôùûüç.]+$/.test(line)) || "";
+  const time = lines.find((line) => /^\d{1,2}:\d{2}$/.test(line)) || "";
+  const terminal = lines.map(terminalCode).find(Boolean) || null;
+  const place =
+    lines.find(
+      (line) =>
+        line !== date &&
+        line !== time &&
+        !terminalCode(line) &&
+        !/^(check-in|d[eé]part|arriv[eé]e)$/i.test(line)
+    ) || "";
+  const when = date ? parseFrEnDate(`${date}${time ? ` ${time}` : ""}`, year) : null;
+  return { when, airport: place ? inferAirportIata(place) : null, terminal };
+}
+
+function cabinLabel(block: string) {
+  const after = block.match(/classe\s*:?\s*([A-Za-zÀ-ÿ]+)\s*\(([A-Z0-9])\)/i);
+  if (after) return `${after[1]} (${after[2]})`;
+  const before = block.match(/([A-Za-zÀ-ÿ]+)\s*\(([A-Z0-9])\)\s*classe/i);
+  return before ? `${before[1]} (${before[2]})` : null;
+}
+
+function aircraftLabel(block: string) {
+  const match = block.match(/[eé]quipement\s*:?\s*([A-Za-z0-9][^\n]{2,80})/i);
+  const value = match?.[1]?.replace(/\s+/g, " ").trim() || "";
+  if (!value || /^(si[eè]ge|bagage|classe|dur[ée]e)$/i.test(value)) return null;
+  return value;
+}
+
 function parseAmadeusSegment(
   block: string,
   gds: string,
@@ -298,23 +371,25 @@ function parseAmadeusSegment(
   const clock = /(\d{1,2}\s+[A-Za-zàâéèêëïîôùûüç.]+\s+\d{1,2}:\d{2})/i;
   const dep = block.match(new RegExp(clock.source + "([\\s\\S]{0,160}?)D[eé]part", "i"));
   const afterDep = dep?.index != null ? block.slice(dep.index + dep[0].length) : block;
-  const arr = afterDep.match(
-    new RegExp(clock.source + "([\\s\\S]{0,160}?)Arriv[eé]e", "i")
-  );
-  const cabin = block.match(/([A-Za-z]+) \(([A-Z])\)\s*Classe/i);
-  const bags = block.match(/Bagages autoris[eé]s\s+(\d+\s*(?:PC|K))/i);
+  const arr = afterDep.match(new RegExp(clock.source + "([\\s\\S]{0,160}?)Arriv[eé]e", "i"));
+  const bags = block.match(/Bagages autoris[eé]s\s*:?\s*(\d+\s*(?:PC|K))/i);
   const terminal = (dep?.[2] || "").match(/Terminal\s*:\s*([A-Z0-9]+)/i);
   const flightAt = block.search(new RegExp(`\\b${operated[2]}\\s+${operated[3]}\\b`));
   const afterFlight = flightAt >= 0 ? block.slice(flightAt) : block;
-  const seat = afterFlight.match(/Si[eè]ge\s+(\d{1,2}[A-Z])\b/i);
+  const seat = afterFlight.match(/Si[eè]ge\s*:?\s*(\d{1,2}[A-Z])\b/i);
   const depText = `${dep?.[1] || ""} ${dep?.[2] || ""}`;
   const arrText = `${arr?.[1] || ""} ${arr?.[2] || ""}`;
-  let fromApt = inferAirportIata(depText);
-  let toApt = inferAirportIata(arrText);
+  const splitDeparture = labelLeadsSplitClock(block, /D[eé]part/i);
+  const splitArrival = labelLeadsSplitClock(block, /Arriv[eé]e/i);
+  const departure = splitDeparture ? readSplitLeg(block, /D[eé]part/i, /Arriv[eé]e/i, year) : null;
+  const arrival = splitArrival ? readSplitLeg(block, /Arriv[eé]e/i, /Dur[ée]e|Distance|Classe/i, year) : null;
+  let fromApt = splitDeparture ? departure?.airport || null : inferAirportIata(depText);
+  let toApt = splitArrival ? arrival?.airport || null : inferAirportIata(arrText);
   if (!fromApt && fare?.from) fromApt = knownAirport(fare.from);
   if (!toApt && fare?.to) toApt = knownAirport(fare.to);
   const operating = operated[4]?.trim() || null;
   const marketing = operated[1]?.trim() || null;
+  const duration = flightDuration(block);
   return {
     confirmation_ref: gds,
     pnr: companyPnr,
@@ -325,13 +400,16 @@ function parseAmadeusSegment(
     to: toApt?.iata || null,
     city_from: fromApt?.city || null,
     city_to: toApt?.city || null,
-    start_at: parseFrEnDate(dep?.[1] || depText, year),
-    end_at: parseFrEnDate(arr?.[1] || arrText, year),
-    cabin: cabin ? `${cabin[1]} (${cabin[2]})` : null,
+    start_at: splitDeparture ? departure?.when || null : parseFrEnDate(dep?.[1] || depText, year),
+    end_at: splitArrival ? arrival?.when || null : parseFrEnDate(arr?.[1] || arrText, year),
+    cabin: cabinLabel(block),
     baggage: bags?.[1]?.replace(/\s+/g, "").toUpperCase() || null,
-    terminal: terminal?.[1] || null,
+    terminal: (splitDeparture ? departure?.terminal : null) || terminal?.[1] || null,
+    arrival_terminal: splitArrival ? arrival?.terminal || null : null,
     seat: seat?.[1] || null,
-    duration: flightDuration(block),
+    duration,
+    aircraft: aircraftLabel(block),
+    ...(duration && /sans escale/i.test(block) ? { nonstop: true } : {}),
   };
 }
 
@@ -495,6 +573,87 @@ function parseSlashPassengers(text: string, out: TicketPassenger[], seen: Set<st
   }
 }
 
+const NAME_LABEL =
+  /^(?:passager|numero|compagnie|itineraire|depart|arrivee|duree|classe|bagages|reference|recu|calcul|tarif|statut|equipement|siege|distance|terminal|check|mode|paiement|pour)$/i;
+
+function westernName(raw: string) {
+  const cleaned = raw
+    .replace(/\s*\((?:INF|CHD|ADT|INS)\)\s*/gi, " ")
+    .replace(/^(?:MR|MRS|MS|MISS|MSTR|MME|MLLE)\.?\s+/i, "")
+    .replace(/\s+/g, " ")
+    .trim();
+  const tokens = cleaned.split(" ").filter((token) => /^[A-Za-zÀ-ÿ'’-]+$/.test(token));
+  if (tokens.length < 2) return null;
+  const folded = tokens.map((token) => token.normalize("NFD").replace(/[\u0300-\u036f]/g, ""));
+  if (folded.some((token) => NAME_LABEL.test(token))) return null;
+  return { first: tokens.slice(0, -1).join(" "), last: tokens[tokens.length - 1] };
+}
+
+/** « Mr Gregory Jules Baraban » : le dernier mot est le nom, les autres sont les prénoms. */
+function parseHonorificPassengers(text: string, out: TicketPassenger[], seen: Set<string>) {
+  const lines = text.split(/\n/).map((line) => line.replace(/\r/g, "").trim());
+  const filled = lines.filter(Boolean);
+  for (let index = 0; index < filled.length; index += 1) {
+    const line = filled[index];
+    if (!/^(?:MR|MRS|MS|MISS|MSTR|MME|MLLE)\b/i.test(line)) continue;
+    const person = westernName(line);
+    if (!person) continue;
+    const nearby = filled.slice(index, index + 4).join("\n");
+    rememberPassenger(out, seen, person.last, person.first, ticketNumber(nearby));
+  }
+}
+
+/**
+ * Tableau à trois colonnes : les libellés, puis le nom, le billet et la compagnie,
+ * chacun sur sa ligne.
+ */
+function parseStackedPassengerTable(text: string, out: TicketPassenger[], seen: Set<string>) {
+  const lines = text.split(/\n/).map((line) => line.replace(/\r/g, "").trim());
+  for (let index = 0; index < lines.length - 2; index += 1) {
+    if (!/^passager$/i.test(lines[index])) continue;
+    const rest = lines.slice(index + 1).filter(Boolean);
+    if (!/^num[eé]ro de billet$/i.test(rest[0] || "") || !/^compagnie [eé]mettrice$/i.test(rest[1] || "")) continue;
+    const cells = rest.slice(2);
+    if (!cells.length || /^itin[eé]raire$/i.test(cells[0])) continue;
+    const person = westernName(cells[0]);
+    if (!person) continue;
+    rememberPassenger(out, seen, person.last, person.first, ticketNumber(cells[1] || ""));
+  }
+}
+
+/** « Reçu de paiement / Numéro de billet / : 618-… / Lea Dupont(INF) ». */
+function parsePaymentPassengers(text: string, out: TicketPassenger[], seen: Set<string>) {
+  const at = text.search(/re[cç]u de paiement/i);
+  if (at < 0) return;
+  const lines = text
+    .slice(at)
+    .split(/\n/)
+    .map((line) => line.replace(/\r/g, "").trim());
+  for (let index = 0; index < lines.length; index += 1) {
+    if (!/^num[eé]ro de billet$/i.test(lines[index])) continue;
+    const rest = lines.slice(index + 1).filter(Boolean).slice(0, 6);
+    const ticketLine = rest.find((line) => ticketNumber(line));
+    const nameLine = rest.find(
+      (line) => /^(?:MR|MRS|MS|MISS|MSTR|MME|MLLE)\b/i.test(line) || /\((?:INF|CHD|ADT|INS)\)/i.test(line)
+    );
+    if (!ticketLine || !nameLine) continue;
+    const person = westernName(nameLine);
+    if (!person) continue;
+    rememberPassenger(out, seen, person.last, person.first, ticketNumber(ticketLine));
+  }
+}
+
+function attachPrintedBaggage(text: string, out: TicketPassenger[]) {
+  for (const match of text.matchAll(/(\d+\s*(?:PC|K))\s+pour\s+([^\n]+)/gi)) {
+    const allowance = match[1].replace(/\s+/g, "").toUpperCase();
+    const person = westernName(match[2]);
+    if (!person) continue;
+    const key = `${titleCasePerson(person.first).toLowerCase()}|${titleCasePerson(person.last).toLowerCase()}`;
+    const row = out.find((entry) => `${entry.first_name.toLowerCase()}|${entry.last_name.toLowerCase()}` === key);
+    if (row && !row.baggage) row.baggage = allowance;
+  }
+}
+
 /** Passager d’un e-ticket : « MARTIN/LEA MRS », « Mr Lea Martin 057-… », ou le tableau du billet. */
 export function parseTicketPassengers(text: string): TicketPassenger[] {
   const out: TicketPassenger[] = [];
@@ -502,8 +661,14 @@ export function parseTicketPassengers(text: string): TicketPassenger[] {
   parsePassengerTicketTable(text, out, seen);
   parseTitledPassengers(text, out, seen);
   parseSlashPassengers(text, out, seen);
+  parseHonorificPassengers(text, out, seen);
+  parseStackedPassengerTable(text, out, seen);
+  parsePaymentPassengers(text, out, seen);
+  attachPrintedBaggage(text, out);
   const { locators, airlines } = collectTicketTokens(text);
-  return out.filter((row) => !passengerIsTariffNoise(row) && !passengerIsInvented(row, locators, airlines));
+  return preferFullPassengerNames(out).filter(
+    (row) => !passengerIsTariffNoise(row) && !passengerIsInvented(row, locators, airlines)
+  );
 }
 
 function titleCasePerson(value: string) {
@@ -1845,7 +2010,11 @@ export function parserItemsComplete(
   travelers: BookingExtract["travelers"] = []
 ): boolean {
   if (!items.length) return false;
-  if (family === "amadeus") return items.every(flightItemComplete);
+  if (family === "amadeus") {
+    return items.every(
+      (item) => flightItemComplete(item) && (isIata(item.details?.to) || Boolean(item.details?.city_to))
+    );
+  }
   if (family === "transavia") {
     return items.every(flightItemComplete) && travelers.some((row) => row.first_name || row.last_name);
   }
@@ -2055,8 +2224,11 @@ function flightToItem(flight: ParsedAmadeusFlight): ExtractItem {
       cabin: flight.cabin,
       baggage: flight.baggage,
       terminal: flight.terminal,
+      ...(flight.arrival_terminal ? { arrival_terminal: flight.arrival_terminal } : {}),
       seat: flight.seat,
       ...(flight.duration ? { duration: flight.duration } : {}),
+      ...(flight.aircraft ? { aircraft: flight.aircraft } : {}),
+      ...(flight.nonstop ? { nonstop: true } : {}),
     },
   };
 }

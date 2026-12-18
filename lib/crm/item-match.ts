@@ -1,7 +1,7 @@
 import { catalogNameAgrees } from "@/lib/crm/hotel-gallery";
 import { snapshotReview } from "@/lib/crm/review-doubt";
 import { namesReferToSamePerson } from "@/lib/crm/person-match";
-import { countRealTickets, passengerIsFareMention, passengerIsTariffNoise } from "@/lib/crm/ticket-party";
+import { countRealTickets, passengerIsFareMention, passengerIsTariffNoise, realTicketList } from "@/lib/crm/ticket-party";
 import type { BookingItemKind } from "@/lib/crm/types";
 
 export type MatchableItem = {
@@ -1146,12 +1146,18 @@ export function mergeExtractItems<T extends MatchableItem>(items: T[]): T[] {
     if ((hit.kind || "") === "flight" || (hit.kind || "") === "rail") {
       const passengers = mergeFlightPassengers(hit.details, item.details);
       const rail = (hit.kind || "") === "rail";
+      const numbers = rail ? [] : realTicketList(passengers);
       hit.details = {
         ...(hit.details || {}),
         ...(passengers.length
           ? {
               passengers,
-              ...(rail ? {} : { ticket_count: countRealTickets(passengers) ?? passengers.length }),
+              ...(rail
+                ? {}
+                : {
+                    ...(numbers.length ? { ticket_numbers: numbers } : {}),
+                    ticket_count: numbers.length || countRealTickets(passengers) || passengers.length,
+                  }),
             }
           : rail
             ? {}
