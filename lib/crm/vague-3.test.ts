@@ -6,6 +6,7 @@ import { isEmptyGenericJournal, journalDiffLines } from "./agency-journal";
 import { redirectWithSearch } from "./admin-list";
 import { bookingDocumentKind } from "./booking-document-write";
 import { customerDirectoryName } from "./customer-search";
+import { dedupeIdentityDeadlines, identityHolderLabel, nameDeadlinesFromCompanions } from "./identity-deadlines";
 import { listedPersonName } from "./identity";
 import { capSerpHotels, SERP_HOTEL_CAP } from "./ratehawk/serp-slim";
 import { buildStripeSplit } from "./stripe-payout";
@@ -32,6 +33,36 @@ test("la recherche région ne garde que les hôtels les moins chers", () => {
   assert.equal(kept[0].hid, 60);
   assert.equal(kept[0].rates[0].daily_prices, undefined);
   assert.equal(kept[0].images.length, 1);
+});
+
+test("deux accompagnateurs sans nom sur la pièce restent deux échéances", () => {
+  const named = nameDeadlinesFromCompanions(
+    [
+      { id: "ezra", customer_id: "simon", companion_id: "c-ezra", doc_type: "eta", expires_on: "2027-02-15", first_name: null, last_name: null },
+      { id: "leoh", customer_id: "simon", companion_id: "c-leoh", doc_type: "eta", expires_on: "2027-02-15", first_name: null, last_name: null },
+      { id: "holder", customer_id: "raphael", companion_id: null, doc_type: "visa", expires_on: "2027-03-07", first_name: null, last_name: null },
+      { id: "spouse", customer_id: "raphael", companion_id: "c-noemie", doc_type: "visa", expires_on: "2027-03-07", first_name: null, last_name: null },
+    ],
+    [
+      { id: "c-ezra", first_name: "Ezra", last_name: "Albilia" },
+      { id: "c-leoh", first_name: "Leoh", last_name: "Albilia" },
+      { id: "c-noemie", first_name: "Noémie", last_name: "Bécache" },
+    ]
+  );
+  const rows = dedupeIdentityDeadlines(named);
+  assert.deepEqual(rows.map((row) => row.id).sort(), ["ezra", "holder", "leoh", "spouse"]);
+  assert.equal(identityHolderLabel(named.find((row) => row.id === "ezra")!, "Simon Albilila"), "Ezra Albilia");
+  assert.equal(identityHolderLabel(named.find((row) => row.id === "leoh")!, "Simon Albilila"), "Leoh Albilia");
+  assert.equal(identityHolderLabel(named.find((row) => row.id === "spouse")!, "Raphael Fettaya"), "Noémie Bécache");
+  assert.equal(identityHolderLabel(named.find((row) => row.id === "holder")!, "Raphael Fettaya"), "Raphael Fettaya");
+});
+
+test("le même voyageur, avec ou sans accent, ne compte qu’une fois", () => {
+  const rows = dedupeIdentityDeadlines([
+    { id: "a", customer_id: "c", companion_id: null, doc_type: "eta", expires_on: "2027-03-04", first_name: "Raphaël", last_name: "Zerdoun", storage_path: "a.pdf" },
+    { id: "b", customer_id: "c", companion_id: "other", doc_type: "ETA", expires_on: "2027-03-04T00:00:00.000Z", first_name: "raphael", last_name: "zerdoun" },
+  ]);
+  assert.deepEqual(rows.map((row) => row.id), ["a"]);
 });
 
 test("le deuxième prénom reste dans le titre et l’annuaire", () => {
