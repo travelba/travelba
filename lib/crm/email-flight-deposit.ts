@@ -86,11 +86,19 @@ export function dossierSpansTooLong(start: string | null | undefined, end: strin
   return Math.abs(right - left) / DAY_MS > MAX_TRAVELER_DOSSIER_DAYS;
 }
 
+/**
+ * Vrai seulement si chaque segment daté est antérieur au mail.
+ * Un aller déjà parti ne bloque pas le retour encore à venir.
+ */
 export function flightsDatedBeforeMail(extract: FlightExtract | null | undefined, receivedAt: string | null | undefined) {
   const received = dayStamp(receivedAt);
   if (received == null) return false;
-  return (extract?.items || []).some((item) => {
+  const dated = (extract?.items || []).filter((item) => {
     if ((item.kind || "") !== "flight") return false;
+    return dayStamp(item.start_at) != null;
+  });
+  if (!dated.length) return false;
+  return dated.every((item) => {
     const when = dayStamp(item.start_at);
     return when != null && when < received;
   });

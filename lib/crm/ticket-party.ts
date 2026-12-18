@@ -101,6 +101,69 @@ export function passengerIsFareMention(person: { first_name?: string | null; las
   return tokens.every((token) => FARE_TOKEN.has(token));
 }
 
+/**
+ * Conditions tarifaires lues comme un nom (« Penalty No Show Rulesapply Nonendo »,
+ * « Fare Rules », « Non Refundable »). Un vrai nom qui contient un de ces mots reste.
+ * Réservé aux prochains imports : la synchro des cartes déjà écrites ne l’utilise pas.
+ */
+const TARIFF_TOKEN = new Set([
+  ...FARE_TOKEN,
+  "no",
+  "show",
+  "rules",
+  "rulesapply",
+  "fare",
+  "fares",
+  "refundable",
+  "noshow",
+  "endorsement",
+  "endorsements",
+  "nonrefund",
+]);
+
+export function passengerIsTariffNoise(person: { first_name?: string | null; last_name?: string | null }) {
+  if (passengerIsFareMention(person)) return true;
+  const tokens = [...fareTokens(person.first_name), ...fareTokens(person.last_name)];
+  if (!tokens.length) return false;
+  return tokens.every((token) => TARIFF_TOKEN.has(token));
+}
+
+type TariffExtract = {
+  travelers?: { first_name?: string | null; last_name?: string | null }[] | null;
+  customer_first_name?: string | null;
+  customer_last_name?: string | null;
+  items?: { details?: Record<string, unknown> | null }[] | null;
+};
+
+/** Retire les mentions tarifaires d’un extrait avant de l’enregistrer. N’écrit rien. */
+export function withoutTariffPassengers<T extends TariffExtract>(extract: T): T {
+  const travelers = (extract.travelers || []).filter((person) => !passengerIsTariffNoise(person));
+  const items = (extract.items || []).map((item) => {
+    const details = item.details;
+    if (!details || !Array.isArray(details.passengers)) return item;
+    return {
+      ...item,
+      details: {
+        ...details,
+        passengers: details.passengers.filter((person) => {
+          if (!person || typeof person !== "object") return true;
+          return !passengerIsTariffNoise(person as { first_name?: string | null; last_name?: string | null });
+        }),
+      },
+    };
+  });
+  const customerNoise = passengerIsTariffNoise({
+    first_name: extract.customer_first_name,
+    last_name: extract.customer_last_name,
+  });
+  return {
+    ...extract,
+    travelers,
+    items,
+    ...(customerNoise ? { customer_first_name: null, customer_last_name: null } : {}),
+  };
+}
+
 export function passengerIsInvented(
   person: { first_name?: string | null; last_name?: string | null },
   locators: Set<string>,
@@ -172,7 +235,7 @@ function peopleOf(value: unknown): GuardPerson[] {
   for (const row of value) {
     if (!row || typeof row !== "object") continue;
     const person = row as GuardPerson;
-    if (passengerIsFareMention(person)) continue;
+    if (passengerIsTariffNoise(person)) continue;
     people.push(person);
   }
   return people;
@@ -184,7 +247,7 @@ function hasRealTicket(extract: GuardExtract) {
     if (countRealTickets(passengers, item.details?.ticket_numbers) != null) return true;
   }
   return (extract.travelers || []).some(
-    (person) => !passengerIsFareMention(person) && Boolean(ticketNumberDigits(person.ticket_number))
+    (person) => !passengerIsTariffNoise(person) && Boolean(ticketNumberDigits(person.ticket_number))
   );
 }
 
@@ -238,7 +301,7 @@ export function guardAutoFlightTravelers<T extends GuardExtract>(extract: T): {
     );
   const keep = (person: GuardPerson) => {
     if (!personLabel(person)) return false;
-    if (passengerIsFareMention(person)) return false;
+    if (passengerIsTariffNoise(person)) return false;
     if (passengerIsInvented(person, locators, airlines)) {
       hold(person, "référence compagnie");
       return false;

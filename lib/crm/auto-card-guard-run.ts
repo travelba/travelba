@@ -105,14 +105,14 @@ export async function guardAutomaticExtract(
     emailIngestId?: string | null;
     customerId?: string | null;
   }
-): Promise<BookingExtract | null> {
-  const [removed, cancelled] = await Promise.all([
+): Promise<{ extract: BookingExtract | null; removed: boolean }> {
+  const [removedSteps, cancelled] = await Promise.all([
     input.bookingId ? loadRemovedSteps(admin, input.bookingId) : Promise.resolve([]),
     loadCancelledReservations(admin, input.extract),
   ]);
-  const filtered = filterAutomaticExtract(input.extract, { removed, cancelled });
+  const filtered = filterAutomaticExtract(input.extract, { removed: removedSteps, cancelled });
   await noteSkipped(admin, input, filtered.skipped);
   const items = filtered.extract.items || [];
-  if (!items.length) return null;
-  return filtered.extract;
+  const removed = !items.length && filtered.skipped.some((row) => row.reason === "retiree");
+  return { extract: items.length ? filtered.extract : null, removed };
 }

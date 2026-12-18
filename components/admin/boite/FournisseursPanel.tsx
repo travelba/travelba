@@ -99,14 +99,21 @@ export async function FournisseursPanel({ supabase, params }: { supabase: Supaba
   const onlyLe = source === "little-emperors";
 
   let mailQuery = supabase.from("crm_email_ingest").select(EMAIL_LIST_COLUMNS, { count: "exact" });
-  if (view === "classes") mailQuery = mailQuery.eq("status", "ignored");
-  else if (view === "rattaches") mailQuery = mailQuery.eq("status", "attached").gte("updated_at", appliedSinceIso());
+  if (view === "hors") mailQuery = mailQuery.eq("status", "ignored").ilike("ignore_reason", "Hors réservation%");
+  else if (view === "classes") {
+    mailQuery = mailQuery.eq("status", "ignored").or("ignore_reason.is.null,ignore_reason.not.ilike.Hors réservation%");
+  } else if (view === "rattaches") mailQuery = mailQuery.eq("status", "attached").gte("updated_at", appliedSinceIso());
   else mailQuery = mailQuery.in("status", [...EMAIL_INBOX_QUEUE_STATUSES]);
 
-  const [{ data: rows, count }, { data: customers }, le] = await Promise.all([
+  const [{ data: rows, count }, { data: customers }, le, horsCount] = await Promise.all([
     onlyLe ? Promise.resolve({ data: [], count: 0 }) : mailQuery.order("received_at", { ascending: false, nullsFirst: false }).range(from, to),
     supabase.from("crm_customers").select(CUSTOMER_PICK_SELECT).order("last_name").limit(CUSTOMER_PICK_LIMIT),
     view === "file" ? loadLittleEmperors(supabase, !onlyLe) : Promise.resolve(null),
+    supabase
+      .from("crm_email_ingest")
+      .select("id", { count: "exact", head: true })
+      .eq("status", "ignored")
+      .ilike("ignore_reason", "Hors réservation%"),
   ]);
 
   const inbox = (rows || []) as unknown as CrmEmailIngest[];
@@ -138,7 +145,14 @@ export async function FournisseursPanel({ supabase, params }: { supabase: Supaba
           ariaLabel="Vues de Fournisseurs"
           active={onlyLe ? "little-emperors" : view}
           views={[
-            ...FOURNISSEURS_VIEWS.map((id) => ({ id, href: viewHref(id), label: FOURNISSEURS_VIEW_LABELS[id] })),
+            ...FOURNISSEURS_VIEWS.map((id) => ({
+              id,
+              href: viewHref(id),
+              label:
+                id === "hors"
+                  ? `Hors réservation (${horsCount.count ?? 0})`
+                  : FOURNISSEURS_VIEW_LABELS[id],
+            })),
             { id: "little-emperors", href: viewHref("file", 1, "little-emperors"), label: "Little Emperors" },
           ]}
         />
@@ -158,7 +172,7 @@ export async function FournisseursPanel({ supabase, params }: { supabase: Supaba
           <EmailIngestInbox
             rows={inbox}
             customers={pickable}
-            mode={view === "rattaches" ? "appliques" : view === "classes" ? "ignores" : "file"}
+            mode={view === "rattaches" ? "appliques" : view === "classes" || view === "hors" ? "ignores" : "file"}
             proposals={proposals}
           />
           {total > ADMIN_PAGE_SIZE ? <Pagination page={page} total={total} hrefFor={(next) => viewHref(view, next)} label="e-mails" /> : null}

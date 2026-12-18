@@ -45,13 +45,14 @@ export function boiteHref(tab: BoiteTab, params: Record<string, string | number 
   return `/admin/boite?${search.toString()}`;
 }
 
-/** Vues de Fournisseurs : la file, puis ce qui a été déposé (24 h), puis ce qui a été classé. */
-export const FOURNISSEURS_VIEWS = ["file", "rattaches", "classes"] as const;
+/** Vues de Fournisseurs : la file, les dépôts, les classés, et le bac hors réservation. */
+export const FOURNISSEURS_VIEWS = ["file", "rattaches", "classes", "hors"] as const;
 export type FournisseursView = (typeof FOURNISSEURS_VIEWS)[number];
 export const FOURNISSEURS_VIEW_LABELS: Record<FournisseursView, string> = {
   file: "À traiter",
   rattaches: "Déposés (24 h)",
   classes: "Classés",
+  hors: "Hors réservation",
 };
 const FOURNISSEURS_ALIASES: Record<string, FournisseursView> = { appliques: "rattaches", ignores: "classes" };
 

@@ -9,7 +9,7 @@ import {
   collectTicketTokens,
   countRealTickets,
   isAirlinePnrPair,
-  passengerIsFareMention,
+  passengerIsTariffNoise,
   passengerIsInvented,
   realTicketList,
 } from "./ticket-party";
@@ -452,7 +452,7 @@ export function parseTicketPassengers(text: string): TicketPassenger[] {
   parseTitledPassengers(text, out, seen);
   parseSlashPassengers(text, out, seen);
   const { locators, airlines } = collectTicketTokens(text);
-  return out.filter((row) => !passengerIsFareMention(row) && !passengerIsInvented(row, locators, airlines));
+  return out.filter((row) => !passengerIsTariffNoise(row) && !passengerIsInvented(row, locators, airlines));
 }
 
 function titleCasePerson(value: string) {

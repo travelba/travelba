@@ -126,9 +126,11 @@ dans la file. Elle ne déclenche pas la notification.
 Label Gmail **`reservations-tba`** (`label:reservations-tba`). « Reservations TBA »
 compte aussi. Il est toujours suivi, même si `GMAIL_LABELS` ne le cite pas. Le
 cron `gmail-ingest` appelle `backfillReservationsTbaMessages` (curseur
-`gmail-reservations-tba`). Il entre dans la file, y compris une newsletter.
+`gmail-reservations-tba`). Il est enregistré, y compris une newsletter.
 La notification ne part que si c’est une réponse à un envoi du CRM. Ce n’est pas
-une annulation. Ne pas sortir ces mails de la file.
+une annulation. Les mails déjà en base restent dans À traiter. À partir de la
+coupure Vague 1, une newsletter ou un message opérationnel sans carte va dans
+le bac Hors réservation, pas dans À traiter. Une confirmation avec carte reste.
 
 ## Label cdsgroupe.com
 
@@ -327,6 +329,22 @@ Contacts de l’hôtel : catalogue Little Emperors à l’affichage, pas l’adr
 Plusieurs références sur une carte : elle reste active dès qu’une est réservée. Le sync (cron, webhook) n’annule pas la carte parce qu’une référence est annulée, ne change pas la visibilité d’une carte réservée, et n’écrit ni le grand livre ni les coûts hôtel. L’état entrant remplace la ligne stockée du même identifiant Little Emperors : une ligne encore `booked` ne compte pas comme une réservation active face à l’annulation qui arrive. Le cron rattrape les cartes hôtel encore actives dont la réservation est déjà `cancelled`, sans second message et sans appel DELETE. `kept` et `unmatched_card` écrivent `le_annulation_non_reportee` et une alerte `pliant` du journal, une seule fois, sans prévenir le client. Chaque statut ou visibilité qu’il change va dans `crm_audit_events` (source, avant, après). Une confirmation annulée ne s’ajoute pas à une carte qui a déjà une autre référence. Le geste agence qui annule vraiment la réservation chez Little Emperors retire le débit seulement si aucune référence de la carte n’est réservée. Les webhooks reçus sont tracés dans `crm_le_webhook_events` (date, événement, identifiant, résultat), sans corps.
 
 L’API (cron toutes les 30 minutes et webhook) crée le dossier, ou l’ajoute au séjour déjà ouvert du même voyage (dates qui se suivent, même client), quand le nom du voyageur désigne une seule fiche (`suggestCustomerFromExtract`, score ≥ 85). La ville du nom d’hôtel prime sur une ville Little Emperors trop large (Con Dao, pas Vung Tau). Une réservation annulée ou en échec n’est pas importée sans forcer. Un dossier supprimé (`crm_booking_suppressions`) n’est pas recréé. Le dossier créé reste Non visible, même si la réservation est réservée ou confirmée, sans invitation, carte avec `le_hotel_id` et les photos du catalogue. Le montant net n’est pas copié. Aucune fiche, homonymes, ex æquo, ligne ignorée ou réservation annulée : la file `/admin/little-emperors` attend, et aucune fiche n’est créée. Le clic Déposer les pièces dépose le PDF sur le dossier reconnu par la confirmation (`64570` = `64570SH046795`), sans toucher la carte. L’API, dans l’autre sens, relie le dossier né du mail et y pose `le_hotel_id`. Avant de créer, l’API rapproche aussi par l’hôtel (ou `le_hotel_id`), les dates exactes et le nom du voyageur, même si le numéro du mail n’est pas celui de l’API : les deux numéros restent sur la carte au clic Mettre à jour les cartes. Deux séjours possibles : rien n’est créé, la file attend. Un second passage ne recrée pas le dossier. Chaque étape du séjour, et chaque réservation fournisseur déjà importée, change de dossier avec **Déplacer vers un autre dossier** (menu de la carte, et fiche Little Emperors). La recherche propose le client, la référence, le titre et les dates. `deplacer_etape` et `deplacer_reservation` font le même geste. Le dossier cible se trouve par identifiant ou par référence `TB-AAAA-NNNN`. Sans confirmer, aperçu. Confirmer écrit. La même référence sur deux dossiers est déplacée, pas bloquée. Une carte du dossier cible au même hôtel, aux dates proches, avec seulement le préfixe du numéro, reçoit la réservation : aucune carte n’est ajoutée. Si le client du dossier cible ne correspond pas aux voyageurs, il faut le dire explicitement (`accepter_client`). Sinon pièces, courriers et coûts déjà posés suivent. Aucun message, aucun débit, les cartes Pliant restent.
+
+## Vague 1 — prochains mails seulement
+
+La coupure est l’horodatage écrit une fois dans `crm_email_sync` (`gmail-wave1`). Un mail dont `received_at` est avant ne change pas : pas de reclassement, pas de rematch, pas de nettoyage des cartes déjà là.
+
+À partir de cette coupure :
+
+- Un 429 Gmail n’empêche pas `processReceivedEmailIngest` (le parse n’est pas dans le coupe-circuit du cron).
+- Une mention tarifaire (« Penalty No Show », « Fare Rules », « Non Refundable ») n’est pas un passager. « Yuki Endo » le reste.
+- Le rematch s’arrête à 6 tentatives. Si l’agence a retiré la carte, le mail est classé « Carte retirée par l’agence » et ne réécrit plus `suggest`.
+- Newsletter, enregistrement, retard, wifi et message opérationnel sans carte vont dans Boîte › Fournisseurs › **Hors réservation**, hors de À traiter. Une annulation ou une confirmation avec carte n’y entre pas.
+- Une annulation montre **Barrer / annuler cette carte** (`applyCancellationToBooking`, `visibleToClient: false`). Plusieurs cartes : l’agence choisit. Rien n’est annulé tout seul. Aucun dossier n’est créé.
+- `benjamin@` est capté à partir du curseur Gmail courant (premier passage : `captured: 0`). L’identité est `(boîte, gmail_message_id)`. contact@ garde l’identifiant nu. Une réponse d’annulation sans label, arrivée après la coupure, entre aussi.
+- Sur un aller-retour, un segment déjà parti ne bloque pas le segment encore à venir.
+
+Les 26 invariants (séjour caché, pas d’invitation, prix de vente conservé, deux `…SH…`, homonyme non choisi, dossier supprimé non recréé, cartes masquées, etc.) restent.
 
 ## Interdits
 

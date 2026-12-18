@@ -35,6 +35,21 @@ import {
 } from "@/lib/crm/ingest-file";
 import { clipEmailBody } from "@/lib/crm/email-source";
 import { classifyInboundMail, dropInboundImage } from "@/lib/crm/email-prefilter";
+import {
+  CANCELLATION_REPLY_LABEL,
+  REMOVED_CARD_REASON,
+  hasWave1Mark,
+  horsReservationReason,
+  mailUsesWave1,
+  obviousNonReservation,
+  parseStoredGmailId,
+  wave1RematchSince,
+  hasReservationCard,
+  nonReservationReason,
+  looksLikeCancellation,
+} from "@/lib/crm/email-wave1";
+import { ensureWave1Cutoff } from "@/lib/crm/email-wave1-run";
+import { withoutTariffPassengers } from "@/lib/crm/ticket-party";
 import { preparedLooksLikeImage, preparedLooksLikePdf, screenInboundExtract } from "@/lib/crm/ingest-samples";
 import { isNestedMailFile, unfoldMail } from "@/lib/crm/nested-mail";
 import { isAgencySender, shouldNotifyInboundMail } from "@/lib/crm/email-reply-gate";
@@ -605,8 +620,25 @@ export async function refreshStaleFlightExtract(row: CrmEmailIngest) {
 }
 
 /** Relance les suggestions, relit le parseur si besoin, et ouvre ou rattache le séjour. */
-export async function rematchEmailIngestRow(row: CrmEmailIngest, siblings?: import("@/lib/crm/reservation-open").ReservationMail[]) {
+export async function rematchEmailIngestRow(
+  row: CrmEmailIngest,
+  siblings?: import("@/lib/crm/reservation-open").ReservationMail[],
+  cutoff?: string
+) {
   if (!row.extract) throw new Error("Extract introuvable");
+  if (autoAttachGaveUp(row.rematch_attempts)) {
+    return {
+      suggestions: {
+        suggested_customer_id: null,
+        suggested_booking_id: null,
+        candidates: [],
+        match_tier: "none",
+        confirmation_refs: [] as string[],
+      },
+      attached: false,
+      reparsed: false,
+    };
+  }
   const refreshed = await refreshStaleFlightExtract(row);
   let extract = reopenFalseSupplierCancellation(refreshed.extract, row.subject || "");
   if (
@@ -638,6 +670,10 @@ export async function rematchEmailIngestRow(row: CrmEmailIngest, siblings?: impo
       if (decision) {
         const result = await autoSettleStay(admin, { ...row, extract }, decision);
         attached = result.wrote;
+        if (!attached && result.removed) {
+          const cut = cutoff || (await ensureWave1Cutoff(admin));
+          if (mailUsesWave1(row.received_at, cut)) await closeRemovedCardMail(admin, row);
+        }
       } else {
         const create = decideStayAutoCreate(extract, suggestions.candidates, {
           receivedAt: row.received_at,
@@ -698,7 +734,7 @@ async function stopAutoAttach(
   console.error("[import] rattachement automatique non fait", message);
 }
 
-function rematchQueueQuery(admin: Admin) {
+function rematchQueueQuery(admin: Admin, since: string) {
   return admin
     .from("crm_email_ingest")
     .select("*")
@@ -707,6 +743,7 @@ function rematchQueueQuery(admin: Admin) {
     .is("created_booking_id", null)
     .lt("rematch_attempts", AUTO_ATTACH_ATTEMPT_CAP)
     .not("warnings", "cs", JSON.stringify([{ file: "email", message: "choix-carte" }]))
+    .gte("received_at", since)
     .gte("received_at", autoAttachNotBefore());
 }
 
@@ -715,16 +752,16 @@ function rematchQueueQuery(admin: Admin) {
  * tentative la plus ancienne, pas avant le délai. Sans les colonnes de reprise,
  * `updated_at` fait avancer la file quand même.
  */
-async function loadRematchBatch(admin: Admin, bounded: number) {
+async function loadRematchBatch(admin: Admin, bounded: number, since: string) {
   const retryBefore = rematchRetryBefore();
-  const primary = await rematchQueueQuery(admin)
+  const primary = await rematchQueueQuery(admin, since)
     .or(`rematch_attempted_at.is.null,rematch_attempted_at.lt.${retryBefore}`)
     .order("rematch_attempted_at", { ascending: true, nullsFirst: true })
     .order("received_at", { ascending: true })
     .limit(bounded);
   if (!primary.error) return { rows: (primary.data || []) as CrmEmailIngest[], stamp: true };
   if (!missingRematchColumn(primary.error)) throw new Error(primary.error.message);
-  const fallback = await rematchQueueQuery(admin)
+  const fallback = await rematchQueueQuery(admin, since)
     .lt("updated_at", retryBefore)
     .order("updated_at", { ascending: true })
     .order("received_at", { ascending: true })
@@ -749,12 +786,50 @@ async function stampRematchAttempt(admin: Admin, row: CrmEmailIngest) {
  * Rattrapage borné des mails déjà en file. Idempotent : un mail déposé n’est pas repris,
  * un extract déjà relu ne l’est plus. Aucun message au client.
  */
+async function markHorsReservation(
+  admin: Admin,
+  rowId: string,
+  patch: Record<string, unknown>,
+  detail: string
+) {
+  const reason = horsReservationReason(detail);
+  await admin
+    .from("crm_email_ingest")
+    .update({ ...patch, status: "ignored", ignore_reason: reason, error: null })
+    .eq("id", rowId);
+  await recordIngestAudit(admin, {
+    actorKind: "auto",
+    action: "ignore",
+    emailIngestId: rowId,
+    summary: reason,
+  });
+}
+
+async function closeRemovedCardMail(admin: Admin, row: { id: string }) {
+  await admin
+    .from("crm_email_ingest")
+    .update({
+      status: "ignored",
+      ignore_reason: REMOVED_CARD_REASON,
+      rematch_attempts: AUTO_ATTACH_ATTEMPT_CAP,
+    })
+    .eq("id", row.id);
+  await recordIngestAudit(admin, {
+    actorKind: "auto",
+    action: "ignore",
+    emailIngestId: row.id,
+    summary: REMOVED_CARD_REASON,
+  });
+}
+
 export async function rematchStoredEmailIngest(limit = 8) {
   const bounded = Math.min(20, Math.max(1, limit));
   enterFlightRematch();
   const admin = createServiceClient();
   try {
-    const { rows, stamp } = await loadRematchBatch(admin, bounded);
+    const cutoff = await ensureWave1Cutoff(admin);
+    const since = wave1RematchSince(cutoff);
+    const { rows, stamp } = await loadRematchBatch(admin, bounded, since);
     let rematched = 0;
     let attached = 0;
     let reparsed = 0;
@@ -762,9 +837,10 @@ export async function rematchStoredEmailIngest(limit = 8) {
     const { loadOpenReservationMails } = await import("@/lib/crm/reservation-open-run");
     const siblings = await loadOpenReservationMails(admin);
     for (const row of rows) {
+      if (autoAttachGaveUp(row.rematch_attempts)) continue;
       if (stamp) await stampRematchAttempt(admin, row);
       try {
-        const result = await rematchEmailIngestRow(row, siblings);
+        const result = await rematchEmailIngestRow(row, siblings, cutoff);
         rematched += 1;
         if (result.attached) attached += 1;
         if (result.reparsed) reparsed += 1;
@@ -813,11 +889,12 @@ async function inboundCorpus(files: PreparedIngestFile[]) {
 /** Traite une ligne `received` : télécharge le mail, extrait, rapproche. Ne crée pas de dossier et ne touche pas aux cartes. */
 export async function processEmailIngestRow(
   row: CrmEmailIngest,
-  opts?: { mailbox?: string; autoSettle?: boolean; keep?: boolean }
+  opts?: { mailbox?: string; autoSettle?: boolean; keep?: boolean; wave1Cutoff?: string }
 ) {
   const admin = createServiceClient();
-  const mailbox = opts?.mailbox;
-  const message = await getMessage(row.gmail_message_id, mailbox);
+  const storedGmail = parseStoredGmailId(row.gmail_message_id);
+  const mailbox = opts?.mailbox || storedGmail.mailbox;
+  const message = await getMessage(storedGmail.gmailId, mailbox);
   const bodyPreview = (message.text || "").trim();
   const sent = await loadSentMailIndex(admin);
   if (isAgencySender(message.from) || isAgencySender(message.fromEmail)) {
@@ -854,16 +931,28 @@ export async function processEmailIngestRow(
     body_html: clipEmailBody(message.html),
   };
   await admin.from("crm_email_ingest").update({ crm_reply: crmReply }).eq("id", row.id);
+  const cutoff = opts?.wave1Cutoff || (await ensureWave1Cutoff(admin));
+  const wave1 = mailUsesWave1(message.receivedAt || row.received_at, cutoff);
+  const documents =
+    message.attachments.filter((att) => !dropInboundImage(att)).length + (message.inlineMails?.length || 0);
+  if (wave1 && !opts?.keep && !isBookingCancellationLabel(row.label) && row.label !== CANCELLATION_REPLY_LABEL) {
+    const early = obviousNonReservation(message.subject, bodyPreview, documents);
+    if (early) {
+      await markHorsReservation(admin, row.id, headerPatch, early);
+      return;
+    }
+  }
   if (skip && !opts?.keep) {
+    const reason = wave1 ? horsReservationReason(skip.reason) : skip.reason;
     await admin
       .from("crm_email_ingest")
-      .update({ ...headerPatch, status: "ignored", ignore_reason: skip.reason, error: null })
+      .update({ ...headerPatch, status: "ignored", ignore_reason: reason, error: null })
       .eq("id", row.id);
     await recordIngestAudit(admin, {
       actorKind: "auto",
       action: "ignore",
       emailIngestId: row.id,
-      summary: skip.reason,
+      summary: reason,
     });
     return;
   }
@@ -920,7 +1009,7 @@ export async function processEmailIngestRow(
     const nested = isNestedMailFile(att.mimeType, att.filename);
     if (!nested && !isAllowedIngestType(att.mimeType, att.filename)) continue;
     if (att.size && att.size > MAX_INGEST_BYTES) continue;
-    const bytes = await getAttachmentBytes(row.gmail_message_id, att.attachmentId, mailbox);
+    const bytes = await getAttachmentBytes(storedGmail.gmailId, att.attachmentId, mailbox);
     if (!bytes.byteLength) continue;
     if (!keepForModel(att.filename, att.mimeType, bytes.byteLength)) continue;
     const saved = await storeAttachment(row.id, att.filename, att.mimeType, bytes);
@@ -979,13 +1068,31 @@ export async function processEmailIngestRow(
   });
   warnings.push(...screened.warnings);
   let extract = screened.extract;
+  if (wave1) extract = withoutTariffPassengers(extract);
+  const cancellationBlob = `${message.subject || ""}\n${body}`;
   if (
     extract.document_status !== "identity" &&
     (isBookingCancellationLabel(row.label) ||
-      detectCancellationDocument(`${message.subject || ""}\n${body}`))
+      row.label === CANCELLATION_REPLY_LABEL ||
+      detectCancellationDocument(cancellationBlob) ||
+      looksLikeCancellation(cancellationBlob))
   ) {
     extract.document_status = "cancelled";
   }
+  if (
+    wave1 &&
+    !opts?.keep &&
+    extract.document_status !== "cancelled" &&
+    !isCancellationExtract(extract) &&
+    !hasReservationCard(extract)
+  ) {
+    const parked = nonReservationReason(message.subject, body);
+    if (parked) {
+      await markHorsReservation(admin, row.id, basePatch, parked);
+      return;
+    }
+  }
+  if (wave1 && !hasWave1Mark(warnings)) warnings.push({ file: "vague1", message: "prochain" });
   const { loadOpenReservationMails, openProvisionalStayFromMail, closeUnopenableReread } = await import(
     "@/lib/crm/reservation-open-run"
   );
@@ -1029,6 +1136,10 @@ export async function processEmailIngestRow(
     try {
       const result = await autoSettleStay(admin, { ...row, extract, attachments: stored }, decision);
       settled = result.wrote;
+      if (!settled && result.removed && wave1) {
+        await closeRemovedCardMail(admin, row);
+        return;
+      }
     } catch (err) {
       await stopAutoAttach(admin, row, err);
     }

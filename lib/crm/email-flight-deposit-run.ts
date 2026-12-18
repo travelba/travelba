@@ -111,19 +111,19 @@ export async function depositFlightsOnBooking(
   opts?: { automatic?: boolean; reason?: string }
 ) {
   const extract = asExtract(row.extract);
-  if (!extract || !hasUsableFlight(extract)) return { wrote: false as const, message: "" };
+  if (!extract || !hasUsableFlight(extract)) return { wrote: false as const, message: "", removed: false };
   enterFlightRematch();
   try {
   const summed = await prepareFlightDepositExtract(admin, bookingId, extract, row.id);
   const guarded = opts?.automatic ? guardAutoFlightTravelers(summed) : null;
   const prepared = guarded?.extract ?? summed;
-  if (!(prepared.items || []).length) return { wrote: false as const, message: "" };
+  if (!(prepared.items || []).length) return { wrote: false as const, message: "", removed: false };
   if (prepared.document_status === "cancelled") {
     await admin
       .from("crm_email_ingest")
       .update({ extract: { ...extract, document_status: "cancelled" } })
       .eq("id", row.id);
-    return { wrote: false as const, message: "Plus aucun passager : le mail reste une annulation. La carte n’est pas retirée." };
+    return { wrote: false as const, message: "Plus aucun passager : le mail reste une annulation. La carte n’est pas retirée.", removed: false };
   }
   let toWrite = prepared;
   if (opts?.automatic) {
@@ -133,8 +133,8 @@ export async function depositFlightsOnBooking(
       emailIngestId: row.id,
       customerId,
     });
-    if (!kept) return { wrote: false as const, message: "" };
-    toWrite = kept;
+    if (!kept.extract) return { wrote: false as const, message: "", removed: kept.removed };
+    toWrite = kept.extract;
   }
   await applyBookingSteps({
     admin,
@@ -175,7 +175,7 @@ export async function depositFlightsOnBooking(
     cards: true,
     auditAction: opts?.automatic ? "auto_attach" : "attach_flights",
   });
-  return { wrote: true as const, message, pieces: deposited.added, cartes: planFlightDeposit(toWrite).cartes.length };
+  return { wrote: true as const, message, pieces: deposited.added, cartes: planFlightDeposit(toWrite).cartes.length, removed: false };
   } finally {
     leaveFlightRematch();
   }
