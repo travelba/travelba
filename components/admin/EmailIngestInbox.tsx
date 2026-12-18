@@ -25,6 +25,8 @@ import {
   customerPickLabel,
   type PickableCustomer,
 } from "@/lib/crm/customer-search";
+import { DecisionJournal } from "@/components/admin/boite/DecisionJournal";
+import { DECISION_FILE, DECISION_JOURNAL_FILE } from "@/lib/crm/email-decision";
 import { emailCardTitle } from "@/lib/crm/ingest-title";
 import { formatDateFr, formatDateRangeShort, formatDateTimeFr, formatMoney } from "@/lib/crm/money";
 import { emailHtmlHasText, sanitizeEmailHtml } from "@/lib/crm/email-source";
@@ -882,9 +884,13 @@ export function EmailIngestInbox({
               </div>
             ) : null}
 
-            {row.warnings?.length ? (
+            <DecisionJournal warnings={row.warnings} />
+            {row.warnings?.some((w) => w.file !== DECISION_FILE && w.file !== DECISION_JOURNAL_FILE) ? (
               <p className="mt-2 text-xs text-accent">
-                {row.warnings.map((w) => w.message).join(" · ")}
+                {row.warnings
+                  .filter((w) => w.file !== DECISION_FILE && w.file !== DECISION_JOURNAL_FILE)
+                  .map((w) => w.message)
+                  .join(" · ")}
               </p>
             ) : null}
             </div>

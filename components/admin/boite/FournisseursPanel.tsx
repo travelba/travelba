@@ -19,6 +19,7 @@ import { leListMadeAt, type LeMailStamp } from "@/lib/crm/le-confirmation-mail";
 import { leStaysInSupplierQueue } from "@/lib/crm/le-queue";
 import { sortByLeMadeAt } from "@/lib/crm/le-made-at";
 import { littleEmperorsConfigured, littleEmperorsProductionBlocked, littleEmperorsWebhookConfigured } from "@/lib/crm/little-emperors";
+import { readDecisionJournal } from "@/lib/crm/email-decision";
 import { EMAIL_INBOX_QUEUE_STATUSES, type CrmEmailIngest, type CrmLeBooking } from "@/lib/crm/types";
 
 /** Colonnes de la file. Le corps HTML et le texte partent au GET d’une carte ouverte. */
@@ -136,6 +137,7 @@ export async function FournisseursPanel({ supabase, params }: { supabase: Supaba
     }
   }
   const pickable = (customers || []) as PickableCustomer[];
+  const decisionJournals = inbox.filter((row) => readDecisionJournal(row.warnings)).length;
   const total = count ?? inbox.length;
 
   return (
@@ -167,6 +169,11 @@ export async function FournisseursPanel({ supabase, params }: { supabase: Supaba
             <h2 id="fournisseurs-mails" className="font-display text-lg font-bold text-[var(--admin-navy)]">
               E-mails
             </h2>
+            {decisionJournals ? (
+              <p className="text-xs text-muted">
+                {decisionJournals} {decisionJournals > 1 ? "journaux de décision" : "journal de décision"}
+              </p>
+            ) : null}
             <Pagination page={page} total={total} hrefFor={(next) => viewHref(view, next)} label="e-mails" />
           </div>
           <EmailIngestInbox

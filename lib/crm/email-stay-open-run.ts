@@ -1,8 +1,10 @@
 import "server-only";
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { depositEmailAttachments, markEmailAttached, resolveEmailCardId } from "@/lib/crm/email-attach-run";
+import { depositCardsOnBooking } from "@/lib/crm/email-card-deposit-run";
 import { autoAttachMatchedFlight } from "@/lib/crm/email-flight-deposit-run";
 import { hasUsableFlight } from "@/lib/crm/email-flight-deposit";
+import { mailCarriesMixedCards, mailPlainText } from "@/lib/crm/email-service-deposit";
 import { guardAutomaticExtract } from "@/lib/crm/auto-card-guard-run";
 import { IMPORT_AUTO_NOTE } from "@/lib/crm/email-detach";
 import { parseExtractPayloadSafe, type BookingExtract } from "@/lib/crm/ingest-types";
@@ -108,6 +110,13 @@ export async function autoSettleStay(
   decision: { bookingId: string; customerId: string; reason: string }
 ) {
   const extract = row.extract ? parseExtractPayloadSafe(row.extract) : null;
+  if (extract && mailCarriesMixedCards(extract, mailPlainText(row.body_text, row.body_html))) {
+    const result = await depositCardsOnBooking(admin, { ...row, extract }, decision.bookingId, decision.customerId, null, {
+      automatic: true,
+      reason: decision.reason,
+    });
+    return { wrote: result.wrote, bookingId: decision.bookingId, removed: result.removed === true };
+  }
   if (extract && hasUsableFlight(extract)) {
     const result = await autoAttachMatchedFlight(admin, { ...row, extract }, decision);
     return { wrote: result.wrote, bookingId: decision.bookingId, removed: result.removed === true };

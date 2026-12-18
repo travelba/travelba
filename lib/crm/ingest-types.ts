@@ -98,6 +98,7 @@ const detailsObjectLoose = z
     review_findings: z.array(z.record(z.string(), z.unknown())).nullable().optional(),
     document_amount: looseNumber,
     document_currency: looseString,
+    tax_currency: looseString,
     supplier_net: looseNumber,
     supplier_currency: looseString,
     supplier_net_eur: looseNumber,
@@ -118,6 +119,8 @@ const detailsObjectLoose = z
           ticket_last4: looseString,
           seat: looseString,
           voiture: looseString,
+          cabin: looseString,
+          baggage: looseString,
         })
       )
       .optional(),

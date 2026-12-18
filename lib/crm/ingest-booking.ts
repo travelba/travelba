@@ -83,6 +83,7 @@ import {
 import { planTravelerInsert, printedStayTravelers, type StayTravelerRow } from "@/lib/crm/document-passengers";
 import { countRealTickets } from "@/lib/crm/ticket-party";
 import {
+  alignTicketParty,
   applyRoomGuestLabels,
   attachTravelerToHousehold,
   householdMembers,
@@ -438,6 +439,15 @@ async function upsertItemsAndTravelers(
           first_name: row.first_name,
           last_name: row.last_name,
         }));
+      }
+      if (Array.isArray(details.passengers)) {
+        const aligned = alignTicketParty(
+          details.passengers as { first_name?: string | null; last_name?: string | null }[],
+          customer,
+          companions
+        );
+        details.passengers = aligned.passengers;
+        if (aligned.party_keys.length) details.party_keys = aligned.party_keys;
       }
     }
     if (kind === "hotel" && Array.isArray(details.rooms)) {

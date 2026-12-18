@@ -93,6 +93,22 @@ export type ServicePreviewCard = {
   cout: number | null;
 };
 
+function usableFlight(extract: { items?: ServiceItem[] | null } | null | undefined) {
+  return (extract?.items || []).some((item) => {
+    if ((item.kind || "") !== "flight") return false;
+    const number = text(item.details?.flight_number);
+    return Boolean(number && day(item.start_at));
+  });
+}
+
+/** Un mail mixte ne s’arrête pas au vol : l’hôtel, le transfert ou le service partent aussi. */
+export function mailCarriesMixedCards(
+  extract: { items?: ServiceItem[] | null; travelers?: Traveler[] | null } | null | undefined,
+  bodyText = ""
+) {
+  return Boolean(usableFlight(extract) && readDepositServices(extract, bodyText).items.length);
+}
+
 export function planServiceDeposit(extract: { items?: ServiceItem[] | null } | null | undefined) {
   const cartes: ServicePreviewCard[] = readDepositServices(extract, "").items.map((item) => ({
     type: item.kind || "",

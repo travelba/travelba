@@ -1,7 +1,7 @@
 import { catalogNameAgrees } from "@/lib/crm/hotel-gallery";
 import { snapshotReview } from "@/lib/crm/review-doubt";
 import { namesReferToSamePerson } from "@/lib/crm/person-match";
-import { countRealTickets, passengerIsFareMention } from "@/lib/crm/ticket-party";
+import { countRealTickets, passengerIsFareMention, passengerIsTariffNoise } from "@/lib/crm/ticket-party";
 import type { BookingItemKind } from "@/lib/crm/types";
 
 export type MatchableItem = {
@@ -681,6 +681,39 @@ function fillEmpty<T>(current: T, incoming: T): T {
   return current;
 }
 
+function routeComplete(title: string) {
+  const parts = title.split("→").map((part) => part.trim());
+  return parts.length >= 2 && Boolean(parts[0]) && Boolean(parts[1]);
+}
+
+/** Un titre « → Paris » cède la place à « Singapour → Paris ». */
+function preferFlightTitle(current: string | null | undefined, incoming: string | null | undefined) {
+  const left = (current || "").trim();
+  const right = (incoming || "").trim();
+  if (routeComplete(right) && !routeComplete(left)) return right;
+  if (/^\s*→/.test(left) && right && !/^\s*→/.test(right)) return right;
+  return fillEmpty(left, right);
+}
+
+function baggageTokens(value: unknown) {
+  return String(value || "")
+    .split("·")
+    .map((part) => {
+      const raw = part.trim();
+      const compact = raw.replace(/\s+/g, "").toUpperCase();
+      return /^\d+(?:PC|K)$/.test(compact) ? compact : raw;
+    })
+    .filter(Boolean);
+}
+
+function preferBaggage(current: unknown, incoming: unknown) {
+  const tokens = [...baggageTokens(current)];
+  for (const token of baggageTokens(incoming)) {
+    if (!tokens.includes(token)) tokens.push(token);
+  }
+  return tokens.length ? tokens.join(" · ") : "";
+}
+
 function mergeHotelConfirmation(a?: string | null, b?: string | null) {
   const tokens = [...new Set([...hotelRefTokens(a), ...hotelRefTokens(b)])].sort();
   return tokens.join(";") || a || b || null;
@@ -753,6 +786,7 @@ export type FlightPassengerRow = {
   seat?: string;
   voiture?: string;
   cabin?: string;
+  baggage?: string;
 };
 
 function passengerTokens(person: { first_name?: string; last_name?: string }) {
@@ -771,6 +805,7 @@ function readPassenger(value: unknown): FlightPassengerRow | null {
     cabin?: unknown;
     classe?: unknown;
     travel_class?: unknown;
+    baggage?: unknown;
   };
   const first_name = String(record.first_name || "").trim();
   const last_name = String(record.last_name || "").trim();
@@ -780,6 +815,7 @@ function readPassenger(value: unknown): FlightPassengerRow | null {
   const seat = String(record.seat || "").trim();
   const voiture = String(record.voiture || "").trim();
   const cabin = String(record.cabin || record.classe || record.travel_class || "").trim();
+  const baggage = String(record.baggage || "").replace(/\s+/g, "").toUpperCase();
   const ticket_last4 = ticket_number ? ticket_number.slice(-4) : String(record.ticket_last4 || "").trim();
   return {
     first_name,
@@ -789,6 +825,7 @@ function readPassenger(value: unknown): FlightPassengerRow | null {
     ...(seat ? { seat } : {}),
     ...(voiture ? { voiture } : {}),
     ...(cabin ? { cabin } : {}),
+    ...(baggage ? { baggage } : {}),
   };
 }
 
@@ -805,6 +842,7 @@ function absorbPassenger(current: FlightPassengerRow, incoming: FlightPassengerR
   if (writeTicket && !current.seat && incoming.seat) current.seat = incoming.seat;
   if (!current.voiture && incoming.voiture) current.voiture = incoming.voiture;
   if (!current.cabin && incoming.cabin) current.cabin = incoming.cabin;
+  if (!current.baggage && incoming.baggage) current.baggage = incoming.baggage;
 }
 
 /**
@@ -821,7 +859,7 @@ export function mergeFlightPassengers(
     if (!Array.isArray(list)) continue;
     for (const person of list) {
       const read = readPassenger(person);
-      if (!read || passengerIsFareMention(read)) continue;
+      if (!read || passengerIsFareMention(read) || passengerIsTariffNoise(read)) continue;
       const hit = rows.find((row) =>
         namesReferToSamePerson(
           { first_name: row.first_name, last_name: row.last_name },
@@ -1084,7 +1122,7 @@ export function mergeExtractItems<T extends MatchableItem>(items: T[]): T[] {
     hit.supplier = fillEmpty(hit.supplier, item.supplier);
     hit.start_at = fillEmpty(hit.start_at, item.start_at);
     hit.end_at = fillEmpty(hit.end_at, item.end_at);
-    hit.title = fillEmpty(hit.title, item.title);
+    hit.title = (hit.kind || "") === "flight" ? preferFlightTitle(hit.title, item.title) : fillEmpty(hit.title, item.title);
     if ((hit.kind || "") === "hotel") {
       hit.confirmation_ref = mergeHotelConfirmation(
         hit.confirmation_ref,
@@ -1097,6 +1135,13 @@ export function mergeExtractItems<T extends MatchableItem>(items: T[]): T[] {
     const incomingCount = itemTicketCount(item);
     const sourceFiles = (hit.kind || "") === "flight" ? unionSourceFiles(hit.details, item.details) : [];
     hit.details = mergeDetails(hit.details, item.details);
+    if ((hit.kind || "") === "flight" && hit.details) {
+      const tax = hit.details.tax_currency || item.details?.tax_currency;
+      if (tax === "EUR") hit.details.document_currency = "EUR";
+      if (!hit.details.duration && item.details?.duration) hit.details.duration = item.details.duration;
+      const baggage = preferBaggage(hit.details.baggage, item.details?.baggage);
+      if (baggage) hit.details.baggage = baggage;
+    }
     if ((hit.kind || "") === "flight" || (hit.kind || "") === "rail") {
       const passengers = mergeFlightPassengers(hit.details, item.details);
       const rail = (hit.kind || "") === "rail";

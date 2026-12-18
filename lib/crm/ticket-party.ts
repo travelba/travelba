@@ -111,6 +111,7 @@ const TARIFF_TOKEN = new Set([
   "no",
   "show",
   "rules",
+  "rule",
   "rulesapply",
   "fare",
   "fares",
@@ -119,6 +120,12 @@ const TARIFF_TOKEN = new Set([
   "endorsement",
   "endorsements",
   "nonrefund",
+  "cancellation",
+  "check",
+  "dte",
+  "change",
+  "reroute",
+  "date",
 ]);
 
 export function passengerIsTariffNoise(person: { first_name?: string | null; last_name?: string | null }) {

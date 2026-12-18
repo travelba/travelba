@@ -69,19 +69,33 @@ Identité / MRZ : skill `travelba-identity`.
 ```
 Gmail label (little-emperors | expedia-taap | billet-avion | booking-cancellation | crm | reservations-tba | cdsgroupe.com)
   → webhook / cron capture → crm_email_ingest status=received
-  → parse extract (pièces + corps ; mêmes parseurs / LLM que l’import)
-  → crm_reply : vrai seulement si réponse à un envoi du CRM (notification, pas la file)
-  → suggestCustomerFromExtract
-  → suggestBookingByReference ∪ suggestBookingByTripSignals
-  → status matched|parsed + candidats
-  → Boîte de réception › Fournisseurs jusqu’au clic agence
+  → extract (pièces + corps ; mêmes parseurs / LLM que l’import)
+  → decideMailImport (un seul moteur, après la coupure Vague 1)
+  → applyMailDecision (le diff complet, puis le journal)
+  → Boîte de réception › Fournisseurs
 ```
 
-`matchAndStoreExtract` enregistre l’extract et les suggestions. Il n’applique
-rien. Le parse et le rematch appliquent ensuite la même décision : ranger le
-mail dans le seul dossier compatible du client connu (titulaire ou
-accompagnant), ou ouvrir un séjour caché. Un client inconnu ou incertain
-ouvre une fiche « Client à vérifier », sans choisir une fiche approchante.
+`matchAndStoreExtract` enregistre l’extract et les suggestions. Pour un mail
+arrivé après la coupure (`crm_email_sync`, provider `gmail-wave1`), le parse
+et le rematch appellent **le même** `decideMailImport` puis `applyMailDecision`
+(`lib/crm/email-decision.ts`, `lib/crm/email-decision-run.ts`). Avant la
+coupure, ce moteur ne réécrit ni le mail ni les cartes.
+
+La décision est un journal : règle, dossiers candidats (motif et score), cible
+ou motif d’attente, étapes déposées, retenues, ignorées ou en conflit. Il est
+dans `warnings` (`decision` / `decision-journal`) et dans `crm_audit_events`
+(`decision_import`). Boîte › Fournisseurs l’affiche pour ces mails.
+
+Un mail mixte (vol et hôtel, transfert ou service) dépose **toutes** les étapes.
+Le même PNR et le même segment, déjà sur un dossier actif du même client, ne
+créent pas une seconde carte : le mail rejoint ce dossier, ou le journal dit
+le conflit. Deux numéros `…SH…` restent deux cartes. Un homonyme n’est pas
+choisi. Un dossier supprimé n’est pas recréé. Le séjour créé reste caché,
+sans invitation, cartes masquées, prix de vente non écrasé.
+
+`organizeInboundMail` ne décide plus à part : après la coupure il délègue à
+ce moteur. `decideEmailIngestAction` n’est plus le chemin de production.
+
 `received` et `error` restent dans la file, pas seulement `parsed` /
 `matched`.
 
@@ -292,7 +306,8 @@ Sans re-télécharger Gmail (ne pas remettre `received`). Le cron `gmail-ingest`
 
 | Rôle | Path |
 |------|------|
-| Orchestration (parse + suggestions, sans création ni cartes) | `lib/crm/email-ingest.ts` |
+| Moteur unique (décider, journal, après la coupure) | `lib/crm/email-decision.ts`, `lib/crm/email-decision-run.ts` |
+| Orchestration (parse + suggestions, puis le moteur) | `lib/crm/email-ingest.ts` |
 | Dépôt des pièces (empreinte, sans carte) | `lib/crm/email-attach-files.ts`, `lib/crm/email-attach-run.ts` |
 | Ancien geste automatique, plus appelé par le parse | `lib/crm/email-ingest-create.ts`, `email-ingest-create-run.ts` |
 | Match + décision apply/create/review | `lib/crm/email-match.ts` |
@@ -310,12 +325,14 @@ Sans re-télécharger Gmail (ne pas remettre `received`). Le cron `gmail-ingest`
 ## Vérifier
 
 ```bash
-npx tsx --test lib/crm/email-ingest-policy.test.ts lib/crm/email-ingest-create.test.ts lib/crm/email-match.test.ts lib/crm/gmail-parse.test.ts lib/crm/item-lifecycle.test.ts lib/crm/item-match.test.ts
+npx tsx --test lib/crm/email-decision.test.ts lib/crm/email-ingest-policy.test.ts lib/crm/amadeus-sq.test.ts lib/crm/email-match.test.ts lib/crm/gmail-parse.test.ts lib/crm/item-lifecycle.test.ts lib/crm/item-match.test.ts
 npx tsc --noEmit
 ```
 
-Couvrir : réf. exacte, dates+dest+nom flou, deux voyages égaux, *Albilla* / *Albilila*.
-`lib/crm/email-ingest-policy.test.ts` interdit apply, annulation, invitation et création dans le parse et le rematch. Le parse n’appelle plus `autoCreateBookingFromIngestId`.
+Couvrir : réf. exacte, dates+dest+nom flou, deux voyages égaux, *Albilla* / *Albilila*,
+mail mixte, PNR déjà présent, coupure forward-only.
+`lib/crm/email-decision.test.ts` et `lib/crm/email-ingest-policy.test.ts` suivent
+extract → décision → effets. Le parse n’appelle plus `autoCreateBookingFromIngestId`.
 Ne pas rejouer un vrai mail prod. Echo PII interdit dans PR / logs.
 
 ## Hôtel Little Emperors

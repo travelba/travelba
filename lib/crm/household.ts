@@ -1,4 +1,4 @@
-import { foldName, isPlaceholderTraveler, matchTravelerToParty } from "./person-match";
+import { foldName, isPlaceholderTraveler, matchTravelerToParty, namesReferToSamePerson } from "./person-match";
 import type { CrmCompanion, CrmCustomer } from "./types";
 
 export type HouseholdMember = {
@@ -97,7 +97,7 @@ export function attachTravelerToHousehold(
       ...traveler,
       is_account_holder: true,
       companion_id: null,
-      first_name: firstNameOnly ? holder.first_name || traveler.first_name : traveler.first_name || holder.first_name,
+      first_name: fullerGivenName(traveler.first_name, holder.first_name),
       last_name: firstNameOnly ? holder.last_name || traveler.last_name : traveler.last_name || holder.last_name,
     };
   }
@@ -106,13 +106,60 @@ export function attachTravelerToHousehold(
     ...traveler,
     is_account_holder: false,
     companion_id: match.id,
-    first_name: firstNameOnly
-      ? companion?.first_name || traveler.first_name
-      : traveler.first_name || companion?.first_name || null,
+    first_name: fullerGivenName(traveler.first_name, companion?.first_name),
     last_name: firstNameOnly
       ? companion?.last_name || traveler.last_name
       : traveler.last_name || companion?.last_name || null,
   };
+}
+
+/** Le reçu dit « Noa ». La fiche dit « Noa Rachel ». On garde le prénom complet. */
+export function fullerGivenName(ticket: string | null | undefined, household: string | null | undefined) {
+  const short = (ticket || "").trim();
+  const full = (household || "").trim();
+  if (!full) return short || null;
+  if (!short) return full;
+  const same = namesReferToSamePerson(
+    { first_name: short, last_name: "Nom" },
+    { first_name: full, last_name: "Nom" }
+  );
+  if (same && full.split(/\s+/).length >= short.split(/\s+/).length) return full;
+  return short;
+}
+
+type TicketPerson = {
+  first_name?: string | null;
+  last_name?: string | null;
+  [key: string]: unknown;
+};
+
+/**
+ * Rapproche BOUGANIM/NOA de « Noa Rachel Bouganim » et pose les party_keys.
+ * Un homonyme n’est pas choisi.
+ */
+export function alignTicketParty<T extends TicketPerson>(
+  passengers: T[],
+  holder: { first_name: string | null; last_name: string | null },
+  companions: { id: string; first_name: string | null; last_name: string | null }[]
+) {
+  const keys: string[] = [];
+  const next = passengers.map((person) => {
+    const match = matchTravelerToParty(
+      { first_name: person.first_name ?? null, last_name: person.last_name ?? null },
+      holder,
+      companions
+    );
+    if (!match) return person;
+    const key = match.kind === "holder" ? holderKey() : companionKey(match.id);
+    if (!keys.includes(key)) keys.push(key);
+    const known = match.kind === "holder" ? holder : companions.find((row) => row.id === match.id);
+    return {
+      ...person,
+      first_name: fullerGivenName(person.first_name, known?.first_name) || person.first_name,
+      last_name: person.last_name || known?.last_name || null,
+    };
+  });
+  return { passengers: next, party_keys: keys };
 }
 
 export function linkExtractTravelers<T extends LinkedTraveler>(
