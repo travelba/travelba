@@ -52,7 +52,7 @@ async function ensureCompanions(admin: Admin, customerId: string, people: TripPe
   }
 }
 
-async function loadDossiers(admin: Admin): Promise<TripDossier[]> {
+export async function loadInboxDossiers(admin: Admin): Promise<TripDossier[]> {
   const [{ data: bookings }, { data: items }, { data: travelers }, { data: customers }] = await Promise.all([
     admin
       .from("crm_bookings")
@@ -110,6 +110,14 @@ export async function organizeInboundMail(id: string) {
   const row = data as CrmEmailIngest;
   if (row.status !== "parsed" && row.status !== "matched") return { attached: false, bookingId: null };
   if (row.created_booking_id) return { attached: false, bookingId: row.created_booking_id };
+  const { ensureWave1Cutoff } = await import("@/lib/crm/email-wave1-run");
+  const { mailUsesWave1 } = await import("@/lib/crm/email-wave1");
+  const cutoff = await ensureWave1Cutoff(admin);
+  if (mailUsesWave1(row.received_at, cutoff)) {
+    const { applyMailDecision } = await import("@/lib/crm/email-decision-run");
+    const result = await applyMailDecision(admin, row, { wave1: true });
+    return { attached: result.applied, bookingId: result.bookingId };
+  }
   const screened = screenInboundExtract(parseExtractPayloadSafe(row.extract), { receivedAt: row.received_at });
   const extract = screened.extract;
   const warnings = Array.isArray(row.warnings) ? [...row.warnings] : [];
@@ -130,7 +138,7 @@ export async function organizeInboundMail(id: string) {
     email: string | null;
   } | null = null;
   try {
-    [dossiers, suppressions] = await Promise.all([loadDossiers(admin), loadSuppressions(admin)]);
+    [dossiers, suppressions] = await Promise.all([loadInboxDossiers(admin), loadSuppressions(admin)]);
     if (row.suggested_customer_id) {
       const { data: customer } = await admin
         .from("crm_customers")

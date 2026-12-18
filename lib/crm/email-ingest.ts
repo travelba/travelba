@@ -662,7 +662,35 @@ export async function rematchEmailIngestRow(
   );
   const suggestions = await matchAndStoreExtract(admin, row.id, extract, row.warnings || [], row.attachments || []);
   let attached = false;
-  if (!receivedTooOldForAutoAttach(row.received_at) && !hasCardChoiceMark(row.warnings) && !autoAttachGaveUp(row.rematch_attempts)) {
+  const wave1 = Boolean(cutoff && mailUsesWave1(row.received_at, cutoff));
+  if (
+    wave1 &&
+    !receivedTooOldForAutoAttach(row.received_at) &&
+    !hasCardChoiceMark(row.warnings) &&
+    !autoAttachGaveUp(row.rematch_attempts)
+  ) {
+    try {
+      const { applyMailDecision } = await import("@/lib/crm/email-decision-run");
+      const result = await applyMailDecision(
+        admin,
+        {
+          ...row,
+          extract,
+          candidates: suggestions.candidates,
+          suggested_customer_id: suggestions.suggested_customer_id,
+          suggested_booking_id: suggestions.suggested_booking_id,
+        },
+        {
+          wave1: true,
+          siblings: context,
+          receivedAt: row.received_at,
+        }
+      );
+      attached = result.applied;
+    } catch (err) {
+      await stopAutoAttach(admin, row, err);
+    }
+  } else if (!receivedTooOldForAutoAttach(row.received_at) && !hasCardChoiceMark(row.warnings) && !autoAttachGaveUp(row.rematch_attempts)) {
     try {
       const { decideStayAutoAttach, decideStayAutoCreate } = await import("@/lib/crm/email-stay-open");
       const { autoCreateStayFromMail, autoSettleStay } = await import("@/lib/crm/email-stay-open-run");
@@ -1127,9 +1155,34 @@ export async function processEmailIngestRow(
     if (proposalError) console.error("[import] proposition non enregistrée");
   }
   if (opts?.autoSettle === false || hasCardChoiceMark(row.warnings) || autoAttachGaveUp(row.rematch_attempts)) return;
+  const receivedAt = message.receivedAt || row.received_at;
+  if (wave1) {
+    const { applyMailDecision } = await import("@/lib/crm/email-decision-run");
+    await applyMailDecision(
+      admin,
+      {
+        ...row,
+        extract,
+        attachments: stored,
+        warnings,
+        candidates: suggestions.candidates,
+        suggested_customer_id: suggestions.suggested_customer_id,
+        suggested_booking_id: suggestions.suggested_booking_id,
+      },
+      {
+        wave1: true,
+        siblings,
+        receivedAt,
+      }
+    );
+  }
+  if (wave1) {
+    const { data: organized } = await admin.from("crm_email_ingest").select("status").eq("id", row.id).maybeSingle();
+    if (organized?.status !== "attached") await foldParsedConfirmation(admin, row.id, queueParent?.id || null);
+    return;
+  }
   const { decideStayAutoAttach, decideStayAutoCreate, hasUsableHotel } = await import("@/lib/crm/email-stay-open");
   const { autoCreateStayFromMail, autoSettleStay } = await import("@/lib/crm/email-stay-open-run");
-  const receivedAt = message.receivedAt || row.received_at;
   const decision = decideStayAutoAttach(extract, suggestions.candidates, { receivedAt });
   let settled = false;
   if (decision) {

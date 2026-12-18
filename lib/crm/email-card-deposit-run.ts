@@ -13,7 +13,8 @@ import {
   type PliantProposal,
   type PliantSnap,
 } from "@/lib/crm/email-service-deposit";
-import { hasUsableFlight, planFlightDeposit } from "@/lib/crm/email-flight-deposit";
+import { guardAutoFlightTravelers, hasUsableFlight, planFlightDeposit } from "@/lib/crm/email-flight-deposit";
+import { guardAutomaticExtract } from "@/lib/crm/auto-card-guard-run";
 import { depositFlightsOnBooking, prepareFlightDepositExtract } from "@/lib/crm/email-flight-deposit-run";
 import { enterFlightRematch, leaveFlightRematch } from "@/lib/crm/email-flight-rematch";
 import { applyBookingSteps, previewBookingSteps } from "@/lib/crm/email-step-run";
@@ -95,7 +96,8 @@ export async function depositCardsOnBooking(
   row: CrmEmailIngest,
   bookingId: string,
   customerId: string,
-  actorId: string | null
+  actorId: string | null,
+  opts?: { automatic?: boolean; reason?: string }
 ) {
   const extract = asExtract(row.extract);
   if (!extract || isCancellationExtract(extract)) return { wrote: false as const, message: "" };
@@ -111,8 +113,25 @@ export async function depositCardsOnBooking(
     const flightPrepared = hasUsableFlight(extract)
       ? await prepareFlightDepositExtract(admin, bookingId, extract, row.id)
       : null;
-    const flightsCancelled = flightPrepared?.document_status === "cancelled";
-    const flightItems = flightsCancelled ? [] : flightPrepared?.items || [];
+    let flightSource = flightPrepared;
+    let recordTravelers: { first_name: string; last_name: string }[] | undefined;
+    if (opts?.automatic && flightPrepared) {
+      const guarded = guardAutoFlightTravelers(flightPrepared);
+      recordTravelers = guarded.record;
+      const kept = await guardAutomaticExtract(admin, {
+        bookingId,
+        extract: guarded.extract,
+        emailIngestId: row.id,
+        customerId,
+      });
+      if (!kept.extract) {
+        if (!services.items.length) return { wrote: false as const, message: "", removed: kept.removed };
+      } else {
+        flightSource = kept.extract;
+      }
+    }
+    const flightsCancelled = flightSource?.document_status === "cancelled";
+    const flightItems = flightsCancelled ? [] : flightSource?.items || [];
     if (!flightItems.length && !services.items.length) {
       return { wrote: false as const, message: "" };
     }
@@ -131,7 +150,10 @@ export async function depositCardsOnBooking(
       staffUserId: actorId,
       emailIngestId: row.id,
       visibleToClient: false,
-      skipTicketingFee: true,
+      skipTicketingFee: opts?.automatic ? false : true,
+      recordTravelers,
+      freezeClientVisibility: opts?.automatic ? true : undefined,
+      reopenIfCancelled: opts?.automatic ? false : undefined,
     });
     const fromSteps = preview.etapes.map((step) => step.carte_id).filter((id): id is string => Boolean(id));
     const cardIds = [...new Set([...fromSteps, ...(await cardIdsForItems(admin, bookingId, prepared.items || []))])];
@@ -156,13 +178,15 @@ export async function depositCardsOnBooking(
     }
     const flightNote = flightItems.length ? flightDepositTail(prepared) : "";
     const message = `${cardsDepositMessage(preview.etapes, proposals)}${flightNote}`;
+    const reason = opts?.reason ? ` (${opts.reason})` : "";
+    const lead = opts?.automatic ? `Séjour mis à jour automatiquement${reason}. ` : "";
     await markEmailAttached(admin, row, {
       bookingId,
       customerId,
       actorId,
-      summary: `${message}${deposited.added ? ` ${deposited.added} pièce(s).` : ""}`,
+      summary: `${lead}${message}${deposited.added ? ` ${deposited.added} pièce(s).` : ""}`,
       cards: true,
-      auditAction: "attach_cards",
+      auditAction: opts?.automatic ? "auto_attach" : "attach_cards",
     });
     return {
       wrote: true as const,
@@ -171,6 +195,7 @@ export async function depositCardsOnBooking(
       cartes: preview.etapes.length,
       etapes: preview.etapes,
       pliant: proposals,
+      removed: false,
     };
   } finally {
     leaveFlightRematch();

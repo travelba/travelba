@@ -40,6 +40,7 @@ const AIRPORTS: { re: RegExp; iata: string; city: string }[] = [
   { re: /NICE|C[OÔ]TE D'AZUR|\bNCE\b/i, iata: "NCE", city: "Nice" },
   { re: /ATH[EÈ]NES|ATHENS|ATHINA|\bATH\b/i, iata: "ATH", city: "Athènes" },
   { re: /\bDXB\b/i, iata: "DXB", city: "Dubaï" },
+  { re: /CHANGI|SINGAPOUR/i, iata: "SIN", city: "Singapour" },
 ];
 
 const MONTHS: Record<string, string> = {
@@ -244,7 +245,45 @@ export type ParsedAmadeusFlight = {
   baggage: string | null;
   terminal: string | null;
   seat: string | null;
+  duration?: string | null;
 };
+
+function knownAirport(code: string): ParsedAirport | null {
+  const row = AIRPORTS.find((entry) => entry.iata === code.toUpperCase());
+  return row ? { iata: row.iata, city: row.city } : null;
+}
+
+/** « SIN SQ PAR » sur la ligne de calcul, quand la ville n’a pas de code à côté. */
+function fareAirports(text: string): { from: string; to: string } | null {
+  const window = text.match(/(?:calcul(?:\s+du)?\s+tarif|fare calculation|fare calc)[^\n]{0,240}/i)?.[0] || "";
+  if (!window) return null;
+  const match = window.match(/\b([A-Z]{3})\s+([A-Z][A-Z0-9])\s+(?:[A-Z]\/)?([A-Z]{3})\b/);
+  if (!match) return null;
+  return { from: match[1], to: match[3] };
+}
+
+function flightDuration(block: string): string | null {
+  const labeled = block.match(
+    /(?:dur[ée]e(?:\s+du\s+vol)?|temps de vol|flight time|flying time)\s*:?\s*(\d{1,2})\s*h\s*(\d{2})/i
+  );
+  const hit = labeled || block.match(/\b(\d{1,2})\s*h\s*(\d{2})\b/);
+  if (!hit) return null;
+  return `${Number(hit[1])}h${hit[2]}`;
+}
+
+function taxesInEur(text: string) {
+  return /\b(?:YR|YQ|XT)\b[^\n]{0,40}\bEUR\b/i.test(text) || /\bEUR\b[^\n]{0,24}\b(?:YR|YQ)\b/i.test(text);
+}
+
+/** Les taxes en euros l’emportent sur un dollar lu à côté d’un tarif bébé. */
+function moneyForAmadeus(text: string, money: { amount: number; currency: string } | null) {
+  if (!taxesInEur(text)) return { money, taxCurrency: null as string | null };
+  if (money?.currency === "EUR") return { money, taxCurrency: "EUR" };
+  const eur = text.match(/(?:total|montant|taxes?)\s*:?\s*([0-9][0-9 .,]*)\s*(?:€|EUR)\b/i);
+  const amount = eur ? parsePrintedAmount(eur[1]) : null;
+  if (amount) return { money: { amount, currency: "EUR" }, taxCurrency: "EUR" as const };
+  return { money: null, taxCurrency: "EUR" as const };
+}
 
 function parseAmadeusSegment(
   block: string,
@@ -252,7 +291,8 @@ function parseAmadeusSegment(
   companyPnr: string | null,
   issuer: string | null,
   yearHint: string | null,
-  operated: RegExpMatchArray
+  operated: RegExpMatchArray,
+  fare: { from: string; to: string } | null
 ): ParsedAmadeusFlight {
   const year = itineraryYear(block) || yearHint;
   const clock = /(\d{1,2}\s+[A-Za-zàâéèêëïîôùûüç.]+\s+\d{1,2}:\d{2})/i;
@@ -262,15 +302,17 @@ function parseAmadeusSegment(
     new RegExp(clock.source + "([\\s\\S]{0,160}?)Arriv[eé]e", "i")
   );
   const cabin = block.match(/([A-Za-z]+) \(([A-Z])\)\s*Classe/i);
-  const bags = block.match(/Bagages autoris[eé]s\s+(\d+PC)/i);
+  const bags = block.match(/Bagages autoris[eé]s\s+(\d+\s*(?:PC|K))/i);
   const terminal = (dep?.[2] || "").match(/Terminal\s*:\s*([A-Z0-9]+)/i);
   const flightAt = block.search(new RegExp(`\\b${operated[2]}\\s+${operated[3]}\\b`));
   const afterFlight = flightAt >= 0 ? block.slice(flightAt) : block;
   const seat = afterFlight.match(/Si[eè]ge\s+(\d{1,2}[A-Z])\b/i);
   const depText = `${dep?.[1] || ""} ${dep?.[2] || ""}`;
   const arrText = `${arr?.[1] || ""} ${arr?.[2] || ""}`;
-  const fromApt = inferAirportIata(depText);
-  const toApt = inferAirportIata(arrText);
+  let fromApt = inferAirportIata(depText);
+  let toApt = inferAirportIata(arrText);
+  if (!fromApt && fare?.from) fromApt = knownAirport(fare.from);
+  if (!toApt && fare?.to) toApt = knownAirport(fare.to);
   const operating = operated[4]?.trim() || null;
   const marketing = operated[1]?.trim() || null;
   return {
@@ -286,9 +328,10 @@ function parseAmadeusSegment(
     start_at: parseFrEnDate(dep?.[1] || depText, year),
     end_at: parseFrEnDate(arr?.[1] || arrText, year),
     cabin: cabin ? `${cabin[1]} (${cabin[2]})` : null,
-    baggage: bags?.[1] || null,
+    baggage: bags?.[1]?.replace(/\s+/g, "").toUpperCase() || null,
     terminal: terminal?.[1] || null,
     seat: seat?.[1] || null,
+    duration: flightDuration(block),
   };
 }
 
@@ -309,6 +352,7 @@ export function parseAmadeusFlights(text: string): ParsedAmadeusFlight[] {
   if (!ops.length) return [];
   const companyAt = text.search(/R[eé]f[eé]rence du dossier compagnie/i);
   const yearHint = itineraryYear(text);
+  const fare = fareAirports(text);
   return ops.map((op, i) => {
     const from = Math.max(0, (op.index || 0) - 120);
     const next = ops[i + 1]?.index;
@@ -324,7 +368,8 @@ export function parseAmadeusFlights(text: string): ParsedAmadeusFlight[] {
       company?.[2]?.toUpperCase() || null,
       issuer?.[1]?.trim() || null,
       yearHint,
-      op
+      op,
+      fare
     );
   });
 }
@@ -357,6 +402,8 @@ export type TicketPassenger = {
   ticket_number?: string;
   /** Quatre derniers chiffres, en plus du numéro complet. */
   ticket_last4?: string;
+  /** Franchise imprimée pour ce passager : 25K, 10K, 1PC. */
+  baggage?: string;
 };
 
 function rememberPassenger(
@@ -364,7 +411,8 @@ function rememberPassenger(
   seen: Set<string>,
   lastRaw: string,
   firstRaw: string,
-  ticket?: string
+  ticket?: string,
+  baggage?: string
 ) {
   const last = titleCasePerson(stripCourtesy(lastRaw));
   const first = titleCasePerson(stripCourtesy(firstRaw));
@@ -374,20 +422,23 @@ function rememberPassenger(
   }
   const key = `${first.toLowerCase()}|${last.toLowerCase()}`;
   const previous = out.find((row) => `${row.first_name.toLowerCase()}|${row.last_name.toLowerCase()}` === key);
+  const allowance = baggage?.replace(/\s+/g, "").toUpperCase();
   if (previous) {
     if (!previous.ticket_number && ticket) {
       previous.ticket_number = ticket;
       previous.ticket_last4 = ticket.slice(-4);
     }
+    if (!previous.baggage && allowance) previous.baggage = allowance;
     return;
   }
   if (seen.has(key)) return;
   seen.add(key);
-  out.push(
-    ticket
-      ? { first_name: first, last_name: last, ticket_number: ticket, ticket_last4: ticket.slice(-4) }
-      : { first_name: first, last_name: last }
-  );
+  out.push({
+    first_name: first,
+    last_name: last,
+    ...(ticket ? { ticket_number: ticket, ticket_last4: ticket.slice(-4) } : {}),
+    ...(allowance ? { baggage: allowance } : {}),
+  });
 }
 
 /** Numéro de billet électronique : 3 + 10 chiffres. Un code agence ou une carte fidélité ne comptent pas. */
@@ -436,11 +487,11 @@ function parseTitledPassengers(text: string, out: TicketPassenger[], seen: Set<s
 /** « MARTIN/LEA MRS », « MARTIN/LEAMRS », ou « Passager : MARTIN/LEA ». */
 function parseSlashPassengers(text: string, out: TicketPassenger[], seen: Set<string>) {
   const re =
-    /\b([A-Z]{2,}(?:[ '\-][A-Z]{2,}){0,3})\/([A-Z]{2,}(?:[ '\-][A-Z]{2,}){0,3})(?![A-Z0-9])(?:\s+(MISS|MSTR|MME|MLLE|MRS|CHD|INF|MR|MS))?(?:\s+(\d{3})[-\s]?(\d{10}))?/g;
+    /\b([A-Z]{2,}(?:[ '\-][A-Z]{2,}){0,3})\/([A-Z]{2,}(?:[ '\-][A-Z]{2,}){0,3})(?![A-Z0-9])(?:\s*\((?:INF|CHD|ADT|INS)\))?(?:\s+(?:MISS|MSTR|MME|MLLE|MRS|CHD|INF|MR|MS))?(?:\s+(?:NS|Ns|OK|HK|RQ))?(?:\s+(\d{3})[-\s]?(\d{10}))?(?:\s+(?:NS|Ns|OK|HK|RQ))?(?:\s+(\d+\s*(?:PC|K)))?/g;
   for (const match of text.matchAll(re)) {
     if (isAirlinePnrPair(match[1] || "", match[2] || "")) continue;
-    const ticket = match[4] && match[5] ? `${match[4]}${match[5]}` : ticketNumber(match[0]);
-    rememberPassenger(out, seen, match[1] || "", match[2] || "", ticket);
+    const ticket = match[3] && match[4] ? `${match[3]}${match[4]}` : ticketNumber(match[0]);
+    rememberPassenger(out, seen, match[1] || "", match[2] || "", ticket, match[5]);
   }
 }
 
@@ -1953,11 +2004,34 @@ export function structuredHintFromPdfText(text: string): string {
 
 type ExtractItem = BookingExtract["items"][number];
 
+function flightTitle(from: string | null, to: string | null, flightNumber: string | null) {
+  const left = (from || "").trim();
+  const right = (to || "").trim();
+  if (left && right) return `${left} → ${right}`;
+  return left || right || flightNumber || "Vol";
+}
+
+function allowanceLabel(value?: string | null) {
+  const raw = (value || "").trim();
+  if (!raw) return "";
+  const compact = raw.replace(/\s+/g, "").toUpperCase();
+  return /^\d+(?:PC|K)$/.test(compact) ? compact : raw;
+}
+
+function baggageSummary(segment: string | null, people: { baggage?: string | null }[]) {
+  const tokens: string[] = [];
+  const push = (value?: string | null) => {
+    const token = allowanceLabel(value);
+    if (!token || tokens.includes(token)) return;
+    tokens.push(token);
+  };
+  push(segment);
+  for (const person of people) push(person.baggage);
+  return tokens.length ? tokens.join(" · ") : null;
+}
+
 function flightToItem(flight: ParsedAmadeusFlight): ExtractItem {
-  const title =
-    [flight.city_from, flight.city_to].filter(Boolean).join(" → ") ||
-    flight.flight_number ||
-    "Vol";
+  const title = flightTitle(flight.city_from, flight.city_to, flight.flight_number);
   return {
     kind: "flight",
     title,
@@ -1982,6 +2056,7 @@ function flightToItem(flight: ParsedAmadeusFlight): ExtractItem {
       baggage: flight.baggage,
       terminal: flight.terminal,
       seat: flight.seat,
+      ...(flight.duration ? { duration: flight.duration } : {}),
     },
   };
 }
@@ -2236,8 +2311,20 @@ export function parsedItemsFromText(text: string, filename = ""): {
     status = "confirmed";
   }
   const amadeus = parseAmadeusFlights(clean);
+  const amadeusPrice = amadeus.length ? moneyForAmadeus(clean, money) : null;
   for (const flight of amadeus) {
-    items.push(withDocumentPrice(flightToItem(flight), money));
+    const item = withDocumentPrice(flightToItem(flight), amadeusPrice ? amadeusPrice.money : money);
+    if (amadeusPrice?.taxCurrency && item.details) {
+      item.details.tax_currency = amadeusPrice.taxCurrency;
+      if (amadeusPrice.taxCurrency === "EUR" && item.details.document_currency === "USD") {
+        delete item.details.document_amount;
+        delete item.details.document_currency;
+      }
+      if (amadeusPrice.taxCurrency === "EUR" && !item.details.document_currency) {
+        item.details.document_currency = "EUR";
+      }
+    }
+    items.push(item);
   }
   if (amadeus.length && !travelers.length) {
     travelers = parseTicketPassengers(clean);
@@ -2321,20 +2408,36 @@ export function parsedItemsFromText(text: string, filename = ""): {
       const passengers = travelers.map((row) => {
         const ticket = (row as { ticket_number?: unknown }).ticket_number;
         const last4 = (row as { ticket_last4?: unknown }).ticket_last4;
+        const allowance = (row as { baggage?: unknown }).baggage;
         const number = typeof ticket === "string" && /^\d{13}$/.test(ticket) ? ticket : "";
         return {
           first_name: row.first_name,
           last_name: row.last_name,
           ...(number ? { ticket_number: number, ticket_last4: number.slice(-4) } : {}),
           ...(!number && typeof last4 === "string" && last4 ? { ticket_last4: last4 } : {}),
+          ...(typeof allowance === "string" && allowance ? { baggage: allowance } : {}),
           ...(seat ? { seat } : {}),
         };
       });
       const numbers = realTicketList(passengers);
       const ticketCount = countRealTickets(passengers);
+      const summary = baggageSummary(
+        typeof item.details?.baggage === "string" ? item.details.baggage : null,
+        passengers
+      );
+      const from = typeof item.details?.from === "string" ? item.details.from : "";
+      const to = typeof item.details?.to === "string" ? item.details.to : "";
+      const reason = typeof item.details?.review_reason === "string" ? item.details.review_reason : "";
+      const falseIata = /^[A-Z]{3}$/.test(from) && /^[A-Z]{3}$/.test(to) && /iata/i.test(reason) && /imprim/i.test(reason);
+      if (falseIata && item.details) {
+        delete item.details.needs_review;
+        delete item.details.review_reason;
+        delete item.details.review_findings;
+      }
       item.details = {
         ...(item.details || {}),
         passengers,
+        ...(summary ? { baggage: summary } : {}),
         ...(numbers.length ? { ticket_numbers: numbers } : {}),
         ...(ticketCount != null ? { ticket_count: ticketCount } : {}),
         ...(removedPassengers.length ? { removed_passengers: removedPassengers } : {}),

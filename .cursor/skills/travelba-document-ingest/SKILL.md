@@ -99,7 +99,7 @@ IATA **8 chiffres** (20287864, 20255270, 96020293, 20289905) = code agence, **ja
 - « Scan for check-in » ≠ hôtel. Carte fidélité : masquer, ne pas extraire.
 - Email agence ≠ `customer_email`.
 
-Aéroports déjà mappés (`inferAirportIata`) : Gelabert/Albrook `PAC`, Isla Colón `BOC`, Enrique Malek `DAV`, Tocumen `PTY`, Charles-de-Gaulle `CDG`, Orly `ORY`, Tel Aviv `TLV`, Genève `GVA`, Heathrow `LHR`, Marseille Provence `MRS`, Seychelles/Mahé `SEZ`, Dubaï `DXB`, Al Maktoum/World Central `DWC`. **Nouveau nom d’aéroport sans IATA → une entrée + un test**, pas un guess LLM. Dans la même réservation, l’arrivée d’un segment remplit le départ du suivant. Les deux codes connus retirent l’avertissement « codes IATA non imprimés ». Le titre du vol reste « ville → ville ».
+Aéroports déjà mappés (`inferAirportIata`) : Gelabert/Albrook `PAC`, Isla Colón `BOC`, Enrique Malek `DAV`, Tocumen `PTY`, Charles-de-Gaulle `CDG`, Orly `ORY`, Tel Aviv `TLV`, Genève `GVA`, Heathrow `LHR`, Marseille Provence `MRS`, Seychelles/Mahé `SEZ`, Dubaï `DXB`, Al Maktoum/World Central `DWC`, Changi Singapour `SIN`. **Nouveau nom d’aéroport sans IATA → une entrée + un test**, pas un guess LLM. Dans la même réservation, l’arrivée d’un segment remplit le départ du suivant. Les deux codes connus retirent l’avertissement « codes IATA non imprimés ». Le calcul tarifaire (`SIN SQ PAR`) remplit un code manquant. Le titre du vol reste « ville → ville », jamais « → Paris ». Un bébé `(INF)` avec statut `Ns` a son numéro de billet. Franchise `25K` / `10K` / `1PC` par passager et sur `details.baggage`. Durée `14h05` sur `details.duration`. Taxes `YR` en EUR : la devise reste EUR. `Cancellation Check Fare Rule` et `Dte Change Reroute` ne sont pas des passagers.
 
 ## Hôtel
 

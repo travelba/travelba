@@ -173,7 +173,8 @@ function finish(item: RouteItem) {
   const cityTo = text(item.details?.city_to);
   const title = text(item.title);
   let changed = false;
-  if (cityFrom && cityTo && !title.includes("→")) {
+  const incomplete = !title.includes("→") || /^\s*→/.test(title) || /→\s*$/.test(title);
+  if (cityFrom && cityTo && incomplete) {
     item.title = `${cityFrom} → ${cityTo}`;
     changed = true;
   }
