@@ -669,6 +669,7 @@ export function mergeFilledDetails(
 ) {
   const merged: Record<string, unknown> = { ...(current || {}) };
   for (const [key, value] of Object.entries(incoming)) {
+    if (key === "client_hidden") continue;
     if (value == null || value === "") continue;
     if (Array.isArray(value) && value.length === 0) continue;
     merged[key] = value;

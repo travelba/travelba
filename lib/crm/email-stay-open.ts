@@ -19,6 +19,14 @@ import {
 
 type StayExtract = BookingExtract;
 
+export function hasUsableService(extract: StayExtract | null | undefined) {
+  return (extract?.items || []).some((item) => {
+    const kind = item.kind || "";
+    if (kind !== "rail" && kind !== "car" && kind !== "transfer" && kind !== "activity") return false;
+    return Boolean((item.title || "").trim() && ((item.start_at || "").trim() || (item.confirmation_ref || "").trim()));
+  });
+}
+
 export function hasUsableHotel(extract: StayExtract | null | undefined) {
   return (extract?.items || []).some((item) => {
     if ((item.kind || "") !== "hotel") return false;
@@ -43,7 +51,7 @@ function blockedStay(extract: StayExtract | null | undefined, receivedAt?: strin
   if (isCancellationExtract(extract) || isCancelledLittleEmperors(extract)) return true;
   if (extractHasPlaceholderRef(extract)) return true;
   if (flightsDatedBeforeMail(extract, receivedAt) || hotelDatedBeforeMail(extract, receivedAt)) return true;
-  return !hasUsableFlight(extract) && !hasUsableHotel(extract);
+  return !hasUsableFlight(extract) && !hasUsableHotel(extract) && !hasUsableService(extract);
 }
 
 /** Rattache un vol ou un hôtel à un dossier déjà là. */

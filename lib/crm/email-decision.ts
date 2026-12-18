@@ -1,4 +1,5 @@
 import { extractReferences } from "@/lib/crm/email-match";
+import { hasReservationCard, looksLikeCancellation } from "@/lib/crm/email-wave1";
 import { flightNumbersAlign } from "@/lib/crm/item-match";
 import { SUPPRESSED_DOSSIER, suppressionMatches, type SuppressionRow } from "@/lib/crm/booking-suppression";
 import { decideStayAutoAttach, decideStayAutoCreate, type StayAutoCreate } from "@/lib/crm/email-stay-open";
@@ -17,7 +18,25 @@ export const DECISION_FILE = "decision";
 export const DECISION_JOURNAL_FILE = "decision-journal";
 export const DECISION_VERSION = 2;
 
-export type DecisionIssue = "deposee" | "retenue" | "ignoree" | "conflit";
+export type DecisionIssue = "deposee" | "retenue" | "modifiee" | "ignoree" | "conflit";
+
+export type MailEvent = "creation" | "modification" | "cancellation";
+
+export type DecisionDiff = {
+  cle: string;
+  champ: string;
+  avant: string | null;
+  apres: string | null;
+};
+
+export type CardSnapshot = {
+  title: string | null;
+  start_at: string | null;
+  end_at: string | null;
+  confirmation_ref: string | null;
+  supplier: string | null;
+  amount: number | null;
+};
 
 export type DecisionCandidate = {
   booking_id: string;
@@ -55,6 +74,8 @@ export type MailDecisionJournal = {
   } | null;
   etapes: DecisionEtape[];
   effets: DecisionEffects;
+  evenement?: MailEvent;
+  diff?: DecisionDiff[];
 };
 
 export type ActiveFlightSegment = {
@@ -64,6 +85,19 @@ export type ActiveFlightSegment = {
   flightNumber: string;
   day: string;
   label?: string | null;
+  snapshot?: CardSnapshot;
+};
+
+export type ServiceGuardKind = "rail" | "car" | "transfer" | "activity" | "hotel";
+
+/** Prestation déjà sur un dossier : même clé, pas de seconde carte. */
+export type ActiveServiceSegment = {
+  bookingId: string;
+  customerId: string;
+  kind: ServiceGuardKind;
+  key: string;
+  label?: string | null;
+  snapshot?: CardSnapshot;
 };
 
 export type MailCandidate = FlightAutoCandidate & {
@@ -88,6 +122,10 @@ const RULE_LABEL: Record<string, string> = {
   "sejour-compatible": "Séjour compatible",
   "pnr-deja-present": "PNR déjà sur le dossier",
   "conflit-pnr": "Conflit de PNR",
+  "conflit-segment": "Conflit de prestation",
+  "reference-deja-presente": "Référence déjà sur le dossier",
+  modification: "Modification",
+  "modification-ambigue": "Modification à confirmer",
   "creation-client-connu": "Séjour du client connu",
   "creation-client-a-verifier": "Client à vérifier",
   "creation-fiche": "Fiche et séjour",
@@ -209,6 +247,10 @@ type Built = {
   provisional: MailDecision["provisional"];
   conflicts: Set<string>;
   retained: Set<string>;
+  modified?: Set<string>;
+  ignored?: Set<string>;
+  diffs?: DecisionDiff[];
+  event?: MailEvent;
 };
 
 function hold(rule: string, motif: string): Built {
@@ -278,9 +320,8 @@ function applyPnrGuard(built: Built, extract: BookingExtract, segments: ActiveFl
     built.firstName = null;
     built.lastName = null;
     for (const item of extract.items || []) {
-      if (flightSegment(item) && segments.some((segment) => segment.bookingId === owner && sameSegment(item, segment))) {
-        built.retained.add(etapeKey(item));
-      }
+      const segment = segments.find((row) => row.bookingId === owner && sameSegment(item, row));
+      if (segment) noteUpdate(built, etapeKey(item), segment.snapshot, item);
     }
   } else if (built.action === "attach" && built.bookingId && built.bookingId !== owner) {
     for (const item of extract.items || []) {
@@ -292,9 +333,8 @@ function applyPnrGuard(built: Built, extract: BookingExtract, segments: ActiveFl
     built.motif = "Le vol reste sur le dossier qui a déjà ce PNR. Il n’est pas recopié.";
   } else if (built.action === "attach" && built.bookingId === owner) {
     for (const item of extract.items || []) {
-      if (flightSegment(item) && segments.some((segment) => segment.bookingId === owner && sameSegment(item, segment))) {
-        built.retained.add(etapeKey(item));
-      }
+      const segment = segments.find((row) => row.bookingId === owner && sameSegment(item, row));
+      if (segment) noteUpdate(built, etapeKey(item), segment.snapshot, item);
     }
     built.rule = "pnr-deja-present";
     built.motif = "Même PNR et même segment : les passagers complètent la carte, sans doublon.";
@@ -354,11 +394,236 @@ function fromInbox(plan: InboxPlan): Built | null {
   };
 }
 
+function sets(built: Built) {
+  built.modified ||= new Set();
+  built.ignored ||= new Set();
+  built.diffs ||= [];
+  return built;
+}
+
+const DIFF_FIELDS = ["title", "start_at", "end_at", "confirmation_ref", "supplier"] as const;
+
+function snapshotDiff(cle: string, before: CardSnapshot, item: BookingExtract["items"][number]): DecisionDiff[] {
+  const after: Record<(typeof DIFF_FIELDS)[number], string | null> = {
+    title: text(item.title) || null,
+    start_at: text(item.start_at) || null,
+    end_at: text(item.end_at) || null,
+    confirmation_ref: text(item.confirmation_ref) || null,
+    supplier: text(item.supplier) || null,
+  };
+  const diffs: DecisionDiff[] = [];
+  for (const champ of DIFF_FIELDS) {
+    const avant = text(before[champ]) || null;
+    const apres = after[champ];
+    if (!apres || avant === apres) continue;
+    diffs.push({ cle, champ, avant, apres });
+  }
+  const price = before.amount == null ? null : String(before.amount);
+  diffs.push({ cle, champ: "prix_vente", avant: price, apres: price });
+  return diffs;
+}
+
+function noteUpdate(built: Built, cle: string, snapshot: CardSnapshot | undefined, item: BookingExtract["items"][number]) {
+  const ready = sets(built);
+  if (!snapshot) {
+    ready.retained.add(cle);
+    return;
+  }
+  const diffs = snapshotDiff(cle, snapshot, item);
+  ready.diffs!.push(...diffs);
+  if (diffs.some((row) => row.champ !== "prix_vente")) ready.modified!.add(cle);
+  else ready.retained.add(cle);
+}
+
+export function serviceKind(kind: string | null | undefined): "rail" | "car" | "transfer" | "activity" | null {
+  if (kind === "train" || kind === "rail") return "rail";
+  if (kind === "car" || kind === "transfer" || kind === "activity") return kind;
+  return null;
+}
+
+/** Clé de dédoublonnage : référence fournisseur, ou train et jour. Pas le titre seul. */
+export function serviceSegmentKey(item: {
+  kind?: string | null;
+  confirmation_ref?: string | null;
+  start_at?: string | null;
+  details?: Record<string, unknown> | null;
+}) {
+  const kind = serviceKind(item.kind);
+  if (!kind) return null;
+  const day = dayOf(item.start_at);
+  const ref = text(item.confirmation_ref).toUpperCase().replace(/\s+/g, "");
+  const train = text(item.details?.train_number).toUpperCase().replace(/\s+/g, "");
+  if (kind === "rail" && train && day) return `rail:${train}:${day}`;
+  if (ref && day) return `${kind}:${ref}:${day}`;
+  if (ref) return `${kind}:${ref}`;
+  return null;
+}
+
+function guardedKey(item: BookingExtract["items"][number]): { key: string } | null {
+  if ((item.kind || "") === "hotel") {
+    const ref = text(item.confirmation_ref).toUpperCase().replace(/\s+/g, "");
+    if (!ref) return null;
+    return { key: `hotel:${ref}` };
+  }
+  const key = serviceSegmentKey(item);
+  return key ? { key } : null;
+}
+
+function mailText(extract: {
+  title?: string | null;
+  notes_internal?: string | null;
+  notes_client?: string | null;
+  items?: { title?: string | null; supplier?: string | null }[] | null;
+}) {
+  const items = (extract.items || []).map((item) => `${item.title || ""} ${item.supplier || ""}`).join("\n");
+  return `${extract.title || ""}\n${extract.notes_internal || ""}\n${extract.notes_client || ""}\n${items}`;
+}
+
+export function looksLikeModification(extract: {
+  title?: string | null;
+  notes_internal?: string | null;
+  notes_client?: string | null;
+  items?: { title?: string | null; supplier?: string | null }[] | null;
+}) {
+  return /modifi|amend(?:ed|ment)?|itinerary change|booking change|changement de (?:votre )?(?:r[eé]servation|vol|s[eé]jour|h[oô]tel)|r[eé]servation (?:a [eé]t[eé] |est )(?:modifi|chang)/i.test(
+    mailText(extract)
+  );
+}
+
+function partnerReservation(extract: BookingExtract) {
+  return /little emperors|virtuoso|myler/i.test(mailText(extract));
+}
+
+function cancellationMail(extract: BookingExtract) {
+  if (extract.document_status === "cancelled") return true;
+  if (!looksLikeCancellation(mailText(extract))) return false;
+  return partnerReservation(extract) || !hasReservationCard(extract);
+}
+
+function applyServiceGuard(built: Built, extract: BookingExtract, segments: ActiveServiceSegment[]) {
+  const customerId = built.customerId;
+  if (!customerId || !segments.length) return built;
+  const ready = sets(built);
+  const ownersOfItem = (item: BookingExtract["items"][number]) => {
+    const guarded = guardedKey(item);
+    if (!guarded) return [];
+    return segments.filter((segment) => segment.customerId === customerId && segment.key === guarded.key);
+  };
+  const owners = new Set<string>();
+  for (const item of extract.items || []) {
+    for (const segment of ownersOfItem(item)) owners.add(segment.bookingId);
+  }
+  if (!owners.size) return ready;
+  const conflicting = (item: BookingExtract["items"][number]) => ownersOfItem(item).length > 1;
+  if ([...owners].length > 1 || (extract.items || []).some((item) => conflicting(item) && ownersOfItem(item).length > 1)) {
+    for (const item of extract.items || []) {
+      if (ownersOfItem(item).length > 1) ready.conflicts.add(etapeKey(item));
+    }
+  }
+  const blocked = (extract.items || []).filter((item) => ready.conflicts.has(etapeKey(item)));
+  const others = (extract.items || []).filter((item) => !ready.conflicts.has(etapeKey(item)));
+  if (blocked.length && !others.length) {
+    return {
+      ...hold(
+        "conflit-segment",
+        "Cette référence est déjà sur plusieurs dossiers du client. La file attend. Aucune carte n’est annulée."
+      ),
+      conflicts: ready.conflicts,
+      diffs: ready.diffs,
+    };
+  }
+  if (owners.size === 1) {
+    const owner = [...owners][0];
+    const creating = built.action === "create" || built.action === "create_customer" || built.action === "create_provisional";
+    if (creating || (built.action === "attach" && built.bookingId === owner)) {
+      if (creating) {
+        ready.action = "attach";
+        ready.bookingId = owner;
+        ready.provisional = null;
+        ready.firstName = null;
+        ready.lastName = null;
+        ready.rule = "reference-deja-presente";
+        ready.motif = "Même référence : la carte déjà là est mise à jour, sans seconde carte. Le prix de vente ne change pas.";
+      }
+      for (const item of extract.items || []) {
+        const hit = ownersOfItem(item).find((segment) => segment.bookingId === owner);
+        if (!hit) continue;
+        noteUpdate(ready, etapeKey(item), hit.snapshot, item);
+      }
+      const fresh = (extract.items || []).some((item) => {
+        const cle = etapeKey(item);
+        return !ready.modified!.has(cle) && !ready.retained.has(cle) && !ready.conflicts.has(cle);
+      });
+      if (ready.rule !== "reference-deja-presente" && ready.modified!.size && !fresh) {
+        ready.rule = "modification";
+        ready.motif = "La carte correspondante est mise à jour. Le prix de vente ne change pas.";
+      }
+    } else if (built.action === "attach" && built.bookingId && built.bookingId !== owner) {
+      for (const item of extract.items || []) {
+        if (ownersOfItem(item).some((segment) => segment.bookingId === owner)) ready.conflicts.add(etapeKey(item));
+      }
+      ready.rule = "conflit-segment";
+      ready.motif = "La prestation reste sur le dossier qui a déjà cette référence. Elle n’est pas recopiée.";
+    }
+  }
+  return ready;
+}
+
+function applyModificationSignal(built: Built, extract: BookingExtract): Built {
+  if (!looksLikeModification(extract) || built.action === "skip" || built.rule === "annulation") return built;
+  const ready = sets(built);
+  ready.event = "modification";
+  if (ready.action === "hold") return ready;
+  let matched = 0;
+  for (const item of extract.items || []) {
+    const cle = etapeKey(item);
+    if (ready.modified!.has(cle) || ready.retained.has(cle)) {
+      matched += 1;
+      continue;
+    }
+    if (ready.conflicts.has(cle)) continue;
+    ready.ignored!.add(cle);
+  }
+  if (!matched) {
+    return {
+      ...hold(
+        "modification-ambigue",
+        "Modification sans carte unique. Aucun dossier n’est créé, aucune carte n’est annulée."
+      ),
+      event: "modification",
+      conflicts: ready.conflicts,
+    };
+  }
+  if (ready.rule !== "conflit-pnr" && ready.rule !== "conflit-segment") {
+    ready.rule = "modification";
+    ready.motif = "La carte correspondante est mise à jour. Le prix de vente ne change pas. Aucune seconde carte.";
+  }
+  return ready;
+}
+
 function etapesFor(extract: BookingExtract, built: Built): DecisionEtape[] {
   return (extract.items || []).map((item) => {
     const cle = etapeKey(item);
     const titre = text(item.title) || text(item.kind) || "Étape";
     const kind = item.kind || "etape";
+    if (built.ignored?.has(cle) && built.action !== "skip" && built.action !== "hold") {
+      return {
+        kind,
+        titre,
+        cle,
+        issue: "ignoree" as const,
+        motif: "Modification non rattachée à une carte. Aucune carte nouvelle.",
+      };
+    }
+    if (built.modified?.has(cle) && built.action !== "skip" && built.action !== "hold") {
+      return {
+        kind,
+        titre,
+        cle,
+        issue: "modifiee" as const,
+        motif: "Carte mise à jour, sans doublon. Le prix de vente ne change pas.",
+      };
+    }
     if (built.action === "skip" || built.action === "hold") {
       if (built.conflicts.has(cle)) {
         return {
@@ -402,11 +667,21 @@ function etapesFor(extract: BookingExtract, built: Built): DecisionEtape[] {
 function resumeOf(built: Built, etapes: DecisionEtape[]) {
   if (built.action === "skip") return "Avant la coupure : le mail n’est ni relu ni appliqué.";
   if (built.action === "hold") return built.motif;
-  const deposited = etapes.filter((row) => row.issue === "deposee" || row.issue === "retenue").length;
+  const deposited = etapes.filter((row) => row.issue === "deposee" || row.issue === "retenue" || row.issue === "modifiee").length;
   const dropped = etapes.filter((row) => row.issue === "ignoree" || row.issue === "conflit").length;
   const count = `${deposited} étape${deposited > 1 ? "s" : ""} déposée${deposited > 1 ? "s" : ""} ou retenue${deposited > 1 ? "s" : ""}`;
   const tail = dropped ? `, ${dropped} écartée${dropped > 1 ? "s" : ""}` : "";
   return `${ruleLabel(built.rule)}. ${count}${tail}.`;
+}
+
+function evenementOf(built: Built, etapes: DecisionEtape[], extract: BookingExtract): MailEvent {
+  if (built.event) return built.event;
+  if (built.rule === "annulation" || extract.document_status === "cancelled") return "cancellation";
+  if (built.rule === "modification" || built.rule === "modification-ambigue") return "modification";
+  const live = etapes.filter((row) => row.issue === "deposee" || row.issue === "retenue" || row.issue === "modifiee");
+  if (live.length && live.every((row) => row.issue === "retenue" || row.issue === "modifiee")) return "modification";
+  if (etapes.some((row) => row.issue === "modifiee") && !etapes.some((row) => row.issue === "deposee")) return "modification";
+  return "creation";
 }
 
 function pack(input: {
@@ -416,6 +691,7 @@ function pack(input: {
   candidates: MailCandidate[];
 }): MailDecision {
   const etapes = etapesFor(input.extract, input.built);
+  const evenement = evenementOf(input.built, etapes, input.extract);
   const chosen = input.built.action === "attach" ? input.built.bookingId : null;
   const journal: MailDecisionJournal = {
     version: 2,
@@ -433,6 +709,8 @@ function pack(input: {
           },
     etapes,
     effets: EFFECTS,
+    evenement,
+    ...(input.built.diffs?.length ? { diff: input.built.diffs } : {}),
   };
   return {
     wave1: input.wave1,
@@ -470,6 +748,7 @@ export function decideMailImport(input: {
   dossiers?: TripDossier[] | null;
   suppressions?: SuppressionRow[] | null;
   activeSegments?: ActiveFlightSegment[] | null;
+  activeServices?: ActiveServiceSegment[] | null;
 }): MailDecision {
   const extract = input.extract;
   const candidates = input.candidates || [];
@@ -503,8 +782,13 @@ export function decideMailImport(input: {
   if (extract.document_status === "quote") {
     return pack({ wave1: true, extract, candidates, built: hold("devis", INBOX_HOLDS.quote) });
   }
-  if (extract.document_status === "cancelled") {
-    return pack({ wave1: true, extract, candidates, built: hold("annulation", INBOX_HOLDS.cancellation) });
+  if (cancellationMail(extract)) {
+    return pack({
+      wave1: true,
+      extract,
+      candidates,
+      built: { ...hold("annulation", INBOX_HOLDS.cancellation), event: "cancellation" },
+    });
   }
   const customers = strongCustomerIds(candidates);
   const attach = decideStayAutoAttach(extract, candidates, { receivedAt: input.receivedAt });
@@ -583,7 +867,9 @@ export function decideMailImport(input: {
   }
   if (built.action !== "hold") {
     built = applyPnrGuard(built, extract, input.activeSegments || []);
+    built = applyServiceGuard(built, extract, input.activeServices || []);
   }
+  built = applyModificationSignal(built, extract);
   return pack({ wave1: true, extract, candidates, built });
 }
 

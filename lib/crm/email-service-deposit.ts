@@ -1,4 +1,6 @@
+import { alignTicketParty } from "@/lib/crm/household";
 import { hollowHotelCard } from "@/lib/crm/item-lifecycle";
+import { passengerIsTariffNoise } from "@/lib/crm/ticket-party";
 import { findMatchingItem, type MatchableItem } from "@/lib/crm/item-match";
 import { parsedItemsFromText } from "@/lib/crm/ingest-parse";
 import { BOOKING_ITEM_LABELS, countsAsCarnetCard, type BookingItemKind } from "@/lib/crm/types";
@@ -150,6 +152,54 @@ function euro(value: number) {
 
 function kindLabel(kind: string) {
   return BOOKING_ITEM_LABELS[kind as BookingItemKind] || "Prestation";
+}
+
+const GUARDED_SERVICE = new Set(["rail", "train", "car", "transfer", "activity"]);
+
+function personLabel(person: Traveler) {
+  return [text(person.first_name), text(person.last_name)].filter(Boolean).join(" ");
+}
+
+/**
+ * Mêmes gardes que le vol, pour un dépôt d’après la coupure :
+ * noms complets du foyer, aucun faux passager tarifaire, prix de vente 0, carte cachée.
+ * Un hôtel du même mail n’est pas réécrit ici.
+ */
+export function guardServiceParty<T extends ServiceItem>(input: {
+  items: T[];
+  travelers?: Traveler[] | null;
+  holder?: { first_name: string | null; last_name: string | null } | null;
+  companions?: { id: string; first_name: string | null; last_name: string | null }[] | null;
+}) {
+  const holder = input.holder || null;
+  const companions = input.companions || [];
+  const held: string[] = [];
+  const keep = (person: Traveler) => {
+    if (passengerIsTariffNoise(person)) {
+      const label = personLabel(person);
+      if (label) held.push(label);
+      return false;
+    }
+    return Boolean(personLabel(person));
+  };
+  const align = (people: Traveler[]) => {
+    const named = people.filter(keep);
+    if (!holder) return named;
+    return alignTicketParty(named, holder, companions).passengers;
+  };
+  const travelers = align(input.travelers || []);
+  const items = input.items.map((item) => {
+    if (!GUARDED_SERVICE.has(item.kind || "")) return item;
+    const details = { ...(item.details || {}) };
+    const raw = Array.isArray(details.passengers) ? (details.passengers as Traveler[]) : travelers;
+    const party = holder ? alignTicketParty(raw.filter(keep), holder, companions) : { passengers: raw.filter(keep), party_keys: [] as string[] };
+    if (party.passengers.length) details.passengers = party.passengers;
+    else delete details.passengers;
+    if (party.party_keys.length) details.party_keys = party.party_keys;
+    details.client_hidden = true;
+    return pricedAsCost({ ...item, amount: 0, details });
+  });
+  return { items, travelers, held: [...new Set(held)] };
 }
 
 /** Ce que le clic a créé ou complété. Les cartes nouvelles restent cachées. */

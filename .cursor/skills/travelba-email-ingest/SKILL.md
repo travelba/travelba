@@ -86,6 +86,24 @@ ou motif d’attente, étapes déposées, retenues, ignorées ou en conflit. Il 
 dans `warnings` (`decision` / `decision-journal`) et dans `crm_audit_events`
 (`decision_import`). Boîte › Fournisseurs l’affiche pour ces mails.
 
+## Architecture — vagues 1, 2 et 3
+
+La coupure est le curseur `crm_email_sync` (`provider = gmail-wave1`). Seuls les messages arrivés après comptent. Rien n’est relu, reclassé ou réécrit avant. Pas de backfill. Aucune migration SQL : le journal et l’inverse tiennent dans `warnings` et `crm_audit_events`.
+
+| Vague | Rôle |
+|-------|------|
+| 1 | Borne forward-only, marque `{ file: vague1, message: prochain }`, bac hors réservation, annulation proposée et jamais appliquée seule |
+| 2 | Un moteur (`decideMailImport`, `applyMailDecision`) : extraire, décider, écrire. Séjour caché, cartes masquées, prix de vente non écrasé, aucune invitation |
+| 3 | Événement `creation`, `modification` ou `cancellation`, y compris Little Emperors et Virtuoso. Train, voiture, transfert et activité ont les gardes du vol. Chaque geste a un inverse. Quatre coupes dans Boîte › Fournisseurs |
+
+**Événement.** `creation` dépose une carte nouvelle, cachée, prix de vente 0. `modification` met à jour la carte dont la référence (ou le train et le jour, ou le PNR et le segment) est unique : pas de seconde carte, le prix de vente ne change pas, le diff avant / après est dans le journal (`diff`) et dans `crm_audit_events`. Sans carte unique, la file attend (`modification-ambigue`) : aucun dossier, aucune annulation silencieuse. `cancellation` reste en attente. Le clic **Barrer / annuler cette carte** appelle `applyCancellationToBooking`. Deux cartes, ou aucune : l’agence choisit, ou rien ne part. Un mail Little Emperors ou Virtuoso dont le titre est une annulation suit le même événement.
+
+**Autres transports.** `guardServiceParty` (`email-service-deposit.ts`), appelé par `email-card-deposit-run.ts` seulement après la coupure : carte cachée, prix de vente 0, noms complets du foyer, faux passagers tarifaires écartés. `applyServiceGuard` dédoublonne par référence fournisseur ou par train et jour, dans le dossier et entre les dossiers du client. Deux références `…SH…` restent deux cartes.
+
+**Inverse.** `create_item`, `merge_item`, `attach_document` et `cancel_item` d’après la coupure sont un payload `warnings` (`file: inverses`) et une ligne d’audit. Bouton **Revenir en arrière** (`action: revenir`). Pas de limite de 24 h. Si l’agence a modifié la carte ensuite, le champ est nommé et rien n’est écrasé. Les lignes d’avant la coupure n’ont pas d’inverse.
+
+**Vues** (`email-inbox-lenses.ts`). On ne mute pas les lignes d’avant la coupure. **À décider** : homonyme, conflit de PNR ou de référence, annulation à confirmer, modification ambiguë. **Écrit en partie** : des cartes déposées ou mises à jour, d’autres écartées. **Hors réservation** : newsletter, enregistrement, retard, wifi, bruit opérationnel. **Erreur** : statut `error`, ou six reprises atteintes. À traiter, Déposés (24 h) et Classés restent pour l’historique. Un dépôt d’après la coupure qui a un inverse reste annulable dans Déposés, même après 24 h.
+
 Un mail mixte (vol et hôtel, transfert ou service) dépose **toutes** les étapes.
 Le même PNR et le même segment, déjà sur un dossier actif du même client, ne
 créent pas une seconde carte : le mail rejoint ce dossier, ou le journal dit
@@ -188,7 +206,7 @@ Chaque décision (auto ou humain) va dans `crm_audit_events` : qui, quand, quoi.
 
 ## Confiance et proposition
 
-Chaque champ lu porte une confiance et, quand la ligne est dans le mail, la citation. `crm_import_proposals` garde l’avant / après (ajouter, remplacer, annuler, joindre le mail). On n’applique seul que si la référence de confirmation est unique, la confiance est au moins 0,9 et il n’y a pas de conflit. Sans confiance notée, le rapprochement unique d’avant reste. Boîte de réception › **Fournisseurs** (`lib/crm/boite-tabs.ts`) a trois vues : **À traiter**, **Déposés (24 h)** (`?vue=rattaches`, Annuler), **Classés** (`?vue=classes`, Remettre à traiter), plus la pilule **Little Emperors** (`?source=little-emperors`, toutes les réservations). Dans À traiter, les réservations Little Emperors sans dossier sont des cartes de la même file, sous les e-mails (`LittleEmperorsInbox compact`). Une carte mail a quatre gestes : **Déposer les pièces**, **Créer un dossier**, **Choisir / Changer** le client, **Classer** ; **Écarter le doublon** reste pour un doublon. Reproposer a disparu de l’écran (l’API `rematch` reste). Raccourcis A, I, E sur la première carte. Les anciennes pages `/admin/emails`, `/admin/whatsapp`, `/admin/hotels-demandes` redirigent (`LEGACY_BOITE_ROUTES`) ; `/admin/little-emperors` reste la page des partenaires MyLER et redirige l’agence. L’onglet **Hôtels** (`HotelsPanel`) est une seule liste par dossier et hôtel : paiement à faire et réponses non payées en haut, puis la section visible « Séjours à venir et en cours » (arrivée, badge de paiement, y compris payé ou sans réponse, sans relance si c’est payé). Seuls les séjours terminés (lendemain du départ) sont repliés : payés, et la ligne des paiements jamais réglés. Un fil classé et payé reste visible tant que le séjour n’est pas terminé. **Demandes hôtels** reste une pastille à part. L’onglet **WhatsApp** (`WhatsappPanel`) est l’ancienne page, avec `?filtre=non-lus|a-approuver` (brouillons du Concierge en attente) et `?fil=`. Les champs peu sûrs sont en orange, citation au survol.
+Chaque champ lu porte une confiance et, quand la ligne est dans le mail, la citation. `crm_import_proposals` garde l’avant / après (ajouter, remplacer, annuler, joindre le mail). On n’applique seul que si la référence de confirmation est unique, la confiance est au moins 0,9 et il n’y a pas de conflit. Sans confiance notée, le rapprochement unique d’avant reste. Boîte de réception › **Fournisseurs** (`lib/crm/boite-tabs.ts`) garde **À traiter**, **Déposés (24 h)** (`?vue=rattaches`), **Classés** (`?vue=classes`) et la pilule **Little Emperors**. Après la coupure, quatre coupes en plus : **À décider** (`?vue=decider`), **Écrit en partie** (`?vue=partiel`), **Hors réservation** (`?vue=hors`), **Erreur** (`?vue=erreur`). Un mail d’avant la coupure n’y entre pas. **Revenir en arrière** annule le dernier geste d’import, sans limite de 24 h. Dans À traiter, les réservations Little Emperors sans dossier sont des cartes de la même file, sous les e-mails (`LittleEmperorsInbox compact`). Une carte mail a quatre gestes : **Déposer les pièces**, **Créer un dossier**, **Choisir / Changer** le client, **Classer** ; **Écarter le doublon** reste pour un doublon. Reproposer a disparu de l’écran (l’API `rematch` reste). Raccourcis A, I, E sur la première carte. Les anciennes pages `/admin/emails`, `/admin/whatsapp`, `/admin/hotels-demandes` redirigent (`LEGACY_BOITE_ROUTES`) ; `/admin/little-emperors` reste la page des partenaires MyLER et redirige l’agence. L’onglet **Hôtels** (`HotelsPanel`) est une seule liste par dossier et hôtel : paiement à faire et réponses non payées en haut, puis la section visible « Séjours à venir et en cours » (arrivée, badge de paiement, y compris payé ou sans réponse, sans relance si c’est payé). Seuls les séjours terminés (lendemain du départ) sont repliés : payés, et la ligne des paiements jamais réglés. Un fil classé et payé reste visible tant que le séjour n’est pas terminé. **Demandes hôtels** reste une pastille à part. L’onglet **WhatsApp** (`WhatsappPanel`) est l’ancienne page, avec `?filtre=non-lus|a-approuver` (brouillons du Concierge en attente) et `?fil=`. Les champs peu sûrs sont en orange, citation au survol.
 
 ## Pas de voyage
 
@@ -325,7 +343,7 @@ Sans re-télécharger Gmail (ne pas remettre `received`). Le cron `gmail-ingest`
 ## Vérifier
 
 ```bash
-npx tsx --test lib/crm/email-decision.test.ts lib/crm/email-ingest-policy.test.ts lib/crm/amadeus-sq.test.ts lib/crm/email-match.test.ts lib/crm/gmail-parse.test.ts lib/crm/item-lifecycle.test.ts lib/crm/item-match.test.ts
+npx tsx --test lib/crm/email-decision.test.ts lib/crm/email-wave3.test.ts lib/crm/email-ingest-policy.test.ts lib/crm/amadeus-sq.test.ts lib/crm/email-match.test.ts lib/crm/gmail-parse.test.ts lib/crm/item-lifecycle.test.ts lib/crm/item-match.test.ts
 npx tsc --noEmit
 ```
 

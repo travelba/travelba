@@ -45,15 +45,24 @@ export function boiteHref(tab: BoiteTab, params: Record<string, string | number 
   return `/admin/boite?${search.toString()}`;
 }
 
-/** Vues de Fournisseurs : la file, les dépôts, les classés, et le bac hors réservation. */
-export const FOURNISSEURS_VIEWS = ["file", "rattaches", "classes", "hors"] as const;
+/**
+ * Vues de Fournisseurs.
+ * À traiter, Déposés (24 h) et Classés gardent les lignes d’avant la coupure.
+ * À décider, Écrit en partie, Hors réservation et Erreur sont les coupes d’après la coupure.
+ */
+export const FOURNISSEURS_VIEWS = ["file", "decider", "partiel", "rattaches", "classes", "hors", "erreur"] as const;
 export type FournisseursView = (typeof FOURNISSEURS_VIEWS)[number];
 export const FOURNISSEURS_VIEW_LABELS: Record<FournisseursView, string> = {
   file: "À traiter",
+  decider: "À décider",
+  partiel: "Écrit en partie",
   rattaches: "Déposés (24 h)",
   classes: "Classés",
   hors: "Hors réservation",
+  erreur: "Erreur",
 };
+export const FOURNISSEURS_LENS_VIEWS = ["decider", "partiel", "erreur"] as const;
+export type FournisseursLensView = (typeof FOURNISSEURS_LENS_VIEWS)[number];
 const FOURNISSEURS_ALIASES: Record<string, FournisseursView> = { appliques: "rattaches", ignores: "classes" };
 
 export function fournisseursViewFromParam(raw: string | string[] | undefined): FournisseursView {

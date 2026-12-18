@@ -11,6 +11,8 @@ import {
 } from "@/lib/crm/ingest-booking";
 import { cancellationApplyPlan } from "@/lib/crm/item-lifecycle";
 import { hasWave1Mark } from "@/lib/crm/email-wave1";
+import { itemSnapshot, type ImportInverse } from "@/lib/crm/email-inverse";
+import { revertImportInverse, storeInverses } from "@/lib/crm/email-inverse-run";
 import {
   attachFilesSummary,
   depositEmailAttachments,
@@ -158,6 +160,12 @@ export async function POST(request: Request, ctx: Ctx) {
         .update({ warnings: dismissEmailWarnings(row.warnings) })
         .eq("id", id);
       return NextResponse.json({ ok: true });
+    }
+
+    if (action === "revenir") {
+      const result = await revertImportInverse(admin, row, auth.user.id);
+      if (!result.ok) return jsonError(result.message);
+      return NextResponse.json({ ok: true, message: result.message });
     }
 
     if (action === "detach") {
@@ -477,14 +485,38 @@ export async function POST(request: Request, ctx: Ctx) {
       if (!itemId && plan.itemIds.length === 0) {
         return jsonError("Aucune carte reconnue. Aucun dossier n’est créé.");
       }
+      const targetId = itemId || plan.itemIds[0] || "";
+      const { data: beforeItem } = targetId
+        ? await admin
+            .from("crm_booking_items")
+            .select("id, title, supplier, confirmation_ref, start_at, end_at, amount, lifecycle, visible_to_client, include_in_ledger, details")
+            .eq("id", targetId)
+            .maybeSingle()
+        : { data: null };
       await applyCancellationToBooking({
         bookingId,
         customerId: booking.customer_id,
         extract,
         visibleToClient: false,
-        itemId: itemId || plan.itemIds[0] || null,
+        itemId: targetId || null,
         staffUserId: auth.user.id,
       });
+      if (beforeItem && hasWave1Mark(row.warnings)) {
+        const at = new Date().toISOString();
+        const avant = itemSnapshot(beforeItem);
+        const inverse: ImportInverse = {
+          version: 1,
+          id: `cancel_item:${targetId}:${at}`,
+          action: "cancel_item",
+          at,
+          booking_id: bookingId,
+          item_id: targetId,
+          document_id: null,
+          avant,
+          apres: { ...avant, lifecycle: "cancelled", visible_to_client: false, include_in_ledger: false },
+        };
+        await storeInverses(admin, row, [inverse], "Annulation réversible enregistrée.");
+      }
       await admin
         .from("crm_email_ingest")
         .update({ status: "attached", suggested_booking_id: bookingId, created_booking_id: bookingId })

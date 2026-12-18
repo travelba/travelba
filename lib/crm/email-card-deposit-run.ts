@@ -7,12 +7,15 @@ import {
 } from "@/lib/crm/email-attach-run";
 import {
   cardsDepositMessage,
+  guardServiceParty,
   mailPlainText,
   matchPliantProposals,
   readDepositServices,
   type PliantProposal,
   type PliantSnap,
 } from "@/lib/crm/email-service-deposit";
+import { hasWave1Mark } from "@/lib/crm/email-wave1";
+import { loadBookingDocumentLinks, loadBookingItems, rememberDepositInverse } from "@/lib/crm/email-inverse-run";
 import { guardAutoFlightTravelers, hasUsableFlight, planFlightDeposit } from "@/lib/crm/email-flight-deposit";
 import { guardAutomaticExtract } from "@/lib/crm/auto-card-guard-run";
 import { depositFlightsOnBooking, prepareFlightDepositExtract } from "@/lib/crm/email-flight-deposit-run";
@@ -102,9 +105,20 @@ export async function depositCardsOnBooking(
   const extract = asExtract(row.extract);
   if (!extract || isCancellationExtract(extract)) return { wrote: false as const, message: "" };
   const body = mailPlainText(row.body_text, row.body_html);
-  const services = readDepositServices(extract, body);
+  const read = readDepositServices(extract, body);
+  const wave1 = Boolean(opts?.automatic) || hasWave1Mark(row.warnings);
+  const party = wave1 ? await householdParty(admin, customerId).catch(() => ({ holder: null, companions: [] })) : null;
+  const guarded = wave1
+    ? guardServiceParty({
+        items: read.items,
+        travelers: read.travelers,
+        holder: party?.holder || null,
+        companions: party?.companions || [],
+      })
+    : { items: read.items, travelers: read.travelers, held: [] as string[] };
+  const services = { items: guarded.items, travelers: guarded.travelers };
   if (hasUsableFlight(extract) && !services.items.length) {
-    return depositFlightsOnBooking(admin, row, bookingId, customerId, actorId);
+    return depositFlightsOnBooking(admin, row, bookingId, customerId, actorId, opts);
   }
   if (!services.items.length && !hasUsableFlight(extract)) return { wrote: false as const, message: "" };
 
@@ -142,6 +156,8 @@ export async function depositCardsOnBooking(
     } as BookingExtract;
     const preview = await previewBookingSteps(admin, bookingId, prepared);
     if (!preview.etapes.length) return { wrote: false as const, message: "" };
+    const beforeItems = wave1 ? await loadBookingItems(admin, bookingId) : [];
+    const beforeDocuments = wave1 ? await loadBookingDocumentLinks(admin, bookingId) : [];
     await applyBookingSteps({
       admin,
       bookingId,
@@ -188,6 +204,13 @@ export async function depositCardsOnBooking(
       cards: true,
       auditAction: opts?.automatic ? "auto_attach" : "attach_cards",
     });
+    if (wave1) {
+      try {
+        await rememberDepositInverse(admin, row, bookingId, beforeItems, beforeDocuments);
+      } catch (err) {
+        console.error("[import] inverse non enregistré", err instanceof Error ? err.message : "");
+      }
+    }
     return {
       wrote: true as const,
       message,
@@ -200,6 +223,19 @@ export async function depositCardsOnBooking(
   } finally {
     leaveFlightRematch();
   }
+}
+
+async function householdParty(admin: SupabaseClient, customerId: string) {
+  const [{ data: customer }, { data: companions }] = await Promise.all([
+    admin.from("crm_customers").select("first_name, last_name").eq("id", customerId).maybeSingle(),
+    admin.from("crm_travel_companions").select("id, first_name, last_name").eq("customer_id", customerId),
+  ]);
+  return {
+    holder: customer
+      ? { first_name: (customer.first_name as string | null) ?? null, last_name: (customer.last_name as string | null) ?? null }
+      : null,
+    companions: (companions || []) as { id: string; first_name: string | null; last_name: string | null }[],
+  };
 }
 
 function flightDepositTail(extract: BookingExtract) {
