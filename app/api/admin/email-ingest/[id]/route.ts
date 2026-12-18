@@ -5,9 +5,12 @@ import { createServiceClient } from "@/lib/supabase/admin";
 import { applyEditedExtractTitle } from "@/lib/crm/ingest-title";
 import { isCancellationExtract, parseExtractPayloadSafe } from "@/lib/crm/ingest-types";
 import {
+  applyCancellationToBooking,
   parseExtractPayload,
   persistNewBookingFromExtract,
 } from "@/lib/crm/ingest-booking";
+import { cancellationApplyPlan } from "@/lib/crm/item-lifecycle";
+import { hasWave1Mark } from "@/lib/crm/email-wave1";
 import {
   attachFilesSummary,
   depositEmailAttachments,
@@ -448,6 +451,54 @@ export async function POST(request: Request, ctx: Ctx) {
         summary: "Dossier créé depuis le mail",
       });
       return NextResponse.json({ ok: true, booking_id: booking.id });
+    }
+
+    if (action === "annuler_carte") {
+      if (!hasWave1Mark(row.warnings)) {
+        return jsonError("Cette annulation est déjà dans la file. Elle n’est pas reprise.");
+      }
+      if (!extract || !isCancellationExtract(extract)) {
+        return jsonError("Ce mail n’est pas une annulation. Aucun dossier n’est créé.");
+      }
+      const bookingId = String(body.booking_id || row.suggested_booking_id || "");
+      if (!bookingId) return jsonError("Aucun dossier reconnu. Aucun dossier n’est créé.");
+      const { data: booking } = await admin
+        .from("crm_bookings")
+        .select("id, customer_id")
+        .eq("id", bookingId)
+        .maybeSingle();
+      if (!booking?.customer_id) return jsonError("Dossier introuvable. Aucun dossier n’est créé.");
+      const { data: items } = await admin.from("crm_booking_items").select("*").eq("booking_id", bookingId);
+      const plan = cancellationApplyPlan(extract, items || []);
+      const itemId = String(body.item_id || "").trim();
+      if (!itemId && (plan.needsCardChoice || plan.itemIds.length !== 1)) {
+        return jsonError("Plusieurs cartes correspondent. Choisissez laquelle barrer. Aucun dossier n’est créé.");
+      }
+      if (!itemId && plan.itemIds.length === 0) {
+        return jsonError("Aucune carte reconnue. Aucun dossier n’est créé.");
+      }
+      await applyCancellationToBooking({
+        bookingId,
+        customerId: booking.customer_id,
+        extract,
+        visibleToClient: false,
+        itemId: itemId || plan.itemIds[0] || null,
+        staffUserId: auth.user.id,
+      });
+      await admin
+        .from("crm_email_ingest")
+        .update({ status: "attached", suggested_booking_id: bookingId, created_booking_id: bookingId })
+        .eq("id", id);
+      await noteIngestDecision(admin, {
+        actorKind: "human",
+        actorId: auth.user.id,
+        action: "annuler_carte",
+        emailIngestId: id,
+        bookingId,
+        customerId: booking.customer_id,
+        summary: "Carte barrée depuis le mail d’annulation.",
+      });
+      return NextResponse.json({ ok: true, booking_id: bookingId });
     }
 
     return jsonError("Action inconnue");

@@ -100,3 +100,53 @@ test("le mail Emirates n’affiche ni le choix de carte, ni la date deux fois, n
   assert.equal((html.match(/>Prix d’achat</g) || []).length, 1);
   assert.equal((html.match(/aria-label="Prix d’achat /g) || []).length, 1);
 });
+
+test("une annulation nouvelle propose de barrer la carte, une ancienne non", async () => {
+  const { EmailIngestInbox } = await inboxModule;
+  const base = {
+    ...row,
+    id: "annule-1",
+    subject: "Cancellation – Six Senses",
+    suggested_booking_id: "dossier-1",
+    extract: {
+      document_status: "cancelled" as const,
+      title: "Con Dao",
+      start_date: "2026-12-21",
+      end_date: "2026-12-24",
+      currency: "EUR" as const,
+      items: [],
+      travelers: [],
+    },
+  };
+  const fresh = renderToStaticMarkup(
+    createElement(EmailIngestInbox, {
+      rows: [{ ...base, warnings: [{ file: "vague1", message: "prochain" }] }],
+      initialOpenId: "annule-1",
+      customers: [],
+      proposals: [
+        {
+          emailIngestId: "annule-1",
+          conflict: false,
+          ops: [{ op: "cancel", itemId: "carte-1", title: "Six Senses Con Dao" }],
+        },
+      ],
+    })
+  );
+  assert.match(fresh, /Barrer \/ annuler cette carte/);
+  assert.match(fresh, /Une annulation ne crée pas de dossier/);
+  const past = renderToStaticMarkup(
+    createElement(EmailIngestInbox, {
+      rows: [{ ...base, id: "annule-2", warnings: [] }],
+      initialOpenId: "annule-2",
+      customers: [],
+      proposals: [
+        {
+          emailIngestId: "annule-2",
+          conflict: false,
+          ops: [{ op: "cancel", itemId: "carte-1", title: "Six Senses Con Dao" }],
+        },
+      ],
+    })
+  );
+  assert.equal(past.includes("Barrer / annuler cette carte"), false);
+});

@@ -9,6 +9,9 @@ test("une mention tarifaire n’est pas un passager, à la lecture comme à l’
   assert.equal(passengerIsFareMention({ first_name: "Penalties Apply", last_name: "Non-Endo" }), true);
   assert.equal(passengerIsFareMention({ first_name: "Yuki", last_name: "Endo" }), false);
   assert.equal(parseTicketPassengers("PENALTIES/APPLY NON-ENDO/NONREF").length, 0);
+  assert.equal(parseTicketPassengers("PENALTY NO SHOW RULESAPPLY/NONENDO").length, 0);
+  assert.equal(parseTicketPassengers("FARE/RULES").length, 0);
+  assert.equal(parseTicketPassengers("NON/REFUNDABLE").length, 0);
   assert.equal(parseTicketPassengers("MARTIN/LEA MRS").length, 1);
   const guarded = guardAutoFlightTravelers({
     items: [

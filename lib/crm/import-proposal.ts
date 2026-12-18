@@ -1,4 +1,4 @@
-import { replacementPlan, type LifecycleCard } from "@/lib/crm/item-lifecycle";
+import { cancellationApplyPlan, replacementPlan, type LifecycleCard } from "@/lib/crm/item-lifecycle";
 import type { BookingExtract } from "@/lib/crm/ingest-types";
 
 export const AUTO_APPLY_CONFIDENCE = 0.9;
@@ -25,14 +25,22 @@ export function buildImportProposal(
   existing: LifecycleCard[]
 ): ImportProposal {
   if (extract.document_status === "cancelled") {
-    const targets = existing.filter((row) => row.lifecycle !== "cancelled" && row.lifecycle !== "superseded");
+    const plan = cancellationApplyPlan(extract, existing);
+    const active = existing.filter((row) => row.lifecycle !== "cancelled" && row.lifecycle !== "superseded");
+    const ids = plan.needsCardChoice ? active.map((row) => row.id) : plan.itemIds;
     return {
       ops: [
-        ...targets.map((row) => ({ op: "cancel" as const, itemId: row.id, title: (row.title || "").trim() || "Carte" })),
+        ...ids.map((itemId) => ({ op: "cancel" as const, itemId, title: titled(existing, itemId) })),
         { op: "attach_mail" },
       ],
-      conflict: targets.length > 1 && !(extract.items || []).some((item) => (item.confirmation_ref || "").trim()),
-      choices: [],
+      conflict: plan.needsCardChoice || ids.length !== 1,
+      choices: plan.needsCardChoice
+        ? active.map((row) => ({
+            id: row.id,
+            kind: row.kind || "",
+            title: (row.title || "").trim() || "Carte",
+          }))
+        : [],
     };
   }
   const plan = replacementPlan(extract.items || [], existing);

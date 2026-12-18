@@ -26,13 +26,13 @@ export async function autoCreateStayFromMail(admin: SupabaseClient, row: CrmEmai
     emailIngestId: row.id,
     customerId,
   });
-  if (!guarded) return { wrote: false as const };
+  if (!guarded.extract) return { wrote: false as const, removed: guarded.removed };
   const { loadEmailIngestFiles } = await import("@/lib/crm/email-ingest");
   const { persistNewBookingFromExtract } = await import("@/lib/crm/ingest-booking");
   const files = await loadEmailIngestFiles(row);
   const booking = await persistNewBookingFromExtract({
     customerId,
-    extract: guarded,
+    extract: guarded.extract,
     files,
     status: "draft",
     visibleToClient: false,
@@ -73,19 +73,19 @@ export async function autoAttachMatchedHotel(
     emailIngestId: row.id,
     customerId: decision.customerId,
   });
-  if (!guarded) return { wrote: false as const };
+  if (!guarded.extract) return { wrote: false as const, removed: guarded.removed };
   const { applyReplacementToBooking } = await import("@/lib/crm/ingest-booking");
   await applyReplacementToBooking({
     bookingId: decision.bookingId,
     customerId: decision.customerId,
-    extract: guarded,
+    extract: guarded.extract,
     visibleToClient: false,
     emailIngestId: row.id,
     skipTicketingFee: false,
     freezeClientVisibility: true,
     reopenIfCancelled: false,
   });
-  const cardId = await resolveEmailCardId(admin, decision.bookingId, guarded);
+  const cardId = await resolveEmailCardId(admin, decision.bookingId, guarded.extract);
   const deposited = await depositEmailAttachments(admin, decision.bookingId, row.id, row.attachments, cardId, {
     subject: row.subject,
     text: row.body_text,
@@ -99,7 +99,7 @@ export async function autoAttachMatchedHotel(
     cards: true,
     auditAction: "auto_attach",
   });
-  return { wrote: true as const, bookingId: decision.bookingId };
+  return { wrote: true as const, bookingId: decision.bookingId, removed: false };
 }
 
 export async function autoSettleStay(
@@ -110,7 +110,8 @@ export async function autoSettleStay(
   const extract = row.extract ? parseExtractPayloadSafe(row.extract) : null;
   if (extract && hasUsableFlight(extract)) {
     const result = await autoAttachMatchedFlight(admin, { ...row, extract }, decision);
-    return { wrote: result.wrote, bookingId: decision.bookingId };
+    return { wrote: result.wrote, bookingId: decision.bookingId, removed: result.removed === true };
   }
-  return autoAttachMatchedHotel(admin, row, decision);
+  const hotel = await autoAttachMatchedHotel(admin, row, decision);
+  return { ...hotel, removed: hotel.removed === true };
 }

@@ -31,6 +31,7 @@ import { emailHtmlHasText, sanitizeEmailHtml } from "@/lib/crm/email-source";
 import { collapseSharedTicketPrice } from "@/lib/crm/item-match";
 import { collapseInboxRows } from "@/lib/crm/email-thread";
 import { proposalLine, type ProposalOp } from "@/lib/crm/import-proposal";
+import { cancellationClick, hasWave1Mark } from "@/lib/crm/email-wave1";
 import { planFlightDeposit } from "@/lib/crm/email-flight-deposit";
 import { planServiceDeposit } from "@/lib/crm/email-service-deposit";
 
@@ -674,6 +675,7 @@ export function EmailIngestInbox({
                 {row.subject ? (
                   <p className="mt-1 truncate text-xs text-muted">Sujet du mail : {row.subject}</p>
                 ) : null}
+                {row.ignore_reason ? <p className="mt-1 text-xs text-muted">{row.ignore_reason}</p> : null}
                 {row.candidates[0]?.reason ? (
                   <p className="mt-1 text-xs text-[#0B192C]">
                     Proposition : {row.candidates[0].label} — {row.candidates[0].reason}
@@ -1170,9 +1172,46 @@ export function EmailIngestInbox({
                 ) : null}
                 {mode === "file" ? (
                 <>
+                {(() => {
+                  const click = cancellationClick({
+                    wave1: hasWave1Mark(row.warnings),
+                    cancelled: extract.document_status === "cancelled",
+                    ops: proposalById.get(row.id)?.ops,
+                    conflict: proposalById.get(row.id)?.conflict === true,
+                  });
+                  if (click.kind === "none" && extract.document_status === "cancelled" && hasWave1Mark(row.warnings)) {
+                    return (
+                      <p className="w-full text-sm text-muted">
+                        Aucune carte reconnue. Aucun dossier n’est créé.
+                      </p>
+                    );
+                  }
+                  if (click.kind === "none") return null;
+                  const cards = click.kind === "one" ? [click] : click.cards;
+                  return cards.map((card) => (
+                    <button
+                      key={card.itemId}
+                      type="button"
+                      disabled={isBusy}
+                      className="admin-tap rounded-lg bg-[#0B192C] px-3 py-2 text-sm font-semibold text-white disabled:opacity-40"
+                      onClick={() =>
+                        act(row.id, {
+                          action: "annuler_carte",
+                          booking_id: row.suggested_booking_id || "",
+                          item_id: card.itemId,
+                        })
+                      }
+                    >
+                      {isBusy && busy?.action === "annuler_carte"
+                        ? "Annulation…"
+                        : `Barrer / annuler cette carte${cards.length > 1 ? ` · ${card.title}` : ""}`}
+                    </button>
+                  ));
+                })()}
                 <button
                   type="button"
-                  disabled={isBusy || !customerId}
+                  disabled={isBusy || !customerId || extract.document_status === "cancelled"}
+                  title={extract.document_status === "cancelled" ? "Une annulation ne crée pas de dossier." : undefined}
                   className="admin-tap inline-flex items-center gap-1 rounded-lg border border-[var(--admin-navy)] px-3 py-2 text-sm font-semibold text-[var(--admin-navy)] disabled:opacity-40"
                   onClick={() =>
                     act(row.id, {

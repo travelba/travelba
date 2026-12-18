@@ -173,10 +173,19 @@ export async function watchMailbox(
 }
 
 /** Identifiant d'historique courant de la boîte (re-baseline si le curseur est trop ancien). */
-export async function currentHistoryId(): Promise<string> {
-  const res = await gmailApi(`/profile`);
+export async function currentHistoryId(mailbox?: string): Promise<string> {
+  const res = await gmailApi(`/profile`, undefined, mailbox);
   const json = (await res.json()) as { historyId?: string };
   return String(json.historyId || "");
+}
+
+/** Date d’arrivée Gmail, sans le corps. Sert à ne pas ingérer un message antérieur à la coupure. */
+export async function messageArrivedAt(id: string, mailbox?: string): Promise<string | null> {
+  const res = await gmailApi(`/messages/${encodeURIComponent(id)}?format=minimal`, undefined, mailbox);
+  const json = (await res.json()) as { internalDate?: string };
+  const ms = Number(json.internalDate);
+  if (!Number.isFinite(ms) || ms <= 0) return null;
+  return new Date(ms).toISOString();
 }
 
 export class GmailHistoryTooOldError extends Error {}
@@ -188,7 +197,8 @@ export class GmailHistoryTooOldError extends Error {}
  */
 export async function listHistoryMessageIds(
   startHistoryId: string,
-  labelId?: string
+  labelId?: string,
+  mailbox?: string
 ): Promise<{ messageIds: string[]; historyId: string; threadMessages: { id: string; threadId: string }[] }> {
   const ids = new Set<string>();
   const threadMessages: { id: string; threadId: string }[] = [];
@@ -202,7 +212,7 @@ export async function listHistoryMessageIds(
     });
     let res: Response;
     try {
-      res = await gmailApi(`/history?${params.toString()}`);
+      res = await gmailApi(`/history?${params.toString()}`, undefined, mailbox);
     } catch (err) {
       if ((err as { status?: number }).status === 404) {
         throw new GmailHistoryTooOldError("history_too_old");
@@ -226,6 +236,38 @@ export async function listHistoryMessageIds(
     pageToken = json.nextPageToken;
   } while (pageToken);
   return { messageIds: [...ids], historyId: latest, threadMessages };
+}
+
+/**
+ * Messages arrivés dans une boîte depuis le curseur.
+ * Pas les labels posés sur un message déjà là : ça ne rejoue pas le passé.
+ */
+export async function listMailboxArrivals(
+  startHistoryId: string,
+  mailbox: string
+): Promise<{ messageIds: string[]; historyId: string }> {
+  let pageToken: string | undefined;
+  let latest = startHistoryId;
+  const ids = new Set<string>();
+  do {
+    const params = buildGmailHistorySearchParams(startHistoryId, { pageToken });
+    let res: Response;
+    try {
+      res = await gmailApi(`/history?${params.toString()}`, undefined, mailbox);
+    } catch (err) {
+      if ((err as { status?: number }).status === 404) throw new GmailHistoryTooOldError("history_too_old");
+      throw err;
+    }
+    const json = (await res.json()) as {
+      history?: GmailHistoryRecord[];
+      historyId?: string;
+      nextPageToken?: string;
+    };
+    if (json.historyId) latest = String(json.historyId);
+    for (const row of collectHistoryThreadMessages(json.history)) ids.add(row.id);
+    pageToken = json.nextPageToken;
+  } while (pageToken);
+  return { messageIds: [...ids], historyId: latest };
 }
 
 /** Messages d'un label, du plus récent au plus ancien (pagination Gmail). */
