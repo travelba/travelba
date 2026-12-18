@@ -20,7 +20,7 @@ export default async function AdminSearchPage({
     return (
       <div>
         <PageEyebrow>Espace agence</PageEyebrow>
-        <PageTitle title="Recherche" subtitle="Un nom, une société, un téléphone ou une référence." />
+        <PageTitle title="Recherche" subtitle="Un nom, une société, un téléphone, une référence ou un hôtel." />
         <AdminSearchField />
       </div>
     );
@@ -52,7 +52,9 @@ export default async function AdminSearchPage({
             </ul>
           </section>
         ))}
-        {!groups.length ? <p className="text-sm text-muted">Aucun client, dossier ni voyageur pour cette recherche.</p> : null}
+        {!groups.length ? (
+          <p className="text-sm text-muted">Aucun client, dossier, voyageur ni hôtel pour cette recherche.</p>
+        ) : null}
       </div>
     </div>
   );

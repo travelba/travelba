@@ -11,7 +11,7 @@ export const ARGENT_TAB_LABELS: Record<ArgentTab, string> = {
 };
 
 export const ARGENT_TAB_HELP: Record<ArgentTab, string> = {
-  "a-encaisser": "Virements Revolut et paiements Stripe reçus. Créditer {client} ou Refuser : rien n’entre au grand livre sans ce clic.",
+  "a-encaisser": "Virements Revolut et paiements Stripe reçus. Créditer le client ou Refuser : rien n’entre au grand livre sans ce clic.",
   "a-pointer": "Sorties Pliant et Revolut. Chacune se pointe sur une étape d’un dossier (Rattacher), ou reste hors voyage. Le client ne voit ni coût ni marge.",
   "grand-livre": "Crédits comptabilisés, dépenses des dossiers et saisie d’un virement. Le nom d’un client ouvre ce qu’il voit dans son espace.",
   comptes: "Soldes Revolut, Stripe et Pliant, connexion des comptes et cartes émises.",
@@ -56,9 +56,9 @@ export const LEGACY_ARGENT_ROUTES: Record<string, ArgentTab> = {
 export const POINTER_VIEWS = ["file", "pliant", "revolut"] as const;
 export type PointerView = (typeof POINTER_VIEWS)[number];
 export const POINTER_VIEW_LABELS: Record<PointerView, string> = {
-  file: "À pointer",
-  pliant: "Toutes les dépenses Pliant",
-  revolut: "Toutes les sorties Revolut",
+  file: "File en attente",
+  pliant: "Historique Pliant",
+  revolut: "Historique Revolut",
 };
 
 export function pointerViewFromParam(raw: string | string[] | undefined): PointerView {

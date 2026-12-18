@@ -335,6 +335,23 @@ export async function PointerPanel({ params }: { params: Record<string, SearchPa
   return (
     <div className="space-y-4">
       <ViewPills view={view} />
+      {source === "stripe" ? (
+        <div className="rounded-2xl border border-[var(--admin-gold)]/50 bg-[#f6f1e8] px-4 py-3 text-sm text-[var(--admin-navy)]" role="status">
+          <p>
+            Les paiements Stripe se gèrent dans{" "}
+            <Link href={argentHref("a-encaisser")} className="font-semibold underline underline-offset-2">
+              À encaisser
+            </Link>
+            . Cette file ne liste que les sorties Pliant et Revolut à pointer.
+          </p>
+          <Link
+            href={argentHref("a-pointer")}
+            className="admin-tap mt-3 inline-flex min-h-10 items-center rounded-full border border-[var(--admin-navy)] bg-white px-4 text-sm font-semibold"
+          >
+            Voir toutes les sorties
+          </Link>
+        </div>
+      ) : null}
       <form method="get" action="/admin/argent" className="admin-af-card flex flex-wrap items-end gap-3 p-4">
         <input type="hidden" name="onglet" value="a-pointer" />
         <div className="flex flex-wrap gap-2" role="group" aria-label="Source">
@@ -426,11 +443,11 @@ export async function PointerPanel({ params }: { params: Record<string, SearchPa
         Hors voyage : {outside.pliant} dépense{outside.pliant > 1 ? "s" : ""} Pliant et {outside.revolut} sortie
         {outside.revolut > 1 ? "s" : ""} Revolut. Elles se remettent dans la file depuis{" "}
         <Link href={argentHref("a-pointer", { vue: "pliant" })} className="underline">
-          Toutes les dépenses Pliant
+          {POINTER_VIEW_LABELS.pliant}
         </Link>{" "}
         et{" "}
         <Link href={argentHref("a-pointer", { vue: "revolut" })} className="underline">
-          Toutes les sorties Revolut
+          {POINTER_VIEW_LABELS.revolut}
         </Link>
         .
       </p>

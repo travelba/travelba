@@ -53,7 +53,8 @@ test("l’agence et le client réutilisent la déconnexion de cet appareil", () 
   assert.doesNotMatch(parts, /absolute top-12/);
   assert.match(settings, /signOutAccount\("local", "\/admin\/login"\)/);
   assert.doesNotMatch(settings, /auth\.signOut/);
-  assert.match(layout, /<AdminSignOutButton/);
+  assert.doesNotMatch(layout, /AdminSignOutButton/);
+  assert.equal((nav.match(/<UserMenu/g) || []).length, 2);
   const menuAt = chrome.indexOf("<AccountUserMenu");
   const desktopOnly = chrome.indexOf('className="mx-auto hidden max-w-[480px]');
   assert.ok(menuAt > 0 && desktopOnly > menuAt, "le menu avatar n’est pas dans la rangée masquée sur téléphone");

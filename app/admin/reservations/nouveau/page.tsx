@@ -25,7 +25,7 @@ export default async function NewBookingPage({ searchParams }: { searchParams: P
       <PageEyebrow>Espace agence</PageEyebrow>
       <PageTitle
         title="Nouveau dossier"
-        subtitle="Déposez les confirmations (PDF, photos) : les cartes se remplissent, vous relisez, puis Créer le dossier le crée en préparation. Sans document, Saisir à la main ouvre une carte vide. Le client ne voit rien avant Montrer au client."
+        subtitle="Déposez vos confirmations (PDF, photos) ou saisissez manuellement. Le dossier reste privé tant que vous ne le publiez pas."
         actions={
           <Link href="/admin/reservations" className="text-sm font-semibold text-[var(--admin-navy)] underline-offset-2 hover:underline">
             ← Dossiers

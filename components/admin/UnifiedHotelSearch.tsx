@@ -86,6 +86,7 @@ function RatehawkReserve({ rate }: { rate: RateRow }) {
   const [increased, setIncreased] = useState(false);
   const [priceNote, setPriceNote] = useState("");
   const [order, setOrder] = useState("");
+  const [bookingId, setBookingId] = useState("");
 
   if (rate.source !== "ratehawk") return null;
   if (!rate.reservable || !rate.jeton) {
@@ -124,18 +125,26 @@ function RatehawkReserve({ rate }: { rate: RateRow }) {
   async function book() {
     setBusy(true);
     setNote("");
+    setBookingId("");
     try {
       const response = await fetch("/api/admin/hotels/recherche/book", {
         method: "POST",
         headers: { "content-type": "application/json" },
         body: JSON.stringify({ jeton: quote, dossier, prenom, nom, telephone, prixAccepte: increased }),
       });
-      const json = (await response.json().catch(() => null)) as { error?: string; partner_order_id?: string; status?: string } | null;
+      const json = (await response.json().catch(() => null)) as {
+        error?: string;
+        partner_order_id?: string;
+        status?: string;
+        bookingId?: string;
+        booking_id?: string;
+      } | null;
       if (!json?.partner_order_id) {
         setNote(json?.error || "La réservation a échoué.");
         return;
       }
       setOrder(json.partner_order_id);
+      setBookingId(json.bookingId || json.booking_id || "");
       setNote(json.status === "success" ? "Réservation confirmée. Le prix de vente reste à saisir dans le dossier." : "Réservation lancée. Le prix de vente reste à saisir dans le dossier.");
     } catch {
       setNote("La réservation a échoué.");
@@ -159,8 +168,19 @@ function RatehawkReserve({ rate }: { rate: RateRow }) {
           </div>
           <input className={fieldControlClass} placeholder="Téléphone" value={telephone} onChange={(event) => setTelephone(event.target.value)} />
           {quote ? <p className="text-sm text-[var(--admin-navy)]">{priceNote}</p> : null}
-          {order ? <p className="text-sm text-[var(--admin-navy)]">Commande {order}</p> : null}
-          {note ? <p className="text-sm text-[var(--admin-navy)]">{note}</p> : null}
+          {order ? (
+            <div className="rounded-xl border border-[var(--admin-gold)]/50 bg-[#f6f1e8] px-3 py-2 text-sm text-[var(--admin-navy)]" role="status">
+              <p>Commande {order}</p>
+              {note ? <p className="mt-1">{note}</p> : null}
+              {bookingId ? (
+                <Link href={`/admin/reservations/${bookingId}`} className="mt-2 inline-flex font-semibold underline underline-offset-2">
+                  Ouvrir le dossier →
+                </Link>
+              ) : null}
+            </div>
+          ) : note ? (
+            <p className="text-sm text-[var(--admin-navy)]">{note}</p>
+          ) : null}
           <div className="flex gap-2">
             <button type="button" disabled={busy} className="rounded-full border border-[var(--admin-navy)] px-3 py-1 text-xs font-semibold" onClick={() => void prepare()}>
               Pré-réserver

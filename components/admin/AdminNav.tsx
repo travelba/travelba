@@ -1,7 +1,7 @@
 "use client";
 
 import Link from "next/link";
-import { Suspense, use, useMemo, useState, useSyncExternalStore } from "react";
+import { Suspense, use, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import { useMirror } from "@/lib/crm/use-mirror";
 import { usePathname, useRouter, useSearchParams } from "next/navigation";
 import { signOutAccount } from "@/lib/crm/account-sign-out";
@@ -111,10 +111,40 @@ export function AdminNav({
   // Le layout persiste d’une page à l’autre : le champ suit l’URL (`?q=`) tant qu’on n’y tape pas.
   const [query, setQuery] = useMirror(currentQuery);
   const [searchOpen, setSearchOpen] = useState(false);
+  const pendingSearchFocus = useRef(false);
   const collapsedRaw = useSyncExternalStore(subscribeCollapsed, readCollapsed, () => "[]");
   const collapsed = useMemo(() => parseCollapsedGroups(collapsedRaw), [collapsedRaw]);
   const openIds = openAdminNavGroups(groups, collapsed, activeHref);
   const pageTitle = adminPageTitle(groups, pathname, search);
+
+  useEffect(() => {
+    if (!searchOpen || !pendingSearchFocus.current) return;
+    pendingSearchFocus.current = false;
+    const field = document.getElementById("admin-omnibar-overlay");
+    if (field instanceof HTMLInputElement) {
+      field.focus();
+      field.select();
+    }
+  }, [searchOpen]);
+
+  useEffect(() => {
+    if (pathname === "/admin/login" || narrow) return;
+    function onKey(event: KeyboardEvent) {
+      if (!(event.metaKey || event.ctrlKey) || event.key.toLowerCase() !== "k") return;
+      event.preventDefault();
+      const desktop = window.matchMedia("(min-width: 1024px)").matches;
+      const field = document.getElementById(desktop ? "admin-omnibar" : "admin-omnibar-overlay");
+      if (field instanceof HTMLInputElement) {
+        field.focus();
+        field.select();
+        return;
+      }
+      pendingSearchFocus.current = true;
+      setSearchOpen(true);
+    }
+    document.addEventListener("keydown", onKey, true);
+    return () => document.removeEventListener("keydown", onKey, true);
+  }, [pathname, narrow]);
 
   if (pathname === "/admin/login") {
     return <main className="px-4 py-6 sm:px-6 sm:py-8">{children}</main>;

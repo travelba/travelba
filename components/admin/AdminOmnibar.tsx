@@ -1,6 +1,6 @@
 "use client";
 
-import { FormEvent, useEffect, useId, useState, type KeyboardEvent, type ReactNode } from "react";
+import { FormEvent, useEffect, useId, useState, useSyncExternalStore, type KeyboardEvent, type ReactNode } from "react";
 import { Icon } from "@/components/crm/icons";
 import {
   OMNIBAR_DEBOUNCE_MS,
@@ -24,6 +24,14 @@ const GROUP_ICON: Record<OmnibarGroupId, "person" | "luggage" | "group" | "hotel
 
 const menuClass =
   "overflow-auto rounded-2xl border border-[#e5e3dc] bg-white py-1 text-[var(--admin-navy)] shadow-[0_16px_40px_rgba(11,25,44,0.16)]";
+
+function subscribeShortcut() {
+  return () => {};
+}
+
+function readShortcut() {
+  return /\b(Mac|iPhone|iPad|iPod)\b/.test(navigator.userAgent) ? "⌘K" : "Ctrl K";
+}
 
 export function OmnibarMenu({
   listId,
@@ -139,7 +147,9 @@ export function AdminOmnibar({
   const [error, setError] = useState("");
   const [payload, setPayload] = useState<OmnibarPayload>(emptyOmnibar());
   const [active, setActive] = useState(-1);
+  const shortcut = useSyncExternalStore(subscribeShortcut, readShortcut, () => "⌘K");
   const needle = omnibarNeedle(text);
+  const showShortcut = variant === "header" && !focused;
   const flat = flattenOmnibar(payload);
   const showList = open && Boolean(needle) && (loading || searched || Boolean(error));
 
@@ -253,9 +263,11 @@ export function AdminOmnibar({
         aria-expanded={showList}
         aria-controls={listId}
         aria-activedescendant={showList && active >= 0 ? `${listId}-${active}` : undefined}
-        aria-label="Rechercher un client, un dossier ou un voyageur"
+        id={variant === "header" ? "admin-omnibar" : "admin-omnibar-overlay"}
+        aria-label="Rechercher un client, un dossier, un voyageur ou un hôtel"
+        aria-keyshortcuts="Meta+K Control+K"
         aria-current={highlighted ? "page" : undefined}
-        placeholder="Client, voyageur, référence TB-, hôtel…"
+        placeholder="Client, dossier, voyageur ou hôtel"
         autoComplete="off"
         autoFocus={autoFocus}
         spellCheck={false}
@@ -264,11 +276,16 @@ export function AdminOmnibar({
         className={
           variant === "overlay"
             ? "w-full min-w-0 rounded-md bg-white/10 py-3 pl-10 pr-4 text-base text-white outline-none placeholder:text-[#c5c6cd] focus:bg-white/15 focus:ring-2 focus:ring-[var(--admin-gold)]/40"
-            : `w-full rounded-md py-2.5 pl-10 pr-4 text-[13px] text-[var(--admin-navy)] outline-none transition focus:bg-white focus:ring-2 focus:ring-[var(--admin-gold)]/30 ${
-                highlighted ? "bg-white ring-2 ring-[var(--admin-gold)]/60" : "bg-[var(--surface-2)]"
-              }`
+            : `w-full rounded-md py-2.5 pl-10 text-[13px] text-[var(--admin-navy)] outline-none transition focus:bg-white focus:ring-2 focus:ring-[var(--admin-gold)]/30 ${
+                showShortcut ? "pr-16" : "pr-4"
+              } ${highlighted ? "bg-white ring-2 ring-[var(--admin-gold)]/60" : "bg-[var(--surface-2)]"}`
         }
       />
+      {showShortcut ? (
+        <kbd className="pointer-events-none absolute right-3 top-1/2 -translate-y-1/2 rounded border border-[#e5e3dc] bg-white px-1.5 py-0.5 text-[10px] font-semibold tracking-wide text-muted">
+          {shortcut}
+        </kbd>
+      ) : null}
     </div>
   );
 
@@ -317,8 +334,8 @@ export function AdminOmnibar({
         />
       ) : variant === "overlay" ? (
         <p className="px-1 pt-4 text-sm text-[#c5c6cd]">
-          Dès deux lettres, les clients, dossiers et voyageurs s’affichent. Entrée sans choix ouvre la recherche
-          complète.
+          Dès deux lettres, les clients, dossiers, voyageurs et hôtels s’affichent. Entrée sans choix ouvre la
+          recherche complète.
         </p>
       ) : null}
     </div>
