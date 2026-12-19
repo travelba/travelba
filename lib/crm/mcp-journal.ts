@@ -39,7 +39,7 @@ const CREATE = new Set([
   "partager_voyage",
 ]);
 
-const REMOVE = new Set(["retirer_carte", "retirer_voyageur", "supprimer_client", "supprimer_compagnon", "supprimer_piece_client", "archiver_dossier", "supprimer_dossier", "retirer_piece_dossier", "annuler_mouvement", "fusionner_clients"]);
+const REMOVE = new Set(["retirer_carte", "retirer_voyageur", "retirer_passager_vol", "supprimer_client", "supprimer_compagnon", "supprimer_piece_client", "archiver_dossier", "supprimer_dossier", "retirer_piece_dossier", "annuler_mouvement", "fusionner_clients"]);
 
 const SETTINGS = new Set(["depenses_types"]);
 
@@ -108,6 +108,7 @@ const PHRASES: Record<string, string> = {
   supprimer_piece_client: "Pièce d’identité retirée",
   ajouter_vol: "Vol ajouté",
   modifier_vol: "Vol modifié",
+  retirer_passager_vol: "Passager retiré de la carte vol",
   retirer_carte: "Carte retirée",
   retablir_carte: "Carte rétablie",
   definir_visibilite_carte: "Visibilité de carte modifiée",

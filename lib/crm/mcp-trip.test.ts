@@ -26,8 +26,10 @@ import {
   hotelPrice,
   isoCurrencyCode,
   mergeCompagnon,
+  planFlightPassengerRemoval,
   removeCarte,
   removeVoyageur,
+  retirerPassagerVol,
   setCarteVisibilite,
   prepareCarnetMessage,
   retargetCompanionDetails,
@@ -2483,4 +2485,153 @@ test("inclure_transactions coche la case, reprend la même ligne, et garde 492,9
     () => setCarteVisibilite({ dossier_id: dossier.id, carte_id: flightId }, client),
     /Indiquez visible ou inclure_transactions/
   );
+});
+
+const TG933_PASSENGERS = [
+  { cabin: "Economique (V)", first_name: "Noa Rachel", last_name: "BOUGANIM", ticket_number: "2170000000001" },
+  { cabin: "Economique (V)", first_name: "Elon Avraham Moshe", last_name: "Bouganim", ticket_number: "2170000000002" },
+  { cabin: "Economique (V)", first_name: "Yoni Yonathan Jacob", last_name: "Bouganim", ticket_number: "2170000000003" },
+  { cabin: "Economique (V)", first_name: "Sarah", last_name: "Nizard", ticket_number: "2170000000004" },
+  { cabin: "Economique (V)", first_name: "Cancellation Check Fare Rule", last_name: "Dte Change Reroute" },
+];
+
+test("retirer le faux passager de la TG 933 laisse les autres billets, le prix et le PNR", () => {
+  const details = {
+    flight_number: "TG 933",
+    pnr: "XTK5W3",
+    ticket_count: 4,
+    ticket_numbers: ["2170000000001", "2170000000002", "2170000000003", "2170000000004"],
+    amount_is_total: true,
+    party_keys: ["holder", "companion:a", "companion:b", "companion:c"],
+    passengers: TG933_PASSENGERS,
+  };
+  const planned = planFlightPassengerRemoval(details, "Cancellation Dte Change Reroute");
+  assert.equal(planned.ok, true);
+  if (!planned.ok) return;
+  assert.equal(planned.removed, "Cancellation Dte Change Reroute");
+  assert.deepEqual(
+    (planned.next.passengers as { last_name: string; ticket_number?: string }[]).map((row) => row.last_name),
+    ["BOUGANIM", "Bouganim", "Bouganim", "Nizard"]
+  );
+  assert.deepEqual(
+    (planned.next.passengers as { ticket_number?: string }[]).map((row) => row.ticket_number),
+    ["2170000000001", "2170000000002", "2170000000003", "2170000000004"]
+  );
+  assert.equal(planned.next.ticket_count, 4);
+  assert.deepEqual(planned.next.ticket_numbers, details.ticket_numbers);
+  assert.equal(planned.next.pnr, "XTK5W3");
+  assert.equal(planned.next.amount_is_total, true);
+  assert.deepEqual(planned.next.party_keys, details.party_keys);
+  const stored = planFlightPassengerRemoval(details, "Cancellation Check Fare Rule Dte Change Reroute");
+  assert.equal(stored.ok, true);
+  const ambiguous = planFlightPassengerRemoval(details, "Bouganim");
+  assert.equal(ambiguous.ok, false);
+  if (!ambiguous.ok) assert.match(ambiguous.error, /Aucun passager|Plusieurs/);
+  const family = planFlightPassengerRemoval(
+    {
+      passengers: [
+        { first_name: "Noa", last_name: "Bouganim" },
+        { first_name: "Elon", last_name: "Bouganim" },
+      ],
+    },
+    "Bouganim"
+  );
+  assert.equal(family.ok, false);
+  const twins = planFlightPassengerRemoval(
+    {
+      passengers: [
+        { first_name: "Noa Rachel", last_name: "Bouganim" },
+        { first_name: "Noa Lea", last_name: "Bouganim" },
+      ],
+    },
+    "Noa Bouganim"
+  );
+  assert.equal(twins.ok, false);
+  if (!twins.ok) assert.match(twins.error, /Plusieurs passagers/);
+});
+
+test("retirer_passager_vol sur la TG 933 n’écrit qu’après confirmer et ne touche pas le grand livre", async () => {
+  const { db, client } = adminOf({
+    crm_customers: [customer(CLIENT, "Yoni", "Bouganim")],
+    crm_billing_companies: [],
+    crm_travel_companions: [],
+    crm_travel_documents: [],
+  });
+  const dossier = await createDossier({ client_id: CLIENT, titre: "Bangkok", sans_frais: true }, client);
+  const yoni = await addVoyageur({ dossier_id: dossier.id, prenoms: "Yoni Yonathan Jacob", nom: "Bouganim" }, client);
+  const noa = await addVoyageur({ dossier_id: dossier.id, prenoms: "Noa Rachel", nom: "Bouganim" }, client);
+  const elon = await addVoyageur({ dossier_id: dossier.id, prenoms: "Elon Avraham Moshe", nom: "Bouganim" }, client);
+  const sarah = await addVoyageur({ dossier_id: dossier.id, prenoms: "Sarah", nom: "Nizard" }, client);
+  const flight = await addVol(
+    {
+      dossier_id: dossier.id,
+      compagnie: "Thai Airways",
+      numero: "TG 933",
+      depart_iata: "CDG",
+      arrivee_iata: "BKK",
+      depart: "2027-02-10T21:20",
+      arrivee: "2027-02-11T14:40",
+      voyageurs: [noa.voyageur_id, elon.voyageur_id, yoni.voyageur_id, sarah.voyageur_id],
+      prix_total: 1629.86,
+      pnr: "XTK5W3",
+      sans_frais: true,
+    },
+    client
+  );
+  const item = db.tables.crm_booking_items.find((row) => row.id === flight.id);
+  const details = item?.details as Record<string, unknown>;
+  details.passengers = TG933_PASSENGERS.map((row) => ({ ...row }));
+  details.ticket_count = 4;
+  details.ticket_numbers = ["2170000000001", "2170000000002", "2170000000003", "2170000000004"];
+  details.amount_is_total = true;
+  details.pnr = "XTK5W3";
+  const amountBefore = item?.amount;
+  const totalBefore = db.tables.crm_bookings[0].total_amount;
+  const ledgerBefore = JSON.stringify(db.tables.crm_transactions || []);
+
+  const preview = (await retirerPassagerVol(
+    { dossier_id: dossier.id, carte_id: flight.id, nom: "Cancellation Dte Change Reroute" },
+    client
+  )) as { apercu?: boolean; ecrit?: boolean; nom_retire?: string };
+  assert.equal(preview.apercu, true);
+  assert.equal(preview.ecrit, false);
+  assert.equal(preview.nom_retire, "Cancellation Dte Change Reroute");
+  assert.equal((db.tables.crm_booking_items.find((row) => row.id === flight.id)?.details as { passengers: unknown[] }).passengers.length, 5);
+
+  await assert.rejects(
+    () => retirerPassagerVol({ dossier_id: dossier.id, carte_id: flight.id, nom: "Bouganim", confirmer: true }, client),
+    /Aucun passager|Plusieurs passagers/
+  );
+
+  const written = (await retirerPassagerVol(
+    { reference: dossier.reference, carte_id: flight.id, nom: "Cancellation Dte Change Reroute", confirmer: true },
+    client
+  )) as { retire?: boolean; notifie?: boolean };
+  assert.equal(written.retire, true);
+  assert.equal(written.notifie, false);
+  const saved = db.tables.crm_booking_items.find((row) => row.id === flight.id);
+  const savedDetails = saved?.details as {
+    passengers: { first_name: string; last_name: string; ticket_number?: string }[];
+    ticket_count: number;
+    ticket_numbers: string[];
+    pnr: string;
+    amount_is_total: boolean;
+  };
+  assert.deepEqual(
+    savedDetails.passengers.map((row) => `${row.first_name} ${row.last_name}`),
+    ["Noa Rachel BOUGANIM", "Elon Avraham Moshe Bouganim", "Yoni Yonathan Jacob Bouganim", "Sarah Nizard"]
+  );
+  assert.deepEqual(
+    savedDetails.passengers.map((row) => row.ticket_number),
+    ["2170000000001", "2170000000002", "2170000000003", "2170000000004"]
+  );
+  assert.equal(savedDetails.ticket_count, 4);
+  assert.deepEqual(savedDetails.ticket_numbers, ["2170000000001", "2170000000002", "2170000000003", "2170000000004"]);
+  assert.equal(savedDetails.pnr, "XTK5W3");
+  assert.equal(saved?.confirmation_ref, "XTK5W3");
+  assert.equal(saved?.amount, amountBefore);
+  assert.equal(savedDetails.amount_is_total, true);
+  assert.equal(db.tables.crm_bookings[0].total_amount, totalBefore);
+  assert.equal(JSON.stringify(db.tables.crm_transactions || []), ledgerBefore);
+  assert.equal(db.tables.crm_booking_travelers.length, 4);
 });

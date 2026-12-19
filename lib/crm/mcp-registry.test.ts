@@ -65,6 +65,7 @@ const EXPECTED = [
   "supprimer_compagnon",
   "ajouter_vol",
   "modifier_vol",
+  "retirer_passager_vol",
   "retirer_carte",
   "retablir_carte",
   "definir_visibilite_carte",
@@ -244,6 +245,7 @@ const WRITE_TOOLS = [
   "supprimer_compagnon",
   "ajouter_vol",
   "modifier_vol",
+  "retirer_passager_vol",
   "retirer_carte",
   "retablir_carte",
   "definir_visibilite_carte",
@@ -401,6 +403,8 @@ test("mcp tools stay unique, named, and under the cap", () => {
   assert.match(MCP_TOOLS.find((tool) => tool.name === "fiche_dossier")?.description || "", /carte_id/);
   assert.match(MCP_TOOLS.find((tool) => tool.name === "fiche_dossier")?.description || "", /voyageur_id/);
   assert.match(MCP_TOOLS.find((tool) => tool.name === "modifier_vol")?.description || "", /voyageur_ids/);
+  assert.match(MCP_TOOLS.find((tool) => tool.name === "retirer_passager_vol")?.description || "", /confirmer/);
+  assert.match(MCP_TOOLS.find((tool) => tool.name === "retirer_passager_vol")?.description || "", /grand livre/);
   assert.match(MCP_TOOLS.find((tool) => tool.name === "comptabilite_voyage")?.description || "", /carte_id/);
   assert.match(MCP_TOOLS.find((tool) => tool.name === "comptabilite_voyage")?.description || "", /cout_id/);
   assert.match(MCP_TOOLS.find((tool) => tool.name === "comptabilite_voyage")?.description || "", /sortie_id/);
@@ -548,7 +552,7 @@ test("mcp tools stay unique, named, and under the cap", () => {
   assert.match(message?.description || "", /Rien n’est envoyé/);
   assert.match(message?.description || "", /un clic/);
   assert.match(message?.description || "", /fournisseur/);
-  for (const name of ["creer_dossier", "ajouter_voyageur", "modifier_voyageur", "retirer_voyageur", "fusionner_compagnon", "ajouter_vol", "modifier_vol", "retirer_carte", "retablir_carte", "definir_visibilite_carte", "preparer_message_carnet", "ajouter_hotel", "modifier_hotel", "ajouter_accueil_vip", "enregistrement_en_ligne"]) {
+  for (const name of ["creer_dossier", "ajouter_voyageur", "modifier_voyageur", "retirer_voyageur", "fusionner_compagnon", "ajouter_vol", "modifier_vol", "retirer_passager_vol", "retirer_carte", "retablir_carte", "definir_visibilite_carte", "preparer_message_carnet", "ajouter_hotel", "modifier_hotel", "ajouter_accueil_vip", "enregistrement_en_ligne"]) {
     const tool = MCP_TOOLS.find((item) => item.name === name);
     assert.equal(tool?.write, true);
     assert.equal(tool?.openWorld, undefined);

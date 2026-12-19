@@ -43,6 +43,10 @@ test("une écriture de clé nominative est au nom du membre sur le dossier", () 
   );
   assert.equal(back.action, "update");
   assert.match(back.summary, /Pièce remise sur le dossier par Raphael/);
+  const passenger = mcpWriteJournalDraft("retirer_passager_vol", { dossier_id: DOSSIER, nom: "Cancellation Dte Change Reroute" }, "Raphael");
+  assert.equal(passenger.action, "delete");
+  assert.equal(passenger.entityId, DOSSIER);
+  assert.match(passenger.summary, /Passager retiré de la carte vol par Raphael/);
   const changed = mcpWriteJournalDraft("changer_client_dossier", { dossier_id: DOSSIER }, "Raphael");
   assert.equal(changed.action, "update");
   assert.equal(changed.entityId, DOSSIER);
