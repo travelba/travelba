@@ -965,3 +965,167 @@ test("forcer_photos remplace une photo trop petite sur la carte et la fiche", as
   assert.match(fichePhotos[0].url, /hotel-photos/);
   assert.equal(savedDetails(admin).visible_to_client, undefined);
 });
+
+test("Banyan Tree Cabo Marques est trouvé malgré 40 homonymes et une photo 640x400", async () => {
+  const decoys = Array.from({ length: 40 }, (_, index) => ({
+    hid: 1000 + index,
+    name: `Banyan Tree Resort ${index + 1}`,
+    region_name: index % 2 ? "Phuket" : "Bali",
+    country_code: index % 2 ? "TH" : "ID",
+    address: `${index + 1} Beach Road`,
+    check_in_time: "15:00",
+    check_out_time: "12:00",
+    images: [`https://cdn.worldota.net/t/640x400/content/decoy-${index}.jpeg`],
+  }));
+  const photo = "https://cdn.worldota.net/t/640x400/content/c4/71/cabo.jpeg";
+  const nameKey = hotelNameKey("Banyan Tree Cabo Marques");
+  const cityKey = hotelCityKey("Acapulco");
+  const admin = memoryAdmin({
+    crm_booking_items: [
+      card(
+        { hotel_name: "Banyan Tree Cabo Marques", city: "Acapulco", country: "Mexique" },
+        { title: "Banyan Tree Cabo Marques" }
+      ),
+    ],
+    crm_le_hotels: [],
+    crm_hotel_profiles: [
+      {
+        ...fullProfile,
+        id: "fiche-cabo",
+        name_key: nameKey,
+        city_key: cityKey,
+        hotel_name: "Banyan Tree Cabo Marques",
+        city: "Acapulco",
+        country: "Mexique",
+        website: "https://www.banyantree.com/mexico/cabo-marques",
+        photos: [],
+      },
+    ],
+    crm_hotel_web_profiles: [],
+    crm_ratehawk_hotels: [
+      ...decoys,
+      {
+        hid: 7805524,
+        name: "Banyan Tree Cabo Marques",
+        region_name: "Acapulco",
+        country_code: "MX",
+        address: "Cabo Marques, Acapulco",
+        check_in_time: "15:00",
+        check_out_time: "12:00",
+        images: [photo],
+      },
+    ],
+  });
+  const fetched: string[] = [];
+  const result = await runHotelEnrichment(admin as unknown as SupabaseClient, "carte-1", {
+    force: true,
+    env: { NEXT_PUBLIC_SUPABASE_URL: "https://proj.supabase.co" },
+    fetchImpl: async (input) => {
+      const url = String(input);
+      fetched.push(url);
+      if (url.includes("/t/1920x1080/") || url.includes("/t/1024x768/")) {
+        return new Response(jpeg(1611, 1080), { status: 200 });
+      }
+      if (url.includes("/t/640x400/")) return new Response(jpeg(640, 400), { status: 200 });
+      if (url.includes("banyantree.com")) return new Response("", { status: 403 });
+      return new Response("{}", { status: 404 });
+    },
+  });
+  assert.equal(result.ok, true);
+  assert.equal(admin.uploads.length, 1);
+  assert.equal(fetched.some((url) => url.includes("/t/1920x1080/content/c4/71/cabo.jpeg")), true);
+  assert.equal(fetched.some((url) => url.includes("/t/640x400/content/c4/71/cabo.jpeg")), false);
+  const fiche = admin.tables.crm_hotel_profiles[0];
+  const photos = fiche.photos as { url: string }[];
+  assert.equal(photos.length, 1);
+  assert.match(photos[0].url, /hotel-photos/);
+  assert.equal(result.fiche?.raison_photos, "");
+});
+
+test("le lookup hid RateHawk reste prioritaire", async () => {
+  const photo = "https://cdn.worldota.net/t/640x400/content/hid.jpeg";
+  const nameKey = hotelNameKey("Banyan Tree Cabo Marques");
+  const cityKey = hotelCityKey("Acapulco");
+  const admin = memoryAdmin({
+    crm_booking_items: [
+      card(
+        { hotel_name: "Banyan Tree Cabo Marques", city: "Acapulco", hid: 7805524 },
+        { title: "Banyan Tree Cabo Marques" }
+      ),
+    ],
+    crm_le_hotels: [],
+    crm_hotel_profiles: [
+      {
+        ...fullProfile,
+        name_key: nameKey,
+        city_key: cityKey,
+        hotel_name: "Banyan Tree Cabo Marques",
+        city: "Acapulco",
+        photos: [],
+      },
+    ],
+    crm_ratehawk_hotels: [
+      {
+        hid: 7805524,
+        name: "Banyan Tree Cabo Marques",
+        region_name: "Acapulco",
+        country_code: "MX",
+        images: [photo],
+      },
+    ],
+  });
+  const result = await runHotelEnrichment(admin as unknown as SupabaseClient, "carte-1", {
+    force: true,
+    env: { NEXT_PUBLIC_SUPABASE_URL: "https://proj.supabase.co" },
+    fetchImpl: async (input) => {
+      const url = String(input);
+      if (url.includes("worldota.net")) return new Response(jpeg(1400, 900), { status: 200 });
+      return new Response("{}", { status: 404 });
+    },
+  });
+  assert.equal(result.ok, true);
+  assert.equal(admin.uploads.length, 1);
+});
+
+test("sans photo, la validation ne dit pas que l’hôtel est absent du catalogue", async () => {
+  const admin = memoryAdmin({
+    crm_booking_items: [
+      card({
+        hotel_name: "Banyan Tree Cabo Marques",
+        city: "Acapulco",
+        visible_to_client: false,
+        website: "https://www.banyantree.com/mexico/cabo-marques",
+      }),
+    ],
+    crm_hotel_profiles: [
+      {
+        ...fullProfile,
+        name_key: hotelNameKey("Banyan Tree Cabo Marques"),
+        city_key: hotelCityKey("Acapulco"),
+        hotel_name: "Banyan Tree Cabo Marques",
+        city: "Acapulco",
+        website: "https://www.banyantree.com/mexico/cabo-marques",
+        photos: [],
+        status: "auto",
+      },
+    ],
+    crm_ratehawk_hotels: [
+      {
+        hid: 7805524,
+        name: "Banyan Tree Cabo Marques",
+        region_name: "Acapulco",
+        country_code: "MX",
+        images: [],
+      },
+    ],
+  });
+  const result = await validerFicheHotel(admin as unknown as SupabaseClient, "carte-1", {
+    supabaseUrl: "https://proj.supabase.co",
+    fetchImpl: async () => new Response("", { status: 403 }),
+  });
+  assert.equal(result.ok, true);
+  assert.equal(result.fiche?.photos.length, 0);
+  assert.match(result.avertissement || "", /Aucune photo/);
+  assert.equal((result.avertissement || "").includes("n’est pas au catalogue"), false);
+  assert.equal((result.fiche?.raison_photos || "").includes("n’est pas au catalogue"), false);
+});

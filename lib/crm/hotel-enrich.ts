@@ -16,6 +16,7 @@ import {
   emptyHotelWebFacts,
   factsFromCatalogueContacts,
   factsFromCatalogueHotel,
+  catalogueSearchTokens,
   hotelCacheKey,
   hotelCityKey,
   hotelNameKey,
@@ -30,6 +31,7 @@ import {
   parseHotelWebPayload,
   PERPLEXITY_HOTEL_MODEL,
   pickCatalogueHotel,
+  pickRatehawkHotel,
   ratehawkRowAgrees,
   realLeHotelId,
   shouldAutoEnrichHotel,
@@ -132,17 +134,9 @@ async function loadItem(admin: SupabaseClient, itemId: string): Promise<ItemRow 
   return data as ItemRow;
 }
 
-function likeToken(name: string) {
-  const token = name
-    .normalize("NFD")
-    .replace(/[\u0300-\u036f]/g, "")
-    .toLowerCase()
-    .split(/[^a-z0-9]+/)
-    .find((part) => part.length > 3);
-  return token ? token.replace(/[%_\\]/g, "") : "";
-}
-
 const LITTLE_MESSAGE = "Informations Little Emperors. Aucune recherche web.";
+const RATEHAWK_CATALOG_COLUMNS =
+  "hid, name, address, region_name, country_code, check_in_time, check_out_time, images";
 
 type LeHotelHit = {
   le_hotel_id: number;
@@ -229,6 +223,49 @@ async function writeWebCache(admin: SupabaseClient, key: string, name: string, c
   if (error) console.warn("[hotel-web] cache non écrit");
 }
 
+type RatehawkCatalogRow = CatalogueHotelRow & { hid?: number };
+
+async function listRatehawkHotels(
+  admin: SupabaseClient,
+  token: string,
+  city: string,
+  limit: number
+): Promise<RatehawkCatalogRow[]> {
+  let query = admin.from("crm_ratehawk_hotels").select(RATEHAWK_CATALOG_COLUMNS).ilike("name", `%${token}%`);
+  if (city) query = query.ilike("region_name", `%${city}%`);
+  const listed = await query.limit(limit);
+  return (listed.data || []) as RatehawkCatalogRow[];
+}
+
+function absorbRatehawkRows(pool: RatehawkCatalogRow[], rows: RatehawkCatalogRow[]) {
+  const seen = new Set(pool.map((row) => Number(row.hid) || 0).filter((hid) => hid > 0));
+  for (const row of rows) {
+    const hid = Number(row.hid) || 0;
+    if (hid > 0 && seen.has(hid)) continue;
+    if (hid > 0) seen.add(hid);
+    pool.push(row);
+  }
+}
+
+async function findRatehawkHotel(admin: SupabaseClient, name: string, city: string, country: string) {
+  const tokens = catalogueSearchTokens(name, city);
+  if (!tokens.length) return null;
+  const pool: RatehawkCatalogRow[] = [];
+  if (city) {
+    for (const token of tokens) {
+      absorbRatehawkRows(pool, await listRatehawkHotels(admin, token, city, 40));
+      const hit = pickRatehawkHotel(pool, name, city, country);
+      if (hit) return hit;
+    }
+  }
+  for (const token of tokens) {
+    absorbRatehawkRows(pool, await listRatehawkHotels(admin, token, "", 80));
+    const hit = pickRatehawkHotel(pool, name, city, country);
+    if (hit) return hit;
+  }
+  return pickRatehawkHotel(pool, name, city, country);
+}
+
 async function catalogueFacts(admin: SupabaseClient, item: ItemRow, name: string, city: string) {
   const details = item.details || {};
   let hotel: CatalogueHotelRow | null = null;
@@ -236,21 +273,13 @@ async function catalogueFacts(admin: SupabaseClient, item: ItemRow, name: string
   if (Number.isInteger(hid) && hid > 0) {
     const byId = await admin
       .from("crm_ratehawk_hotels")
-      .select("name, address, region_name, check_in_time, check_out_time, images")
+      .select(RATEHAWK_CATALOG_COLUMNS)
       .eq("hid", hid)
       .maybeSingle();
     const row = byId.data as CatalogueHotelRow | null;
     if (row && ratehawkRowAgrees(name, row.name || "")) hotel = row;
   }
-  const token = likeToken(name);
-  if (!hotel && token) {
-    const listed = await admin
-      .from("crm_ratehawk_hotels")
-      .select("hid, name, address, region_name, check_in_time, check_out_time")
-      .ilike("name", `%${token}%`)
-      .limit(15);
-    hotel = pickCatalogueHotel((listed.data || []) as (CatalogueHotelRow & { hid?: number })[], name, city);
-  }
+  if (!hotel) hotel = await findRatehawkHotel(admin, name, city, countryOf(details));
   const matchedHid = hotel && typeof (hotel as { hid?: unknown }).hid === "number" ? (hotel as { hid: number }).hid : 0;
   if (hotel && matchedHid > 0 && !Array.isArray(hotel.images)) {
     const photo = await admin.from("crm_ratehawk_hotels").select("images").eq("hid", matchedHid).maybeSingle();
