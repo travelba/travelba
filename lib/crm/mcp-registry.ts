@@ -47,6 +47,7 @@ import {
   removeCarte,
   retablirCarte,
   removeVoyageur,
+  retirerPassagerVol,
   setCarteVisibilite,
   prepareCarnetMessage,
   updateHotel,
@@ -186,7 +187,7 @@ import { attachPostedCredit, payerKindFromInput } from "@/lib/crm/attach-credit"
 import { redactPaymentUrlsInText } from "@/lib/crm/payment-url";
 
 /** Plafond = nombre d’outils. Le relever dans le même changement qu’un outil nouveau. */
-export const MCP_TOOL_CAP = 196;
+export const MCP_TOOL_CAP = 197;
 
 async function attachCreditFromRegistry(args: Record<string, unknown>) {
   const id = [args.id, args.mouvement_id].find((value) => typeof value === "string" && value.trim());
@@ -1785,6 +1786,21 @@ export const MCP_TOOLS: ToolDef[] = [
         .describe("Retire la lecture douteuse de cette carte, y compris l’avertissement sur les codes IATA"),
     },
     run: (args) => updateVol(args),
+  },
+  {
+    name: "retirer_passager_vol",
+    write: true,
+    description:
+      "Retire un seul nom de passager d’une carte vol (carte_id). nom, ou prenom et nom, doit correspondre exactement au nom stocké, au nom affiché par fiche_dossier, ou au nom complet. Un fragment, un nom absent ou plusieurs correspondances sont refusés, avec la liste des passagers. Un nom qui n’est pas un voyageur du dossier peut être retiré. Les autres passagers, leurs billets, le nombre de billets, le prix, le PNR et le grand livre restent. Si le nom correspond à un voyageur du dossier, l’aperçu le dit : le voyageur reste sur le séjour. Sans confirmer, aperçu seulement. confirmer true écrit. Aucun message.",
+    input: {
+      dossier_id: z.string().trim().max(80).optional().describe("Identifiant du dossier"),
+      reference: z.string().trim().max(80).optional().describe("Référence du dossier"),
+      carte_id: z.string().trim().describe("Identifiant de la carte vol"),
+      nom: z.string().trim().max(160).optional().describe("Nom du passager, tel qu’il est écrit ou affiché"),
+      prenom: z.string().trim().max(80).optional().describe("Prénom, avec le nom"),
+      confirmer: z.boolean().optional().describe("true pour écrire. Sans cela, aperçu seulement"),
+    },
+    run: (args) => retirerPassagerVol(args),
   },
   {
     name: "retirer_carte",

@@ -40,8 +40,9 @@ import { leCardFill, loadLeReservation } from "@/lib/crm/mcp-le";
 import { McpReadError } from "@/lib/crm/mcp-passport";
 import { parseMoney } from "@/lib/crm/money";
 import { defaultBillingCompany, type PayerCompany } from "@/lib/crm/payer";
-import { addedTravelerNames, holderMatchesAddedTraveler, namesReferToSamePerson, sameAddedTraveler, type PersonIdentity } from "@/lib/crm/person-match";
-import { countRealTickets, realTicketList } from "@/lib/crm/ticket-party";
+import { listedPersonName, shownPersonName } from "@/lib/crm/identity";
+import { addedTravelerNames, foldName, holderMatchesAddedTraveler, namesReferToSamePerson, sameAddedTraveler, type PersonIdentity } from "@/lib/crm/person-match";
+import { countRealTickets, realTicketList, ticketNumberDigits } from "@/lib/crm/ticket-party";
 import { readStayPriceMode, withCardPriceMode } from "@/lib/crm/card-price";
 import { missingDbColumn } from "@/lib/crm/optional-column";
 import { dossierFace } from "@/lib/crm/dossier-status";
@@ -1276,6 +1277,192 @@ export async function updateVol(input: Record<string, unknown>, admin?: Admin) {
   if ("error" in saved) throw new McpWriteError(saved.error);
   await resyncAccueilVip(db, booking.id);
   return cardReply(saved.item, booking, price, saved.ledgerWarning);
+}
+
+type NamedFlightPassenger = {
+  first: string;
+  last: string;
+  ticket: string;
+  label: string;
+  forms: string[];
+};
+
+function flightPassengerLabel(first: string, last: string) {
+  return shownPersonName({ first_name: first || null, last_name: last || null }) || [first, last].filter(Boolean).join(" ");
+}
+
+function flightPassengerForms(first: string, last: string) {
+  const person = { first_name: first || null, last_name: last || null };
+  const forms = [[first, last].filter(Boolean).join(" "), shownPersonName(person), listedPersonName(person)];
+  const seen = new Set<string>();
+  const out: string[] = [];
+  for (const form of forms) {
+    const folded = foldName(form);
+    if (!folded || seen.has(folded)) continue;
+    seen.add(folded);
+    out.push(folded);
+  }
+  return out;
+}
+
+function readFlightPassenger(row: unknown): NamedFlightPassenger | null {
+  if (!row || typeof row !== "object") return null;
+  const record = row as { first_name?: unknown; last_name?: unknown; ticket_number?: unknown };
+  const first = typeof record.first_name === "string" ? record.first_name.trim() : "";
+  const last = typeof record.last_name === "string" ? record.last_name.trim() : "";
+  if (!first && !last) return null;
+  return {
+    first,
+    last,
+    ticket: ticketNumberDigits(record.ticket_number),
+    label: flightPassengerLabel(first, last),
+    forms: flightPassengerForms(first, last),
+  };
+}
+
+function requestedFlightPassengerName(input: Record<string, unknown>) {
+  const prenom = optionalText(input.prenom, "Prénom", 80);
+  const nom = optionalText(input.nom, "Nom", 160);
+  if (prenom && nom) return `${prenom} ${nom}`;
+  if (nom) return nom;
+  throw new McpWriteError("Indiquez le nom du passager.");
+}
+
+/**
+ * Retire un seul nom de la liste des passagers d’un vol.
+ * Le nom demandé doit correspondre exactement à une forme déjà écrite
+ * (nom stocké, nom affiché, ou nom complet). Un fragment ou un homonyme est refusé.
+ * Le nombre de billets, le prix, le PNR et les autres passagers restent.
+ */
+export function planFlightPassengerRemoval(details: Record<string, unknown>, requested: string) {
+  const query = foldName(requested);
+  if (!query) return { ok: false as const, error: "Indiquez le nom du passager." };
+  const rows = Array.isArray(details.passengers) ? details.passengers : [];
+  const named = rows.map((row, index) => {
+    const person = readFlightPassenger(row);
+    return person ? { index, person } : null;
+  });
+  const labels = named.filter((row) => row != null).map((row) => row.person.label);
+  const hits = named.filter((row) => row != null && row.person.forms.includes(query));
+  if (!hits.length) {
+    return {
+      ok: false as const,
+      error: labels.length
+        ? `Aucun passager de cette carte ne porte ce nom. Passagers : ${labels.join(", ")}.`
+        : "Cette carte n’a aucun passager.",
+    };
+  }
+  if (hits.length > 1) {
+    return {
+      ok: false as const,
+      error: `Plusieurs passagers correspondent à ce nom : ${hits.map((row) => row!.person.label).join(", ")}.`,
+    };
+  }
+  const hit = hits[0]!;
+  const nextPassengers = rows.filter((_, index) => index !== hit.index);
+  const next: Record<string, unknown> = { ...details, passengers: nextPassengers };
+  const keys = Array.isArray(details.party_keys) ? details.party_keys.map(String) : null;
+  if (keys && keys.length === rows.length) {
+    next.party_keys = keys.filter((_, index) => index !== hit.index);
+  }
+  if (hit.person.ticket) {
+    const still = nextPassengers.some((row) => readFlightPassenger(row)?.ticket === hit.person.ticket);
+    if (!still && Array.isArray(details.ticket_numbers)) {
+      const kept = details.ticket_numbers.filter((value) => ticketNumberDigits(value) !== hit.person.ticket);
+      if (kept.length) next.ticket_numbers = kept;
+      else delete next.ticket_numbers;
+    }
+  }
+  const remaining = nextPassengers
+    .map((row) => readFlightPassenger(row)?.label || "")
+    .filter(Boolean);
+  return {
+    ok: true as const,
+    removed: hit.person.label,
+    remaining,
+    person: { first_name: hit.person.first || null, last_name: hit.person.last || null },
+    next,
+  };
+}
+
+/** Retire un nom de passager d’une carte vol. Aucun message, prix et grand livre inchangés. */
+export async function retirerPassagerVol(input: Record<string, unknown>, admin?: Admin) {
+  const target = dossierTarget(input);
+  const carteId = uuid(input.carte_id, "Carte");
+  const requested = requestedFlightPassengerName(input);
+  const db = client(admin);
+  const booking = await loadBooking(db, target);
+  const { data, error } = await db
+    .from("crm_booking_items")
+    .select(MCP_ITEM_COLUMNS)
+    .eq("id", carteId)
+    .eq("booking_id", booking.id)
+    .maybeSingle();
+  if (error || !data) throw new McpWriteError("Carte introuvable sur ce dossier.");
+  const item = data as Record<string, unknown>;
+  if (item.kind !== "flight") throw new McpWriteError("Cette carte n’est pas un vol.");
+  const details: Record<string, unknown> = {
+    ...(item.details && typeof item.details === "object" ? (item.details as Record<string, unknown>) : {}),
+  };
+  const plan = planFlightPassengerRemoval(details, requested);
+  if (!plan.ok) throw new McpWriteError(plan.error);
+  const { data: travelerRows, error: travelerError } = await db
+    .from("crm_booking_travelers")
+    .select("id, first_name, last_name")
+    .eq("booking_id", booking.id);
+  if (travelerError) throw new McpWriteError("Voyageurs du dossier illisibles.");
+  const traveler = ((travelerRows || []) as { first_name: string | null; last_name: string | null }[]).find((row) =>
+    namesReferToSamePerson(plan.person, { first_name: row.first_name, last_name: row.last_name })
+  );
+  const amount = typeof item.amount === "number" ? item.amount : item.amount == null || item.amount === "" ? null : Number(item.amount);
+  const prix = itemSellingAmount({
+    kind: "flight",
+    amount: amount != null && Number.isFinite(amount) ? amount : null,
+    details,
+  });
+  const pnr = detailText(details, "pnr") || (typeof item.confirmation_ref === "string" ? item.confirmation_ref : null);
+  const billets = typeof details.ticket_count === "number" ? details.ticket_count : null;
+  const apercu = {
+    carte_id: carteId,
+    dossier_id: booking.id,
+    reference: booking.reference,
+    nom_retire: plan.removed,
+    passagers_restants: plan.remaining,
+    billets,
+    prix,
+    pnr,
+    voyageur_du_dossier: Boolean(traveler),
+    notifie: false,
+    ...(traveler
+      ? { avertissement: "Ce nom correspond à un voyageur du dossier. Le voyageur reste sur le séjour." }
+      : {}),
+  };
+  const held = holdUnlessConfirmed(input, apercu);
+  if (held) return held;
+  const saved = await patchStaffBookingCard(db, booking.id, carteId, { details: plan.next });
+  if ("error" in saved) throw new McpWriteError(saved.error);
+  const savedDetails =
+    saved.item.details && typeof saved.item.details === "object" ? (saved.item.details as Record<string, unknown>) : plan.next;
+  const savedAmount =
+    typeof saved.item.amount === "number"
+      ? saved.item.amount
+      : saved.item.amount == null || saved.item.amount === ""
+        ? null
+        : Number(saved.item.amount);
+  return {
+    ...apercu,
+    retire: true,
+    ecrit: true,
+    apercu: false,
+    billets: typeof savedDetails.ticket_count === "number" ? savedDetails.ticket_count : billets,
+    prix: itemSellingAmount({
+      kind: "flight",
+      amount: savedAmount != null && Number.isFinite(savedAmount) ? savedAmount : null,
+      details: savedDetails,
+    }),
+    pnr: detailText(savedDetails, "pnr") || pnr,
+    ...(saved.ledgerWarning ? { avertissement_grand_livre: saved.ledgerWarning } : {}),
+  };
 }
 
 function priceFromFlight(item: Record<string, unknown>, details: Record<string, unknown>, booking: CrmBooking): PricePlan {
