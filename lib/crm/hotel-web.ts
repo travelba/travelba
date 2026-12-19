@@ -1,7 +1,8 @@
 import { parsePhoneNumberFromString } from "libphonenumber-js";
 import { z } from "zod";
 import { CITY_ALIASES } from "./city-names";
-import { foldHotelLabel, matchHotelLabel } from "./hotel-catalog";
+import { foldHotelLabel, hotelCitiesCompatible, hotelMatchToken, matchHotelLabel } from "./hotel-catalog";
+import { countryCodeForPlace } from "./cover-catalog";
 import { catalogNameAgrees, clockStorage } from "./hotel-gallery";
 import { rememberHotelWebReview } from "./review-doubt";
 
@@ -270,6 +271,46 @@ export function acceptHotelPhotoUrl(value: unknown) {
   if (!url) return "";
   if (IMAGE_URL.test(url) || IMAGE_PATH.test(url)) return url;
   return "";
+}
+
+/** Tailles CDN RateHawk assez grandes pour le seuil 1000 × 600. `640x400` reste le dernier repli. */
+export const RATEHAWK_PHOTO_SIZES = ["1920x1080", "1024x768"] as const;
+const RATEHAWK_SIZE_PATH = /\/t\/(?:\{size\}|\d+x\d+)\//i;
+
+export function isRatehawkCdnPhoto(url: string) {
+  const value = (url || "").trim();
+  if (!value) return false;
+  try {
+    const parsed = new URL(value);
+    return /(^|\.)worldota\.net$/i.test(parsed.hostname) && RATEHAWK_SIZE_PATH.test(parsed.pathname);
+  } catch {
+    return RATEHAWK_SIZE_PATH.test(value);
+  }
+}
+
+/** Réécrit `{size}` ou une taille déjà posée (`640x400`) vers la taille demandée. */
+export function ratehawkPhotoAtSize(url: string, size: string) {
+  const value = (url || "").trim();
+  if (!value || !size) return value;
+  return value.replaceAll("{size}", size).replace(/\/t\/\d+x\d+\//, `/t/${size}/`);
+}
+
+/**
+ * URLs à télécharger pour une photo. RateHawk : haute résolution d’abord, puis la taille d’origine.
+ * Les autres sources restent inchangées.
+ */
+export function hotelPhotoDownloadUrls(url: string) {
+  const value = (url || "").trim();
+  if (!value) return [];
+  if (!isRatehawkCdnPhoto(value) && !value.includes("{size}")) return [value];
+  const urls: string[] = [];
+  for (const size of RATEHAWK_PHOTO_SIZES) {
+    const next = ratehawkPhotoAtSize(value, size);
+    if (next && !urls.includes(next)) urls.push(next);
+  }
+  const original = value.includes("{size}") ? value.replaceAll("{size}", "640x400") : value;
+  if (original && !urls.includes(original)) urls.push(original);
+  return urls;
 }
 
 export function acceptHotelWebsite(value: unknown) {
@@ -1022,6 +1063,7 @@ export async function loadPerplexityHotel(
 }
 
 export type CatalogueHotelRow = {
+  hid?: number | null;
   name?: string | null;
   city?: string | null;
   region_name?: string | null;
@@ -1031,6 +1073,7 @@ export type CatalogueHotelRow = {
   images?: unknown;
   website?: string | null;
   country?: string | null;
+  country_code?: string | null;
 };
 
 export type CatalogueContactRow = {
@@ -1073,13 +1116,104 @@ export function pickCatalogueHotel<T extends CatalogueHotelRow>(
   return hits.length === 1 ? hits[0] : null;
 }
 
+function catalogueCountry(row: CatalogueHotelRow) {
+  return text(row.country) || text(row.country_code);
+}
+
+function countryScore(want: string, got: string) {
+  const left = foldHotelLabel(want);
+  const right = foldHotelLabel(got);
+  if (!left || !right) return 0;
+  if (left === right) return 15;
+  const a = countryCodeForPlace(left) || (left.length === 2 ? left : "");
+  const b = countryCodeForPlace(right) || (right.length === 2 ? right : "");
+  return a && b && a === b ? 15 : 0;
+}
+
+/** Score nom + ville + pays pour départager les fiches RateHawk. 0 = hors sujet. */
+export function scoreRatehawkHotel(
+  row: CatalogueHotelRow,
+  name: string,
+  city: string,
+  country = ""
+) {
+  const rowName = text(row.name);
+  const rowCity = text(row.city) || text(row.region_name);
+  if (!rowName || !name.trim()) return 0;
+  let score = 0;
+  if (hotelNameKey(rowName) === hotelNameKey(name)) score += 100;
+  else if (ratehawkRowAgrees(name, rowName)) {
+    const want = hotelNameKey(name).split(" ").filter(Boolean);
+    const got = new Set(hotelNameKey(rowName).split(" ").filter(Boolean));
+    const hit = want.filter((token) => got.has(token)).length;
+    if (hit < Math.min(2, want.length) && hotelNameKey(rowName) !== hotelNameKey(name)) return 0;
+    score += 70 + hit * 5;
+  } else {
+    return 0;
+  }
+  if (city) {
+    if (hotelCityKey(rowCity) === hotelCityKey(city)) score += 40;
+    else if (hotelCitiesCompatible(city, rowCity)) score += 30;
+    else if (rowCity && (foldHotelLabel(rowCity).includes(foldHotelLabel(city)) || foldHotelLabel(city).includes(foldHotelLabel(rowCity)))) {
+      score += 15;
+    } else {
+      return 0;
+    }
+  }
+  score += countryScore(country, catalogueCountry(row));
+  return score;
+}
+
+/**
+ * Une seule fiche RateHawk. L’égalité stricte nom + ville d’abord.
+ * Sinon le meilleur score, seulement s’il se détache nettement.
+ */
+export function pickRatehawkHotel<T extends CatalogueHotelRow>(
+  rows: T[],
+  name: string,
+  city: string,
+  country = ""
+) {
+  const exact = pickCatalogueHotel(rows, name, city);
+  if (exact) return exact;
+  const ranked = rows
+    .map((row) => ({ row, score: scoreRatehawkHotel(row, name, city, country) }))
+    .filter((entry) => entry.score >= 70)
+    .sort((a, b) => b.score - a.score || Number(a.row.hid || 0) - Number(b.row.hid || 0));
+  if (!ranked.length) return null;
+  if (ranked.length === 1) return ranked[0].row;
+  if (ranked[0].score >= ranked[1].score + 20) return ranked[0].row;
+  return null;
+}
+
+/** Jetons de recherche catalogue : le plus distinctif d’abord, puis les autres mots longs. */
+export function catalogueSearchTokens(name: string, city: string) {
+  const tokens: string[] = [];
+  const push = (value: string) => {
+    const token = value.replace(/[%_\\]/g, "").trim();
+    if (token.length > 3 && !tokens.includes(token)) tokens.push(token);
+  };
+  push(hotelMatchToken(name, city));
+  const cityKey = hotelCityKey(city);
+  const words = foldHotelLabel(name)
+    .split(" ")
+    .filter((token) => token.length > 3 && token !== cityKey)
+    .sort((a, b) => b.length - a.length || a.localeCompare(b));
+  for (const word of words) push(word);
+  return tokens.slice(0, 4);
+}
+
 export function factsFromCatalogueHotel(row: CatalogueHotelRow | null): HotelWebFacts | null {
   if (!row) return null;
   const images = Array.isArray(row.images) ? row.images : [];
   const photos: HotelWebFacts["photos"] = [];
   for (const image of images) {
     const template = typeof image === "string" ? image : text(asRecord(image)?.url);
-    const url = acceptHotelPhotoUrl(template.replaceAll("{size}", "640x400"));
+    const preferred =
+      isRatehawkCdnPhoto(template) || template.includes("{size}")
+        ? ratehawkPhotoAtSize(template, RATEHAWK_PHOTO_SIZES[0])
+        : template.replaceAll("{size}", "640x400");
+    const url = acceptHotelPhotoUrl(preferred);
     if (!url || photos.some((photo) => photo.url === url)) continue;
     photos.push({ url, caption: "", source: "fournisseur" });
     if (photos.length >= PHOTO_CAP) break;

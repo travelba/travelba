@@ -3,13 +3,18 @@ import test from "node:test";
 import {
   HOTEL_WEB_REVIEW_REASON,
   PERPLEXITY_MISSING_KEY_WARNING,
+  catalogueSearchTokens,
+  factsFromCatalogueHotel,
   hotelCacheKey,
+  hotelPhotoDownloadUrls,
   hotelWebGaps,
   imageOnOfficialSite,
   isLittleEmperorsHotel,
   loadPerplexityHotel,
   mergeHotelWebFacts,
   parseHotelWebPayload,
+  pickRatehawkHotel,
+  ratehawkPhotoAtSize,
   readOfficialOgImage,
   readOfficialPageImages,
   readPerplexityHotelMedia,
@@ -262,4 +267,45 @@ test("Perplexity demande les images et ne garde que le domaine officiel, sinon o
   assert.equal("facts" in og, true);
   if (!("facts" in og)) return;
   assert.deepEqual(og.facts.photos.map((photo) => photo.url), ["https://cdn.ritzparis.com/og.jpg"]);
+});
+
+test("la recherche catalogue préfère un mot distinctif à banyan", () => {
+  const tokens = catalogueSearchTokens("Banyan Tree Cabo Marques", "Acapulco");
+  assert.equal(tokens[0], "marques");
+  assert.ok(tokens.includes("banyan"));
+});
+
+test("Banyan Tree Cabo Marques est retenu parmi d’autres Banyan", () => {
+  const rows = [
+    { hid: 1, name: "Banyan Tree Veya Valle De Guadalupe", region_name: "Ensenada", country_code: "MX" },
+    { hid: 2, name: "Maui Banyan G-210", region_name: "Kihei", country_code: "US" },
+    { hid: 3, name: "Banyan Tree Phuket", region_name: "Phuket", country_code: "TH" },
+    { hid: 7805524, name: "Banyan Tree Cabo Marques", region_name: "Acapulco", country_code: "MX" },
+  ];
+  const hit = pickRatehawkHotel(rows, "Banyan Tree Cabo Marques", "Acapulco", "Mexique");
+  assert.equal(hit?.hid, 7805524);
+  assert.equal(pickRatehawkHotel(rows.slice(0, 3), "Banyan Tree Cabo Marques", "Acapulco", "MX"), null);
+});
+
+test("les photos RateHawk 640x400 sont demandées en haute résolution", () => {
+  const stored = "https://cdn.worldota.net/t/640x400/content/c4/71/cabo.jpeg";
+  assert.equal(
+    ratehawkPhotoAtSize(stored, "1920x1080"),
+    "https://cdn.worldota.net/t/1920x1080/content/c4/71/cabo.jpeg"
+  );
+  assert.deepEqual(hotelPhotoDownloadUrls(stored), [
+    "https://cdn.worldota.net/t/1920x1080/content/c4/71/cabo.jpeg",
+    "https://cdn.worldota.net/t/1024x768/content/c4/71/cabo.jpeg",
+    stored,
+  ]);
+  assert.deepEqual(hotelPhotoDownloadUrls("https://www.ritzparis.com/media/facade.jpg"), [
+    "https://www.ritzparis.com/media/facade.jpg",
+  ]);
+  const facts = factsFromCatalogueHotel({
+    name: "Banyan Tree Cabo Marques",
+    region_name: "Acapulco",
+    images: [stored, "https://cdn.worldota.net/t/{size}/content/other.jpeg"],
+  });
+  assert.equal(facts?.photos[0]?.url, "https://cdn.worldota.net/t/1920x1080/content/c4/71/cabo.jpeg");
+  assert.equal(facts?.photos[1]?.url, "https://cdn.worldota.net/t/1920x1080/content/other.jpeg");
 });

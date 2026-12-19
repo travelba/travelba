@@ -8,6 +8,7 @@ import {
   hotelCacheKey,
   hotelCityKey,
   hotelNameKey,
+  hotelPhotoDownloadUrls,
   hotelWebFactsUseful,
   type HotelDeskSlot,
   type HotelPhotoOrigin,
@@ -131,13 +132,17 @@ export function hotelPhotoOrigin(value: unknown): HotelPhotoOrigin | undefined {
   return PHOTO_ORIGINS.has(key as HotelPhotoOrigin) ? (key as HotelPhotoOrigin) : undefined;
 }
 
-/** Pourquoi la fiche n’a pas de photo à montrer. Vide dès qu’une photo est dans le bucket. */
+/**
+ * Pourquoi la fiche n’a pas de photo à montrer. Vide dès qu’une photo est dans le bucket.
+ * N’affirme pas que l’hôtel est absent du catalogue : une photo trop petite, un site bloqué
+ * ou une recherche trop étroite donnent le même vide.
+ */
 export function hotelPhotoGapReason(profile: { photos: { url: string }[]; website: string | null }) {
   if (profile.photos.some((photo) => isStoredHotelPhoto(photo.url))) return "";
   if (profile.website) {
-    return "Aucune photo n’a pu être rattachée. Cet hôtel n’est pas au catalogue, et le site officiel n’en a pas fourni.";
+    return "Aucune photo n’a pu être rattachée. Aucune image assez grande n’a été retenue depuis le catalogue ou le site officiel.";
   }
-  return "Aucune photo n’a pu être rattachée. Cet hôtel n’est pas au catalogue et la fiche n’a pas de site officiel.";
+  return "Aucune photo n’a pu être rattachée. Aucune image assez grande n’a été retenue, et la fiche n’a pas de site officiel.";
 }
 
 function emailStatus(value: unknown): HotelEmailStatus | null {
@@ -613,19 +618,28 @@ export async function storeHotelPhotos(
     if (stored.length >= cap) break;
     if (!acceptHttpsUrl(photo.url)) continue;
     try {
-      const bytes = await downloadImage(photo.url, fetchImpl);
-      if (!bytes) continue;
-      if (!hotelPhotoIsLargeEnough(bytes)) {
-        if (opts.report) opts.report.small += 1;
-        continue;
+      let kept = false;
+      let sawSmall = false;
+      for (const candidate of hotelPhotoDownloadUrls(photo.url)) {
+        const bytes = await downloadImage(candidate, fetchImpl);
+        if (!bytes) continue;
+        if (!hotelPhotoIsLargeEnough(bytes)) {
+          sawSmall = true;
+          continue;
+        }
+        const saved = await storeHotelPhotoBytes(bytes, nameKey, cityKey, {
+          admin: opts.admin,
+          supabaseUrl,
+          caption: photo.caption,
+          source: photo.source || "recherche",
+        });
+        if (saved) {
+          stored.push(saved);
+          kept = true;
+          break;
+        }
       }
-      const saved = await storeHotelPhotoBytes(bytes, nameKey, cityKey, {
-        admin: opts.admin,
-        supabaseUrl,
-        caption: photo.caption,
-        source: photo.source || "recherche",
-      });
-      if (saved) stored.push(saved);
+      if (!kept && sawSmall && opts.report) opts.report.small += 1;
     } catch {
       continue;
     }
