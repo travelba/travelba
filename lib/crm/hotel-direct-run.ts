@@ -47,6 +47,7 @@ import {
 } from "@/lib/crm/le-self-book";
 import { refreshLeOfferQuote, submitLeBooking, type LeFreshQuote } from "@/lib/crm/le-direct-book";
 import { assignLeIncluded, leRoomLabels } from "@/lib/crm/le-included";
+import { normalizeHotelBreakfastDetails, resolveHotelBreakfastStatus } from "@/lib/crm/hotel-breakfast";
 import {
   cancelLittleEmperorsBooking,
   listLittleEmperorsBookings,
@@ -123,7 +124,14 @@ function benefitsOf(value: unknown) {
 }
 
 function cardDetails(
-  offer: { hotel_name: string; city: string; room_label: string | null; benefits: unknown; account: string },
+  offer: {
+    hotel_name: string;
+    city: string;
+    room_label: string | null;
+    rate_title?: string | null;
+    benefits: unknown;
+    account: string;
+  },
   guests: string,
   extra: Record<string, unknown> = {}
 ) {
@@ -136,9 +144,12 @@ function cardDetails(
     autonomous: true,
     arrival_channel: autonomousArrivalChannel({ placed: "email", account: offer.account }),
   };
+  if (offer.rate_title && resolveHotelBreakfastStatus({ kind: "hotel", details: { board: offer.rate_title } }).stated) {
+    details.board = offer.rate_title;
+  }
   const raw = Array.isArray(offer.benefits) ? offer.benefits.filter((line): line is string => typeof line === "string") : [];
   assignLeIncluded(details, raw, leRoomLabels({ room: offer.room_label }));
-  return details;
+  return normalizeHotelBreakfastDetails(details);
 }
 
 function deadlineOf(policy: string | null, free: boolean) {
@@ -1230,6 +1241,7 @@ async function placeLeStay(input: {
           room: input.offer.room_label,
         })
       );
+      Object.assign(hotelDetails, normalizeHotelBreakfastDetails(hotelDetails));
       const { data: item } = await insertPricedHotelCard(input.admin, {
         booking_id: created.booking.id,
         kind: "hotel",

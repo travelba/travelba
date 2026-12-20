@@ -38,6 +38,7 @@ import {
   kindIcon,
 } from "@/lib/crm/carnet";
 import { flightCountsInStay } from "@/lib/crm/bookings";
+import { resolveHotelBreakfastStatus } from "@/lib/crm/hotel-breakfast";
 import { journeyDurationLine } from "@/lib/crm/journey-duration";
 import { legScheduleLine } from "@/lib/crm/leg-schedule";
 import { cardPriceError, readCardPriceMode, withCardPriceMode, type StayPriceMode } from "@/lib/crm/card-price";
@@ -263,7 +264,9 @@ function readingLine(item: CrmBookingItem) {
     return from && to ? `${from} → ${to}` : from || to;
   }
   if (item.kind === "flight" || item.kind === "rail") return legScheduleLine(item) || flightCardSubtitle(item);
-  if (item.kind === "hotel") return hotelCityLine(item);
+  if (item.kind === "hotel") {
+    return [hotelCityLine(item), resolveHotelBreakfastStatus(item).face].filter(Boolean).join(" · ");
+  }
   if (item.kind === "accueil_vip") return accueilVipQuietLine(item);
   return itemClock(item.start_at);
 }

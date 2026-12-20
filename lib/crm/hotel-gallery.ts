@@ -1,4 +1,5 @@
 import { detailList, detailStr, hotelRooms, nightsBetween } from "@/lib/crm/carnet";
+import { resolveHotelBreakfastStatus } from "@/lib/crm/hotel-breakfast";
 import type { CrmBookingItem } from "@/lib/crm/types";
 
 /** Catalogue public Little Emperors : les photos de chambre sont dans `images_gallery`, pas dans la réservation. */
@@ -527,8 +528,9 @@ export function hotelStayFacts(item: HotelLike): HotelFact[] {
   const facts: HotelFact[] = [];
   const room = roomSummary(item);
   if (room) facts.push({ label: "Chambre", value: room });
-  const board = detailStr(asItem(item), "board");
-  if (board) facts.push({ label: "Pension", value: board });
+  const breakfast = resolveHotelBreakfastStatus(item);
+  if (breakfast.pensionLine) facts.push({ label: "Pension", value: breakfast.pensionLine });
+  facts.push({ label: "Petit déjeuner", value: breakfast.label });
   const guests = guestSummary(item);
   if (guests) facts.push({ label: "Voyageurs", value: guests });
   const nights = nightsBetween(item.start_at || null, item.end_at || null);

@@ -19,7 +19,7 @@ function Fact({ fact }: { fact: HotelFact }) {
   );
 }
 
-/** Chambre, pension, avantages, horaires, adresse, annulation, nuits, voyageurs. */
+/** Chambre, pension, petit-déjeuner, avantages, horaires, adresse, annulation, nuits, voyageurs. */
 export function HotelStayFacts({ item }: { item: CrmBookingItem }) {
   const facts = hotelStayFacts(item);
   if (!facts.length) return null;

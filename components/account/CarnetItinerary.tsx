@@ -18,6 +18,7 @@ import { HotelContactButton } from "@/components/crm/HotelContact";
 import { HotelReservationCard } from "@/components/crm/HotelReservationCard";
 import { HotelStayFacts } from "@/components/crm/HotelStayFacts";
 import { hotelPhotos, hotelRoomLine } from "@/lib/crm/hotel-gallery";
+import { resolveHotelBreakfastStatus } from "@/lib/crm/hotel-breakfast";
 import { withoutHotelRoster } from "@/lib/crm/hotel-contact";
 import { transferOpenedLine } from "@/lib/crm/transfer-contact";
 import {
@@ -229,7 +230,7 @@ function CardBody({
   const roomShown =
     roomLine && roomLine.localeCompare(hotelName, "fr", { sensitivity: "accent" }) !== 0 ? roomLine : "";
   const night = item.kind === "hotel" ? hotelNightFace(item, day) : null;
-  const board = item.kind === "hotel" ? detailStr(item, "board") : "";
+  const breakfast = item.kind === "hotel" ? resolveHotelBreakfastStatus(item) : null;
   const hotelLabel = visibleServiceCopy(BOOKING_ITEM_LABELS.hotel);
   const hotelKicker =
     night?.first && night.total
@@ -239,7 +240,12 @@ function CardBody({
         : [hotelLabel, hotelCity].filter(Boolean).join(" · ");
   const hotelTitle =
     night && !night.first && night.total ? `${hotelName} · nuit ${night.index} sur ${night.total}` : hotelName;
-  const hotelNote = night?.first ? [night.total ? hotelCity : "", board].filter(Boolean).join(" · ") : "";
+  const hotelNote =
+    item.kind !== "hotel"
+      ? ""
+      : night && !night.first
+        ? [hotelCity, breakfast?.label || ""].filter(Boolean).join(" · ")
+        : [night?.first && !night.total ? "" : hotelCity, breakfast?.face || ""].filter(Boolean).join(" · ");
   const laterPhoto = item.kind === "hotel" && night && !night.first ? photos[0] : undefined;
   const carFace = item.kind === "car" ? carClosedFace(item, day) : null;
 

@@ -26,6 +26,7 @@ import { hotelCardCompleteness } from "@/lib/crm/hotel-card-completeness";
 import { companyRoleLabel, parseCompanyRole } from "@/lib/crm/company-role";
 import { hotelContact } from "@/lib/crm/hotel-contact";
 import { hotelPhotos, hotelRoomLine } from "@/lib/crm/hotel-gallery";
+import { resolveHotelBreakfastStatus } from "@/lib/crm/hotel-breakfast";
 import { ticketTravelerNames } from "@/lib/crm/document-passengers";
 import { mb3mActivityChoiceLabel, readMb3mActivityOverride } from "@/lib/crm/mb3m-activity";
 import { flightGate, flightNumberLabel, flightTerminal } from "@/lib/crm/flight-watch";
@@ -1001,6 +1002,7 @@ function cardLine(
     const photos = hotelPhotos(full);
     const photo = photos.find((row) => row.kind === "hotel") || photos[0];
     const room = hotelRoomLine(full, photos);
+    const breakfast = resolveHotelBreakfastStatus(item);
     const board = typeof item.details?.board === "string" ? item.details.board.trim() : "";
     const phone = typeof item.details?.phone === "string" ? item.details.phone.trim() : "";
     const completude = hotelCardCompleteness(full);
@@ -1015,6 +1017,7 @@ function cardLine(
       site: contact.website || null,
       chambre: room || null,
       regime: board || null,
+      petit_dejeuner: breakfast.label,
       photo: photo?.url || null,
       ...(completude ? { completude } : {}),
       debut: item.start_at,

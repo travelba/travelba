@@ -7,6 +7,7 @@ import { collapseSharedTicketPrice, mergeExtractItems } from "./item-match";
 import { parseMoney } from "./money";
 import { shownClientNote } from "./public-booking";
 import { stayCurrency } from "./stay-currency";
+import { normalizeHotelBreakfastDetails } from "./hotel-breakfast";
 import { INGEST_ITEM_KINDS, type BookingStatus } from "./types";
 import type { PickableCustomer } from "./customer-search";
 
@@ -546,9 +547,9 @@ export function normalizeHotelExtractItem(
     hotelName || (title && title.toLowerCase() !== city.toLowerCase() ? title : "");
   if (name) {
     if (!hotelName) details.hotel_name = name;
-    return { ...item, title: name, details };
+    return { ...item, title: name, details: normalizeHotelBreakfastDetails(details) };
   }
-  return { ...item, title: title || city || "Hôtel", details };
+  return { ...item, title: title || city || "Hôtel", details: normalizeHotelBreakfastDetails(details) };
 }
 
 function keepDocumentPrice(

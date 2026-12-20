@@ -113,8 +113,9 @@ describe("lecture de l’itinéraire", () => {
     assert.match(html, /avec vous jusqu’au 27 décembre/);
     assert.match(html, /restitution 09h30/);
     assert.match(html, /Hôtel · 7 nuits/);
-    assert.match(html, /Sóller · Petit-déjeuner inclus/);
+    assert.match(html, /Sóller · Petit déjeuner inclus/);
     assert.match(html, /nuit 2 sur 7/);
+    assert.equal(html.split("Petit déjeuner inclus").length - 1 >= 2, true);
     assert.equal(html.includes("09h30 → 09h30"), false);
     assert.equal(html.includes("Expedia"), false);
     const back = html.slice(html.lastIndexOf("dimanche 27 décembre"));

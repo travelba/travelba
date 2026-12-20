@@ -34,6 +34,7 @@ import { companionKey, holderKey } from "@/lib/crm/household";
 import { joinConfirmationRefs, statedTicketCount } from "@/lib/crm/item-match";
 import { leRateDay, quoteForeignToEur, type LeFxQuote } from "@/lib/crm/eur-fx";
 import { acceptHotelPhone } from "@/lib/crm/hotel-web";
+import { normalizeHotelBreakfastDetails } from "@/lib/crm/hotel-breakfast";
 import { LE_LEDGER_NOTE, planLeApiHotelPrice } from "@/lib/crm/le-hotel-price";
 import { journalLeRateWarning } from "@/lib/crm/le-import";
 import { leCardFill, loadLeReservation } from "@/lib/crm/mcp-le";
@@ -552,6 +553,7 @@ export function buildHotelCard(input: {
   if (input.chambre) details.room = input.chambre;
   if (input.pension) details.board = input.pension;
   if (input.inclus.length) details.included = input.inclus;
+  Object.assign(details, normalizeHotelBreakfastDetails(details));
   if (input.annulation) {
     details.notes = input.annulation;
     details.conditions = [input.annulation];
@@ -1817,6 +1819,7 @@ export async function updateHotel(
   if (conditions.length) details.conditions = conditions;
   const inclus = lines("avantages" in input ? input.avantages : input.inclus, "Avantages");
   if (inclus.length) details.included = inclus;
+  Object.assign(details, normalizeHotelBreakfastDetails(details));
 
   const hasVoyageurs = input.voyageurs != null && input.voyageurs !== "";
   if (hasVoyageurs) {
