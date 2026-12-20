@@ -29,6 +29,10 @@ import {
 const DOC = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa";
 const BOOKING = "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb";
 const CLIENT = "cccccccc-cccc-4ccc-8ccc-cccccccccccc";
+const SPOUSE = "dddddddd-dddd-4ddd-8ddd-dddddddddddd";
+const COMPANION = "eeeeeeee-eeee-4eee-8eee-eeeeeeeeeeee";
+const TRAVELER = "ffffffff-ffff-4fff-8fff-ffffffffffff";
+const BOOKING_DOC = "99999999-9999-4999-8999-999999999999";
 const SID = "HXdddddddddddddddddddddddddddddddd";
 const NOW = new Date("2026-11-07T10:00:00Z");
 const ACCOUNT = "ACtestaccount000000000000000000000";
@@ -129,15 +133,37 @@ test("le jeton du message libre n’ouvre pas l’autorisation, et une pièce d�
   }
 });
 
-function fakeCrm(extra?: { inbound?: boolean; docType?: string; fileName?: string }) {
+function fakeCrm(extra?: { inbound?: boolean; docType?: string; fileName?: string; bookingPiece?: boolean }) {
   const tables: Record<string, Record<string, unknown>[]> = {
     crm_bookings: [{ id: BOOKING, reference: "TB-2026-0124", customer_id: CLIENT }],
     crm_customers: [
       {
         id: CLIENT,
         first_name: "Amin",
+        last_name: "Benali",
         phone: "+33612345678",
         whatsapp_opt_in_at: "2026-01-01T00:00:00Z",
+        whatsapp_opt_out_at: null,
+      },
+      {
+        id: SPOUSE,
+        first_name: "Lina",
+        last_name: "Benali",
+        phone: "+33698765432",
+        whatsapp_opt_in_at: "2026-01-01T00:00:00Z",
+        whatsapp_opt_out_at: null,
+      },
+    ],
+    crm_customer_twins: [{ customer_a: CLIENT, customer_b: SPOUSE }],
+    crm_booking_travelers: [
+      { id: TRAVELER, booking_id: BOOKING, companion_id: COMPANION, is_account_holder: false, first_name: "Lina" },
+    ],
+    crm_travel_companions: [
+      {
+        id: COMPANION,
+        customer_id: CLIENT,
+        first_name: "Lina",
+        phone: "+33698765432",
         whatsapp_opt_out_at: null,
       },
     ],
@@ -152,9 +178,23 @@ function fakeCrm(extra?: { inbound?: boolean; docType?: string; fileName?: strin
         storage_path: "customers/attestation.pdf",
       },
     ],
-    crm_booking_documents: [],
+    crm_booking_documents: extra?.bookingPiece
+      ? [
+          {
+            id: BOOKING_DOC,
+            booking_id: BOOKING,
+            kind: "billet",
+            mime_type: "application/pdf",
+            file_name: "billet-sncf.pdf",
+            storage_path: "bookings/billet-sncf.pdf",
+          },
+        ]
+      : [],
     crm_whatsapp_messages: extra?.inbound
-      ? [{ id: "in-1", customer_id: CLIENT, direction: "inbound", created_at: NOW.toISOString(), phone: "+33612345678" }]
+      ? [
+          { id: "in-1", customer_id: CLIENT, direction: "inbound", created_at: NOW.toISOString(), phone: "+33612345678" },
+          { id: "in-2", customer_id: SPOUSE, direction: "inbound", created_at: NOW.toISOString(), phone: "+33698765432" },
+        ]
       : [],
     crm_whatsapp_threads: [],
   };
@@ -188,6 +228,10 @@ function fakeCrm(extra?: { inbound?: boolean; docType?: string; fileName?: strin
       },
       eq(column: string, value: unknown) {
         filters.push((row) => row[column] === value);
+        return api;
+      },
+      in(column: string, values: unknown[]) {
+        filters.push((row) => values.map(String).includes(String(row[column] ?? "")));
         return api;
       },
       gte(column: string, value: unknown) {
@@ -347,6 +391,78 @@ test("hors fenêtre, le modèle part avec le texte, et un passeport est refusé"
       /passeport/
     );
     assert.equal(passport.sends.length, 0);
+  } finally {
+    if (previous === undefined) delete process.env.SUPABASE_SERVICE_ROLE_KEY;
+    else process.env.SUPABASE_SERVICE_ROLE_KEY = previous;
+  }
+});
+
+test("une pièce du dossier part vers le conjoint jumelé et vers l’accompagnant", async () => {
+  const previous = process.env.SUPABASE_SERVICE_ROLE_KEY;
+  delete process.env.VERCEL_ENV;
+  process.env.SUPABASE_SERVICE_ROLE_KEY = "service-role-test";
+  try {
+    const twin = fakeCrm({ inbound: true, bookingPiece: true });
+    const preview = await envoyerMessageLibre(
+      {
+        client_id: SPOUSE,
+        dossier_id: BOOKING,
+        texte: "Voici le billet du dossier.",
+        document_id: BOOKING_DOC,
+      },
+      twin.admin,
+      twin.deps(false)
+    );
+    assert.equal(preview.apercu, true);
+    assert.equal(preview.envoye, false);
+    assert.equal(preview.prenom, "Lina");
+    assert.equal(twin.sends.length, 0);
+
+    const sentTwin = await envoyerMessageLibre(
+      {
+        client_id: SPOUSE,
+        reference: "TB-2026-0124",
+        texte: "Voici le billet du dossier.",
+        document_id: BOOKING_DOC,
+        confirmer: true,
+      },
+      twin.admin,
+      twin.deps(false)
+    );
+    assert.equal(sentTwin.envoye, true);
+    assert.equal(twin.sends.length, 1);
+    assert.match(twin.sends[0].mediaUrl || "", /billet-sncf\.pdf$/);
+
+    const companion = fakeCrm({ inbound: true, bookingPiece: true });
+    const sentCompanion = await envoyerMessageLibre(
+      {
+        dossier_id: BOOKING,
+        voyageur_id: TRAVELER,
+        texte: "Voici le billet du dossier.",
+        document_id: BOOKING_DOC,
+        confirmer: true,
+      },
+      companion.admin,
+      companion.deps(false)
+    );
+    assert.equal(sentCompanion.envoye, true);
+    assert.equal(sentCompanion.prenom, "Lina");
+    assert.equal(companion.sends.length, 1);
+
+    const stranger = fakeCrm({ bookingPiece: true });
+    await assert.rejects(
+      () =>
+        envoyerMessageLibre(
+          {
+            client_id: "11111111-1111-4111-8111-111111111111",
+            document_id: BOOKING_DOC,
+            texte: "Voici le billet.",
+          },
+          stranger.admin,
+          stranger.deps(false)
+        ),
+      /Client introuvable|pas sur ce client/
+    );
   } finally {
     if (previous === undefined) delete process.env.SUPABASE_SERVICE_ROLE_KEY;
     else process.env.SUPABASE_SERVICE_ROLE_KEY = previous;

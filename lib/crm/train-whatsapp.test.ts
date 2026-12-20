@@ -195,7 +195,10 @@ test("moins de 3 trains est refusé, un numéro tapé ne choisit pas", async () 
   if (savedListe !== undefined) process.env.TWILIO_CONTENT_TRAIN_HORAIRES_ALLER_3 = savedListe;
   const savedBillet = process.env.TWILIO_CONTENT_TRAIN_BILLET;
   delete process.env.TWILIO_CONTENT_TRAIN_BILLET;
-  const morning = await runMorningTrainTickets({ from() { throw new Error("pas de lecture"); } } as never);
+  const morning = await runMorningTrainTickets(
+    { from() { throw new Error("pas de lecture"); } } as never,
+    { resolveSid: async () => null }
+  );
   assert.match(morning.raison || "", /TWILIO_CONTENT_TRAIN_BILLET absente/);
   assert.equal(morning.envoyes, 0);
   if (savedBillet !== undefined) process.env.TWILIO_CONTENT_TRAIN_BILLET = savedBillet;

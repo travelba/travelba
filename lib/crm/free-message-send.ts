@@ -68,12 +68,17 @@ export function freeMessageChannelBlock(input: {
   modele: FreeMessageTemplate | null;
   templateReady: boolean;
   previewBlocked?: boolean;
+  /** Accompagnant du dossier : le Stop suffit, l’opt-in du titulaire n’est pas exigé. */
+  travelerOnBooking?: boolean;
 }) {
   if (input.previewBlocked) return "Envoi coupé sur l’aperçu.";
   if (!whatsappAddress(input.phone)) return MISSING_CLIENT_WHATSAPP_PHONE;
   if (input.optOutAt) return "WhatsApp n’est pas accepté.";
   if (!input.windowOpen) {
-    if (!proactiveWhatsappAllowed({ whatsapp_opt_in_at: input.optInAt, whatsapp_opt_out_at: input.optOutAt })) {
+    if (
+      !input.travelerOnBooking &&
+      !proactiveWhatsappAllowed({ whatsapp_opt_in_at: input.optInAt, whatsapp_opt_out_at: input.optOutAt })
+    ) {
       return "WhatsApp n’est pas accepté.";
     }
     if (!input.modele || !input.templateReady) return freeMessagePendingMessage(input.modele || "message_libre_texte");

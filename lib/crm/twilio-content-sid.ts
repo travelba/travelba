@@ -1,4 +1,5 @@
 import { productionOnlySecret } from "./preview-secrets";
+import { isContentSid, serviceContentSidStore, type ContentSidStore } from "./whatsapp-content-sid-store";
 
 const CONTENT_URL = "https://content.twilio.com/v1/Content";
 const CACHE_MS = 10 * 60 * 1000;
@@ -17,6 +18,16 @@ export function contentSidPair(envName: string) {
     current: productionOnlySecret(process.env[envName]),
     next: productionOnlySecret(process.env[contentSidV2Name(envName)]),
   };
+}
+
+async function storedOrEnv(envName: string, store: ContentSidStore) {
+  try {
+    const stored = await store.read(envName);
+    if (isContentSid(stored)) return stored;
+  } catch {
+    // Table absente ou lecture en échec : la variable d’environnement reste le repli.
+  }
+  return productionOnlySecret(process.env[envName]);
 }
 
 export function clearContentApprovalCache() {
@@ -63,8 +74,13 @@ export async function whatsappContentApproved(contentSid: string, fetchImpl: typ
  * SID à envoyer. La variante _V2 ne part qu’une fois Meta l’a approuvée.
  * Sans variante, ou tant qu’elle est en attente, l’ancien SID reste.
  */
-export async function resolveContentSid(envName: string, fetchImpl: typeof fetch = fetch) {
-  const { current, next } = contentSidPair(envName);
+export async function resolveContentSid(
+  envName: string,
+  fetchImpl: typeof fetch = fetch,
+  store: ContentSidStore = serviceContentSidStore()
+) {
+  const current = (await storedOrEnv(envName, store)) || "";
+  const next = (await storedOrEnv(contentSidV2Name(envName), store)) || "";
   if (!next || next === current) return current;
   if (await whatsappContentApproved(next, fetchImpl)) return next;
   return current;

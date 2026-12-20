@@ -15,6 +15,7 @@ const GATED = [
   "ajouter_piece",
   "notifier_piece",
   "notifier_carte_embarquement",
+  "envoyer_billet_whatsapp",
   "envoyer_releve",
   "preparer_facture_mb3m",
   "reprendre_facture_mb3m",

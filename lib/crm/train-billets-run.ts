@@ -1,7 +1,7 @@
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { freeMessageSignedPath } from "./free-message-link";
-import { productionOnlySecret } from "./preview-secrets";
 import { TRAIN_BILLET_ENV, formatTrainDateFr, trainClock, trainRouteLabel } from "./train-whatsapp";
+import { resolveTrainBilletSid } from "./train-billet-whatsapp";
 import { trainTicketSendWindow } from "./train-ticket-plan";
 import { trainWhatsappRecipient } from "./train-phone";
 import { sendContentTemplate } from "./whatsapp";
@@ -10,10 +10,10 @@ type Offer = { date?: string; heure_depart?: string; heure_arrivee?: string; num
 
 export async function runMorningTrainTickets(
   admin: SupabaseClient,
-  options?: { now?: Date; send?: typeof sendContentTemplate }
+  options?: { now?: Date; send?: typeof sendContentTemplate; resolveSid?: () => Promise<string | null> }
 ) {
   const now = options?.now || new Date();
-  const sid = productionOnlySecret(process.env[TRAIN_BILLET_ENV]);
+  const sid = await (options?.resolveSid ?? resolveTrainBilletSid)();
   if (!sid) return { dus: 0, envoyes: 0, raison: `${TRAIN_BILLET_ENV} absente` };
   const { data, error } = await admin
     .from("crm_train_requests")

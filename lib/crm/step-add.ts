@@ -132,7 +132,7 @@ function blank(kind: StepAddKind, partial: Partial<StepDraft> & { partyKeys: str
     sourceName: partial.sourceName || null,
     sourcePath: partial.sourcePath || null,
     verified: partial.verified ?? false,
-    documentVisible: partial.documentVisible ?? false,
+    documentVisible: partial.documentVisible ?? (kind === "rail" || kind === "flight"),
   };
 }
 

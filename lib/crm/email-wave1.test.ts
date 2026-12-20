@@ -121,7 +121,16 @@ test("newsletter, enregistrement, retard et wifi vont au bac hors réservation",
   assert.equal(looksLikeCancellation("free cancellation until tomorrow"), false);
   assert.equal(isHorsReservationReason(horsReservationReason("Newsletter")), true);
   assert.equal(hasReservationCard({ items: [{ kind: "flight", title: "Paris → Singapour", start_at: "2026-12-20T10:00:00" }] }), true);
+  assert.equal(hasReservationCard({ items: [{ kind: "rail", title: "Paris → Chambéry", start_at: "2026-12-20T12:46:00" }] }), true);
   assert.equal(hasReservationCard({ items: [] }), false);
+});
+
+test("un billet SNCF qui cite le wifi à bord n’est pas hors réservation", () => {
+  const subject = "Vos billets G54RVX pour votre voyage du 20/12/2026";
+  const body =
+    "SNCF VOYAGEURS vous remercie. Confirmation de voyage. Le wifi est disponible en se connectant au réseau SNCF_WIFI_INOUI, wifi.sncf.";
+  assert.equal(nonReservationReason(subject, body), null);
+  assert.equal(nonReservationReason("Wifi de l’hôtel", "mot de passe du wifi"), "Wifi");
 });
 
 test("une annulation propose de barrer la carte, sans le faire seule et sans créer de dossier", () => {

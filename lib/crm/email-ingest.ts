@@ -1114,7 +1114,7 @@ export async function processEmailIngestRow(
     !isCancellationExtract(extract) &&
     !hasReservationCard(extract)
   ) {
-    const parked = nonReservationReason(message.subject, body);
+    const parked = nonReservationReason(message.subject, `${body}\n${corpus.sourceText}`);
     if (parked) {
       await markHorsReservation(admin, row.id, basePatch, parked);
       return;

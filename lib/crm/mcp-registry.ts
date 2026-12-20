@@ -36,6 +36,7 @@ import {
 } from "@/lib/crm/mcp-write";
 import { deciderRapprochementHotel, rechercheHotelsUnifiee } from "@/lib/crm/hotel-providers/desk-mcp";
 import { notifyBoardingPass } from "@/lib/crm/mcp-boarding-pass";
+import { envoyerBilletWhatsapp } from "@/lib/crm/mcp-ticket-whatsapp";
 import { addTravelPiece, notifyTravelPiece, requalifyPiece } from "@/lib/crm/mcp-piece";
 import {
   addAccueilVip,
@@ -187,7 +188,7 @@ import { attachPostedCredit, payerKindFromInput } from "@/lib/crm/attach-credit"
 import { redactPaymentUrlsInText } from "@/lib/crm/payment-url";
 
 /** Plafond = nombre d’outils. Le relever dans le même changement qu’un outil nouveau. */
-export const MCP_TOOL_CAP = 197;
+export const MCP_TOOL_CAP = 198;
 
 async function attachCreditFromRegistry(args: Record<string, unknown>) {
   const id = [args.id, args.mouvement_id].find((value) => typeof value === "string" && value.trim());
@@ -1491,14 +1492,16 @@ export const MCP_TOOLS: ToolDef[] = [
     write: true,
     openWorld: true,
     description:
-      "Envoie un message WhatsApp libre, rédigé par l’agence. Ce n’est pas le modèle d’autorisation « Bonne nouvelle ! Votre autorisation a été validée ». client_id (ou customer_id), ou dossier_id / reference. texte : le message en français. document_id facultatif : une pièce déjà déposée, PDF, JPEG ou PNG. Un passeport ou une carte d’identité est refusé. Sans confirmer, aperçu seulement : le texte qui partirait, la fenêtre de 24 h, le modèle, rien n’est envoyé. confirmer true envoie. Dans la fenêtre de 24 h, le texte part tel quel, avec la pièce s’il y en a une. Hors fenêtre, le modèle UTILITY message_libre_texte, message_libre_document (PDF) ou message_libre_image. Sans modèle approuvé, rien ne part et la raison nomme deposer_modeles_message_libre_whatsapp. Le SID est dans crm_whatsapp_content_sids. Aucun envoi sans confirmer.",
+      "Envoie un message WhatsApp libre, rédigé par l’agence. Ce n’est pas le modèle d’autorisation « Bonne nouvelle ! Votre autorisation a été validée ». client_id (ou customer_id), ou dossier_id / reference. voyageur_id ou compagnon_id : un voyageur du dossier, titulaire, conjoint ou accompagnant. Une pièce du dossier peut partir vers ce voyageur. texte : le message en français. document_id facultatif : une pièce déjà déposée, PDF, JPEG ou PNG. Un passeport ou une carte d’identité est refusé. Sans confirmer, aperçu seulement : le texte qui partirait, la fenêtre de 24 h, le modèle, rien n’est envoyé. confirmer true envoie. Dans la fenêtre de 24 h, le texte part tel quel, avec la pièce s’il y en a une. Hors fenêtre, le modèle UTILITY message_libre_texte, message_libre_document (PDF) ou message_libre_image. Sans modèle approuvé, rien ne part et la raison nomme deposer_modeles_message_libre_whatsapp. Le SID est dans crm_whatsapp_content_sids. Aucun envoi sans confirmer.",
     input: {
-      client_id: z.string().trim().max(80).optional().describe("Client. dossier_id ou reference à la place"),
+      client_id: z.string().trim().max(80).optional().describe("Client, y compris le conjoint jumelé du titulaire. dossier_id ou reference à la place"),
       customer_id: z.string().trim().max(80).optional().describe("Même identifiant que client_id"),
       dossier_id: z.string().trim().max(80).optional().describe("Dossier"),
       reference: z.string().trim().max(80).optional().describe("Référence du dossier, par exemple TB-2026-0124"),
+      voyageur_id: z.string().trim().max(80).optional().describe("Voyageur du dossier. Titulaire, conjoint ou accompagnant"),
+      compagnon_id: z.string().trim().max(80).optional().describe("Accompagnant lié au dossier, si voyageur_id est omis"),
       texte: z.string().trim().max(700).describe("Message en français, rédigé par l’agence"),
-      document_id: z.string().trim().max(80).optional().describe("Pièce déjà déposée. PDF, JPEG ou PNG. Pas un passeport"),
+      document_id: z.string().trim().max(80).optional().describe("Pièce déjà déposée sur le dossier ou la fiche. PDF, JPEG ou PNG. Pas un passeport"),
       confirmer: z.boolean().optional().describe("true pour envoyer. Sans true, aperçu seulement"),
     },
     run: (args) => envoyerMessageLibre(args),
@@ -1535,6 +1538,34 @@ export const MCP_TOOLS: ToolDef[] = [
     },
     run: (args) =>
       runIfConfirmed(args, { action: "notifier_carte_embarquement", document_id: args.document_id }, () => notifyBoardingPass(args)),
+  },
+  {
+    name: "envoyer_billet_whatsapp",
+    write: true,
+    openWorld: true,
+    description:
+      "Envoie les billets de train ou d’avion déjà déposés sur un dossier, avec le modèle WhatsApp approuvé train_billet (HX2d51dda7bff2a15f86787c1defbf59f0). Jamais un message libre. dossier_id ou reference. voyageur_id facultatif : n’importe quel voyageur du dossier (titulaire, conjoint ou accompagnant) ; sinon tous les voyageurs joignables, un envoi par numéro. document_id facultatif : un seul PDF. Le serveur signe le lien du PDF (/api/whatsapp/autorisations/). Sans confirmer, aperçu seulement : rien ne part. confirmer true envoie. Un billet déjà parti vers le même numéro ne repart pas, sauf forcer true. Sans modèle train_billet approuvé, rien ne part. Le SID se lit dans crm_whatsapp_content_sids, puis TWILIO_CONTENT_TRAIN_BILLET. L’ancien SID refusé n’est pas utilisé. L’envoi, y compris l’échec, est au journal. Le téléphone n’est pas renvoyé.",
+    input: {
+      dossier_id: z.string().trim().max(80).optional().describe("Identifiant du dossier"),
+      reference: z.string().trim().max(40).optional().describe("Référence TB-AAAA-NNNN"),
+      voyageur_id: z.string().trim().max(80).optional().describe("Voyageur du dossier. Omis : tous les voyageurs joignables"),
+      document_id: z.string().trim().max(80).optional().describe("Un seul billet PDF. Omis : tous les billets du dossier"),
+      forcer: z.boolean().optional().describe("true pour renvoyer un billet déjà parti vers ce numéro"),
+      confirmer: confirmOpt,
+    },
+    run: (args) =>
+      runIfConfirmed(
+        args,
+        {
+          action: "envoyer_billet_whatsapp",
+          dossier_id: args.dossier_id,
+          reference: args.reference,
+          voyageur_id: args.voyageur_id,
+          document_id: args.document_id,
+          modele: "train_billet",
+        },
+        () => envoyerBilletWhatsapp(args)
+      ),
   },
   {
     name: "creer_dossier",

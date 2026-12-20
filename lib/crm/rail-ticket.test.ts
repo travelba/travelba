@@ -308,7 +308,7 @@ test("l’heure civile +00 n’est pas l’heure UTC : hiver +1, été +2", () =
   );
 });
 
-test("la fenêtre couvre l’heure avant le départ et ignore un train passé ou trop tôt", () => {
+test("la fenêtre couvre les 24 h avant le départ et ignore un train passé ou trop tôt", () => {
   const instant = railDepartureInstant(outbound.startAt, "Europe/Paris") || 0;
   const due = planRailTicketSends({
     now: instant - 56 * 60 * 1000,
@@ -325,7 +325,7 @@ test("la fenêtre couvre l’heure avant le départ et ignore un train passé ou
   assert.notEqual(due[0]?.dedupeKey, due[1]?.dedupeKey);
   assert.equal(
     planRailTicketSends({
-      now: instant - 80 * 60 * 1000,
+      now: instant - 25 * 60 * 60 * 1000,
       bookingVisible: true,
       customerReady: true,
       cards: [outbound],
@@ -345,7 +345,7 @@ test("la fenêtre couvre l’heure avant le départ et ignore un train passé ou
     }).length,
     0
   );
-  assert.ok(RAIL_TICKET_LEAD_MS >= 10 * 60 * 1000);
+  assert.equal(RAIL_TICKET_LEAD_MS, 24 * 60 * 60 * 1000);
 });
 
 test("le retour du même PDF a une autre clé, et un second passage reste la même clé", () => {

@@ -207,13 +207,20 @@ async function insertBookingItem(
   return { id, shown };
 }
 
-/** Les pièces rattachées à la carte suivent Cacher / Montrer. Une pièce d’une autre carte reste. */
+/** Les pièces rattachées à la carte suivent Cacher / Montrer. Une pièce d’une autre carte reste. Un billet reste visible. */
 async function mirrorCardPieces(supabase: SupabaseClient, bookingId: string, itemId: string, visible: boolean) {
-  const { error } = await supabase
+  const { data, error: readError } = await supabase
     .from("crm_booking_documents")
-    .update({ visible_to_client: visible })
+    .select("id, kind, file_name")
     .eq("booking_id", bookingId)
     .eq("booking_item_id", itemId);
+  if (readError) return dbError(readError, 400);
+  const { isTicketDocument } = await import("@/lib/crm/ticket-document-visibility");
+  const ids = ((data || []) as { id: string; kind?: string | null; file_name?: string | null }[])
+    .filter((doc) => visible || !isTicketDocument({ kind: doc.kind, fileName: doc.file_name }))
+    .map((doc) => doc.id);
+  if (!ids.length) return null;
+  const { error } = await supabase.from("crm_booking_documents").update({ visible_to_client: visible }).in("id", ids);
   if (error) return dbError(error, 400);
   return null;
 }

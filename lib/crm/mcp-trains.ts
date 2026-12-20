@@ -342,7 +342,7 @@ export async function enregistrerCommandeTrain(input: Record<string, unknown>) {
         bookingId: row.booking_id,
         itemId: carteId,
         kind: "billet de train",
-        visibleToClient: false,
+        visibleToClient: true,
         file: { name: text(input.nom_fichier) || "billet-train.pdf", type: "application/pdf", size: bytes.length, bytes },
       });
       if ("error" in saved) throw new McpWriteError(saved.error);

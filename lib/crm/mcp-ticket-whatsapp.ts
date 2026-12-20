@@ -1,0 +1,306 @@
+import type { SupabaseClient } from "@supabase/supabase-js";
+import { toAuditRow } from "./audit-events";
+import { pieceEstRetiree } from "./dossier-piece";
+import { freeMessageSignedPath } from "./free-message-link";
+import { greetingGivenName } from "./identity";
+import { toE164 } from "./phone";
+import { isTicketDocument } from "./ticket-document-visibility";
+import {
+  TRAIN_BILLET_NAME,
+  resolveTrainBilletSid,
+  trainBilletContentVariables,
+  trainBilletPreview,
+} from "./train-billet-whatsapp";
+import { sendContentTemplate } from "./whatsapp";
+import { proactiveWhatsappAllowed } from "./whatsapp-concierge";
+import { McpWriteError } from "./mcp-write";
+import { createServiceClient } from "@/lib/supabase/admin";
+import { twinIdsOf } from "./customer-twins";
+import { foldName } from "./person-match";
+
+const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+const SENT = new Set(["sent", "delivered", "read", "queued"]);
+
+export type TicketWhatsappDeps = {
+  resolveSid?: () => Promise<string | null>;
+  send?: (input: {
+    phone: string;
+    contentSid: string;
+    variables: Record<string, string> | null;
+  }) => Promise<{ ok: true; sid: string } | { ok: false; detail?: string; reason?: string }>;
+  sign?: (documentId: string, filename: string) => string | null;
+};
+
+function text(value: unknown, max = 80) {
+  return typeof value === "string" ? value.trim().slice(0, max) : "";
+}
+
+async function bookingOf(admin: SupabaseClient, input: Record<string, unknown>) {
+  const id = text(input.dossier_id, 80);
+  const reference = text(input.reference, 40);
+  if (!id && !reference) throw new McpWriteError("Indiquez le dossier ou la référence.");
+  let query = admin.from("crm_bookings").select("id, reference, customer_id, visible_to_client, status, archived_at");
+  query = id && UUID.test(id) ? query.eq("id", id) : query.eq("reference", reference || id);
+  const { data, error } = await query.maybeSingle();
+  if (error || !data) throw new McpWriteError("Dossier introuvable.");
+  return data as {
+    id: string;
+    reference: string | null;
+    customer_id: string | null;
+    visible_to_client?: boolean | null;
+    status?: string | null;
+    archived_at?: string | null;
+  };
+}
+
+/**
+ * Envoie les billets du dossier avec le modèle train_billet.
+ * Jamais un message libre. Sans confirmer, l’appelant ne doit pas arriver ici.
+ */
+export async function envoyerBilletWhatsapp(
+  input: Record<string, unknown>,
+  admin?: SupabaseClient,
+  deps: TicketWhatsappDeps = {}
+) {
+  const db = admin || createServiceClient();
+  const booking = await bookingOf(db, input);
+  if (booking.archived_at || booking.status === "cancelled") throw new McpWriteError("Dossier annulé ou archivé.");
+  const sid = await (deps.resolveSid ?? resolveTrainBilletSid)();
+  if (!sid) throw new McpWriteError("Le modèle WhatsApp train_billet n’est pas disponible. Rien n’est envoyé.");
+
+  const [{ data: customer }, { data: items }, { data: documents }, { data: travelers }] = await Promise.all([
+    db
+      .from("crm_customers")
+      .select("id, first_name, phone, whatsapp_opt_in_at, whatsapp_opt_out_at")
+      .eq("id", booking.customer_id || "")
+      .maybeSingle(),
+    db
+      .from("crm_booking_items")
+      .select("id, kind, title, start_at, details, lifecycle, visible_to_client")
+      .eq("booking_id", booking.id)
+      .in("kind", ["rail", "flight"]),
+    db
+      .from("crm_booking_documents")
+      .select("id, booking_item_id, kind, file_name, mime_type, extracted")
+      .eq("booking_id", booking.id),
+    db
+      .from("crm_booking_travelers")
+      .select("id, companion_id, is_account_holder, first_name, last_name, whatsapp_travel_updates")
+      .eq("booking_id", booking.id),
+  ]);
+
+  const holder = customer as {
+    id: string;
+    first_name?: string | null;
+    phone?: string | null;
+    whatsapp_opt_in_at?: string | null;
+    whatsapp_opt_out_at?: string | null;
+  } | null;
+  if (!holder) throw new McpWriteError("Client introuvable.");
+
+  const wantedTraveler = text(input.voyageur_id, 80);
+  const wantedDoc = text(input.document_id, 80);
+  const itemRows = ((items || []) as {
+    id: string;
+    kind?: string | null;
+    title?: string | null;
+    start_at?: string | null;
+    details?: Record<string, unknown> | null;
+    lifecycle?: string | null;
+  }[]).filter((row) => row.lifecycle !== "cancelled" && row.lifecycle !== "superseded");
+  const itemById = new Map(itemRows.map((row) => [row.id, row]));
+
+  const docs = ((documents || []) as {
+    id: string;
+    booking_item_id?: string | null;
+    kind?: string | null;
+    file_name?: string | null;
+    mime_type?: string | null;
+    extracted?: unknown;
+  }[]).filter((doc) => {
+    if (pieceEstRetiree(doc.extracted)) return false;
+    if (wantedDoc && doc.id !== wantedDoc) return false;
+    const item = doc.booking_item_id ? itemById.get(doc.booking_item_id) : null;
+    return isTicketDocument({ kind: doc.kind, fileName: doc.file_name, itemKind: item?.kind });
+  });
+  if (!docs.length) throw new McpWriteError("Aucun billet PDF à envoyer sur ce dossier.");
+
+  const companionIds = ((travelers || []) as { companion_id?: string | null }[])
+    .map((row) => row.companion_id)
+    .filter((id): id is string => Boolean(id));
+  const companions = companionIds.length
+    ? (
+        await db.from("crm_travel_companions").select("id, phone, first_name, whatsapp_opt_out_at").in("id", companionIds)
+      ).data || []
+    : [];
+  const companionById = new Map(
+    (companions as { id: string; phone?: string | null; first_name?: string | null; whatsapp_opt_out_at?: string | null }[]).map(
+      (row) => [row.id, row]
+    )
+  );
+  const twinIds = booking.customer_id ? await twinIdsOf(db, booking.customer_id) : [];
+  const twins = twinIds.length
+    ? (
+        await db
+          .from("crm_customers")
+          .select("id, first_name, last_name, phone, whatsapp_opt_in_at, whatsapp_opt_out_at")
+          .in("id", twinIds)
+      ).data || []
+    : [];
+  const twinByName = new Map<string, { phone?: string | null; first_name?: string | null; whatsapp_opt_in_at?: string | null; whatsapp_opt_out_at?: string | null }>();
+  for (const twin of twins as {
+    first_name?: string | null;
+    last_name?: string | null;
+    phone?: string | null;
+    whatsapp_opt_in_at?: string | null;
+    whatsapp_opt_out_at?: string | null;
+  }[]) {
+    const key = `${foldName(twin.first_name)}|${foldName(twin.last_name)}`;
+    if (key !== "|") twinByName.set(key, twin);
+  }
+
+  type Recipient = { travelerId: string | null; phone: string; firstName: string };
+  const recipients: Recipient[] = [];
+  const seen = new Set<string>();
+  const travelerRows = (travelers || []) as {
+    id: string;
+    companion_id?: string | null;
+    is_account_holder?: boolean | null;
+    first_name?: string | null;
+    last_name?: string | null;
+    whatsapp_travel_updates?: boolean | null;
+  }[];
+  if (wantedTraveler && !travelerRows.some((row) => row.id === wantedTraveler)) {
+    throw new McpWriteError("Ce voyageur n’est pas sur ce dossier.");
+  }
+
+  const includeHolder = !wantedTraveler || travelerRows.some((row) => row.id === wantedTraveler && row.is_account_holder);
+  const holderPhone = holder.phone ? toE164(holder.phone, "FR") : null;
+  if (includeHolder && holderPhone && proactiveWhatsappAllowed(holder)) {
+    recipients.push({ travelerId: travelerRows.find((row) => row.is_account_holder)?.id || null, phone: holderPhone, firstName: holder.first_name || "" });
+    seen.add(holderPhone);
+  }
+  for (const traveler of travelerRows) {
+    if (wantedTraveler && traveler.id !== wantedTraveler) continue;
+    if (traveler.is_account_holder || traveler.whatsapp_travel_updates === false) continue;
+    const companion = traveler.companion_id ? companionById.get(traveler.companion_id) : undefined;
+    if (companion?.whatsapp_opt_out_at) continue;
+    let phone = companion?.phone ? toE164(companion.phone, "FR") : null;
+    let firstName = companion?.first_name || traveler.first_name || "";
+    if (!phone) {
+      const twin = twinByName.get(`${foldName(traveler.first_name)}|${foldName(traveler.last_name)}`);
+      if (twin && proactiveWhatsappAllowed(twin)) {
+        phone = twin.phone ? toE164(twin.phone, "FR") : null;
+        firstName = twin.first_name || firstName;
+      }
+    }
+    if (!phone || seen.has(phone)) continue;
+    seen.add(phone);
+    recipients.push({
+      travelerId: traveler.id,
+      phone,
+      firstName,
+    });
+  }
+  if (!recipients.length) throw new McpWriteError("Aucun voyageur joignable par WhatsApp.");
+
+  const send = deps.send ?? sendContentTemplate;
+  const sign = deps.sign ?? ((documentId, filename) => freeMessageSignedPath(documentId, filename));
+  const envois: { document_id: string; voyageur: string; statut: string; sid?: string; raison?: string }[] = [];
+
+  for (const recipient of recipients) {
+    for (const doc of docs) {
+      const item = doc.booking_item_id ? itemById.get(doc.booking_item_id) : itemRows[0];
+      const details = item?.details || {};
+      const label =
+        (typeof details.train_number === "string" && details.train_number) ||
+        (typeof details.flight_number === "string" && details.flight_number) ||
+        item?.title ||
+        "billet";
+      const route = item?.title || "trajet";
+      const when = item?.start_at ? String(item.start_at).slice(0, 16).replace("T", " ") : "départ";
+      const place =
+        (typeof details.seat === "string" && details.seat) ||
+        (typeof details.voiture === "string" && details.voiture) ||
+        "indiqué sur le billet";
+      const filename = (doc.file_name || "billet.pdf").toLowerCase().endsWith(".pdf") ? doc.file_name || "billet.pdf" : "billet.pdf";
+      const mediaPath = sign(doc.id, filename);
+      const variables = mediaPath
+        ? trainBilletContentVariables({
+            firstName: greetingGivenName(recipient.firstName) || recipient.firstName,
+            label: String(label),
+            route: String(route),
+            when,
+            place: String(place),
+            mediaPath,
+          })
+        : null;
+      if (!variables) {
+        envois.push({
+          document_id: doc.id,
+          voyageur: recipient.firstName || "voyageur",
+          statut: "echec",
+          raison: "lien du billet impossible",
+        });
+        continue;
+      }
+      const key = `mcp-train-billet:${booking.id}:${doc.id}:${recipient.phone.replace(/\D/g, "").slice(-12)}`.slice(0, 180);
+      const prior = await db.from("crm_whatsapp_messages").select("id, status").eq("dedupe_key", key).maybeSingle();
+      const priorStatus = (prior.data as { status?: string } | null)?.status || "";
+      if (SENT.has(priorStatus) && input.forcer !== true) {
+        envois.push({ document_id: doc.id, voyageur: recipient.firstName || "voyageur", statut: "deja_envoye" });
+        continue;
+      }
+      const sent = await send({ phone: recipient.phone, contentSid: sid, variables });
+      const preview = trainBilletPreview(variables);
+      await db.from("crm_whatsapp_messages").insert({
+        customer_id: holder.id,
+        booking_id: booking.id,
+        direction: "outbound",
+        template_key: TRAIN_BILLET_NAME,
+        body: preview,
+        twilio_sid: sent.ok ? sent.sid : null,
+        status: sent.ok ? "sent" : "failed",
+        phone: recipient.phone,
+        error: sent.ok ? null : (sent.detail || sent.reason || "echec").slice(0, 160),
+        dedupe_key: key,
+        payload: { document_id: doc.id },
+      });
+      if (!sent.ok) {
+        envois.push({
+          document_id: doc.id,
+          voyageur: recipient.firstName || "voyageur",
+          statut: "echec",
+          raison: sent.detail || sent.reason || "envoi refusé",
+        });
+        continue;
+      }
+      envois.push({
+        document_id: doc.id,
+        voyageur: recipient.firstName || "voyageur",
+        statut: "envoye",
+        sid: sent.sid,
+      });
+    }
+  }
+
+  await db.from("crm_audit_events").insert(
+    toAuditRow({
+      actorKind: "auto",
+      action: "whatsapp_train_billet",
+      bookingId: booking.id,
+      customerId: holder.id,
+      summary: `Billets WhatsApp train_billet · ${envois.filter((row) => row.statut === "envoye").length} envoyé(s)`,
+      detail: { modele: TRAIN_BILLET_NAME, envois: envois.map((row) => ({ document_id: row.document_id, statut: row.statut })) },
+      source: "mcp",
+    })
+  );
+
+  return {
+    dossier_id: booking.id,
+    reference: booking.reference,
+    modele: TRAIN_BILLET_NAME,
+    envoye: envois.some((row) => row.statut === "envoye"),
+    envois,
+  };
+}

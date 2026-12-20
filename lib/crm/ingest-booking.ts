@@ -11,6 +11,7 @@ import {
 import { resolveBillingCustomerId } from "@/lib/crm/company-role";
 import { defaultPayer } from "@/lib/crm/payer";
 import { documentKindFromType, isGenericMime, resolveStoredMime } from "@/lib/crm/file-mime";
+import { documentVisibleOnDeposit } from "@/lib/crm/ticket-document-visibility";
 import {
   copyCrmFile,
   downloadCrmFile,
@@ -277,15 +278,20 @@ async function insertBookingDoc(
   }
 ): Promise<UploadedDoc> {
   const mime = resolveStoredMime(opts.mime, opts.name, opts.storagePath);
+  const kind = documentKindFromType(opts.name, mime) === "pdf" ? "pdf" : "image";
   const { data, error } = await supabase
     .from("crm_booking_documents")
     .insert({
       booking_id: bookingId,
-      kind: documentKindFromType(opts.name, mime) === "pdf" ? "pdf" : "image",
+      kind,
       file_name: opts.name,
       mime_type: mime,
       storage_path: opts.storagePath,
-      visible_to_client: opts.visibleToClient,
+      visible_to_client: documentVisibleOnDeposit({
+        kind,
+        fileName: opts.name,
+        requested: opts.visibleToClient ? true : undefined,
+      }),
     })
     .select("id, file_name")
     .single();

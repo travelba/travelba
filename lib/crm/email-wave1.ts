@@ -86,7 +86,7 @@ export function parseStoredGmailId(stored: string | null | undefined): { mailbox
   return { mailbox, gmailId };
 }
 
-const RESERVATION_KINDS = new Set(["flight", "hotel", "train", "car", "transfer", "activity"]);
+const RESERVATION_KINDS = new Set(["flight", "hotel", "train", "rail", "car", "transfer", "activity", "cruise"]);
 
 export function hasReservationCard(extract: {
   items?: { kind?: string | null; title?: string | null; start_at?: string | null; confirmation_ref?: string | null }[] | null;
@@ -113,7 +113,8 @@ const OPERATIONAL_RULES: { reason: string; pattern: RegExp }[] = [
   },
   {
     reason: "Wifi",
-    pattern: /\bwifi\b|wi-fi|mot de passe (?:du )?wifi/i,
+    pattern:
+      /mot de passe (?:du )?(?:wifi|wi-fi)|(?:wifi|wi-fi) (?:de l['’ ]h[oô]tel|password|mot de passe)|(?:hotel|hôtel).{0,40}(?:wifi|wi-fi)|(?:wifi|wi-fi).{0,40}(?:hotel|hôtel|chambre)/i,
   },
   {
     reason: "Message opérationnel",
@@ -123,7 +124,14 @@ const OPERATIONAL_RULES: { reason: string; pattern: RegExp }[] = [
 ];
 
 const STRONG_BOOKING =
-  /e-?ticket|billet [eé]lectronique|booking reference|confirmation (?:de |d['’])?(?:votre )?(?:r[eé]servation|booking|s[eé]jour)|r[eé]servation confirm[eé]e|\bpnr\b/i;
+  /e-?ticket|billet [eé]lectronique|booking reference|confirmation (?:de |d['’])?(?:votre )?(?:r[eé]servation|booking|s[eé]jour|voyage)|r[eé]servation confirm[eé]e|\bpnr\b|vos billets|sncf voyageurs|monbillet\.sncf/i;
+
+/** Billet, confirmation de transport, wifi à bord : ce n’est pas un mail wifi d’hôtel. */
+export function looksLikeTransportTicket(blob: string) {
+  return /vos billets|confirmation de voyage|monbillet\.sncf|sncf voyageurs|tgv inoui|e-?ticket|billet [eé]lectronique|carte d['’]embarquement|sncf_wifi|wifi\.sncf/i.test(
+    blob
+  );
+}
 
 /** Annulation réelle. Une politique « free cancellation » ne compte pas. */
 export function looksLikeCancellation(blob: string) {
@@ -139,8 +147,9 @@ export function looksLikeCancellation(blob: string) {
 
 /** Newsletter, enregistrement, retard, wifi, message opérationnel. Une réservation ou une annulation reste. */
 export function nonReservationReason(subject: string | null | undefined, text: string | null | undefined) {
-  const blob = `${subject || ""}\n${text || ""}`.slice(0, 6000);
+  const blob = `${subject || ""}\n${text || ""}`.slice(0, 8000);
   if (looksLikeCancellation(blob)) return null;
+  if (looksLikeTransportTicket(blob) || STRONG_BOOKING.test(blob)) return null;
   for (const rule of OPERATIONAL_RULES) {
     if (rule.pattern.test(blob)) return rule.reason;
   }

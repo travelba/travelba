@@ -68,6 +68,7 @@ export const MCP_TOOL_GATES: Record<string, McpToolGate> = {
   notifier_piece: "message_client",
   envoyer_message_libre: "message_client",
   notifier_carte_embarquement: "message_client",
+  envoyer_billet_whatsapp: "message_client",
   creer_dossier: "create_dossiers",
   ajouter_voyageur: "edit_dossiers",
   modifier_voyageur: "edit_dossiers",

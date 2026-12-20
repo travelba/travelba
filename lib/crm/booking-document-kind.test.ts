@@ -69,12 +69,49 @@ test("Confirmation est persistée et renvoyée, pas other", async () => {
   assert.equal("error" in saved, false);
   if ("error" in saved) return;
   assert.equal(inserted[0]?.kind, "confirmation");
+  assert.equal(inserted[0]?.visible_to_client, false);
   assert.equal(saved.document.kind, "confirmation");
   assert.notEqual(saved.document.kind, "other");
   assert.equal(
     documentLabel(piece(String(saved.document.kind), "test-audit.pdf"), []),
     "Confirmation · test-audit.pdf"
   );
+});
+
+test("un billet déposé sans consigne est visible au client", async () => {
+  const inserted: Record<string, unknown>[] = [];
+  const supabase = {
+    from(table: string) {
+      assert.equal(table, "crm_booking_documents");
+      return {
+        insert(row: Record<string, unknown>) {
+          inserted.push(row);
+          return {
+            select() {
+              return { single: async () => ({ data: { id: "doc-2", ...row }, error: null }) };
+            },
+          };
+        },
+      };
+    },
+  };
+  const saved = await attachBookingDocument(supabase as never, {
+    bookingId: BOOKING,
+    kind: "billet",
+    file: { name: "billet-sncf.pdf", type: "application/pdf", size: 8, bytes: Buffer.from("%PDF-1.4") },
+    upload: async () => undefined,
+  });
+  assert.equal("error" in saved, false);
+  assert.equal(inserted[0]?.visible_to_client, true);
+  const hidden = await attachBookingDocument(supabase as never, {
+    bookingId: BOOKING,
+    kind: "billet",
+    visibleToClient: false,
+    file: { name: "billet-sncf.pdf", type: "application/pdf", size: 8, bytes: Buffer.from("%PDF-1.4") },
+    upload: async () => undefined,
+  });
+  assert.equal("error" in hidden, false);
+  assert.equal(inserted[1]?.visible_to_client, false);
 });
 
 test("le formulaire envoie la valeur du type, pas le libellé Confirmation sur other", () => {

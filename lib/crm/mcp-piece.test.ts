@@ -980,7 +980,7 @@ test("adding a boarding pass stores the dossier PDF and does not notify", async 
   assert.equal(writes[0].payload.kind, "carte d'embarquement");
   assert.equal(writes[0].payload.file_name, "carte.pdf");
   assert.equal(writes[0].payload.storage_path, uploads[0].path);
-  assert.equal(writes[0].payload.visible_to_client, false);
+  assert.equal(writes[0].payload.visible_to_client, true);
   assert.equal(result.id, "doc-1");
   assert.equal(result.dossier_id, BOOKING);
   assert.equal(result.type, "carte_embarquement");
@@ -1058,7 +1058,7 @@ test("requalifying a deposited piece keeps the same id on the dossier PDF", asyn
   assert.equal(insert?.payload.booking_id, BOOKING);
   assert.equal(insert?.payload.kind, "carte d'embarquement");
   assert.equal(insert?.payload.storage_path, `customers/${CLIENT}/documents/carte.pdf`);
-  assert.equal(insert?.payload.visible_to_client, false);
+  assert.equal(insert?.payload.visible_to_client, true);
   const removed = writes.find((row) => row.op === "delete" && row.table === "crm_travel_documents");
   assert.deepEqual(removed?.eqs, [
     ["id", DOC],
@@ -1138,7 +1138,7 @@ test("a dossier piece only becomes a boarding pass or other", async () => {
     {
       op: "update",
       table: "crm_booking_documents",
-      payload: { kind: "carte d'embarquement" },
+      payload: { kind: "carte d'embarquement", visible_to_client: true },
       eqs: [
         ["id", DOC],
         ["booking_id", BOOKING],
