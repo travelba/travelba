@@ -13,7 +13,7 @@ import { proactiveWhatsappAllowed } from "./whatsapp-concierge";
 import { McpWriteError } from "./mcp-write";
 import { createServiceClient } from "@/lib/supabase/admin";
 import { twinIdsOf } from "./customer-twins";
-import { foldName } from "./person-match";
+import { givenNamesAlign, spouseTravelsOnBooking, type ShareCompanion, type ShareSpouse, type ShareTraveler } from "./spouse-share";
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const SENT = new Set(["sent", "delivered", "read", "queued"]);
@@ -84,7 +84,7 @@ export async function envoyerBilletWhatsapp(
       .eq("booking_id", booking.id),
     db
       .from("crm_booking_travelers")
-      .select("id, companion_id, is_account_holder, first_name, last_name, whatsapp_travel_updates")
+      .select("id, companion_id, is_account_holder, first_name, last_name, usage_name, birth_date, whatsapp_travel_updates")
       .eq("booking_id", booking.id),
   ]);
 
@@ -131,34 +131,52 @@ export async function envoyerBilletWhatsapp(
     .filter((id): id is string => Boolean(id));
   const companions = companionIds.length
     ? (
-        await db.from("crm_travel_companions").select("id, phone, first_name, last_name, whatsapp_opt_out_at").in("id", companionIds)
+        await db
+          .from("crm_travel_companions")
+          .select("id, customer_id, relationship, phone, first_name, last_name, usage_name, birth_date, whatsapp_opt_out_at")
+          .in("id", companionIds)
       ).data || []
     : [];
-  const companionById = new Map(
-    (companions as { id: string; phone?: string | null; first_name?: string | null; last_name?: string | null; whatsapp_opt_out_at?: string | null }[]).map(
-      (row) => [row.id, row]
-    )
-  );
+  const companionRows = companions as {
+    id: string;
+    customer_id?: string | null;
+    relationship?: string | null;
+    phone?: string | null;
+    first_name?: string | null;
+    last_name?: string | null;
+    usage_name?: string | null;
+    birth_date?: string | null;
+    whatsapp_opt_out_at?: string | null;
+  }[];
+  const companionById = new Map(companionRows.map((row) => [row.id, row]));
+  const shareCompanions: ShareCompanion[] = companionRows.map((row) => ({
+    id: row.id,
+    customerId: row.customer_id || "",
+    relationship: row.relationship,
+    first_name: row.first_name || null,
+    last_name: row.last_name || null,
+    usage_name: row.usage_name,
+    birth_date: row.birth_date,
+  }));
   const twinIds = booking.customer_id ? await twinIdsOf(db, booking.customer_id) : [];
   const twins = twinIds.length
     ? (
         await db
           .from("crm_customers")
-          .select("id, first_name, last_name, phone, whatsapp_opt_in_at, whatsapp_opt_out_at")
+          .select("id, first_name, last_name, usage_name, birth_date, phone, whatsapp_opt_in_at, whatsapp_opt_out_at")
           .in("id", twinIds)
       ).data || []
     : [];
-  const twinByName = new Map<string, { phone?: string | null; first_name?: string | null; whatsapp_opt_in_at?: string | null; whatsapp_opt_out_at?: string | null }>();
-  for (const twin of twins as {
+  const twinRows = twins as {
+    id: string;
     first_name?: string | null;
     last_name?: string | null;
+    usage_name?: string | null;
+    birth_date?: string | null;
     phone?: string | null;
     whatsapp_opt_in_at?: string | null;
     whatsapp_opt_out_at?: string | null;
-  }[]) {
-    const key = `${foldName(twin.first_name)}|${foldName(twin.last_name)}`;
-    if (key !== "|") twinByName.set(key, twin);
-  }
+  }[];
 
   type Recipient = { travelerId: string | null; phone: string; firstName: string };
   const recipients: Recipient[] = [];
@@ -169,8 +187,18 @@ export async function envoyerBilletWhatsapp(
     is_account_holder?: boolean | null;
     first_name?: string | null;
     last_name?: string | null;
+    usage_name?: string | null;
+    birth_date?: string | null;
     whatsapp_travel_updates?: boolean | null;
   }[];
+  const shareTravelers: ShareTraveler[] = travelerRows.map((row) => ({
+    isAccountHolder: row.is_account_holder === true,
+    companionId: row.companion_id,
+    firstName: row.first_name,
+    lastName: row.last_name,
+    usageName: row.usage_name,
+    birthDate: row.birth_date,
+  }));
   if (wantedTraveler && !travelerRows.some((row) => row.id === wantedTraveler)) {
     throw new McpWriteError("Ce voyageur n’est pas sur ce dossier.");
   }
@@ -189,7 +217,26 @@ export async function envoyerBilletWhatsapp(
     let phone = companion?.phone ? toE164(companion.phone, "FR") : null;
     let firstName = companion?.first_name || traveler.first_name || "";
     if (!phone) {
-      const twin = twinByName.get(`${foldName(traveler.first_name)}|${foldName(traveler.last_name)}`);
+      const twin = twinRows.find((row) => {
+        const spouse: ShareSpouse = {
+          id: row.id,
+          first_name: row.first_name || null,
+          last_name: row.last_name || null,
+          usage_name: row.usage_name,
+          birth_date: row.birth_date,
+        };
+        if (
+          !spouseTravelsOnBooking({
+            spouse,
+            travelers: shareTravelers,
+            companions: shareCompanions,
+          })
+        ) {
+          return false;
+        }
+        const partyFirst = companion?.first_name || traveler.first_name;
+        return givenNamesAlign(spouse.first_name, partyFirst);
+      });
       if (twin && proactiveWhatsappAllowed(twin)) {
         phone = twin.phone ? toE164(twin.phone, "FR") : null;
         firstName = twin.first_name || firstName;

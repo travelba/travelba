@@ -179,6 +179,46 @@ test("sans voyageur_id, le titulaire et l’accompagnant reçoivent chacun le bi
   );
 });
 
+test("le billet du conjoint jumelé part même sous le nom de passeport", async () => {
+  const TWIN = "dddddddd-dddd-4ddd-8ddd-dddddddddddd";
+  const crm = fakeAdmin();
+  crm.tables.crm_booking_travelers[1] = {
+    id: TRAVELER,
+    booking_id: BOOKING,
+    companion_id: COMPANION,
+    is_account_holder: false,
+    first_name: "Margot Marion",
+    last_name: "Dessaint",
+    whatsapp_travel_updates: true,
+  };
+  crm.tables.crm_travel_companions[0] = {
+    id: COMPANION,
+    customer_id: HOLDER,
+    phone: null,
+    first_name: "Margot Marion",
+    last_name: "Dessaint",
+    whatsapp_opt_out_at: null,
+  };
+  crm.tables.crm_customers.push({
+    id: TWIN,
+    first_name: "Margot",
+    last_name: "Amar",
+    phone: "+33615294097",
+    whatsapp_opt_in_at: "2026-01-01T00:00:00Z",
+    whatsapp_opt_out_at: null,
+  });
+  crm.tables.crm_customer_twins.push({ customer_a: HOLDER, customer_b: TWIN });
+  const sent = await envoyerBilletWhatsapp(
+    { dossier_id: BOOKING, voyageur_id: TRAVELER, document_id: DOC },
+    crm.admin,
+    crm.deps
+  );
+  assert.equal(sent.envoye, true);
+  assert.equal(crm.sends.length, 1);
+  assert.equal(crm.sends[0].phone, "+33615294097");
+  assert.equal(crm.sends[0].variables?.["1"], "Margot");
+});
+
 test("un voyageur hors dossier est refusé", async () => {
   const crm = fakeAdmin();
   await assert.rejects(

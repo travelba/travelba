@@ -8,6 +8,7 @@ import { stayToday } from "./stay-moment";
 import {
   spouseBookingIsPrivate,
   spouseSharesBooking,
+  spouseTravelsOnBooking,
   type ShareCompanion,
   type ShareTraveler,
 } from "./spouse-share";
@@ -36,6 +37,8 @@ export type ClientDossierTraveler = {
   is_account_holder?: boolean | null;
   first_name?: string | null;
   last_name?: string | null;
+  usage_name?: string | null;
+  birth_date?: string | null;
 };
 
 export type ClassifiedClientDossier = {
@@ -85,7 +88,7 @@ type StoredCompanion = {
 
 const BOOKING_COLUMNS =
   "id, customer_id, reference, title, destination, start_date, end_date, created_at, archived_at, status";
-const TRAVELER_COLUMNS = "booking_id, companion_id, is_account_holder, first_name, last_name";
+const TRAVELER_COLUMNS = "booking_id, companion_id, is_account_holder, first_name, last_name, usage_name, birth_date";
 const COMPANION_COLUMNS = "id, customer_id, relationship, first_name, last_name, usage_name, birth_date";
 
 function personOf(viewer: ClientDossierViewer): PersonIdentity {
@@ -124,7 +127,21 @@ function asShareTraveler(row: ClientDossierTraveler): ShareTraveler {
     companionId: row.companion_id,
     firstName: row.first_name,
     lastName: row.last_name,
+    usageName: row.usage_name,
+    birthDate: row.birth_date,
   };
+}
+
+function viewerTravelsOnTwinBooking(
+  viewer: ClientDossierViewer,
+  travelers: ClientDossierTraveler[],
+  companions: ShareCompanion[]
+) {
+  return spouseTravelsOnBooking({
+    spouse: { id: viewer.id, ...personOf(viewer) },
+    travelers: travelers.map(asShareTraveler),
+    companions,
+  });
 }
 
 /** Prénom + nom de naissance, et prénom + nom d’usage. Lettres seules, pour la recherche. */
@@ -214,7 +231,10 @@ export function classifyClientDossiers(input: {
     const travelers = byBooking.get(booking.id) || [];
     const twin = twins.has(booking.customer_id);
     if (twin && spouseBookingIsPrivate(reference)) continue;
-    if (clientListedAsTraveler(input.viewer, travelers, input.companions)) {
+    if (
+      clientListedAsTraveler(input.viewer, travelers, input.companions) ||
+      (twin && viewerTravelsOnTwinBooking(input.viewer, travelers, input.companions))
+    ) {
       seen.add(booking.id);
       rows.push({ id: booking.id, customerId: booking.customer_id, reference, lien: "voyageur" });
       continue;
