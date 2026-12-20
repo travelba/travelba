@@ -23,6 +23,7 @@ import { cardVisibilityUpdate, detailsForCardVisibility, keptHiddenFromClient } 
 import { applyStayCommit, planDeletedCardDocuments } from "@/lib/crm/stay-commit";
 import { stampRailPassengerSeats } from "@/lib/crm/document-passengers";
 import { parseItemDetails } from "@/lib/crm/ingest-types";
+import { normalizeHotelBreakfastDetails } from "@/lib/crm/hotel-breakfast";
 import { readMb3mActivityOverride, withMb3mActivity } from "@/lib/crm/mb3m-activity";
 import { parseMoney } from "@/lib/crm/money";
 import { applyExpensePricing } from "@/lib/crm/expense-pricing";
@@ -171,6 +172,9 @@ async function insertBookingItem(
   }
   if (kind === "rail" && detailsForInsert && typeof detailsForInsert === "object") {
     detailsForInsert = stampRailPassengerSeats(detailsForInsert as Record<string, unknown>);
+  }
+  if (kind === "hotel" && detailsForInsert && typeof detailsForInsert === "object") {
+    detailsForInsert = normalizeHotelBreakfastDetails(detailsForInsert as Record<string, unknown>);
   }
   const company = await billingCompanyPatch(supabase, bookingId, body.billing_company_id);
   if ("error" in company && company.error) return { error: jsonError(company.error) };
@@ -359,6 +363,9 @@ async function updateBookingItem(
   }
   if (nextKind === "rail" && patch.details && typeof patch.details === "object" && !Array.isArray(patch.details)) {
     patch.details = stampRailPassengerSeats(patch.details as Record<string, unknown>);
+  }
+  if (nextKind === "hotel" && patch.details && typeof patch.details === "object" && !Array.isArray(patch.details)) {
+    patch.details = normalizeHotelBreakfastDetails(patch.details as Record<string, unknown>);
   }
   if (!Object.keys(patch).length) return { error: jsonError("Rien à mettre à jour") };
   const wasHidden =

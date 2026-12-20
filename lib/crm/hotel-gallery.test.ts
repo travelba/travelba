@@ -242,7 +242,8 @@ describe("carte hôtel", () => {
     assert.equal(JSON.stringify(facts).includes("commission"), false);
     assert.equal(facts.find((row) => row.label === "Chambre") && "value" in facts[0], true);
     assert.equal(facts.some((row) => row.label === "Nuits" && "value" in row && row.value === "3 nuits"), true);
-    assert.equal(facts.some((row) => row.label === "Pension"), true);
+    assert.equal(facts.some((row) => row.label === "Pension"), false);
+    assert.equal(facts.some((row) => row.label === "Petit déjeuner" && "value" in row && row.value === "Petit déjeuner inclus"), true);
     const kept = applyHotelPresentation(manual, presentationFromLeHotel(fairmont, ["Deluxe Room"]));
     assert.equal(hotelPhotos(kept)[0]?.url, "https://photos.example/suite.jpg");
   });

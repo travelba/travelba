@@ -9,6 +9,7 @@ import {
 } from "@/lib/crm/bookings";
 import { stampRailPassengerSeats } from "@/lib/crm/document-passengers";
 import { parseItemDetails } from "@/lib/crm/ingest-types";
+import { normalizeHotelBreakfastDetails } from "@/lib/crm/hotel-breakfast";
 import { readMb3mActivityOverride, withMb3mActivity } from "@/lib/crm/mb3m-activity";
 import { applyExpensePricing, hasExpensePricingInput } from "@/lib/crm/expense-pricing";
 import { awaitingExpenseDetails, validatedExpenseDetails } from "@/lib/crm/expense-validation";
@@ -141,6 +142,7 @@ export async function addStaffBookingCard(
   if ("error" in details) return { error: details.error, status: 400 };
   let nextBody = body;
   let nextDetails = expenseDetails ?? details.details;
+  if (kind === "hotel") nextDetails = normalizeHotelBreakfastDetails(nextDetails);
   let nextAmount = amount;
   if (kind === "accueil_vip") {
     const composed = composeAccueilVip(
@@ -314,6 +316,9 @@ export async function patchStaffBookingCard(
   }
   if (row.kind === "rail" && patch.details && typeof patch.details === "object" && !Array.isArray(patch.details)) {
     patch.details = stampRailPassengerSeats(patch.details as Record<string, unknown>);
+  }
+  if (row.kind === "hotel" && patch.details && typeof patch.details === "object" && !Array.isArray(patch.details)) {
+    patch.details = normalizeHotelBreakfastDetails(patch.details as Record<string, unknown>);
   }
   if (!Object.keys(patch).length) return { error: "Rien à mettre à jour", status: 400 };
   const { data, error } = await writeBookingItem(supabase, "update", patch, { id: itemId, bookingId });

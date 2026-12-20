@@ -131,6 +131,7 @@ describe("carte hôtel horizontale", () => {
     // Pastille et libellé du bouton, une seule fois : la nuit suivante n’a pas la photo.
     assert.equal(html.split("6 photos").length - 1, 2);
     assert.match(html, /Maison Horizon/);
+    assert.match(html, /Petit déjeuner non inclus/);
     assert.equal(html.includes("Voir les"), true);
     const other = html.slice(html.indexOf("Maison Horizon"));
     assert.equal(other.includes("photos de Maison Horizon"), false);

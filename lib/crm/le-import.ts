@@ -2,6 +2,7 @@ import type { SupabaseClient } from "@supabase/supabase-js";
 import { BookingIssuesError } from "@/lib/crm/booking-issues";
 import { confirmationRefsAlign } from "@/lib/crm/email-match";
 import { assignLeIncluded, leRoomLabels } from "@/lib/crm/le-included";
+import { normalizeHotelBreakfastDetails } from "@/lib/crm/hotel-breakfast";
 import { leBookingExtract, leItemsForHotelStamp } from "@/lib/crm/little-emperors-match";
 import { cityPlaceKey } from "@/lib/crm/city-names";
 import { expandDistinctHotelCards, joinConfirmationRefs } from "@/lib/crm/item-match";
@@ -256,7 +257,7 @@ export function leImportExtract(
       booking.benefits || [],
       leRoomLabels({ room_types: booking.room_types, rooms: booking.rooms })
     );
-    item.details = details;
+    item.details = normalizeHotelBreakfastDetails(details);
     extract.items = expandDistinctHotelCards(extract.items || []);
   }
   const seen = new Set(

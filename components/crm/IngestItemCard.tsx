@@ -23,6 +23,12 @@ import { Trash2 } from "lucide-react";
 import { reviewHeadline } from "@/lib/crm/review-doubt";
 import { cardPriceError, readCardPriceMode, withCardPriceMode, type CardPriceMode } from "@/lib/crm/card-price";
 import { hotelSupplierFieldValue, hotelSupplierToStore } from "@/lib/crm/hotel-card-supplier";
+import {
+  BREAKFAST_EXCLUDED_LABEL,
+  BREAKFAST_INCLUDED_LABEL,
+  applyHotelBreakfastChoice,
+  resolveHotelBreakfastStatus,
+} from "@/lib/crm/hotel-breakfast";
 
 type ItemDraft = BookingExtract["items"][number];
 
@@ -418,6 +424,21 @@ export function IngestItemCard({
           </Field>
           <Field label="Ville">
             <Text value={d.city || ""} onChange={(v) => onChange(patchDetails(item, "city", v))} />
+          </Field>
+          <Field label="Petit déjeuner">
+            <select
+              className={fieldControlClass}
+              value={resolveHotelBreakfastStatus(item).included ? "inclus" : "non_inclus"}
+              onChange={(event) =>
+                onChange({
+                  ...item,
+                  details: applyHotelBreakfastChoice(item.details || {}, event.target.value === "inclus"),
+                })
+              }
+            >
+              <option value="inclus">{BREAKFAST_INCLUDED_LABEL}</option>
+              <option value="non_inclus">{BREAKFAST_EXCLUDED_LABEL}</option>
+            </select>
           </Field>
           <Field label="Pension (si écrite)">
             <Text value={d.board || ""} onChange={(v) => onChange(patchDetails(item, "board", v))} />
