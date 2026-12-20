@@ -1,5 +1,6 @@
 import { productionOnlySecret } from "./preview-secrets";
 import { trainContentDrafts } from "./train-content";
+import { serviceContentSidStore } from "./whatsapp-content-sid-store";
 
 const CONTENT_URL = "https://content.twilio.com/v1/Content";
 export const TRAIN_TEMPLATE_CATEGORY = "UTILITY";
@@ -170,6 +171,11 @@ export async function ensureTrainTemplates(fetchImpl: typeof fetch = fetch) {
       const after = report.soumis ? await approval(sid, fetchImpl) : before;
       report.statut = after.statut;
       report.motif_refus = after.motif;
+      try {
+        await serviceContentSidStore().write(draft.env, sid, draft.friendlyName);
+      } catch {
+        // Sans table de réglage, l’envoi retombe sur la variable du même nom.
+      }
     } catch (error) {
       report.erreur = quiet(error);
     }

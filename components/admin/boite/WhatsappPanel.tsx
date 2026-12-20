@@ -22,6 +22,7 @@ import {
   type InboxMessage,
 } from "@/lib/crm/whatsapp-inbox";
 import { createServiceClient } from "@/lib/supabase/admin";
+import { fillTicketMediaPaths } from "@/lib/crm/whatsapp-ticket-media";
 
 type RawMessage = {
   id: string;
@@ -39,12 +40,13 @@ type RawMessage = {
   tools?: string[] | null;
   concierge_mark?: string | null;
   transcript?: string | null;
+  payload?: unknown;
 };
 
 const RICH =
-  "id, customer_id, booking_id, direction, body, status, error, template_key, created_at, phone, author_staff_id, media_path, tools, concierge_mark, transcript";
+  "id, customer_id, booking_id, direction, body, status, error, template_key, created_at, phone, author_staff_id, media_path, tools, concierge_mark, transcript, payload";
 const RICH_WITHOUT_TRANSCRIPT =
-  "id, customer_id, booking_id, direction, body, status, error, template_key, created_at, phone, author_staff_id, media_path, tools, concierge_mark";
+  "id, customer_id, booking_id, direction, body, status, error, template_key, created_at, phone, author_staff_id, media_path, tools, concierge_mark, payload";
 const BASE = "id, customer_id, booking_id, direction, body, status, template_key, created_at";
 
 const DRAFT_LABEL: Record<string, string> = {
@@ -65,9 +67,10 @@ export async function WhatsappPanel({ params }: { params: Record<string, SearchP
       ? await admin.from("crm_whatsapp_messages").select(RICH_WITHOUT_TRANSCRIPT).order("created_at", { ascending: false }).limit(500)
       : null;
   const chosen = !full.error ? full : mid && !mid.error ? mid : null;
-  const rows = (
-    chosen ? chosen.data || [] : (await admin.from("crm_whatsapp_messages").select(BASE).order("created_at", { ascending: false }).limit(500)).data || []
-  ) as RawMessage[];
+  const rows = await fillTicketMediaPaths(
+    admin,
+    (chosen ? chosen.data || [] : (await admin.from("crm_whatsapp_messages").select(BASE).order("created_at", { ascending: false }).limit(500)).data || []) as RawMessage[]
+  );
   const customerIds = [...new Set(rows.map((row) => row.customer_id).filter(Boolean))] as string[];
   const bookingIds = [...new Set(rows.map((row) => row.booking_id).filter(Boolean))] as string[];
   const staffIds = [...new Set(rows.map((row) => row.author_staff_id).filter(Boolean))] as string[];

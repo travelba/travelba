@@ -86,7 +86,7 @@ Légende : **couvert** = le geste admin a déjà un outil. **ajouté** = outil d
 | --- | --- |
 | Pièce du coffre client (visa, ETA, passeport, assurance) | `ajouter_piece`, `requalifier_piece`, `notifier_piece` — couvert. Un passeport écrit la délivrance quand elle est fournie ou lue sur le fichier |
 | Carte d’embarquement déjà déposée | `notifier_carte_embarquement` — couvert |
-| Billet de train ou d’avion déjà déposé | `envoyer_billet_whatsapp` — ajouté. Modèle `train_billet` (`HX2d51dda7bff2a15f86787c1defbf59f0`) seulement, jamais un message libre. Sans `confirmer`, aperçu. `voyageur_id` pour n’importe quel voyageur du dossier, sinon tous les numéros joignables |
+| Billet de train ou d’avion déjà déposé | `envoyer_billet_whatsapp` — ajouté. Modèle vouvoyé `billet_voyage` s’il est approuvé, sinon repli `train_billet` (`HX2d51dda7bff2a15f86787c1defbf59f0`). Jamais un message libre. Sans `confirmer`, aperçu. `voyageur_id` pour n’importe quel voyageur du dossier, sinon tous les numéros joignables |
 | Fichier sur le dossier ou sur une carte | `deposer_piece_dossier` — ajouté |
 | Liste des pièces d’un dossier | `lister_pieces_dossier` — ajouté. id, nom, type, taille, date, source, carte, visibilité, mail. Pas de contenu, pas d’URL |
 | Lire une pièce | `lire_piece_dossier` — ajouté. Texte extrait, ou URL signée dix minutes s’il n’y a pas de texte |

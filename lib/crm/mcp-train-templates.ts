@@ -40,7 +40,8 @@ export async function deposerModelesTrainWhatsapp(input: Record<string, unknown>
 
 export function trainTemplateReadiness(modeles: { nom: string; statut: string }[]) {
   const session = new Set(trainContentDrafts().filter((draft) => draft.approuver === false).map((draft) => draft.friendlyName));
-  const approuves = modeles.filter((row) => !session.has(row.nom));
+  const optional = new Set(["billet_voyage"]);
+  const approuves = modeles.filter((row) => !session.has(row.nom) && !optional.has(row.nom));
   const listes = modeles.filter((row) => session.has(row.nom));
   return {
     pret: approuves.length > 0 && approuves.every((row) => row.statut === "approved"),
@@ -60,6 +61,6 @@ export async function statutModelesTrainWhatsapp(input: Record<string, unknown>,
     pret: ready.pret,
     modeles_approuves: ready.modeles_approuves,
     listes_session: ready.listes_session,
-    note: "pret compte les modèles soumis à Meta (train_accroche, train_classe, train_tarif, train_accord, train_modifier, train_billet). Les listes train_horaires_aller_* et train_horaires_retour_* restent en session, elles ne sont pas soumises.",
+    note: "pret compte les modèles soumis à Meta (train_accroche, train_classe, train_tarif, train_accord, train_modifier, train_billet). billet_voyage est le modèle vouvoyé des billets d’avion et de train : tant qu’il n’est pas approuvé, l’envoi reste sur train_billet. Les listes train_horaires_aller_* et train_horaires_retour_* restent en session, elles ne sont pas soumises.",
   };
 }

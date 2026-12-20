@@ -15,6 +15,7 @@ import {
   type InboxThread,
 } from "@/lib/crm/whatsapp-inbox";
 import { isVercelPreview } from "@/lib/crm/preview-secrets";
+import { fillTicketMediaPaths } from "@/lib/crm/whatsapp-ticket-media";
 
 type RawMessage = {
   id: string;
@@ -32,12 +33,13 @@ type RawMessage = {
   tools?: string[] | null;
   concierge_mark?: string | null;
   transcript?: string | null;
+  payload?: unknown;
 };
 
 const RICH =
-  "id, customer_id, booking_id, direction, body, status, error, template_key, created_at, phone, author_staff_id, media_path, tools, concierge_mark, transcript";
+  "id, customer_id, booking_id, direction, body, status, error, template_key, created_at, phone, author_staff_id, media_path, tools, concierge_mark, transcript, payload";
 const RICH_WITHOUT_TRANSCRIPT =
-  "id, customer_id, booking_id, direction, body, status, error, template_key, created_at, phone, author_staff_id, media_path, tools, concierge_mark";
+  "id, customer_id, booking_id, direction, body, status, error, template_key, created_at, phone, author_staff_id, media_path, tools, concierge_mark, payload";
 const BASE = "id, customer_id, booking_id, direction, body, status, template_key, created_at";
 
 export type DockSnapshot = {
@@ -61,7 +63,7 @@ export const loadRecentWhatsappRows = cache(async (): Promise<RawMessage[] | nul
     .select(RICH)
     .order("created_at", { ascending: false })
     .limit(400);
-  if (!full.error) return (full.data || []) as RawMessage[];
+  if (!full.error) return fillTicketMediaPaths(admin, (full.data || []) as RawMessage[]);
   if (!schemaMissesColumn(full.error, "transcript")) return null;
   const mid = await admin
     .from("crm_whatsapp_messages")
@@ -69,7 +71,7 @@ export const loadRecentWhatsappRows = cache(async (): Promise<RawMessage[] | nul
     .order("created_at", { ascending: false })
     .limit(400);
   if (mid.error) return null;
-  return (mid.data || []) as RawMessage[];
+  return fillTicketMediaPaths(admin, (mid.data || []) as RawMessage[]);
 });
 
 export async function loadDockSnapshot(): Promise<DockSnapshot> {
@@ -181,9 +183,9 @@ async function foldRows(admin: ReturnType<typeof createServiceClient>, fil: stri
 }
 
 const THREAD_FULL =
-  "id, direction, body, status, error, created_at, booking_id, template_key, media_path, concierge_mark, transcript, phone";
+  "id, direction, body, status, error, created_at, booking_id, template_key, media_path, concierge_mark, transcript, phone, payload";
 const THREAD_MID =
-  "id, direction, body, status, error, created_at, booking_id, template_key, media_path, concierge_mark, phone";
+  "id, direction, body, status, error, created_at, booking_id, template_key, media_path, concierge_mark, phone, payload";
 const THREAD_BASE = "id, direction, body, status, error, created_at, booking_id";
 
 /** Fil d’un client. Sans la colonne transcript (migration pas encore jouée), le corps et l’audio restent. */
@@ -202,7 +204,7 @@ export async function loadCustomerWhatsappMessages(
     return query;
   };
   const rows = async (result: { error: { message?: string } | null; data: unknown }) => {
-    const list = (result.data || []) as WhatsappThreadMessage[];
+    const list = await fillTicketMediaPaths(supabase, (result.data || []) as WhatsappThreadMessage[]);
     return limit ? list.reverse() : list;
   };
   const full = await run(THREAD_FULL);

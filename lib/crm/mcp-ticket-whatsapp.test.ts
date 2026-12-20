@@ -56,6 +56,7 @@ function fakeAdmin() {
         file_name: "billet-sncf.pdf",
         mime_type: "application/pdf",
         extracted: null,
+        storage_path: "bookings/billet-sncf.pdf",
       },
     ],
     crm_booking_travelers: [
@@ -138,6 +139,7 @@ function fakeAdmin() {
     sends,
     deps: {
       resolveSid: async () => SID,
+      resolveVoyageSid: async () => null,
       sign: (documentId: string, filename: string) => `${documentId}/${filename}`,
       send: async (message: { phone: string; contentSid: string; variables: Record<string, string> | null }) => {
         sends.push(message);
@@ -163,6 +165,8 @@ test("envoyer_billet_whatsapp envoie train_billet au voyageur demandé, pas un m
   assert.equal(crm.sends[0].variables?.["6"], `${DOC}/billet-sncf.pdf`);
   assert.equal(JSON.stringify(sent).includes("+336"), false);
   assert.equal(crm.tables.crm_whatsapp_messages[0]?.template_key, TRAIN_BILLET_NAME);
+  assert.equal(crm.tables.crm_whatsapp_messages[0]?.media_path, "bookings/billet-sncf.pdf");
+  assert.equal(crm.sends[0].variables?.["5"], "12");
 });
 
 test("sans voyageur_id, le titulaire et l’accompagnant reçoivent chacun le billet", async () => {

@@ -54,6 +54,8 @@ import {
 } from "@/lib/crm/whatsapp-inbox";
 import { isHandoffNote } from "@/lib/crm/whatsapp-takeover";
 import { VoiceNote } from "@/components/admin/VoiceNote";
+import { WhatsappAttachment } from "@/components/admin/WhatsappAttachment";
+import { isWhatsappAttachmentPath } from "@/lib/crm/whatsapp-attachment";
 
 export function WhatsappDock({
   threads: initialThreads,
@@ -805,6 +807,9 @@ function ChatPane({
               <div className={`max-w-[90%] rounded-2xl px-2.5 py-1.5 text-xs ${voice ? "w-[min(100%,20rem)]" : ""} ${speaker === "client" ? "bg-white" : speaker === "agency" ? "bg-[#0B192C] text-white" : "bg-[#f7f1e6]"}`}>
                 <p className="text-[10px] uppercase tracking-wide text-[#C5A880]">{speakerLabel(speaker, message.authorName)}{speaker === "robot" ? " · robot" : ""}</p>
                 {voice && message.mediaPath ? <VoiceNote path={message.mediaPath} text={message.body} /> : <p className="whitespace-pre-wrap">{message.body}</p>}
+                {!voice && isWhatsappAttachmentPath(message.mediaPath) && message.mediaPath ? (
+                  <WhatsappAttachment path={message.mediaPath} tone={speaker === "agency" ? "dark" : "light"} />
+                ) : null}
                 <p className="mt-1 text-[10px] opacity-70">{parisStamp(message.createdAt)}{deliveryCaption(message.status, message.error) ? ` · ${deliveryCaption(message.status, message.error)}` : ""}</p>
               </div>
             </article>

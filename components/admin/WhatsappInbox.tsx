@@ -31,6 +31,8 @@ import {
 import { askBrowserAlerts } from "@/lib/crm/browser-alert";
 import { isHandoffNote } from "@/lib/crm/whatsapp-takeover";
 import { VoiceNote } from "@/components/admin/VoiceNote";
+import { WhatsappAttachment } from "@/components/admin/WhatsappAttachment";
+import { isWhatsappAttachmentPath } from "@/lib/crm/whatsapp-attachment";
 
 export type InboxProposal = { id: string; draft: string };
 export type InboxTemplate = { key: string; label: string };
@@ -294,10 +296,8 @@ export function WhatsappInbox({
                   ) : (
                     <p className="whitespace-pre-wrap">{message.body}</p>
                   )}
-                  {!voice && message.mediaPath ? (
-                    <a className="mt-2 block text-xs underline" href={`/api/files?path=${encodeURIComponent(message.mediaPath)}`}>
-                      Pièce jointe
-                    </a>
+                  {!voice && isWhatsappAttachmentPath(message.mediaPath) && message.mediaPath ? (
+                    <WhatsappAttachment path={message.mediaPath} tone={speaker === "agency" ? "dark" : "light"} />
                   ) : null}
                   {message.tools.length ? (
                     <p className="mt-2 text-[10px] uppercase tracking-wide opacity-70">Outils : {message.tools.join(", ")}</p>
