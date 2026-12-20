@@ -7,6 +7,7 @@ import { missingDbColumn } from "@/lib/crm/optional-column";
 import { syncCheckinWithPasses } from "@/lib/crm/online-checkin-db";
 import { BOARDING_PASS_KIND } from "@/lib/crm/boarding-pass-whatsapp";
 import { bookingDocumentKind } from "@/lib/crm/booking-document-kind";
+import { documentVisibleOnDeposit } from "@/lib/crm/ticket-document-visibility";
 import {
   chooseWalletItem,
   isWalletPassName,
@@ -161,7 +162,11 @@ export async function attachBookingDocument(
     file_name: input.file.name,
     mime_type: mime,
     storage_path: path,
-    visible_to_client: wallet ? false : input.visibleToClient === true,
+    visible_to_client: documentVisibleOnDeposit({
+      kind,
+      fileName: input.file.name,
+      requested: input.visibleToClient,
+    }),
     ...(wallet ? { extracted: wallet.extracted } : {}),
   });
   if (error || !data) return { error: dbErrorMessage(error as DbErrorLike, "Pièce non déposée."), status: 400 };

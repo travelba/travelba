@@ -117,6 +117,7 @@ test("le cron du matin envoie le billet au numéro de test, pas à la fiche", as
   };
   const result = await runMorningTrainTickets(admin as never, {
     now: new Date("2027-02-15T07:10:00.000Z"),
+    resolveSid: async () => "HXtest",
     send: async (input) => {
       sentTo.push(input.phone || "");
       assert.notEqual(input.phone, CLIENT);

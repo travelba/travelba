@@ -374,7 +374,7 @@ La coupure est l’horodatage écrit une fois dans `crm_email_sync` (`gmail-wave
 - Un 429 Gmail n’empêche pas `processReceivedEmailIngest` (le parse n’est pas dans le coupe-circuit du cron).
 - Une mention tarifaire (« Penalty No Show », « Fare Rules », « Non Refundable ») n’est pas un passager. « Yuki Endo » le reste.
 - Le rematch s’arrête à 6 tentatives. Si l’agence a retiré la carte, le mail est classé « Carte retirée par l’agence » et ne réécrit plus `suggest`.
-- Newsletter, enregistrement, retard, wifi et message opérationnel sans carte vont dans Boîte › Fournisseurs › **Hors réservation**, hors de À traiter. Une annulation ou une confirmation avec carte n’y entre pas.
+- Newsletter, enregistrement, retard, wifi d’hôtel et message opérationnel sans carte vont dans Boîte › Fournisseurs › **Hors réservation**, hors de À traiter. Une annulation ou une confirmation avec carte n’y entre pas. Un billet SNCF ou un titre de transport qui cite le wifi à bord (`SNCF_WIFI_INOUI`, `wifi.sncf`) n’est pas un mail wifi. Une carte `rail` compte comme une réservation.
 - Une annulation montre **Barrer / annuler cette carte** (`applyCancellationToBooking`, `visibleToClient: false`). Plusieurs cartes : l’agence choisit. Rien n’est annulé tout seul. Aucun dossier n’est créé.
 - `benjamin@` est capté à partir du curseur Gmail courant (premier passage : `captured: 0`). L’identité est `(boîte, gmail_message_id)`. contact@ garde l’identifiant nu. Une réponse d’annulation sans label, arrivée après la coupure, entre aussi.
 - Sur un aller-retour, un segment déjà parti ne bloque pas le segment encore à venir.

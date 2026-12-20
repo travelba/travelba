@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
+import { memoryContentSidStore } from "./whatsapp-content-sid-store";
 import { clearContentApprovalCache, resolveContentSid } from "./twilio-content-sid";
 
 function jsonResponse(body: unknown, status = 200) {
@@ -79,6 +80,24 @@ test("la variante approuvée remplace l’ancien SID", async () => {
       if (value === undefined) delete process.env[key];
       else process.env[key] = value;
     }
+    clearContentApprovalCache();
+  }
+});
+
+test("le réglage en base passe avant la variable d’environnement", async () => {
+  clearContentApprovalCache();
+  const previous = process.env.TWILIO_CONTENT_MESSAGE_LIBRE_DOCUMENT;
+  delete process.env.TWILIO_CONTENT_MESSAGE_LIBRE_DOCUMENT;
+  try {
+    const sid = await resolveContentSid(
+      "TWILIO_CONTENT_MESSAGE_LIBRE_DOCUMENT",
+      async () => new Response("{}", { status: 500 }),
+      memoryContentSidStore({ TWILIO_CONTENT_MESSAGE_LIBRE_DOCUMENT: "HXstoredSid99" })
+    );
+    assert.equal(sid, "HXstoredSid99");
+  } finally {
+    if (previous === undefined) delete process.env.TWILIO_CONTENT_MESSAGE_LIBRE_DOCUMENT;
+    else process.env.TWILIO_CONTENT_MESSAGE_LIBRE_DOCUMENT = previous;
     clearContentApprovalCache();
   }
 });

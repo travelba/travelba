@@ -6,11 +6,11 @@ import { CONCIERGE_SIGNATURE } from "./whatsapp";
 import { BOARDING_PASS_SAMPLE_PATH } from "./boarding-pass-whatsapp";
 
 /**
- * Billet de train envoyé seul, une heure avant le départ.
- * Le PDF reste masqué : cet envoi ne change pas visible_to_client.
- * Fenêtre 75 min : un cron de 10 min ne rate pas le créneau, et un train déjà parti ne part plus.
+ * Billet de train envoyé 24 h avant le départ.
+ * Cet envoi ne change pas visible_to_client.
+ * Un cron de 10 min rattrape le créneau ; un train déjà parti ne part plus.
  */
-export const RAIL_TICKET_LEAD_MS = 75 * 60 * 1000;
+export const RAIL_TICKET_LEAD_MS = 24 * 60 * 60 * 1000;
 export const RAIL_TICKET_TEMPLATE = "billet_train";
 export const RAIL_TICKET_TEMPLATE_ENV = "TWILIO_CONTENT_BILLET_TRAIN";
 
@@ -733,9 +733,15 @@ export function railTicketWhen(startAt: string | null | undefined) {
   return `${day} à ${clock.slice(11, 13)}h${clock.slice(14, 16)}`;
 }
 
-export function railTicketDedupeKey(itemId: string, documentId: string, startAt: string | null | undefined) {
+export function railTicketDedupeKey(
+  itemId: string,
+  documentId: string,
+  startAt: string | null | undefined,
+  phone?: string | null
+) {
   const clock = civilClock(startAt)?.slice(0, 16) || "heure";
-  return `billet-train:${itemId}:${documentId}:${clock}`.slice(0, 180);
+  const handset = (phone || "").replace(/\D/g, "").slice(-12);
+  return `billet-train:${itemId}:${documentId}:${clock}${handset ? `:${handset}` : ""}`.slice(0, 180);
 }
 
 export function railTicketFileName(number: string, date: string) {

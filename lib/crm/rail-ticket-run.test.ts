@@ -180,40 +180,37 @@ function world(patch?: { visible?: boolean; optOut?: boolean; optIn?: string | n
 
 const winter = new Date("2026-12-20T10:50:00.000Z");
 
-test("à H-1 en hiver le PDF part une fois, reste masqué, et ne repart pas", async () => {
+test("à H-1 en hiver le PDF part une fois et ne repart pas", async () => {
   const db = world();
   const sent: string[] = [];
   const first = await runRailTickets(db as unknown as SupabaseClient, {
     now: winter,
     readText: async () => TICKET,
-    resolveSid: async (env) => (env.endsWith("BILLET_TRAIN") ? null : "HXdoc"),
+    resolveTrainSid: async () => "HXtrainbillet",
     sendTemplate: async (input) => {
       sent.push(input.contentSid);
-      assert.match(`${input.variables?.["2"] || ""} ${input.variables?.["3"] || ""}`, /Camille/);
-      assert.match(`${input.variables?.["3"] || ""}`, /6941/);
+      assert.equal(input.variables?.["1"], "Camille");
+      assert.match(`${input.variables?.["2"] || ""}`, /6941/);
+      assert.match(`${input.variables?.["6"] || ""}`, /\.pdf$/);
       return { ok: true, sid: "SM1" };
     },
-    sendSession: async () => ({ ok: false }),
-    signBoarding: () => "token/Billet-train.pdf",
     signFree: () => "token/Billet-train.pdf",
   });
   assert.equal(first.envoyes, 1);
   assert.equal(first.trains[0], "TB-2026-9001 · TGV INOUI 6941");
-  assert.equal(sent[0], "HXdoc");
-  assert.equal(db.tables.crm_booking_documents[0]?.visible_to_client, false);
+  assert.equal(sent[0], "HXtrainbillet");
   assert.equal(db.writes.some((write) => write.table === "crm_booking_documents" || write.table === "crm_booking_items"), false);
   assert.equal(db.tables.crm_whatsapp_messages[0]?.status, "sent");
   assert.match(String(db.tables.crm_whatsapp_messages[0]?.dedupe_key), new RegExp(OUT));
-  assert.equal(db.tables.crm_whatsapp_messages[0]?.template_key, "message_libre_document");
+  assert.equal(db.tables.crm_whatsapp_messages[0]?.template_key, "train_billet");
   const second = await runRailTickets(db as unknown as SupabaseClient, {
     now: winter,
     readText: async () => TICKET,
-    resolveSid: async () => "HXdoc",
+    resolveTrainSid: async () => "HXtrainbillet",
     sendTemplate: async () => {
       throw new Error("second envoi");
     },
     signFree: () => "token/Billet-train.pdf",
-    signBoarding: () => "token/Billet-train.pdf",
   });
   assert.equal(second.deja, 1);
   assert.equal(second.envoyes, 0);
@@ -225,11 +222,10 @@ test("le retour du même PDF part à son heure, un essai n’écrit rien, un opt
     now: new Date("2026-12-27T11:30:00.000Z"),
     dryRun: true,
     readText: async () => TICKET,
-    resolveSid: async () => "HXtrain",
+    resolveTrainSid: async () => "HXtrainbillet",
     sendTemplate: async () => {
       throw new Error("essai");
     },
-    signBoarding: () => "token/Billet.pdf",
     signFree: () => "token/Billet.pdf",
   });
   assert.equal(preview.essai, true);
@@ -240,7 +236,7 @@ test("le retour du même PDF part à son heure, un essai n’écrit rien, un opt
   const skipped = await runRailTickets(hidden as unknown as SupabaseClient, {
     now: winter,
     readText: async () => TICKET,
-    resolveSid: async () => "HXdoc",
+    resolveTrainSid: async () => "HXtrainbillet",
     sendTemplate: async () => ({ ok: true, sid: "SM" }),
     signFree: () => "token/Billet.pdf",
   });
@@ -249,10 +245,58 @@ test("le retour du même PDF part à son heure, un essai n’écrit rien, un opt
   const no = await runRailTickets(opted as unknown as SupabaseClient, {
     now: winter,
     readText: async () => TICKET,
-    resolveSid: async () => "HXdoc",
+    resolveTrainSid: async () => "HXtrainbillet",
     sendTemplate: async () => ({ ok: true, sid: "SM" }),
     signFree: () => "token/Billet.pdf",
   });
   assert.equal(no.envoyes, 0);
   assert.equal(no.ignores > 0, true);
+});
+
+test("le billet part aussi au voyageur qui a son propre numéro, une seule fois par téléphone", async () => {
+  const db = world();
+  db.tables.crm_booking_travelers = [
+    {
+      id: "traveler-2",
+      booking_id: BOOKING,
+      companion_id: "companion-2",
+      is_account_holder: false,
+      first_name: "Margot",
+      whatsapp_travel_updates: true,
+    },
+  ];
+  db.tables.crm_travel_companions = [
+    { id: "companion-2", phone: "+33600000001", first_name: "Margot", whatsapp_opt_out_at: null },
+  ];
+  const phones: string[] = [];
+  const sent = await runRailTickets(db as unknown as SupabaseClient, {
+    now: winter,
+    readText: async () => TICKET,
+    resolveTrainSid: async () => "HXtrainbillet",
+    sendTemplate: async (input) => {
+      phones.push(input.phone);
+      return { ok: true, sid: "SM" };
+    },
+    signFree: () => "token/Billet.pdf",
+  });
+  assert.equal(sent.envoyes, 2);
+  assert.deepEqual(phones.sort(), ["+33600000000", "+33600000001"]);
+});
+
+test("sans modèle, l’abandon est écrit et ne reste pas silencieux", async () => {
+  const db = world();
+  const result = await runRailTickets(db as unknown as SupabaseClient, {
+    now: winter,
+    readText: async () => TICKET,
+    resolveTrainSid: async () => null,
+    sendTemplate: async () => {
+      throw new Error("ne doit pas partir");
+    },
+    signFree: () => "token/Billet.pdf",
+  });
+  assert.equal(result.sans_modele, 1);
+  assert.equal(result.envoyes, 0);
+  assert.equal(db.tables.crm_whatsapp_messages[0]?.status, "failed");
+  assert.equal(db.tables.crm_whatsapp_messages[0]?.error, "modele introuvable");
+  assert.equal(db.tables.crm_audit_events[0]?.action, "whatsapp_billet_abandon");
 });

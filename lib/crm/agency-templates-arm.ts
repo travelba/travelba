@@ -207,7 +207,7 @@ export async function resolveAgencyContentSid(
   } catch {
     /* Le repli est la variable. */
   }
-  return (await resolveContentSid(envName, fetchImpl)) || "";
+  return (await resolveContentSid(envName, fetchImpl, store)) || "";
 }
 
 export async function ensureAgencyTemplates(

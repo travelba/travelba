@@ -15,6 +15,7 @@ import {
   type MailBodySource,
 } from "@/lib/crm/email-attach-files";
 import { insertBookingDocument, placeWalletPass } from "@/lib/crm/booking-document-write";
+import { documentVisibleOnDeposit } from "@/lib/crm/ticket-document-visibility";
 import { syncCheckinWithPasses } from "@/lib/crm/online-checkin-db";
 import { resolveStoredMime } from "@/lib/crm/file-mime";
 import { downloadCrmFile, safeFileName, uploadCrmFile } from "@/lib/crm/files";
@@ -141,6 +142,16 @@ export async function depositEmailAttachments(
       );
   skipped += (linked ? linked.skipped : single?.skipped || []).length;
 
+  const linkedItemIds = [
+    ...new Set((linked ? linked.copies.map((row) => row.itemId) : [bookingItemId || ""]).filter(Boolean)),
+  ];
+  const itemKindById = new Map<string, string>();
+  if (linkedItemIds.length) {
+    const { data: itemRows } = await admin.from("crm_booking_items").select("id, kind").in("id", linkedItemIds);
+    for (const row of (itemRows || []) as { id: string; kind?: string | null }[]) {
+      if (row.kind) itemKindById.set(row.id, row.kind);
+    }
+  }
   let added = 0;
   let boarding = false;
   const placements = linked
@@ -170,7 +181,11 @@ export async function depositEmailAttachments(
       file_name: file.name,
       mime_type: mime,
       storage_path: path,
-      visible_to_client: false,
+      visible_to_client: documentVisibleOnDeposit({
+        kind: wallet?.kind || bookingDocumentKind(file.name, mime),
+        fileName: file.name,
+        itemKind: itemKindById.get((wallet ? wallet.itemId : itemId) || "") || null,
+      }),
       content_sha256: file.sha256,
       email_ingest_id: emailId,
       ...(wallet ? { extracted: wallet.extracted } : {}),

@@ -10,6 +10,7 @@ import { formalitySendJournalSummary } from "@/lib/crm/visa-flow";
 import { reconcileCustomerParty } from "@/lib/crm/reconcile-party";
 import { safeFileName, uploadCrmFile } from "@/lib/crm/files";
 import { insertBookingDocument, placeWalletPass } from "@/lib/crm/booking-document-write";
+import { documentVisibleOnDeposit } from "@/lib/crm/ticket-document-visibility";
 import { BOARDING_PASS_KIND, isBoardingPassFile } from "@/lib/crm/boarding-pass-whatsapp";
 import { isWalletPassName } from "@/lib/crm/pkpass";
 import { syncCheckinWithPasses } from "@/lib/crm/online-checkin-db";
@@ -698,7 +699,7 @@ async function storeBoardingPass(
     file_name: draft.fileName,
     mime_type: mime,
     storage_path: path,
-    visible_to_client: false,
+    visible_to_client: documentVisibleOnDeposit({ kind: BOARDING_PASS_KIND, fileName: draft.fileName }),
     ...(wallet ? { extracted: wallet.extracted } : {}),
   });
   if (error) failDb(error, "Enregistrement impossible.");
@@ -793,9 +794,13 @@ async function requalifyBookingPiece(db: SupabaseClient, doc: BookingPieceRow, t
     throw new McpWriteError("La carte d’embarquement doit être un PDF ou un passe Apple Wallet (.pkpass).");
   }
   if (doc.kind !== kind) {
+    const patch: Record<string, unknown> = { kind };
+    if (kind === BOARDING_PASS_KIND) {
+      patch.visible_to_client = documentVisibleOnDeposit({ kind, fileName: doc.file_name });
+    }
     const { error } = await db
       .from("crm_booking_documents")
-      .update({ kind })
+      .update(patch)
       .eq("id", doc.id)
       .eq("booking_id", doc.booking_id);
     if (error) failDb(error, "Requalification impossible.");
@@ -817,7 +822,7 @@ async function moveTravelPieceToBoardingPass(db: SupabaseClient, doc: TravelPiec
     file_name: doc.file_name,
     mime_type: doc.mime_type || "application/pdf",
     storage_path: doc.storage_path,
-    visible_to_client: false,
+    visible_to_client: documentVisibleOnDeposit({ kind: BOARDING_PASS_KIND, fileName: doc.file_name }),
   });
   if (insertError) failDb(insertError, "Requalification impossible.");
   const { error: deleteError } = await db
