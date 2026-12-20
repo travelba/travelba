@@ -64,6 +64,103 @@ test("un conjoint seul : l’autre ne voit pas le dossier", () => {
   assert.equal(withFriend.reason, "seul");
 });
 
+test("Margot Amar reconnaît Margot Marion Dessaint, nom de passeport différent", () => {
+  const margot: ShareSpouse = {
+    id: SPOUSE,
+    first_name: "Margot",
+    last_name: "Amar",
+  };
+  const companion = {
+    id: "margot-passeport",
+    customerId: OWNER,
+    first_name: "Margot Marion",
+    last_name: "Dessaint",
+    relationship: null,
+    birth_date: "1986-12-03",
+  };
+  const trip = spouseSharesBooking({
+    ownerId: OWNER,
+    spouse: margot,
+    travelers: [
+      traveler({ isAccountHolder: true, firstName: "Benjamin Salomon", lastName: "Amar" }),
+      traveler({ companionId: "margot-passeport", firstName: "Margot Marion", lastName: "Dessaint" }),
+    ],
+    companions: [companion],
+    reference: "TB-2026-0151",
+  });
+  assert.equal(trip.shared, true);
+  assert.equal(trip.reason, "voyageur");
+});
+
+test("nom de jeune fille, prénoms multiples, accents et nom d’usage d’un seul côté", () => {
+  const lea: ShareSpouse = {
+    id: SPOUSE,
+    first_name: "Léa",
+    last_name: "Martin",
+    usage_name: "Cohen",
+  };
+  const maiden = spouseSharesBooking({
+    ownerId: OWNER,
+    spouse: { id: SPOUSE, first_name: "Béatrice", last_name: "Boukris" },
+    travelers: [
+      traveler({ isAccountHolder: true, firstName: "Guy", lastName: "Boukris" }),
+      traveler({ firstName: "Beatrice Jacqueline Michelle", lastName: "Halpern" }),
+    ],
+    companions: [],
+  });
+  assert.equal(maiden.shared, true);
+
+  const compound = spouseSharesBooking({
+    ownerId: OWNER,
+    spouse: { id: SPOUSE, first_name: "Ilana Joane Perle", last_name: "Taieb" },
+    travelers: [
+      traveler({ isAccountHolder: true, firstName: "Elad", lastName: "Taieb" }),
+      traveler({ firstName: "Ilana", lastName: "Taieb" }),
+    ],
+    companions: [],
+  });
+  assert.equal(compound.shared, true);
+
+  const usageOnly = spouseSharesBooking({
+    ownerId: OWNER,
+    spouse: lea,
+    travelers: [
+      traveler({ isAccountHolder: true, firstName: "Hugo", lastName: "Martin" }),
+      traveler({ firstName: "Lea Marie", lastName: "Dupont", usageName: "Cohen" }),
+    ],
+    companions: [],
+  });
+  assert.equal(usageOnly.shared, true);
+});
+
+test("deux voyageurs au même premier prénom, sans identité, restent ambigus", () => {
+  const trip = spouseSharesBooking({
+    ownerId: OWNER,
+    spouse: { id: SPOUSE, first_name: "Margot", last_name: "Amar" },
+    travelers: [
+      traveler({ isAccountHolder: true, firstName: "Benjamin", lastName: "Amar" }),
+      traveler({ firstName: "Margot", lastName: "Dessaint" }),
+      traveler({ firstName: "Margot", lastName: "Bernard" }),
+    ],
+    companions: [],
+  });
+  assert.equal(trip.shared, false);
+  assert.equal(trip.reason, "seul");
+});
+
+test("une date de naissance contradictoire écarte le premier prénom", () => {
+  const trip = spouseSharesBooking({
+    ownerId: OWNER,
+    spouse: { id: SPOUSE, first_name: "Margot", last_name: "Amar", birth_date: "1986-12-03" },
+    travelers: [
+      traveler({ isAccountHolder: true, firstName: "Benjamin", lastName: "Amar" }),
+      traveler({ firstName: "Margot Marion", lastName: "Dessaint", birthDate: "1990-01-01" }),
+    ],
+    companions: [],
+  });
+  assert.equal(trip.shared, false);
+});
+
 test("le couple : les deux voient le dossier", () => {
   const both = see([
     traveler({ isAccountHolder: true, firstName: "Hugo", lastName: "Martin" }),

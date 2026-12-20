@@ -1,4 +1,10 @@
-import { sameRecordedIdentity, type PersonIdentity } from "./person-match";
+import {
+  firstNameOnlyMatches,
+  foldName,
+  nameTokens,
+  sameRecordedIdentity,
+  type PersonIdentity,
+} from "./person-match";
 import { foldLetters } from "./text";
 
 /**
@@ -91,6 +97,56 @@ function travelerParty(traveler: ShareTraveler, companions: Map<string, ShareCom
   };
 }
 
+function birthDay(value: string | null | undefined) {
+  const raw = (value || "").trim();
+  return raw ? raw.slice(0, 10) : "";
+}
+
+function birthDatesConflict(left: string | null | undefined, right: string | null | undefined) {
+  const a = birthDay(left);
+  const b = birthDay(right);
+  return Boolean(a && b && a !== b);
+}
+
+/** Premier prénom, dans un sens ou dans l’autre : « Margot » = « Margot Marion ». */
+export function givenNamesAlign(left: string | null | undefined, right: string | null | undefined) {
+  return firstNameOnlyMatches(left, right) || firstNameOnlyMatches(right, left);
+}
+
+/**
+ * Le conjoint jumelé voyage sur ce dossier.
+ * D’abord l’identité déjà en fiche (prénom et nom de naissance ou d’usage).
+ * Sinon le premier prénom, s’il désigne un seul voyageur non titulaire,
+ * et si les dates de naissance connues des deux côtés ne se contredisent pas.
+ * Un nom de passeport différent (Dessaint / Amar) n’écarte pas ce rapprochement.
+ */
+export function spouseTravelsOnBooking(input: {
+  spouse: ShareSpouse;
+  travelers: ShareTraveler[];
+  companions: ShareCompanion[];
+}): boolean {
+  const byId = new Map(input.companions.map((row) => [row.id, row]));
+  const spouse = personOf(input.spouse);
+  if (!nameTokens(spouse.first_name).length && !foldName(spouse.last_name)) return false;
+  const parties: PersonIdentity[] = [];
+  for (const traveler of input.travelers) {
+    if (traveler.isAccountHolder) continue;
+    parties.push(travelerParty(traveler, byId));
+  }
+  if (
+    parties.some(
+      (party) => sameRecordedIdentity(spouse, party) && !birthDatesConflict(spouse.birth_date, party.birth_date)
+    )
+  ) {
+    return true;
+  }
+  const aligned = parties.filter((party) => {
+    if (birthDatesConflict(spouse.birth_date, party.birth_date)) return false;
+    return givenNamesAlign(spouse.first_name, party.first_name);
+  });
+  return aligned.length === 1;
+}
+
 /** Même personne sur les deux fiches : accompagnant commun, quel que soit le lien. */
 export function commonCompanions(companions: ShareCompanion[], ownerId: string, spouseId: string) {
   const left = companions.filter((row) => row.customerId === ownerId);
@@ -111,14 +167,16 @@ export function spouseSharesBooking(input: {
 }): { shared: boolean; reason: ShareReason } {
   if (spouseBookingIsPrivate(input.reference)) return { shared: false, reason: "exclu" };
   const byId = new Map(input.companions.map((row) => [row.id, row]));
-  const spouse = personOf(input.spouse);
   const common = commonCompanions(input.companions, input.ownerId, input.spouse.id);
-  let spouseTravels = false;
+  const spouseTravels = spouseTravelsOnBooking({
+    spouse: input.spouse,
+    travelers: input.travelers,
+    companions: input.companions,
+  });
   let familyTravels = false;
   for (const traveler of input.travelers) {
     if (traveler.isAccountHolder) continue;
     const party = travelerParty(traveler, byId);
-    if (sameRecordedIdentity(spouse, party)) spouseTravels = true;
     const companion = traveler.companionId ? byId.get(traveler.companionId) : undefined;
     const household = Boolean(
       companion &&

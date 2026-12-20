@@ -138,6 +138,52 @@ test("le conjoint voyageur, l’enfant commun et le nom de naissance entrent une
   assert.equal(lines.find((row) => row.id === "sarah-own")?.titulaire, null);
 });
 
+test("Margot voit le séjour du conjoint même sous son nom de passeport", () => {
+  const MARGOT = "97ac9bfe-4c0c-4a00-943b-04e13619131a";
+  const BENJAMIN = "bdcec465-e287-4cc9-ba22-1a0c99e0ed45";
+  const margot: ClientDossierViewer = {
+    id: MARGOT,
+    first_name: "Margot",
+    last_name: "Amar",
+  };
+  const passport = companion({
+    id: "margot-passport",
+    customerId: BENJAMIN,
+    first_name: "Margot Marion",
+    last_name: "Dessaint",
+    relationship: null,
+    birth_date: "1986-12-03",
+  });
+  const rows = classifyClientDossiers({
+    viewer: margot,
+    twinIds: [BENJAMIN],
+    bookings: [
+      stay("chambery", BENJAMIN, "TB-2026-0151"),
+      stay("deauville", BENJAMIN, "TB-2026-0362"),
+      stay("solo", BENJAMIN, "TB-2026-0145"),
+      stay("ami", BENJAMIN, "TB-2026-0143"),
+      stay("prive", BENJAMIN, SPOUSE_EXCLUDED_BOOKING_REFERENCE),
+    ],
+    travelers: [
+      traveler("chambery", { is_account_holder: true, first_name: "Benjamin Salomon", last_name: "Amar" }),
+      traveler("chambery", { companion_id: "margot-passport", first_name: "Margot Marion", last_name: "Dessaint" }),
+      traveler("chambery", { first_name: "Joseph Meyer Serge David", last_name: "Amar" }),
+      traveler("deauville", { is_account_holder: true, first_name: "Benjamin Salomon", last_name: "Amar" }),
+      traveler("deauville", { companion_id: "margot-passport", first_name: "Margot Marion", last_name: "Dessaint" }),
+      traveler("solo", { is_account_holder: true, first_name: "Benjamin Salomon", last_name: "Amar" }),
+      traveler("ami", { first_name: "Sid Ahmed", last_name: "Badsi" }),
+      traveler("prive", { companion_id: "margot-passport", first_name: "Margot Marion", last_name: "Dessaint" }),
+    ],
+    companions: [passport],
+  });
+  assert.deepEqual(liens(rows), {
+    chambery: "voyageur",
+    deauville: "voyageur",
+  });
+  assert.equal(rows.some((row) => row.id === "solo" || row.id === "ami"), false);
+  assert.equal(rows.some((row) => row.reference === SPOUSE_EXCLUDED_BOOKING_REFERENCE), false);
+});
+
 test("la fiche agence montre ces dossiers sans les donner au grand livre", () => {
   const src = readFileSync(join(root, "app/admin/clients/[id]/page.tsx"), "utf8");
   assert.match(src, /loadClientDossierLinks/);

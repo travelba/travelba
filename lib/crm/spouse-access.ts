@@ -9,6 +9,8 @@ type TravelerRow = {
   is_account_holder: boolean | null;
   first_name: string | null;
   last_name: string | null;
+  usage_name?: string | null;
+  birth_date?: string | null;
 };
 
 type CompanionRow = {
@@ -47,6 +49,8 @@ function asTraveler(row: TravelerRow): ShareTraveler {
     companionId: row.companion_id,
     firstName: row.first_name,
     lastName: row.last_name,
+    usageName: row.usage_name,
+    birthDate: row.birth_date,
   };
 }
 
@@ -105,7 +109,7 @@ export async function sharedTwinBookingIds(admin: SupabaseClient, viewerId: stri
   const [travelerQuery, companionQuery] = await Promise.all([
     admin
       .from("crm_booking_travelers")
-      .select("booking_id, companion_id, is_account_holder, first_name, last_name")
+      .select("booking_id, companion_id, is_account_holder, first_name, last_name, usage_name, birth_date")
       .in("booking_id", bookingIds),
     admin
       .from("crm_travel_companions")
