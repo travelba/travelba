@@ -72,6 +72,16 @@ import { FlightPnrBlock } from "@/components/account/FlightPnrBlock";
 import { BoardingPassActions } from "@/components/account/BoardingPassActions";
 import { cardsForFlight, type ClientBoardingCard } from "@/lib/crm/client-boarding-pass";
 import { HotelFreeCancel } from "@/components/account/HotelFreeCancel";
+import { CopyValue } from "@/components/crm/CopyValue";
+import {
+  carClientFacts,
+  hotelConfirmationRef,
+  hotelReservationLine,
+  mapsSearchHref,
+  transferClientFacts,
+} from "@/lib/crm/card-fields";
+import { fileInlineHref } from "@/lib/crm/file-href";
+import { isTicketDocument } from "@/lib/crm/ticket-document-visibility";
 import type { ClientHotelCancelOffer } from "@/lib/crm/le-cancel-copy";
 import {
   bookingHasFlight,
@@ -90,6 +100,15 @@ import {
   type ServiceOffer,
   type ServiceRefusal,
 } from "@/lib/crm/extras";
+
+function ticketLinkLabel(doc: CrmBookingDocument, travelers: { name: string }[]) {
+  const file = `${doc.file_name || ""} ${doc.kind || ""}`.toLowerCase();
+  for (const person of travelers) {
+    const token = person.name.split(/\s+/).find((part) => part.length > 2);
+    if (token && file.includes(token.toLowerCase())) return `Billet · ${person.name}`;
+  }
+  return travelers.length === 1 ? `Billet · ${travelers[0].name}` : "Billet";
+}
 
 function placeLine(terminal: string, gate: string) {
   const terminalText = terminal.trim();
@@ -198,8 +217,23 @@ function CardBody({
   const endClock = item.kind === "accueil_vip" ? "" : itemClock(item.end_at);
   const occupancy = detailStr(item, "occupancy");
   const special = detailStr(item, "special_requests");
-  const pickupNote = detailStr(item, "pickup_note");
+  const carFacts = item.kind === "car" ? carClientFacts(item) : null;
+  const transferFacts =
+    (item.kind === "transfer" || item.kind === "chauffeur") && item.visible_to_client !== false
+      ? transferClientFacts(item)
+      : null;
+  const pickupNote = transferFacts?.pickupNote || detailStr(item, "pickup_note");
   const transferOpened = item.kind === "transfer" ? transferOpenedLine(item) : "";
+  const hotelReservation = item.kind === "hotel" ? hotelReservationLine(item) : "";
+  const hotelRef = item.kind === "hotel" ? hotelConfirmationRef(item) : "";
+  const cardDocs = documentsForItems(returnLeg ? [item, returnLeg] : [item], docs, stayItems || undefined);
+  const ticketDocs = cardDocs.filter((doc) =>
+    isTicketDocument({ kind: doc.kind, fileName: doc.file_name, itemKind: item.kind })
+  );
+  const voucherDocs =
+    item.kind === "hotel"
+      ? cardDocs.filter((doc) => !isTicketDocument({ kind: doc.kind, fileName: doc.file_name, itemKind: item.kind }))
+      : [];
   const baggage = detailStr(item, "baggage");
   const seat = detailStr(item, "seat");
   const terminal = item.kind === "flight" ? flightTerminal(item) : detailStr(item, "terminal");
@@ -276,7 +310,23 @@ function CardBody({
       ) : null}
       {item.kind === "hotel" ? (
         <>
+          {hotelReservation ? (
+            <p className="flex flex-wrap items-center gap-2 text-xs text-muted">
+              <span>{hotelReservation}</span>
+              {hotelRef ? <CopyValue value={hotelRef} label="Copier" compact ariaLabel={`Copier la référence ${hotelRef}`} /> : null}
+            </p>
+          ) : null}
           <HotelStayFacts item={item} />
+          {voucherDocs[0] ? (
+            <a
+              href={fileInlineHref(voucherDocs[0].storage_path, voucherDocs[0].file_name, partage ? { partage } : undefined)}
+              target="_blank"
+              rel="noopener noreferrer"
+              className="text-xs font-semibold text-[var(--admin-navy)] underline-offset-2 hover:underline"
+            >
+              Voir le voucher
+            </a>
+          ) : null}
           {occupancy ? <p>{occupancy}</p> : null}
           {special ? <p>Demandes : {special}</p> : null}
         </>
@@ -296,16 +346,79 @@ function CardBody({
       {item.kind === "transfer" ? (
         <>
           <p>
-            {[detailStr(item, "pickup"), detailStr(item, "dropoff")].filter(Boolean).join(" → ")}
+            {[transferFacts?.pickup, transferFacts?.dropoff].filter(Boolean).join(" → ")}
           </p>
+          {transferFacts?.meetingPoint ? <p>Rendez-vous : {transferFacts.meetingPoint}</p> : null}
+          {transferFacts?.sign ? <p>Pancarte : {transferFacts.sign}</p> : null}
+          {transferFacts?.flight ? <p>Vol suivi : {transferFacts.flight}</p> : null}
+          {transferFacts?.vehicle ? <p>{transferFacts.vehicle}</p> : null}
+          {transferFacts?.driver ? <p>Chauffeur : {transferFacts.driver}</p> : null}
+          {transferFacts?.holder ? <p>Réservation au nom de {transferFacts.holder}</p> : null}
           {transferOpened ? <p>{transferOpened}</p> : null}
           {pickupNote ? <p>{pickupNote}</p> : null}
+          {transferFacts?.note && transferFacts.note !== pickupNote ? <p>{transferFacts.note}</p> : null}
+          {transferFacts?.phone ? (
+            <a
+              href={`tel:${transferFacts.phone.replace(/\s/g, "")}`}
+              className="text-xs font-semibold text-[var(--admin-navy)] underline-offset-2 hover:underline"
+            >
+              Appeler le chauffeur
+            </a>
+          ) : null}
+          {transferFacts?.followHref ? (
+            <a
+              href={transferFacts.followHref}
+              target="_blank"
+              rel="noopener noreferrer"
+              className="text-xs font-semibold text-[var(--admin-navy)] underline-offset-2 hover:underline"
+            >
+              Suivre le chauffeur
+            </a>
+          ) : null}
+          {transferFacts?.pickup ? (
+            <a
+              href={mapsSearchHref(transferFacts.pickup)}
+              target="_blank"
+              rel="noopener noreferrer"
+              className="text-xs font-semibold text-[var(--admin-navy)] underline-offset-2 hover:underline"
+            >
+              Itinéraire
+            </a>
+          ) : null}
         </>
       ) : null}
-      {item.kind === "car" ? (
-        <p>
-          {[vehicleDisplayName(item), detailStr(item, "driver"), carDetailPlace(item)].filter(Boolean).join(" · ")}
-        </p>
+      {item.kind === "car" && carFacts ? (
+        <>
+          <p>
+            {[vehicleDisplayName(item), carFacts.renter, carFacts.driver, carDetailPlace(item)].filter(Boolean).join(" · ")}
+          </p>
+          {carFacts.pickup ? (
+            <p>
+              Prise en charge : {carFacts.pickup}
+              {itemClock(item.start_at) ? ` · ${itemClock(item.start_at)}` : ""}
+            </p>
+          ) : null}
+          {carFacts.pickupNote ? <p>{carFacts.pickupNote}</p> : null}
+          {carFacts.dropoff ? (
+            <p>
+              Restitution : {carFacts.dropoff}
+              {itemClock(item.end_at) ? ` · ${itemClock(item.end_at)}` : ""}
+            </p>
+          ) : null}
+          {carFacts.dropoffNote ? <p>{carFacts.dropoffNote}</p> : null}
+          {carFacts.driver ? <p>Conducteur : {carFacts.driver}</p> : null}
+          {carFacts.notes ? <p>{carFacts.notes}</p> : null}
+          {carFacts.pickup ? (
+            <a
+              href={mapsSearchHref(carFacts.pickup)}
+              target="_blank"
+              rel="noopener noreferrer"
+              className="text-xs font-semibold text-[var(--admin-navy)] underline-offset-2 hover:underline"
+            >
+              Itinéraire
+            </a>
+          ) : null}
+        </>
       ) : null}
       {item.kind === "activity" || item.kind === "cruise" ? (
         <>
@@ -321,7 +434,7 @@ function CardBody({
           ) : null}
         </>
       ) : null}
-      {item.confirmation_ref && !pnrRowsCoverReference(item, pnrRows) ? (
+      {item.kind !== "hotel" && item.confirmation_ref && !pnrRowsCoverReference(item, pnrRows) ? (
         <p className="text-xs text-muted">Réf. {item.confirmation_ref}</p>
       ) : null}
       {cancelOffer && reference && item.kind === "hotel" ? (
@@ -376,6 +489,7 @@ function CardBody({
         kicker={hotelKicker}
         room={roomShown}
         note={hotelNote}
+        reservation={night && !night.first ? "" : hotelReservation}
         price={price}
         item={withoutHotelRoster(item)}
       >
@@ -452,17 +566,26 @@ function CardBody({
               {returnDuration ? (
                 <p className="break-words text-xs leading-snug text-muted">Retour · {returnDuration}</p>
               ) : null}
+              {baggage ? <p className="break-words text-xs leading-snug text-muted">Bagages {baggage}</p> : null}
             </>
           ) : item.kind === "hotel" ? (
             <>
               {hotelNote ? <p className="truncate text-xs text-muted">{hotelNote}</p> : null}
               {!hotelNote && hotelCity ? <p className="truncate text-xs text-muted">{hotelCity}</p> : null}
+              {hotelReservation && (!night || night.first) ? (
+                <p className="truncate text-[11px] text-muted">{hotelReservation}</p>
+              ) : null}
               {compactHotel || night ? null : (
                 <p className="truncate text-xs text-muted">{hotelStayLabel(item)}</p>
               )}
             </>
           ) : item.kind === "car" ? (
-            carFace?.subtitle ? <p className="truncate text-xs text-muted">{carFace.subtitle}</p> : null
+            <>
+              {carFace?.subtitle ? <p className="truncate text-xs text-muted">{carFace.subtitle}</p> : null}
+              {carFace?.role === "pickup" && carFacts?.pickupNote ? (
+                <p className="truncate text-[11px] text-muted">{carFacts.pickupNote}</p>
+              ) : null}
+            </>
           ) : item.kind === "accueil_vip" ? (
             <p className="break-words text-xs text-muted">
               {[item.supplier, vipLeg?.flight_number, vipPlace, item.confirmation_ref].filter(Boolean).join(" · ")}
@@ -494,6 +617,21 @@ function CardBody({
       {panel}
     </details>
     {footnoteLine}
+    {ticketDocs.length ? (
+      <div className="flex flex-wrap gap-x-3 gap-y-1 border-t border-[#e5e3dc] px-3.5 py-2">
+        {ticketDocs.map((doc) => (
+          <a
+            key={doc.id}
+            href={fileInlineHref(doc.storage_path, doc.file_name, partage ? { partage } : undefined)}
+            target="_blank"
+            rel="noopener noreferrer"
+            className="text-xs font-semibold text-[var(--admin-navy)] underline-offset-2 hover:underline"
+          >
+            {ticketLinkLabel(doc, ticketTravelers)}
+          </a>
+        ))}
+      </div>
+    ) : null}
     {boarding}
     {item.kind === "accueil_vip" && (clientInfo || hotline || providerMail || party) ? (
       <div className="space-y-2 border-t border-[#e5e3dc] px-3.5 py-3">
@@ -555,6 +693,7 @@ export function CarnetItinerary({
   guestLabel = null,
   messagesHref = null,
   cardFootnotes = null,
+  documentsHref = null,
 }: {
   booking: PublicBooking;
   items: CrmBookingItem[];
@@ -583,6 +722,8 @@ export function CarnetItinerary({
   messagesHref?: string | null;
   /** Lignes internes, par carte. Le carnet client ne les passe pas. */
   cardFootnotes?: Record<string, string> | null;
+  /** Ancre vers les documents visibles. Absente s’il n’y a aucune pièce. */
+  documentsHref?: string | null;
   services?: {
     variant: "admin" | "client";
     travelers: CrmBookingTraveler[];
@@ -715,6 +856,14 @@ export function CarnetItinerary({
               <Link href={messagesHref} className="text-sm font-semibold text-[var(--admin-navy)] underline-offset-2 hover:underline">
                 Écrire à l’agence
               </Link>
+            ) : null}
+            {documentsHref ? (
+              <a
+                href={documentsHref}
+                className="text-sm font-semibold text-[var(--admin-navy)] underline-offset-2 hover:underline"
+              >
+                Vos documents
+              </a>
             ) : null}
             {calendarBase ? (
               <AgendaLink href={calendarBase} phone={phones?.stay}>

@@ -107,6 +107,7 @@ export function PublicTripView({
           calendarBase={agenda}
           phones={phones}
           cardFootnotes={cardFootnotes}
+          documentsHref={docs.length ? "#vos-documents" : null}
         />
       </div>
 
@@ -143,6 +144,7 @@ export function PublicTripView({
           showPassports={false}
           attachmentsLabel="Documents du voyage"
           emptyLabel="Aucun document sur ce voyage."
+          sectionId="vos-documents"
         />
       </div>
 

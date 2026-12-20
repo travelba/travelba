@@ -10,6 +10,7 @@ import {
 import { stampRailPassengerSeats } from "@/lib/crm/document-passengers";
 import { parseItemDetails } from "@/lib/crm/ingest-types";
 import { normalizeHotelBreakfastDetails } from "@/lib/crm/hotel-breakfast";
+import { normalizeCardForWrite } from "@/lib/crm/card-fields-write";
 import { readMb3mActivityOverride, withMb3mActivity } from "@/lib/crm/mb3m-activity";
 import { applyExpensePricing, hasExpensePricingInput } from "@/lib/crm/expense-pricing";
 import { awaitingExpenseDetails, validatedExpenseDetails } from "@/lib/crm/expense-validation";
@@ -39,10 +40,21 @@ async function writeBookingItem(
   where?: { id: string; bookingId: string }
 ) {
   const run = (row: Record<string, unknown>) => {
-    if (action === "insert") return supabase.from("crm_booking_items").insert(row).select("*").single();
+    const next = { ...row };
+    if (next.details && typeof next.details === "object" && !Array.isArray(next.details)) {
+      next.details = normalizeCardForWrite(
+        typeof next.kind === "string" ? next.kind : null,
+        next.details as Record<string, unknown>,
+        {
+          confirmation_ref: typeof next.confirmation_ref === "string" ? next.confirmation_ref : null,
+          supplier: typeof next.supplier === "string" ? next.supplier : null,
+        }
+      );
+    }
+    if (action === "insert") return supabase.from("crm_booking_items").insert(next).select("*").single();
     return supabase
       .from("crm_booking_items")
-      .update(row)
+      .update(next)
       .eq("id", where?.id || "")
       .eq("booking_id", where?.bookingId || "")
       .select("*")
@@ -321,6 +333,7 @@ export async function patchStaffBookingCard(
     patch.details = normalizeHotelBreakfastDetails(patch.details as Record<string, unknown>);
   }
   if (!Object.keys(patch).length) return { error: "Rien à mettre à jour", status: 400 };
+  if (!("kind" in patch) && row.kind) patch.kind = row.kind;
   const { data, error } = await writeBookingItem(supabase, "update", patch, { id: itemId, bookingId });
   if (error || !data) return { error: dbErrorMessage(error as DbErrorLike, "Carte non modifiée."), status: 400 };
   if ("start_at" in body || "end_at" in body) {

@@ -47,6 +47,7 @@ import {
 } from "@/lib/crm/ingest-types";
 import { assertStaffIngestPath, ingestBatchPrefix } from "@/lib/crm/ingest-storage";
 import { sortItemsByOrder } from "@/lib/crm/carnet";
+import { normalizeCardForWrite } from "@/lib/crm/card-fields-write";
 import {
   IMPORT_AGENCY_NOTE,
   IMPORT_DOCUMENTS_NOTE,
@@ -386,7 +387,14 @@ async function upsertItemsAndTravelers(
   const consumedReplacements = new Set<string>();
 
   for (const raw of ordered) {
-    const item = raw.kind === "hotel" ? normalizeHotelExtractItem(raw) : raw;
+    const prepared = raw.kind === "hotel" ? normalizeHotelExtractItem(raw) : raw;
+    const item = {
+      ...prepared,
+      details: normalizeCardForWrite(prepared.kind, (prepared.details || {}) as Record<string, unknown>, {
+        confirmation_ref: prepared.confirmation_ref,
+        supplier: prepared.supplier,
+      }),
+    };
     const title = String(item.title || "").trim();
     if (!title) continue;
     // Même hôtel repris sans numéro ni dates : on ne crée pas une seconde carte,

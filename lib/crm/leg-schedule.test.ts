@@ -49,7 +49,7 @@ test("une heure manquante est omise, sans chiffre inventé", () => {
   );
 });
 
-test("l’arrivée le lendemain porte +1, et +2 si deux jours séparent les dates", () => {
+test("l’arrivée le lendemain porte J+1, et J+2 si deux jours séparent les dates", () => {
   assert.equal(
     legScheduleLine({
       kind: "flight",
@@ -57,7 +57,7 @@ test("l’arrivée le lendemain porte +1, et +2 si deux jours séparent les date
       end_at: "2026-12-19T06:40:00",
       details: { from: "CDG", to: "JFK", terminal: "2E", terminal_destination: "4" },
     }),
-    "22h10 CDG T2E → 06h40+1 JFK T4"
+    "22h10 CDG T2E → 06h40 J+1 JFK T4"
   );
   assert.equal(
     legScheduleLine({
@@ -66,7 +66,7 @@ test("l’arrivée le lendemain porte +1, et +2 si deux jours séparent les date
       end_at: "2026-12-20T06:40:00",
       details: { from: "CDG", to: "JFK" },
     }),
-    "22h10 CDG → 06h40+2 JFK"
+    "22h10 CDG → 06h40 J+2 JFK"
   );
   assert.equal(
     legScheduleLine({
@@ -202,7 +202,7 @@ test("le carnet client montre l’horaire du vol et du train, sans prix ni menti
     })
   );
   assert.match(html, /06h15 ORY T4 → 09h35 RAK T1/);
-  assert.match(html, /07h54 Paris Gare de Lyon → 11h41\+1 Lyon Part-Dieu/);
+  assert.match(html, /07h54 Paris Gare de Lyon → 11h41 J\+1 Lyon Part-Dieu/);
   assert.equal(html.includes("Sans prix"), false);
   assert.equal(html.includes("IATA"), false);
   assert.equal(html.includes("APST"), false);

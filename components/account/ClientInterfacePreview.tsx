@@ -448,6 +448,7 @@ function ClientScreen({
                   whatsappHref: modifyHref,
                 }}
                 refusals={refusals}
+                documentsHref={docs.length ? "#vos-documents" : null}
               />
             }
             services={
@@ -538,6 +539,7 @@ function ClientScreen({
               <>
                 <ReservationFiles
                   showPassports={false}
+                  sectionId="vos-documents"
                   attachments={[
                     ...attachmentPreviews(docs, items, booking.reference),
                     ...authorizationAttachmentPreviews(identityDocs, travelers, booking.id, booking.reference),

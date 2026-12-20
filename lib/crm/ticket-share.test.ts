@@ -195,7 +195,8 @@ test("le carnet client montre le même billet sur les deux vols du PNR", () => {
   );
   assert.match(html, /EK 78/);
   assert.match(html, /EK 209/);
-  assert.equal((html.match(/billet-passager\.pdf/g) || []).length, 4);
+  assert.equal((html.match(/billet-passager\.pdf/g) || []).length, 6);
+  assert.equal((html.match(/>Billet</g) || []).length, 2);
 });
 
 test("la couverture lue se pose sans effacer le reste", () => {
