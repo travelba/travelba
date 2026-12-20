@@ -853,6 +853,7 @@ export function BookingEditor({
   const [feeChoice, setFeeChoice] = useMirror(serverFeeChoice);
   const [notesInternal, setNotesInternal] = useMirror(booking.notes_internal || "");
   const [notesClient, setNotesClient] = useMirror(booking.notes_client || "");
+  const [practicalInfo, setPracticalInfo] = useMirror(booking.practical_info || "");
   const datesInverted = Boolean(startDraft && endDraft && endDraft < startDraft);
   const serverPayerPick: PickableCustomer | null = billingCustomer || customer;
   const [payerPick, setPayerPick] = useMirror<PickableCustomer | null>(serverPayerPick);
@@ -876,6 +877,7 @@ export function BookingEditor({
     (!clientSettles && includeInLedger !== serverIncludeInLedger) ||
     notesInternal !== (booking.notes_internal || "") ||
     notesClient !== (booking.notes_client || "") ||
+    practicalInfo !== (booking.practical_info || "") ||
     feeChoice !== serverFeeChoice ||
     stayPriceMode !== serverStayPrice ||
     (stayPriceMode === "forfait" && forfaitAmount !== serverForfait) ||
@@ -2186,6 +2188,22 @@ export function BookingEditor({
                     onChange={(event) => setNotesClient(event.target.value)}
                     rows={2}
                     placeholder="Un mot que le client lira"
+                    className={`${coverField} min-h-16 font-normal`}
+                  />
+                </label>
+                <label className="flex flex-col gap-1.5 text-sm font-semibold text-[var(--admin-navy)]">
+                  <span className="flex flex-wrap items-baseline justify-between gap-2">
+                    Infos pratiques
+                    <span className="text-[10px] font-bold uppercase tracking-[0.14em] text-[var(--admin-gold-dark)]">
+                      Visible sur son séjour
+                    </span>
+                  </span>
+                  <textarea
+                    name="practical_info"
+                    value={practicalInfo}
+                    onChange={(event) => setPracticalInfo(event.target.value)}
+                    rows={3}
+                    placeholder="Navette, consignes d’arrivée, location de skis"
                     className={`${coverField} min-h-16 font-normal`}
                   />
                 </label>

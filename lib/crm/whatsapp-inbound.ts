@@ -1492,6 +1492,26 @@ export function createWhatsappSupabaseStore(admin: SupabaseClient): WhatsappStor
         summary: detail ? `WhatsApp non remis. ${detail}` : "WhatsApp non remis.",
         path: "/api/webhooks/twilio/whatsapp",
       });
+      const full = await admin
+        .from("crm_whatsapp_messages")
+        .select("customer_id, booking_id, template_key, body")
+        .eq("id", row.id)
+        .maybeSingle();
+      const message = full.data as { customer_id?: string | null; booking_id?: string | null; template_key?: string | null; body?: string | null } | null;
+      let email: string | null = null;
+      if (message?.customer_id) {
+        const customer = await admin.from("crm_customers").select("email").eq("id", message.customer_id).maybeSingle();
+        email = typeof customer.data?.email === "string" ? customer.data.email : null;
+      }
+      const { noteWhatsappDeliveryFailure } = await import("./whatsapp-dispatch");
+      await noteWhatsappDeliveryFailure(admin, {
+        bookingId: message?.booking_id || row.booking_id,
+        customerId: message?.customer_id || null,
+        templateKey: message?.template_key || null,
+        body: message?.body || null,
+        email,
+        detail,
+      });
     },
     takePiecePath() {
       const path = lastPiecePath;

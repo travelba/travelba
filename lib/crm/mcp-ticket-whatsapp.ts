@@ -65,7 +65,10 @@ export async function envoyerBilletWhatsapp(
   if (booking.archived_at || booking.status === "cancelled") throw new McpWriteError("Dossier annulé ou archivé.");
   const voyageSid = await (deps.resolveVoyageSid ?? resolveBilletVoyageSid)();
   const sid = voyageSid || (await (deps.resolveSid ?? resolveTrainBilletSid)());
-  if (!sid) throw new McpWriteError("Aucun modèle WhatsApp de billet n’est disponible. Rien n’est envoyé.");
+  const { resolveLot2Sid } = await import("./lot2-whatsapp");
+  const flightH24 = await resolveLot2Sid("vol_depart_h24");
+  const trainH24 = await resolveLot2Sid("train_depart_h24");
+  if (!sid && !flightH24 && !trainH24) throw new McpWriteError("Aucun modèle WhatsApp de billet n’est disponible. Rien n’est envoyé.");
 
   const [{ data: customer }, { data: items }, { data: documents }, { data: travelers }] = await Promise.all([
     db
@@ -75,7 +78,7 @@ export async function envoyerBilletWhatsapp(
       .maybeSingle(),
     db
       .from("crm_booking_items")
-      .select("id, kind, title, start_at, details, lifecycle, visible_to_client")
+      .select("id, kind, title, start_at, end_at, details, lifecycle, visible_to_client")
       .eq("booking_id", booking.id)
       .in("kind", ["rail", "flight"]),
     db
@@ -105,6 +108,7 @@ export async function envoyerBilletWhatsapp(
     kind?: string | null;
     title?: string | null;
     start_at?: string | null;
+    end_at?: string | null;
     details?: Record<string, unknown> | null;
     lifecycle?: string | null;
   }[]).filter((row) => row.lifecycle !== "cancelled" && row.lifecycle !== "superseded");
@@ -299,18 +303,54 @@ export async function envoyerBilletWhatsapp(
       });
       const filename = (doc.file_name || "billet.pdf").toLowerCase().endsWith(".pdf") ? doc.file_name || "billet.pdf" : "billet.pdf";
       const mediaPath = sign(doc.id, filename);
+      const { lot2Preview, trainDepartH24Variables, volDepartH24Variables } = await import("./lot2-whatsapp");
+      const ends = String(route).split(/\s*(?:→|->)\s*/);
       const planned = mediaPath
-        ? await planTicketWhatsappSend({
-            firstName: greetingGivenName(recipient.firstName) || recipient.firstName,
-            passenger,
-            label: String(label),
-            route: String(route),
-            when,
-            fallbackPlace: place,
-            mediaPath,
-            resolveVoyageSid: async () => voyageSid,
-            resolveTrainSid: async () => (voyageSid ? null : sid),
-          })
+        ? flight && flightH24
+          ? (() => {
+              const variables = volDepartH24Variables({
+                firstName: recipient.firstName,
+                flight: String(rawLabel),
+                departClock: when,
+                departPlace: ends[0] || String(route),
+                arrivePlace: ends[1] || "",
+                arriveClock: item?.end_at ? String(item.end_at).slice(11, 16).replace(":", "h") : "",
+                reference: typeof details.pnr === "string" ? details.pnr : "",
+                mediaPath,
+              });
+              return variables
+                ? { templateKey: "vol_depart_h24", contentSid: flightH24, variables, preview: lot2Preview("vol_depart_h24", variables) || "" }
+                : null;
+            })()
+          : !flight && trainH24
+            ? (() => {
+                const variables = trainDepartH24Variables({
+                  firstName: recipient.firstName,
+                  train: String(rawLabel),
+                  departClock: when,
+                  departStation: ends[0] || String(route),
+                  arriveStation: ends[1] || "",
+                  arriveClock: item?.end_at ? String(item.end_at).slice(11, 16).replace(":", "h") : "",
+                  reference: typeof details.pnr === "string" ? details.pnr : "",
+                  mediaPath,
+                });
+                return variables
+                  ? { templateKey: "train_depart_h24", contentSid: trainH24, variables, preview: lot2Preview("train_depart_h24", variables) || "" }
+                  : null;
+              })()
+            : flight
+              ? null
+              : await planTicketWhatsappSend({
+                  firstName: greetingGivenName(recipient.firstName) || recipient.firstName,
+                  passenger,
+                  label: String(label),
+                  route: String(route),
+                  when,
+                  fallbackPlace: place,
+                  mediaPath,
+                  resolveVoyageSid: async () => null,
+                  resolveTrainSid: async () => sid,
+                })
         : null;
       if (!planned) {
         envois.push({

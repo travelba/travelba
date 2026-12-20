@@ -25,6 +25,7 @@ const row: CrmBooking = {
   cover_image_path: "bookings/b-1/cover.webp",
   cover_credit: null,
   notes_client: "Bon voyage",
+  practical_info: null,
   notes_internal: "Marge 12 %",
   visible_to_client: true,
   prices_visible: false,

@@ -1003,6 +1003,7 @@ export const MCP_TOOLS: ToolDef[] = [
       id: z.string().trim().optional().describe("Identifiant du dossier"),
       reference: z.string().trim().max(80).optional().describe("Référence du dossier"),
       notes_client: z.string().max(5000).optional().describe("Note visible par le client"),
+      infos_pratiques: z.string().max(4000).optional().describe("Infos pratiques sur place, visibles au client"),
       notes_internes: z.string().max(5000).optional().describe("Note interne à l’agence"),
       date_depart: z.string().max(40).optional().describe("Date de départ, AAAA-MM-JJ, vide pour effacer"),
       date_retour: z.string().max(40).optional().describe("Date de retour, AAAA-MM-JJ, vide pour effacer"),
@@ -1544,7 +1545,7 @@ export const MCP_TOOLS: ToolDef[] = [
     write: true,
     openWorld: true,
     description:
-      "Envoie les billets de train ou d’avion déjà déposés sur un dossier. Le modèle vouvoyé billet_voyage part s’il est approuvé (passager, vol ou train, trajet, départ, PDF). Sinon le repli train_billet (HX2d51dda7bff2a15f86787c1defbf59f0), avec le nom du passager à la place de « billet ». Jamais un message libre. dossier_id ou reference. voyageur_id facultatif : n’importe quel voyageur du dossier (titulaire, conjoint ou accompagnant) ; sinon tous les voyageurs joignables, un envoi par numéro. document_id facultatif : un seul PDF. Le serveur signe le lien du PDF (/api/whatsapp/autorisations/). Sans confirmer, aperçu seulement : rien ne part. confirmer true envoie. Un billet déjà parti vers le même numéro ne repart pas, sauf forcer true. Sans billet_voyage ni train_billet approuvé, rien ne part. Les SID se lisent dans crm_whatsapp_content_sids, puis TWILIO_CONTENT_BILLET_VOYAGE et TWILIO_CONTENT_TRAIN_BILLET. L’ancien SID train_billet refusé n’est pas utilisé. L’envoi, y compris l’échec, est au journal. Le téléphone n’est pas renvoyé.",
+      "Envoie les billets de train ou d’avion déjà déposés sur un dossier. Un vol part avec vol_depart_h24. Un train part avec train_depart_h24, sinon le repli train_billet. Un vol n’emprunte jamais train_billet. Jamais un message libre. dossier_id ou reference. voyageur_id facultatif : n’importe quel voyageur du dossier (titulaire, conjoint ou accompagnant) ; sinon tous les voyageurs joignables, un envoi par numéro. document_id facultatif : un seul PDF. Le serveur signe le lien du PDF (/api/whatsapp/autorisations/). Sans confirmer, aperçu seulement : rien ne part. confirmer true envoie. Un billet déjà parti vers le même numéro ne repart pas, sauf forcer true. Sans billet_voyage ni train_billet approuvé, rien ne part. Les SID se lisent dans crm_whatsapp_content_sids, puis TWILIO_CONTENT_BILLET_VOYAGE et TWILIO_CONTENT_TRAIN_BILLET. L’ancien SID train_billet refusé n’est pas utilisé. L’envoi, y compris l’échec, est au journal. Le téléphone n’est pas renvoyé.",
     input: {
       dossier_id: z.string().trim().max(80).optional().describe("Identifiant du dossier"),
       reference: z.string().trim().max(40).optional().describe("Référence TB-AAAA-NNNN"),
@@ -2059,6 +2060,7 @@ export const MCP_TOOLS: ToolDef[] = [
       annulation: z.union([z.string(), z.array(z.string())]).optional().describe("Conditions d’annulation, seulement si elles sont connues"),
       avantages: z.union([z.string(), z.array(z.string())]).optional().describe("Avantages, une ligne ou une liste"),
       notes: z.string().trim().max(2000).optional().describe("Notes de la carte"),
+      precheckin_url: z.string().trim().max(400).optional().describe("Lien https de pré-check-in hôtel, visible au client"),
       reference_le: z
         .string()
         .trim()

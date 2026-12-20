@@ -188,6 +188,8 @@ test("à H-1 en hiver le PDF part une fois et ne repart pas", async () => {
     readText: async () => TICKET,
     resolveTrainSid: async () => "HXtrainbillet",
     resolveVoyageSid: async () => null,
+    resolveFlightH24Sid: async () => null,
+    resolveTrainH24Sid: async () => null,
     sendTemplate: async (input) => {
       sent.push(input.contentSid);
       assert.equal(input.variables?.["1"], "Camille");
@@ -210,6 +212,8 @@ test("à H-1 en hiver le PDF part une fois et ne repart pas", async () => {
     readText: async () => TICKET,
     resolveTrainSid: async () => "HXtrainbillet",
     resolveVoyageSid: async () => null,
+    resolveFlightH24Sid: async () => null,
+    resolveTrainH24Sid: async () => null,
     sendTemplate: async () => {
       throw new Error("second envoi");
     },
@@ -227,6 +231,8 @@ test("le retour du même PDF part à son heure, un essai n’écrit rien, un opt
     readText: async () => TICKET,
     resolveTrainSid: async () => "HXtrainbillet",
     resolveVoyageSid: async () => null,
+    resolveFlightH24Sid: async () => null,
+    resolveTrainH24Sid: async () => null,
     sendTemplate: async () => {
       throw new Error("essai");
     },
@@ -242,6 +248,8 @@ test("le retour du même PDF part à son heure, un essai n’écrit rien, un opt
     readText: async () => TICKET,
     resolveTrainSid: async () => "HXtrainbillet",
     resolveVoyageSid: async () => null,
+    resolveFlightH24Sid: async () => null,
+    resolveTrainH24Sid: async () => null,
     sendTemplate: async () => ({ ok: true, sid: "SM" }),
     signFree: () => "token/Billet.pdf",
   });
@@ -252,6 +260,8 @@ test("le retour du même PDF part à son heure, un essai n’écrit rien, un opt
     readText: async () => TICKET,
     resolveTrainSid: async () => "HXtrainbillet",
     resolveVoyageSid: async () => null,
+    resolveFlightH24Sid: async () => null,
+    resolveTrainH24Sid: async () => null,
     sendTemplate: async () => ({ ok: true, sid: "SM" }),
     signFree: () => "token/Billet.pdf",
   });
@@ -280,6 +290,8 @@ test("le billet part aussi au voyageur qui a son propre numéro, une seule fois 
     readText: async () => TICKET,
     resolveTrainSid: async () => "HXtrainbillet",
     resolveVoyageSid: async () => null,
+    resolveFlightH24Sid: async () => null,
+    resolveTrainH24Sid: async () => null,
     sendTemplate: async (input) => {
       phones.push(input.phone);
       return { ok: true, sid: "SM" };
@@ -297,6 +309,8 @@ test("sans modèle, l’abandon est écrit et ne reste pas silencieux", async ()
     readText: async () => TICKET,
     resolveTrainSid: async () => null,
     resolveVoyageSid: async () => null,
+    resolveFlightH24Sid: async () => null,
+    resolveTrainH24Sid: async () => null,
     sendTemplate: async () => {
       throw new Error("ne doit pas partir");
     },
@@ -309,7 +323,7 @@ test("sans modèle, l’abandon est écrit et ne reste pas silencieux", async ()
   assert.equal(db.tables.crm_audit_events[0]?.action, "whatsapp_billet_abandon");
 });
 
-test("un billet d’avion nomme le passager, enregistre le PDF, et ne dit plus Place : billet", async () => {
+test("un billet d’avion part avec vol_depart_h24, jamais train_billet", async () => {
   const db = world();
   db.tables.crm_booking_items = [
     {
@@ -352,16 +366,66 @@ test("un billet d’avion nomme le passager, enregistre le PDF, et ne dit plus P
     readText: async () => "",
     resolveTrainSid: async () => "HXtrainbillet",
     resolveVoyageSid: async () => null,
+    resolveFlightH24Sid: async () => "HXa9fc38ddec3ea9a24b6be20afa0bbd2d",
+    resolveTrainH24Sid: async () => null,
     sendTemplate: async (input) => {
-      bodies.push(String(input.variables?.["5"] || ""));
-      assert.equal(input.variables?.["2"], "vol 8087");
+      bodies.push(String(input.contentSid));
+      assert.equal(input.variables?.["2"], "8087");
+      assert.equal(input.variables?.["8"], "token/Billet-avion.pdf");
+      assert.equal(input.variables?.["4"]?.includes("SGN"), true);
       return { ok: true, sid: "SM-vol" };
     },
     signFree: () => "token/Billet-avion.pdf",
   });
   assert.equal(sent.envoyes, 1);
-  assert.equal(bodies[0], "Camille Martin");
+  assert.equal(bodies[0], "HXa9fc38ddec3ea9a24b6be20afa0bbd2d");
+  assert.equal(db.tables.crm_whatsapp_messages[0]?.template_key, "vol_depart_h24");
   assert.equal(db.tables.crm_whatsapp_messages[0]?.media_path, "bookings/Billet_VN_Camille_Martin.pdf");
-  assert.match(String(db.tables.crm_whatsapp_messages[0]?.body), /Place : Camille Martin/);
   assert.doesNotMatch(String(db.tables.crm_whatsapp_messages[0]?.body), /Place : billet/);
+  assert.doesNotMatch(String(db.tables.crm_whatsapp_messages[0]?.template_key), /train_billet/);
+});
+
+test("sans vol_depart_h24, un vol n’emprunte pas train_billet", async () => {
+  const db = world();
+  db.tables.crm_booking_items = [
+    {
+      id: OUT,
+      booking_id: BOOKING,
+      kind: "flight",
+      title: "Hô Chi Minh → Con Dao",
+      supplier: "Vietnam Airlines",
+      start_at: "2026-12-21 15:10:00+00",
+      visible_to_client: true,
+      lifecycle: "active",
+      details: { flight_number: "8087", from: "SGN", to: "VCS", departure_timezone: "Asia/Ho_Chi_Minh" },
+    },
+  ];
+  db.tables.crm_booking_documents = [
+    {
+      id: DOC,
+      booking_id: BOOKING,
+      booking_item_id: OUT,
+      kind: "billet",
+      file_name: "Billet_VN.pdf",
+      mime_type: "application/pdf",
+      storage_path: "bookings/Billet_VN.pdf",
+      visible_to_client: true,
+      extracted: null,
+    },
+  ];
+  const sent = await runRailTickets(db as unknown as SupabaseClient, {
+    now: new Date("2026-12-21T01:20:00.000Z"),
+    readText: async () => "",
+    resolveTrainSid: async () => "HXtrainbillet",
+    resolveVoyageSid: async () => "HXbilletvoyage",
+    resolveFlightH24Sid: async () => null,
+    resolveTrainH24Sid: async () => null,
+    sendTemplate: async () => {
+      throw new Error("train_billet ne doit pas partir pour un vol");
+    },
+    signFree: () => "token/Billet-avion.pdf",
+  });
+  assert.equal(sent.envoyes, 0);
+  assert.equal(sent.sans_modele, 1);
+  assert.equal(db.tables.crm_whatsapp_messages[0]?.template_key, "vol_depart_h24");
 });

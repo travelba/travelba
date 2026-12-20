@@ -44,6 +44,7 @@ import {
   type TravelDocType,
 } from "./types";
 import { clientVisaStepCopy, clientVisaStepNote, type ClientVisaStep } from "./visa-flow";
+import { flightLiveBrief } from "./flight-live-badge";
 import { authorizationDisplayName } from "./visa-fr";
 import { stayCoverUrl, whatsappTypeImageUrl, type WhatsappImageKind } from "./concierge-notices";
 import { packBubbles, conciergeOpening, type BubbleHistory } from "../concierge/bubbles";
@@ -170,6 +171,7 @@ export type ConciergeStay = {
   totalAmount: number | null;
   currency: string;
   notesClient: string | null;
+  practicalInfo?: string | null;
   cover: ConciergeCover | null;
   /** Code /v/CODE : la photo du séjour ne s’envoie qu’avec lui. */
   shareCode: string | null;
@@ -246,6 +248,7 @@ type RawBooking = Pick<
   prices_visible?: boolean | null;
   notes_client?: string | null;
   notes_internal?: string | null;
+  practical_info?: string | null;
   share_code?: string | null;
 };
 
@@ -458,6 +461,8 @@ function itemLines(item: RawItem, prices: boolean): ConciergeItem {
     const when = [weekday, date ? frenchLongDate(date) : "", clock ? `à ${clock}` : ""].filter(Boolean).join(" ");
     const head = [flightNumber, when, terminal ? `terminal ${terminal}` : ""].filter(Boolean).join(", ");
     if (head) lines.push(head);
+    const live = flightLiveBrief(card);
+    if (live) lines.push(live);
     else if (item.title?.trim()) lines.push(item.title.trim());
   } else {
     const title = item.title?.trim();
@@ -613,6 +618,7 @@ export function buildConciergeDossier(input: {
         prices && Number.isFinite(Number(booking.total_amount)) ? Number(booking.total_amount) : null,
       currency: booking.currency || "EUR",
       notesClient: scrubClientText(shownClientNote(booking.notes_client) || "") || null,
+      practicalInfo: scrubClientText(shownClientNote(booking.practical_info) || "") || null,
       cover: publishedCover({
         ...booking,
         title: face.title,
@@ -1244,6 +1250,7 @@ export function conciergeBrief(dossier: ConciergeDossier, now: Date = new Date()
         `- ${item.label}${item.flightNumber ? ` ${item.flightNumber}` : ""}${when ? `, ${when}` : ""}${item.lines[0] ? `. Au client : ${item.lines[0]}` : ""}${hidden ? `. Ne pas citer : ${hidden}` : ""}${item.terminal ? `. Terminal ${item.terminal}` : ""}`
       );
     }
+    if (stay.practicalInfo) lines.push(`- Infos pratiques : ${stay.practicalInfo}`);
     for (const formality of stay.formalities) lines.push(`- Formalité ${formality.name} : ${formality.copy}`);
     for (const row of (dossier.authorizations || []).filter((item) => item.bookingId === stay.id)) {
       lines.push(`- ${authorizationBriefLine(row)}`);

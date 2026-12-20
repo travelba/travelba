@@ -288,23 +288,30 @@ async function sendApprovedGrant(
     }
   }
 
-  const sent = await sendVisaGrantWhatsapp({
-    phone: input.phone,
-    documentId: grant.documentId,
-    mime: grant.mime,
-    storedName: grant.fileName,
-    firstName: grant.firstName,
-    lastName: grant.lastName,
-    greetingName: input.name,
-    country: grant.country,
-    docType: grant.docType,
-  });
+  const sent = await sendVisaGrantWhatsapp(
+    {
+      phone: input.phone,
+      documentId: grant.documentId,
+      mime: grant.mime,
+      storedName: grant.fileName,
+      firstName: grant.firstName,
+      lastName: grant.lastName,
+      greetingName: input.name,
+      country: grant.country,
+      docType: grant.docType,
+    },
+    { admin }
+  );
   if (sent.ok) {
     await admin
       .from("crm_whatsapp_messages")
       .update({ status: "sent", twilio_sid: sent.sid, error: null, template_key: sent.template, body: sent.body })
       .eq("id", rowId);
     await copyAuthorizationSpouses(admin, input, sent.body || preview, input.phone);
+    return { ok: true };
+  }
+  if (sent.error === "deferred") {
+    await admin.from("crm_whatsapp_messages").update({ status: "queued", error: "hors fenêtre" }).eq("id", rowId);
     return { ok: true };
   }
   await admin.from("crm_whatsapp_messages").update({ status: "failed", error: sent.error }).eq("id", rowId);

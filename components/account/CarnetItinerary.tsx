@@ -28,6 +28,8 @@ import {
   flightTerminal,
   flightWatchBadge,
 } from "@/lib/crm/flight-watch";
+import { flightLiveBadge } from "@/lib/crm/flight-live-badge";
+import { hotelPrecheckinUrl } from "@/lib/crm/practical-info";
 import { ticketTravelerFaces } from "@/lib/crm/document-passengers";
 import { TravelerChips } from "@/components/crm/TravelerChips";
 import {
@@ -204,7 +206,9 @@ function CardBody({
   const seat = detailStr(item, "seat");
   const terminal = item.kind === "flight" ? flightTerminal(item) : detailStr(item, "terminal");
   const gate = item.kind === "flight" ? flightGate(item) : "";
-  const watchLine = item.kind === "flight" ? flightWatchBadge(item, new Date(), checkinStatus) : "";
+  const liveLine = item.kind === "flight" ? flightLiveBadge(item) : "";
+  const watchLine = item.kind === "flight" ? liveLine || flightWatchBadge(item, new Date(), checkinStatus) : "";
+  const precheckin = item.kind === "hotel" ? hotelPrecheckinUrl(item.details) : "";
   const returnWatch =
     returnLeg && item.kind === "flight" ? flightWatchBadge(returnLeg, new Date(), returnCheckinStatus) : "";
   const returnWhere = returnLeg
@@ -279,6 +283,16 @@ function CardBody({
           <HotelStayFacts item={item} />
           {occupancy ? <p>{occupancy}</p> : null}
           {special ? <p>Demandes : {special}</p> : null}
+          {precheckin ? (
+            <a
+              href={precheckin}
+              target="_blank"
+              rel="noopener noreferrer"
+              className="inline-flex text-sm font-semibold text-[var(--admin-navy)] underline-offset-2 hover:underline"
+            >
+              Effectuer le pré-check-in
+            </a>
+          ) : null}
         </>
       ) : null}
       {item.kind === "chauffeur" || item.kind === "greeter" ? (

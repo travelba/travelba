@@ -28,6 +28,7 @@ import { resolveContentSid } from "./twilio-content-sid";
 import { airportPushCopy, boardingPushCopy } from "./push-copy";
 import { sendCustomerPush } from "./push-notices";
 import { sendContentTemplate } from "./whatsapp";
+import { sendGuardedContentTemplate } from "./whatsapp-dispatch";
 import { copyTravelNoticeToSpouses } from "./travel-whatsapp-fanout";
 
 type CardInput = {
@@ -185,11 +186,25 @@ export async function sendBoardingPassWhatsapp(
     const mediaPath = boardingPassSignedPath(row.documentId, row.filename);
     const variables = mediaPath ? boardingPassContentVariables(mediaPath, row.fields) : null;
     if (!variables) return { ok: false, error: "L’adresse du PDF n’a pas pu être signée.", sent };
-    const result = await sendContentTemplate({
+    const result = await sendGuardedContentTemplate({
+      admin: supabase,
       phone: customer.phone,
       contentSid,
       variables,
+      templateKey: template,
+      bookingId: input.bookingId,
+      customerId,
+      dedupeKey: `carte-embarquement:${input.bookingId}:${row.documentId}:${String(customer.phone || "").replace(/\D/g, "").slice(-12)}`,
+      body: row.preview,
+      zone: "Europe/Paris",
     });
+    if (!result.ok && result.reason === "deferred") {
+      return { ok: false, error: "Le message partira à 9 h 00, heure locale.", sent };
+    }
+    if (!result.ok && result.reason === "duplicate") {
+      sent += 1;
+      continue;
+    }
     if (!result.ok) {
       const detail = result.reason === "rejected" ? "WhatsApp a refusé le message." : "WhatsApp n’est pas configuré.";
       return { ok: false, error: sent ? `${sent} carte est partie. ${detail}` : detail, sent };
