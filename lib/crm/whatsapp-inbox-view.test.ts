@@ -117,7 +117,8 @@ test("une note vocale montre le lecteur et la transcription, sans télécharger 
   assert.match(html, /J&#x27;ai adoré la vue|J&#39;ai adoré la vue|J'ai adoré la vue/);
   assert.match(html, /Note vocale \(transcription indisponible\)/);
   assert.match(html, /\/api\/files\?path=customers%2Fclient-1%2Fwhatsapp%2Fnote\.wav/);
-  assert.match(html, /Pièce jointe/);
+  assert.match(html, /piece\.pdf/);
+  assert.match(html, /\/api\/files\?path=customers%2Fclient-1%2Fwhatsapp%2Fpiece\.pdf/);
   assert.equal(html.includes("customers/client-1/whatsapp/note.wav"), false);
   const player = html.slice(html.indexOf("<audio"), html.indexOf("</audio>") + 8);
   assert.match(player, /preload="none"/);

@@ -21,6 +21,7 @@ import {
   trainClasseContentCreateBody,
   trainTarifContentCreateBody,
 } from "./train-whatsapp";
+import { BILLET_VOYAGE_ENV, BILLET_VOYAGE_NAME, billetVoyageContentCreateBody } from "./billet-voyage-whatsapp";
 
 export const TRAIN_BILLET_NAME = "train_billet";
 export const TRAIN_MODIFIER_ENV = "TWILIO_CONTENT_TRAIN_MODIFIER";
@@ -88,5 +89,11 @@ export function trainContentDrafts() {
     { env: TRAIN_ACCORD_ENV, friendlyName: TRAIN_ACCORD_NAME, create: trainAccordContentCreateBody(), approuver: true },
     { env: TRAIN_MODIFIER_ENV, friendlyName: TRAIN_MODIFIER_NAME, create: trainModifierContentCreateBody(), approuver: true },
     { env: TRAIN_BILLET_ENV, friendlyName: TRAIN_BILLET_NAME, create: trainBilletContentCreateBody(), approuver: true },
+    {
+      env: BILLET_VOYAGE_ENV,
+      friendlyName: BILLET_VOYAGE_NAME,
+      create: billetVoyageContentCreateBody(),
+      approuver: true,
+    },
   ];
 }

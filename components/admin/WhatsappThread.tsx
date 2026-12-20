@@ -18,6 +18,7 @@ export type WhatsappThreadMessage = {
   tools?: string[] | null;
   phone?: string | null;
   concierge_mark?: string | null;
+  payload?: unknown;
 };
 
 export type WhatsappThreadRequest = {

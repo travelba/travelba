@@ -1544,7 +1544,7 @@ export const MCP_TOOLS: ToolDef[] = [
     write: true,
     openWorld: true,
     description:
-      "Envoie les billets de train ou d’avion déjà déposés sur un dossier, avec le modèle WhatsApp approuvé train_billet (HX2d51dda7bff2a15f86787c1defbf59f0). Jamais un message libre. dossier_id ou reference. voyageur_id facultatif : n’importe quel voyageur du dossier (titulaire, conjoint ou accompagnant) ; sinon tous les voyageurs joignables, un envoi par numéro. document_id facultatif : un seul PDF. Le serveur signe le lien du PDF (/api/whatsapp/autorisations/). Sans confirmer, aperçu seulement : rien ne part. confirmer true envoie. Un billet déjà parti vers le même numéro ne repart pas, sauf forcer true. Sans modèle train_billet approuvé, rien ne part. Le SID se lit dans crm_whatsapp_content_sids, puis TWILIO_CONTENT_TRAIN_BILLET. L’ancien SID refusé n’est pas utilisé. L’envoi, y compris l’échec, est au journal. Le téléphone n’est pas renvoyé.",
+      "Envoie les billets de train ou d’avion déjà déposés sur un dossier. Le modèle vouvoyé billet_voyage part s’il est approuvé (passager, vol ou train, trajet, départ, PDF). Sinon le repli train_billet (HX2d51dda7bff2a15f86787c1defbf59f0), avec le nom du passager à la place de « billet ». Jamais un message libre. dossier_id ou reference. voyageur_id facultatif : n’importe quel voyageur du dossier (titulaire, conjoint ou accompagnant) ; sinon tous les voyageurs joignables, un envoi par numéro. document_id facultatif : un seul PDF. Le serveur signe le lien du PDF (/api/whatsapp/autorisations/). Sans confirmer, aperçu seulement : rien ne part. confirmer true envoie. Un billet déjà parti vers le même numéro ne repart pas, sauf forcer true. Sans billet_voyage ni train_billet approuvé, rien ne part. Les SID se lisent dans crm_whatsapp_content_sids, puis TWILIO_CONTENT_BILLET_VOYAGE et TWILIO_CONTENT_TRAIN_BILLET. L’ancien SID train_billet refusé n’est pas utilisé. L’envoi, y compris l’échec, est au journal. Le téléphone n’est pas renvoyé.",
     input: {
       dossier_id: z.string().trim().max(80).optional().describe("Identifiant du dossier"),
       reference: z.string().trim().max(40).optional().describe("Référence TB-AAAA-NNNN"),
@@ -1562,7 +1562,7 @@ export const MCP_TOOLS: ToolDef[] = [
           reference: args.reference,
           voyageur_id: args.voyageur_id,
           document_id: args.document_id,
-          modele: "train_billet",
+          modele: "billet_voyage",
         },
         () => envoyerBilletWhatsapp(args)
       ),
@@ -3499,14 +3499,14 @@ export const MCP_TOOLS: ToolDef[] = [
     write: true,
     openWorld: true,
     description:
-      "Dépose chez Twilio les modèles du parcours train. Les listes train_horaires_aller_3 à _9 et train_horaires_retour_3 à _9 ne sont pas soumises à Meta : session de 24 h, titre de ligne = heure de départ, id train:aller:N ou train:retour:N, plus Autres horaires. train_accroche est le modèle approuvé hors fenêtre (bouton Voir les horaires, sans accolade). Puis train_classe, train_tarif, train_accord, train_modifier, train_billet. Un quick-reply dont le titre contient une accolade est recréé. N’envoie aucun WhatsApp. Ne renvoie aucun secret.",
+      "Dépose chez Twilio les modèles du parcours train. Les listes train_horaires_aller_3 à _9 et train_horaires_retour_3 à _9 ne sont pas soumises à Meta : session de 24 h, titre de ligne = heure de départ, id train:aller:N ou train:retour:N, plus Autres horaires. train_accroche est le modèle approuvé hors fenêtre (bouton Voir les horaires, sans accolade). Puis train_classe, train_tarif, train_accord, train_modifier, train_billet, et billet_voyage (vouvoiement, passager, PDF). Un quick-reply dont le titre contient une accolade est recréé. N’envoie aucun WhatsApp. Ne renvoie aucun secret.",
     run: (args) => deposerModelesTrainWhatsapp(args),
   },
   {
     name: "statut_modeles_train_whatsapp",
     openWorld: true,
     description:
-      "Statut d’approbation Meta des modèles WhatsApp train. pret vrai quand les modèles soumis sont approuvés (train_accroche, train_classe, train_tarif, train_accord, train_modifier, train_billet). modeles_approuves les nomme. listes_session nomme train_horaires_aller_* et train_horaires_retour_* : elles restent hors Meta, une liste non soumise ne rend pas pret faux. Lecture seule. N’envoie aucun message.",
+      "Statut d’approbation Meta des modèles WhatsApp train. pret vrai quand les modèles soumis sont approuvés (train_accroche, train_classe, train_tarif, train_accord, train_modifier, train_billet). billet_voyage est listé à part : son absence ne rend pas pret faux, l’envoi des billets reste alors sur train_billet. modeles_approuves les nomme. listes_session nomme train_horaires_aller_* et train_horaires_retour_* : elles restent hors Meta, une liste non soumise ne rend pas pret faux. Lecture seule. N’envoie aucun message.",
     run: (args) => statutModelesTrainWhatsapp(args),
   },
   {
