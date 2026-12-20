@@ -1,6 +1,5 @@
-import { firstNameOnlyMatches, foldName, nameTokens, sameRecordedIdentity, type PersonIdentity } from "./person-match";
 import { toE164 } from "./phone";
-import { spouseBookingIsPrivate, spouseSharesBooking } from "./spouse-share";
+import { spouseBookingIsPrivate, spouseSharesBooking, spouseTravelsOnBooking } from "./spouse-share";
 import { foldLetters } from "./text";
 
 /**
@@ -211,17 +210,10 @@ function twinPhone(twin: TravelAudienceTwin) {
   return handset(twin.phone) || handset(twin.phoneSecondary);
 }
 
-function birthDay(value: string | null | undefined) {
-  const raw = (value || "").trim();
-  return raw ? raw.slice(0, 10) : "";
-}
-
 /**
  * Le jumeau est voyageur de ce dossier.
- * D’abord l’identité déjà en fiche (prénom et nom de naissance ou d’usage, date s’il y en a une).
- * Sinon le compagnon du titulaire qui le représente : le premier prénom est le sien,
- * un seul voyageur du dossier le porte, et une date de naissance différente l’écarte.
- * Deux prénoms pareils sans nom commun : personne n’est choisi.
+ * Même règle que l’espace client : identité en fiche, sinon premier prénom
+ * unique parmi les voyageurs non titulaires, dates de naissance sans contradiction.
  */
 export function twinTravelsOnBooking(input: {
   twin: TravelAudienceTwin;
@@ -229,43 +221,31 @@ export function twinTravelsOnBooking(input: {
   travelers: TravelAudienceTraveler[];
   companions: TravelAudienceCompanion[];
 }) {
-  const companions = new Map(input.companions.map((row) => [row.id, row]));
-  const parties: PersonIdentity[] = [];
-  for (const traveler of input.travelers) {
-    if (traveler.isAccountHolder) continue;
-    const companion = traveler.companionId ? companions.get(traveler.companionId) : undefined;
-    if (companion && companion.customerId === input.holderId) {
-      parties.push({
-        first_name: companion.firstName || traveler.firstName || null,
-        last_name: companion.lastName || traveler.lastName || null,
-        usage_name: companion.usageName,
-        birth_date: companion.birthDate,
-      });
-      continue;
-    }
-    parties.push({
-      first_name: traveler.firstName || null,
-      last_name: traveler.lastName || null,
-    });
-  }
-  const self: PersonIdentity = {
-    first_name: input.twin.firstName || null,
-    last_name: input.twin.lastName || null,
-    usage_name: input.twin.usageName,
-    birth_date: input.twin.birthDate,
-  };
-  if (!nameTokens(self.first_name).length && !foldName(self.last_name)) return false;
-  if (parties.some((party) => sameRecordedIdentity(self, party))) return true;
-  const aligned = parties.filter((party) => {
-    const left = birthDay(self.birth_date);
-    const right = birthDay(party.birth_date);
-    if (left && right && left !== right) return false;
-    return (
-      firstNameOnlyMatches(self.first_name, party.first_name) ||
-      firstNameOnlyMatches(party.first_name, self.first_name)
-    );
+  void input.holderId;
+  return spouseTravelsOnBooking({
+    spouse: {
+      id: input.twin.id,
+      first_name: input.twin.firstName || null,
+      last_name: input.twin.lastName || null,
+      usage_name: input.twin.usageName,
+      birth_date: input.twin.birthDate,
+    },
+    travelers: input.travelers.map((row) => ({
+      isAccountHolder: row.isAccountHolder,
+      companionId: row.companionId,
+      firstName: row.firstName,
+      lastName: row.lastName,
+    })),
+    companions: input.companions.map((row) => ({
+      id: row.id,
+      customerId: row.customerId,
+      relationship: row.relationship,
+      first_name: row.firstName || null,
+      last_name: row.lastName || null,
+      usage_name: row.usageName || null,
+      birth_date: row.birthDate || null,
+    })),
   });
-  return aligned.length === 1;
 }
 
 function dedupeCompanions(rows: TravelAudienceCompanion[]) {
