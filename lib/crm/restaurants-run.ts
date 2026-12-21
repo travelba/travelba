@@ -1,6 +1,7 @@
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { cityPlaceKey } from "./city-names";
 import { phoneFromWhatsapp } from "./whatsapp-inbound";
+import { noteWhatsappBotMessage } from "./whatsapp-bot-webhook";
 import { sendContentTemplate } from "./whatsapp";
 import { copyTravelNoticeToSpouses } from "./travel-whatsapp-fanout";
 import { sendWhatsappSession, sessionAddress } from "./whatsapp-session";
@@ -425,7 +426,7 @@ async function rememberMessage(
       : await db.from("crm_restaurant_messages").insert(slim);
     if (again.error && again.error.code !== "23505") logDb("message", again.error);
   } else if (write.error && write.error.code !== "23505") logDb("message", write.error);
-  const wa = await db.from("crm_whatsapp_messages").select("id").eq("dedupe_key", key).maybeSingle();
+  const wa = await db.from("crm_whatsapp_messages").select("id, status").eq("dedupe_key", key).maybeSingle();
   const mirror = {
     customer_id: input.customerId,
     booking_id: input.bookingId,
@@ -438,10 +439,19 @@ async function rememberMessage(
     phone: input.phone,
     error: input.error || null,
   };
-  if (wa.data) await db.from("crm_whatsapp_messages").update(mirror).eq("dedupe_key", key);
-  else {
+  if (wa.data) {
+    await db.from("crm_whatsapp_messages").update(mirror).eq("dedupe_key", key);
+    const previous = (wa.data as { id?: string; status?: string }).status;
+    if (mirror.status === "sent" && previous !== "sent") {
+      noteWhatsappBotMessage((wa.data as { id?: string }).id);
+    }
+  } else {
     const inserted = await db.from("crm_whatsapp_messages").insert(mirror);
     if (inserted.error && inserted.error.code !== "23505") logDb("whatsapp", inserted.error);
+    else if (!inserted.error && mirror.status === "sent") {
+      const stored = await db.from("crm_whatsapp_messages").select("id").eq("dedupe_key", key).maybeSingle();
+      noteWhatsappBotMessage((stored.data as { id?: string } | null)?.id);
+    }
   }
   const keys = (["intro", "A", "B"] as const).map((part) => restaurantDedupeKey(input.bookingId, input.eveningDate, part));
   const stored = await db.from("crm_restaurant_messages").select("dedupe_key, status").in("dedupe_key", keys);
@@ -796,6 +806,10 @@ async function noteRestaurantReply(
     twilio_sid: input.sid,
     phone: input.phone,
   });
+  if (input.sid) {
+    const stored = await db.from("crm_whatsapp_messages").select("id").eq("twilio_sid", input.sid).maybeSingle();
+    noteWhatsappBotMessage((stored.data as { id?: string } | null)?.id);
+  }
 }
 
 export async function captureRestaurantChoice(db: SupabaseClient, params: URLSearchParams, now = new Date()) {
@@ -1021,8 +1035,15 @@ export async function sendRestaurantAcceptConfirmation(
     phone,
     error: result.ok ? null : "WhatsApp n’a pas accepté le message (fenêtre de 24 h fermée ?).",
   };
+  const whatsappPrior = await db.from("crm_whatsapp_messages").select("id, status").eq("dedupe_key", key).maybeSingle();
   const logged = await db.from("crm_whatsapp_messages").upsert(mirror, { onConflict: "dedupe_key" });
   if (logged.error && logged.error.code !== "23505") logDb("confirmation", logged.error);
+  else if (result.ok && (whatsappPrior.data as { status?: string } | null)?.status !== "sent") {
+    const stored = (whatsappPrior.data as { id?: string } | null)?.id
+      ? (whatsappPrior.data as { id: string }).id
+      : ((await db.from("crm_whatsapp_messages").select("id").eq("dedupe_key", key).maybeSingle()).data as { id?: string } | null)?.id;
+    noteWhatsappBotMessage(stored);
+  }
   if (!result.ok) return { ok: false, reason: "WhatsApp n’a pas accepté le message." };
   await copyTravelNoticeToSpouses(db, {
     bookingId: input.bookingId,

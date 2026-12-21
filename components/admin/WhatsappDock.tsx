@@ -43,7 +43,7 @@ import {
   isVoiceNotePath,
   latestInboundAt,
   messageSpeaker,
-  messagesNewestFirst,
+  messagesOldestFirst,
   parisStamp,
   sessionWindowOpenNow,
   speakerLabel,
@@ -56,6 +56,7 @@ import { isHandoffNote } from "@/lib/crm/whatsapp-takeover";
 import { VoiceNote } from "@/components/admin/VoiceNote";
 import { WhatsappAttachment } from "@/components/admin/WhatsappAttachment";
 import { isWhatsappAttachmentPath } from "@/lib/crm/whatsapp-attachment";
+import { useChatScroll } from "@/lib/crm/use-chat-scroll";
 
 export function WhatsappDock({
   threads: initialThreads,
@@ -681,7 +682,8 @@ function ChatPane({
   const notes = (noteState.key === thread.key ? noteState.notes : []).filter(
     (note) => !messages.some((row) => row.templateKey === "systeme" && row.body === note.body)
   );
-  const ordered = messagesNewestFirst([...messages, ...notes]);
+  const ordered = messagesOldestFirst([...messages, ...notes]);
+  const [chatLog, pinChatToLatest] = useChatScroll(thread.key, ordered[ordered.length - 1]?.id || null, ordered.length);
   const label = dockLabel(thread);
   function onHandoff(result: { status: "agency" | "robot"; line?: string; at?: string }) {
     const note: InboxMessage | null =
@@ -790,7 +792,11 @@ function ChatPane({
         {thread.bookingId ? <Link className={linkClass} href={bookingTabHref(thread.bookingId, "client")}>Dossier</Link> : null}
         {thread.phone ? <Link className={linkClass} href={whatsappThreadHref(thread.phone)}>Fil complet</Link> : null}
       </div>
-      <div className={sheet ? "min-h-0 flex-1 space-y-2 overflow-y-auto overscroll-contain px-2 py-2" : "min-h-0 flex-1 space-y-2 overflow-y-auto px-2 py-2"}>
+      <div
+        ref={chatLog}
+        data-chat-log=""
+        className={sheet ? "min-h-0 flex-1 space-y-2 overflow-y-auto overscroll-contain px-2 py-2" : "min-h-0 flex-1 space-y-2 overflow-y-auto px-2 py-2"}
+      >
         {ordered.map((message) => {
           if (isHandoffNote(message)) {
             return (
@@ -820,6 +826,7 @@ function ChatPane({
         className={sheet ? "shrink-0 bg-white p-2" : "bg-white p-2"}
         onSubmit={(event) => {
           event.preventDefault();
+          pinChatToLatest();
           onSend();
         }}
       >

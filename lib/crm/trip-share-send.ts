@@ -11,6 +11,7 @@ import {
   type TripShareAudience,
 } from "./trip-share-whatsapp";
 import { createServiceClient } from "@/lib/supabase/admin";
+import { noteWhatsappBotMessage } from "./whatsapp-bot-webhook";
 
 const DAY_MS = 24 * 60 * 60 * 1000;
 
@@ -140,6 +141,7 @@ export async function deliverTripShareWhatsapp(input: {
             console.error("[partage]", updated.error.code || "update");
             return false;
           }
+          if (patch.status === "sent") noteWhatsappBotMessage(id);
           return true;
         } catch {
           return false;

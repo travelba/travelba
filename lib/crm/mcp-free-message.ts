@@ -18,6 +18,7 @@ import {
 } from "./free-message-send";
 import { FREE_MESSAGE_TEMPLATE_ENV, type FreeMessageTemplate } from "./free-message-whatsapp";
 import { twinIdsOf } from "./customer-twins";
+import { noteWhatsappBotMessage } from "./whatsapp-bot-webhook";
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const DAY_MS = 24 * 60 * 60 * 1000;
@@ -385,6 +386,7 @@ export async function envoyerMessageLibre(
     throw new McpWriteError(sent.error);
   }
   await db.from("crm_whatsapp_messages").update({ status: "sent", twilio_sid: sent.sid, error: null }).eq("id", rowId);
+  noteWhatsappBotMessage(rowId);
   if (phone) {
     const paused = await db.from("crm_whatsapp_threads").upsert({
       phone,

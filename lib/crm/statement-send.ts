@@ -9,6 +9,7 @@ import { runStatementDelivery, STATEMENT_TEMPLATE_ENV } from "./statement-whatsa
 import { resolveContentSid } from "./twilio-content-sid";
 import { createServiceClient } from "@/lib/supabase/admin";
 import { toE164 } from "./phone";
+import { noteWhatsappBotMessage } from "./whatsapp-bot-webhook";
 import { sendContentTemplate, whatsappAddress } from "./whatsapp";
 import { sendWhatsappSession } from "./whatsapp-session";
 
@@ -184,6 +185,7 @@ export async function deliverStatementWhatsapp(input: {
             console.error("[releve] journal", updated.error.code || "update");
             return false;
           }
+          if (patch.status === "sent") noteWhatsappBotMessage(id);
           return true;
         } catch {
           return false;

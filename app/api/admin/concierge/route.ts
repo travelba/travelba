@@ -12,6 +12,7 @@ import { withConciergeSignature } from "@/lib/crm/whatsapp";
 import { MISSING_CLIENT_WHATSAPP_PHONE } from "@/lib/crm/whatsapp-phone-copy";
 import { sessionWindowOpen } from "@/lib/crm/whatsapp-inbox";
 import { sendWhatsappSession, sessionAddress } from "@/lib/crm/whatsapp-session";
+import { noteWhatsappBotMessage } from "@/lib/crm/whatsapp-bot-webhook";
 
 export const runtime = "nodejs";
 
@@ -124,7 +125,7 @@ export async function POST(request: Request) {
       const result = await sendWhatsappSession({ to, body: outbound });
       sent = result.ok;
       if (result.ok) {
-        await admin.from("crm_whatsapp_messages").insert({
+        const journal = await admin.from("crm_whatsapp_messages").insert({
           customer_id: data.customer_id,
           booking_id: data.booking_id,
           direction: "outbound",
@@ -133,7 +134,8 @@ export async function POST(request: Request) {
           twilio_sid: result.sid,
           status: "sent",
           error: null,
-        });
+        }).select("id").maybeSingle();
+        noteWhatsappBotMessage((journal.data as { id?: string } | null)?.id);
       }
     }
     return NextResponse.json({ ok: true, sent, status: decision.status });
@@ -214,7 +216,7 @@ export async function POST(request: Request) {
       await admin.from("crm_concierge_followups").update({ status: "planned" }).eq("id", followupId).eq("status", "sent");
       return jsonError("Le message n’est pas parti.", 502);
     }
-    await admin.from("crm_whatsapp_messages").insert({
+    const journal = await admin.from("crm_whatsapp_messages").insert({
       customer_id: row.customer_id,
       booking_id: row.booking_id,
       phone,
@@ -224,7 +226,8 @@ export async function POST(request: Request) {
       twilio_sid: result.sid,
       status: "sent",
       error: null,
-    });
+    }).select("id").maybeSingle();
+    noteWhatsappBotMessage((journal.data as { id?: string } | null)?.id);
     return NextResponse.json({ ok: true, sent: true });
   }
 

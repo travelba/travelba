@@ -54,3 +54,34 @@ test("billet_voyage approuvé passe avant le repli", async () => {
   assert.match(billetVoyagePreview(planned?.variables || {}) || "", /billet de Sandra Azoura/);
   assert.equal(await resolveBilletVoyageSid(async () => "HXpending", async () => false), null);
 });
+
+test("billet_voyage dit pour le vol, et le repli ne produit jamais de le", async () => {
+  const planned = await planTicketWhatsappSend({
+    firstName: "Benjamin",
+    passenger: "",
+    label: "VB 6398",
+    route: "CUN → ACA",
+    when: "22 déc. 2026 à 15h20",
+    fallbackPlace: "vos voyageurs",
+    mediaPath: "jeton/Billet-avion.pdf",
+    resolveVoyageSid: async () => "HXbilletvoyage",
+    resolveTrainSid: async () => "HXtrainbillet",
+  });
+  const preview = planned?.preview || "";
+  assert.match(preview, /Bonjour Benjamin/);
+  assert.match(preview, /billet de vos voyageurs/);
+  assert.match(preview, /pour le vol VB 6398/);
+  assert.doesNotMatch(preview, /de le |pour vol |pour le le /);
+  const jeremy = await planTicketWhatsappSend({
+    firstName: "Jeremy",
+    passenger: "Jeremy Lellouche et Emma HAGEGE",
+    label: "le vol AT 640",
+    route: "RAK → ORY",
+    when: "21 déc. 2026 à 18h15",
+    fallbackPlace: "Jeremy Lellouche",
+    mediaPath: "jeton/Billet-avion.pdf",
+    resolveVoyageSid: async () => "HXbilletvoyage",
+  });
+  assert.match(jeremy?.preview || "", /billet de Jeremy Lellouche et Emma HAGEGE pour le vol AT 640/);
+  assert.doesNotMatch(jeremy?.preview || "", /de le /);
+});

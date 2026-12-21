@@ -1,6 +1,7 @@
 import { notFound } from "next/navigation";
 import { PreviewMobileBar } from "@/app/apercu/discussions/mobile-bar";
 import { WhatsappDock } from "@/components/admin/WhatsappDock";
+import { WhatsappInbox } from "@/components/admin/WhatsappInbox";
 import { Icon } from "@/components/crm/icons";
 import type { InboxMessage, InboxThread } from "@/lib/crm/whatsapp-inbox";
 
@@ -113,17 +114,118 @@ const CAMILLE: InboxMessage[] = [
     tools: [],
     requestId: null,
   },
+  {
+    id: "m4",
+    phone: "+33601020304",
+    customerId: "client-camille",
+    customerName: "Camille Martin",
+    bookingId: "sejour-exemple",
+    bookingReference: "TB-EXEMPLE",
+    direction: "inbound",
+    body: "Parfait, merci. On arrive vers 16 h.",
+    createdAt: "2026-10-20T10:24:00Z",
+    status: "received",
+    templateKey: null,
+    authorName: null,
+    mediaPath: null,
+    tools: [],
+    requestId: null,
+  },
+  {
+    id: "m5",
+    phone: "+33601020304",
+    customerId: "client-camille",
+    customerName: "Camille Martin",
+    bookingId: "sejour-exemple",
+    bookingReference: "TB-EXEMPLE",
+    direction: "outbound",
+    body: "C’est noté. L’accueil vous attend à partir de 15 h.",
+    createdAt: "2026-10-20T10:26:00Z",
+    status: "read",
+    templateKey: "staff",
+    authorName: "Victoria Bernard",
+    mediaPath: null,
+    tools: [],
+    requestId: null,
+  },
+  {
+    id: "m6",
+    phone: "+33601020304",
+    customerId: "client-camille",
+    customerName: "Camille Martin",
+    bookingId: "sejour-exemple",
+    bookingReference: "TB-EXEMPLE",
+    direction: "inbound",
+    body: "Pouvez-vous aussi confirmer le petit-déjeuner du premier matin ?",
+    createdAt: "2026-10-20T10:31:00Z",
+    status: "received",
+    templateKey: null,
+    authorName: null,
+    mediaPath: null,
+    tools: [],
+    requestId: null,
+  },
+  {
+    id: "m7",
+    phone: "+33601020304",
+    customerId: "client-camille",
+    customerName: "Camille Martin",
+    bookingId: "sejour-exemple",
+    bookingReference: "TB-EXEMPLE",
+    direction: "outbound",
+    body: "Oui, le petit-déjeuner est inclus le lendemain de l’arrivée.",
+    createdAt: "2026-10-20T10:34:00Z",
+    status: "delivered",
+    templateKey: "staff",
+    authorName: "Victoria Bernard",
+    mediaPath: null,
+    tools: [],
+    requestId: null,
+  },
+  {
+    id: "m8",
+    phone: "+33601020304",
+    customerId: "client-camille",
+    customerName: "Camille Martin",
+    bookingId: "sejour-exemple",
+    bookingReference: "TB-EXEMPLE",
+    direction: "inbound",
+    body: "Merci, à très vite.",
+    createdAt: "2026-10-20T10:36:00Z",
+    status: "received",
+    templateKey: null,
+    authorName: null,
+    mediaPath: null,
+    tools: [],
+    requestId: null,
+  },
 ];
 
 /** Données fictives, hors production. Le panneau et les onglets sont ceux de l’agence. */
 export default async function DiscussionsPreviewPage({
   searchParams,
 }: {
-  searchParams: Promise<{ tiroir?: string; ouvert?: string }>;
+  searchParams: Promise<{ tiroir?: string; ouvert?: string; boite?: string }>;
 }) {
   if (process.env.NODE_ENV === "production") notFound();
-  const { tiroir, ouvert } = await searchParams;
+  const { tiroir, ouvert, boite } = await searchParams;
   const open = ouvert === "1";
+  if (boite === "1") {
+    return (
+      <div className="admin-af min-h-screen bg-[#f6f3ee] px-4 py-6 text-[#0B192C]">
+        <p className="mb-3 text-xs uppercase tracking-[0.14em] text-[#8a7350]">Fil complet — exemple</p>
+        <WhatsappInbox
+          threads={THREADS}
+          messages={CAMILLE}
+          activeKey="+33601020304"
+          proposals={[]}
+          templates={[{ key: "sejour_texte", label: "Le séjour est dans l’espace" }]}
+          windowOpen
+          previewBlocked
+        />
+      </div>
+    );
+  }
   return (
     <div className="admin-af min-h-screen bg-[#f6f3ee] text-[#0B192C]">
       <aside className="fixed inset-y-0 left-0 hidden w-72 bg-[#0B192C] px-5 py-6 text-white lg:block">

@@ -429,3 +429,78 @@ test("sans vol_depart_h24, un vol n’emprunte pas train_billet", async () => {
   assert.equal(sent.sans_modele, 1);
   assert.equal(db.tables.crm_whatsapp_messages[0]?.template_key, "vol_depart_h24");
 });
+
+test("VB 6398 : le billet H-24 ne repart pas si la carte d’embarquement est déjà partie", async () => {
+  const db = world();
+  db.tables.crm_booking_items = [
+    {
+      id: OUT,
+      booking_id: BOOKING,
+      kind: "flight",
+      title: "Cancún → Acapulco",
+      supplier: "Viva Aerobus",
+      start_at: "2026-12-22 15:20:00-05",
+      visible_to_client: true,
+      lifecycle: "active",
+      details: {
+        flight_number: "VB 6398",
+        from: "CUN",
+        to: "ACA",
+        departure_timezone: "America/Cancun",
+        passengers: [
+          { first_name: "Benjamin", last_name: "Boukris" },
+          { first_name: "Victoria", last_name: "Tetard" },
+        ],
+      },
+    },
+  ];
+  db.tables.crm_booking_documents = [
+    {
+      id: DOC,
+      booking_id: BOOKING,
+      booking_item_id: OUT,
+      kind: "billet",
+      file_name: "Billet_VB6398.pdf",
+      mime_type: "application/pdf",
+      storage_path: "bookings/Billet_VB6398.pdf",
+      visible_to_client: true,
+      extracted: null,
+    },
+    {
+      id: "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbb2",
+      booking_id: BOOKING,
+      booking_item_id: OUT,
+      kind: "carte d'embarquement",
+      file_name: "BFE59D_VB6398_CUN_ACA.pdf",
+      mime_type: "application/pdf",
+      storage_path: "bookings/BFE59D_VB6398_CUN_ACA.pdf",
+      visible_to_client: true,
+      extracted: null,
+    },
+  ];
+  db.tables.crm_whatsapp_messages = [
+    {
+      id: "pass-sent",
+      booking_id: BOOKING,
+      status: "read",
+      template_key: "carte_embarquement",
+      body: "Votre carte d’embarquement pour le vol VB 6398",
+      payload: { document_id: "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbb2" },
+    },
+  ];
+  const sent = await runRailTickets(db as unknown as SupabaseClient, {
+    now: new Date("2026-12-21T20:59:00.000Z"),
+    readText: async () => "",
+    resolveTrainSid: async () => "HXtrainbillet",
+    resolveVoyageSid: async () => "HXbilletvoyage",
+    resolveFlightH24Sid: async () => "HXa9fc38ddec3ea9a24b6be20afa0bbd2d",
+    resolveTrainH24Sid: async () => null,
+    sendTemplate: async () => {
+      throw new Error("le billet ne doit pas repartir");
+    },
+    signFree: () => "token/Billet-avion.pdf",
+  });
+  assert.equal(sent.envoyes, 0);
+  assert.equal(sent.deja > 0, true);
+  assert.equal(db.tables.crm_audit_events.some((row) => row.action === "whatsapp_billet_couvert"), true);
+});

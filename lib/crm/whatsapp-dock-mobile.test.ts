@@ -140,6 +140,21 @@ test("le fil téléphone joue la note sans la charger avant le clic", async () =
   assert.match(html, /w-\[min\(100%,20rem\)\]/);
 });
 
+test("le fil du quai montre le plus ancien en haut, téléphone et bureau", async () => {
+  const html = await render({
+    initialPanelOpen: true,
+    initialTabs: [{ key: "+33601020304", expanded: true }],
+    messagesByKey: {
+      "+33601020304": [
+        { ...message, id: "old", createdAt: "2026-10-20T08:12:00Z", body: "Message ancien du client" },
+        { ...message, id: "new", createdAt: "2026-10-20T10:20:00Z", direction: "outbound", body: "Message récent de l’agence", status: "delivered", templateKey: "staff", authorName: "Victoria" },
+      ],
+    },
+  });
+  assert.match(html, /data-chat-log/);
+  assert.ok(html.indexOf("Message ancien du client") < html.indexOf("Message récent de l’agence"));
+});
+
 test("Fiche, Dossier et Fil complet ont une adresse, et Dossier disparaît sans séjour", async () => {
   const html = await render({
     initialPanelOpen: true,

@@ -12,7 +12,7 @@ import {
   filterThreads,
   foldThreads,
   messageSpeaker,
-  messagesNewestFirst,
+  messagesOldestFirst,
   sessionWindowOpen,
   windowClosedSinceLabel,
   withFreeMessageChoice,
@@ -80,11 +80,11 @@ test("le fil regroupe, marque le non-lu et distingue robot, agence et escalade",
   assert.match(conciergePauseCaption(until, new Date("2026-11-26T08:00:00.000Z")), /Concierge en pause jusqu’au/);
   assert.equal(conciergePauseCaption(until, new Date("2026-11-26T19:00:00.000Z")), "");
   assert.deepEqual(
-    messagesNewestFirst([
-      message({ id: "a", createdAt: "2026-10-20T08:00:00Z", direction: "inbound", body: "Ancien" }),
+    messagesOldestFirst([
       message({ id: "b", createdAt: "2026-10-20T10:00:00Z", direction: "inbound", body: "Récent" }),
+      message({ id: "a", createdAt: "2026-10-20T08:00:00Z", direction: "inbound", body: "Ancien" }),
     ]).map((row) => row.body),
-    ["Récent", "Ancien"]
+    ["Ancien", "Récent"]
   );
   assert.equal(messageSpeaker(message({ id: "2", createdAt: "2026-10-20T08:01:00Z", direction: "outbound", body: "x", authorName: "Victoria" })), "agency");
   assert.equal(messageSpeaker(message({ id: "2", createdAt: "2026-10-20T08:01:00Z", direction: "outbound", body: "x", templateKey: "chat" })), "robot");

@@ -20,7 +20,7 @@ import {
   isVoiceNotePath,
   latestInboundAt,
   messageSpeaker,
-  messagesNewestFirst,
+  messagesOldestFirst,
   parisStamp,
   speakerLabel,
   withFreeMessageChoice,
@@ -33,6 +33,7 @@ import { isHandoffNote } from "@/lib/crm/whatsapp-takeover";
 import { VoiceNote } from "@/components/admin/VoiceNote";
 import { WhatsappAttachment } from "@/components/admin/WhatsappAttachment";
 import { isWhatsappAttachmentPath } from "@/lib/crm/whatsapp-attachment";
+import { useChatScroll } from "@/lib/crm/use-chat-scroll";
 
 export type InboxProposal = { id: string; draft: string };
 export type InboxTemplate = { key: string; label: string };
@@ -85,10 +86,11 @@ export function WhatsappInbox({
   const liveHold = localHold && localHold.key === (active?.key || "") && localHold.seenServer === serverHeld ? localHold : null;
   const held = liveHold ? liveHold.held : serverHeld;
   const notes = liveHold?.notes || [];
-  const ordered = messagesNewestFirst([
+  const ordered = messagesOldestFirst([
     ...messages,
     ...notes.filter((note) => !messages.some((row) => row.templateKey === "systeme" && row.body === note.body)),
   ]);
+  const [chatLog, pinChatToLatest] = useChatScroll(activeKey, ordered[ordered.length - 1]?.id || null, ordered.length);
 
   useVisiblePoll(() => router.refresh(), PAGE_POLL_MS.whatsappInbox, !embedded);
 
@@ -151,6 +153,7 @@ export function WhatsappInbox({
       const input = document.getElementById("wa-file") as HTMLInputElement | null;
       if (input) input.value = "";
       setNote(previewBlocked ? "Aperçu : rien n’est parti." : "Message envoyé. Le Concierge est en pause.");
+      pinChatToLatest();
     }
   }
 
@@ -210,7 +213,7 @@ export function WhatsappInbox({
         </aside>
       )}
 
-      <section className={`flex min-h-[70vh] flex-col rounded-3xl border border-[var(--border)] bg-[#efe7da] ${!embedded && !active ? "max-lg:hidden" : ""}`}>
+      <section className={`flex h-[calc(100dvh-9rem)] min-h-[24rem] flex-col rounded-3xl border border-[var(--border)] bg-[#efe7da] ${!embedded && !active ? "max-lg:hidden" : ""}`}>
         {active ? (
           <header
             className={`flex shrink-0 flex-col gap-2 rounded-t-3xl bg-[#0B192C] px-3 py-2 text-white ${
@@ -262,7 +265,7 @@ export function WhatsappInbox({
           <p className="p-6 text-sm text-[var(--color-ink-soft)]">Choisissez une conversation.</p>
         )}
 
-        <div className="min-h-0 flex-1 space-y-3 overflow-y-auto overscroll-contain px-3 py-4">
+        <div ref={chatLog} data-chat-log="" className="min-h-0 flex-1 space-y-3 overflow-y-auto overscroll-contain px-3 py-4">
           {ordered.map((message) => {
             if (isHandoffNote(message)) {
               return (

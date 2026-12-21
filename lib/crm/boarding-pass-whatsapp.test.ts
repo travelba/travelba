@@ -17,6 +17,7 @@ import {
   boardingPassFileName,
   boardingPassJournal,
   boardingPassPreview,
+  boardingPassRecipientPlan,
   boardingPassTemplateForCount,
   singleSeat,
   checkinAirportPreview,
@@ -96,6 +97,36 @@ test("l’aperçu et les variables refusent un siège qui est un numéro de pass
   const variables = boardingPassContentVariables("exemple/carte.pdf", fields);
   assert.equal(variables?.["1"], "exemple/carte.pdf");
   assert.equal(boardingPassContentVariables("https://evil.example/a.pdf", fields), null);
+});
+
+test("la carte de Victoria part sur le téléphone de Benjamin sans le saluer elle", () => {
+  const fields = boardingPassFields({
+    firstName: "Victoria",
+    lastName: "Tetard",
+    flight: "VB 6398",
+    route: "Cancún → Acapulco",
+    when: "22/12/2026 à 15h20",
+    seat: "27B",
+  });
+  assert.ok(fields);
+  const plan = boardingPassRecipientPlan({
+    recipientFirstName: "Benjamin",
+    passengerFirstName: "Victoria",
+    cardCount: 1,
+  });
+  assert.equal(plan.template, "cartes_embarquement");
+  assert.equal(plan.otherPassenger, true);
+  const preview = boardingPassPreview(plan.template, fields, plan.greetingName);
+  assert.match(preview || "", /carte d’embarquement de Victoria/);
+  assert.doesNotMatch(preview || "", /Bonjour Victoria/);
+  const own = boardingPassRecipientPlan({
+    recipientFirstName: "Victoria",
+    passengerFirstName: "Victoria",
+    cardCount: 1,
+  });
+  assert.equal(own.template, "carte_embarquement");
+  assert.match(boardingPassPreview(own.template, fields, own.greetingName) || "", /Bonjour Victoria/);
+  assert.match(boardingPassPreview(own.template, fields, own.greetingName) || "", /Votre carte d’embarquement/);
 });
 
 test("le journal ne contient ni passeport, ni lien, ni chemin", () => {
