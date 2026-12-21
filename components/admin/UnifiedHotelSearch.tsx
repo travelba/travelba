@@ -4,6 +4,7 @@ import { useEffect, useRef, useState } from "react";
 import Link from "next/link";
 import { BookingPickDialog } from "@/components/admin/BookingPickDialog";
 import { ExpediaRatePanel } from "@/components/admin/ExpediaRatePanel";
+import { LittleEmperorsBookingPanel } from "@/components/admin/LittleEmperorsBookingPanel";
 import { BusyBar } from "@/components/crm/BusyBar";
 import { DateFrInput, Field, fieldControlClass } from "@/components/crm/fields";
 import { StatusChip } from "@/components/crm/ui";
@@ -660,6 +661,8 @@ function SearchResults({ result, hotels, checkIn, checkOut }: { result: SearchRe
                                 checkOut={checkOut}
                                 rateKey={`${rate.providerHotelId}-${index}`}
                               />
+                            ) : rate.source === "little_emperors" ? (
+                              <LittleEmperorsBookingPanel rate={rate} />
                             ) : (
                               <RatehawkReserve rate={rate} />
                             )}

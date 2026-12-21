@@ -17,6 +17,7 @@ import { littleEmperorsRatesEnabled, searchLittleEmperorsRates } from "./little-
 import { chooseMatch, cityMatchKey, matchHotels, type MatchPlace } from "./matching";
 import { hotelCountryCode } from "./country";
 import { loadRatehawkCatalogFacts } from "./ratehawk-catalog";
+import { leAgencySearchReservation } from "@/lib/crm/little-emperors-agency";
 import { ratehawkReservationState, signRatehawkSearch } from "./ratehawk-reserve";
 import { searchRatehawkRates, type RatehawkAdapterQuery } from "./ratehawk-search";
 import { unifiedHotelSearchEnabled } from "./search-flag";
@@ -908,6 +909,13 @@ export async function searchUnifiedHotels(input: UnifiedHotelSearchInput, deps: 
 
   const fx = await fxBoardFor(rates);
   function reservationOf(rate: NormalizedRate) {
+    if (rate.provider === "little_emperors") {
+      return leAgencySearchReservation(rate, {
+        checkIn: query.checkIn,
+        checkOut: query.checkOut,
+        rooms: query.rooms,
+      });
+    }
     if (!ratehawkBookingEnabled()) return { jeton: null, reservable: false, motif: null };
     const state = ratehawkReservationState(rate, true);
     if (!state.reservable) return { jeton: null, reservable: false, motif: state.motif };

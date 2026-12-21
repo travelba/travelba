@@ -309,6 +309,26 @@ export function classifyAgencyRoute(method: string, rawPath: string): AgencyRout
     return classify({ permission: "change_settings", action, entity: "setting", journal: true });
   }
 
+  if (path === "/api/admin/hotels/little-emperors/verifier") {
+    return classify({
+      permission: "edit_dossiers",
+      action: "view",
+      entity: "dossier",
+      journal: true,
+      summary: "Disponibilité Little Emperors, réservation agence.",
+    });
+  }
+
+  if (path === "/api/admin/hotels/little-emperors/reserver") {
+    return classify({
+      permission: "edit_dossiers",
+      action: "update",
+      entity: "dossier",
+      journal: true,
+      summary: "Réservation Little Emperors agence.",
+    });
+  }
+
   if (path === "/api/admin/hotels/expedia/reserver") {
     return classify({
       permission: "edit_dossiers",
