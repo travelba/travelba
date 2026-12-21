@@ -762,7 +762,12 @@ async function searchRatehawk(input: UnifiedHotelSearchInput): Promise<ProviderS
     );
   }
 
-  const linked = linkedNumericIds(input.memory?.links || [], "ratehawk", DESTINATION_LINKED_CAP);
+  const linked = linkedNumericIds(
+    input.memory?.links || [],
+    "ratehawk",
+    DESTINATION_LINKED_CAP,
+    input.memory?.canonicals || []
+  );
   if (regionId == null && !coords) {
     const text = placeText(input);
     if (!text && !linked.length) return { rates: [], error: "Recherche incomplète." };

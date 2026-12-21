@@ -267,15 +267,23 @@ export async function searchHids(
   return { call, hotels: normalizeHotels(call.data, config, [], rateLimit) };
 }
 
-export async function hotelPage(input: SearchInput, hid: number, config: RatehawkConfig, roomGroups: RoomGroupStatic[] = []) {
-  const call = await etgPost(
+/** Fiche hôtel. 200 tarifs pour l’écran RateHawk. L’adaptateur passe l’infini pour tout garder. */
+export async function hotelPage(
+  input: SearchInput,
+  hid: number,
+  config: RatehawkConfig,
+  roomGroups: RoomGroupStatic[] = [],
+  rateLimit = 200,
+  post: SearchPost = etgPost
+) {
+  const call = await post(
     "/api/b2b/v3/search/hp/",
     searchBody(input, { hid }, config.language),
     (input.timeout + 5) * 1000,
     null,
     config
   );
-  const hotels = normalizeHotels(call.data, config, roomGroups, 200, true);
+  const hotels = normalizeHotels(call.data, config, roomGroups, rateLimit, true);
   return { call, hotel: hotels[0] || null };
 }
 

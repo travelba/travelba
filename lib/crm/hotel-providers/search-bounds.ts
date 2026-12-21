@@ -1,9 +1,14 @@
 import { foldHotelLabel } from "@/lib/crm/hotel-catalog";
-import type { SupplierLinkRecord } from "./canonical";
+import type { CanonicalRecord, SupplierLinkRecord } from "./canonical";
 import type { ProviderId } from "./types";
 
 /** Hôtels déjà reliés interrogés en priorité chez RateHawk. */
 export const DESTINATION_LINKED_CAP = 80;
+/**
+ * Hôtel précis : un appel hotelpage par fiche, tous les tarifs.
+ * Au-delà, la liste serp et son plafond de tarifs.
+ */
+export const PRECISE_HOTEL_CAP = 3;
 /** Lot supplémentaire, en plus des hôtels reliés. */
 export const DESTINATION_EXTRA_HOTEL_CAP = 40;
 /** Tarifs gardés par hôtel sur une recherche de destination. */
@@ -19,13 +24,47 @@ export const DESTINATION_PAIRED_CAP = 16;
 export const RATEHAWK_DESTINATION_TIMEOUT_SECONDS = 12;
 export const RATEHAWK_EXTRA_TIMEOUT_SECONDS = 8;
 
-export function linkedSupplierIds(links: SupplierLinkRecord[], provider: ProviderId, cap: number): string[] {
+/**
+ * Confirmés d’abord. Parmi eux, un lien confirmé chez un autre fournisseur
+ * ou un 5 étoiles passe devant, puis la catégorie la plus haute.
+ * L’ordre d’origine départage le reste. Le plafond coupe ensuite.
+ */
+export function linkedSupplierIds(
+  links: SupplierLinkRecord[],
+  provider: ProviderId,
+  cap: number,
+  canonicals?: Pick<CanonicalRecord, "id" | "stars">[]
+): string[] {
   const ranked = links.filter((link) => link.provider === provider && link.status !== "rejected");
-  ranked.sort((a, b) => Number(a.status !== "confirmed") - Number(b.status !== "confirmed"));
+  const companions = new Map<string, boolean>();
+  for (const link of links) {
+    if (link.provider === provider || link.status !== "confirmed") continue;
+    companions.set(link.canonicalId, true);
+  }
+  const starsOf = new Map<string, number>();
+  for (const row of canonicals || []) {
+    if (row.stars != null && Number.isFinite(row.stars)) starsOf.set(row.id, row.stars);
+  }
+  const decorated = ranked.map((link, index) => ({ link, index }));
+  decorated.sort((a, b) => {
+    const rank = (link: SupplierLinkRecord) => {
+      const confirmed = link.status === "confirmed";
+      const multiConfirmed = confirmed && companions.get(link.canonicalId) === true;
+      const stars = starsOf.get(link.canonicalId) ?? 0;
+      return { confirmed, preferred: confirmed && (multiConfirmed || stars >= 5), stars, multiConfirmed };
+    };
+    const left = rank(a.link);
+    const right = rank(b.link);
+    if (left.confirmed !== right.confirmed) return left.confirmed ? -1 : 1;
+    if (left.preferred !== right.preferred) return left.preferred ? -1 : 1;
+    if (left.stars !== right.stars) return right.stars - left.stars;
+    if (left.multiConfirmed !== right.multiConfirmed) return left.multiConfirmed ? -1 : 1;
+    return a.index - b.index;
+  });
   const seen = new Set<string>();
   const out: string[] = [];
-  for (const link of ranked) {
-    const id = link.providerHotelId.trim();
+  for (const row of decorated) {
+    const id = row.link.providerHotelId.trim();
     if (!id || seen.has(id)) continue;
     seen.add(id);
     out.push(id);
@@ -53,9 +92,14 @@ export function pairedLittleEmperorsIds(links: SupplierLinkRecord[], cap = DESTI
   return out;
 }
 
-export function linkedNumericIds(links: SupplierLinkRecord[], provider: ProviderId, cap: number): number[] {
+export function linkedNumericIds(
+  links: SupplierLinkRecord[],
+  provider: ProviderId,
+  cap: number,
+  canonicals?: Pick<CanonicalRecord, "id" | "stars">[]
+): number[] {
   const out: number[] = [];
-  for (const id of linkedSupplierIds(links, provider, cap)) {
+  for (const id of linkedSupplierIds(links, provider, cap, canonicals)) {
     const parsed = Number(id);
     if (!Number.isInteger(parsed) || parsed < 1) continue;
     out.push(parsed);

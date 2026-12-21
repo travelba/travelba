@@ -301,6 +301,26 @@ test("une ville interroge d’abord les hôtels reliés, et le lot lent n’effa
     link({ provider: "little_emperors", providerHotelId: "15", status: "confirmed" }),
   ];
   assert.deepEqual(linkedNumericIds(links, "ratehawk", 80), [7, 9]);
+  const many: SupplierLinkRecord[] = [];
+  const canonicals: CanonicalRecord[] = [];
+  for (let index = 1; index <= 79; index += 1) {
+    const id = `33333333-3333-4333-8333-${String(index).padStart(12, "0")}`;
+    canonicals.push(canonical({ id, name: `Hôtel ${index}`, stars: 3 }));
+    many.push(link({ canonicalId: id, provider: "ratehawk", providerHotelId: String(index), status: "confirmed" }));
+  }
+  const palace = "44444444-4444-4444-8444-444444444444";
+  canonicals.push(canonical({ id: palace, name: "Palace", stars: 5 }));
+  many.push(link({ canonicalId: palace, provider: "ratehawk", providerHotelId: "900001", status: "confirmed" }));
+  const george = "55555555-5555-4555-8555-555555555555";
+  canonicals.push(canonical({ id: george, name: "Four Seasons Hotel George V", stars: 5 }));
+  many.push(link({ canonicalId: george, provider: "ratehawk", providerHotelId: "7947215", status: "confirmed" }));
+  many.push(link({ canonicalId: george, provider: "little_emperors", providerHotelId: "7136", status: "confirmed" }));
+  const kept = linkedNumericIds(many, "ratehawk", 80, canonicals);
+  assert.equal(kept.length, 80);
+  assert.equal(kept[0], 7947215);
+  assert.equal(kept[1], 900001);
+  assert.equal(kept.includes(79), false);
+  assert.equal(kept.includes(1), true);
   const merged = mergeBoundedRates(
     [{ providerHotelId: "7", room: "a" }],
     [
