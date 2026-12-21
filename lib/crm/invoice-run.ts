@@ -18,6 +18,7 @@ import {
   type InvoicePreview,
 } from "./invoice-send";
 import { toE164 } from "./phone";
+import { noteWhatsappBotMessage } from "./whatsapp-bot-webhook";
 import { siteConfig } from "@/lib/site";
 import { sendContentTemplate, whatsappAddress } from "./whatsapp";
 import { sendWhatsappSession } from "./whatsapp-session";
@@ -169,7 +170,7 @@ export async function runInvoiceSend(
     },
   });
   if (channels.includes("whatsapp")) {
-    await admin.from("crm_whatsapp_messages").insert({
+    const journal = await admin.from("crm_whatsapp_messages").insert({
       customer_id: snapshot.customerId,
       booking_id: bookingId,
       direction: "outbound",
@@ -183,7 +184,8 @@ export async function runInvoiceSend(
       twilio_sid: delivery.twilio_sid,
       dedupe_key: `facture:${bookingId}:${Date.now()}`,
       payload: { actor: actor.name },
-    });
+    }).select("id").maybeSingle();
+    if (delivery.whatsapp === "envoye") noteWhatsappBotMessage((journal.data as { id?: string } | null)?.id);
   }
   return {
     status: delivery.ok ? 200 : 400,

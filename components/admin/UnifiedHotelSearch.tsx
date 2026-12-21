@@ -3,11 +3,13 @@
 import { useEffect, useRef, useState } from "react";
 import Link from "next/link";
 import { BookingPickDialog } from "@/components/admin/BookingPickDialog";
+import { ExpediaRatePanel } from "@/components/admin/ExpediaRatePanel";
 import { BusyBar } from "@/components/crm/BusyBar";
 import { DateFrInput, Field, fieldControlClass } from "@/components/crm/fields";
 import { StatusChip } from "@/components/crm/ui";
 import { countryName } from "@/lib/crm/countries";
 import { parisTodayIso } from "@/lib/crm/dates";
+import type { ExpediaDeskView } from "@/lib/crm/expedia/desk";
 import { RH_3DS_STORAGE, type ThreeDsChallenge } from "@/lib/crm/ratehawk/three-ds";
 import {
   commissionText,
@@ -30,6 +32,7 @@ type RateRow = {
   eurCents?: number | null;
   commission: { amountCents: number | null; percent: number | null } | null;
   commissionLabel: string | null;
+  expedia?: ExpediaDeskView | null;
   jeton?: string | null;
   reservable?: boolean;
   reservationMotif?: string | null;
@@ -352,6 +355,9 @@ export function UnifiedHotelSearch() {
   const [checkIn, setCheckIn] = useState(plusDays(today, 21));
   const [checkOut, setCheckOut] = useState(plusDays(today, 23));
   const [rooms, setRooms] = useState<SearchRoomDraft[]>([emptyRoom()]);
+  const [purpose, setPurpose] = useState<"leisure" | "business">("leisure");
+  const [payment, setPayment] = useState<"hotel" | "prepaid">("hotel");
+  const [includePackage, setIncludePackage] = useState(false);
   const [lat, setLat] = useState("");
   const [lng, setLng] = useState("");
   const [busy, setBusy] = useState(false);
@@ -363,7 +369,7 @@ export function UnifiedHotelSearch() {
   }
 
   async function search() {
-    const parsed = searchRequestFromForm({ destination, hotel, checkIn, checkOut, rooms, lat, lng });
+    const parsed = searchRequestFromForm({ destination, hotel, checkIn, checkOut, rooms, lat, lng, purpose, payment, includePackage });
     if (!parsed.ok) {
       setNote(parsed.message);
       return;
@@ -416,12 +422,58 @@ export function UnifiedHotelSearch() {
           </Field>
         </div>
 
+        <div className="flex flex-wrap items-end gap-4">
+          <Field label="Chambres" hint="De 1 à 8. Les adultes et les enfants se règlent pour chaque chambre.">
+            <select
+              className={fieldControlClass}
+              aria-label="Nombre de chambres"
+              value={rooms.length}
+              onChange={(event) => {
+                const count = Number(event.target.value);
+                setRooms((current) => {
+                  if (count === current.length) return current;
+                  if (count < current.length) return current.slice(0, count);
+                  return [...current, ...Array.from({ length: count - current.length }, emptyRoom)];
+                });
+              }}
+            >
+              {Array.from({ length: 8 }, (_, index) => index + 1).map((count) => (
+                <option key={count} value={count}>
+                  {count}
+                </option>
+              ))}
+            </select>
+          </Field>
+          <Field label="Motif du voyage">
+            <select className={fieldControlClass} value={purpose} onChange={(event) => setPurpose(event.target.value === "business" ? "business" : "leisure")}>
+              <option value="leisure">Loisirs</option>
+              <option value="business">Affaires</option>
+            </select>
+          </Field>
+          <Field label="Paiement">
+            <select className={fieldControlClass} value={payment} onChange={(event) => setPayment(event.target.value === "prepaid" ? "prepaid" : "hotel")}>
+              <option value="hotel">Paiement à l’hôtel</option>
+              <option value="prepaid">Prépayé / package</option>
+            </select>
+          </Field>
+        </div>
+        <label className="flex items-start gap-2 text-sm text-[var(--admin-navy)]">
+          <input
+            type="checkbox"
+            checked={payment === "prepaid" || includePackage}
+            disabled={payment === "prepaid"}
+            onChange={(event) => setIncludePackage(event.target.checked)}
+          />
+          <span>Inclure les tarifs package. L’engagement se coche à l’étape de réservation.</span>
+        </label>
+        <p className="text-xs text-muted">Réservation agence : Affaires, Loisirs ou Prépayé. Les profils carte client ne sont pas proposés.</p>
+
         <div className="space-y-3">
           {rooms.map((room, index) => (
             <div key={index} className="rounded-xl border border-[var(--border)] p-3">
               <div className="flex flex-wrap items-end gap-3">
                 <p className="mr-auto text-sm font-semibold text-[var(--admin-navy)]">Chambre {index + 1}</p>
-                <Field label="Adultes" className="w-28">
+                <Field label="Adultes par chambre" className="w-36">
                   <input
                     className={fieldControlClass}
                     type="number"
@@ -498,12 +550,12 @@ export function UnifiedHotelSearch() {
         {note ? <p className="text-sm text-[var(--admin-navy)]">{note}</p> : null}
       </form>
 
-      {result ? <SearchResults result={result} hotels={hotels} /> : null}
+      {result ? <SearchResults result={result} hotels={hotels} checkIn={checkIn} checkOut={checkOut} /> : null}
     </div>
   );
 }
 
-function SearchResults({ result, hotels }: { result: SearchResponse; hotels: HotelRow[] }) {
+function SearchResults({ result, hotels, checkIn, checkOut }: { result: SearchResponse; hotels: HotelRow[]; checkIn: string; checkOut: string }) {
   const coords =
     result.coordsSource === "catalogue" && result.coords
       ? `Coordonnées du catalogue photo : ${result.coords.lat.toFixed(5)}, ${result.coords.lng.toFixed(5)}.`
@@ -591,12 +643,27 @@ function SearchResults({ result, hotels }: { result: SearchResponse; hotels: Hot
                       {hotel.rates.map((rate, index) => (
                         <tr key={`${rate.source}-${rate.providerHotelId}-${index}`} className="border-t border-[var(--border)] align-top">
                           <td className="py-2 pr-3">{providerLabel(rate.source)}</td>
-                          <td className="py-2 pr-3">{rate.roomName}</td>
+                          <td className="py-2 pr-3">
+                            {rate.roomName}
+                            {rate.expedia?.packageRate ? <span className="ml-2 text-xs font-bold uppercase tracking-wide">package</span> : null}
+                          </td>
                           <td className="py-2 pr-3">{rate.board.label}</td>
                           <td className="py-2 pr-3">{rate.cancellation.text || (rate.cancellation.refundable ? "Remboursable" : "Non remboursable")}</td>
                           <td className="py-2 pr-3 tabular-nums">{formatComparedNet(rate)}</td>
                           <td className="py-2 pr-3">{commissionText(rate)}</td>
-                          <td className="py-2"><RatehawkReserve rate={rate} /></td>
+                          <td className="py-2">
+                            {rate.source === "expedia" && rate.expedia ? (
+                              <ExpediaRatePanel
+                                desk={rate.expedia}
+                                hotel={hotel.canonical.name}
+                                checkIn={checkIn}
+                                checkOut={checkOut}
+                                rateKey={`${rate.providerHotelId}-${index}`}
+                              />
+                            ) : (
+                              <RatehawkReserve rate={rate} />
+                            )}
+                          </td>
                         </tr>
                       ))}
                     </tbody>

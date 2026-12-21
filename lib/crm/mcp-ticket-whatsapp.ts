@@ -4,15 +4,17 @@ import { pieceEstRetiree } from "./dossier-piece";
 import { freeMessageSignedPath } from "./free-message-link";
 import { greetingGivenName } from "./identity";
 import { toE164 } from "./phone";
+import { boardingPassAlreadySent, isBoardingPassDocument } from "./flight-ticket-send";
 import { isTicketDocument } from "./ticket-document-visibility";
 import { resolveTrainBilletSid } from "./train-billet-whatsapp";
 import { planTicketWhatsappSend, resolveBilletVoyageSid } from "./billet-voyage-whatsapp";
-import { flightTicketLabel, ticketFallbackPlace, ticketPassengerName, type TicketPerson } from "./ticket-passenger";
+import { flightTicketLabel, railTicketLabel, ticketFallbackPlace, ticketPassengerPhrase, type TicketPerson } from "./ticket-passenger";
 import { sendContentTemplate } from "./whatsapp";
 import { proactiveWhatsappAllowed } from "./whatsapp-concierge";
 import { McpWriteError } from "./mcp-write";
 import { createServiceClient } from "@/lib/supabase/admin";
 import { twinIdsOf } from "./customer-twins";
+import { noteWhatsappBotMessage } from "./whatsapp-bot-webhook";
 import { givenNamesAlign, spouseTravelsOnBooking, type ShareCompanion, type ShareSpouse, type ShareTraveler } from "./spouse-share";
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
@@ -122,6 +124,7 @@ export async function envoyerBilletWhatsapp(
     if (pieceEstRetiree(doc.extracted)) return false;
     if (wantedDoc && doc.id !== wantedDoc) return false;
     const item = doc.booking_item_id ? itemById.get(doc.booking_item_id) : null;
+    if (isBoardingPassDocument({ kind: doc.kind, fileName: doc.file_name })) return false;
     return isTicketDocument({ kind: doc.kind, fileName: doc.file_name, itemKind: item?.kind });
   });
   if (!docs.length) throw new McpWriteError("Aucun billet PDF à envoyer sur ce dossier.");
@@ -262,6 +265,13 @@ export async function envoyerBilletWhatsapp(
     }),
   ];
 
+  const priorBoarding = (
+    await db
+      .from("crm_whatsapp_messages")
+      .select("status, template_key, body, payload")
+      .eq("booking_id", booking.id)
+      .in("template_key", ["carte_embarquement", "cartes_embarquement"])
+  ).data || [];
   const send = deps.send ?? sendContentTemplate;
   const sign = deps.sign ?? ((documentId, filename) => freeMessageSignedPath(documentId, filename));
   const envois: { document_id: string; voyageur: string; statut: string; sid?: string; raison?: string }[] = [];
@@ -276,7 +286,27 @@ export async function envoyerBilletWhatsapp(
         (typeof details.flight_number === "string" && details.flight_number) ||
         item?.title ||
         "billet";
-      const passenger = ticketPassengerName({
+      if (
+        flight &&
+        item &&
+        boardingPassAlreadySent({
+          itemId: item.id,
+          flight: String(rawLabel),
+          documents: ((documents || []) as { id: string; booking_item_id?: string | null; kind?: string | null; file_name?: string | null }[]).map(
+            (row) => ({ id: row.id, itemId: row.booking_item_id, kind: row.kind, fileName: row.file_name })
+          ),
+          messages: priorBoarding as {
+            status?: string | null;
+            template_key?: string | null;
+            body?: string | null;
+            payload?: { document_id?: string; booking_item_id?: string } | null;
+          }[],
+        })
+      ) {
+        envois.push({ document_id: doc.id, voyageur: recipient.firstName || "voyageur", statut: "deja_couvert" });
+        continue;
+      }
+      const passenger = ticketPassengerPhrase({
         fileName: doc.file_name,
         extracted: doc.extracted,
         cardPassengers: details.passengers,
@@ -288,7 +318,7 @@ export async function envoyerBilletWhatsapp(
             airline: typeof details.airline === "string" ? details.airline : "",
             title: item?.title,
           })
-        : String(rawLabel);
+        : railTicketLabel(String(rawLabel));
       const route = item?.title || "trajet";
       const when = item?.start_at ? String(item.start_at).slice(0, 16).replace("T", " ") : "départ";
       const place = ticketFallbackPlace({
@@ -329,7 +359,7 @@ export async function envoyerBilletWhatsapp(
         continue;
       }
       const sent = await send({ phone: recipient.phone, contentSid: planned.contentSid, variables: planned.variables });
-      await db.from("crm_whatsapp_messages").insert({
+      const journal = await db.from("crm_whatsapp_messages").insert({
         customer_id: holder.id,
         booking_id: booking.id,
         direction: "outbound",
@@ -342,7 +372,8 @@ export async function envoyerBilletWhatsapp(
         dedupe_key: key,
         media_path: doc.storage_path || null,
         payload: { document_id: doc.id, passenger: passenger || null },
-      });
+      }).select("id").maybeSingle();
+      if (sent.ok) noteWhatsappBotMessage((journal.data as { id?: string } | null)?.id);
       if (!sent.ok) {
         envois.push({
           document_id: doc.id,

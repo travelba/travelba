@@ -18,7 +18,6 @@ import {
   type ConciergeModelReply,
 } from "./whatsapp-conversation";
 import { replyClaimsAgencyHandoff } from "./whatsapp-concierge";
-
 const URL_HOOK = "https://travelba.fr/api/webhooks/twilio/whatsapp";
 const TOKEN = "twilio-test-token";
 process.env.CONCIERGE_AUTOREPLY = "1";
@@ -298,4 +297,30 @@ test("non ou « c’est une question » après une offre ne transmet pas", async
     assert.match(turn.text, /ne transmets rien|won’t pass/i, message);
   }
   assert.equal(declinesAgencyOffer("Non, annulez le vol", history), false);
+});
+
+test("un simple remerciement ne relance pas le billet", async () => {
+  let called = false;
+  const history = [
+    {
+      direction: "outbound" as const,
+      body: "Bonjour Benjamin,\n\nVoici le billet de vos voyageurs pour le vol VB 6398, trajet CUN → ACA, départ 22 déc. 2026 à 15h20.\n\nLe Concierge",
+      at: "2026-12-21T20:59:18.000Z",
+    },
+  ];
+  for (const message of ["Merci", "Merci le concierge", "Top merci"]) {
+    const turn = await planConciergeConversation({
+      message,
+      dossier: dossierOf([flight]),
+      history,
+      generate: async () => {
+        called = true;
+        return reply("Votre billet pour le vol VB6398 est bien dans le carnet.");
+      },
+    });
+    assert.equal(called, false, message);
+    assert.match(turn.text, /Je vous en prie/);
+    assert.match(turn.text, /Le Concierge - Travel BA/);
+    assert.doesNotMatch(turn.text, /VB6398|carnet|billet/i);
+  }
 });

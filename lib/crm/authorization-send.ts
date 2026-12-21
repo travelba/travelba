@@ -1,5 +1,6 @@
 import "server-only";
 import type { SupabaseClient } from "@supabase/supabase-js";
+import { noteWhatsappBotMessage } from "./whatsapp-bot-webhook";
 import { siteConfig } from "@/lib/site";
 import { MISSING_CLIENT_WHATSAPP_PHONE } from "./whatsapp-phone-copy";
 import {
@@ -197,6 +198,7 @@ export async function sendAuthorizationWhatsapp(
         .from("crm_whatsapp_messages")
         .update({ status: "sent", twilio_sid: result.sid, error: null, template_key: attempt.template, body: preview })
         .eq("id", rowId);
+      noteWhatsappBotMessage(rowId);
       await copyAuthorizationSpouses(admin, input, preview, input.phone);
       return { ok: true };
     }
@@ -304,6 +306,7 @@ async function sendApprovedGrant(
       .from("crm_whatsapp_messages")
       .update({ status: "sent", twilio_sid: sent.sid, error: null, template_key: sent.template, body: sent.body })
       .eq("id", rowId);
+    noteWhatsappBotMessage(rowId);
     await copyAuthorizationSpouses(admin, input, sent.body || preview, input.phone);
     return { ok: true };
   }

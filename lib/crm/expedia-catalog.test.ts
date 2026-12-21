@@ -433,7 +433,7 @@ test("Expedia Rapid reste éteint et ne sort pas de test.ean.com", async () => {
   });
 });
 
-test("les cinq profils partent ensemble, un échec n’efface pas les autres tarifs", async () => {
+test("les profils agence partent ensemble, un échec n’efface pas les autres tarifs", async () => {
   const urls: string[] = [];
   let inflight = 0;
   let max = 0;
@@ -503,7 +503,7 @@ test("les cinq profils partent ensemble, un échec n’efface pas les autres tar
     urls.push(url.toString());
     inflight += 1;
     max = Math.max(max, inflight);
-    if (max >= 5) release();
+    if (max >= 3) release();
     const abort = new Promise<never>((_resolve, reject) => {
       const fail = () => reject(Object.assign(new Error("aborted"), { name: "AbortError" }));
       if (init?.signal?.aborted) fail();
@@ -535,36 +535,31 @@ test("les cinq profils partent ensemble, un échec n’efface pas les autres tar
     catalog: { properties: cached, memory },
     timeoutMs: 2_000,
   });
-  assert.equal(max, 5);
-  assert.equal(urls.length, 5);
+  assert.equal(max, 3);
+  assert.equal(urls.length, 3);
   assert.ok(urls.every((url) => url.startsWith("https://test.ean.com/v3/properties/availability")));
   assert.equal(urls.some((url) => url.includes("api.ean.com")), false);
   assert.equal(urls.some((url) => url.includes("itineraries") || url.includes("price-check")), false);
   const points = urls.map((url) => new URL(url).searchParams.get("partner_point_of_sale")).sort();
   assert.deepEqual(
     points,
-    [
-      "B2B_HC_SA_MOD_CORP",
-      "B2B_HC_SA_MOD_LEISURE",
-      "B2B_VCC_SA_PKG_MOD_CORP",
-      "B2C_HC_SA_MOD_MOB_CORP",
-      "B2C_HC_SA_MOD_MOB_LEISURE",
-    ].sort()
+    ["B2B_HC_SA_MOD_CORP", "B2B_HC_SA_MOD_LEISURE", "B2B_VCC_SA_PKG_MOD_CORP"].sort()
   );
+  assert.equal(points.some((point) => point?.startsWith("B2C_")), false);
   assert.equal(result.ok, true);
   assert.equal(result.disabled, false);
   assert.deepEqual(
     result.rates.map((rate) => rate.netCents),
-    [9000, 18000, 20000, 24000, 24000, 50000]
+    [9000, 18000, 20000, 24000, 50000]
   );
   assert.equal(result.rates[3]?.rapidProfile, "616818");
   assert.equal(result.rates[3]?.paymentMode, "agency_vcc");
-  assert.equal(result.rates[4]?.rapidProfile, "616821");
-  assert.equal(result.rates[4]?.paymentMode, "client_card_frame");
+  assert.equal(result.rates.some((rate) => rate.rapidProfile === "616821" || rate.rapidProfile === "616822"), false);
   assert.equal(result.rates[2]?.rateType, "package");
   assert.equal(result.rates[2]?.rapidProfile, "616820");
-  assert.equal(result.rates[5]?.rateType, "standard");
-  assert.equal(result.rates[5]?.board.code, "RO");
+  assert.equal(result.rates[2]?.expedia?.packageRate, true);
+  assert.equal(result.rates[4]?.rateType, "standard");
+  assert.equal(result.rates[4]?.board.code, "RO");
   assert.equal(result.rates[3]?.board.code, "BB");
   assert.equal(result.rates.filter((rate) => rate.providerHotelId === "4242").every((rate) => rate.canonicalId === RITZ), true);
   const villa = result.rates.find((rate) => rate.providerHotelId === "9999");
@@ -573,7 +568,7 @@ test("les cinq profils partent ensemble, un échec n’efface pas les autres tar
   assert.equal(result.rates.find((rate) => rate.providerHotelId === "77")?.canonicalId, null);
   assert.equal(result.rates.some((rate) => rate.providerHotelId === "0001"), false);
   assert.equal(result.rates.some((rate) => rate.currency !== "EUR"), false);
-  assert.equal(result.failures.some((item) => item.profileId === "616822" && item.code.startsWith("http_503")), true);
+  assert.equal(result.failures.some((item) => item.profileId === "616821" || item.profileId === "616822"), false);
   assert.equal(result.failures.some((item) => item.code === "fiche_absente"), true);
   const dumped = JSON.stringify(result);
   assert.equal(dumped.includes("15.55"), false);
@@ -619,7 +614,7 @@ test("un profil qui expire laisse les tarifs des autres", async () => {
   assert.equal(result.failures.some((item) => item.profileId === "616818" && item.code === "timeout"), true);
   assert.deepEqual(
     result.rates.map((rate) => `${rate.rapidProfile}:${rate.paymentMode}:${rate.netCents}`),
-    ["616819:agency_vcc:10000", "616821:client_card_frame:10000"]
+    ["616819:agency_vcc:10000"]
   );
 });
 
@@ -651,7 +646,7 @@ test("une destination lit la région puis les disponibilités", async () => {
   });
   assert.equal(paths.filter((path) => path === "/v3/regions").length, 1);
   assert.equal(paths.filter((path) => path === "/v3/regions/2734").length, 1);
-  assert.equal(paths.filter((path) => path === "/v3/properties/availability").length, 5);
+  assert.equal(paths.filter((path) => path === "/v3/properties/availability").length, 3);
   assert.equal(result.ok, true);
   assert.equal(result.rates[0]?.canonicalId, RITZ);
   assert.equal(result.rates[0]?.netCents, 24000);
@@ -681,7 +676,7 @@ test("une fiche illisible ou une recherche incomplète est un échec, pas une ex
   assert.equal(broken.ok, false);
   assert.equal(broken.rates.length, 0);
   assert.equal(broken.failures.some((item) => item.code === "catalogue_indisponible"), true);
-  assert.equal(called, 5);
+  assert.equal(called, 3);
   const incomplete = await searchExpediaCatalog({
     checkIn: "2026-12-12",
     checkOut: "2026-12-10",
@@ -690,5 +685,21 @@ test("une fiche illisible ou une recherche incomplète est un échec, pas une ex
     fetchImpl,
   });
   assert.equal(incomplete.failures[0]?.code, "recherche_incomplete");
-  assert.equal(called, 5);
+  assert.equal(called, 3);
+  let refusedCalls = 0;
+  const refused = await searchExpediaCatalog({
+    checkIn: "2026-12-10",
+    checkOut: "2026-12-12",
+    rooms: ROOMS,
+    propertyIds: ["4242"],
+    profiles: ["616821", "616822"],
+    env: ENABLED,
+    fetchImpl: async () => {
+      refusedCalls += 1;
+      return jsonResponse([]);
+    },
+  });
+  assert.equal(refused.ok, false);
+  assert.equal(refused.failures[0]?.code, "profil_refuse");
+  assert.equal(refusedCalls, 0);
 });

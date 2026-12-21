@@ -7,6 +7,7 @@ import { formParams, verifyTwilioSignature } from "./twilio-signature";
 import { liveConciergeImage, stayHasPublishedCover } from "./concierge-notices";
 import { ensureTripShareCode } from "./trip-share-code";
 import { CONCIERGE_BUBBLE_DELAY_MS } from "../concierge/bubbles";
+import { noteWhatsappBotMessage } from "./whatsapp-bot-webhook";
 import { whatsappCallbackFailure, withConciergeSignature } from "./whatsapp";
 import {
   accessLinkReply,
@@ -1459,7 +1460,9 @@ export function createWhatsappSupabaseStore(admin: SupabaseClient): WhatsappStor
       }
       if (attempt.error?.code === "23505") return { duplicate: true };
       if (attempt.error || !attempt.data) throw attempt.error || new Error("journal WhatsApp");
-      return { id: attempt.data.id as string };
+      const id = attempt.data.id as string;
+      if (row.status === "received" || row.status === "sent") noteWhatsappBotMessage(id);
+      return { id };
     },
     async updateStatus(sid, status, failure) {
       const mapped = status === "undelivered" ? "failed" : status;
