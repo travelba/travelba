@@ -50,7 +50,7 @@ const thread: InboxThread = {
   held: true,
 };
 
-test("la conversation admin montre le plus récent en haut et le bouton de remise", async () => {
+test("la conversation admin montre le plus ancien en haut et le bouton de remise", async () => {
   const { WhatsappInbox } = await inboxModule;
   const html = renderToStaticMarkup(
     createElement(WhatsappInbox, {
@@ -76,8 +76,11 @@ test("la conversation admin montre le plus récent en haut et le bouton de remis
   assert.match(html, /Repris par l’agence/);
   assert.match(html, /Rendre au Concierge/);
   assert.match(html, /Conversation rendue au Concierge à 14h05/);
-  assert.ok(html.indexOf("Message récent") < html.indexOf("Message ancien"));
-  assert.ok(html.indexOf("Conversation rendue au Concierge à 14h05") < html.indexOf("Message récent"));
+  assert.ok(html.indexOf("Message ancien") < html.indexOf("Message récent"));
+  assert.ok(html.indexOf("Message récent") < html.indexOf("Conversation rendue au Concierge à 14h05"));
+  assert.match(html, /data-chat-log/);
+  assert.match(html, /h-\[calc\(100dvh-9rem\)\]/);
+});
 
 test("une note vocale montre le lecteur et la transcription, sans télécharger le fichier", async () => {
   const { WhatsappInbox } = await inboxModule;
@@ -123,7 +126,6 @@ test("une note vocale montre le lecteur et la transcription, sans télécharger 
   const player = html.slice(html.indexOf("<audio"), html.indexOf("</audio>") + 8);
   assert.match(player, /preload="none"/);
   assert.doesNotMatch(player, /preload="auto"|preload="metadata"/);
-});
 });
 
 test("sur téléphone le fil ouvert a un Retour vers la liste, le bureau garde les deux colonnes", async () => {

@@ -305,9 +305,9 @@ export function conversationBadge(status: InboxThreadStatus, held: boolean) {
   return holder;
 }
 
-/** Du plus récent au plus ancien : le dernier message est en haut à l’ouverture. */
-export function messagesNewestFirst<T extends { createdAt: string; id: string }>(rows: T[]) {
-  return [...rows].sort((a, b) => b.createdAt.localeCompare(a.createdAt) || b.id.localeCompare(a.id));
+/** Du plus ancien au plus récent : le fil se lit comme une conversation. */
+export function messagesOldestFirst<T extends { createdAt: string; id: string }>(rows: T[]) {
+  return [...rows].sort((a, b) => a.createdAt.localeCompare(b.createdAt) || a.id.localeCompare(b.id));
 }
 
 export function speakerLabel(speaker: InboxSpeaker, authorName: string | null) {
