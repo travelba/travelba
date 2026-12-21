@@ -1,4 +1,5 @@
 import { createHmac, timingSafeEqual } from "node:crypto";
+import type { ExpediaDeskCore } from "./desk";
 import type { ExpediaProfileId } from "./profiles";
 
 export type ExpediaHold = {
@@ -14,6 +15,11 @@ export type ExpediaHold = {
   checkOut: string;
   cancellation: string;
   itineraryId?: string;
+  packageRate?: boolean;
+  merchant?: "supplier" | "property" | "unknown";
+  bedGroupId?: string;
+  bedDescription?: string;
+  desk?: ExpediaDeskCore | null;
   exp: number;
 };
 
