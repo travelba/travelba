@@ -1,4 +1,5 @@
 import "server-only";
+import { noteWhatsappBotMessage } from "./whatsapp-bot-webhook";
 import { createServiceClient } from "@/lib/supabase/admin";
 import { recordAgencyJournal } from "./agency-log";
 import { RATE_LIMITED_MESSAGE, rateLimit, rateLimitKey } from "./rate-limit";
@@ -234,6 +235,7 @@ async function sendAccessLink(
             return false;
           }
           journalId = inserted.data.id as string;
+          if (row.status === "sent") noteWhatsappBotMessage(journalId);
           return true;
         }
         const updated = await admin
@@ -241,6 +243,7 @@ async function sendAccessLink(
           .update({ status: row.status, error: row.error, twilio_sid: row.twilio_sid })
           .eq("id", journalId);
         if (updated.error) console.error("[acces] journal");
+        else if (row.status === "sent") noteWhatsappBotMessage(journalId);
         return !updated.error;
       },
       audit(summary) {

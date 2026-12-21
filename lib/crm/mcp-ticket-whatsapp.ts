@@ -13,6 +13,7 @@ import { proactiveWhatsappAllowed } from "./whatsapp-concierge";
 import { McpWriteError } from "./mcp-write";
 import { createServiceClient } from "@/lib/supabase/admin";
 import { twinIdsOf } from "./customer-twins";
+import { noteWhatsappBotMessage } from "./whatsapp-bot-webhook";
 import { givenNamesAlign, spouseTravelsOnBooking, type ShareCompanion, type ShareSpouse, type ShareTraveler } from "./spouse-share";
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
@@ -329,7 +330,7 @@ export async function envoyerBilletWhatsapp(
         continue;
       }
       const sent = await send({ phone: recipient.phone, contentSid: planned.contentSid, variables: planned.variables });
-      await db.from("crm_whatsapp_messages").insert({
+      const journal = await db.from("crm_whatsapp_messages").insert({
         customer_id: holder.id,
         booking_id: booking.id,
         direction: "outbound",
@@ -342,7 +343,8 @@ export async function envoyerBilletWhatsapp(
         dedupe_key: key,
         media_path: doc.storage_path || null,
         payload: { document_id: doc.id, passenger: passenger || null },
-      });
+      }).select("id").maybeSingle();
+      if (sent.ok) noteWhatsappBotMessage((journal.data as { id?: string } | null)?.id);
       if (!sent.ok) {
         envois.push({
           document_id: doc.id,

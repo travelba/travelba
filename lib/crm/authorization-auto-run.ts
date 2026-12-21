@@ -10,6 +10,7 @@ import { freeMessageTemplateText } from "@/lib/crm/free-message-copy";
 import { FREE_MESSAGE_TEMPLATE_ENV } from "@/lib/crm/free-message-whatsapp";
 import { notifyConciergeRequest } from "@/lib/crm/whatsapp-alert";
 import { whatsappAddress } from "@/lib/crm/whatsapp";
+import { noteWhatsappBotMessage } from "@/lib/crm/whatsapp-bot-webhook";
 
 const DAY_MS = 24 * 60 * 60 * 1000;
 
@@ -176,7 +177,7 @@ export async function flushAuthorizationWhatsapp(admin: SupabaseClient, kind: Au
       continue;
     }
     const journal = openWindow ? decision.client : freeMessageTemplateText(account.first_name, decision.client) || decision.client;
-    await admin.from("crm_whatsapp_messages").insert({
+    const stored = await admin.from("crm_whatsapp_messages").insert({
       customer_id: stay.customer_id,
       booking_id: row.booking_id,
       direction: "outbound",
@@ -185,7 +186,8 @@ export async function flushAuthorizationWhatsapp(admin: SupabaseClient, kind: Au
       status: "sent",
       phone: account.phone,
       twilio_sid: delivered.sid,
-    });
+    }).select("id").maybeSingle();
+    noteWhatsappBotMessage((stored.data as { id?: string } | null)?.id);
     sent += 1;
   }
   return { sent, alerts };

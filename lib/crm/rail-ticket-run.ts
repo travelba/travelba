@@ -1,4 +1,5 @@
 import "server-only";
+import { noteWhatsappBotMessage } from "./whatsapp-bot-webhook";
 
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { toAuditRow } from "./audit-events";
@@ -221,6 +222,12 @@ async function remember(
     if (write.error.code === "23505") return "deja" as const;
     quiet(write.error, "journal");
     return "echec" as const;
+  }
+  if (input.status === "sent") {
+    const stored = prior?.id
+      ? prior.id
+      : ((await admin.from("crm_whatsapp_messages").select("id").eq("dedupe_key", input.key).maybeSingle()).data as { id?: string } | null)?.id;
+    noteWhatsappBotMessage(stored);
   }
   return "ecrit" as const;
 }

@@ -1,4 +1,5 @@
 import "server-only";
+import { noteWhatsappBotMessage } from "./whatsapp-bot-webhook";
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { createServiceClient } from "@/lib/supabase/admin";
 import { siteConfig } from "@/lib/site";
@@ -272,6 +273,7 @@ async function markResult(
         ...(sent?.templateKey ? { template_key: sent.templateKey } : {}),
       })
       .eq("id", id);
+    noteWhatsappBotMessage(id);
     return;
   }
   if (result.reason === "not_configured" || result.reason === "no_phone") {
@@ -566,6 +568,7 @@ async function deliverGrant(admin: Admin, row: QueueRow, booking: CrmBooking, ph
         ...(recipient ? { phone: recipient } : {}),
       })
       .eq("id", row.id);
+    noteWhatsappBotMessage(row.id);
     return null;
   }
   await admin

@@ -1,4 +1,5 @@
 import "server-only";
+import { noteWhatsappBotMessage } from "./whatsapp-bot-webhook";
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { toAuditRow } from "./audit-events";
 import {
@@ -118,8 +119,9 @@ async function journal(input: {
     twilio_sid: input.twilioSid,
     status: "sent",
     ...(input.documentId ? { payload: { document_id: input.documentId } } : {}),
-  });
+  }).select("id").maybeSingle();
   if (message.error) console.error("[carte-embarquement] message", message.error.code ?? "?");
+  else noteWhatsappBotMessage((message.data as { id?: string } | null)?.id);
 }
 
 /**
