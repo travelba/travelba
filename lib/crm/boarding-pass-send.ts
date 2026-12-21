@@ -9,6 +9,7 @@ import {
   boardingPassFileName,
   boardingPassJournal,
   boardingPassPreview,
+  boardingPassRecipientPlan,
   boardingPassTemplateForCount,
   BOARDING_PASS_TEMPLATE_ENV,
   checkinAirportPreview,
@@ -19,6 +20,7 @@ import {
   type CheckinSituation,
 } from "./boarding-pass-whatsapp";
 import { boardingPassSignedPath } from "./boarding-pass-link";
+import { greetingGivenName } from "./identity";
 import { findWalletDocumentId } from "./pkpass";
 import { piecesActives } from "./dossier-piece";
 import { queryWithOptionalColumn } from "./optional-column";
@@ -142,7 +144,7 @@ export async function sendBoardingPassWhatsapp(
   const customerId = String(booking.customer_id || "");
   const { data: customer } = await supabase
     .from("crm_customers")
-    .select("id, phone, auth_user_id, whatsapp_opt_in_at, whatsapp_opt_out_at")
+    .select("id, first_name, phone, auth_user_id, whatsapp_opt_in_at, whatsapp_opt_out_at")
     .eq("id", customerId)
     .maybeSingle();
   const block = boardingPassChannelBlock({
@@ -155,20 +157,42 @@ export async function sendBoardingPassWhatsapp(
   if (input.mode === "aeroport") return sendAirport(supabase, input, customerId, customer);
 
   const cards = Array.isArray(input.cards) ? input.cards : [];
-  const template = boardingPassTemplateForCount(cards.length);
-  if (!template) return { ok: false, error: "Aucune carte d’embarquement à envoyer.", sent: 0 };
-  const contentSid = await resolveContentSid(BOARDING_PASS_TEMPLATE_ENV[template]);
-  if (!contentSid) return { ok: false, error: "Le modèle WhatsApp n’est pas encore approuvé.", sent: 0 };
+  if (!boardingPassTemplateForCount(cards.length)) return { ok: false, error: "Aucune carte d’embarquement à envoyer.", sent: 0 };
+  const recipientFirstName = typeof customer.first_name === "string" ? customer.first_name : "";
+  const singleSid = await resolveContentSid(BOARDING_PASS_TEMPLATE_ENV.carte_embarquement);
+  const groupSid = await resolveContentSid(BOARDING_PASS_TEMPLATE_ENV.cartes_embarquement);
 
   const wallets = await walletDocuments(supabase, input.bookingId);
-  const prepared: { fields: BoardingPassFields; documentId: string; filename: string; preview: string }[] = [];
+  const prepared: {
+    fields: BoardingPassFields;
+    documentId: string;
+    filename: string;
+    preview: string;
+    template: "carte_embarquement" | "cartes_embarquement";
+    greetingName: string;
+    contentSid: string;
+  }[] = [];
   const sentCards: { documentId: string; flight: string }[] = [];
   for (const card of cards) {
     const documentId = String(card.documentId || "");
     const fields = boardingPassFields(card);
     if (!fields) return { ok: false, error: "Chaque carte doit indiquer le prénom, le nom, le vol, le trajet, l’horaire et le siège.", sent: 0 };
     const filename = boardingPassFileName(fields);
-    const preview = boardingPassPreview(template, fields);
+    const plan = boardingPassRecipientPlan({
+      recipientFirstName,
+      passengerFirstName: fields.firstName,
+      cardCount: cards.length,
+    });
+    let template = plan.template;
+    let greetingName = plan.greetingName;
+    let contentSid = template === "cartes_embarquement" ? groupSid : singleSid;
+    if (plan.otherPassenger && !contentSid && singleSid) {
+      template = "carte_embarquement";
+      greetingName = greetingGivenName(recipientFirstName) || recipientFirstName || fields.firstName;
+      contentSid = singleSid;
+    }
+    if (!contentSid) return { ok: false, error: "Le modèle WhatsApp n’est pas encore approuvé.", sent: 0 };
+    const preview = boardingPassPreview(template, fields, greetingName);
     if (!filename || !preview) return { ok: false, error: "Le nom du fichier PDF n’a pas pu être préparé.", sent: 0 };
     const { data: doc } = await supabase
       .from("crm_booking_documents")
@@ -179,17 +203,17 @@ export async function sendBoardingPassWhatsapp(
     if (!doc || !isBoardingPassFile(doc) || !doc.storage_path) {
       return { ok: false, error: "La pièce n’est pas une carte d’embarquement PDF de ce dossier.", sent: 0 };
     }
-    prepared.push({ fields, documentId, filename, preview });
+    prepared.push({ fields, documentId, filename, preview, template, greetingName, contentSid });
   }
 
   let sent = 0;
   for (const row of prepared) {
     const mediaPath = boardingPassSignedPath(row.documentId, row.filename);
-    const variables = mediaPath ? boardingPassContentVariables(mediaPath, row.fields) : null;
+    const variables = mediaPath ? boardingPassContentVariables(mediaPath, row.fields, row.greetingName) : null;
     if (!variables) return { ok: false, error: "L’adresse du PDF n’a pas pu être signée.", sent };
     const result = await sendContentTemplate({
       phone: customer.phone,
-      contentSid,
+      contentSid: row.contentSid,
       variables,
     });
     if (!result.ok) {
@@ -217,7 +241,7 @@ export async function sendBoardingPassWhatsapp(
       action: noted.action,
       summary: noted.summary,
       detail: noted.detail,
-      templateKey: template,
+      templateKey: row.template,
       body: row.preview,
       twilioSid: result.sid,
       documentId: row.documentId,

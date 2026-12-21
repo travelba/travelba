@@ -21,11 +21,13 @@ import {
   boardingPassFileName,
   boardingPassJournal,
   boardingPassPreview,
+  boardingPassRecipientPlan,
   boardingPassUnapprovedMessage,
   BOARDING_PASS_TEMPLATE_ENV,
   isBoardingPassFile,
   suggestBoardingPass,
 } from "./boarding-pass-whatsapp";
+import { greetingGivenName } from "./identity";
 import { boardingPassSignedPath } from "./boarding-pass-link";
 import { deliverWalletNotice } from "./wallet-pass-notify";
 import { findWalletDocumentId } from "./pkpass";
@@ -59,7 +61,7 @@ export type BoardingPassNotice = {
   notifie: boolean;
   deja_envoye: boolean;
   statut: "envoye" | "deja_envoye" | "en_cours";
-  modele: typeof TEMPLATE;
+    modele: "carte_embarquement" | "cartes_embarquement";
   raison: string | null;
   passagers?: { prenom: string; siege: string; statut: "envoye" | "deja_envoye" | "en_cours" }[];
 };
@@ -110,7 +112,7 @@ function quiet(documentId: string, dossierId: string, reference: string | null, 
     notifie: false,
     deja_envoye: statut === "deja_envoye",
     statut,
-    modele: TEMPLATE,
+    modele: "carte_embarquement",
     raison,
   };
 }
@@ -157,7 +159,7 @@ export async function notifyBoardingPass(
   const reference = typeof booking.reference === "string" ? booking.reference : null;
   const { data: customer, error: customerError } = await db
     .from("crm_customers")
-    .select("id, phone, auth_user_id, whatsapp_opt_in_at, whatsapp_opt_out_at")
+    .select("id, first_name, phone, auth_user_id, whatsapp_opt_in_at, whatsapp_opt_out_at")
     .eq("id", customerId)
     .maybeSingle();
   if (customerError || !customer) throw new McpWriteError("Client introuvable.");
@@ -210,8 +212,12 @@ export async function notifyBoardingPass(
 
   const resolveSid = deps?.resolveSid ?? ((envName: string) => resolveContentSid(envName));
   const approved = deps?.approved ?? ((sid: string) => whatsappContentApproved(sid));
-  const contentSid = (await resolveSid(BOARDING_PASS_TEMPLATE_ENV.carte_embarquement)).trim();
-  if (!contentSid || !(await approved(contentSid))) throw new McpWriteError(boardingPassUnapprovedMessage());
+  const singleSid = (await resolveSid(BOARDING_PASS_TEMPLATE_ENV.carte_embarquement)).trim();
+  const groupSid = (await resolveSid(BOARDING_PASS_TEMPLATE_ENV.cartes_embarquement)).trim();
+  const singleOk = Boolean(singleSid && (await approved(singleSid)));
+  const groupOk = Boolean(groupSid && (await approved(groupSid)));
+  if (!singleOk && !groupOk) throw new McpWriteError(boardingPassUnapprovedMessage());
+  const recipientFirstName = typeof customer.first_name === "string" ? customer.first_name : "";
 
   const send = deps?.send ?? sendContentTemplate;
   const phone = typeof customer.phone === "string" ? customer.phone : null;
@@ -233,14 +239,30 @@ export async function notifyBoardingPass(
     const key = boardingPassSendKey(documentId, passenger.page, passengers.length);
     const named = passengerFields(passenger);
     const filename = (passenger.lastName ? boardingPassFileName(named) : null) || storedBoardingPassName(storedName);
-    const preview = boardingPassPreview(TEMPLATE, named);
+    const plan = boardingPassRecipientPlan({
+      recipientFirstName,
+      passengerFirstName: named.firstName,
+      cardCount: 1,
+    });
+    let template: "carte_embarquement" | "cartes_embarquement" = plan.template;
+    let greetingName = plan.greetingName;
+    let contentSid = template === "cartes_embarquement" ? groupSid : singleSid;
+    let approvedSid = template === "cartes_embarquement" ? groupOk : singleOk;
+    if (plan.otherPassenger && !approvedSid && singleOk) {
+      template = "carte_embarquement";
+      greetingName = greetingGivenName(recipientFirstName) || recipientFirstName || named.firstName;
+      contentSid = singleSid;
+      approvedSid = true;
+    }
+    if (!approvedSid || !contentSid) throw new McpWriteError(boardingPassUnapprovedMessage());
+    const preview = boardingPassPreview(template, named, greetingName);
     if (!filename || !preview) throw new McpWriteError("Le nom du fichier PDF n’a pas pu être préparé.");
     const failed = same.find((row) => row.dedupe_key === key && row.status === "failed");
     let messageId = failed?.id || "";
     if (failed) {
       const updated = await db
         .from("crm_whatsapp_messages")
-        .update({ status: "queued", error: null, body: preview, template_key: TEMPLATE })
+        .update({ status: "queued", error: null, body: preview, template_key: template })
         .eq("id", failed.id);
       if (updated.error) throw new McpWriteError("Envoi impossible.");
     } else {
@@ -251,7 +273,7 @@ export async function notifyBoardingPass(
           booking_id: bookingId,
           dedupe_key: key,
           direction: "outbound",
-          template_key: TEMPLATE,
+          template_key: template,
           body: preview,
           payload: passengers.length > 1 ? { document_id: documentId, page: passenger.page } : { document_id: documentId },
           status: "queued",
@@ -275,7 +297,7 @@ export async function notifyBoardingPass(
       Date.now(),
       slicePages ? [passenger.page] : null
     );
-    const variables = mediaPath ? boardingPassContentVariables(mediaPath, named) : null;
+    const variables = mediaPath ? boardingPassContentVariables(mediaPath, named, greetingName) : null;
     if (!variables) {
       await db.from("crm_whatsapp_messages").update({ status: "failed", error: "pdf" }).eq("id", messageId);
       throw new McpWriteError("L’adresse du PDF n’a pas pu être signée.");
@@ -357,7 +379,7 @@ export async function notifyBoardingPass(
     notifie: true,
     deja_envoye: false,
     statut: "envoye",
-    modele: TEMPLATE,
+    modele: "carte_embarquement",
     raison: null,
     ...(passengers.length > 1 ? { passagers: passengerStates(passengers, outcomes) } : {}),
   };

@@ -35,6 +35,8 @@ test("la signature n’est pas doublée", () => {
   assert.equal(withConciergeSignature(once), once);
   const doubled = withConciergeSignature("je reste à votre disposition.\n\nLe Concierge.\n\nLe Concierge");
   assert.equal(doubled, "je reste à votre disposition.\n\nLe Concierge");
+  const luxe = withConciergeSignature("Je vous en prie, très bon voyage !\n\nLe Concierge - Travel BA");
+  assert.equal(luxe, "Je vous en prie, très bon voyage !\n\nLe Concierge - Travel BA");
   assert.equal(doubled.match(/Le Concierge/g)?.length, 1);
   const sentence = withConciergeSignature("Je suis Le Concierge de chez TBA.\n\nLe Concierge.");
   assert.match(sentence, /Je suis Le Concierge de chez TBA\./);

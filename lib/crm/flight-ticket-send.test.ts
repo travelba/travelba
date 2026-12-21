@@ -17,8 +17,17 @@ const CARD = {
 const DOC = {
   id: "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbb1",
   itemId: CARD.id,
+  kind: "billet",
+  fileName: "billet.pdf",
+  mime: "application/pdf",
+  retired: false,
+};
+
+const PASS = {
+  id: "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbb2",
+  itemId: CARD.id,
   kind: "carte d'embarquement",
-  fileName: "carte.pdf",
+  fileName: "BFE59D_VB6398_CUN_ACA.pdf",
   mime: "application/pdf",
   retired: false,
 };
@@ -45,4 +54,16 @@ test("le billet d’avion part dans les 24 h avant le départ, pas avant", () =>
     }).length,
     0
   );
+});
+
+test("une carte d’embarquement n’est pas renvoyée comme billet d’avion", () => {
+  const instant = flightDepartureInstant(CARD.startAt, CARD.details)?.getTime() || 0;
+  const sends = planFlightTicketSends({
+    now: instant - 23 * 60 * 60 * 1000,
+    bookingVisible: true,
+    customerReady: true,
+    cards: [{ ...CARD, details: { ...CARD.details, flight_number: "VB 6398" } }],
+    documents: [PASS],
+  });
+  assert.equal(sends.length, 0);
 });

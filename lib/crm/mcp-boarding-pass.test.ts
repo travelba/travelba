@@ -59,6 +59,7 @@ function fakeCrm(
     crm_customers: [
       {
         id: CLIENT,
+        first_name: "Meryl",
         phone: "+33600000000",
         auth_user_id: null,
         whatsapp_opt_in_at: "2026-01-01",
@@ -508,6 +509,43 @@ test("sans lecture sûre, le seul passager et le siège combiné ne partent pas"
   );
   assert.equal(crm.sends.length, 0);
   assert.equal(crm.tables.crm_whatsapp_messages.length, 0);
+});
+
+test("la carte de Victoria sur le téléphone du titulaire nomme Victoria, sans la saluer", async () => {
+  const previous = process.env.SUPABASE_SERVICE_ROLE_KEY;
+  process.env.SUPABASE_SERVICE_ROLE_KEY = "service-role-test";
+  try {
+    const crm = fakeCrm({
+      passengers: [{ first_name: "Victoria", last_name: "Tetard" }],
+    });
+    crm.tables.crm_customers[0].first_name = "Benjamin";
+    crm.tables.crm_booking_items[0].details = {
+      ...(crm.tables.crm_booking_items[0].details as Record<string, unknown>),
+      flight_number: "VB 6398",
+      passengers: [{ first_name: "Victoria", last_name: "Tetard" }],
+    };
+    const result = await notifyBoardingPass(
+      {
+        document_id: DOC,
+        prenom: "Victoria",
+        nom: "Tetard",
+        vol: "VB 6398",
+        trajet: "Cancún → Acapulco",
+        date_heure: "22/12/2026 à 15h20",
+        siege: "27B",
+      },
+      crm.admin,
+      { ...crm.deps(), readPages: async () => null }
+    );
+    assert.equal(result.notifie, true);
+    assert.equal(crm.sends[0]?.variables?.["2"], "Victoria");
+    assert.match(String(crm.tables.crm_whatsapp_messages[0]?.body), /carte d’embarquement de Victoria/);
+    assert.doesNotMatch(String(crm.tables.crm_whatsapp_messages[0]?.body), /Bonjour Victoria/);
+    assert.equal(crm.tables.crm_whatsapp_messages[0]?.template_key, "cartes_embarquement");
+  } finally {
+    if (previous === undefined) delete process.env.SUPABASE_SERVICE_ROLE_KEY;
+    else process.env.SUPABASE_SERVICE_ROLE_KEY = previous;
+  }
 });
 
 test("deux demandes simultanées ne partent qu’une fois", async () => {
