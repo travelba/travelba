@@ -5,6 +5,7 @@ import { RATEHAWK_BOOKING_CLOSED, ratehawkBookingEnabled, requireBookingConfig }
 import { prebookRate, startBooking } from "@/lib/crm/ratehawk/book";
 import { moneyNumber } from "@/lib/crm/ratehawk/pricing";
 import { RATEHAWK_EUR_ONLY, quoteHashPrefix, readQuote, signQuote } from "@/lib/crm/ratehawk/quote";
+import type { AgencyCard } from "@/lib/crm/ratehawk/three-ds";
 import { hotelPage } from "@/lib/crm/ratehawk/search";
 import type { NormalizedRate } from "./types";
 
@@ -128,6 +129,8 @@ export async function bookRatehawkReservation(input: {
   prixAccepte: boolean;
   partnerOrderId?: string | null;
   userIp: string;
+  paiement?: "deposit" | "now";
+  carte?: AgencyCard | null;
 }, supabase?: SupabaseClient) {
   if (!ratehawkBookingEnabled()) return { ok: false as const, status: "failed" as const, error: RATEHAWK_BOOKING_CLOSED };
   const config = requireBookingConfig();
@@ -154,5 +157,7 @@ export async function bookRatehawkReservation(input: {
     userIp: input.userIp,
     phone: input.telephone,
     partnerOrderId: input.partnerOrderId,
+    paiement: input.paiement === "now" ? "now" : "deposit",
+    carte: input.paiement === "now" ? input.carte : null,
   }, supabase);
 }

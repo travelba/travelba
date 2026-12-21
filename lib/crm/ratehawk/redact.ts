@@ -1,4 +1,4 @@
-const SECRET_KEY = /^(authorization|proxy-authorization|api_key|apikey|key_id|api_key_id|password|secret|token|cvc|cvv|pan|card_number)$/i;
+const SECRET_KEY = /^(authorization|proxy-authorization|api_key|apikey|key_id|api_key_id|password|secret|token|cvc|cvv|pan|card_number|credit_card|credit_card_data_core|data_3ds)$/i;
 
 function scrubString(value: string, secrets: string[]) {
   let next = value;

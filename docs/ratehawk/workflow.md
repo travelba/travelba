@@ -43,11 +43,13 @@ Limits: 9 rooms, 6 adults per room, 4 children per room, child age 0–17, 30 ni
 
 ## Payment and price
 
-Payment type is always `deposit`. A `hotel` option is hidden and, if it is the only one on the form, the booking stops. Finish sends that deposit entry’s `amount` and `currency_code` unchanged.
+The certification desk pays with `deposit`. A `hotel` option is hidden and, if it is the only one on the form, the booking stops. Finish sends that deposit entry’s `amount` and `currency_code` unchanged.
 
 The screen shows `show_amount` (requested currency, default EUR) and `amount` (contract currency, USD) from the same payment option. It does not convert between them. The confirmation repeats the `amount` that finish logged. Taxes with `included_by_supplier: false` stay separate and are not added. The staff screen labels that net `show_amount` « Prix d’achat ». The amount stored and sent as `amount_sell_b2b2c` is `round(show_amount × (1 + margin/100), 2)` with margin `RATEHAWK_MARGIN_PERCENT` in `lib/crm/ratehawk/pricing.ts` (currently 0, not an environment variable). `amount_sell_b2b2c` is sent only when that currency equals the form charge currency.
 
-`now`, or a form that sets `is_need_credit_card_data` / `is_need_cvc`, fails closed. No card number is collected or stored.
+On the certification desk, `now`, or a `deposit` line that still sets `is_need_credit_card_data` / `is_need_cvc`, fails closed. No card number is collected or stored there.
+
+The agency search (`/admin/hotels/recherche`) can pay with `now` when `RATEHAWK_BOOKING_ENABLED` is on. The card is posted once to Payota `init_partners` and is not stored, logged, or returned. Finish sends `payment_type` `{ type: "now", amount, currency_code, init_uuid, pay_uuid }` and `return_path` (`https://travelba.fr/admin/hotels/recherche/retour-3ds`, or `RATEHAWK_3DS_RETURN_URL`). `user.email` stays the agency address. If check-booking returns `data_3ds`, the staff browser is sent to `action_url` and comes back on that path, which polls status again. Card payment is refused in the sandbox.
 
 ## Egress
 

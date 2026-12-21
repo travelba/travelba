@@ -4,6 +4,7 @@ import { requireStaff } from "@/lib/crm/auth";
 import { bookRatehawkReservation } from "@/lib/crm/hotel-providers/ratehawk-reserve";
 import { RatehawkConfigError } from "@/lib/crm/ratehawk/config";
 import { ratehawkJson, requestIp } from "@/lib/crm/ratehawk/http";
+import { readAgencyCard, readPaymentMode, RH_3DS_COOKIE, rh3dsCookieOptions } from "@/lib/crm/ratehawk/three-ds";
 import { createClient } from "@/lib/supabase/server";
 
 export const runtime = "nodejs";
@@ -39,9 +40,12 @@ export async function POST(request: Request) {
     telephone?: string;
     prixAccepte?: boolean;
     partnerOrderId?: string;
+    paiement?: string;
+    carte?: unknown;
   } | null;
   const dossier = body?.dossier?.trim() || "";
   if (!body?.jeton || dossier.length < 2) return ratehawkJson({ error: "Indiquez le tarif et la référence du dossier." }, 400);
+  const paiement = readPaymentMode(body.paiement);
   try {
     const result = await bookRatehawkReservation({
       jeton: body.jeton,
@@ -52,6 +56,8 @@ export async function POST(request: Request) {
       prixAccepte: Boolean(body.prixAccepte),
       partnerOrderId: body.partnerOrderId,
       userIp: requestIp(request),
+      paiement,
+      carte: paiement === "now" ? readAgencyCard(body.carte) : null,
     }, auth.supabase);
     let bookingId: string | null = null;
     if ("partner_order_id" in result && result.partner_order_id) {
@@ -67,8 +73,12 @@ export async function POST(request: Request) {
       bookingId = await linkedBookingId(auth.supabase, dossier);
     }
     const payload = bookingId ? { ...result, booking_id: bookingId, bookingId } : result;
-    if (!result.ok && result.status !== "price_increase") return ratehawkJson(payload, 409);
-    return ratehawkJson(payload);
+    const status = !result.ok && result.status !== "price_increase" ? 409 : 200;
+    const response = ratehawkJson(payload, status);
+    if ("three_ds" in result && result.three_ds && "partner_order_id" in result && result.partner_order_id) {
+      response.cookies.set(RH_3DS_COOKIE, result.partner_order_id, rh3dsCookieOptions());
+    }
+    return response;
   } catch (caught) {
     const message = caught instanceof RatehawkConfigError ? caught.message : "La réservation a échoué.";
     return ratehawkJson({ error: message }, 502);
