@@ -8,7 +8,7 @@ import { bookingDocumentKind } from "./booking-document-write";
 import { customerDirectoryName } from "./customer-search";
 import { dedupeIdentityDeadlines, identityHolderLabel, nameDeadlinesFromCompanions } from "./identity-deadlines";
 import { listedPersonName } from "./identity";
-import { capSerpHotels, SERP_HOTEL_CAP } from "./ratehawk/serp-slim";
+import { capSerpHotels, SERP_HOTEL_CAP, serpHotelCap } from "./ratehawk/serp-slim";
 import { buildStripeSplit } from "./stripe-payout";
 import { previewSaleLinesFromItems } from "./trip-costs";
 
@@ -33,6 +33,27 @@ test("la recherche région ne garde que les hôtels les moins chers", () => {
   assert.equal(kept[0].hid, 60);
   assert.equal(kept[0].rates[0].daily_prices, undefined);
   assert.equal(kept[0].images.length, 1);
+  const asked = capSerpHotels(
+    {
+      hotels: [
+        { hid: 10480189, id: "hotel_10480189", rates: [{ book_hash: "h-a", payment_options: { payment_types: [{ show_amount: "50" }] } }] },
+        {
+          hid: 7947215,
+          id: "four_seasons_george_v",
+          name: "Four Seasons Hotel George V",
+          rates: [{ book_hash: "h-b", payment_options: { payment_types: [{ show_amount: "3000" }] } }],
+        },
+      ],
+    },
+    serpHotelCap("/api/b2b/v3/search/serp/hotels/")
+  );
+  const askedHotels = (asked.data as { hotels: { hid: number; id?: string }[] }).hotels;
+  assert.deepEqual(
+    askedHotels.map((row) => row.hid),
+    [10480189, 7947215]
+  );
+  assert.equal(askedHotels.find((row) => row.hid === 7947215)?.id, "four_seasons_george_v");
+  assert.equal(serpHotelCap("/api/b2b/v3/search/serp/region/"), SERP_HOTEL_CAP);
 });
 
 test("deux accompagnateurs sans nom sur la pièce restent deux échéances", () => {

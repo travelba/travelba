@@ -2,10 +2,11 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import test from "node:test";
-import type { CanonicalMemory, CanonicalRecord, SupplierLinkRecord } from "./hotel-providers/canonical";
+import { resolveCanonical, type CanonicalMemory, type CanonicalRecord, type SupplierLinkRecord } from "./hotel-providers/canonical";
 import { rateFromExpediaNormalized, rateFromShownRate, type ShownRateLike } from "./hotel-providers/rates";
 import { applyHotelName, matchCanonicalByName } from "./hotel-providers/hotel-name-search";
-import { linkedNumericIds, mergeBoundedRates } from "./hotel-providers/search-bounds";
+import { canonicalStarsFromFacts, DESTINATION_HID_CHUNK, linkedNumericIds, mergeBoundedRates } from "./hotel-providers/search-bounds";
+import { agencyHotelName } from "./ratehawk/display";
 import {
   collectRatehawkDestination,
   groupRatesByCanonical,
@@ -321,6 +322,20 @@ test("une ville interroge d’abord les hôtels reliés, et le lot lent n’effa
   assert.equal(kept[1], 900001);
   assert.equal(kept.includes(79), false);
   assert.equal(kept.includes(1), true);
+  const withoutStars = canonicals.map((row) => ({ ...row, stars: null }));
+  const fromCatalog = canonicalStarsFromFacts(
+    withoutStars,
+    many,
+    new Map<number, number>([
+      [7947215, 5],
+      [900001, 5],
+    ])
+  );
+  const keptFromCatalog = linkedNumericIds(many, "ratehawk", 80, fromCatalog);
+  assert.equal(keptFromCatalog[0], 7947215);
+  assert.equal(keptFromCatalog[1], 900001);
+  assert.equal(keptFromCatalog.includes(79), false);
+  assert.equal(fromCatalog.find((row) => row.id === george)?.stars, 5);
   const merged = mergeBoundedRates(
     [{ providerHotelId: "7", room: "a" }],
     [
@@ -363,6 +378,88 @@ test("une ville interroge d’abord les hôtels reliés, et le lot lent n’effa
   assert.ok(Date.now() - started < 1_000);
   assert.deepEqual(calls.sort(), ["lies", "lot"]);
   assert.equal(collected.rates[0]?.providerHotelId, "7");
+});
+
+test("une ville découpe les hid liés et interroge la région, même avec un point", async () => {
+  const linkedHids = Array.from({ length: DESTINATION_HID_CHUNK + 1 }, (_, index) => index + 1);
+  linkedHids[linkedHids.length - 1] = 7947215;
+  const batches: number[][] = [];
+  let sawRegion = false;
+  const collected = await collectRatehawkDestination(
+    {
+      linkedHids,
+      regionId: 2734,
+      coords: { lat: 48.86, lng: 2.35 },
+      checkIn: "2027-01-08",
+      checkOut: "2027-01-09",
+      rooms: [{ adults: 2, children: [] }],
+      city: "Paris",
+    },
+    async (query) => {
+      if (query.hids?.length) {
+        batches.push(query.hids);
+        if (query.hids[0] === 1) return { rates: [], error: "RateHawk n’a pas répondu à temps." };
+        assert.equal(query.hotelCap, query.hids.length);
+        assert.equal(query.rateLimit, 4);
+        return { rates: [rate({ provider: "ratehawk", id: "7947215", name: "Four Seasons Hotel George V", net: "900.00" })], error: null };
+      }
+      assert.equal(query.regionId, 2734);
+      assert.equal(query.coords, undefined);
+      assert.equal(query.radius, undefined);
+      sawRegion = true;
+      return { rates: [rate({ provider: "ratehawk", id: "3", name: "Autre", net: "120.00" })], error: null };
+    },
+    { guardMs: () => 1_000 }
+  );
+  assert.equal(sawRegion, true);
+  assert.equal(batches.length, 2);
+  assert.equal(batches[0]?.length, DESTINATION_HID_CHUNK);
+  assert.deepEqual(batches[1], [7947215]);
+  assert.deepEqual(
+    collected.rates.map((row) => row.providerHotelId),
+    ["7947215", "3"]
+  );
+});
+
+test("un nom générique ne fusionne pas deux hôtels, un slug lisible redevient un nom", () => {
+  assert.equal(agencyHotelName({ stored: null, live: "Hôtel", slug: "hotel_10480189", hid: 10480189 }), null);
+  assert.equal(agencyHotelName({ stored: null, live: null, slug: "hotel_le_bristol_paris", hid: 8583792 }), "Hotel Le Bristol Paris");
+  assert.equal(
+    agencyHotelName({ stored: "Ritz Paris Hotel", live: "Hôtel", slug: "ritz", hid: 6595223 }),
+    "Ritz Paris Hotel"
+  );
+  assert.equal(agencyHotelName({ linked: "Le Meurice - Dorchester Collection", live: "Hôtel", hid: 7822859 }), "Le Meurice - Dorchester Collection");
+
+  const blank = { canonicals: [], links: [], hotels: [] };
+  const hotel = (id: string): Parameters<typeof resolveCanonical>[3] => ({
+    supplier: "ratehawk",
+    id,
+    name: "Hôtel",
+    city: "Paris",
+    latitude: null,
+    longitude: null,
+  });
+  const first = resolveCanonical("ratehawk", "10480189", blank, hotel("10480189"));
+  assert.equal(first.resolution.ok, true);
+  if (!first.resolution.ok) return;
+  const second = resolveCanonical("ratehawk", "10480190", first.memory, hotel("10480190"));
+  assert.equal(second.resolution.ok, true);
+  if (!second.resolution.ok) return;
+  assert.equal(first.resolution.canonical.id, "canon:rh 10480189|paris");
+  assert.equal(second.resolution.canonical.id, "canon:rh 10480190|paris");
+  assert.equal(first.resolution.canonical.id.includes("canon:hotel"), false);
+  assert.notEqual(first.resolution.canonical.id, second.resolution.canonical.id);
+
+  const grouped = groupRatesByCanonical(
+    [
+      rate({ provider: "little_emperors", id: "6106", name: "Le Bristol Paris", net: "900.00", lat: 48.871, lng: 2.315 }),
+      rate({ provider: "ratehawk", id: "8583792", name: "Hotel Le Bristol Paris", net: "880.00", lat: 48.8711, lng: 2.3151 }),
+    ],
+    memory()
+  );
+  assert.equal(grouped.hotels.length, 1);
+  assert.notEqual(grouped.hotels[0]?.canonical.name, "Hôtel");
+  assert.equal(grouped.hotels[0]?.canonical.id.includes("canon:hotel|"), false);
 });
 
 test("l’adresse et le pays d’un fournisseur complètent la fiche", () => {

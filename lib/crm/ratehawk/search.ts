@@ -56,6 +56,8 @@ export type ShownRate = {
 
 export type HotelCard = {
   hid: number;
+  /** Slug ETG (`id`), quand la recherche le donne. Sert au nom si le catalogue n’en a pas. */
+  slug?: string | null;
   name: string;
   address: string | null;
   star_rating: number | null;
@@ -199,8 +201,10 @@ export function normalizeHotels(
       .map((rate) => normalizeRate(asRecord(rate) || {}, config, roomGroups, requireHash))
       .filter((rate): rate is ShownRate => Boolean(rate));
     const liveName = typeof row.name === "string" ? row.name : null;
+    const slug = typeof row.id === "string" ? row.id.trim() : "";
     cards.push({
       hid,
+      slug: slug || null,
       name: publicHotelName(null, liveName, hid),
       address: null,
       star_rating: null,

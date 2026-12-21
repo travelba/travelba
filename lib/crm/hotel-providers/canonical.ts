@@ -112,9 +112,15 @@ function placeOfCanonical(row: CanonicalRecord): MatchPlace {
   };
 }
 
+function genericCanonName(name: string, id: string) {
+  const folded = foldHotelLabel(name);
+  return !folded || folded === "hotel" || folded === "hotels" || folded === `hotel ${id}`;
+}
+
 function slotFor(hotel: CatalogHotel, suffix: string) {
-  const base = foldHotelLabel(hotel.name).slice(0, 150) || `hotel ${hotel.id}`;
-  const nameKey = `${base}${suffix}`.trim().slice(0, 180);
+  const generic = genericCanonName(hotel.name, hotel.id);
+  const base = generic ? `rh ${hotel.id}` : foldHotelLabel(hotel.name).slice(0, 150);
+  const nameKey = `${base}${generic ? "" : suffix}`.trim().slice(0, 180);
   const cityKey = cityMatchKey(hotel.city).slice(0, 80);
   return { nameKey, cityKey, id: `canon:${nameKey}|${cityKey}` };
 }
