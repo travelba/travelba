@@ -1,5 +1,6 @@
 import type { ExpediaDeskCore, ExpediaMoneyLine } from "./desk";
 import { EXPEDIA_HOTEL_COLLECT_FR, EXPEDIA_TAX_LEGAL_FR } from "./legal";
+import { expediaOccupancySummary, expediaOccupancyWorthShowing, type ExpediaOccupancyRoom } from "./occupancy";
 import { combinePackageTotal } from "./quote";
 
 export type ExpediaConfirmationModel = {
@@ -12,6 +13,7 @@ export type ExpediaConfirmationModel = {
   desk: ExpediaDeskCore;
   transport: ExpediaMoneyLine | null;
   rooms: { chambre: string; hold: string }[];
+  occupancy?: ExpediaOccupancyRoom[];
 };
 
 function esc(value: string) {
@@ -48,6 +50,8 @@ function stayBlock(desk: ExpediaDeskCore) {
 export function expediaConfirmationHtml(model: ExpediaConfirmationModel) {
   const desk = model.desk;
   const combined = desk.packageRate ? combinePackageTotal({ value: desk.totalText, currency: desk.currency }, model.transport) : null;
+  const occupancy =
+    model.occupancy && expediaOccupancyWorthShowing(model.occupancy) ? expediaOccupancySummary(model.occupancy) : "";
   const fees = desk.propertyFees
     .map((fee) => {
       const request = fee.request ? `${fee.request.value} ${fee.request.currency}` : "";
@@ -61,6 +65,7 @@ export function expediaConfirmationHtml(model: ExpediaConfirmationModel) {
     .join("");
   const rows = [
     line("Chambre", esc(model.room)),
+    occupancy ? line("Occupation", esc(occupancy)) : "",
     model.bed ? line("Lit demandé", esc(model.bed)) : "",
     line("Total", money(desk.totalText, desk.currency)),
     line("Chambre", money(desk.roomText, desk.currency)),

@@ -6,6 +6,27 @@ import { loadExpediaConfig, type ExpediaConfig } from "./config";
 import { ExpediaError } from "./client";
 import { assertExpediaTestHost, redactExpedia } from "./redact";
 import { applyExpediaProfile, EXPEDIA_PROFILES, type ExpediaProfile, type ExpediaProfileId } from "./profiles";
+import type { ExpediaRapidPhone } from "./phone";
+
+export type ExpediaBookGuest = { given_name: string; family_name: string };
+
+/** Corps voyageur de la réservation. Le paiement reste dans bookBody et n’est pas renvoyé. */
+export function expediaBookParty(input: { email: string; rooms: ExpediaBookGuest[]; phone: ExpediaRapidPhone }) {
+  const email = input.email.trim().toLowerCase();
+  const phone = input.phone;
+  if (!email || input.rooms.length < 1 || input.rooms.length > 8) return null;
+  if (!/^\d{1,3}$/.test(phone.country_code) || !/^\d{1,4}$/.test(phone.area_code) || !/^\d{4,12}$/.test(phone.number)) return null;
+  if (input.rooms.some((room) => !room.given_name.trim() || !room.family_name.trim())) return null;
+  return {
+    email,
+    phone: { country_code: phone.country_code, area_code: phone.area_code, number: phone.number },
+    rooms: input.rooms.map((guest) => ({
+      given_name: guest.given_name.trim(),
+      family_name: guest.family_name.trim(),
+      smoking: false as const,
+    })),
+  };
+}
 
 export type CertExchange = {
   profileId: string;
@@ -403,26 +424,24 @@ export async function bookFromPriceCheck(input: {
   priceCheck: string;
   profile: ExpediaProfile;
   customerIp: string;
-  givenName: string;
-  familyName: string;
+  rooms: ExpediaBookGuest[];
   email: string;
-  phone?: { country_code: string; number: string } | null;
+  phone: ExpediaRapidPhone;
 }) {
   const priceCheck = absoluteExpediaTestHref(input.priceCheck);
-  if (!priceCheck) {
-    return { ok: false as const, reason: "Hors test.ean.com.", itineraryId: null, cancelHref: null, cancelLinks: [], cancellation: "" };
-  }
+  const empty = { ok: false as const, reason: "", itineraryId: null, cancelHref: null, cancelLinks: [] as { href: string; method: "DELETE" }[], cancellation: "", roomsSent: 0 };
+  if (!priceCheck) return { ...empty, reason: "Hors test.ean.com." };
+  const party = expediaBookParty({ email: input.email, rooms: input.rooms, phone: input.phone });
+  if (!party) return { ...empty, reason: "Indiquez un voyageur et un téléphone par réservation." };
   const checked = await callExpedia({ method: "GET", href: priceCheck, customerIp: input.customerIp, testHeader: null });
   const checkBody = checked.data && typeof checked.data === "object" ? (checked.data as Record<string, unknown>) : {};
   const bookLink = checkBody.links && typeof checkBody.links === "object" ? (checkBody.links as { book?: { href?: string } }).book?.href : null;
   const bookHref = absoluteExpediaTestHref(bookLink || "");
-  if (!bookHref) {
-    return { ok: false as const, reason: "Le tarif n’est plus disponible.", itineraryId: null, cancelHref: null, cancelLinks: [], cancellation: "" };
-  }
-  const payload = bookBody(input.profile);
-  payload.email = input.email;
-  payload.rooms = [{ given_name: input.givenName, family_name: input.familyName, smoking: false }];
-  if (input.phone) payload.phone = { country_code: input.phone.country_code, area_code: "", number: input.phone.number };
+  if (!bookHref) return { ...empty, reason: "Le tarif n’est plus disponible." };
+  const payload = bookBody(input.profile, party.rooms);
+  payload.email = party.email;
+  payload.phone = party.phone;
+  payload.rooms = party.rooms;
   const testHeader = input.profile.paymentType === "customer_card" ? "complete_payment_session" : "standard";
   const booked = await callExpedia({
     method: "POST",
@@ -435,9 +454,9 @@ export async function bookFromPriceCheck(input: {
   const itineraryId = typeof bookedBody.itinerary_id === "string" ? bookedBody.itinerary_id : null;
   if (!itineraryId) {
     const message = typeof bookedBody.message === "string" ? bookedBody.message.slice(0, 180) : "La réservation n’a pas abouti.";
-    return { ok: false as const, reason: message, itineraryId: null, cancelHref: null, cancelLinks: [], cancellation: "" };
+    return { ...empty, reason: message };
   }
-  let cancelHref = findLink(bookedBody, "cancel")?.href || null;
+  let cancelLinks = expediaCancelLinks(bookedBody);
   let retrieveHref = findLink(bookedBody, "retrieve")?.href || null;
   const session = findLink(bookedBody, "complete_payment_session");
   if (session) {
@@ -449,37 +468,42 @@ export async function bookFromPriceCheck(input: {
     });
     const doneBody = done.data && typeof done.data === "object" ? (done.data as Record<string, unknown>) : {};
     if (!retrieveHref) retrieveHref = findLink(doneBody, "retrieve")?.href || null;
-    if (!cancelHref) cancelHref = findLink(doneBody, "cancel")?.href || null;
+    const sessionLinks = expediaCancelLinks(doneBody);
+    if (sessionLinks.length) cancelLinks = sessionLinks;
     if (done.status >= 400) {
       const fields = nestedExpediaFields(doneBody).flatMap((row) => row.fields);
       console.error("[expedia] session", done.status, JSON.stringify(nestedExpediaFields(doneBody)).slice(0, 500));
       return {
-        ok: false as const,
+        ...empty,
         reason: fields.length ? `Session de paiement refusée (${fields.join(", ")}).` : "La session de paiement n’a pas abouti.",
         itineraryId,
-        cancelHref: null,
-        cancelLinks: [],
-        cancellation: "",
       };
     }
   }
   let cancellation = "";
-  let cancelLinks = cancelHref ? [{ href: cancelHref, method: "DELETE" as const }] : [];
   if (retrieveHref) {
     const got = await callExpedia({ method: "GET", href: retrieveHref, customerIp: input.customerIp, testHeader: "standard" });
     const found = expediaCancelLinks(got.data);
     if (found.length) cancelLinks = found;
-    if (!cancelHref) cancelHref = cancelLinks[0]?.href || null;
     cancellation = cancellationText(got.data);
   }
-  return { ok: true as const, itineraryId, cancelHref, cancelLinks, cancellation, affiliate: payload.affiliate_reference_id };
+  const cancelHref = cancelLinks[0]?.href || null;
+  return {
+    ok: true as const,
+    itineraryId,
+    cancelHref,
+    cancelLinks,
+    cancellation,
+    affiliate: payload.affiliate_reference_id,
+    roomsSent: party.rooms.length,
+  };
 }
 
 export async function cancelExpediaHref(href: string, customerIp: string) {
   const cancelHref = absoluteExpediaTestHref(href);
-  if (!cancelHref) return { ok: false as const, reason: "Hors test.ean.com." };
+  if (!cancelHref) return { ok: false as const, reason: "Hors test.ean.com.", status: 0, body: null };
   const gone = await callExpedia({ method: "DELETE", href: cancelHref, customerIp, testHeader: "standard" });
-  return { ok: gone.status >= 200 && gone.status < 300, status: gone.status };
+  return { ok: gone.status >= 200 && gone.status < 300, status: gone.status, body: redactExpedia(gone.data) };
 }
 
 function nestedExpediaFields(body: Record<string, unknown>) {

@@ -3,9 +3,12 @@ import { jsonError, requireStaff } from "@/lib/crm/auth";
 import { agencyBookingAllowed } from "@/lib/crm/expedia/agency";
 import { isAgencyExpediaProfile } from "@/lib/crm/expedia/desk";
 import { expediaConfirmationHtml, expediaConfirmationSubject, type ExpediaConfirmationModel } from "@/lib/crm/expedia/confirmation";
+import { notifyExpediaConfirmation } from "@/lib/crm/expedia/confirmation-mail";
 import { bookFromPriceCheck } from "@/lib/crm/expedia/cert";
 import { expediaSearchEnabled, loadExpediaConfig } from "@/lib/crm/expedia/config";
 import { expediaTestRecipient, readExpediaHold, signExpediaHold } from "@/lib/crm/expedia/hold";
+import { guestsForExpediaBooking } from "@/lib/crm/expedia/occupancy";
+import { parseExpediaRapidPhone } from "@/lib/crm/expedia/phone";
 import { cancelLinkRoomId } from "@/lib/crm/expedia/cancel-rooms";
 import { combinePackageTotal, transportTotalFromItems } from "@/lib/crm/expedia/quote";
 import { EXPEDIA_PROFILES } from "@/lib/crm/expedia/profiles";
@@ -24,13 +27,6 @@ export const dynamic = "force-dynamic";
 /** Paris : l’appel sortant Expedia part d’ici. */
 export const preferredRegion = "cdg1";
 export const maxDuration = 60;
-
-function cleanName(value: unknown) {
-  if (typeof value !== "string") return "";
-  const text = value.replace(/\s+/g, " ").trim();
-  if (!/^[\p{L}][\p{L}\s'.-]{0,39}$/u.test(text)) return "";
-  return text;
-}
 
 async function dossierTransport(reference: string, currency: string) {
   const ref = reference.trim();
@@ -60,6 +56,8 @@ export async function POST(request: Request) {
     packageAccepted?: unknown;
     prenom?: unknown;
     nom?: unknown;
+    chambres?: unknown;
+    telephone?: unknown;
     email?: unknown;
     dossier?: unknown;
   } | null;
@@ -85,10 +83,12 @@ export async function POST(request: Request) {
     packageAccepted: body?.packageAccepted === true,
   });
   if (!gate.ok) return jsonError(gate.message, 400);
-  const prenom = cleanName(body?.prenom);
-  const nom = cleanName(body?.nom);
+  const listed = Array.isArray(body?.chambres) ? body.chambres : [{ prenom: body?.prenom, nom: body?.nom }];
+  const guests = guestsForExpediaBooking(hold.occupancy, listed);
+  if (!guests.ok) return jsonError(guests.message, 400);
+  const phone = parseExpediaRapidPhone(typeof body?.telephone === "string" ? body.telephone : "");
   const email = expediaTestRecipient(typeof body?.email === "string" ? body.email : "");
-  if (!prenom || !nom) return jsonError("Indiquez le prénom et le nom du voyageur.", 400);
+  if (!phone) return jsonError("Indiquez le téléphone du voyageur.", 400);
   if (!email) return jsonError("L’e-mail de confirmation doit être une adresse de l’agence.", 400);
 
   let booked: Awaited<ReturnType<typeof bookFromPriceCheck>>;
@@ -97,14 +97,15 @@ export async function POST(request: Request) {
       priceCheck: hold.priceCheck,
       profile,
       customerIp: customerIp(request),
-      givenName: prenom,
-      familyName: nom,
+      rooms: guests.rooms,
       email,
+      phone,
     });
   } catch {
     return jsonError("La réservation Expedia n’est pas ouverte.", 404);
   }
-  if (!booked.ok || !booked.itineraryId) return jsonError(booked.reason || "La réservation n’a pas abouti.", 400);
+  if (!booked.ok) return jsonError(booked.reason || "La réservation n’a pas abouti.", 400);
+  if (!booked.itineraryId) return jsonError("La réservation n’a pas abouti.", 400);
 
   const rooms = booked.cancelLinks.flatMap((link, index) => {
     const chambre = cancelLinkRoomId(link.href) || `chambre-${index + 1}`;
@@ -137,12 +138,32 @@ export async function POST(request: Request) {
     desk: { ...hold.desk, packageRate },
     transport,
     rooms,
+    occupancy: hold.occupancy,
   };
   const combined = combinePackageTotal({ value: confirmation.desk.totalText, currency: confirmation.desk.currency }, transport);
+  const emailSubject = expediaConfirmationSubject(confirmation.hotel, confirmation.itineraryId);
+  const emailHtml = expediaConfirmationHtml(confirmation);
+  let emailSent = false;
+  let emailError: string | null = "L’e-mail n’a pas été envoyé.";
+  try {
+    const mail = await notifyExpediaConfirmation({ email, subject: emailSubject, html: emailHtml });
+    emailSent = mail.emailSent;
+    emailError = mail.emailError;
+  } catch {
+    emailSent = false;
+    emailError = "L’e-mail n’a pas été envoyé.";
+  }
+  const avertissement =
+    rooms.length < guests.rooms.length ? "Expedia n’a pas renvoyé un lien d’annulation pour chaque chambre." : null;
   return NextResponse.json({
     confirmation,
     totalCombine: combined?.total || null,
-    emailSubject: expediaConfirmationSubject(confirmation.hotel, confirmation.itineraryId),
-    emailHtml: expediaConfirmationHtml(confirmation),
+    emailSubject,
+    emailHtml,
+    emailSent,
+    emailError,
+    avertissement,
+    chambresReservees: guests.rooms.length,
+    liensAnnulation: rooms.length,
   });
 }

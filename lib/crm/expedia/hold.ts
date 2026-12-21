@@ -1,5 +1,6 @@
 import { createHmac, timingSafeEqual } from "node:crypto";
 import type { ExpediaDeskCore } from "./desk";
+import { sanitizeExpediaOccupancy, type ExpediaOccupancyRoom } from "./occupancy";
 import type { ExpediaProfileId } from "./profiles";
 
 export type ExpediaHold = {
@@ -19,6 +20,8 @@ export type ExpediaHold = {
   merchant?: "supplier" | "property" | "unknown";
   bedGroupId?: string;
   bedDescription?: string;
+  /** Chambres, adultes et âges des enfants de la recherche. Sert à la réservation. */
+  occupancy?: ExpediaOccupancyRoom[];
   desk?: ExpediaDeskCore | null;
   exp: number;
 };
@@ -47,10 +50,16 @@ export function signExpediaHold(hold: Omit<ExpediaHold, "exp">, secret: string, 
   const raw = hold.kind === "cancel" ? hold.cancelHref || "" : hold.priceCheck || "";
   const href = absoluteExpediaTestHref(raw);
   if (!href) return null;
+  let occupancy: ExpediaOccupancyRoom[] | undefined;
+  if (hold.occupancy != null) {
+    const parsed = sanitizeExpediaOccupancy(hold.occupancy);
+    if (!parsed) return null;
+    occupancy = parsed;
+  }
   const body: ExpediaHold =
     hold.kind === "cancel"
-      ? { ...hold, cancelHref: href, exp: now + 20 * 60 * 1000 }
-      : { ...hold, priceCheck: href, exp: now + 20 * 60 * 1000 };
+      ? { ...hold, cancelHref: href, occupancy, exp: now + 20 * 60 * 1000 }
+      : { ...hold, priceCheck: href, occupancy, exp: now + 20 * 60 * 1000 };
   const payload = Buffer.from(JSON.stringify(body)).toString("base64url");
   const sig = createHmac("sha256", secret).update(payload).digest("base64url");
   return `${payload}.${sig}`;
@@ -68,6 +77,11 @@ export function readExpediaHold(token: string, secret: string, now = Date.now())
     if (!hold || hold.exp < now || !BOOK_PROFILES.has(hold.profileId)) return null;
     const href = hold.kind === "cancel" ? hold.cancelHref || "" : hold.priceCheck || "";
     if (!href.includes("test.ean.com")) return null;
+    if (hold.occupancy != null) {
+      const occupancy = sanitizeExpediaOccupancy(hold.occupancy);
+      if (!occupancy) return null;
+      hold.occupancy = occupancy;
+    }
     return hold;
   } catch {
     return null;

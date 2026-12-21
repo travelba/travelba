@@ -2,6 +2,7 @@ import { formatDateTimeFr } from "@/lib/crm/dates";
 import type { HotelRoomOccupancy } from "@/lib/crm/hotel-search";
 import { rateFromExpediaNormalized } from "@/lib/crm/hotel-providers/rates";
 import type { ExpediaProfileId } from "./profiles";
+import { sanitizeExpediaOccupancy } from "./occupancy";
 import { expediaBedTokens, expediaDeskCore } from "./quote";
 import { EXPEDIA_TAX_LEGAL_FR } from "./legal";
 import { decimalStringToCents, sumCents } from "./money";
@@ -352,7 +353,13 @@ function rateFromPriced(input: {
     },
     perks: [],
     legalLines: content.checkInText ? [EXPEDIA_TAX_LEGAL_FR, content.checkInText] : [EXPEDIA_TAX_LEGAL_FR],
-    expedia: core ? { ...core, beds: beds.map((bed) => ({ id: bed.id, description: bed.description, hold: null })) } : null,
+    expedia: core
+      ? {
+          ...core,
+          beds: beds.map((bed) => ({ id: bed.id, description: bed.description, hold: null })),
+          occupancy: sanitizeExpediaOccupancy(input.rooms) ?? undefined,
+        }
+      : null,
     expiresAt: new Date(Date.now() + 15 * 60 * 1000).toISOString(),
   };
   return rateFromExpediaNormalized(draft, {
