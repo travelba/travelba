@@ -166,7 +166,7 @@ test("envoyer_billet_whatsapp envoie train_billet au voyageur demandé, pas un m
   assert.equal(JSON.stringify(sent).includes("+336"), false);
   assert.equal(crm.tables.crm_whatsapp_messages[0]?.template_key, TRAIN_BILLET_NAME);
   assert.equal(crm.tables.crm_whatsapp_messages[0]?.media_path, "bookings/billet-sncf.pdf");
-  assert.equal(crm.sends[0].variables?.["5"], "12");
+  assert.equal(crm.sends[0].variables?.["5"], "Benjamin Amar et Margot Amar");
 });
 
 test("sans voyageur_id, le titulaire et l’accompagnant reçoivent chacun le billet", async () => {

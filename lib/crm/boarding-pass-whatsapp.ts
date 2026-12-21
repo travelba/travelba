@@ -139,6 +139,24 @@ export function boardingPassTemplateForCount(count: number): "carte_embarquement
   return null;
 }
 
+function foldGiven(value: string) {
+  return (greetingGivenName(value) || value).normalize("NFD").replace(/\p{M}/gu, "").toLowerCase().trim();
+}
+
+/** Même personne : le modèle « Votre carte ». Autre passager : le modèle qui nomme le passager. */
+export function boardingPassRecipientPlan(input: {
+  recipientFirstName?: string | null;
+  passengerFirstName: string;
+  cardCount: number;
+}): { template: "carte_embarquement" | "cartes_embarquement"; greetingName: string; otherPassenger: boolean } {
+  const recipient = (greetingGivenName(input.recipientFirstName) || input.recipientFirstName || "").trim();
+  const passenger = (greetingGivenName(input.passengerFirstName) || input.passengerFirstName || "").trim();
+  const other = Boolean(recipient && passenger && foldGiven(recipient) !== foldGiven(passenger));
+  if (other) return { template: "cartes_embarquement", greetingName: passenger, otherPassenger: true };
+  const template = boardingPassTemplateForCount(input.cardCount) || "carte_embarquement";
+  return { template, greetingName: passenger || recipient, otherPassenger: false };
+}
+
 export function isBoardingPassKind(kind: string | null | undefined) {
   const value = (kind || "").replace(/\s+/g, " ").trim().toLowerCase();
   return value === BOARDING_PASS_KIND || value === "carte d’embarquement";
@@ -263,11 +281,17 @@ export function boardingPassMediaVariable(token: string, filename: string) {
   return `${token}/${encodeURIComponent(filename)}`;
 }
 
-export function boardingPassContentVariables(mediaPath: string, fields: BoardingPassFields) {
+export function boardingPassContentVariables(
+  mediaPath: string,
+  fields: BoardingPassFields,
+  greetingName?: string | null
+) {
   if (!mediaPath.endsWith(".pdf") || mediaPath.includes("..") || /^https?:/i.test(mediaPath)) return null;
+  const named = cleanTemplateValue(greetingName || fields.firstName, 40);
+  if (!named) return null;
   return {
     "1": mediaPath,
-    "2": fields.firstName,
+    "2": named,
     "3": fields.flight,
     "4": fields.route,
     "5": fields.when,
@@ -279,10 +303,14 @@ function applyVars(body: string, variables: Record<string, string>) {
   return body.replace(/\{\{(\d+)\}\}/g, (_, key: string) => variables[key] ?? "");
 }
 
-export function boardingPassPreview(template: "carte_embarquement" | "cartes_embarquement", fields: BoardingPassFields) {
+export function boardingPassPreview(
+  template: "carte_embarquement" | "cartes_embarquement",
+  fields: BoardingPassFields,
+  greetingName?: string | null
+) {
   const body = template === "cartes_embarquement" ? GROUP_BODY : SINGLE_BODY;
   const text = applyVars(body, {
-    "2": fields.firstName,
+    "2": (greetingName || fields.firstName).trim(),
     "3": fields.flight,
     "4": fields.route,
     "5": fields.when,

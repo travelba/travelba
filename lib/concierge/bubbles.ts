@@ -1,5 +1,5 @@
 import { parisMoment } from "../crm/concierge-when";
-import { CONCIERGE_SIGNATURE } from "../crm/whatsapp";
+import { CONCIERGE_CHAT_SIGNATURE, CONCIERGE_SIGNATURE } from "../crm/whatsapp";
 
 export const CONCIERGE_MAX_BUBBLES = 3;
 export const CONCIERGE_MAX_BUBBLE_CHARS = 220;
@@ -32,7 +32,7 @@ function stripSignature(text: string) {
   return text
     .replace(/\s+$/u, "")
     .split("\n")
-    .filter((line) => !/^le concierge\.?$/i.test(line.trim()))
+    .filter((line) => !/^le concierge(?:\s*-\s*travel ba)?\.?$/i.test(line.trim()))
     .join("\n")
     .trim();
 }
@@ -42,7 +42,7 @@ function splitPieces(text: string) {
   const lines = clean
     .split(/\n+/)
     .map((line) => line.trim())
-    .filter((line) => line && !/^le concierge\.?$/i.test(line));
+    .filter((line) => line && !/^le concierge(?:\s*-\s*travel ba)?\.?$/i.test(line));
   const pieces: string[] = [];
   for (const line of lines) {
     if (/^https?:\/\//i.test(line)) {
@@ -92,24 +92,24 @@ function urlOnly(text: string) {
  * Jamais sur un lien seul : le texte, l’URL et « Le Concierge » tiennent dans la même bulle
  * tant que le plafond de 220 caractères le permet.
  */
-function signLast(pieces: string[]) {
+function signLast(pieces: string[], signature = CONCIERGE_SIGNATURE) {
   if (!pieces.length) return pieces;
   const last = pieces.length - 1;
   if (urlOnly(pieces[last])) {
     if (last === 0) return pieces;
     const prev = stripSignature(pieces[last - 1]).trim();
     const url = pieces[last].trim();
-    const signed = `${prev}\n${url}\n${CONCIERGE_SIGNATURE}`;
+    const signed = `${prev}\n${url}\n${signature}`;
     if (signed.length <= CONCIERGE_MAX_BUBBLE_CHARS) {
       pieces.splice(last - 1, 2, signed);
       return pieces;
     }
-    pieces[last - 1] = `${prev}\n${CONCIERGE_SIGNATURE}`;
+    pieces[last - 1] = `${prev}\n${signature}`;
     return pieces;
   }
   const body = stripSignature(pieces[last]).trim();
   if (!body) return pieces.slice(0, last);
-  pieces[last] = `${body}\n${CONCIERGE_SIGNATURE}`;
+  pieces[last] = `${body}\n${signature}`;
   return pieces;
 }
 
@@ -128,7 +128,8 @@ export function packBubbles(input: {
   if (!raw) return [];
   if (input.block) {
     const body = stripSignature(raw);
-    return input.opening && body ? [`${body}\n${CONCIERGE_SIGNATURE}`] : body ? [body] : [];
+    const signature = /le concierge\s*-\s*travel ba/i.test(raw) ? CONCIERGE_CHAT_SIGNATURE : CONCIERGE_SIGNATURE;
+    return input.opening && body ? [`${body}\n${signature}`] : body ? [body] : [];
   }
   let pieces = splitPieces(raw)
     .map(clip)
@@ -142,5 +143,6 @@ export function packBubbles(input: {
     pieces =
       merged.length <= CONCIERGE_MAX_BUBBLE_CHARS ? [merged, ...pieces.slice(1)] : [hello, first, ...pieces.slice(1)];
   }
-  return signLast(pieces.slice(0, CONCIERGE_MAX_BUBBLES));
+  const signature = /le concierge\s*-\s*travel ba/i.test(raw) ? CONCIERGE_CHAT_SIGNATURE : CONCIERGE_SIGNATURE;
+  return signLast(pieces.slice(0, CONCIERGE_MAX_BUBBLES), signature);
 }
