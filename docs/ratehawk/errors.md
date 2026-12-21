@@ -76,7 +76,8 @@ Poll every 5 seconds while the decision is pending and the cut-off (default 180 
 | 5xx or HTTP 0 | In progress | Keep polling inside the cut-off. |
 | Error `block` | Failed | Stop. |
 | Error `charge` | Failed | Stop. |
-| Error `3ds` | Failed | Stop. Deposit flow does not complete 3-D Secure. |
+| Error `3ds` | Failed | Stop. The bank declined the challenge. |
+| Status `3ds` with `data_3ds` | In progress | Agency card payment only. Return `action_url`, `method` and `data` to the staff browser. Do not store them. The return page polls again. |
 | Error `soldout` | Failed | Stop. |
 | Error `provider` | Failed | Stop. |
 | Error `book_limit` | Failed | Stop. |

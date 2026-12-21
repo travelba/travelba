@@ -35,6 +35,7 @@ export type FinishDecision =
 export type StatusDecision =
   | { action: "success"; frontend: "success" }
   | { action: "pending"; frontend: "in_progress"; reason: string }
+  | { action: "challenge"; frontend: "in_progress"; reason: "3ds" }
   | { action: "fail"; frontend: "failed"; reason: string };
 
 export const FORM_MAX_ATTEMPTS = 10;
@@ -141,7 +142,8 @@ export function decideBookingStatus(outcome: EtgHttp): StatusDecision {
   if (outcome.error === "timeout" || outcome.error === "unknown") {
     return { action: "pending", frontend: "in_progress", reason: outcome.error };
   }
-  if (outcome.status === "3ds" || outcome.error === "3ds") return { action: "fail", frontend: "failed", reason: "3ds" };
+  if (outcome.error === "3ds") return { action: "fail", frontend: "failed", reason: "3ds" };
+  if (outcome.status === "3ds" && !outcome.error) return { action: "challenge", frontend: "in_progress", reason: "3ds" };
   if (outcome.error && STATUS_FINAL.has(outcome.error)) return { action: "fail", frontend: "failed", reason: etgFailureReason(outcome) };
   if (outcome.error) return { action: "fail", frontend: "failed", reason: etgFailureReason(outcome) };
   return { action: "pending", frontend: "in_progress", reason: outcome.status || "processing" };
@@ -233,6 +235,7 @@ export function reduceStatus(
     const decision = applyCutoff(decideBookingStatus(outcome), now, deadlineMs);
     if (decision.action === "success") return { frontend: "success", reason: null, calls };
     if (decision.action === "fail") return { frontend: "failed", reason: decision.reason, calls };
+    if (decision.action === "challenge") return { frontend: "in_progress", reason: decision.reason, calls };
     const wait = nextStatusWaitMs(now, deadlineMs, intervalMs);
     if (wait === "stop") {
       now = deadlineMs;

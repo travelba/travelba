@@ -131,13 +131,20 @@ test("les pages agence sont coupées par défaut et le parcours client ne les li
     const src = readFileSync(join(root, file), "utf8");
     assert.equal(src.includes("hotels/recherche"), false, file);
     assert.equal(src.includes("hotels/rapprochements"), false, file);
+    assert.equal(src.includes("init_partners"), false, file);
+    assert.equal(src.includes("retour-3ds"), false, file);
   }
   const prepare = classifyAgencyRoute("POST", "/api/admin/hotels/recherche/prepare");
   const book = classifyAgencyRoute("POST", "/api/admin/hotels/recherche/book");
+  const finalize = classifyAgencyRoute("POST", "/api/admin/hotels/recherche/finaliser");
   assert.equal(prepare?.permission, "edit_dossiers");
   assert.equal(prepare?.journal, true);
   assert.equal(book?.permission, "edit_dossiers");
   assert.equal(book?.journal, true);
+  assert.equal(finalize?.permission, "edit_dossiers");
+  assert.equal(finalize?.summary, "Retour 3D Secure RateHawk.");
+  assert.match(search, /Cryptogramme/);
+  assert.match(search, /n’est pas enregistré/);
   const recherche = classifyAgencyRoute("POST", "/api/admin/hotels/recherche");
   const decision = classifyAgencyRoute("POST", "/api/admin/hotels/rapprochements");
   assert.equal(recherche?.permission, "edit_dossiers");

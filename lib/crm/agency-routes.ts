@@ -369,6 +369,16 @@ export function classifyAgencyRoute(method: string, rawPath: string): AgencyRout
     });
   }
 
+  if (path === "/api/admin/hotels/recherche/finaliser") {
+    return classify({
+      permission: "edit_dossiers",
+      action: "update",
+      entity: "dossier",
+      journal: true,
+      summary: "Retour 3D Secure RateHawk.",
+    });
+  }
+
   if (path === "/api/admin/hotels/expedia-cache") {
     return classify({
       permission: "edit_dossiers",
