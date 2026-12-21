@@ -217,7 +217,7 @@ export async function sendBoardingPassWhatsapp(
       phone: customer.phone,
       contentSid: row.contentSid,
       variables,
-      templateKey: template,
+      templateKey: row.template,
       bookingId: input.bookingId,
       customerId,
       dedupeKey: `carte-embarquement:${input.bookingId}:${row.documentId}:${String(customer.phone || "").replace(/\D/g, "").slice(-12)}`,
