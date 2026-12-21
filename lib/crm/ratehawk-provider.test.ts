@@ -662,6 +662,31 @@ test("trois hôtels précis passent par hotelpage, quatre restent sur la liste",
   if (capped.ok) assert.equal(capped.rates.length, 4);
 });
 
+test("une ville résout un slug et écarte un hôtel sans nom", async () => {
+  const result = await searchRatehawkRates(
+    { ...stay, regionId: 2734, city: "Paris", rateLimit: 4 },
+    {
+      enabled: () => true,
+      config,
+      post: async () =>
+        ok({
+          hotels: [
+            { hid: 10480189, id: "hotel_10480189", rates: [pageRate("Chambre", "100.00", true)] },
+            { hid: 8583792, id: "hotel_le_bristol_paris", rates: [pageRate("Chambre", "200.00", true)] },
+          ],
+        }),
+    }
+  );
+  assert.equal(result.ok, true);
+  if (!result.ok) return;
+  assert.equal(result.rates.length, 1);
+  assert.equal(result.rates[0]?.providerHotelId, "8583792");
+  assert.equal(result.rates[0]?.hotel.name, "Hotel Le Bristol Paris");
+  assert.equal(result.memory.canonicals.some((row) => row.id.includes("10480189")), false);
+  assert.equal(result.memory.canonicals.some((row) => row.id.startsWith("canon:hotel|")), false);
+  assert.match(result.memory.canonicals[0]?.id || "", /bristol/);
+});
+
 test("un plafond de destination garde les hôtels demandés et peu de tarifs", async () => {
   const kept = limitRatehawkCards(
     [

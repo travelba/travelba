@@ -3,7 +3,7 @@ import { ProxyAgent, fetch as undiciFetch } from "undici";
 import { sandboxSuffixOf, type SandboxOrderSuffix } from "./catalog";
 import { loadRatehawkConfig, requireConfig, type RatehawkConfig } from "./config";
 import { clipJson, redact } from "./redact";
-import { capSerpHotels, serpHotelCount, serpReviver } from "./serp-slim";
+import { capSerpHotels, serpHotelCap, serpHotelCount, serpReviver } from "./serp-slim";
 
 export type EtgCall = {
   httpStatus: number;
@@ -162,7 +162,7 @@ async function etgRequest(
   const serp = endpoint.includes("/search/serp/");
   let serpTotal: number | undefined;
   if (serp && record && "data" in record) {
-    const capped = capSerpHotels(record.data);
+    const capped = capSerpHotels(record.data, serpHotelCap(endpoint));
     record.data = capped.data;
     serpTotal = capped.total;
   }

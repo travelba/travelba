@@ -23,6 +23,8 @@ export const DESTINATION_PAIRED_CAP = 16;
 /** Moins que le délai du fournisseur : la réponse RateHawk doit arriver avant l’abandon. */
 export const RATEHAWK_DESTINATION_TIMEOUT_SECONDS = 12;
 export const RATEHAWK_EXTRA_TIMEOUT_SECONDS = 8;
+/** Hid par appel serp/hotels. Un seul lot de 80 palaces ne revient pas dans le délai. */
+export const DESTINATION_HID_CHUNK = 20;
 
 /**
  * Confirmés d’abord. Parmi eux, un lien confirmé chez un autre fournisseur
@@ -105,6 +107,40 @@ export function linkedNumericIds(
     out.push(parsed);
   }
   return out;
+}
+
+/**
+ * Les fiches canoniques n’ont souvent pas d’étoiles.
+ * Le catalogue RateHawk les porte : un 5 étoiles reste devant le plafond.
+ */
+export function canonicalStarsFromFacts(
+  canonicals: Pick<CanonicalRecord, "id" | "stars">[],
+  links: Pick<SupplierLinkRecord, "canonicalId" | "provider" | "providerHotelId" | "status">[],
+  starsByHid: ReadonlyMap<number, number | null | undefined>
+): { id: string; stars: number | null }[] {
+  const fromCatalog = new Map<string, number>();
+  for (const link of links) {
+    if (link.provider !== "ratehawk" || link.status === "rejected") continue;
+    const hid = Number(link.providerHotelId);
+    if (!Number.isInteger(hid) || hid < 1) continue;
+    const stars = starsByHid.get(hid);
+    if (typeof stars !== "number" || !Number.isFinite(stars) || stars < 1 || stars > 5) continue;
+    const prev = fromCatalog.get(link.canonicalId);
+    if (prev == null || stars > prev) fromCatalog.set(link.canonicalId, stars);
+  }
+  return canonicals.map((row) => {
+    const catalog = fromCatalog.get(row.id);
+    const stored = row.stars != null && Number.isFinite(row.stars) ? row.stars : null;
+    const stars = stored == null ? (catalog ?? null) : catalog == null ? stored : Math.max(stored, catalog);
+    return { id: row.id, stars };
+  });
+}
+
+export function chunkNumbers(ids: number[], size: number): number[][] {
+  const step = Number.isFinite(size) && size >= 1 ? Math.trunc(size) : ids.length || 1;
+  const chunks: number[][] = [];
+  for (let index = 0; index < ids.length; index += step) chunks.push(ids.slice(index, index + step));
+  return chunks;
 }
 
 export function dedupeRateRows<T extends { providerHotelId: string; roomName: string; netCents: number; currency: string; board: { code: string } }>(

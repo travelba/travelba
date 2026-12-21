@@ -9,7 +9,7 @@ import {
   ratehawkSearchTimeoutSeconds,
   type RatehawkConfig,
 } from "@/lib/crm/ratehawk/config";
-import { isTechnicalHotelName, publicHotelName } from "@/lib/crm/ratehawk/display";
+import { agencyHotelName, isTechnicalHotelName, publicHotelName } from "@/lib/crm/ratehawk/display";
 import { RATEHAWK_LIMITS } from "@/lib/crm/ratehawk/limits";
 import {
   callFailed,
@@ -162,6 +162,15 @@ function countryOf(value: string | null | undefined) {
   return /^[A-Z]{2}$/.test(code) ? code : null;
 }
 
+function linkedHotelName(memory: CanonicalMemory, hid: number) {
+  const id = String(hid);
+  const link = memory.links.find((row) => row.provider === "ratehawk" && row.providerHotelId === id && row.status !== "rejected");
+  if (!link) return null;
+  if (link.providerName && link.providerName.trim()) return link.providerName;
+  const canonical = memory.canonicals.find((row) => row.id === link.canonicalId);
+  return canonical?.name || null;
+}
+
 function mapHotels(
   hotels: HotelCard[],
   listed: Map<number, RatehawkListedFact>,
@@ -173,7 +182,15 @@ function mapHotels(
   for (const hotel of hotels) {
     const extra = input.facts?.get(hotel.hid);
     const fromList = listed.get(hotel.hid);
-    const name = publicHotelName(extra?.name || fromList?.name, hotel.name, hotel.hid);
+    const resolvedName = agencyHotelName({
+      stored: extra?.name || fromList?.name,
+      linked: linkedHotelName(current, hotel.hid),
+      live: hotel.name,
+      slug: hotel.slug,
+      hid: hotel.hid,
+    });
+    if (!resolvedName && input.rateLimit != null) continue;
+    const name = resolvedName || publicHotelName(extra?.name || fromList?.name, hotel.name, hotel.hid);
     const latitude = extra?.latitude ?? fromList?.latitude ?? null;
     const longitude = extra?.longitude ?? fromList?.longitude ?? null;
     const city = (extra?.city || input.city || "").trim();
@@ -290,15 +307,20 @@ async function runSearch(
   if (chunks.length) {
     const hotels: HotelCard[] = [];
     const raw = new Map<number, RatehawkListedFact>();
+    let error: Found | null = null;
     for (const slice of chunks) {
       const found = post
         ? await searchHids(body, slice, config, limit, post)
         : await searchHids(body, slice, config, limit);
       const failed = failureOf(found.call);
-      if (failed && !failed.ok) return failed;
+      if (failed && !failed.ok) {
+        error = failed;
+        continue;
+      }
       hotels.push(...found.hotels);
       for (const [hid, fact] of listedFacts(found.call.data)) raw.set(hid, fact);
     }
+    if (!hotels.length && error && !error.ok) return error;
     return { ok: true, hotels: limitRatehawkCards(hotels, input.hids, input.hotelCap), raw };
   }
   if (Number.isInteger(input.regionId) && (input.regionId as number) > 0) {

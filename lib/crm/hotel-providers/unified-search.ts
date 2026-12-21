@@ -19,17 +19,20 @@ import { hotelCountryCode } from "./country";
 import { loadRatehawkCatalogFacts } from "./ratehawk-catalog";
 import { leAgencySearchReservation } from "@/lib/crm/little-emperors-agency";
 import { ratehawkReservationState, signRatehawkSearch } from "./ratehawk-reserve";
-import { searchRatehawkRates, type RatehawkAdapterQuery } from "./ratehawk-search";
+import { searchRatehawkRates, type RatehawkAdapterQuery, type RatehawkListedFact } from "./ratehawk-search";
 import { unifiedHotelSearchEnabled } from "./search-flag";
 import {
   DESTINATION_EXTRA_HOTEL_CAP,
   DESTINATION_EXTRA_RADIUS_M,
+  DESTINATION_HID_CHUNK,
   DESTINATION_LINKED_CAP,
   DESTINATION_RATE_CAP,
   LE_CITY_HOTEL_CAP,
   LE_CITY_RATE_CAP,
   RATEHAWK_DESTINATION_TIMEOUT_SECONDS,
   RATEHAWK_EXTRA_TIMEOUT_SECONDS,
+  canonicalStarsFromFacts,
+  chunkNumbers,
   dedupeRateRows,
   linkedNumericIds,
   mergeBoundedRates,
@@ -660,6 +663,7 @@ export async function collectRatehawkDestination(
     currency?: string;
     signal?: AbortSignal;
     memory?: CanonicalMemory;
+    facts?: RatehawkAdapterQuery["facts"];
   },
   search: (query: RatehawkAdapterQuery, timeoutSeconds: number) => Promise<RatehawkLeg> = searchRatehawkOnce,
   options?: { guardMs?: (seconds: number) => number }
@@ -674,6 +678,7 @@ export async function collectRatehawkDestination(
     currency: input.currency,
     signal: input.signal,
     memory: input.memory,
+    facts: input.facts,
   };
   async function leg(query: RatehawkAdapterQuery, seconds: number): Promise<RatehawkLeg> {
     let timer: ReturnType<typeof setTimeout> | undefined;
@@ -690,24 +695,25 @@ export async function collectRatehawkDestination(
     }
   }
   const tasks: Promise<RatehawkLeg & { primary: boolean }>[] = [];
-  if (input.linkedHids.length) {
+  for (const hids of chunkNumbers(input.linkedHids, DESTINATION_HID_CHUNK)) {
     tasks.push(
       leg(
         {
           ...base,
-          hids: input.linkedHids,
-          hotelCap: input.linkedHids.length,
+          hids,
+          hotelCap: hids.length,
           rateLimit: DESTINATION_RATE_CAP,
         },
         RATEHAWK_DESTINATION_TIMEOUT_SECONDS
       ).then((row) => ({ ...row, primary: true }))
     );
   }
-  const extra = input.coords
-    ? { coords: input.coords, radius: DESTINATION_EXTRA_RADIUS_M }
-    : input.regionId
+  const extra =
+    input.regionId != null && input.regionId > 0
       ? { regionId: input.regionId }
-      : null;
+      : input.coords
+        ? { coords: input.coords, radius: DESTINATION_EXTRA_RADIUS_M }
+        : null;
   if (extra) {
     tasks.push(
       leg(
@@ -718,7 +724,7 @@ export async function collectRatehawkDestination(
   }
   if (!tasks.length) return { rates: [], error: "Recherche incomplète." };
   const legs = await Promise.all(tasks);
-  const primary = legs.find((row) => row.primary)?.rates || [];
+  const primary = legs.filter((row) => row.primary).flatMap((row) => row.rates);
   const rest = legs.filter((row) => !row.primary).flatMap((row) => row.rates);
   const rates = mergeBoundedRates(primary, rest, input.linkedHids.length + DESTINATION_EXTRA_HOTEL_CAP);
   if (rates.length) return { rates, error: null };
@@ -763,12 +769,22 @@ async function searchRatehawk(input: UnifiedHotelSearchInput): Promise<ProviderS
     );
   }
 
-  const linked = linkedNumericIds(
-    input.memory?.links || [],
-    "ratehawk",
-    DESTINATION_LINKED_CAP,
-    input.memory?.canonicals || []
-  );
+  const memoryLinks = input.memory?.links || [];
+  const memoryCanonicals = input.memory?.canonicals || [];
+  let rankedCanonicals: { id: string; stars: number | null }[] = memoryCanonicals;
+  let knownFacts: Map<number, RatehawkListedFact> | undefined;
+  const everyHid = linkedNumericIds(memoryLinks, "ratehawk", Number.POSITIVE_INFINITY);
+  if (everyHid.length) {
+    try {
+      knownFacts = await loadRatehawkCatalogFacts(everyHid);
+      const stars = new Map<number, number | null>();
+      for (const [hid, fact] of knownFacts) stars.set(hid, fact.stars ?? null);
+      rankedCanonicals = canonicalStarsFromFacts(memoryCanonicals, memoryLinks, stars);
+    } catch {
+      knownFacts = undefined;
+    }
+  }
+  const linked = linkedNumericIds(memoryLinks, "ratehawk", DESTINATION_LINKED_CAP, rankedCanonicals);
   if (regionId == null && !coords) {
     const text = placeText(input);
     if (!text && !linked.length) return { rates: [], error: "Recherche incomplète." };
@@ -810,6 +826,7 @@ async function searchRatehawk(input: UnifiedHotelSearchInput): Promise<ProviderS
     currency: input.currency,
     signal: input.signal,
     memory: input.memory,
+    facts: knownFacts,
   });
   if (collected.disabled) return { rates: [], disabled: true };
   if (!collected.rates.length && collected.error) {
