@@ -1,3 +1,4 @@
+import type { ExpediaDeskView } from "@/lib/crm/expedia/desk";
 import type { ExpediaProfileId } from "@/lib/crm/expedia/profiles";
 import type { BookOutcome, CancelOutcome } from "@/lib/crm/hotel-supplier";
 import type { HotelRoomOccupancy } from "@/lib/crm/hotel-search";
@@ -139,6 +140,8 @@ export type NormalizedRate = {
   perks: string[];
   legalLines: string[];
   expiresAt: string;
+  /** Détail Rapid pour l’agence. Absent hors Expedia, et pour un profil carte client. */
+  expedia?: ExpediaDeskView | null;
 };
 
 export type PriceCheckResult =

@@ -1,7 +1,10 @@
 import "server-only";
 
 import { isValidIsoDate } from "@/lib/crm/dates";
-import { expediaSearchEnabled } from "@/lib/crm/expedia/config";
+import { agencyProfileIds } from "@/lib/crm/expedia/agency";
+import { attachAgencyBedHolds } from "@/lib/crm/expedia/agency-hold";
+import { expediaSearchEnabled, loadExpediaConfig } from "@/lib/crm/expedia/config";
+import type { AgencyExpediaProfileId, ExpediaDeskView } from "@/lib/crm/expedia/desk";
 import { searchPlace } from "@/lib/crm/expedia/places";
 import type { HotelRoomOccupancy } from "@/lib/crm/hotel-search";
 import { littleEmperorsConfigured } from "@/lib/crm/little-emperors";
@@ -67,6 +70,8 @@ export type UnifiedHotelSearchInput = {
   regionId?: number | null;
   hids?: number[];
   expediaPropertyIds?: string[];
+  /** Absent : les trois profils B2B. Une liste vide refuse les profils carte client. */
+  expediaProfiles?: AgencyExpediaProfileId[];
   leHotelIds?: number[];
   /** Le nom d’hôtel a trouvé des fiches : ne pas élargir à toute la ville. */
   restrictToIds?: boolean;
@@ -102,6 +107,8 @@ export type UnifiedRate = {
   commissionLabel: string | null;
   paymentMode: PaymentMode;
   rapidProfile: NormalizedRate["rapidProfile"];
+  /** Détail Expedia pour l’agence. Null hors Expedia. */
+  expedia?: ExpediaDeskView | null;
   /** Jeton de recherche RateHawk, quand la réservation est ouverte et le tarif est en euros. */
   jeton?: string | null;
   reservable?: boolean;
@@ -232,6 +239,9 @@ export function parseUnifiedHotelSearch(input: unknown): { ok: true; query: Unif
   if (coords === undefined) return { ok: false, message: "Les coordonnées sont illisibles." };
   const currency = typeof body.currency === "string" && /^[A-Za-z]{3}$/.test(body.currency.trim()) ? body.currency.trim().toUpperCase() : "EUR";
   const city = typeof body.city === "string" ? clip(body.city, 80) : "";
+  const expediaProfiles = Array.isArray(body.expediaProfiles)
+    ? agencyProfileIds(body.expediaProfiles.filter((item): item is string => typeof item === "string"))
+    : undefined;
   return {
     ok: true,
     query: {
@@ -243,6 +253,7 @@ export function parseUnifiedHotelSearch(input: unknown): { ok: true; query: Unif
       currency,
       city,
       coords,
+      expediaProfiles,
     },
   };
 }
@@ -392,6 +403,7 @@ export function toUnifiedRate(
     commissionLabel: commissionLabelOf(rate),
     paymentMode: rate.paymentMode,
     rapidProfile: rate.rapidProfile,
+    expedia: rate.expedia ?? null,
     jeton: reservation?.jeton ?? null,
     reservable: reservation?.reservable ?? false,
     reservationMotif: reservation?.motif ?? null,
@@ -813,13 +825,24 @@ async function searchExpedia(input: UnifiedHotelSearchInput): Promise<ProviderSe
     city: input.city || input.destination || "",
     coords: input.coords,
     corporate: input.corporate,
+    profiles: input.expediaProfiles,
+    withStay: true,
     signal: input.signal,
     timeoutMs: input.timeoutMs,
   });
   if (result.disabled) return { rates: [], disabled: true };
   const message = result.failures[0]?.message || null;
   if (!result.rates.length && !result.ok) return { rates: [], error: message || "Expedia a échoué." };
-  return { rates: result.rates, error: result.failures.length ? message : null };
+  let rates = result.rates;
+  try {
+    const secret = loadExpediaConfig().sharedSecret;
+    if (secret) {
+      rates = rates.map((rate) => attachAgencyBedHolds(rate, secret, { checkIn: input.checkIn, checkOut: input.checkOut }));
+    }
+  } catch {
+    rates = result.rates;
+  }
+  return { rates, error: result.failures.length ? message : null };
 }
 
 function defaultRunners(): UnifiedProviderRunner[] {

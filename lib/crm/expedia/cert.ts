@@ -410,14 +410,14 @@ export async function bookFromPriceCheck(input: {
 }) {
   const priceCheck = absoluteExpediaTestHref(input.priceCheck);
   if (!priceCheck) {
-    return { ok: false as const, reason: "Hors test.ean.com.", itineraryId: null, cancelHref: null, cancellation: "" };
+    return { ok: false as const, reason: "Hors test.ean.com.", itineraryId: null, cancelHref: null, cancelLinks: [], cancellation: "" };
   }
   const checked = await callExpedia({ method: "GET", href: priceCheck, customerIp: input.customerIp, testHeader: null });
   const checkBody = checked.data && typeof checked.data === "object" ? (checked.data as Record<string, unknown>) : {};
   const bookLink = checkBody.links && typeof checkBody.links === "object" ? (checkBody.links as { book?: { href?: string } }).book?.href : null;
   const bookHref = absoluteExpediaTestHref(bookLink || "");
   if (!bookHref) {
-    return { ok: false as const, reason: "Le tarif n’est plus disponible.", itineraryId: null, cancelHref: null, cancellation: "" };
+    return { ok: false as const, reason: "Le tarif n’est plus disponible.", itineraryId: null, cancelHref: null, cancelLinks: [], cancellation: "" };
   }
   const payload = bookBody(input.profile);
   payload.email = input.email;
@@ -435,7 +435,7 @@ export async function bookFromPriceCheck(input: {
   const itineraryId = typeof bookedBody.itinerary_id === "string" ? bookedBody.itinerary_id : null;
   if (!itineraryId) {
     const message = typeof bookedBody.message === "string" ? bookedBody.message.slice(0, 180) : "La réservation n’a pas abouti.";
-    return { ok: false as const, reason: message, itineraryId: null, cancelHref: null, cancellation: "" };
+    return { ok: false as const, reason: message, itineraryId: null, cancelHref: null, cancelLinks: [], cancellation: "" };
   }
   let cancelHref = findLink(bookedBody, "cancel")?.href || null;
   let retrieveHref = findLink(bookedBody, "retrieve")?.href || null;
@@ -458,17 +458,21 @@ export async function bookFromPriceCheck(input: {
         reason: fields.length ? `Session de paiement refusée (${fields.join(", ")}).` : "La session de paiement n’a pas abouti.",
         itineraryId,
         cancelHref: null,
+        cancelLinks: [],
         cancellation: "",
       };
     }
   }
   let cancellation = "";
+  let cancelLinks = cancelHref ? [{ href: cancelHref, method: "DELETE" as const }] : [];
   if (retrieveHref) {
     const got = await callExpedia({ method: "GET", href: retrieveHref, customerIp: input.customerIp, testHeader: "standard" });
-    if (!cancelHref) cancelHref = findLink(got.data, "cancel")?.href || null;
+    const found = expediaCancelLinks(got.data);
+    if (found.length) cancelLinks = found;
+    if (!cancelHref) cancelHref = cancelLinks[0]?.href || null;
     cancellation = cancellationText(got.data);
   }
-  return { ok: true as const, itineraryId, cancelHref, cancellation, affiliate: payload.affiliate_reference_id };
+  return { ok: true as const, itineraryId, cancelHref, cancelLinks, cancellation, affiliate: payload.affiliate_reference_id };
 }
 
 export async function cancelExpediaHref(href: string, customerIp: string) {

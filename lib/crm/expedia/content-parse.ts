@@ -1,3 +1,5 @@
+import type { ExpediaStayCopy } from "./desk";
+
 export type ExpediaPropertyContent = {
   propertyId: string;
   name: string;
@@ -9,6 +11,7 @@ export type ExpediaPropertyContent = {
   stars: number | null;
   image: string | null;
   checkInText: string | null;
+  stay: ExpediaStayCopy;
 };
 
 function record(value: unknown): Record<string, unknown> | null {
@@ -40,6 +43,29 @@ function firstImage(images: unknown) {
 function plain(value: unknown) {
   if (typeof value !== "string") return "";
   return value.replace(/<[^>]+>/g, " ").replace(/\s+/g, " ").trim();
+}
+
+function clipStay(value: string) {
+  return value.slice(0, 2000);
+}
+
+/** Consignes Content API, séparées. L’arrivée et la consigne spéciale restent dans la même zone à l’écran. */
+export function expediaStayFromContent(row: Record<string, unknown>): ExpediaStayCopy {
+  const checkin = record(row.checkin);
+  const checkout = record(row.checkout);
+  const fees = record(row.fees);
+  const policies = record(row.policies);
+  const time = plain(checkout?.time);
+  const checkoutText = [time ? `Départ avant ${time}.` : "", plain(typeof row.checkout === "string" ? row.checkout : checkout?.instructions)]
+    .filter(Boolean)
+    .join(" ");
+  return {
+    checkinInstructions: clipStay(plain(checkin?.instructions)),
+    checkinSpecial: clipStay(plain(checkin?.special_instructions)),
+    checkout: clipStay(checkoutText),
+    fees: clipStay([plain(fees?.mandatory), plain(fees?.optional)].filter(Boolean).join(" ")),
+    policies: clipStay(plain(policies?.know_before_you_go)),
+  };
 }
 
 function checkInTextOf(row: Record<string, unknown>) {
@@ -93,6 +119,7 @@ export function parseExpediaContent(payload: unknown): ExpediaPropertyContent[] 
       stars: starsOf(row.ratings),
       image: firstImage(row.images),
       checkInText: checkInTextOf(row),
+      stay: expediaStayFromContent(row),
     });
   }
   return rows;
