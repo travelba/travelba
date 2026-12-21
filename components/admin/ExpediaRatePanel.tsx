@@ -3,8 +3,9 @@
 import { useMemo, useState } from "react";
 import { BookingPickDialog } from "@/components/admin/BookingPickDialog";
 import { BusyBar } from "@/components/crm/BusyBar";
-import { fieldControlClass } from "@/components/crm/fields";
+import { Field, fieldControlClass } from "@/components/crm/fields";
 import type { ExpediaDeskCore, ExpediaDeskView, ExpediaMoneyLine } from "@/lib/crm/expedia/desk";
+import { expediaOccupancySummary, sanitizeExpediaOccupancy, type ExpediaOccupancyRoom } from "@/lib/crm/expedia/occupancy";
 import {
   EXPEDIA_AGENT_ACCEPT_FR,
   EXPEDIA_BED_NOTE_FR,
@@ -26,7 +27,24 @@ type Confirmation = {
   desk: ExpediaDeskCore;
   transport: ExpediaMoneyLine | null;
   rooms: ConfirmationRoom[];
+  occupancy?: ExpediaOccupancyRoom[];
 };
+
+type CancelLog = {
+  chambre: string;
+  roomId?: string;
+  ok: boolean;
+  statut?: number;
+  horodatage?: string;
+  annulationId?: string | null;
+  corps?: string;
+};
+
+function OccupancyLine({ rooms }: { rooms: ExpediaOccupancyRoom[] | undefined }) {
+  const parsed = sanitizeExpediaOccupancy(rooms);
+  if (!parsed) return null;
+  return <p className="text-sm text-[var(--admin-navy)]">Occupation : {expediaOccupancySummary(parsed)}</p>;
+}
 
 function money(value: string | null | undefined, currency: string) {
   if (!value) return "—";
@@ -156,8 +174,14 @@ export function ExpediaRatePanel({
   const [dossier, setDossier] = useState("");
   const [dossierLabel, setDossierLabel] = useState("");
   const [pickDossier, setPickDossier] = useState(false);
-  const [prenom, setPrenom] = useState("");
-  const [nom, setNom] = useState("");
+  const occupancy = useMemo(() => sanitizeExpediaOccupancy(desk.occupancy) ?? [{ adults: 1, children: [] }], [desk.occupancy]);
+  const [guests, setGuests] = useState<{ prenom: string; nom: string }[]>(() => occupancy.map(() => ({ prenom: "", nom: "" })));
+  const [guestCount, setGuestCount] = useState(occupancy.length);
+  if (guestCount !== occupancy.length) {
+    setGuestCount(occupancy.length);
+    setGuests((current) => Array.from({ length: occupancy.length }, (_, index) => current[index] || { prenom: "", nom: "" }));
+  }
+  const [telephone, setTelephone] = useState("");
   const [email, setEmail] = useState("");
   const [terms, setTerms] = useState(false);
   const [packageAccepted, setPackageAccepted] = useState(false);
@@ -167,10 +191,14 @@ export function ExpediaRatePanel({
   const [note, setNote] = useState("");
   const [confirmation, setConfirmation] = useState<Confirmation | null>(null);
   const [emailHtml, setEmailHtml] = useState("");
+  const [emailSent, setEmailSent] = useState<boolean | null>(null);
+  const [emailError, setEmailError] = useState("");
   const [cancelNote, setCancelNote] = useState("");
+  const [cancelJournal, setCancelJournal] = useState<CancelLog[]>([]);
   const selected = beds.find((bed) => bed.id === bedId) || null;
   const termsUrl = useMemo(() => expediaAgentTermsUrl(), []);
-  const ready = Boolean(selected?.hold) && terms && (!desk.packageRate || packageAccepted) && prenom.trim() && nom.trim() && email.trim();
+  const namesReady = guests.length === occupancy.length && guests.every((guest) => guest.prenom.trim() && guest.nom.trim());
+  const ready = Boolean(selected?.hold) && terms && (!desk.packageRate || packageAccepted) && namesReady && telephone.trim().length >= 8 && email.trim();
 
   async function linkTransport(reference: string) {
     setTransport(null);
@@ -202,19 +230,29 @@ export function ExpediaRatePanel({
           hold: selected.hold,
           agentTerms: terms,
           packageAccepted,
-          prenom,
-          nom,
+          chambres: guests.map((guest) => ({ prenom: guest.prenom, nom: guest.nom })),
+          telephone,
           email,
           dossier,
         }),
       });
-      const json = (await response.json().catch(() => null)) as { error?: string; confirmation?: Confirmation; emailHtml?: string } | null;
+      const json = (await response.json().catch(() => null)) as {
+        error?: string;
+        confirmation?: Confirmation;
+        emailHtml?: string;
+        emailSent?: boolean;
+        emailError?: string | null;
+        avertissement?: string | null;
+      } | null;
       if (!response.ok || !json?.confirmation) {
         setNote(json?.error || "La réservation n’a pas abouti.");
         return;
       }
       setConfirmation(json.confirmation);
       setEmailHtml(typeof json.emailHtml === "string" ? json.emailHtml : "");
+      setEmailSent(json.emailSent === true);
+      setEmailError(typeof json.emailError === "string" ? json.emailError : "");
+      if (json.avertissement) setNote(json.avertissement);
     } catch {
       setNote("La réservation n’a pas abouti.");
     } finally {
@@ -233,14 +271,22 @@ export function ExpediaRatePanel({
       });
       const json = (await response.json().catch(() => null)) as {
         error?: string;
-        chambres?: { chambre: string; ok: boolean }[];
+        chambres?: CancelLog[];
+        journal?: CancelLog[];
         toutes?: boolean;
       } | null;
       if (!response.ok || !json?.chambres) {
         setCancelNote(json?.error || "L’annulation n’a pas abouti.");
         return;
       }
-      const lines = json.chambres.map((row) => `${row.chambre} : ${row.ok ? "annulée" : "échec"}`);
+      const journal = json.journal?.length ? json.journal : json.chambres;
+      setCancelJournal(journal);
+      const lines = journal.map((row) => {
+        const room = row.roomId || row.chambre;
+        const http = typeof row.statut === "number" ? ` · HTTP ${row.statut}` : "";
+        const when = row.horodatage ? ` · ${row.horodatage}` : "";
+        return `${room} : ${row.ok ? "annulée" : "échec"}${http}${when}`;
+      });
       setCancelNote(lines.join(" · "));
     } catch {
       setCancelNote("L’annulation n’a pas abouti.");
@@ -260,12 +306,19 @@ export function ExpediaRatePanel({
           Du {confirmation.checkIn} au {confirmation.checkOut}.
           {confirmation.bed ? ` Lit demandé : ${confirmation.bed}.` : ""}
         </p>
+        <OccupancyLine rooms={confirmation.occupancy} />
+        {note ? <p className="text-sm text-[var(--admin-navy)]">{note}</p> : null}
         <ExpediaBreakdown desk={confirmation.desk} transport={confirmation.transport} />
         <div className="rounded-lg border border-[var(--admin-navy)] bg-white p-2">
           <p className="text-sm font-semibold text-[var(--admin-navy)]">{confirmation.desk.refundable ? "Conditions d’annulation" : "Non remboursable"}</p>
           <p className="text-sm text-[var(--admin-navy)]">{confirmation.desk.cancellation}</p>
         </div>
         <ExpediaStay stay={confirmation.desk.stay} />
+        {emailSent ? (
+          <p className="text-sm font-semibold text-[var(--admin-navy)]">L’e-mail de confirmation est parti.</p>
+        ) : (
+          <p className="text-sm text-[var(--admin-navy)]">{emailError || "L’e-mail de confirmation n’est pas parti."}</p>
+        )}
         {emailHtml ? (
           <details>
             <summary className="cursor-pointer text-sm font-semibold">Aperçu de l’e-mail</summary>
@@ -299,6 +352,12 @@ export function ExpediaRatePanel({
           </div>
         ) : null}
         {cancelNote ? <p className="text-sm text-[var(--admin-navy)]">{cancelNote}</p> : null}
+        {cancelJournal.length ? (
+          <details open>
+            <summary className="cursor-pointer text-sm font-semibold">Journal d’annulation</summary>
+            <pre className="mt-2 overflow-x-auto whitespace-pre-wrap text-xs text-[var(--admin-navy)]">{JSON.stringify(cancelJournal, null, 2)}</pre>
+          </details>
+        ) : null}
         {busy ? <BusyBar active label="Annulation…" /> : null}
       </section>
     );
@@ -307,6 +366,7 @@ export function ExpediaRatePanel({
   return (
     <div className="space-y-2">
       <ExpediaBreakdown desk={desk} transport={transport} />
+      <OccupancyLine rooms={desk.occupancy} />
       <ExpediaStay stay={desk.stay} />
       {beds.length ? (
         <div className="space-y-1">
@@ -363,11 +423,41 @@ export function ExpediaRatePanel({
             }}
           />
           {transportNote ? <p className="text-sm">{transportNote}</p> : null}
-          <div className="grid grid-cols-2 gap-2">
-            <input className={fieldControlClass} placeholder="Prénom" value={prenom} onChange={(event) => setPrenom(event.target.value)} />
-            <input className={fieldControlClass} placeholder="Nom" value={nom} onChange={(event) => setNom(event.target.value)} />
-          </div>
-          <input className={fieldControlClass} placeholder="E-mail @travelba.fr" value={email} onChange={(event) => setEmail(event.target.value)} />
+          {guests.map((guest, index) => (
+            <div key={`chambre-${index}`} className="space-y-2">
+              <p className="text-sm font-semibold text-[var(--admin-navy)]">Chambre {index + 1}</p>
+              <div className="grid grid-cols-2 gap-2">
+                <Field label="Prénom">
+                  <input
+                    className={fieldControlClass}
+                    value={guest.prenom}
+                    autoComplete="given-name"
+                    onChange={(event) => {
+                      const value = event.target.value;
+                      setGuests((current) => current.map((row, rowIndex) => (rowIndex === index ? { ...row, prenom: value } : row)));
+                    }}
+                  />
+                </Field>
+                <Field label="Nom">
+                  <input
+                    className={fieldControlClass}
+                    value={guest.nom}
+                    autoComplete="family-name"
+                    onChange={(event) => {
+                      const value = event.target.value;
+                      setGuests((current) => current.map((row, rowIndex) => (rowIndex === index ? { ...row, nom: value } : row)));
+                    }}
+                  />
+                </Field>
+              </div>
+            </div>
+          ))}
+          <Field label="Téléphone du voyageur" hint="Indicatif compris, par exemple 06 12 34 56 78.">
+            <input className={fieldControlClass} type="tel" value={telephone} autoComplete="tel" onChange={(event) => setTelephone(event.target.value)} />
+          </Field>
+          <Field label="E-mail de confirmation" hint="Adresse @travelba.fr">
+            <input className={fieldControlClass} type="email" value={email} autoComplete="email" onChange={(event) => setEmail(event.target.value)} />
+          </Field>
           <label className="flex items-start gap-2 text-sm">
             <input type="checkbox" checked={terms} onChange={(event) => setTerms(event.target.checked)} />
             <span>

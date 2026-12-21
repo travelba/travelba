@@ -4,15 +4,20 @@ import { join } from "node:path";
 import test from "node:test";
 import { agencyBookingAllowed } from "./expedia/agency";
 import { attachAgencyBedHolds } from "./expedia/agency-hold";
-import { cancelExpediaRooms } from "./expedia/cancel-rooms";
+import { cancelExpediaRooms, cancelLinkRoomId } from "./expedia/cancel-rooms";
+import { expediaBookParty } from "./expedia/cert";
 import { expediaConfirmationHtml } from "./expedia/confirmation";
+import { notifyExpediaConfirmation } from "./expedia/confirmation-mail";
 import { parseExpediaContent } from "./expedia/content-parse";
 import { agencyProfilesForChoice, isAgencyExpediaProfile } from "./expedia/desk";
+import { readExpediaHold, signExpediaHold } from "./expedia/hold";
+import { expediaCancelLinks } from "./expedia/itinerary";
 import { EXPEDIA_HOTEL_COLLECT_FR, EXPEDIA_TAX_LEGAL_FR } from "./expedia/legal";
 import { exactCentsToDecimal, scaleExactDecimal, sumExactDecimals } from "./expedia/money";
+import { expediaOccupancySummary, guestsForExpediaBooking } from "./expedia/occupancy";
+import { parseExpediaRapidPhone } from "./expedia/phone";
 import { combinePackageTotal, expediaDeskCore, transportTotalFromItems } from "./expedia/quote";
 import { normalizeExpediaProperty } from "./expedia/normalize";
-import { signExpediaHold } from "./expedia/hold";
 
 const root = process.cwd();
 
@@ -139,13 +144,34 @@ test("chaque chambre s’annule par son lien, et le jeton agence refuse la carte
     ],
     async (href) => {
       calls.push(href);
-      return { ok: href.includes("/rooms/a"), status: href.includes("/rooms/a") ? 204 : 500 };
+      const room = href.includes("/rooms/a");
+      return {
+        ok: room,
+        status: room ? 204 : 500,
+        body: {
+          itinerary_id: room ? "998877" : "998878",
+          number: "4111111111111111",
+          security_code: "123",
+          links: { cancel: { href } },
+        },
+      };
     }
   );
   assert.equal(calls.length, 2);
   assert.equal(result.toutes, false);
   assert.equal(result.chambres[0]?.ok, true);
   assert.equal(result.chambres[1]?.ok, false);
+  assert.equal(result.journal.length, 2);
+  assert.equal(result.journal[0]?.roomId, "a");
+  assert.equal(result.journal[1]?.roomId, "b");
+  assert.equal(result.journal[0]?.statut, 204);
+  assert.equal(result.journal[1]?.statut, 500);
+  assert.match(result.journal[0]?.horodatage || "", /^\d{4}-\d{2}-\d{2}T/);
+  assert.equal(result.journal[0]?.annulationId, "998877");
+  const journal = JSON.stringify(result.journal);
+  assert.equal(journal.includes("4111111111111111"), false);
+  assert.equal(journal.includes("secret"), false);
+  assert.equal(journal.includes("security_code"), true);
   const content = parseExpediaContent({ "7": { property_id: "7", name: "Hôtel Essai", address: { city: "Paris" } } })[0];
   const rate = normalizeExpediaProperty({
     rooms: [{ adults: 2, children: [] }],
@@ -209,6 +235,16 @@ test("l’écran agence porte les exigences, le parcours client non", () => {
   assert.match(panel, /EXPEDIA_HOTEL_COLLECT_FR/);
   assert.match(panel, /Annuler toutes les chambres/);
   assert.match(panel, /Confirmation de réservation/);
+  assert.match(panel, /Téléphone du voyageur/);
+  assert.match(panel, /Occupation/);
+  assert.match(panel, /emailSent/);
+  assert.match(panel, /Journal d’annulation/);
+  const route = readFileSync(join(root, "app/api/admin/hotels/expedia/reserver/route.ts"), "utf8");
+  assert.match(route, /notifyExpediaConfirmation/);
+  assert.match(route, /emailHtml/);
+  assert.match(route, /emailSent/);
+  assert.match(route, /emailError/);
+  assert.ok(route.indexOf("await notifyExpediaConfirmation") > route.indexOf("await bookFromPriceCheck"));
   assert.match(legal, /J’accepte les conditions agent Expedia/);
   assert.match(legal, /Je confirme que ce tarif package est vendu avec un transport/);
   assert.match(legal, /La préférence de lit est une demande/);
@@ -219,4 +255,155 @@ test("l’écran agence porte les exigences, le parcours client non", () => {
     assert.equal(src.includes("Inclure les tarifs package"), false, file);
     assert.equal(src.includes("616821"), false, file);
   }
+});
+
+test("deux chambres partent avec deux voyageurs, le téléphone et les âges des enfants", () => {
+  const phone = parseExpediaRapidPhone("06 12 34 56 78");
+  assert.deepEqual(phone, { country_code: "33", area_code: "6", number: "12345678" });
+  const occupancy = [
+    { adults: 2, children: [8] },
+    { adults: 1, children: [5, 12] },
+  ];
+  const guests = guestsForExpediaBooking(occupancy, [
+    { prenom: "Ada", nom: "Martin" },
+    { prenom: "Léa", nom: "Martin" },
+  ]);
+  assert.equal(guests.ok, true);
+  if (!guests.ok) return;
+  assert.equal(guestsForExpediaBooking(occupancy, [{ prenom: "Ada", nom: "Martin" }]).ok, false);
+  const party = expediaBookParty({ email: "resa@travelba.fr", rooms: guests.rooms, phone: phone! });
+  assert.equal(party?.rooms.length, 2);
+  assert.deepEqual(party?.phone, phone);
+  assert.equal(party?.rooms[0]?.given_name, "Ada");
+  assert.equal(party?.rooms[1]?.given_name, "Léa");
+  assert.equal(party?.rooms[0]?.smoking, false);
+  assert.equal(party && "payments" in party, false);
+  const summary = expediaOccupancySummary(occupancy);
+  assert.match(summary, /2 chambres/);
+  assert.match(summary, /8 ans/);
+  assert.match(summary, /5 ans/);
+  assert.match(summary, /12 ans/);
+  const content = parseExpediaContent({ "7": { property_id: "7", name: "Hôtel Essai", address: { city: "Paris" } } })[0];
+  const rate = normalizeExpediaProperty({
+    rooms: [{ adults: 2, children: [] }],
+    content,
+    profileId: "616819",
+    property: {
+      property_id: "7",
+      rooms: [
+        {
+          id: "room",
+          room_name: "Chambre",
+          rates: [
+            {
+              id: "rate",
+              status: "available",
+              merchant_of_record: "property",
+              bed_groups: {
+                a: {
+                  id: "a",
+                  description: "1 lit queen",
+                  links: { price_check: { href: "/v3/properties/7/rooms/1/rates/a?token=a" } },
+                },
+              },
+              occupancy_pricing: { "2": { totals: { inclusive: { request_currency: { value: "100.00", currency: "EUR" } } } } },
+            },
+          ],
+        },
+      ],
+    },
+  });
+  const signed = attachAgencyBedHolds(rate!, "secret-test", {
+    checkIn: "2026-12-10",
+    checkOut: "2026-12-12",
+    rooms: occupancy.map((room) => ({ adults: room.adults, children: room.children.map((age) => ({ age })) })),
+  });
+  const holdToken = signed.expedia?.beds[0]?.hold || "";
+  const hold = readExpediaHold(holdToken, "secret-test");
+  assert.deepEqual(hold?.occupancy, occupancy);
+  assert.match(expediaOccupancySummary(signed.expedia?.occupancy || []), /8 ans/);
+  const html = expediaConfirmationHtml({
+    itineraryId: "998877",
+    hotel: "Hôtel Essai",
+    room: "Chambre",
+    bed: null,
+    checkIn: "2026-12-10",
+    checkOut: "2026-12-12",
+    desk: signed.expedia!,
+    transport: null,
+    rooms: [],
+    occupancy,
+  });
+  assert.match(html, /8 ans/);
+  assert.match(html, /5 ans/);
+  assert.match(html, /12 ans/);
+  assert.match(html, /Occupation/);
+});
+
+test("la confirmation part vraiment, et un échec d’envoi laisse la réservation", async () => {
+  const calls: string[] = [];
+  const sent = await notifyExpediaConfirmation({
+    email: "resa@travelba.fr",
+    subject: "Confirmation 998877",
+    html: "<p>Séjour</p>",
+    env: { VERCEL_ENV: "production", RESEND_API_KEY: "re_test", CONTACT_FROM_EMAIL: "reservations@travelba.fr" },
+    send: async (message) => {
+      calls.push(message.to);
+      assert.equal(message.subject, "Confirmation 998877");
+      return { ok: true, id: "mail_cert" };
+    },
+  });
+  assert.equal(sent.emailSent, true);
+  assert.equal(sent.emailError, null);
+  assert.deepEqual(calls, ["resa@travelba.fr"]);
+  const failed = await notifyExpediaConfirmation({
+    email: "resa@travelba.fr",
+    subject: "Confirmation",
+    html: "<p>Séjour</p>",
+    env: { VERCEL_ENV: "production", RESEND_API_KEY: "re_test" },
+    send: async () => ({ ok: false, message: "smtp" }),
+  });
+  assert.equal(failed.emailSent, false);
+  assert.match(failed.emailError || "", /n’a pas été envoyé/);
+});
+
+test("une réservation à deux chambres donne un jeton d’annulation par chambre", () => {
+  const payload = {
+    links: { cancel: { method: "DELETE", href: "https://test.ean.com/v3/itineraries/9?token=whole" } },
+    rooms: [
+      { links: { cancel: { method: "DELETE", href: "https://test.ean.com/v3/itineraries/9/rooms/chambre-a?token=secret-a" } } },
+      { links: { cancel: { method: "DELETE", href: "https://test.ean.com/v3/itineraries/9/rooms/chambre-b?token=secret-b" } } },
+    ],
+  };
+  const links = expediaCancelLinks(payload);
+  assert.equal(links.length, 2);
+  assert.equal(links.every((link) => link.href.includes("/rooms/")), true);
+  assert.equal(links.some((link) => link.href.includes("token=whole")), false);
+  const tokens = links.flatMap((link) => {
+    const chambre = cancelLinkRoomId(link.href) || "";
+    const token = signExpediaHold(
+      {
+        kind: "cancel",
+        cancelHref: link.href,
+        profileId: "616819",
+        hotel: "Hôtel Essai",
+        room: chambre,
+        total: "100.00",
+        currency: "EUR",
+        checkIn: "2026-12-10",
+        checkOut: "2026-12-12",
+        cancellation: "Non remboursable.",
+        itineraryId: "9",
+      },
+      "secret-test"
+    );
+    return token ? [{ chambre, token }] : [];
+  });
+  assert.deepEqual(
+    tokens.map((row) => row.chambre),
+    ["chambre-a", "chambre-b"]
+  );
+  assert.equal(readExpediaHold(tokens[0]?.token || "", "secret-test")?.kind, "cancel");
+  assert.equal(readExpediaHold(tokens[1]?.token || "", "secret-test")?.room, "chambre-b");
+  assert.notEqual(tokens[0]?.token, tokens[1]?.token);
 });

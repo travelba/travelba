@@ -41,7 +41,7 @@ export async function POST(request: Request) {
   try {
     const result = await cancelExpediaRooms(selected, async (href) => {
       const gone = await cancelExpediaHref(href, customerIp(request));
-      return { ok: gone.ok, status: gone.status ?? 0 };
+      return { ok: gone.ok, status: gone.status ?? 0, body: gone.body };
     });
     return NextResponse.json(result);
   } catch {

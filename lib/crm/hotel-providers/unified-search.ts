@@ -837,7 +837,9 @@ async function searchExpedia(input: UnifiedHotelSearchInput): Promise<ProviderSe
   try {
     const secret = loadExpediaConfig().sharedSecret;
     if (secret) {
-      rates = rates.map((rate) => attachAgencyBedHolds(rate, secret, { checkIn: input.checkIn, checkOut: input.checkOut }));
+      rates = rates.map((rate) =>
+        attachAgencyBedHolds(rate, secret, { checkIn: input.checkIn, checkOut: input.checkOut, rooms: input.rooms })
+      );
     }
   } catch {
     rates = result.rates;

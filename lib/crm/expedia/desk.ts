@@ -1,3 +1,4 @@
+import type { ExpediaOccupancyRoom } from "./occupancy";
 import type { ExpediaProfileId } from "./profiles";
 
 /** Profils ouverts à la réservation agence. Jamais les cartes client 616821 et 616822. */
@@ -57,7 +58,11 @@ export type ExpediaDeskCore = {
 
 export type ExpediaBedChoice = { id: string; description: string; hold: string | null };
 
-export type ExpediaDeskView = ExpediaDeskCore & { beds: ExpediaBedChoice[] };
+export type ExpediaDeskView = ExpediaDeskCore & {
+  beds: ExpediaBedChoice[];
+  /** Occupation de la recherche. Les âges des enfants y sont rappelés. */
+  occupancy?: ExpediaOccupancyRoom[];
+};
 
 export const AGENCY_PROFILE_LABEL: Record<AgencyExpediaProfileId, string> = {
   "616818": "Affaires · paiement à l’hôtel",
