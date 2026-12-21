@@ -31,6 +31,7 @@ import { deliverWalletNotice } from "./wallet-pass-notify";
 import { findWalletDocumentId } from "./pkpass";
 import { pieceEstRetiree, piecesActives } from "./dossier-piece";
 import { queryWithOptionalColumn } from "./optional-column";
+import { noteWhatsappBotMessage } from "./whatsapp-bot-webhook";
 import { McpWriteError } from "./mcp-write";
 import { resolveContentSid, whatsappContentApproved } from "./twilio-content-sid";
 import type { CrmBookingItem } from "./types";
@@ -291,6 +292,7 @@ export async function notifyBoardingPass(
       .from("crm_whatsapp_messages")
       .update({ status: "sent", twilio_sid: result.sid, error: null })
       .eq("id", messageId);
+    noteWhatsappBotMessage(messageId);
     outcomes.set(passenger.page, "envoye");
     const walletId = findWalletDocumentId(walletDocs, passenger);
     if (walletId) {

@@ -8,6 +8,7 @@ import { createEntryLink } from "@/lib/crm/entry-link";
 import { tokenMailCc } from "@/lib/crm/outbound-mail";
 import { productionOnlySecret } from "@/lib/crm/preview-secrets";
 import { padDuration, rateLimitAll, rateLimitKey, requestIp } from "@/lib/crm/rate-limit";
+import { noteWhatsappBotMessage } from "@/lib/crm/whatsapp-bot-webhook";
 
 export const runtime = "nodejs";
 
@@ -99,14 +100,15 @@ async function handle(request: Request, email: string, channel: "whatsapp" | "em
         link,
       });
       if (sent.ok) {
-        await supabase.from("crm_whatsapp_messages").insert({
+        const journal = await supabase.from("crm_whatsapp_messages").insert({
           customer_id: customer.id,
           direction: "outbound",
           template_key: "connexion",
           body: connexionMessage(greetingForWhatsapp(customer.first_name) || ""),
           twilio_sid: sent.sid,
           status: "sent",
-        });
+        }).select("id").maybeSingle();
+        noteWhatsappBotMessage((journal.data as { id?: string } | null)?.id);
       }
       return NextResponse.json({ ok: true });
     }

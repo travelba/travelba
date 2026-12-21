@@ -5,6 +5,7 @@ import { McpWriteError } from "@/lib/crm/mcp-write";
 import { toE164 } from "@/lib/crm/phone";
 import { agencySignoff } from "@/lib/crm/whatsapp-takeover";
 import { MISSING_CLIENT_WHATSAPP_PHONE } from "@/lib/crm/whatsapp-phone-copy";
+import { noteWhatsappBotMessage } from "@/lib/crm/whatsapp-bot-webhook";
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const DAY = /^\d{4}-\d{2}-\d{2}$/;
@@ -359,7 +360,7 @@ async function liveInboxReply(request: InboxRequest, admin: SupabaseClient, staf
     sentSid = sent.sid;
   }
   const now = new Date();
-  await admin.from("crm_whatsapp_messages").insert({
+  const journal = await admin.from("crm_whatsapp_messages").insert({
     customer_id: request.clientId || null,
     booking_id: request.dossierId || null,
     direction: "outbound",
@@ -370,7 +371,8 @@ async function liveInboxReply(request: InboxRequest, admin: SupabaseClient, staf
     error: null,
     phone: request.phone,
     author_staff_id: staffId,
-  });
+  }).select("id").maybeSingle();
+  noteWhatsappBotMessage((journal.data as { id?: string } | null)?.id);
   const { humanPauseUntil } = await import("@/lib/crm/whatsapp-takeover");
   await admin.from("crm_whatsapp_threads").upsert({
     phone: request.phone,
@@ -434,7 +436,7 @@ async function liveProposalApply(request: ProposalRequest) {
     if (!to) throw new McpWriteError(MISSING_CLIENT_WHATSAPP_PHONE);
     const sent = await sendWhatsappSession({ to, body: decision.body });
     if (!sent.ok) throw new McpWriteError("WhatsApp n’a pas accepté le message.");
-    await admin.from("crm_whatsapp_messages").insert({
+    const journal = await admin.from("crm_whatsapp_messages").insert({
       customer_id: row.customer_id,
       booking_id: row.booking_id,
       direction: "outbound",
@@ -443,7 +445,8 @@ async function liveProposalApply(request: ProposalRequest) {
       twilio_sid: sent.sid,
       status: "sent",
       error: null,
-    });
+    }).select("id").maybeSingle();
+    noteWhatsappBotMessage((journal.data as { id?: string } | null)?.id);
   }
   return { envoye: decision.send, statut: decision.status };
 }
@@ -487,7 +490,7 @@ async function liveFollowupSend(id: string) {
     await admin.from("crm_concierge_followups").update({ status: "planned" }).eq("id", id).eq("status", "sent");
     throw new McpWriteError("Le message n’est pas parti.");
   }
-  await admin.from("crm_whatsapp_messages").insert({
+  const journal = await admin.from("crm_whatsapp_messages").insert({
     customer_id: row.customer_id,
     booking_id: row.booking_id,
     phone,
@@ -497,7 +500,8 @@ async function liveFollowupSend(id: string) {
     twilio_sid: result.sid,
     status: "sent",
     error: null,
-  });
+  }).select("id").maybeSingle();
+  noteWhatsappBotMessage((journal.data as { id?: string } | null)?.id);
   return { envoye: true };
 }
 

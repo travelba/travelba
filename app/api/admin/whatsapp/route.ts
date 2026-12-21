@@ -13,6 +13,7 @@ import { agencySignoff, humanPauseUntil } from "@/lib/crm/whatsapp-takeover";
 import { sendContentTemplate } from "@/lib/crm/whatsapp";
 import { sendWhatsappSession, sessionAddress } from "@/lib/crm/whatsapp-session";
 import { sendClosedWindowReply } from "@/lib/crm/whatsapp-admin-reply";
+import { noteWhatsappBotMessage } from "@/lib/crm/whatsapp-bot-webhook";
 
 export const runtime = "nodejs";
 
@@ -267,9 +268,9 @@ export async function POST(request: Request) {
     phone,
     author_staff_id: auth.staff.id,
     media_path: mediaPath,
-  });
+  }).select("id").maybeSingle();
   if (inserted.error && /column|schema cache/i.test(inserted.error.message || "")) {
-    await admin.from("crm_whatsapp_messages").insert({
+    const fallback = await admin.from("crm_whatsapp_messages").insert({
       customer_id: customerId,
       booking_id: bookingId,
       direction: "outbound",
@@ -278,7 +279,10 @@ export async function POST(request: Request) {
       twilio_sid: sentSid,
       status: "sent",
       error: null,
-    });
+    }).select("id").maybeSingle();
+    noteWhatsappBotMessage((fallback.data as { id?: string } | null)?.id);
+  } else {
+    noteWhatsappBotMessage((inserted.data as { id?: string } | null)?.id);
   }
   const { error: pauseError } = await admin.from("crm_whatsapp_threads").upsert({
     phone,

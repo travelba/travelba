@@ -13,6 +13,7 @@ import {
   whatsappAddress,
   type WhatsappSendResult,
 } from "@/lib/crm/whatsapp";
+import { noteWhatsappBotMessage } from "@/lib/crm/whatsapp-bot-webhook";
 import { createEntryLink, setEntryLinkChannel, type EntryChannel } from "@/lib/crm/entry-link";
 import { tokenMailCc } from "@/lib/crm/outbound-mail";
 import { sendAgencyAccessNotice } from "@/lib/crm/access-notice";
@@ -229,6 +230,14 @@ export async function inviteCustomer(
           error: whatsapp.ok ? null : whatsapp.detail || whatsapp.reason,
         });
         if (logError) console.error("[invite] journal WhatsApp:", logError.message);
+        else if (whatsapp.ok && whatsapp.sid) {
+          try {
+            const stored = await admin.from("crm_whatsapp_messages").select("id").eq("twilio_sid", whatsapp.sid).maybeSingle();
+            noteWhatsappBotMessage((stored.data as { id?: string } | null)?.id);
+          } catch {
+            /* le journal est déjà écrit */
+          }
+        }
       }
     } catch (err) {
       console.error("[invite] WhatsApp:", err instanceof Error ? redactPortalAuthEmail(err.message) : "échec");
