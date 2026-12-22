@@ -56,11 +56,13 @@ function likeSafe(value: string) {
 }
 
 function nameNeedle(hotelName: string) {
-  const tokens = likeSafe(hotelName)
+  const folded = likeSafe(hotelName);
+  const tokens = folded
     .split(/\s+/)
     .map((token) => token.trim())
-    .filter((token) => token.length >= 3 && !/^(hotel|hotels|the|and)$/i.test(token));
-  return tokens.sort((a, b) => b.length - a.length)[0] || likeSafe(hotelName);
+    .filter((token) => token.length >= 1 && !/^(hotel|hotels|the|and)$/i.test(token));
+  if (tokens.some((token) => token.length < 3)) return folded;
+  return tokens.filter((token) => token.length >= 3).sort((a, b) => b.length - a.length)[0] || folded;
 }
 
 /**

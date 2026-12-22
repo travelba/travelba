@@ -24,7 +24,7 @@ const METHOD_LABEL: Record<string, string> = {
 
 /** Badge quand le lien est encore à valider. */
 export function reviewBadge(lien: string) {
-  return lien === "propose" ? "Rapprochement à valider" : null;
+  return lien === "propose" ? "Lien à vérifier" : null;
 }
 
 export function providerLabel(provider: string) {

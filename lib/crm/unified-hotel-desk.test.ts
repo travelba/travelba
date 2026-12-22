@@ -95,7 +95,7 @@ test("l’écran montre le net, la commission, le badge, et la distance", () => 
     commissionText({ commission: { amountCents: 500, percent: null }, commissionLabel: null, currency: "EUR" }),
     formatNet(500, "EUR")
   );
-  assert.equal(reviewBadge("propose"), "Rapprochement à valider");
+  assert.equal(reviewBadge("propose"), "Lien à vérifier");
   assert.equal(reviewBadge("confirme"), null);
   assert.match(scoreLabel(0.72), /72/);
   assert.match(distanceLabel(120), /120/);
@@ -120,6 +120,7 @@ test("les pages agence sont coupées par défaut et le parcours client ne les li
   assert.equal(review.toLowerCase().includes("marge"), false);
   assert.equal(review.includes("prix de vente"), false);
   assert.match(search, /Meilleur prix net/);
+  assert.match(search, /Lien à vérifier/);
   assert.match(review, /Confirmer/);
   assert.match(review, /Rejeter/);
   for (const file of [
