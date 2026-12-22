@@ -1,6 +1,13 @@
 import { CITY_ALIASES } from "@/lib/crm/city-names";
 import { foldHotelLabel } from "@/lib/crm/hotel-catalog";
-import { distanceKm } from "./matching";
+import {
+  CITY_NAME_VARIANTS,
+  cityDropTokens,
+  distinctiveHotelKey,
+  distanceKm,
+  hotelMatchRefusal,
+  type MatchPlace,
+} from "./matching";
 
 /** Rayon de recherche des candidats RateHawk. Aucun filtre de libellé de ville. */
 export const GPS_CANDIDATE_METERS = 500;
@@ -59,21 +66,34 @@ export const HOTEL_BRANDS = [
 
 const COLLECTION_PHRASES = [
   "small luxury hotels of the world",
+  "small luxury hotels",
   "leading hotels of the world",
+  "leading hotels",
+  "the unbound collection by hyatt",
+  "the unbound collection",
+  "unbound collection",
   "auberge resorts collection",
   "dorchester collection",
   "autograph collection",
+  "curio collection by hilton",
+  "curio collection",
   "tribute portfolio",
   "luxury collection",
+  "preferred hotels and resorts",
+  "preferred hotels",
+  "design hotels",
   "relais and chateaux",
   "relais chateaux",
   "oetker collection",
   "oetker hotels",
+  "member of",
   "newly renovated",
   "mgallery",
   "maybourne",
   "by ihg",
   "by hilton",
+  "by marriott",
+  "by hyatt",
 ].sort((a, b) => b.length - a.length);
 
 const RESIDENCE_TOKENS = new Set([
@@ -91,31 +111,7 @@ const RESIDENCE_TOKENS = new Set([
 ]);
 
 /** Variantes de langue, en plus des alias déjà connus (Milano = Milan). */
-const CITY_VARIANTS: Record<string, string[]> = {
-  milan: ["milan", "milano"],
-  rome: ["rome", "roma"],
-  london: ["london", "londres"],
-  geneva: ["geneva", "geneve"],
-  venice: ["venice", "venise", "venezia"],
-  florence: ["florence", "firenze"],
-  munich: ["munich", "munchen", "muenchen"],
-  vienna: ["vienna", "vienne", "wien"],
-  barcelona: ["barcelona", "barcelone"],
-  seville: ["seville", "sevilla"],
-  athens: ["athens", "athenes"],
-  brussels: ["brussels", "bruxelles"],
-  lisbon: ["lisbon", "lisboa", "lisbonne"],
-  copenhagen: ["copenhagen", "copenhague"],
-  prague: ["prague", "praha"],
-  moscow: ["moscow", "moscou"],
-  beijing: ["beijing", "pekin"],
-  singapore: ["singapore", "singapour"],
-  mallorca: ["mallorca", "majorca", "majorque"],
-  "hong kong": ["hong kong"],
-  phuket: ["phuket"],
-  hawaii: ["hawaii", "hawai"],
-  crete: ["crete", "kreta", "kriti"],
-};
+const CITY_VARIANTS = CITY_NAME_VARIANTS;
 
 export type GpsMatchHotel = {
   supplier: "little_emperors" | "ratehawk";
@@ -206,29 +202,23 @@ export function gpsSameCity(left: string, right: string) {
   return words(a).some((token) => words(b).includes(token));
 }
 
-function cityDropTokens(city: string) {
-  const drop = new Set<string>();
-  const canonical = cityCanonical(city);
-  const variants = new Set<string>([fold(city), canonical, ...(CITY_VARIANTS[canonical] || [])]);
-  for (const [alias, target] of Object.entries(CITY_ALIASES)) {
-    if (target === canonical || alias === canonical) {
-      variants.add(alias);
-      variants.add(target);
-    }
-  }
-  for (const variant of variants) {
-    for (const token of variant.split(" ")) if (token) drop.add(token);
-  }
-  return drop;
-}
-
 function stripCollections(folded: string) {
   let value = ` ${folded} `;
   for (const phrase of COLLECTION_PHRASES) {
     value = value.replaceAll(` ${phrase} `, " ");
   }
+  value = value.replace(/\bmember of\b(?:\s+[a-z0-9]+){0,8}/g, " ");
   value = value.replace(/\bex\b(?:\s+[a-z0-9]+){0,6}/g, " ");
   return value.replace(/\s+/g, " ").trim();
+}
+
+function placeOf(hotel: GpsMatchHotel): MatchPlace {
+  return {
+    name: hotel.name,
+    city: hotel.city,
+    lat: hotel.latitude,
+    lng: hotel.longitude,
+  };
 }
 
 function stripParentheticals(name: string) {
@@ -416,6 +406,7 @@ type ScoredCandidate = {
   close: boolean;
   inclusion: boolean;
   residenceConflict: boolean;
+  refusal: string | null;
 };
 
 function scoreCandidate(left: GpsMatchHotel, right: GpsMatchHotel, meters: number | null): ScoredCandidate {
@@ -438,10 +429,12 @@ function scoreCandidate(left: GpsMatchHotel, right: GpsMatchHotel, meters: numbe
     close,
     inclusion,
     residenceConflict: lodgingResidence(left.name) !== lodgingResidence(right.name),
+    refusal: hotelMatchRefusal(placeOf(left), placeOf(right)),
   };
 }
 
 function candidateWorthKeeping(row: ScoredCandidate) {
+  if (row.refusal) return false;
   return row.identical || row.close || row.inclusion || row.score >= 0.55;
 }
 
@@ -475,13 +468,28 @@ function classifyBest(
     ratehawkName: best.hotel.name,
   };
 
-  if (!hasGps(left)) {
-    if (best.identical && gpsSameCity(left.city, best.hotel.city)) {
+  if (best.refusal) {
+    return {
+      ratehawkId: null,
+      category: hasGps(left) ? "no_candidate" : "no_gps",
+      status: "none",
+      method,
+      confidence: 0,
+      distanceMeters: meters,
+      ratehawkName: null,
+      reason: "Refus automatique du rapprochement.",
+    };
+  }
+
+  if (!hasGps(left) || best.meters == null) {
+    const same =
+      distinctiveHotelKey(left.name, left.city) === distinctiveHotelKey(best.hotel.name, best.hotel.city) || best.identical;
+    if (same && gpsSameCity(left.city, best.hotel.city)) {
       return {
         ...base,
         category: "proposed_no_gps",
         status: "proposed",
-        reason: "Hôtel Little Emperors sans GPS : nom identique, ville cohérente, revue manuelle.",
+        reason: "Sans GPS : tokens distinctifs identiques, ville cohérente.",
       };
     }
     return {
@@ -492,15 +500,33 @@ function classifyBest(
       confidence: 0,
       distanceMeters: null,
       ratehawkName: null,
-      reason: "Hôtel Little Emperors sans GPS.",
+      reason: "Sans GPS, les tokens distinctifs ne sont pas identiques.",
     };
   }
 
   if (best.residenceConflict) {
-    return { ...base, category: "proposed_residence", status: "proposed", reason: "Résidence, appartements ou villas d’un seul côté." };
+    return {
+      ratehawkId: null,
+      category: "no_candidate",
+      status: "none",
+      method: "geo_name",
+      confidence: 0,
+      distanceMeters: meters,
+      ratehawkName: null,
+      reason: "Résidence, appartements ou villas d’un seul côté.",
+    };
   }
   if (best.inclusion) {
-    return { ...base, category: "proposed_inclusion", status: "proposed", reason: "Un nom est seulement contenu dans l’autre." };
+    return {
+      ratehawkId: null,
+      category: "no_candidate",
+      status: "none",
+      method: "geo_name",
+      confidence: 0,
+      distanceMeters: meters,
+      ratehawkName: null,
+      reason: "Un nom est seulement contenu dans l’autre.",
+    };
   }
   if (uniquenessHit) {
     return { ...base, category: "proposed_uniqueness", status: "proposed", reason: "Identifiant RateHawk déjà pris ou réclamé par plusieurs hôtels." };
@@ -526,7 +552,7 @@ function classifyBest(
   if (best.close && !best.identical && meters != null && meters <= GPS_AUTO_C_METERS) {
     return { ...base, category: "auto_C", status: "confirmed", confidence: Math.max(confidence, 0.88), reason: "Nom très proche à 100 m ou moins." };
   }
-  if (meters != null && meters <= GPS_CANDIDATE_METERS && (best.identical || best.close || best.score >= 0.55)) {
+  if (meters != null && meters <= GPS_CANDIDATE_METERS && (best.identical || best.close)) {
     return { ...base, category: "proposed_review", status: "proposed", reason: "Candidat dans le rayon, hors critères automatiques." };
   }
   return {
@@ -566,6 +592,7 @@ function nameCityCandidates(left: GpsMatchHotel, byNameCity: Map<string, GpsMatc
   return rows
     .filter((hotel) => hotel.id)
     .map((hotel) => scoreCandidate(left, hotel, gpsMeters(left, hotel)))
+    .filter(candidateWorthKeeping)
     .sort((a, b) => b.score - a.score);
 }
 

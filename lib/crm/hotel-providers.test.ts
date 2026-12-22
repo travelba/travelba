@@ -82,6 +82,16 @@ test("rapprochement : GPS et nom confirment, sans GPS le même nom est à revoir
     { name: "Four Seasons George V Hotel", city: "Paris" }
   );
   assert.equal(across.status, "none");
+  const vienna = decideHotelMatch(
+    { name: "Grand Hotel Mercure Biedermeier Wien", city: "Vienna" },
+    { name: "Grand Hotel Wien", city: "Vienna" }
+  );
+  assert.equal(vienna.status, "none");
+  const brands = decideHotelMatch(
+    { name: "Tivoli Avenida Liberdade", city: "Lisbon", lat: 38.72, lng: -9.145 },
+    { name: "Avani Avenida Liberdade", city: "Lisbon", lat: 38.7201, lng: -9.1451 }
+  );
+  assert.equal(brands.status, "none");
 });
 
 test("une recherche par nom d’hôtel garde la ville après la virgule", () => {
