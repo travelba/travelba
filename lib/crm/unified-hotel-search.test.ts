@@ -4,7 +4,8 @@ import { join } from "node:path";
 import test from "node:test";
 import { resolveCanonical, type CanonicalMemory, type CanonicalRecord, type SupplierLinkRecord } from "./hotel-providers/canonical";
 import { rateFromExpediaNormalized, rateFromShownRate, type ShownRateLike } from "./hotel-providers/rates";
-import { applyHotelName, hotelNameMatches, matchCanonicalByName } from "./hotel-providers/hotel-name-search";
+import { applyHotelName, hotelNameMatches, hotelNameMatchesAny, matchCanonicalByName } from "./hotel-providers/hotel-name-search";
+import { expandInternalDuplicateHids } from "./hotel-providers/internal-duplicate";
 import { pickRatehawkHotelsByName, scopeCanonicalMemory } from "./hotel-providers/destination-scope";
 import { cityMatchKey } from "./hotel-providers/matching";
 import { canonicalStarsFromFacts, DESTINATION_HID_CHUNK, linkedNumericIds, mergeBoundedRates } from "./hotel-providers/search-bounds";
@@ -14,6 +15,7 @@ import {
   destinationLinkedHids,
   groupRatesByCanonical,
   parseUnifiedHotelSearch,
+  presentUnifiedHotels,
   searchUnifiedHotels,
   supplierLinkCanBeStored,
   unifiedHotelSearchEnabled,
@@ -1527,6 +1529,372 @@ test("le nom seul, sans GPS ni adresse, ne fusionne pas deux fiches RateHawk", (
     memory()
   );
   assert.equal(grouped.hotels.length, 2);
+});
+
+const imlauerCatalog = [
+  {
+    hid: 7815230,
+    name: "IMLAUER Hotel Nestroy Wien",
+    city: "Vienna",
+    address: "Rotensterngasse 12",
+    lat: nestroy.lat,
+    lng: nestroy.lng,
+  },
+  {
+    hid: 7446000,
+    name: "Hotel Imlauer Vienna",
+    city: "Vienna",
+    address: "Rotensterngasse 10-12",
+    lat: nestroyNear.lat,
+    lng: nestroyNear.lng,
+  },
+];
+
+function expandFromCatalog(
+  seeds: number[],
+  catalog: typeof imlauerCatalog,
+  extras: typeof imlauerCatalog = []
+) {
+  const rows = [...catalog, ...extras];
+  const seedRows = rows.filter((row) => seeds.includes(row.hid));
+  return expandInternalDuplicateHids(seedRows, rows);
+}
+
+test("l’ancien nom IMLAUER Hotel Nestroy Wien ramène les deux fiches et passe le filtre", async () => {
+  const imlauerId = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa";
+  const catalog = memory({
+    canonicals: [
+      canonical({
+        id: imlauerId,
+        name: "Hotel Imlauer Vienna",
+        nameKey: "hotel imlauer vienna",
+        city: "Vienna",
+        cityKey: "vienna",
+        countryCode: "AT",
+        address: "Rotensterngasse 10-12",
+        latitude: nestroy.lat,
+        longitude: nestroy.lng,
+        stars: 4,
+      }),
+    ],
+    links: [
+      link({
+        canonicalId: imlauerId,
+        provider: "ratehawk",
+        providerHotelId: "7446000",
+        providerName: "Hotel Imlauer Vienna",
+        status: "confirmed",
+      }),
+      link({
+        canonicalId: imlauerId,
+        provider: "ratehawk",
+        providerHotelId: "7815230",
+        providerName: "IMLAUER Hotel Nestroy Wien",
+        status: "confirmed",
+      }),
+    ],
+  });
+  assert.deepEqual(
+    matchCanonicalByName("IMLAUER Hotel Nestroy Wien", catalog.canonicals, "Vienne", null, catalog.links).map((row) => row.name),
+    ["Hotel Imlauer Vienna"]
+  );
+  const nestroyQuery: UnifiedHotelSearchInput = {
+    hotelName: "IMLAUER Hotel Nestroy Wien",
+    destination: "Vienne",
+    city: "Vienne",
+    checkIn: "2027-06-10",
+    checkOut: "2027-06-12",
+    rooms: [{ adults: 2, children: [] }],
+  };
+  const named = applyHotelName(nestroyQuery, catalog);
+  assert.equal(named.restrictToIds, true);
+  assert.deepEqual(named.hids?.slice().sort((a, b) => a - b), [7446000, 7815230]);
+  assert.equal(hotelNameMatches("IMLAUER Hotel Nestroy Wien", "Hotel Imlauer Vienna"), false);
+  assert.equal(
+    hotelNameMatchesAny("IMLAUER Hotel Nestroy Wien", ["Hotel Imlauer Vienna", "IMLAUER Hotel Nestroy Wien"]),
+    true
+  );
+
+  const grouped = groupRatesByCanonical(
+    [
+      rate({
+        provider: "ratehawk",
+        id: "7815230",
+        name: "IMLAUER Hotel Nestroy Wien",
+        city: "Vienna",
+        address: "Rotensterngasse 12",
+        net: "210.00",
+        lat: nestroy.lat,
+        lng: nestroy.lng,
+        room: "Deluxe Nestroy",
+      }),
+      rate({
+        provider: "ratehawk",
+        id: "7446000",
+        name: "Hotel Imlauer Vienna",
+        city: "Vienna",
+        address: "Rotensterngasse 10-12",
+        net: "175.00",
+        lat: nestroyNear.lat,
+        lng: nestroyNear.lng,
+        room: "Superior Imlauer",
+      }),
+    ],
+    catalog
+  );
+  assert.equal(grouped.hotels.length, 1);
+  assert.equal(grouped.hotels[0]?.canonical.name, "Hotel Imlauer Vienna");
+  const presented = presentUnifiedHotels(
+    grouped.hotels,
+    { hotelName: "IMLAUER Hotel Nestroy Wien", city: "Vienne", destination: "Vienne" },
+    catalog.canonicals,
+    catalog.links
+  );
+  assert.equal(presented.length, 1);
+  assert.equal(presented[0]?.canonical.name, "Hotel Imlauer Vienna");
+
+  const seen: UnifiedHotelSearchInput[] = [];
+  const result = await searchUnifiedHotels(
+    {
+      hotelName: "IMLAUER Hotel Nestroy Wien",
+      destination: "Vienne",
+      city: "Vienne",
+      checkIn: "2027-06-10",
+      checkOut: "2027-06-12",
+      rooms: [{ adults: 2, children: [] }],
+      coords: { lat: 48.2082, lng: 16.3738 },
+    },
+    {
+      enabled: () => true,
+      memory: memory(),
+      lookupRatehawkByName: async (name) => {
+        assert.equal(name, "IMLAUER Hotel Nestroy Wien");
+        return [7815230];
+      },
+      expandRatehawkDuplicates: async (hids) => {
+        assert.deepEqual(hids, [7815230]);
+        return expandFromCatalog(hids, imlauerCatalog);
+      },
+      providers: [
+        runner("ratehawk", async (input) => {
+          seen.push(input);
+          const wanted = new Set((input.hids || []).map(String));
+          return {
+            rates: [
+              rate({
+                provider: "ratehawk",
+                id: "7815230",
+                name: "IMLAUER Hotel Nestroy Wien",
+                city: "Vienna",
+                address: "Rotensterngasse 12",
+                net: "210.00",
+                lat: nestroy.lat,
+                lng: nestroy.lng,
+                room: "Deluxe Nestroy",
+              }),
+              rate({
+                provider: "ratehawk",
+                id: "7446000",
+                name: "Hotel Imlauer Vienna",
+                city: "Vienna",
+                address: "Rotensterngasse 10-12",
+                net: "175.00",
+                lat: nestroyNear.lat,
+                lng: nestroyNear.lng,
+                room: "Superior Imlauer",
+              }),
+            ].filter((row) => wanted.has(row.providerHotelId)),
+          };
+        }),
+      ],
+    }
+  );
+  assert.equal(seen[0]?.restrictToIds, true);
+  assert.deepEqual(seen[0]?.hids?.slice().sort((a, b) => a - b), [7446000, 7815230]);
+  assert.equal(result.hotels.length, 1);
+  assert.equal(result.hotels[0]?.canonical.name, "Hotel Imlauer Vienna");
+  assert.deepEqual(
+    result.hotels[0]?.rates.map((row) => row.providerHotelId),
+    ["7446000", "7815230"]
+  );
+  assert.deepEqual(
+    result.hotels[0]?.rates.map((row) => row.netCents),
+    [17500, 21000]
+  );
+});
+
+test("l’expansion par nom n’ajoute ni une autre enseigne, ni une résidence, ni un hôtel loin", async () => {
+  const extras = [
+    {
+      hid: 9001,
+      name: "ibis Wien Hauptbahnhof",
+      city: "Vienna",
+      address: "Rotensterngasse 12",
+      lat: nestroy.lat,
+      lng: nestroy.lng,
+    },
+    {
+      hid: 9002,
+      name: "JW Marriott Vienna",
+      city: "Vienna",
+      address: "Rotensterngasse 10-12",
+      lat: nestroy.lat,
+      lng: nestroy.lng,
+    },
+    {
+      hid: 9003,
+      name: "Imlauer Residence",
+      city: "Vienna",
+      address: "Rotensterngasse 12",
+      lat: nestroy.lat,
+      lng: nestroy.lng,
+    },
+    {
+      hid: 9004,
+      name: "Hotel Imlauer Vienna",
+      city: "Vienna",
+      address: "Mariahilfer Strasse 80",
+      lat: nestroy.lat + 0.003,
+      lng: nestroy.lng,
+    },
+  ];
+  assert.deepEqual(expandFromCatalog([7815230], imlauerCatalog, extras), [7815230, 7446000]);
+
+  const seen: UnifiedHotelSearchInput[] = [];
+  const result = await searchUnifiedHotels(
+    {
+      hotelName: "Novotel Wien Hauptbahnhof",
+      destination: "Vienne",
+      city: "Vienne",
+      checkIn: "2027-06-10",
+      checkOut: "2027-06-12",
+      rooms: [{ adults: 2, children: [] }],
+    },
+    {
+      enabled: () => true,
+      memory: memory(),
+      lookupRatehawkByName: async () => [501],
+      expandRatehawkDuplicates: async () =>
+        expandInternalDuplicateHids(
+          [
+            {
+              hid: 501,
+              name: "Novotel Wien Hauptbahnhof",
+              city: "Vienna",
+              address: "Hauptbahnhof 1",
+              lat: 48.185,
+              lng: 16.377,
+            },
+          ],
+          [
+            {
+              hid: 501,
+              name: "Novotel Wien Hauptbahnhof",
+              city: "Vienna",
+              address: "Hauptbahnhof 1",
+              lat: 48.185,
+              lng: 16.377,
+            },
+            {
+              hid: 502,
+              name: "ibis Wien Hauptbahnhof",
+              city: "Vienna",
+              address: "Hauptbahnhof 1",
+              lat: 48.18509,
+              lng: 16.377,
+            },
+          ]
+        ),
+      providers: [
+        runner("ratehawk", async (input) => {
+          seen.push(input);
+          return {
+            rates: [
+              rate({
+                provider: "ratehawk",
+                id: "501",
+                name: "Novotel Wien Hauptbahnhof",
+                city: "Vienna",
+                address: "Hauptbahnhof 1",
+                net: "200.00",
+                lat: 48.185,
+                lng: 16.377,
+              }),
+            ],
+          };
+        }),
+      ],
+    }
+  );
+  assert.deepEqual(seen[0]?.hids, [501]);
+  assert.equal(result.hotels.length, 1);
+  assert.equal(result.hotels[0]?.canonical.name, "Novotel Wien Hauptbahnhof");
+});
+
+test("W Barcelona reste une fiche, sans voisin, même avec l’expansion des doublons", async () => {
+  const seen: UnifiedHotelSearchInput[] = [];
+  const result = await searchUnifiedHotels(
+    {
+      hotelName: "W Barcelona",
+      destination: "Barcelone",
+      city: "Barcelone",
+      checkIn: "2027-06-10",
+      checkOut: "2027-06-12",
+      rooms: [{ adults: 2, children: [] }],
+      coords: { lat: 41.38258, lng: 2.17707 },
+    },
+    {
+      enabled: () => true,
+      memory: memory(),
+      lookupRatehawkByName: async () => [7572740],
+      expandRatehawkDuplicates: async (hids) => {
+        assert.deepEqual(hids, [7572740]);
+        return expandInternalDuplicateHids(
+          [{ hid: 7572740, name: "W Barcelona Hotel", city: "Barcelona", address: "Placa Rosa dels Vents 1", lat: 41.36863, lng: 2.190268 }],
+          [
+            { hid: 7572740, name: "W Barcelona Hotel", city: "Barcelona", address: "Placa Rosa dels Vents 1", lat: 41.36863, lng: 2.190268 },
+            { hid: 7566391, name: "Hotel Arts Barcelona", city: "Barcelona", address: "Carrer de la Marina 19-21", lat: 41.386887, lng: 2.196223 },
+            { hid: 111, name: "SLS Barcelona", city: "Barcelona", address: "Carrer de la Pau 1", lat: 41.39, lng: 2.19 },
+          ]
+        );
+      },
+      providers: [
+        runner("ratehawk", async (input) => {
+          seen.push(input);
+          return {
+            rates: [
+              rate({
+                provider: "ratehawk",
+                id: "7572740",
+                name: "W Barcelona Hotel",
+                city: "Barcelona",
+                net: "390.00",
+                lat: 41.368777,
+                lng: 2.190583,
+              }),
+              rate({
+                provider: "ratehawk",
+                id: "7566391",
+                name: "Hotel Arts Barcelona",
+                city: "Barcelona",
+                net: "350.00",
+                lat: 41.386887,
+                lng: 2.196223,
+              }),
+            ].filter((row) => (input.hids || []).map(String).includes(row.providerHotelId)),
+          };
+        }),
+      ],
+    }
+  );
+  assert.deepEqual(seen[0]?.hids, [7572740]);
+  assert.equal(result.hotels.length, 1);
+  assert.equal(result.hotels[0]?.canonical.name, "W Barcelona Hotel");
+  assert.equal(result.hotels.some((hotel) => hotel.rates.length === 0), false);
+  assert.equal(
+    result.hotels.some((hotel) => hotel.canonical.name.includes("Arts") || hotel.canonical.name.includes("SLS")),
+    false
+  );
 });
 
 test("la route agence est coupée par défaut et le parcours client ne la lit pas", () => {

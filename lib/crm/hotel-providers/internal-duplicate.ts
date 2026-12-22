@@ -227,3 +227,59 @@ export function catalogHotelDuplicate(left: CatalogHotel, right: CatalogHotel) {
   if (left.id === right.id) return true;
   return isInternalProviderDuplicate(placeOfCatalogHotel(left), placeOfCatalogHotel(right));
 }
+
+/** Boîte GPS autour d’un hôtel trouvé par nom : ±0,0015° ≈ 150 m. */
+export const INTERNAL_DUPLICATE_BOX_DEG = 0.0015;
+/** Voisins lus autour d’un hid, avant le filtre strict. */
+export const INTERNAL_DUPLICATE_NEIGHBOR_CAP = 24;
+/** Hid de départ dont on cherche les doublons : les meilleurs matchs de nom. */
+export const INTERNAL_DUPLICATE_SEED_CAP = 8;
+/** Plafond des hid RateHawk interrogés après expansion. */
+export const INTERNAL_DUPLICATE_HID_CAP = 40;
+
+export type RatehawkDuplicatePlace = {
+  hid: number;
+  name: string;
+  city: string;
+  address?: string | null;
+  lat?: number | null;
+  lng?: number | null;
+};
+
+function placeOfRatehawkDuplicate(row: RatehawkDuplicatePlace): InternalDuplicatePlace {
+  return {
+    name: row.name,
+    city: row.city,
+    address: row.address,
+    lat: row.lat,
+    lng: row.lng,
+  };
+}
+
+/**
+ * Ajoute les doublons internes vérifiés des hôtels déjà retenus.
+ * Un voisin d’une autre enseigne, une résidence ou un hôtel distant reste dehors.
+ */
+export function expandInternalDuplicateHids(
+  seeds: RatehawkDuplicatePlace[],
+  candidates: RatehawkDuplicatePlace[],
+  cap = INTERNAL_DUPLICATE_HID_CAP
+): number[] {
+  const seen = new Set<number>();
+  const out: number[] = [];
+  const add = (hid: number) => {
+    if (!Number.isInteger(hid) || hid < 1 || seen.has(hid) || out.length >= cap) return;
+    seen.add(hid);
+    out.push(hid);
+  };
+  for (const seed of seeds) add(seed.hid);
+  for (const seed of seeds) {
+    const left = placeOfRatehawkDuplicate(seed);
+    for (const candidate of candidates) {
+      if (seen.has(candidate.hid) || candidate.hid === seed.hid) continue;
+      if (!isInternalProviderDuplicate(left, placeOfRatehawkDuplicate(candidate))) continue;
+      add(candidate.hid);
+    }
+  }
+  return out;
+}

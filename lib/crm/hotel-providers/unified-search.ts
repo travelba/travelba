@@ -11,14 +11,14 @@ import { littleEmperorsConfigured } from "@/lib/crm/little-emperors";
 import { ratehawkSearchEnabled, ratehawkBookingEnabled, loadRatehawkConfig } from "@/lib/crm/ratehawk/config";
 import { completeQuery } from "@/lib/crm/ratehawk/search";
 import { resolveCanonical, type CanonicalMemory, type CanonicalRecord, type CatalogHotel, type SupplierLinkRecord } from "./canonical";
-import { applyHotelName, hotelNameMatches, matchCanonicalByName } from "./hotel-name-search";
+import { applyHotelName, hotelNameMatchesAny, matchCanonicalByName } from "./hotel-name-search";
 import { scopeCanonicalMemory } from "./destination-scope";
 import { searchExpediaCatalog } from "./expedia-search";
 import { littleEmperorsRatesEnabled, searchLittleEmperorsRates } from "./little-emperors-provider";
 import { catalogHotelDuplicate } from "./internal-duplicate";
 import { chooseMatch, cityMatchKey, matchHotels, type MatchPlace } from "./matching";
 import { hotelCountryCode } from "./country";
-import { loadRatehawkCatalogFacts, lookupRatehawkHotelsByName } from "./ratehawk-catalog";
+import { expandRatehawkHidsWithInternalDuplicates, loadRatehawkCatalogFacts, lookupRatehawkHotelsByName } from "./ratehawk-catalog";
 import { leAgencySearchReservation } from "@/lib/crm/little-emperors-agency";
 import { ratehawkReservationState, signRatehawkSearch } from "./ratehawk-reserve";
 import { searchRatehawkRates, type RatehawkAdapterQuery, type RatehawkListedFact } from "./ratehawk-search";
@@ -127,6 +127,8 @@ export type UnifiedRate = {
 
 export type UnifiedHotel = {
   canonical: CanonicalRecord;
+  /** Nom affiché et noms des fiches fusionnées, pour le filtre par nom. */
+  names?: string[];
   /** Fournisseurs qui ont au moins un tarif sur cette fiche. */
   providers: ProviderId[];
   rates: UnifiedRate[];
@@ -174,6 +176,8 @@ export type UnifiedSearchDeps = {
     hotelName: string,
     scope: { city?: string; coords?: { lat: number; lng: number } | null }
   ) => Promise<number[]>;
+  /** Doublons internes RateHawk des hid déjà retenus par nom. Lecture seule. */
+  expandRatehawkDuplicates?: (hids: number[]) => Promise<number[]>;
 };
 
 /** Hid RateHawk reliés aux fiches de la destination, quelle que soit la graphie. */
@@ -587,15 +591,18 @@ export function ratesRestrictedToIds(rates: NormalizedRate[], input: UnifiedHote
 export function presentUnifiedHotels(
   hotels: UnifiedHotel[],
   query: Pick<UnifiedHotelSearchInput, "hotelName" | "city" | "destination" | "coords" | "restrictToIds">,
-  canonicals: CanonicalRecord[] = []
+  canonicals: CanonicalRecord[] = [],
+  links: CanonicalMemory["links"] = []
 ) {
   const priced = hotels.filter((hotel) => hotel.rates.length > 0);
   const hotelName = (query.hotelName || "").trim();
   if (hotelName.length < 2) return priced;
   const city = query.city || query.destination || "";
-  const matchedIds = new Set(matchCanonicalByName(hotelName, canonicals, city, query.coords).map((row) => row.id));
+  const matchedIds = new Set(matchCanonicalByName(hotelName, canonicals, city, query.coords, links).map((row) => row.id));
   const named = priced.filter(
-    (hotel) => matchedIds.has(hotel.canonical.id) || hotelNameMatches(hotelName, hotel.canonical.name)
+    (hotel) =>
+      matchedIds.has(hotel.canonical.id) ||
+      hotelNameMatchesAny(hotelName, [hotel.canonical.name, ...(hotel.names || [])])
   );
   return named.length ? named : priced;
 }
@@ -725,8 +732,10 @@ export function groupRatesByCanonical(
 
   const hotels: UnifiedHotel[] = [...groups.values()].map((group) => {
     const sorted = sortRatesByNet(group.rates, fx);
+    const names = [...new Set([group.canonical.name, ...group.hotels.map((hotel) => hotel.name)].filter(Boolean))];
     return {
       canonical: group.canonical,
+      names,
       providers: PROVIDER_ORDER.filter((id) => sorted.some((rate) => rate.provider === id)),
       rates: sorted.map((rate) =>
         toUnifiedRate(rate, fx, reservationOf?.(rate), {
@@ -1170,6 +1179,18 @@ export async function searchUnifiedHotels(input: UnifiedHotelSearchInput, deps: 
       /* Le catalogue RateHawk illisible laisse la recherche ville. */
     }
   }
+  if (hotelName.length >= 2 && (named.hids || []).some((id) => Number.isInteger(id) && id > 0)) {
+    const expand =
+      deps.expandRatehawkDuplicates ?? (deps.providers ? null : expandRatehawkHidsWithInternalDuplicates);
+    if (expand) {
+      try {
+        const hids = await expand(named.hids || []);
+        if (hids.length) named = { ...named, hids, restrictToIds: true };
+      } catch {
+        /* Le catalogue illisible garde les hid déjà retenus. */
+      }
+    }
+  }
   const query = { ...named, memory };
   const timeoutMs = deps.timeoutMs ?? query.timeoutMs ?? UNIFIED_PROVIDER_TIMEOUT_MS;
   const active = runners.filter((runner) => runner.enabled());
@@ -1215,7 +1236,7 @@ export async function searchUnifiedHotels(input: UnifiedHotelSearchInput, deps: 
     }
   }
   const grouped = groupRatesByCanonical(rates, memory, fx, reservationOf);
-  const hotels = presentUnifiedHotels(grouped.hotels, query, memory.canonicals);
+  const hotels = presentUnifiedHotels(grouped.hotels, query, memory.canonicals, memory.links);
   const remembered = grouped.confirmedLinks.filter(supplierLinkCanBeStored);
   let consignation: string | null = null;
   if (remembered.length && deps.persist) {

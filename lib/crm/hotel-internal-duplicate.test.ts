@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import {
+  expandInternalDuplicateHids,
   isInternalProviderDuplicate,
   parseHotelAddress,
   physicallyColocated,
@@ -72,6 +73,49 @@ test("Novotel et ibis, Marriott et JW Marriott, hôtel et résidence restent dis
     ),
     false
   );
+});
+
+test("l’ancien nom Imlauer Nestroy ramène le doublon Hotel Imlauer Vienna", () => {
+  const expanded = expandInternalDuplicateHids(
+    [{ hid: 7815230, ...nestroy }],
+    [
+      { hid: 7815230, ...nestroy },
+      { hid: 7446000, ...imlauer },
+      {
+        hid: 11,
+        name: "ibis Wien Hauptbahnhof",
+        city: "Vienna",
+        address: "Rotensterngasse 12",
+        lat: nestroy.lat,
+        lng: nestroy.lng,
+      },
+      {
+        hid: 12,
+        name: "Novotel Wien Hauptbahnhof",
+        city: "Vienna",
+        address: "Rotensterngasse 10-12",
+        lat: nestroy.lat,
+        lng: nestroy.lng,
+      },
+      {
+        hid: 13,
+        name: "King David Residence",
+        city: "Vienna",
+        address: "Rotensterngasse 12",
+        lat: nestroy.lat,
+        lng: nestroy.lng,
+      },
+      {
+        hid: 14,
+        name: "Hotel Imlauer Vienna",
+        city: "Vienna",
+        address: "Mariahilfer Strasse 80",
+        lat: nestroy.lat + 0.003,
+        lng: nestroy.lng,
+      },
+    ]
+  );
+  assert.deepEqual(expanded, [7815230, 7446000]);
 });
 
 test("les mots génériques seuls, ou le même nom trop loin, ne fusionnent pas", () => {

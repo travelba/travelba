@@ -77,9 +77,9 @@ function nearDestination(row: CanonicalRecord, coords?: { lat: number; lng: numb
   return km != null && km <= DESTINATION_MEMORY_RADIUS_KM;
 }
 
-function scoreName(query: string, tokens: string[], row: CanonicalRecord) {
-  const name = foldHotelLabel(row.name);
-  const place = foldHotelLabel(row.city);
+function scoreLabel(query: string, tokens: string[], label: string, city: string) {
+  const name = foldHotelLabel(label);
+  const place = foldHotelLabel(city);
   const hay = `${name} ${place}`;
   if (!tokens.every((token) => hayHasToken(hay, token))) return 0;
   if (!tokens.some((token) => hayHasToken(name, token))) return 0;
@@ -88,6 +88,35 @@ function scoreName(query: string, tokens: string[], row: CanonicalRecord) {
   if (name === foldedQuery) score += 100;
   else if (foldedQuery && name.includes(foldedQuery)) score += 40;
   return score;
+}
+
+function scoreName(query: string, tokens: string[], row: CanonicalRecord, aliases: string[] = []) {
+  let best = scoreLabel(query, tokens, row.name, row.city);
+  for (const alias of aliases) {
+    const score = scoreLabel(query, tokens, alias, row.city);
+    if (score > best) best = score;
+  }
+  return best;
+}
+
+/** Noms confirmés des fournisseurs déjà liés : l’ancien nom d’un hôtel renommé compte. */
+export function confirmedAliasNames(canonicalId: string, links: SupplierLinkRecord[]) {
+  const names: string[] = [];
+  const seen = new Set<string>();
+  for (const link of links) {
+    if (link.canonicalId !== canonicalId || link.status !== "confirmed") continue;
+    const name = (link.providerName || "").trim();
+    if (!name) continue;
+    const key = foldHotelLabel(name);
+    if (!key || seen.has(key)) continue;
+    seen.add(key);
+    names.push(name);
+  }
+  return names;
+}
+
+export function hotelNameMatchesAny(query: string, names: Array<string | null | undefined>) {
+  return names.some((name) => Boolean(name) && hotelNameMatches(query, name || ""));
 }
 
 /**
@@ -100,13 +129,14 @@ export function matchCanonicalByName(
   query: string,
   canonicals: CanonicalRecord[],
   city?: string,
-  coords?: { lat: number; lng: number } | null
+  coords?: { lat: number; lng: number } | null,
+  links: SupplierLinkRecord[] = []
 ): CanonicalRecord[] {
   const tokens = tokensOf(query);
   if (!tokens.length) return [];
   const scored: { row: CanonicalRecord; score: number }[] = [];
   for (const row of canonicals) {
-    const score = scoreName(query, tokens, row);
+    const score = scoreName(query, tokens, row, confirmedAliasNames(row.id, links));
     if (!score) continue;
     scored.push({ row, score });
   }
@@ -181,7 +211,7 @@ export function applyHotelName<T extends HotelNameQuery>(input: T, memory: Canon
   const city =
     (input.city || "").trim() ||
     (destination && foldHotelLabel(destination) !== foldHotelLabel(hotelName) ? destination : "");
-  const canonicals = matchCanonicalByName(hotelName, memory.canonicals, city, input.coords);
+  const canonicals = matchCanonicalByName(hotelName, memory.canonicals, city, input.coords, memory.links);
   if (!canonicals.length) return input;
   const targets = supplierIdsForCanonicals(canonicals, memory.links);
   return {
