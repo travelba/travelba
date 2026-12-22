@@ -20,6 +20,7 @@ import { createServiceClient } from "@/lib/supabase/admin";
 import { resolveCanonical, type CanonicalMemory, type CatalogHotel } from "./canonical";
 import { hotelCountryCode } from "./country";
 import { boardFromText, decimalToCents, sortRatesByNet } from "./rates";
+import { orderByPreferredIds } from "./search-bounds";
 import type { NormalizedRate, PaymentMode, ProviderId, RateCommission } from "./types";
 
 const SEARCH_TIMEOUT_MS = 25_000;
@@ -414,9 +415,11 @@ export function ratesFromLeAvailability(
     if (lowestBuilt) parsed.push({ id: hotelId == null ? "" : String(hotelId), rates: [lowestBuilt] });
   }
 
-  const prefer = new Set((options?.preferHotelIds || []).map(String));
-  parsed.sort((a, b) => Number(prefer.has(b.id)) - Number(prefer.has(a.id)));
-  const kept = options?.hotelCap != null && options.hotelCap >= 0 ? parsed.slice(0, options.hotelCap) : parsed;
+  const ordered = orderByPreferredIds(
+    parsed,
+    (options?.preferHotelIds || []).map((id) => String(id))
+  );
+  const kept = options?.hotelCap != null && options.hotelCap >= 0 ? ordered.slice(0, options.hotelCap) : ordered;
   const rates = kept.flatMap((hotel) => {
     const unique = dedupeLeRates(sortRatesByNet(hotel.rates));
     return options?.rateCap != null && options.rateCap >= 0 ? unique.slice(0, options.rateCap) : unique;

@@ -26,6 +26,7 @@ import {
   DESTINATION_EXTRA_RADIUS_M,
   DESTINATION_HID_CHUNK,
   DESTINATION_LINKED_CAP,
+  DESTINATION_PAIRED_CAP,
   DESTINATION_RATE_CAP,
   LE_CITY_HOTEL_CAP,
   LE_CITY_RATE_CAP,
@@ -35,8 +36,8 @@ import {
   chunkNumbers,
   dedupeRateRows,
   linkedNumericIds,
+  littleEmperorsCityPreferIds,
   mergeBoundedRates,
-  pairedLittleEmperorsIds,
 } from "./search-bounds";
 import { loadEcbBoard, parisDay } from "@/lib/crm/eur-fx";
 import { eurSortCents, ratesSortedApart, sortRatesByNet, type NetSortFx } from "./rates";
@@ -590,13 +591,34 @@ function placeText(input: UnifiedHotelSearchInput) {
   return (input.hotelName || input.destination || "").trim();
 }
 
+/**
+ * Ordre Little Emperors d’une ville : 5 étoiles du catalogue RateHawk, puis bi-fournisseur.
+ * Sans catalogue, le lien confirmé des deux côtés reste devant.
+ */
+async function leCityPreferredIds(input: UnifiedHotelSearchInput): Promise<number[]> {
+  const links = input.memory?.links || [];
+  const canonicals = input.memory?.canonicals || [];
+  const stars = new Map<number, number | null>();
+  const hids = linkedNumericIds(links, "ratehawk", Number.POSITIVE_INFINITY);
+  if (hids.length) {
+    try {
+      const facts = await loadRatehawkCatalogFacts(hids);
+      for (const [hid, fact] of facts) stars.set(hid, fact.stars ?? null);
+    } catch {
+      /* Le catalogue illisible laisse le classement sur les liens. */
+    }
+  }
+  return littleEmperorsCityPreferIds(links, canonicals, stars);
+}
+
 async function searchLittle(input: UnifiedHotelSearchInput): Promise<ProviderSearchHit> {
   if (input.restrictToIds && !(input.leHotelIds || []).some((id) => Number.isInteger(id) && id > 0)) {
     return { rates: [] };
   }
   const named = (input.leHotelIds || []).some((id) => Number.isInteger(id) && id > 0);
   const destination = !input.restrictToIds && !named;
-  const paired = destination ? pairedLittleEmperorsIds(input.memory?.links || []) : [];
+  const preferred = destination ? await leCityPreferredIds(input) : [];
+  const paired = preferred.slice(0, DESTINATION_PAIRED_CAP);
   const shared = {
     city: input.city || input.destination || "",
     checkIn: input.checkIn,
@@ -611,7 +633,7 @@ async function searchLittle(input: UnifiedHotelSearchInput): Promise<ProviderSea
     destination: placeText(input),
     hotelIds: input.leHotelIds,
     bounds: destination
-      ? { hotelCap: LE_CITY_HOTEL_CAP, rateCap: LE_CITY_RATE_CAP, preferHotelIds: paired }
+      ? { hotelCap: LE_CITY_HOTEL_CAP, rateCap: LE_CITY_RATE_CAP, preferHotelIds: preferred }
       : undefined,
   });
   const pairedCall = paired.length

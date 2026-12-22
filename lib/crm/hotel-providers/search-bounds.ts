@@ -110,6 +110,35 @@ export function linkedNumericIds(
 }
 
 /**
+ * Little Emperors d’une ville, dans l’ordre à garder.
+ * Les étoiles viennent du catalogue RateHawk quand la fiche n’en a pas.
+ * Un 5 étoiles lié passe devant, puis le plafond de la ville coupe.
+ */
+export function littleEmperorsCityPreferIds(
+  links: SupplierLinkRecord[],
+  canonicals: Pick<CanonicalRecord, "id" | "stars">[] | undefined,
+  starsByHid: ReadonlyMap<number, number | null | undefined>,
+  cap = Number.POSITIVE_INFINITY
+): number[] {
+  const ranked = canonicalStarsFromFacts(canonicals || [], links, starsByHid);
+  return linkedNumericIds(links, "little_emperors", cap, ranked);
+}
+
+/** L’ordre de `preferredIds` est la priorité. Un hôtel absent de la liste garde sa place. */
+export function orderByPreferredIds<T extends { id: string }>(rows: T[], preferredIds: readonly string[]): T[] {
+  const rank = new Map<string, number>();
+  for (const id of preferredIds) {
+    const key = id.trim();
+    if (!key || rank.has(key)) continue;
+    rank.set(key, rank.size);
+  }
+  return rows
+    .map((row, index) => ({ row, index, rank: rank.get(row.id) ?? Number.POSITIVE_INFINITY }))
+    .sort((a, b) => a.rank - b.rank || a.index - b.index)
+    .map((item) => item.row);
+}
+
+/**
  * Les fiches canoniques n’ont souvent pas d’étoiles.
  * Le catalogue RateHawk les porte : un 5 étoiles reste devant le plafond.
  */
