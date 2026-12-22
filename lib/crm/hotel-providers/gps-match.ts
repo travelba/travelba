@@ -578,6 +578,29 @@ function lockedLink(link: ExistingSupplierLink | undefined) {
   return link.status === "confirmed" || link.status === "rejected" || link.method === "manual";
 }
 
+function gpsWriteDistanceRank(meters: number | null) {
+  return meters == null || !Number.isFinite(meters) ? Number.POSITIVE_INFINITY : meters;
+}
+
+/** confirmed avant proposed, puis confiance, distance connue la plus courte, littleEmperorsId. */
+function compareGpsLinkWrites(left: GpsLinkWrite, right: GpsLinkWrite) {
+  if (left.status !== right.status) return left.status === "confirmed" ? -1 : 1;
+  if (left.confidence !== right.confidence) return right.confidence - left.confidence;
+  const leftDistance = gpsWriteDistanceRank(left.distanceMeters);
+  const rightDistance = gpsWriteDistanceRank(right.distanceMeters);
+  if (leftDistance !== rightDistance) return leftDistance - rightDistance;
+  return left.littleEmperorsId.localeCompare(right.littleEmperorsId, "en", { numeric: true });
+}
+
+function dedupeGpsLinkWrites(writes: GpsLinkWrite[]) {
+  const winners = new Map<string, GpsLinkWrite>();
+  for (const write of writes) {
+    const current = winners.get(write.ratehawkId);
+    if (!current || compareGpsLinkWrites(write, current) < 0) winners.set(write.ratehawkId, write);
+  }
+  return writes.filter((write) => winners.get(write.ratehawkId) === write);
+}
+
 /**
  * Rapproche Little Emperors → RateHawk par GPS, sans regrouper par ville.
  * Auto A/B/C confirment. Les garde-fous restent en proposed.
@@ -638,6 +661,7 @@ export function matchLittleEmperorsToRatehawk(
 /**
  * N’écrit jamais par-dessus un lien RateHawk confirmed, rejected ou manuel.
  * Le lien Little Emperors d’import (confirmed) ne verrouille pas l’écriture RateHawk.
+ * Un ratehawkId n’apparaît qu’une fois : confirmed, puis confiance, puis distance.
  */
 export function planGpsLinkWrites(decisions: GpsMatchDecision[], existing: ExistingSupplierLink[]) {
   const existingByHotel = new Map(existing.map((row) => [linkKey(row.provider, row.providerHotelId), row]));
@@ -668,7 +692,7 @@ export function planGpsLinkWrites(decisions: GpsMatchDecision[], existing: Exist
       category: decision.category,
     });
   }
-  return { writes, skippedLocked };
+  return { writes: dedupeGpsLinkWrites(writes), skippedLocked };
 }
 
 export function summarizeGpsMatches(decisions: GpsMatchDecision[], writes: GpsLinkWrite[], skippedLocked: number): GpsMatchReport {

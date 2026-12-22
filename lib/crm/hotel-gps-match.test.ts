@@ -229,6 +229,84 @@ test("un ratehawkId déjà verrouillé sur un autre canonique est ignoré", () =
   assert.equal(plan.skippedLocked, 1);
 });
 
+test("deux proposed sur le même ratehawkId : une seule écriture, meilleure confiance puis distance", () => {
+  const weaker = writeDecision({
+    littleEmperorsId: "20",
+    status: "proposed",
+    category: "proposed_uniqueness",
+    confidence: 0.81,
+    distanceMeters: 30,
+    reason: "Identifiant RateHawk déjà pris ou réclamé par plusieurs hôtels.",
+  });
+  const stronger = writeDecision({
+    littleEmperorsId: "21",
+    status: "proposed",
+    category: "proposed_inclusion",
+    confidence: 0.93,
+    distanceMeters: 90,
+    reason: "Un nom est seulement contenu dans l’autre.",
+  });
+  const byConfidence = planGpsLinkWrites([weaker, stronger], [leImportLink("20", "canon-20"), leImportLink("21", "canon-21")]);
+  assert.equal(byConfidence.writes.length, 1);
+  assert.equal(byConfidence.writes[0]?.littleEmperorsId, "21");
+  assert.equal(byConfidence.writes[0]?.ratehawkId, "101");
+  assert.equal(new Set(byConfidence.writes.map((row) => row.ratehawkId)).size, byConfidence.writes.length);
+
+  const farther = writeDecision({
+    littleEmperorsId: "30",
+    status: "proposed",
+    category: "proposed_review",
+    confidence: 0.88,
+    distanceMeters: 140,
+  });
+  const closer = writeDecision({
+    littleEmperorsId: "31",
+    status: "proposed",
+    category: "proposed_review",
+    confidence: 0.88,
+    distanceMeters: 22,
+  });
+  const unknownDistance = writeDecision({
+    littleEmperorsId: "32",
+    status: "proposed",
+    category: "proposed_no_gps",
+    confidence: 0.88,
+    distanceMeters: null,
+  });
+  const byDistance = planGpsLinkWrites(
+    [farther, unknownDistance, closer],
+    [leImportLink("30", "canon-30"), leImportLink("31", "canon-31"), leImportLink("32", "canon-32")]
+  );
+  assert.equal(byDistance.writes.length, 1);
+  assert.equal(byDistance.writes[0]?.littleEmperorsId, "31");
+  assert.equal(byDistance.writes[0]?.distanceMeters, 22);
+  assert.equal(new Set(byDistance.writes.map((row) => row.ratehawkId)).size, 1);
+});
+
+test("confirmed gagne sur proposed pour le même ratehawkId", () => {
+  const proposed = writeDecision({
+    littleEmperorsId: "40",
+    status: "proposed",
+    category: "proposed_review",
+    confidence: 0.99,
+    distanceMeters: 8,
+    reason: "Candidat dans le rayon, hors critères automatiques.",
+  });
+  const confirmed = writeDecision({
+    littleEmperorsId: "41",
+    status: "confirmed",
+    category: "auto_B",
+    confidence: 0.92,
+    distanceMeters: 180,
+    reason: "Nom identique entre 150 m et 300 m.",
+  });
+  const plan = planGpsLinkWrites([proposed, confirmed], [leImportLink("40", "canon-40"), leImportLink("41", "canon-41")]);
+  assert.equal(plan.writes.length, 1);
+  assert.equal(plan.writes[0]?.status, "confirmed");
+  assert.equal(plan.writes[0]?.littleEmperorsId, "41");
+  assert.equal(plan.writes[0]?.ratehawkId, "101");
+});
+
 test("un lien confirmed, rejected ou manuel n’est pas réécrit", () => {
   const decisions = decide(
     [hotel({ supplier: "little_emperors", id: "12", name: "Hotel de Crillon", city: "Paris", latitude: 48.8679, longitude: 2.3214 })],
@@ -278,6 +356,8 @@ test("le script GPS est à blanc par défaut et n’entre pas dans le parcours c
   assert.match(job, /loadPages\(db, "crm_le_hotels".*"le_hotel_id"\)/);
   assert.match(job, /\.order\("hid", \{ ascending: true \}\)/);
   assert.equal(job.includes("process.argv.includes(\"--apply\")"), true);
+  assert.match(job, /writtenRatehawkIds/);
+  assert.match(job, /new Set<string>\(\)/);
   assert.equal(job.includes("mon-compte"), false);
   assert.equal(job.includes("app/api/client"), false);
   const clientSearch = readFileSync(join(root, "app/api/client/hotels/search/route.ts"), "utf8");

@@ -186,7 +186,9 @@ async function main() {
     existing.filter((row) => row.provider === "little_emperors").map((row) => [row.providerHotelId, row.canonicalId])
   );
 
+  const writtenRatehawkIds = new Set<string>();
   for (const write of writes) {
+    if (writtenRatehawkIds.has(write.ratehawkId)) continue;
     const hotel = littleById.get(write.littleEmperorsId);
     if (!hotel) continue;
     let canonicalId = canonicalByLe.get(write.littleEmperorsId) || "";
@@ -261,6 +263,7 @@ async function main() {
       const inserted = await db.from("crm_hotel_supplier_links").insert([payload]);
       if (inserted.error) throw new Error(inserted.error.message);
     }
+    writtenRatehawkIds.add(write.ratehawkId);
   }
   console.log(JSON.stringify({ ecrit: true, liens: writes.length }));
 }
