@@ -1,5 +1,6 @@
 import { foldHotelLabel } from "@/lib/crm/hotel-catalog";
-import { cityMatchKey } from "./matching";
+import { DESTINATION_MEMORY_RADIUS_KM } from "./destination-scope";
+import { cityMatchKey, distanceKm } from "./matching";
 import type { CanonicalMemory, CanonicalRecord, SupplierLinkRecord } from "./canonical";
 
 /** Au plus huit fiches : Little Emperors n’interroge pas davantage d’hôtels. */
@@ -27,6 +28,7 @@ export type HotelNameQuery = {
   hotelName?: string;
   destination?: string;
   city?: string;
+  coords?: { lat: number; lng: number } | null;
   leHotelIds?: number[];
   hids?: number[];
   expediaPropertyIds?: string[];
@@ -54,32 +56,58 @@ function sameCity(left: string, right: string) {
   return a === b || a.includes(b) || b.includes(a);
 }
 
+function nearDestination(row: CanonicalRecord, coords?: { lat: number; lng: number } | null) {
+  if (!coords || row.latitude == null || row.longitude == null) return false;
+  const km = distanceKm(coords, { lat: row.latitude, lng: row.longitude });
+  return km != null && km <= DESTINATION_MEMORY_RADIUS_KM;
+}
+
+function scoreName(query: string, tokens: string[], row: CanonicalRecord) {
+  const name = foldHotelLabel(row.name);
+  const place = foldHotelLabel(row.city);
+  const hay = `${name} ${place}`;
+  if (!tokens.every((token) => hay.includes(token))) return 0;
+  if (!tokens.some((token) => name.includes(token))) return 0;
+  const foldedQuery = foldHotelLabel(query);
+  let score = tokens.filter((token) => name.includes(token)).length * 10;
+  if (name === foldedQuery) score += 100;
+  else if (foldedQuery && name.includes(foldedQuery)) score += 40;
+  return score;
+}
+
 /**
  * Fiches dont le nom contient les mots demandés.
  * Accents et casse sont ignorés. « ritz » trouve « Ritz Paris ».
- * Une ville, si elle est donnée, écarte les autres villes.
+ * Une ville, si elle est donnée, écarte les autres villes, sauf nom fort près du point
+ * ou fiche unique : la graphie de la ville ne doit pas faire rater l’hôtel.
  */
-export function matchCanonicalByName(query: string, canonicals: CanonicalRecord[], city?: string): CanonicalRecord[] {
+export function matchCanonicalByName(
+  query: string,
+  canonicals: CanonicalRecord[],
+  city?: string,
+  coords?: { lat: number; lng: number } | null
+): CanonicalRecord[] {
   const tokens = tokensOf(query);
   if (!tokens.length) return [];
-  const foldedQuery = foldHotelLabel(query);
   const scored: { row: CanonicalRecord; score: number }[] = [];
   for (const row of canonicals) {
-    if (city && !sameCity(row.city, city)) continue;
-    const name = foldHotelLabel(row.name);
-    const place = foldHotelLabel(row.city);
-    const hay = `${name} ${place}`;
-    if (!tokens.every((token) => hay.includes(token))) continue;
-    if (!tokens.some((token) => name.includes(token))) continue;
-    let score = tokens.filter((token) => name.includes(token)).length * 10;
-    if (name === foldedQuery) score += 100;
-    else if (foldedQuery && name.includes(foldedQuery)) score += 40;
+    const score = scoreName(query, tokens, row);
+    if (!score) continue;
     scored.push({ row, score });
   }
   scored.sort(
     (a, b) => b.score - a.score || a.row.name.length - b.row.name.length || a.row.name.localeCompare(b.row.name, "fr")
   );
-  return scored.slice(0, NAME_CAP).map((item) => item.row);
+  const cityName = (city || "").trim();
+  const inCity = cityName
+    ? scored.filter((item) => sameCity(item.row.city, cityName) || sameCity(item.row.cityKey, cityName))
+    : scored;
+  if (inCity.length) return inCity.slice(0, NAME_CAP).map((item) => item.row);
+  const nearby = scored.filter((item) => item.score >= 20 && nearDestination(item.row, coords));
+  if (nearby.length) return nearby.slice(0, NAME_CAP).map((item) => item.row);
+  const strong = scored.filter((item) => item.score >= 40);
+  if (strong.length === 1) return [strong[0].row];
+  return [];
 }
 
 function uniqueNumbers(values: number[], cap: number) {
@@ -138,7 +166,7 @@ export function applyHotelName<T extends HotelNameQuery>(input: T, memory: Canon
   const city =
     (input.city || "").trim() ||
     (destination && foldHotelLabel(destination) !== foldHotelLabel(hotelName) ? destination : "");
-  const canonicals = matchCanonicalByName(hotelName, memory.canonicals, city);
+  const canonicals = matchCanonicalByName(hotelName, memory.canonicals, city, input.coords);
   if (!canonicals.length) return input;
   const targets = supplierIdsForCanonicals(canonicals, memory.links);
   return {

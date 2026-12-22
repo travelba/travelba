@@ -12,11 +12,12 @@ import { ratehawkSearchEnabled, ratehawkBookingEnabled, loadRatehawkConfig } fro
 import { completeQuery } from "@/lib/crm/ratehawk/search";
 import { resolveCanonical, type CanonicalMemory, type CanonicalRecord, type CatalogHotel, type SupplierLinkRecord } from "./canonical";
 import { applyHotelName, matchCanonicalByName } from "./hotel-name-search";
+import { scopeCanonicalMemory } from "./destination-scope";
 import { searchExpediaCatalog } from "./expedia-search";
 import { littleEmperorsRatesEnabled, searchLittleEmperorsRates } from "./little-emperors-provider";
 import { chooseMatch, cityMatchKey, matchHotels, type MatchPlace } from "./matching";
 import { hotelCountryCode } from "./country";
-import { loadRatehawkCatalogFacts } from "./ratehawk-catalog";
+import { loadRatehawkCatalogFacts, lookupRatehawkHotelsByName } from "./ratehawk-catalog";
 import { leAgencySearchReservation } from "@/lib/crm/little-emperors-agency";
 import { ratehawkReservationState, signRatehawkSearch } from "./ratehawk-reserve";
 import { searchRatehawkRates, type RatehawkAdapterQuery, type RatehawkListedFact } from "./ratehawk-search";
@@ -164,7 +165,24 @@ export type UnifiedSearchDeps = {
   memory?: CanonicalMemory;
   timeoutMs?: number;
   persist?: (links: SupplierLinkRecord[]) => Promise<void>;
+  /** Catalogue RateHawk par nom, quand aucune fiche canonique n’est rapprochée. */
+  lookupRatehawkByName?: (
+    hotelName: string,
+    scope: { city?: string; coords?: { lat: number; lng: number } | null }
+  ) => Promise<number[]>;
 };
+
+/** Hid RateHawk reliés aux fiches de la destination, quelle que soit la graphie. */
+export function destinationLinkedHids(
+  memory: CanonicalMemory,
+  scope: { city?: string; destination?: string; coords?: { lat: number; lng: number } | null }
+) {
+  const scoped = scopeCanonicalMemory(memory, {
+    city: scope.city || scope.destination || "",
+    coords: scope.coords,
+  });
+  return linkedNumericIds(scoped.links, "ratehawk", DESTINATION_LINKED_CAP, scoped.canonicals);
+}
 
 /** Un lien ne s’écrit que vers une fiche déjà en base (identifiant uuid). */
 export function supplierLinkCanBeStored(link: SupplierLinkRecord) {
@@ -596,8 +614,12 @@ function placeText(input: UnifiedHotelSearchInput) {
  * Sans catalogue, le lien confirmé des deux côtés reste devant.
  */
 async function leCityPreferredIds(input: UnifiedHotelSearchInput): Promise<number[]> {
-  const links = input.memory?.links || [];
-  const canonicals = input.memory?.canonicals || [];
+  const scoped = scopeCanonicalMemory(input.memory ?? emptyCanonicalMemory(), {
+    city: input.city || input.destination || "",
+    coords: input.coords,
+  });
+  const links = scoped.links;
+  const canonicals = scoped.canonicals;
   const stars = new Map<number, number | null>();
   const hids = linkedNumericIds(links, "ratehawk", Number.POSITIVE_INFINITY);
   if (hids.length) {
@@ -791,8 +813,12 @@ async function searchRatehawk(input: UnifiedHotelSearchInput): Promise<ProviderS
     );
   }
 
-  const memoryLinks = input.memory?.links || [];
-  const memoryCanonicals = input.memory?.canonicals || [];
+  const scopedMemory = scopeCanonicalMemory(input.memory ?? emptyCanonicalMemory(), {
+    city: input.city || input.destination || "",
+    coords,
+  });
+  const memoryLinks = scopedMemory.links;
+  const memoryCanonicals = scopedMemory.canonicals;
   let rankedCanonicals: { id: string; stars: number | null }[] = memoryCanonicals;
   let knownFacts: Map<number, RatehawkListedFact> | undefined;
   const everyHid = linkedNumericIds(memoryLinks, "ratehawk", Number.POSITIVE_INFINITY);
@@ -932,8 +958,26 @@ export async function searchUnifiedHotels(input: UnifiedHotelSearchInput, deps: 
     };
   }
 
-  const memory = deps.memory ?? emptyCanonicalMemory();
-  const query = { ...applyHotelName(input, memory), memory };
+  const loaded = deps.memory ?? emptyCanonicalMemory();
+  const memory = scopeCanonicalMemory(loaded, {
+    city: input.city || input.destination || "",
+    coords: input.coords,
+  });
+  let named = applyHotelName(input, memory);
+  const hotelName = (input.hotelName || "").trim();
+  if (hotelName.length >= 2 && !named.restrictToIds) {
+    try {
+      const lookup = deps.lookupRatehawkByName ?? lookupRatehawkHotelsByName;
+      const hids = await lookup(hotelName, {
+        city: input.city || input.destination || "",
+        coords: input.coords,
+      });
+      if (hids.length) named = { ...named, hids, restrictToIds: true };
+    } catch {
+      /* Le catalogue RateHawk illisible laisse la recherche ville. */
+    }
+  }
+  const query = { ...named, memory };
   const timeoutMs = deps.timeoutMs ?? query.timeoutMs ?? UNIFIED_PROVIDER_TIMEOUT_MS;
   const active = runners.filter((runner) => runner.enabled());
   const settled = await Promise.allSettled(active.map((runner) => runBounded(runner, query, timeoutMs)));

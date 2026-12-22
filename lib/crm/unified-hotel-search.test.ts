@@ -5,10 +5,13 @@ import test from "node:test";
 import { resolveCanonical, type CanonicalMemory, type CanonicalRecord, type SupplierLinkRecord } from "./hotel-providers/canonical";
 import { rateFromExpediaNormalized, rateFromShownRate, type ShownRateLike } from "./hotel-providers/rates";
 import { applyHotelName, matchCanonicalByName } from "./hotel-providers/hotel-name-search";
+import { pickRatehawkHotelsByName, scopeCanonicalMemory } from "./hotel-providers/destination-scope";
+import { cityMatchKey } from "./hotel-providers/matching";
 import { canonicalStarsFromFacts, DESTINATION_HID_CHUNK, linkedNumericIds, mergeBoundedRates } from "./hotel-providers/search-bounds";
 import { agencyHotelName } from "./ratehawk/display";
 import {
   collectRatehawkDestination,
+  destinationLinkedHids,
   groupRatesByCanonical,
   parseUnifiedHotelSearch,
   searchUnifiedHotels,
@@ -551,7 +554,18 @@ test("la recherche par nom interroge les identifiants de la fiche, pas toute la 
   const accent = matchCanonicalByName("hôtel de crillon", [ritz, crillon], "Paris");
   assert.deepEqual(accent.map((row) => row.name), ["Hôtel de Crillon"]);
   const elsewhere = matchCanonicalByName("Ritz Paris", [ritz], "Lyon");
-  assert.equal(elsewhere.length, 0);
+  assert.deepEqual(elsewhere.map((row) => row.name), ["Ritz Paris"]);
+  const lyonRitz = canonical({
+    id: "33333333-3333-4333-8333-333333333333",
+    name: "Ritz Lyon",
+    nameKey: "ritz lyon",
+    city: "Lyon",
+    cityKey: "lyon",
+    latitude: 45.76,
+    longitude: 4.83,
+  });
+  const onlyLyon = matchCanonicalByName("ritz", [ritz, lyonRitz], "Lyon");
+  assert.deepEqual(onlyLyon.map((row) => row.name), ["Ritz Lyon"]);
 
   const seen: UnifiedHotelSearchInput[] = [];
   const query: UnifiedHotelSearchInput = {
@@ -611,6 +625,187 @@ test("la recherche par nom interroge les identifiants de la fiche, pas toute la 
   assert.equal(quiet.hotels.length, 1);
   assert.equal(quiet.hotels[0]?.canonical.name, "Ritz Paris");
   assert.equal(quiet.hotels[0]?.rates.length, 0);
+});
+
+test("Barcelone retrouve les hid RateHawk reliés, y compris sans alias explicite", () => {
+  assert.equal(cityMatchKey("Barcelone"), "barcelona");
+  assert.equal(cityMatchKey("Vienne"), "vienna");
+  assert.equal(cityMatchKey("Paris"), "paris");
+  const wId = "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb";
+  const palaceId = "cccccccc-cccc-4ccc-8ccc-cccccccccccc";
+  const barcelona = canonical({
+    id: wId,
+    name: "W Barcelona",
+    nameKey: "w barcelona",
+    city: "Barcelona",
+    cityKey: "barcelona",
+    countryCode: "ES",
+    latitude: 41.368777,
+    longitude: 2.190583,
+    stars: 5,
+  });
+  const palace = canonical({
+    id: palaceId,
+    name: "Hotel Arts Barcelona",
+    nameKey: "hotel arts barcelona",
+    city: "Barcelona",
+    cityKey: "barcelona",
+    countryCode: "ES",
+    latitude: 41.386887,
+    longitude: 2.196223,
+    stars: 5,
+  });
+  const paris = canonical();
+  const catalog = memory({
+    canonicals: [barcelona, palace, paris],
+    links: [
+      link({ canonicalId: wId, provider: "ratehawk", providerHotelId: "7572740", status: "confirmed" }),
+      link({ canonicalId: palaceId, provider: "ratehawk", providerHotelId: "7566391", status: "confirmed" }),
+      link({ canonicalId: CANON, provider: "ratehawk", providerHotelId: "900", status: "confirmed" }),
+    ],
+  });
+  const coords = { lat: 41.38258, lng: 2.17707 };
+  const byAlias = destinationLinkedHids(catalog, { destination: "Barcelone", city: "Barcelone", coords });
+  assert.ok(byAlias.includes(7572740));
+  assert.ok(byAlias.includes(7566391));
+  assert.equal(byAlias.includes(900), false);
+  const byGps = destinationLinkedHids(catalog, { destination: "Ciutat Comtal", city: "Ciutat Comtal", coords });
+  assert.ok(byGps.includes(7572740));
+  assert.ok(byGps.includes(7566391));
+  assert.equal(byGps.includes(900), false);
+  const scoped = scopeCanonicalMemory(catalog, { city: "Barcelone", coords });
+  assert.deepEqual(
+    scoped.canonicals.map((row) => row.name).sort(),
+    ["Hotel Arts Barcelona", "W Barcelona"]
+  );
+});
+
+test("W Barcelona avec destination Barcelone pose restrictToIds et le hid 7572740", async () => {
+  const wId = "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb";
+  const w = canonical({
+    id: wId,
+    name: "W Barcelona",
+    nameKey: "w barcelona",
+    city: "Barcelona",
+    cityKey: "barcelona",
+    countryCode: "ES",
+    latitude: 41.368777,
+    longitude: 2.190583,
+    stars: 5,
+  });
+  const catalog = memory({
+    canonicals: [w],
+    links: [
+      link({
+        canonicalId: wId,
+        provider: "ratehawk",
+        providerHotelId: "7572740",
+        providerName: "W Barcelona Hotel",
+        status: "confirmed",
+      }),
+    ],
+  });
+  const query: UnifiedHotelSearchInput = {
+    hotelName: "W Barcelona",
+    destination: "Barcelone",
+    city: "Barcelone",
+    checkIn: "2027-06-10",
+    checkOut: "2027-06-12",
+    rooms: [{ adults: 2, children: [] }],
+    coords: { lat: 41.38258, lng: 2.17707 },
+  };
+  const named = applyHotelName(query, catalog);
+  assert.equal(named.restrictToIds, true);
+  assert.deepEqual(named.hids, [7572740]);
+  const seen: UnifiedHotelSearchInput[] = [];
+  await searchUnifiedHotels(query, {
+    enabled: () => true,
+    memory: catalog,
+    lookupRatehawkByName: async () => {
+      throw new Error("le catalogue RateHawk ne doit pas remplacer la fiche canonique");
+    },
+    providers: [
+      runner("ratehawk", async (input) => {
+        seen.push(input);
+        return { rates: [] };
+      }),
+    ],
+  });
+  assert.equal(seen[0]?.restrictToIds, true);
+  assert.deepEqual(seen[0]?.hids, [7572740]);
+  assert.equal(seen[0]?.hotelName, "W Barcelona");
+});
+
+test("un nom absent du référentiel canonique interroge crm_ratehawk_hotels", async () => {
+  const hid = pickRatehawkHotelsByName(
+    "Mandarin Oriental Barcelona",
+    [
+      {
+        hid: 1234567,
+        name: "Mandarin Oriental Barcelona",
+        city: "Barcelone",
+        latitude: 41.388,
+        longitude: 2.166,
+      },
+      {
+        hid: 7572740,
+        name: "W Barcelona Hotel",
+        city: "Barcelone",
+        latitude: 41.36863,
+        longitude: 2.190268,
+      },
+    ],
+    { city: "Barcelone", coords: { lat: 41.38258, lng: 2.17707 } }
+  );
+  assert.deepEqual(hid, [1234567]);
+  const seen: UnifiedHotelSearchInput[] = [];
+  await searchUnifiedHotels(
+    {
+      hotelName: "Mandarin Oriental Barcelona",
+      destination: "Barcelone",
+      city: "Barcelone",
+      checkIn: "2027-06-10",
+      checkOut: "2027-06-12",
+      rooms: [{ adults: 2, children: [] }],
+      coords: { lat: 41.38258, lng: 2.17707 },
+    },
+    {
+      enabled: () => true,
+      memory: memory(),
+      lookupRatehawkByName: async (name, scope) => {
+        assert.equal(name, "Mandarin Oriental Barcelona");
+        assert.equal(scope.city, "Barcelone");
+        return [1234567];
+      },
+      providers: [
+        runner("ratehawk", async (input) => {
+          seen.push(input);
+          return { rates: [] };
+        }),
+      ],
+    }
+  );
+  assert.equal(seen[0]?.restrictToIds, true);
+  assert.deepEqual(seen[0]?.hids, [1234567]);
+});
+
+test("Paris reste sur sa clé et ses fiches", () => {
+  assert.equal(cityMatchKey("Paris"), "paris");
+  const catalog = memory({
+    canonicals: [canonical()],
+    links: [link({ provider: "ratehawk", providerHotelId: "900", status: "confirmed" })],
+  });
+  const hids = destinationLinkedHids(catalog, {
+    destination: "Paris",
+    city: "Paris",
+    coords: { lat: 48.85341, lng: 2.3488 },
+  });
+  assert.deepEqual(hids, [900]);
+  const ritz = canonical({ name: "Ritz Paris", nameKey: "ritz paris" });
+  assert.deepEqual(
+    matchCanonicalByName("ritz", [ritz], "Paris").map((row) => row.name),
+    ["Ritz Paris"]
+  );
 });
 
 test("la route agence est coupée par défaut et le parcours client ne la lit pas", () => {
