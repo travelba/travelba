@@ -17,13 +17,21 @@ export type PassengerBaggage = {
   pieces: BaggagePiece[];
 };
 
+export type BaggageStatut = {
+  type: BaggageKind;
+  inclus: boolean;
+  libelle: string;
+};
+
 export type FlightBaggageView = {
   /** Phrase courte, visible sur la carte fermée. */
   resume: string;
   /** Vrai quand chaque passager connu a la même franchise. */
   parPassager: boolean;
-  passagers: { nom: string; ligne: string }[];
+  passagers: { nom: string; ligne: string; statuts: BaggageStatut[] }[];
   pieces: BaggagePiece[];
+  /** Catégories réellement lues sur ce vol. Une catégorie absente de cette liste n’est pas affichée. */
+  categories: BaggageKind[];
 };
 
 const KIND_ORDER: BaggageKind[] = ["soute", "cabine", "sous_siege"];
@@ -203,6 +211,24 @@ function sumPieces(passengers: PassengerBaggage[]) {
   return mergePieces(passengers.flatMap((person) => person.pieces));
 }
 
+/** Totaux d’affichage : une ligne par catégorie, même si les dimensions diffèrent. */
+function displayTotals(pieces: BaggagePiece[]) {
+  return KIND_ORDER.flatMap((kind) => {
+    const rows = pieces.filter((piece) => piece.type === kind);
+    if (!rows.length) return [];
+    const weights = [...new Set(rows.map((piece) => piece.poids_kg))];
+    const dimensions = [...new Set(rows.map((piece) => piece.dimensions))];
+    return [
+      {
+        type: kind,
+        quantite: rows.reduce((sum, piece) => sum + piece.quantite, 0),
+        poids_kg: weights.length === 1 ? weights[0] : null,
+        dimensions: dimensions.length === 1 ? dimensions[0] : null,
+      },
+    ];
+  });
+}
+
 function labelFor(piece: BaggagePiece, count = piece.quantite) {
   const n = count;
   const weight = piece.poids_kg != null ? ` (${formatWeight(piece.poids_kg)})` : "";
@@ -229,6 +255,29 @@ export function formatBaggagePieces(pieces: BaggagePiece[], options?: { dimensio
   return merged
     .map((piece) => labelFor(options?.dimensions === false ? { ...piece, dimensions: null } : piece))
     .join(" · ");
+}
+
+const KIND_LABEL: Record<BaggageKind, string> = {
+  soute: "Soute",
+  cabine: "Cabine",
+  sous_siege: "Sous le siège",
+};
+
+export function baggageKindLabel(kind: BaggageKind) {
+  return KIND_LABEL[kind];
+}
+
+function categoriesOf(pieces: BaggagePiece[]) {
+  return KIND_ORDER.filter((kind) => pieces.some((piece) => piece.type === kind));
+}
+
+function statutFor(kind: BaggageKind, pieces: BaggagePiece[]): BaggageStatut {
+  const hit = mergePieces(pieces).find((piece) => piece.type === kind);
+  if (!hit) return { type: kind, inclus: false, libelle: "Non inclus" };
+  const parts = ["Inclus"];
+  if (hit.quantite > 1) parts.push(`${hit.quantite} ×`);
+  if (hit.poids_kg != null) parts.push(formatWeight(hit.poids_kg));
+  return { type: kind, inclus: true, libelle: parts.join(" · ") };
 }
 
 function sameAllowance(passengers: PassengerBaggage[]) {
@@ -260,22 +309,22 @@ export function flightBaggageView(details: Record<string, unknown> | null | unde
   const passengers = passengersFromDetails(details);
   if (passengers.length) {
     const identical = sameAllowance(passengers);
-    const totals = sumPieces(passengers);
+    const totals = displayTotals(sumPieces(passengers));
     const resume = identical
       ? `Par passager : ${formatBaggagePieces(passengers[0].pieces, { dimensions: true })}`
-      : formatBaggagePieces(
-          totals.map((piece) => ({ ...piece, dimensions: null })),
-          { dimensions: false }
-        );
+      : formatBaggagePieces(totals, { dimensions: false });
     if (!resume) return null;
+    const categories = categoriesOf(totals);
     return {
       resume,
       parPassager: identical,
       passagers: passengers.map((person) => ({
         nom: person.nom,
         ligne: formatBaggagePieces(person.pieces),
+        statuts: categories.map((kind) => statutFor(kind, person.pieces)),
       })),
       pieces: totals,
+      categories,
     };
   }
 
@@ -291,12 +340,14 @@ export function flightBaggageView(details: Record<string, unknown> | null | unde
       parPassager: true,
       passagers: [],
       pieces: shared,
+      categories: categoriesOf(shared),
     };
   }
 
   const resume = fallbackSummary(details);
   if (!resume) return null;
-  return { resume, parPassager: false, passagers: [], pieces: parseBaggageText(details.baggage) };
+  const pieces = parseBaggageText(details.baggage);
+  return { resume, parPassager: false, passagers: [], pieces, categories: categoriesOf(pieces) };
 }
 
 export function flightBaggageSummary(details: Record<string, unknown> | null | undefined) {

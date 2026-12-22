@@ -26,6 +26,7 @@ describe("franchise bagage", () => {
     assert.equal(flightBaggageView({ baggage: "" }), null);
     assert.equal(flightBaggageView({ baggage: "0 bagage" }), null);
     assert.equal(flightBaggageView({ passengers: [{ first_name: "Alex", last_name: "Martin" }] }), null);
+    assert.equal(flightBaggageView({ baggage: "1PC" })?.passagers.length, 0);
   });
 
   it("lit les codes Amadeus sans inventer un poids", () => {
@@ -44,6 +45,11 @@ describe("franchise bagage", () => {
     assert.match(view?.passagers[0]?.ligne || "", /valise en soute \(20 kg\)/);
     assert.match(view?.passagers[0]?.ligne || "", /bagage cabine \(10 kg\)/);
     assert.equal(view?.passagers[2]?.ligne, "1 sac sous le siège");
+    assert.deepEqual(
+      view?.passagers[2]?.statuts.map((row) => `${row.type}:${row.libelle}`),
+      ["soute:Non inclus", "cabine:Non inclus", "sous_siege:Inclus"]
+    );
+    assert.equal(view?.passagers[0]?.statuts.find((row) => row.type === "cabine")?.libelle, "Inclus · 10 kg");
   });
 
   it("dit la franchise par passager quand elle est la même pour tous", () => {
@@ -81,6 +87,15 @@ describe("franchise bagage", () => {
       )
     );
     assert.equal(view?.resume, "2 valises en soute (20 kg) · 1 bagage cabine (10 kg) · 3 sacs sous le siège");
+    assert.equal(
+      flightBaggageView({
+        passengers: [
+          { first_name: "Alex", last_name: "Martin", baggage: "1 sac sous le siège, 40 × 30 × 20 cm" },
+          { first_name: "Noa", last_name: "Martin", baggage: "1 sac sous le siège" },
+        ],
+      })?.pieces.find((piece) => piece.type === "sous_siege")?.quantite,
+      2
+    );
   });
 
   it("enregistre la franchise MCP et la retire", () => {
