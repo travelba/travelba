@@ -80,6 +80,7 @@ import {
 import { classificationSuperseded, HOTEL_COURRIER_CLASS_CLEAR } from "./hotel-courrier-board";
 import { HOTEL_REPLY_STAY_STATUSES, shouldSyncHotelReplies, stayNeedsHotelReplyWatch } from "./hotel-reply-notice";
 import { precheckParty, selectedPrecheckPieces } from "./hotel-precheck";
+import { bookingCardValidity } from "./manual-stay-card";
 import { issuePliantCard, pliantConfigured, readPliantCardSecrets } from "./pliant";
 import { PLIANT_SINGLE_USE } from "./pliant-controls";
 import { followUpRefused, supplierAnsweredLatest, type FollowUpTurn } from "./mail-followup";
@@ -2346,7 +2347,7 @@ async function ensurePliantCheckinCard(admin: Admin, bookingId: string, item: Cr
       reference: (booking as { reference?: string | null } | null)?.reference || null,
     });
     const today = parisIsoDate(new Date());
-    const validTo = cardCloseDate((item.end_at || item.start_at || today).slice(0, 10));
+    const window = bookingCardValidity(today, (item.end_at || item.start_at || today).slice(0, 10));
     const money = { value: CHECKIN_CARD_CENTS, currency: CHECKIN_CARD_CURRENCY };
     const issued = await issuePliantCard(process.env.PLIANT_CARDHOLDER_ID || "", {
       organizationId: process.env.PLIANT_ORGANIZATION_ID || "",
@@ -2358,8 +2359,8 @@ async function ensurePliantCheckinCard(admin: Admin, bookingId: string, item: Cr
       limit: money,
       transactionLimit: money,
       limitRenewFrequency: "TOTAL",
-      validFrom: today,
-      validTo,
+      validFrom: window.validFrom,
+      validTo: window.validTo,
       validTimezone: "Europe/Paris",
     });
     if (!issued.cardId) throw new Error("Pliant n'a pas créé la carte.");
