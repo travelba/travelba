@@ -15,3 +15,30 @@ export function stayJustShown(prevVisible: boolean | null | undefined, body: Rec
 export function revealKeptHiddenOnShow(justShown: boolean, alreadyAnnounced: boolean) {
   return justShown && !alreadyAnnounced;
 }
+
+/**
+ * Confirmer « Mettre à jour le carnet » : le panneau a listé les éléments encore cachés.
+ * Un PATCH sans ce drapeau, même avec `visible_to_client` déjà vrai, ne compte pas.
+ */
+export function revealPendingOnPublish(body: Record<string, unknown>) {
+  return body.reveal_pending === true && Boolean(body.visible_to_client);
+}
+
+/**
+ * Ce que le PATCH de publication révèle.
+ * `reveal_pending` : les cartes `client_hidden` et les pièces masquées listées par le panneau.
+ * Sans ce drapeau, un séjour déjà Visible ne rouvre ni l’un ni l’autre.
+ */
+export function carnetPublishReveal(input: {
+  justShown: boolean;
+  alreadyAnnounced: boolean;
+  revealPending: boolean;
+}) {
+  if (input.revealPending) {
+    return { includeKeptHidden: true, revealDocuments: true };
+  }
+  return {
+    includeKeptHidden: revealKeptHiddenOnShow(input.justShown, input.alreadyAnnounced),
+    revealDocuments: input.justShown,
+  };
+}
