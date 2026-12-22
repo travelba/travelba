@@ -1,7 +1,9 @@
 import "server-only";
 
 import { createServiceClient } from "@/lib/supabase/admin";
-import { cityMatchKey } from "./matching";
+import { citySearchKeys } from "./matching";
+import { DESTINATION_MEMORY_RADIUS_KM, scopeCanonicalMemory } from "./destination-scope";
+import { matchCanonicalByName } from "./hotel-name-search";
 import type { CanonicalMemory, CanonicalRecord, SupplierLinkRecord } from "./canonical";
 import { supplierLinkCanBeStored } from "./unified-search";
 
@@ -61,12 +63,17 @@ function linkOf(row: Row): SupplierLinkRecord | null {
   };
 }
 
-async function readPages(table: string, columns: string, cityKey = ""): Promise<{ rows: Row[]; truncated: boolean }> {
+async function readPages(
+  table: string,
+  columns: string,
+  cityKeys: string[] = []
+): Promise<{ rows: Row[]; truncated: boolean }> {
   const db = createServiceClient();
   const rows: Row[] = [];
   for (let from = 0; from < CAP; from += PAGE) {
     let query = db.from(table).select(columns).order("id");
-    if (cityKey) query = query.eq("city_key", cityKey);
+    if (cityKeys.length === 1) query = query.eq("city_key", cityKeys[0]);
+    else if (cityKeys.length > 1) query = query.in("city_key", cityKeys);
     const { data, error } = await query.range(from, from + PAGE - 1);
     if (error) throw new Error(error.message);
     const page = (data || []) as unknown as Row[];
@@ -77,22 +84,51 @@ async function readPages(table: string, columns: string, cityKey = ""): Promise<
   return { rows, truncated: true };
 }
 
+function boxDelta(lat: number, radiusKm: number) {
+  const latDelta = radiusKm / 111;
+  const cos = Math.cos((lat * Math.PI) / 180);
+  const lngDelta = radiusKm / (111 * Math.max(0.2, Math.abs(cos)));
+  return { latDelta, lngDelta };
+}
+
+async function readCanonicalsNear(coords: { lat: number; lng: number }): Promise<{ rows: Row[]; truncated: boolean }> {
+  const db = createServiceClient();
+  const { latDelta, lngDelta } = boxDelta(coords.lat, DESTINATION_MEMORY_RADIUS_KM);
+  const columns = "id, name, name_key, city, city_key, country_code, address, latitude, longitude, stars";
+  const rows: Row[] = [];
+  for (let from = 0; from < CAP; from += PAGE) {
+    const { data, error } = await db
+      .from("crm_hotels_canonical")
+      .select(columns)
+      .gte("latitude", coords.lat - latDelta)
+      .lte("latitude", coords.lat + latDelta)
+      .gte("longitude", coords.lng - lngDelta)
+      .lte("longitude", coords.lng + lngDelta)
+      .order("id")
+      .range(from, from + PAGE - 1);
+    if (error) throw new Error(error.message);
+    const page = (data || []) as unknown as Row[];
+    rows.push(...page);
+    if (page.length < PAGE) return { rows, truncated: false };
+  }
+  console.error("[hotels] catalogue tronqué", "crm_hotels_canonical", rows.length);
+  return { rows, truncated: true };
+}
+
 export type CanonicalLoad = CanonicalMemory & { truncated: boolean };
 
-/**
- * Fiches et liens déjà écrits. Une ville limite la lecture à cette ville.
- * Une table absente remonte : la recherche continue sans eux.
- * Le plafond, s’il est atteint, est journalisé et signalé.
- */
-export async function loadCanonicalMemory(scope?: { city?: string }): Promise<CanonicalLoad> {
-  const cityKey = cityMatchKey(scope?.city || "");
-  const canonicalPage = await readPages(
-    "crm_hotels_canonical",
-    "id, name, name_key, city, city_key, country_code, address, latitude, longitude, stars",
-    cityKey
-  );
-  const canonicals = canonicalPage.rows.map(canonicalOf).filter((row): row is CanonicalRecord => Boolean(row));
-  const linkPage = cityKey
+export type CanonicalMemoryScope = {
+  city?: string;
+  coords?: { lat: number; lng: number } | null;
+  hotelName?: string;
+};
+
+async function memoryFromCanonicals(
+  canonicals: CanonicalRecord[],
+  truncated: boolean,
+  scopedCity: boolean
+): Promise<CanonicalLoad> {
+  const linkPage = scopedCity
     ? await readLinksFor(canonicals.map((row) => row.id))
     : await readPages("crm_hotel_supplier_links", "canonical_id, provider, provider_hotel_id, provider_name, confidence, method, status");
   const links = linkPage.rows.map(linkOf).filter((row): row is SupplierLinkRecord => Boolean(row));
@@ -100,8 +136,54 @@ export async function loadCanonicalMemory(scope?: { city?: string }): Promise<Ca
     canonicals,
     links,
     hotels: [],
-    truncated: canonicalPage.truncated || linkPage.truncated,
+    truncated: truncated || linkPage.truncated,
   };
+}
+
+/**
+ * Fiches et liens déjà écrits. Une ville limite la lecture à cette ville.
+ * Si la graphie ne trouve rien, le point GPS ou le référentiel entier reprend.
+ * Une table absente remonte : la recherche continue sans eux.
+ * Le plafond, s’il est atteint, est journalisé et signalé.
+ */
+export async function loadCanonicalMemory(scope?: CanonicalMemoryScope): Promise<CanonicalLoad> {
+  const city = (scope?.city || "").trim();
+  const cityKeys = city ? citySearchKeys(city) : [];
+  const hotelName = (scope?.hotelName || "").trim();
+  const coords =
+    scope?.coords && Number.isFinite(scope.coords.lat) && Number.isFinite(scope.coords.lng) ? scope.coords : null;
+  const canonicalPage = await readPages(
+    "crm_hotels_canonical",
+    "id, name, name_key, city, city_key, country_code, address, latitude, longitude, stars",
+    cityKeys
+  );
+  let canonicals = canonicalPage.rows.map(canonicalOf).filter((row): row is CanonicalRecord => Boolean(row));
+  let truncated = canonicalPage.truncated;
+  const nameMiss = Boolean(hotelName) && !matchCanonicalByName(hotelName, canonicals, city, coords).length;
+  const needsFallback = Boolean(cityKeys.length) && (canonicals.length === 0 || nameMiss);
+  if (needsFallback) {
+    if (coords) {
+      const near = await readCanonicalsNear(coords);
+      const nearby = near.rows.map(canonicalOf).filter((row): row is CanonicalRecord => Boolean(row));
+      const merged = new Map(canonicals.map((row) => [row.id, row]));
+      for (const row of nearby) merged.set(row.id, row);
+      canonicals = [...merged.values()];
+      truncated = truncated || near.truncated;
+    } else {
+      const all = await readPages(
+        "crm_hotels_canonical",
+        "id, name, name_key, city, city_key, country_code, address, latitude, longitude, stars"
+      );
+      canonicals = all.rows.map(canonicalOf).filter((row): row is CanonicalRecord => Boolean(row));
+      truncated = all.truncated;
+    }
+    const scoped = scopeCanonicalMemory(
+      { canonicals, links: [], hotels: [] },
+      { city, coords }
+    );
+    canonicals = scoped.canonicals;
+  }
+  return memoryFromCanonicals(canonicals, truncated, Boolean(cityKeys.length));
 }
 
 async function readLinksFor(canonicalIds: string[]): Promise<{ rows: Row[]; truncated: boolean }> {

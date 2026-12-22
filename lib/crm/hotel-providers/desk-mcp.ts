@@ -23,7 +23,11 @@ export async function rechercheHotelsUnifiee(input: unknown, persist: boolean) {
   let catalogue: { ok: true } | { ok: false; message: string } = { ok: true };
   try {
     const cityScope = filled.query.city || (filled.query.hotelName ? "" : filled.query.destination || "");
-    const loaded = await loadCanonicalMemory({ city: cityScope });
+    const loaded = await loadCanonicalMemory({
+      city: cityScope,
+      coords: filled.query.coords,
+      hotelName: filled.query.hotelName,
+    });
     memory = loaded;
     if (loaded.truncated) {
       catalogue = { ok: false, message: "Le référentiel hôtel est trop grand : une partie des fiches n’a pas été lue." };

@@ -1,6 +1,38 @@
 import { CITY_ALIASES } from "@/lib/crm/city-names";
 import { foldHotelLabel } from "@/lib/crm/hotel-catalog";
 
+/**
+ * Alias français → clé `city_key` du référentiel agence.
+ * `city-names.ts` reste inchangé : le carnet client le lit.
+ * Les graphies déjà identiques après pliage (florence, crete, dubai) n’y figurent pas.
+ */
+export const AGENCY_CITY_ALIASES: Record<string, string> = {
+  barcelone: "barcelona",
+  vienne: "vienna",
+  santorin: "santorini",
+  "le caire": "cairo",
+  caire: "cairo",
+  "la havane": "havana",
+  havane: "havana",
+  rio: "rio de janeiro",
+  athenes: "athens",
+  majorque: "mallorca",
+  "ile maurice": "mauritius",
+  maurice: "mauritius",
+  copenhague: "copenhagen",
+  edimbourg: "edinburgh",
+  varsovie: "warsaw",
+  cracovie: "krakow",
+  anvers: "antwerp",
+  gand: "ghent",
+  tanger: "tangier",
+  bale: "basel",
+  seville: "seville",
+  "saint barthelemy": "saint barthelemy",
+  "st barts": "saint barthelemy",
+  "saint barth": "saint barthelemy",
+};
+
 const NAME_DROP = new Set([
   "hotel",
   "hotels",
@@ -56,10 +88,26 @@ export function distanceKm(
   return 2 * radius * Math.asin(Math.min(1, Math.sqrt(h)));
 }
 
-/** Ville pliée, avec les alias (Milano = Milan). */
+/** Ville pliée, avec les alias agence puis les alias déjà partagés (Milano = Milan). */
 export function cityMatchKey(city: string) {
-  const folded = foldHotelLabel(city);
-  return CITY_ALIASES[folded] || folded;
+  const folded = foldHotelLabel((city.split(",")[0] || city).trim());
+  return AGENCY_CITY_ALIASES[folded] || CITY_ALIASES[folded] || folded;
+}
+
+/** Clés `city_key` à lire : alias, graphie saisie, et l’autre orthographe connue. */
+export function citySearchKeys(city: string) {
+  const folded = foldHotelLabel((city.split(",")[0] || city).trim());
+  const matched = cityMatchKey(city);
+  const keys = new Set<string>();
+  if (matched) keys.add(matched);
+  if (folded) keys.add(folded);
+  for (const [alias, target] of Object.entries(AGENCY_CITY_ALIASES)) {
+    if (target === matched || alias === folded || alias === matched) {
+      keys.add(alias);
+      keys.add(target);
+    }
+  }
+  return [...keys];
 }
 
 export function sameCity(left: string, right: string) {
