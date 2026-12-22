@@ -1751,7 +1751,7 @@ export const MCP_TOOLS: ToolDef[] = [
     name: "ajouter_vol",
     write: true,
     description:
-      "Ajoute une carte vol au dossier, comme dans l’agence : compagnie, numéro, aéroports, horaires locaux, cabine, PNR, voyageurs, prix. La carte arrive masquée. Avec un prix, elle est « Avec prix » et aura sa ligne quand le séjour sera montré. Sans prix, ou prix à zéro, elle est « Sans prix » : rien n’est affiché au client et aucune ligne n’est créée. avec_prix exige un montant. sans_prix n’en prend pas. Aucun frais de billeterie n’est ajouté. Une correspondance (arrivée et départ en avion en moins de 24 h, sans hôtel ni autre service sur place) sort du titre et d’une destination qui n’est qu’une liste de villes. Le domicile (départ, retour, ville de la fiche) en sort aussi. Une nuit d’hôtel garde la ville, sauf si c’est seulement le domicile. Un aller simple vers une ville où l’on reste la garde. Une devise différente de celle du dossier reste le prix du document, sans conversion. Le séjour caché ne débite pas. Aucun message.",
+      "Ajoute une carte vol au dossier, comme dans l’agence : compagnie, numéro, aéroports, horaires locaux, cabine, PNR, voyageurs, prix, bagages. La carte arrive masquée. Avec un prix, elle est « Avec prix » et aura sa ligne quand le séjour sera montré. Sans prix, ou prix à zéro, elle est « Sans prix » : rien n’est affiché au client et aucune ligne n’est créée. avec_prix exige un montant. sans_prix n’en prend pas. Aucun frais de billeterie n’est ajouté. Une correspondance (arrivée et départ en avion en moins de 24 h, sans hôtel ni autre service sur place) sort du titre et d’une destination qui n’est qu’une liste de villes. Le domicile (départ, retour, ville de la fiche) en sort aussi. Une nuit d’hôtel garde la ville, sauf si c’est seulement le domicile. Un aller simple vers une ville où l’on reste la garde. Une devise différente de celle du dossier reste le prix du document, sans conversion. Le séjour caché ne débite pas. Aucun message.",
     input: {
       dossier_id: z.string().trim().max(80).optional().describe("Identifiant du dossier"),
       reference: z.string().trim().max(80).optional().describe("Référence du dossier"),
@@ -1775,6 +1775,14 @@ export const MCP_TOOLS: ToolDef[] = [
       fournisseur: z.string().trim().max(120).optional().describe("Fournisseur"),
       terminal_depart: z.string().trim().max(20).optional().describe("Terminal de départ"),
       terminal_arrivee: z.string().trim().max(20).optional().describe("Terminal d’arrivée"),
+      bagages: z
+        .union([z.string(), z.array(z.record(z.string(), z.unknown()))])
+        .optional()
+        .describe("Franchise commune : phrase, ou liste { type soute|cabine|sous_siege, quantite, poids_kg, dimensions }. Absente : rien n’est inventé"),
+      bagages_passagers: z
+        .array(z.record(z.string(), z.unknown()))
+        .optional()
+        .describe("Franchise par passager : { nom, bagages }. À utiliser quand les bagages diffèrent"),
     },
     run: (args) => addVol(args),
   },
@@ -1782,7 +1790,7 @@ export const MCP_TOOLS: ToolDef[] = [
     name: "modifier_vol",
     write: true,
     description:
-      "Corrige une carte vol déjà au dossier : aéroports, horaires locaux, cabine, PNR, voyageurs, prix. voyageur_ids remplace les passagers de la carte (les voyageur_id de fiche_dossier) et ne change pas le prix. avec_prix exige un montant et crée la ligne. sans_prix retire le prix affiché et la ligne. Un prix à zéro est « Sans prix ». Aucun frais de billeterie n’est ajouté ni retiré. Quand depart_iata et arrivee_iata sont tous les deux connus, l’avertissement sur les codes IATA non imprimés est retiré. effacer_avertissement retire toute lecture douteuse. L’heure saisie reste l’heure de l’aéroport ; le fuseau (Europe/Paris, Asia/Bangkok) est enregistré sur la carte. prix est un billet. prix_total est le total du groupe, gardé au centime, sans prix unitaire imposé. devise omise garde la devise déjà sur la carte (euro par défaut), pas la devise du document fournisseur. Le séjour caché ne débite pas. Aucun message.",
+      "Corrige une carte vol déjà au dossier : aéroports, horaires locaux, cabine, PNR, voyageurs, prix, bagages. voyageur_ids remplace les passagers de la carte (les voyageur_id de fiche_dossier) et ne change pas le prix. avec_prix exige un montant et crée la ligne. sans_prix retire le prix affiché et la ligne. Un prix à zéro est « Sans prix ». Aucun frais de billeterie n’est ajouté ni retiré. Quand depart_iata et arrivee_iata sont tous les deux connus, l’avertissement sur les codes IATA non imprimés est retiré. effacer_avertissement retire toute lecture douteuse. L’heure saisie reste l’heure de l’aéroport ; le fuseau (Europe/Paris, Asia/Bangkok) est enregistré sur la carte. prix est un billet. prix_total est le total du groupe, gardé au centime, sans prix unitaire imposé. devise omise garde la devise déjà sur la carte (euro par défaut), pas la devise du document fournisseur. Le séjour caché ne débite pas. Aucun message.",
     input: {
       dossier_id: z.string().trim().max(80).optional().describe("Identifiant du dossier"),
       reference: z.string().trim().max(80).optional().describe("Référence du dossier"),
@@ -1815,6 +1823,14 @@ export const MCP_TOOLS: ToolDef[] = [
         .boolean()
         .optional()
         .describe("Retire la lecture douteuse de cette carte, y compris l’avertissement sur les codes IATA"),
+      bagages: z
+        .union([z.string(), z.array(z.record(z.string(), z.unknown())), z.null()])
+        .optional()
+        .describe("Franchise commune. null retire les bagages. Omis : la franchise déjà là reste"),
+      bagages_passagers: z
+        .union([z.array(z.record(z.string(), z.unknown())), z.null()])
+        .optional()
+        .describe("Franchise par passager. null retire les bagages"),
     },
     run: (args) => updateVol(args),
   },

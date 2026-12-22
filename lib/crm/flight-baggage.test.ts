@@ -1,0 +1,108 @@
+import assert from "node:assert/strict";
+import { describe, it } from "node:test";
+import {
+  applyMcpFlightBaggage,
+  flightBaggageView,
+  parseBaggageText,
+  passengerBaggageFromConfirmation,
+  writeFlightBaggage,
+} from "./flight-baggage";
+
+const mixed = {
+  passengers: [
+    {
+      first_name: "Alex",
+      last_name: "Martin",
+      baggage: "1 valise 20 kg + 1 bagage cabine 10 kg + 1 bagage sous le siège",
+    },
+    { first_name: "Camille", last_name: "Martin", baggage: "1 valise 20 kg + 1 bagage sous le siège" },
+    { first_name: "Noa", last_name: "Martin", baggage: "1 bagage sous le siège" },
+  ],
+};
+
+describe("franchise bagage", () => {
+  it("ne montre rien quand aucun bagage n’est renseigné", () => {
+    assert.equal(flightBaggageView({}), null);
+    assert.equal(flightBaggageView({ baggage: "" }), null);
+    assert.equal(flightBaggageView({ baggage: "0 bagage" }), null);
+    assert.equal(flightBaggageView({ passengers: [{ first_name: "Alex", last_name: "Martin" }] }), null);
+  });
+
+  it("lit les codes Amadeus sans inventer un poids", () => {
+    assert.deepEqual(parseBaggageText("2PC"), [{ type: "soute", quantite: 2, poids_kg: null, dimensions: null }]);
+    assert.deepEqual(parseBaggageText("23K"), [{ type: "soute", quantite: 1, poids_kg: 23, dimensions: null }]);
+    const view = flightBaggageView({ baggage: "1PC" });
+    assert.equal(view?.resume, "Par passager : 1 valise en soute");
+    assert.doesNotMatch(view?.resume || "", /0 bagage/);
+  });
+
+  it("additionne une franchise différente selon le passager", () => {
+    const view = flightBaggageView(mixed);
+    assert.equal(view?.parPassager, false);
+    assert.equal(view?.resume, "2 valises en soute (20 kg) · 1 bagage cabine (10 kg) · 3 sacs sous le siège");
+    assert.equal(view?.passagers.length, 3);
+    assert.match(view?.passagers[0]?.ligne || "", /valise en soute \(20 kg\)/);
+    assert.match(view?.passagers[0]?.ligne || "", /bagage cabine \(10 kg\)/);
+    assert.equal(view?.passagers[2]?.ligne, "1 sac sous le siège");
+  });
+
+  it("dit la franchise par passager quand elle est la même pour tous", () => {
+    const view = flightBaggageView({
+      passengers: [
+        { first_name: "Alex", last_name: "Martin", baggage: "23K" },
+        { first_name: "Camille", last_name: "Martin", baggage: "23K" },
+      ],
+    });
+    assert.equal(view?.parPassager, true);
+    assert.equal(view?.resume, "Par passager : 1 valise en soute (23 kg)");
+  });
+
+  it("relit la confirmation où chaque passager a sa ligne", () => {
+    const text = [
+      "Passagers et services :",
+      "- Alex Martin : siège 12A ; 1 bagage à main sous le siège (max 40x30x20 cm) ; 1 valise enregistrée 20 kg ; 1 bagage compartiment supérieur (max 10 kg et 55x40x20 cm)",
+      "- Camille Martin : siège 12B ; 1 bagage à main sous le siège ; 1 valise enregistrée 20 kg",
+      "- Noa Martin : siège 12C ; 1 bagage à main sous le siège",
+    ].join("\n");
+    const rows = passengerBaggageFromConfirmation(text);
+    assert.equal(rows.length, 3);
+    assert.equal(rows[0]?.pieces.some((piece) => piece.type === "cabine" && piece.poids_kg === 10), true);
+    assert.equal(rows[0]?.pieces.some((piece) => piece.type === "sous_siege" && piece.dimensions === "40 × 30 × 20 cm"), true);
+    assert.equal(rows[2]?.pieces.length, 1);
+    const view = flightBaggageView(
+      writeFlightBaggage(
+        {
+          passengers: rows.map((row) => {
+            const [first, ...rest] = row.nom.split(" ");
+            return { first_name: first, last_name: rest.join(" ") };
+          }),
+        },
+        { passengers: rows }
+      )
+    );
+    assert.equal(view?.resume, "2 valises en soute (20 kg) · 1 bagage cabine (10 kg) · 3 sacs sous le siège");
+  });
+
+  it("enregistre la franchise MCP et la retire", () => {
+    const details = applyMcpFlightBaggage(
+      { passengers: [{ first_name: "Alex", last_name: "Martin" }] },
+      {
+        bagages_passagers: [
+          {
+            nom: "Alex Martin",
+            bagages: [
+              { type: "soute", quantite: 1, poids_kg: 20 },
+              { type: "cabine", quantite: 1, poids_kg: 10, dimensions: "55x40x20" },
+            ],
+          },
+        ],
+      }
+    );
+    const view = flightBaggageView(details);
+    assert.match(view?.resume || "", /valise en soute \(20 kg\)/);
+    assert.match(view?.passagers[0]?.ligne || "", /55 × 40 × 20 cm/);
+    const cleared = applyMcpFlightBaggage(details, { bagages: null });
+    assert.equal(flightBaggageView(cleared), null);
+    assert.equal(cleared.baggage, undefined);
+  });
+});

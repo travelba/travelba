@@ -28,6 +28,7 @@ import { unsplashKeywordMatch } from "./covers";
 import { countryName } from "./countries";
 import { greetingGivenName } from "./identity";
 import { shownClientNote } from "./public-booking";
+import { flightBaggageView } from "./flight-baggage";
 import { formatDateFr, formatMoney } from "./money";
 import { siteConfig } from "../site";
 import {
@@ -145,6 +146,8 @@ export type ConciergeItem = {
   endDate: string | null;
   /** Fuseau du segment (départ du vol, sinon Paris). Le « aujourd’hui » s’y lit. */
   timezone: string;
+  /** Phrase des bagages inclus. Vide si rien n’est renseigné. */
+  baggage: string;
 };
 
 export type ConciergePending = {
@@ -446,6 +449,7 @@ function itemLines(item: RawItem, prices: boolean): ConciergeItem {
   const fromCode = detailStr(card, "from").toUpperCase();
   const toCode = detailStr(card, "to").toUpperCase();
   const flightNumber = item.kind === "flight" ? clientFlightNumber(card) : "";
+  const baggage = item.kind === "flight" ? flightBaggageView(card.details)?.resume || "" : "";
   const terminalRaw = detailStr(card, "terminal") || detailStr(card, "departure_terminal");
   const terminal = /^[A-Za-z0-9]{1,4}$/.test(terminalRaw) ? terminalRaw : "";
   if (item.kind === "hotel") {
@@ -495,6 +499,7 @@ function itemLines(item: RawItem, prices: boolean): ConciergeItem {
     arrival: endClock,
     endDate: segmentDate(item.end_at),
     timezone: itemTimezone(item.kind, fromCode, card),
+    baggage,
   };
 }
 
