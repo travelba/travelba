@@ -8,6 +8,7 @@ import {
   normalizeGpsHotelName,
   planGpsLinkWrites,
   type ExistingSupplierLink,
+  type GpsMatchDecision,
   type GpsMatchHotel,
 } from "./hotel-providers/gps-match";
 import { paginateProposedReviews, parseProposedReviewQuery, reviewCityMatches } from "./hotel-providers/review-page";
@@ -27,6 +28,33 @@ function hotel(
 
 function decide(little: GpsMatchHotel[], ratehawk: GpsMatchHotel[], existing: ExistingSupplierLink[] = []) {
   return matchLittleEmperorsToRatehawk(little, ratehawk, existing);
+}
+
+function writeDecision(partial: Partial<GpsMatchDecision> = {}): GpsMatchDecision {
+  return {
+    littleEmperorsId: "12",
+    ratehawkId: "101",
+    category: "auto_A",
+    status: "confirmed",
+    method: "geo_name",
+    confidence: 0.98,
+    distanceMeters: 20,
+    city: "Paris",
+    littleEmperorsName: "Hotel de Crillon",
+    ratehawkName: "Hôtel de Crillon",
+    reason: "Nom identique à 150 m ou moins.",
+    ...partial,
+  };
+}
+
+function leImportLink(littleEmperorsId = "12", canonicalId = "canon-1"): ExistingSupplierLink {
+  return {
+    provider: "little_emperors",
+    providerHotelId: littleEmperorsId,
+    canonicalId,
+    status: "confirmed",
+    method: "import",
+  };
 }
 
 test("normalisation : suffixes de collection, ville, enseignes, garde-fou nom vidé", () => {
@@ -145,6 +173,62 @@ test("hôtel Little Emperors sans GPS n’est jamais confirmé", () => {
   assert.ok(rows[0]?.category === "proposed_no_gps" || rows[0]?.category === "no_gps");
 });
 
+test("un lien Little Emperors confirmed sans RateHawk génère l’écriture", () => {
+  const auto = planGpsLinkWrites([writeDecision({ status: "confirmed" })], [leImportLink()]);
+  assert.equal(auto.writes.length, 1);
+  assert.equal(auto.writes[0]?.status, "confirmed");
+  assert.equal(auto.writes[0]?.ratehawkId, "101");
+  assert.equal(auto.skippedLocked, 0);
+
+  const review = planGpsLinkWrites(
+    [writeDecision({ status: "proposed", category: "proposed_review", reason: "Candidat dans le rayon, hors critères automatiques." })],
+    [leImportLink()]
+  );
+  assert.equal(review.writes.length, 1);
+  assert.equal(review.writes[0]?.status, "proposed");
+  assert.equal(review.skippedLocked, 0);
+});
+
+test("un lien RateHawk confirmed, rejected ou manuel sur le canonique est ignoré", () => {
+  const decision = writeDecision();
+  for (const lock of [
+    { status: "confirmed", method: "geo_name", ratehawkId: "101" },
+    { status: "rejected", method: "geo_name", ratehawkId: "101" },
+    { status: "proposed", method: "manual", ratehawkId: "101" },
+    { status: "confirmed", method: "geo_name", ratehawkId: "202" },
+    { status: "rejected", method: "geo_name", ratehawkId: "202" },
+    { status: "proposed", method: "manual", ratehawkId: "202" },
+  ] as const) {
+    const plan = planGpsLinkWrites([decision], [
+      leImportLink(),
+      {
+        provider: "ratehawk",
+        providerHotelId: lock.ratehawkId,
+        canonicalId: "canon-1",
+        status: lock.status,
+        method: lock.method,
+      },
+    ]);
+    assert.equal(plan.writes.length, 0);
+    assert.equal(plan.skippedLocked, 1);
+  }
+});
+
+test("un ratehawkId déjà verrouillé sur un autre canonique est ignoré", () => {
+  const plan = planGpsLinkWrites([writeDecision()], [
+    leImportLink("12", "canon-1"),
+    {
+      provider: "ratehawk",
+      providerHotelId: "101",
+      canonicalId: "canon-other",
+      status: "confirmed",
+      method: "geo_name",
+    },
+  ]);
+  assert.equal(plan.writes.length, 0);
+  assert.equal(plan.skippedLocked, 1);
+});
+
 test("un lien confirmed, rejected ou manuel n’est pas réécrit", () => {
   const decisions = decide(
     [hotel({ supplier: "little_emperors", id: "12", name: "Hotel de Crillon", city: "Paris", latitude: 48.8679, longitude: 2.3214 })],
@@ -189,6 +273,10 @@ test("le script GPS est à blanc par défaut et n’entre pas dans le parcours c
   assert.match(job, /--apply/);
   assert.match(job, /dry-run/);
   assert.match(job, /crm_hotel_supplier_links/);
+  assert.match(job, /\.order\("id", \{ ascending: true \}\)/);
+  assert.equal(job.includes('.order("created_at"'), false);
+  assert.match(job, /loadPages\(db, "crm_le_hotels".*"le_hotel_id"\)/);
+  assert.match(job, /\.order\("hid", \{ ascending: true \}\)/);
   assert.equal(job.includes("process.argv.includes(\"--apply\")"), true);
   assert.equal(job.includes("mon-compte"), false);
   assert.equal(job.includes("app/api/client"), false);
