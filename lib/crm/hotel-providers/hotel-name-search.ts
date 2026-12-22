@@ -45,8 +45,23 @@ export type HotelNameTargets = {
 
 function tokensOf(query: string) {
   const folded = foldHotelLabel(query);
-  const words = folded.split(" ").filter((word) => word.length >= 2 && !STOP.has(word));
-  return words.length ? words : folded.split(" ").filter((word) => word.length >= 3);
+  const words = folded.split(" ").filter((word) => word.length >= 1 && !STOP.has(word));
+  return words.length ? words : folded.split(" ").filter((word) => word.length >= 1);
+}
+
+/** Un mot d’une lettre (« W ») doit être un mot entier, pas une lettre au milieu d’un autre nom. */
+function hayHasToken(hay: string, token: string) {
+  if (token.length <= 1) return hay.split(" ").includes(token);
+  return hay.includes(token);
+}
+
+/** Correspondance de nom forte : tous les mots demandés sont dans le nom de l’hôtel. */
+export function hotelNameMatches(query: string, name: string) {
+  const tokens = tokensOf(query);
+  if (!tokens.length) return false;
+  const hay = foldHotelLabel(name);
+  if (!hay) return false;
+  return tokens.every((token) => hayHasToken(hay, token));
 }
 
 function sameCity(left: string, right: string) {
@@ -66,10 +81,10 @@ function scoreName(query: string, tokens: string[], row: CanonicalRecord) {
   const name = foldHotelLabel(row.name);
   const place = foldHotelLabel(row.city);
   const hay = `${name} ${place}`;
-  if (!tokens.every((token) => hay.includes(token))) return 0;
-  if (!tokens.some((token) => name.includes(token))) return 0;
+  if (!tokens.every((token) => hayHasToken(hay, token))) return 0;
+  if (!tokens.some((token) => hayHasToken(name, token))) return 0;
   const foldedQuery = foldHotelLabel(query);
-  let score = tokens.filter((token) => name.includes(token)).length * 10;
+  let score = tokens.filter((token) => hayHasToken(name, token)).length * 10;
   if (name === foldedQuery) score += 100;
   else if (foldedQuery && name.includes(foldedQuery)) score += 40;
   return score;

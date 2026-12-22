@@ -4,7 +4,7 @@ import { join } from "node:path";
 import test from "node:test";
 import { resolveCanonical, type CanonicalMemory, type CanonicalRecord, type SupplierLinkRecord } from "./hotel-providers/canonical";
 import { rateFromExpediaNormalized, rateFromShownRate, type ShownRateLike } from "./hotel-providers/rates";
-import { applyHotelName, matchCanonicalByName } from "./hotel-providers/hotel-name-search";
+import { applyHotelName, hotelNameMatches, matchCanonicalByName } from "./hotel-providers/hotel-name-search";
 import { pickRatehawkHotelsByName, scopeCanonicalMemory } from "./hotel-providers/destination-scope";
 import { cityMatchKey } from "./hotel-providers/matching";
 import { canonicalStarsFromFacts, DESTINATION_HID_CHUNK, linkedNumericIds, mergeBoundedRates } from "./hotel-providers/search-bounds";
@@ -179,7 +179,7 @@ test("les hôtels sont triés par leur meilleur prix net", () => {
   );
 });
 
-test("un score douteux consigne un lien proposed et n’fusionne pas", async () => {
+test("un score douteux consigne un lien proposed et regroupe sous la fiche, à vérifier", async () => {
   const stored: SupplierLinkRecord[] = [];
   const crillon = canonical();
   const result = await searchUnifiedHotels(stay, {
@@ -211,12 +211,20 @@ test("un score douteux consigne un lien proposed et n’fusionne pas", async () 
       })),
     ],
   });
-  assert.equal(result.hotels.length, 2);
-  const names = result.hotels.map((hotel) => hotel.canonical.name).sort();
-  assert.deepEqual(names, ["Crillon Palace", "Hôtel de Crillon"]);
-  const palace = result.hotels.find((hotel) => hotel.canonical.name === "Crillon Palace");
-  assert.equal(palace?.lien, "propose");
-  assert.equal(palace?.canonical.id.startsWith("seul:"), true);
+  assert.equal(result.hotels.length, 1);
+  const hotel = result.hotels[0];
+  assert.equal(hotel?.canonical.id, CANON);
+  assert.equal(hotel?.canonical.name, "Hôtel de Crillon");
+  assert.equal(hotel?.lien, "propose");
+  assert.equal(hotel?.aVerifier, true);
+  assert.deepEqual(hotel?.providers, ["little_emperors", "expedia"]);
+  assert.deepEqual(
+    hotel?.rates.map((row) => row.netCents),
+    [10000, 22000]
+  );
+  assert.equal(hotel?.rates.find((row) => row.source === "expedia")?.aVerifier, true);
+  assert.equal(hotel?.rates.find((row) => row.source === "expedia")?.linkStatus, "proposed");
+  assert.equal(hotel?.rates.find((row) => row.source === "little_emperors")?.aVerifier, false);
   assert.equal(result.proposedLinks.length, 1);
   assert.equal(result.proposedLinks[0]?.status, "proposed");
   assert.equal(result.proposedLinks[0]?.canonicalId, CANON);
@@ -622,9 +630,7 @@ test("la recherche par nom interroge les identifiants de la fiche, pas toute la 
       runner("expedia", async () => ({ rates: [] })),
     ],
   });
-  assert.equal(quiet.hotels.length, 1);
-  assert.equal(quiet.hotels[0]?.canonical.name, "Ritz Paris");
-  assert.equal(quiet.hotels[0]?.rates.length, 0);
+  assert.equal(quiet.hotels.length, 0);
 });
 
 test("Barcelone retrouve les hid RateHawk reliés, y compris sans alias explicite", () => {
@@ -806,6 +812,289 @@ test("Paris reste sur sa clé et ses fiches", () => {
     matchCanonicalByName("ritz", [ritz], "Paris").map((row) => row.name),
     ["Ritz Paris"]
   );
+});
+
+test("W Barcelona ne garde que cet hôtel, sans voisin ni fiche vide", async () => {
+  assert.equal(hotelNameMatches("W Barcelona", "W Barcelona"), true);
+  assert.equal(hotelNameMatches("W Barcelona", "W Barcelona Hotel"), true);
+  assert.equal(hotelNameMatches("W Barcelona", "Hotel Arts Barcelona"), false);
+  assert.equal(hotelNameMatches("W Barcelona", "OD Barcelona"), false);
+  assert.equal(hotelNameMatches("W Barcelona", "SLS Barcelona"), false);
+  const wId = "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb";
+  const artsId = "cccccccc-cccc-4ccc-8ccc-cccccccccccc";
+  const odId = "dddddddd-dddd-4ddd-8ddd-dddddddddddd";
+  const w = canonical({
+    id: wId,
+    name: "W Barcelona",
+    nameKey: "w barcelona",
+    city: "Barcelona",
+    cityKey: "barcelona",
+    countryCode: "ES",
+    latitude: 41.368777,
+    longitude: 2.190583,
+    stars: 5,
+  });
+  const arts = canonical({
+    id: artsId,
+    name: "Hotel Arts Barcelona",
+    nameKey: "hotel arts barcelona",
+    city: "Barcelona",
+    cityKey: "barcelona",
+    countryCode: "ES",
+    latitude: 41.386887,
+    longitude: 2.196223,
+    stars: 5,
+  });
+  const od = canonical({
+    id: odId,
+    name: "OD Barcelona",
+    nameKey: "od barcelona",
+    city: "Barcelona",
+    cityKey: "barcelona",
+    countryCode: "ES",
+    latitude: 41.39,
+    longitude: 2.17,
+    stars: 4,
+  });
+  const catalog = memory({
+    canonicals: [w, arts, od],
+    links: [
+      link({ canonicalId: wId, provider: "little_emperors", providerHotelId: "801", status: "confirmed" }),
+      link({ canonicalId: wId, provider: "ratehawk", providerHotelId: "7572740", status: "confirmed" }),
+      link({ canonicalId: artsId, provider: "little_emperors", providerHotelId: "802", status: "confirmed" }),
+      link({ canonicalId: artsId, provider: "ratehawk", providerHotelId: "7566391", status: "confirmed" }),
+    ],
+  });
+  assert.deepEqual(
+    matchCanonicalByName("W Barcelona", catalog.canonicals, "Barcelone").map((row) => row.name),
+    ["W Barcelona"]
+  );
+  const hid = pickRatehawkHotelsByName(
+    "W Barcelona",
+    [
+      { hid: 7572740, name: "W Barcelona Hotel", city: "Barcelona", latitude: 41.36863, longitude: 2.190268 },
+      { hid: 7566391, name: "Hotel Arts Barcelona", city: "Barcelona", latitude: 41.386887, longitude: 2.196223 },
+      { hid: 111, name: "SLS Barcelona", city: "Barcelona", latitude: 41.39, longitude: 2.19 },
+      { hid: 222, name: "OD Barcelona", city: "Barcelona", latitude: 41.39, longitude: 2.17 },
+    ],
+    { city: "Barcelone", coords: { lat: 41.38258, lng: 2.17707 } }
+  );
+  assert.deepEqual(hid, [7572740]);
+
+  const seen: UnifiedHotelSearchInput[] = [];
+  const result = await searchUnifiedHotels(
+    {
+      hotelName: "W Barcelona",
+      destination: "Barcelone",
+      city: "Barcelone",
+      checkIn: "2027-06-10",
+      checkOut: "2027-06-12",
+      rooms: [{ adults: 2, children: [] }],
+      coords: { lat: 41.38258, lng: 2.17707 },
+    },
+    {
+      enabled: () => true,
+      memory: catalog,
+      lookupRatehawkByName: async () => {
+        throw new Error("le catalogue RateHawk ne doit pas remplacer la fiche canonique");
+      },
+      providers: [
+        runner("little_emperors", async (input) => {
+          seen.push(input);
+          return {
+            rates: [
+              rate({
+                provider: "little_emperors",
+                id: "801",
+                name: "W Barcelona",
+                city: "Barcelona",
+                net: "420.00",
+                lat: 41.368777,
+                lng: 2.190583,
+              }),
+              rate({
+                provider: "little_emperors",
+                id: "802",
+                name: "Hotel Arts Barcelona",
+                city: "Barcelona",
+                net: "380.00",
+                lat: 41.386887,
+                lng: 2.196223,
+              }),
+            ],
+          };
+        }),
+        runner("ratehawk", async (input) => {
+          seen.push(input);
+          return {
+            rates: [
+              rate({
+                provider: "ratehawk",
+                id: "7572740",
+                name: "W Barcelona Hotel",
+                city: "Barcelona",
+                net: "390.00",
+                lat: 41.368777,
+                lng: 2.190583,
+              }),
+              rate({
+                provider: "ratehawk",
+                id: "7566391",
+                name: "Hotel Arts Barcelona",
+                city: "Barcelona",
+                net: "350.00",
+                lat: 41.386887,
+                lng: 2.196223,
+              }),
+              rate({
+                provider: "ratehawk",
+                id: "999",
+                name: "Nobu Hotel Barcelona",
+                city: "Barcelona",
+                net: "310.00",
+                lat: 41.39,
+                lng: 2.18,
+              }),
+            ],
+          };
+        }),
+        runner("expedia", async () => ({ rates: [] })),
+      ],
+    }
+  );
+  assert.equal(seen[0]?.restrictToIds, true);
+  assert.deepEqual(seen[0]?.leHotelIds, [801]);
+  assert.deepEqual(seen.find((row) => row.hids)?.hids, [7572740]);
+  assert.equal(result.hotels.length, 1);
+  assert.equal(result.hotels[0]?.canonical.name, "W Barcelona");
+  assert.ok((result.hotels[0]?.rates.length || 0) > 0);
+  assert.equal(
+    result.hotels.some((hotel) => hotel.canonical.name.includes("Arts") || hotel.canonical.name.includes("Nobu") || hotel.canonical.name.includes("OD")),
+    false
+  );
+  assert.equal(
+    result.hotels.some((hotel) => hotel.rates.length === 0),
+    false
+  );
+  assert.deepEqual(
+    result.hotels[0]?.rates.map((row) => row.netCents),
+    [39000, 42000]
+  );
+});
+
+test("un lien RateHawk proposed rejoint la fiche Little Emperors, un rejected reste séparé", () => {
+  const triest = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa";
+  const grouped = groupRatesByCanonical(
+    [
+      rate({
+        provider: "little_emperors",
+        id: "501",
+        name: "Radisson Blu Das Triest Hotel, Vienna",
+        city: "Vienna",
+        net: "210.00",
+        lat: 48.19,
+        lng: 16.36,
+      }),
+      rate({
+        provider: "ratehawk",
+        id: "8801",
+        name: "Radisson Blu Das Triest Hotel, Vienna",
+        city: "Vienna",
+        net: "180.00",
+        lat: 48.1901,
+        lng: 16.3601,
+      }),
+      rate({
+        provider: "little_emperors",
+        id: "502",
+        name: "Hotel Sans Souci, Vienna",
+        city: "Vienna",
+        net: "260.00",
+        lat: 48.2,
+        lng: 16.36,
+      }),
+      rate({
+        provider: "ratehawk",
+        id: "8802",
+        name: "Hotel Sans Souci Wien",
+        city: "Vienna",
+        net: "240.00",
+        lat: 48.2001,
+        lng: 16.3601,
+      }),
+    ],
+    memory({
+      canonicals: [
+        canonical({
+          id: triest,
+          name: "Radisson Blu Das Triest Hotel, Vienna",
+          nameKey: "radisson blu das triest hotel vienna",
+          city: "Vienna",
+          cityKey: "vienna",
+          countryCode: "AT",
+          latitude: 48.19,
+          longitude: 16.36,
+        }),
+        canonical({
+          id: "eeeeeeee-eeee-4eee-8eee-eeeeeeeeeeee",
+          name: "Hotel Sans Souci, Vienna",
+          nameKey: "hotel sans souci vienna",
+          city: "Vienna",
+          cityKey: "vienna",
+          countryCode: "AT",
+          latitude: 48.2,
+          longitude: 16.36,
+        }),
+      ],
+      links: [
+        link({
+          canonicalId: triest,
+          provider: "little_emperors",
+          providerHotelId: "501",
+          providerName: "Radisson Blu Das Triest Hotel, Vienna",
+          status: "confirmed",
+        }),
+        link({
+          canonicalId: triest,
+          provider: "ratehawk",
+          providerHotelId: "8801",
+          providerName: "Radisson Blu Das Triest Hotel, Vienna",
+          status: "proposed",
+        }),
+        link({
+          canonicalId: "eeeeeeee-eeee-4eee-8eee-eeeeeeeeeeee",
+          provider: "little_emperors",
+          providerHotelId: "502",
+          providerName: "Hotel Sans Souci, Vienna",
+          status: "confirmed",
+        }),
+        link({
+          canonicalId: "eeeeeeee-eeee-4eee-8eee-eeeeeeeeeeee",
+          provider: "ratehawk",
+          providerHotelId: "8802",
+          providerName: "Hotel Sans Souci Wien",
+          status: "rejected",
+        }),
+      ],
+    })
+  );
+  const triestHotel = grouped.hotels.find((hotel) => hotel.canonical.id === triest);
+  assert.ok(triestHotel);
+  assert.equal(grouped.hotels.filter((hotel) => hotel.canonical.name.includes("Triest")).length, 1);
+  assert.deepEqual(triestHotel?.providers, ["little_emperors", "ratehawk"]);
+  assert.equal(triestHotel?.lien, "propose");
+  assert.equal(triestHotel?.aVerifier, true);
+  assert.equal(triestHotel?.rates.find((row) => row.source === "ratehawk")?.linkStatus, "proposed");
+  assert.equal(triestHotel?.rates.find((row) => row.source === "ratehawk")?.aVerifier, true);
+  assert.deepEqual(
+    triestHotel?.rates.map((row) => row.netCents),
+    [18000, 21000]
+  );
+  const souci = grouped.hotels.filter((hotel) => hotel.canonical.name.includes("Sans Souci"));
+  assert.equal(souci.length, 2);
+  assert.equal(souci.find((hotel) => hotel.providers.includes("ratehawk"))?.lien, "aucun");
+  assert.equal(souci.find((hotel) => hotel.providers.includes("ratehawk"))?.aVerifier, false);
+  assert.equal(grouped.proposedLinks.length, 0);
 });
 
 test("la route agence est coupée par défaut et le parcours client ne la lit pas", () => {

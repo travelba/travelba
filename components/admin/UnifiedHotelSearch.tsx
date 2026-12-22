@@ -37,6 +37,8 @@ type RateRow = {
   jeton?: string | null;
   reservable?: boolean;
   reservationMotif?: string | null;
+  linkStatus?: "confirmed" | "proposed" | null;
+  aVerifier?: boolean;
 };
 
 type HotelRow = {
@@ -44,6 +46,7 @@ type HotelRow = {
   providers: string[];
   rates: RateRow[];
   lien: string;
+  aVerifier?: boolean;
 };
 
 type ProviderRow = { provider: string; status: string; message: string | null; rateCount: number; durationMs?: number };
@@ -595,7 +598,7 @@ function SearchResults({ result, hotels, checkIn, checkOut }: { result: SearchRe
       <ul className="space-y-3">
         {hotels.map((hotel) => {
           const best = hotel.rates[0];
-          const badge = reviewBadge(hotel.lien);
+          const badge = reviewBadge(hotel.aVerifier ? "propose" : hotel.lien);
           const place = hotelPlace(hotel);
           return (
             <li key={hotel.canonical.id} className="rounded-2xl border border-[var(--border)] bg-white p-4">
@@ -643,7 +646,12 @@ function SearchResults({ result, hotels, checkIn, checkOut }: { result: SearchRe
                     <tbody>
                       {hotel.rates.map((rate, index) => (
                         <tr key={`${rate.source}-${rate.providerHotelId}-${index}`} className="border-t border-[var(--border)] align-top">
-                          <td className="py-2 pr-3">{providerLabel(rate.source)}</td>
+                          <td className="py-2 pr-3">
+                            {providerLabel(rate.source)}
+                            {rate.aVerifier || rate.linkStatus === "proposed" ? (
+                              <span className="mt-1 block text-xs text-[var(--admin-navy)]">Lien à vérifier</span>
+                            ) : null}
+                          </td>
                           <td className="py-2 pr-3">
                             {rate.roomName}
                             {rate.expedia?.packageRate ? <span className="ml-2 text-xs font-bold uppercase tracking-wide">package</span> : null}

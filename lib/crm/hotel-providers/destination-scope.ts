@@ -66,7 +66,12 @@ function nameTokens(value: string) {
     .replace(/[^a-z0-9]+/g, " ")
     .trim()
     .split(" ")
-    .filter((token) => token.length >= 2 && token !== "hotel" && token !== "hotels" && token !== "the");
+    .filter((token) => token.length >= 1 && token !== "hotel" && token !== "hotels" && token !== "the");
+}
+
+function hayHasToken(hay: string, token: string) {
+  if (token.length <= 1) return hay.split(" ").includes(token);
+  return hay.includes(token);
 }
 
 /** Hôtels RateHawk dont le nom porte les mots demandés, dans la ville ou près du point. */
@@ -84,7 +89,7 @@ export function pickRatehawkHotelsByName(
   for (const row of rows) {
     if (!Number.isInteger(row.hid) || row.hid < 1) continue;
     const hay = nameTokens(row.name).join(" ");
-    if (!tokens.every((token) => hay.includes(token))) continue;
+    if (!tokens.every((token) => hayHasToken(hay, token))) continue;
     const placeOk =
       (!city && !coords) ||
       (city && row.city && (sameCity(row.city, city) || cityMatchKey(row.city) === cityMatchKey(city))) ||
@@ -93,7 +98,7 @@ export function pickRatehawkHotelsByName(
         row.longitude != null &&
         (distanceKm(coords, { lat: row.latitude, lng: row.longitude }) ?? 999) <= (scope.radiusKm ?? DESTINATION_MEMORY_RADIUS_KM));
     if (!placeOk) continue;
-    let score = tokens.filter((token) => hay.includes(token)).length * 10;
+    let score = tokens.filter((token) => hayHasToken(hay, token)).length * 10;
     if (hay === tokens.join(" ")) score += 40;
     scored.push({ hid: row.hid, score });
   }
