@@ -70,9 +70,13 @@ test("la barre du dossier n’a qu’un geste, le menu tient le reste", () => {
   assert.match(editor, /clientSpace\.dialog/);
   assert.match(editor, /showClientCardCountCopy\(becomingVisible\.length\)/);
   assert.match(editor, /clientShowList\(items, booking\.visible_to_client\)/);
+  assert.match(editor, /clientShowDocs\(documents, items, booking\.visible_to_client\)/);
+  assert.match(editor, /reveal_pending: true/);
+  assert.match(editor, /visible && Boolean\(booking\.visible_to_client\)/);
   const route = readFileSync(join(root, "app/api/admin/bookings/[id]/route.ts"), "utf8");
-  assert.match(route, /includeKeptHidden: revealKeptHiddenOnShow\(justShown, announced\)/);
-  assert.match(route, /revealDocuments: justShown/);
+  assert.match(route, /revealPending: revealPendingOnPublish\(body\)/);
+  assert.match(route, /includeKeptHidden: reveal\.includeKeptHidden/);
+  assert.match(route, /revealDocuments: reveal\.revealDocuments/);
   assert.match(editor, /<DossierBackLink/);
   assert.equal(editor.includes("← Réservations"), false);
 });
