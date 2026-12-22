@@ -15,6 +15,11 @@ import {
   realTicketList,
 } from "./ticket-party";
 import { tripCityPlan } from "./layover";
+import {
+  flightBaggageView,
+  passengerBaggageFromConfirmation,
+  writeFlightBaggage,
+} from "./flight-baggage";
 import { TENTATIVE_REVIEW_REASON, snapshotReview } from "./review-doubt";
 
 export type ParsedAirport = { iata: string; city: string };
@@ -29,6 +34,7 @@ const AIRPORTS: { re: RegExp; iata: string; city: string }[] = [
   { re: /CON DAO|CON SON|CO ONG|\bVCS\b/i, iata: "VCS", city: "Con Dao" },
   { re: /PHU QUOC|DUONG DONG|\bPQC\b/i, iata: "PQC", city: "Phu Quoc" },
   { re: /\bORLY\b/i, iata: "ORY", city: "Paris" },
+  { re: /\bIBIZA\b|\bIBZ\b/i, iata: "IBZ", city: "Ibiza" },
   { re: /TEL AVIV|BEN GOURION|BEN GURION/i, iata: "TLV", city: "Tel Aviv" },
   { re: /MAKTOUM|WORLD CENTRAL/i, iata: "DWC", city: "Dubaï" },
   { re: /DUBA[IÏ]|DUBAYY/i, iata: "DXB", city: "Dubaï" },
@@ -876,6 +882,61 @@ export function parseTransaviaConfirmation(text: string): ParsedTransavia | null
     destination,
     ticket_total: transaviaTicketTotal(text),
   };
+}
+
+function frenchDay(text: string) {
+  const named = [...text.matchAll(/(\d{1,2})\s+(janvier|février|fevrier|mars|avril|mai|juin|juillet|août|aout|septembre|octobre|novembre|décembre|decembre)\s+(20\d{2})/gi)];
+  const last = named[named.length - 1];
+  if (!last) return null;
+  const mm = monthNum(last[2]);
+  if (!mm) return null;
+  return `${last[3]}-${mm}-${last[1].padStart(2, "0")}`;
+}
+
+/** Confirmation Vueling : un vol par trajet, bagages lus ensuite sur les lignes passagers. */
+export function parseVuelingConfirmation(text: string): ParsedTransavia | null {
+  if (!/vueling/i.test(text)) return null;
+  const ref = text.match(/(?:code de r[ée]servation|booking reference|c[oó]digo de reserva)\s*[:\s]+([A-Z0-9]{6})/i);
+  if (!ref || /^\d{6}$/.test(ref[1])) return null;
+  const confirmation_ref = ref[1].toUpperCase();
+  const flights: ParsedAmadeusFlight[] = [];
+  const legRe =
+    /([A-Z]{3})\s+(\d{1,2}:\d{2})\s*(?:→|->)\s*([A-Z]{3})\s+(\d{1,2}:\d{2})[\s\S]{0,120}?Vol\s+(VY)\s*(\d{2,4})/gi;
+  for (const match of text.matchAll(legRe)) {
+    const before = text.slice(0, match.index || 0);
+    const day = frenchDay(before);
+    if (!day) continue;
+    const from = inferAirportIata(match[1]);
+    const to = inferAirportIata(match[3]);
+    const start = `${day}T${match[2].padStart(5, "0")}:00`;
+    const end = `${day}T${match[4].padStart(5, "0")}:00`;
+    flights.push({
+      confirmation_ref,
+      pnr: confirmation_ref,
+      supplier: "Vueling",
+      airline: "Vueling",
+      flight_number: `${match[5].toUpperCase()}${match[6]}`,
+      from: from?.iata || match[1],
+      to: to?.iata || match[3],
+      city_from: from?.city || match[1],
+      city_to: to?.city || match[3],
+      start_at: start,
+      end_at: end < start ? end : end,
+      cabin: null,
+      baggage: null,
+      terminal: null,
+      seat: null,
+    });
+  }
+  if (!flights.length) return null;
+  const bags = passengerBaggageFromConfirmation(text);
+  const travelers = bags.map((row) => {
+    const [first_name, ...rest] = row.nom.split(" ");
+    return { first_name, last_name: rest.join(" ") };
+  });
+  const destination =
+    flights.map((flight) => flight.city_to).find((city) => city && !/^paris$/i.test(city)) || flights[0]?.city_to || null;
+  return { confirmation_ref, flights, travelers, title: destination, destination, ticket_total: null };
 }
 
 export type ParsedHotel = {
@@ -1942,6 +2003,7 @@ export const INGEST_FAMILIES = [
   "toucan",
   "maeva",
   "transavia",
+  "vueling",
   "expedia_taap_car",
   "expedia_taap",
   "identity",
@@ -1967,6 +2029,9 @@ export function classifyIngestFamily(text: string, filename = ""): IngestFamily 
     /passagers/i.test(text)
   ) {
     return "transavia";
+  }
+  if (/vueling/i.test(text) && /\bVY\s*\d{2,4}\b/i.test(text) && /code de r[ée]servation|booking reference|c[oó]digo/i.test(text)) {
+    return "vueling";
   }
   if (/\bSIXT\b/i.test(text) && /Pickup on/i.test(text)) return "sixt";
   if (isExpediaTaapCar(text)) return "expedia_taap_car";
@@ -2015,7 +2080,7 @@ export function parserItemsComplete(
       (item) => flightItemComplete(item) && (isIata(item.details?.to) || Boolean(item.details?.city_to))
     );
   }
-  if (family === "transavia") {
+  if (family === "transavia" || family === "vueling") {
     return items.every(flightItemComplete) && travelers.some((row) => row.first_name || row.last_name);
   }
   if (
@@ -2482,6 +2547,14 @@ export function parsedItemsFromText(text: string, filename = ""): {
     destination = transavia.destination;
     status = "confirmed";
   }
+  const vueling = parseVuelingConfirmation(clean);
+  if (vueling && !items.length) {
+    for (const flight of vueling.flights) items.push(flightToItem(flight));
+    if (!travelers.length) travelers = vueling.travelers;
+    title = vueling.title;
+    destination = vueling.destination;
+    status = "confirmed";
+  }
   const amadeus = parseAmadeusFlights(clean);
   const amadeusPrice = amadeus.length ? moneyForAmadeus(clean, money) : null;
   for (const flight of amadeus) {
@@ -2624,6 +2697,21 @@ export function parsedItemsFromText(text: string, filename = ""): {
         ...(removedPassengers.length ? { removed_passengers: removedPassengers } : {}),
         ...(refund != null ? { refund_amount: refund } : {}),
       };
+    }
+  }
+  const confirmedBags = passengerBaggageFromConfirmation(clean);
+  if (confirmedBags.length) {
+    for (const item of items) {
+      if (item.kind !== "flight") continue;
+      const details = writeFlightBaggage({ ...(item.details || {}) }, { passengers: confirmedBags });
+      const resume = flightBaggageView(details)?.resume;
+      item.details = { ...details, ...(resume ? { baggage: resume } : {}) };
+    }
+    if (!travelers.length) {
+      travelers = confirmedBags.map((row) => {
+        const [first_name, ...rest] = row.nom.split(" ");
+        return { first_name, last_name: rest.join(" ") };
+      });
     }
   }
   return { items: mergeExtractItems(items), status, notes, travelers, title, destination };

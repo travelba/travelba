@@ -29,6 +29,7 @@ import {
   applyHotelBreakfastChoice,
   resolveHotelBreakfastStatus,
 } from "@/lib/crm/hotel-breakfast";
+import { FlightBaggageFields } from "@/components/crm/FlightBaggageFields";
 
 type ItemDraft = BookingExtract["items"][number];
 
@@ -411,9 +412,10 @@ export function IngestItemCard({
           <Field label="Classe">
             <Text value={d.cabin || ""} onChange={(v) => onChange(patchDetails(item, "cabin", v))} />
           </Field>
-          <Field label="Bagages">
-            <Text value={d.baggage || ""} onChange={(v) => onChange(patchDetails(item, "baggage", v))} />
-          </Field>
+          <FlightBaggageFields
+            details={(item.details || {}) as Record<string, unknown>}
+            onChange={(details) => onChange({ ...item, details: details as ItemDraft["details"] })}
+          />
         </div>
       ) : null}
 
@@ -649,6 +651,7 @@ export function IngestItemCard({
                               last_name: member.last_name,
                               ...(prior?.seat ? { seat: prior.seat } : {}),
                               ...(prior?.voiture ? { voiture: prior.voiture } : {}),
+                              ...(prior?.baggage ? { baggage: prior.baggage } : {}),
                             };
                           });
                         const details =

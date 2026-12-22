@@ -29,6 +29,7 @@ import {
   flightWatchBadge,
 } from "@/lib/crm/flight-watch";
 import { ticketTravelerFaces } from "@/lib/crm/document-passengers";
+import { FlightBaggageBlock } from "@/components/crm/FlightBaggageBlock";
 import { TravelerChips } from "@/components/crm/TravelerChips";
 import {
   documentsForItems,
@@ -200,7 +201,6 @@ function CardBody({
   const special = detailStr(item, "special_requests");
   const pickupNote = detailStr(item, "pickup_note");
   const transferOpened = item.kind === "transfer" ? transferOpenedLine(item) : "";
-  const baggage = detailStr(item, "baggage");
   const seat = detailStr(item, "seat");
   const terminal = item.kind === "flight" ? flightTerminal(item) : detailStr(item, "terminal");
   const gate = item.kind === "flight" ? flightGate(item) : "";
@@ -259,7 +259,9 @@ function CardBody({
           {cities ? <p>{cities}</p> : null}
           {iata ? <p>{iata}</p> : null}
           {cabin ? <p>Classe {cabin}</p> : null}
-          {baggage ? <p>Bagages {baggage}</p> : null}
+          {item.kind === "flight" ? (
+            <FlightBaggageBlock details={item.details} returnDetails={returnLeg?.details || null} />
+          ) : null}
           {seat ? <p>Siège {seat}</p> : null}
           {gate ? <p>Porte {gate}</p> : null}
           {terminal ? <p>Terminal {terminal}</p> : null}
@@ -438,6 +440,13 @@ function CardBody({
                 <p className="break-words text-xs leading-snug text-muted">{returnSchedule}</p>
               ) : null}
               {ticketTravelers.length ? <TravelerChips people={ticketTravelers} /> : null}
+              {item.kind === "flight" ? (
+                <FlightBaggageBlock
+                  compact
+                  details={item.details}
+                  returnDetails={returnLeg?.details || null}
+                />
+              ) : null}
               {item.kind === "flight" && (flightSchedule ? gate : terminal || gate) ? (
                 <p className="break-words text-xs font-semibold leading-snug text-[var(--admin-navy)]">
                   {placeLine(flightSchedule ? "" : terminal, gate)}

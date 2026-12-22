@@ -98,7 +98,8 @@ const PROMPT_FLIGHT = `Vol :
 - Terminal / siège seulement s’ils sont imprimés. « Heure limite d’enregistrement » n’est pas l’horaire du vol.
 - Carte fidélité : ne pas extraire.
 - « Scan for check-in. Not to be used as boarding pass » n’est PAS un hôtel.
-- Vol de nuit : start_at = décollage ; noter J+1 dans details.notes si l’arrivée est le lendemain.`;
+- Vol de nuit : start_at = décollage ; noter J+1 dans details.notes si l’arrivée est le lendemain.
+- Bagages inclus seulement s’ils sont imprimés. details.baggage = la phrase. passengers[].baggage = la franchise de ce passager (soute, cabine, sous le siège, poids, dimensions). Un bagage seulement proposé à l’achat n’est pas inclus. Rien d’imprimé = null.`;
 
 const PROMPT_HOTEL = `Hôtel :
 - UN item même s’il y a deux chambres / deux réf. : details.rooms = [{room, guests, confirmation_ref}, …]. Une ligne par chambre distincte, sans répéter le même libellé.
@@ -126,6 +127,13 @@ Transfert : details.pickup / dropoff. Si « 2 h 30 avant le vol » sans heure cl
 Train (rail) : comme un vol (n°, gares, horaires si écrits). E-billet SNCF, TGV ou Lyria : une carte par trajet, aller et retour séparés. details.passengers[].voiture et details.passengers[].seat pour chaque voyageur nommé. Une place non lue reste vide. La carte reste masquée.
 Voiture (SIXT / loueur) : kind=car. confirmation_ref = n° de réservation. start_at / end_at = prise et restitution. details.pickup / dropoff / vehicle. Pas de franchise, caution, TTC, protection.
 Bateau (cruise) : une carte pour la traversée, pas un jour par port.`;
+
+const PROMPT_VUELING = `Confirmation Vueling :
+- Aller et retour imprimés = DEUX items. confirmation_ref = code de réservation (6 caractères).
+- Paris (Orly) = ORY. Ibiza = IBZ.
+- Chaque passager a sa ligne de services. passengers[].baggage = uniquement les bagages de cette ligne (valise enregistrée, compartiment supérieur, sous le siège), avec le poids et les dimensions s’ils sont écrits.
+- Un total « 6 bagages enregistrés » ne remplace pas le détail par passager.
+- Le total payé est le prix fournisseur, jamais le prix de vente.`;
 
 const PROMPT_TRANSAVIA = `Confirmation Transavia :
 - Aller et retour imprimés = DEUX items. confirmation_ref = numéro de réservation (6 caractères).
@@ -156,10 +164,11 @@ const FAMILY_PROMPT: Record<IngestFamily, string> = {
   toucan: PROMPT_OTHER,
   maeva: `${PROMPT_HOTEL}\n${PROMPT_MAEVA}`,
   transavia: `${PROMPT_FLIGHT}\n${PROMPT_TRANSAVIA}`,
+  vueling: `${PROMPT_FLIGHT}\n${PROMPT_VUELING}`,
   expedia_taap_car: PROMPT_TAAP_CAR,
   expedia_taap: `${PROMPT_HOTEL}\nExpedia TAAP : recopier le voyageur imprimé sur le client et les voyageurs. Ne pas classer cancelled à cause d’une politique d’annulation.`,
   identity: "C’est une pièce d’identité. document_status=identity. Aucun item de réservation.",
-  unknown: `${PROMPT_FLIGHT}\n${PROMPT_HOTEL}\n${PROMPT_OTHER}\n${PROMPT_MAEVA}\n${PROMPT_TRANSAVIA}`,
+  unknown: `${PROMPT_FLIGHT}\n${PROMPT_HOTEL}\n${PROMPT_OTHER}\n${PROMPT_MAEVA}\n${PROMPT_TRANSAVIA}\n${PROMPT_VUELING}`,
 };
 
 type UserPart =
