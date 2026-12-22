@@ -15,7 +15,8 @@ import { applyHotelName, hotelNameMatches, matchCanonicalByName } from "./hotel-
 import { scopeCanonicalMemory } from "./destination-scope";
 import { searchExpediaCatalog } from "./expedia-search";
 import { littleEmperorsRatesEnabled, searchLittleEmperorsRates } from "./little-emperors-provider";
-import { chooseMatch, cityMatchKey, matchHotels, type MatchPlace } from "./matching";
+import { foldHotelLabel } from "@/lib/crm/hotel-catalog";
+import { chooseMatch, cityMatchKey, distanceKm, matchHotels, type MatchPlace } from "./matching";
 import { hotelCountryCode } from "./country";
 import { loadRatehawkCatalogFacts, lookupRatehawkHotelsByName } from "./ratehawk-catalog";
 import { leAgencySearchReservation } from "@/lib/crm/little-emperors-agency";
@@ -119,9 +120,8 @@ export type UnifiedRate = {
   jeton?: string | null;
   reservable?: boolean;
   reservationMotif?: string | null;
-  /** Statut du lien fournisseur. `proposed` : regroupé, encore à vérifier. */
+  /** Statut du lien fournisseur. Seul `confirmed` regroupe. */
   linkStatus?: "confirmed" | "proposed" | null;
-  /** Vrai quand ce tarif vient d’un lien `proposed`. */
   aVerifier?: boolean;
 };
 
@@ -132,11 +132,9 @@ export type UnifiedHotel = {
   rates: UnifiedRate[];
   /**
    * confirme : fiche canonique, tarifs regroupés.
-   * propose : au moins un tarif d’un lien encore à valider, regroupé sur la fiche.
-   * aucun : pas de candidat, ou lien rejeté.
+   * aucun : pas de candidat, lien proposed, ou lien rejeté.
    */
   lien: "confirme" | "propose" | "aucun";
-  /** Vrai quand un lien `proposed` est regroupé sur cette fiche. */
   aVerifier: boolean;
 };
 
@@ -415,7 +413,6 @@ export function toUnifiedRate(
 ): UnifiedRate {
   const code = (rate.currency || "EUR").trim().toUpperCase() || "EUR";
   const eur = code === "EUR" ? null : eurSortCents(rate.netCents, code, fx);
-  const proposed = link?.status === "proposed";
   return {
     source: rate.provider,
     providerHotelId: rate.providerHotelId,
@@ -438,8 +435,8 @@ export function toUnifiedRate(
     jeton: reservation?.jeton ?? null,
     reservable: reservation?.reservable ?? false,
     reservationMotif: reservation?.motif ?? null,
-    linkStatus: proposed ? "proposed" : link?.status === "confirmed" ? "confirmed" : null,
-    aVerifier: proposed,
+    linkStatus: link?.status === "confirmed" ? "confirmed" : null,
+    aVerifier: false,
   };
 }
 
@@ -447,17 +444,46 @@ type Group = {
   canonical: CanonicalRecord;
   rates: NormalizedRate[];
   lien: UnifiedHotel["lien"];
-  proposedKeys: Set<string>;
+  hotels: CatalogHotel[];
 };
 
-function rateHotelKey(rate: Pick<NormalizedRate, "provider" | "providerHotelId">) {
-  return `${rate.provider}|${rate.providerHotelId}`;
-}
-
 function mergeLien(current: UnifiedHotel["lien"], incoming: UnifiedHotel["lien"]): UnifiedHotel["lien"] {
-  if (current === "propose" || incoming === "propose") return "propose";
   if (current === "confirme" || incoming === "confirme") return "confirme";
   return incoming;
+}
+
+function namesAlmostSame(left: string, right: string) {
+  const a = foldHotelLabel(left);
+  const b = foldHotelLabel(right);
+  if (!a || !b) return false;
+  return a === b || a.includes(b) || b.includes(a);
+}
+
+function sameAddress(left?: string | null, right?: string | null) {
+  const a = foldHotelLabel(left || "");
+  const b = foldHotelLabel(right || "");
+  if (a.length < 8 || b.length < 8) return false;
+  return a === b || a.includes(b) || b.includes(a);
+}
+
+function gpsUnder(left: CatalogHotel, right: CatalogHotel, meters: number) {
+  if (left.latitude == null || left.longitude == null || right.latitude == null || right.longitude == null) return false;
+  const km = distanceKm({ lat: left.latitude, lng: left.longitude }, { lat: right.latitude, lng: right.longitude });
+  return km != null && km * 1000 < meters;
+}
+
+/** Doublon interne du même fournisseur : nom quasi identique, même adresse ou GPS < 25 m. */
+function internalProviderDuplicate(left: CatalogHotel, right: CatalogHotel) {
+  if (!namesAlmostSame(left.name, right.name)) return false;
+  return sameAddress(left.address, right.address) || gpsUnder(left, right, 25);
+}
+
+function canJoinCanonical(group: Group | undefined, hotel: CatalogHotel) {
+  if (!group) return true;
+  const same = group.hotels.filter((row) => row.supplier === hotel.supplier);
+  if (!same.length) return true;
+  if (same.some((row) => row.id === hotel.id)) return true;
+  return same.some((row) => internalProviderDuplicate(row, hotel));
 }
 
 /**
@@ -499,9 +525,9 @@ export function presentUnifiedHotels(
 
 /**
  * Regroupe les tarifs par fiche canonique.
- * Un lien confirmé, un lien proposed, ou un score sûr, réunit les fournisseurs.
- * Un lien proposed reste `proposed` en base : la fiche porte seulement l’indicateur à vérifier.
- * Un lien rejeté n’est pas recalculé et reste séparé.
+ * Seul un lien confirmé, ou un rapprochement auto-confirmé, réunit les fournisseurs.
+ * Un lien proposed ou rejeté reste séparé. Un second identifiant du même fournisseur
+ * ne rejoint la fiche que s’il s’agit d’un doublon interne.
  */
 export function groupRatesByCanonical(
   rates: NormalizedRate[],
@@ -536,6 +562,10 @@ export function groupRatesByCanonical(
     return { ...canonical, countryCode: country, address };
   }
 
+  function soloKey(hotel: CatalogHotel) {
+    return `seul:${hotel.supplier}:${hotel.id}`;
+  }
+
   function push(
     key: string,
     canonical: CanonicalRecord,
@@ -545,36 +575,25 @@ export function groupRatesByCanonical(
   ) {
     const shown = fillCanonical(canonical, hotel);
     const group = groups.get(key);
+    if (group && !canJoinCanonical(group, hotel)) {
+      push(soloKey(hotel), soloCanonical(hotel), bucketRates, "aucun", hotel);
+      return;
+    }
     if (group) {
       group.rates.push(...bucketRates);
       group.canonical = fillCanonical(group.canonical, hotel);
       group.lien = mergeLien(group.lien, lien);
-      if (lien === "propose") {
-        for (const rate of bucketRates) group.proposedKeys.add(rateHotelKey(rate));
-      }
+      group.hotels.push(hotel);
       return;
     }
-    const proposedKeys = new Set<string>();
-    if (lien === "propose") {
-      for (const rate of bucketRates) proposedKeys.add(rateHotelKey(rate));
-    }
-    groups.set(key, { canonical: shown, rates: [...bucketRates], lien, proposedKeys });
+    groups.set(key, { canonical: shown, rates: [...bucketRates], lien, hotels: [hotel] });
   }
 
   for (const bucket of ordered) {
     const hotel = bucket.facts;
     const prev = memory.links.find((link) => link.provider === hotel.supplier && link.providerHotelId === hotel.id);
-    if (prev?.status === "rejected") {
-      push(`seul:${hotel.supplier}:${hotel.id}`, soloCanonical(hotel), bucket.rates, "aucun", hotel);
-      continue;
-    }
-    if (prev?.status === "proposed") {
-      const canonical = memory.canonicals.find((row) => row.id === prev.canonicalId);
-      if (canonical) {
-        push(canonical.id, canonical, bucket.rates, "propose", hotel);
-        continue;
-      }
-      push(`seul:${hotel.supplier}:${hotel.id}`, soloCanonical(hotel), bucket.rates, "propose", hotel);
+    if (prev?.status === "rejected" || prev?.status === "proposed") {
+      push(soloKey(hotel), soloCanonical(hotel), bucket.rates, "aucun", hotel);
       continue;
     }
     if (prev?.status === "confirmed") {
@@ -590,29 +609,25 @@ export function groupRatesByCanonical(
       ...matchHotels(placeOfHotel(hotel), placeOfCanonical(canonical)),
     }));
     const best = chooseMatch(scored);
-    if (best && best.status === "confirmed") {
+    if (best && best.status === "confirmed" && canJoinCanonical(groups.get(best.canonical.id), hotel)) {
       const link = linkFor(best.canonical.id, hotel, best.score, best.method, "confirmed");
       memory = { ...memory, links: [...memory.links, link] };
       confirmedLinks.push(link);
       push(best.canonical.id, best.canonical, bucket.rates, "confirme", hotel);
       continue;
     }
-    if (best && best.status === "proposed") {
-      const link = linkFor(best.canonical.id, hotel, best.score, best.method, "proposed");
-      memory = { ...memory, links: [...memory.links, link] };
-      proposedLinks.push(link);
-      push(best.canonical.id, best.canonical, bucket.rates, "propose", hotel);
-      continue;
-    }
 
     const resolved = resolveCanonical(hotel.supplier, hotel.id, memory, hotel);
     memory = resolved.memory;
     if (!resolved.resolution.ok) {
-      push(`seul:${hotel.supplier}:${hotel.id}`, soloCanonical(hotel), bucket.rates, "aucun", hotel);
+      push(soloKey(hotel), soloCanonical(hotel), bucket.rates, "aucun", hotel);
       continue;
     }
-    const resolvedLien = resolved.resolution.link.status === "proposed" ? "propose" : "confirme";
-    push(resolved.resolution.canonical.id, resolved.resolution.canonical, bucket.rates, resolvedLien, hotel);
+    if (resolved.resolution.link.status !== "confirmed") {
+      push(soloKey(hotel), soloCanonical(hotel), bucket.rates, "aucun", hotel);
+      continue;
+    }
+    push(resolved.resolution.canonical.id, resolved.resolution.canonical, bucket.rates, "confirme", hotel);
   }
 
   const hotels: UnifiedHotel[] = [...groups.values()].map((group) => {
@@ -622,11 +637,11 @@ export function groupRatesByCanonical(
       providers: PROVIDER_ORDER.filter((id) => sorted.some((rate) => rate.provider === id)),
       rates: sorted.map((rate) =>
         toUnifiedRate(rate, fx, reservationOf?.(rate), {
-          status: group.proposedKeys.has(rateHotelKey(rate)) ? "proposed" : group.lien === "confirme" ? "confirmed" : null,
+          status: group.lien === "confirme" ? "confirmed" : null,
         })
       ),
       lien: group.lien,
-      aVerifier: group.lien === "propose",
+      aVerifier: false,
     };
   });
   hotels.sort((a, b) => compareHotels(a, b));
@@ -1108,13 +1123,13 @@ export async function searchUnifiedHotels(input: UnifiedHotelSearchInput, deps: 
   }
   const grouped = groupRatesByCanonical(rates, memory, fx, reservationOf);
   const hotels = presentUnifiedHotels(grouped.hotels, query, memory.canonicals);
-  const remembered = [...grouped.confirmedLinks, ...grouped.proposedLinks].filter(supplierLinkCanBeStored);
+  const remembered = grouped.confirmedLinks.filter(supplierLinkCanBeStored);
   let consignation: string | null = null;
   if (remembered.length && deps.persist) {
     try {
       await deps.persist(remembered);
     } catch {
-      consignation = "Le lien à vérifier n’a pas été enregistré.";
+      consignation = "Le lien confirmé n’a pas été enregistré.";
     }
   }
 

@@ -17,7 +17,6 @@ import {
   formatComparedNet,
   providerLabel,
   providerStatusLabel,
-  reviewBadge,
   searchRequestFromForm,
   type SearchRoomDraft,
 } from "@/lib/crm/hotel-providers/desk-view";
@@ -598,7 +597,6 @@ function SearchResults({ result, hotels, checkIn, checkOut }: { result: SearchRe
       <ul className="space-y-3">
         {hotels.map((hotel) => {
           const best = hotel.rates[0];
-          const badge = reviewBadge(hotel.aVerifier ? "propose" : hotel.lien);
           const place = hotelPlace(hotel);
           return (
             <li key={hotel.canonical.id} className="rounded-2xl border border-[var(--border)] bg-white p-4">
@@ -612,11 +610,6 @@ function SearchResults({ result, hotels, checkIn, checkOut }: { result: SearchRe
                         {providerLabel(provider)}
                       </StatusChip>
                     ))}
-                    {badge ? (
-                      <Link href="/admin/reglages/liens-hotels?onglet=fiches">
-                        <StatusChip tone="gold">{badge}</StatusChip>
-                      </Link>
-                    ) : null}
                   </div>
                 </div>
                 {best ? (
@@ -648,9 +641,6 @@ function SearchResults({ result, hotels, checkIn, checkOut }: { result: SearchRe
                         <tr key={`${rate.source}-${rate.providerHotelId}-${index}`} className="border-t border-[var(--border)] align-top">
                           <td className="py-2 pr-3">
                             {providerLabel(rate.source)}
-                            {rate.aVerifier || rate.linkStatus === "proposed" ? (
-                              <span className="mt-1 block text-xs text-[var(--admin-navy)]">Lien à vérifier</span>
-                            ) : null}
                           </td>
                           <td className="py-2 pr-3">
                             {rate.roomName}

@@ -22,9 +22,10 @@ const METHOD_LABEL: Record<string, string> = {
   import: "Import",
 };
 
-/** Badge quand le lien est encore à valider. */
-export function reviewBadge(lien: string) {
-  return lien === "propose" ? "Lien à vérifier" : null;
+/** L’écran de recherche n’affiche plus de badge de revue : les liens douteux restent séparés. */
+export function reviewBadge(lien?: string | null) {
+  void lien;
+  return null;
 }
 
 export function providerLabel(provider: string) {

@@ -115,28 +115,36 @@ test("Auto C : Bulgari / Bvlgari à moins de 100 m", () => {
   assert.equal(rows[0]?.status, "confirmed");
 });
 
-test("résidence contre hôtel reste en proposed", () => {
+test("résidence contre hôtel est refusée", () => {
   const rows = decide(
     [hotel({ supplier: "little_emperors", id: "5", name: "One&Only Royal Mirage", city: "Dubai", latitude: 25.09, longitude: 55.15 })],
     [hotel({ supplier: "ratehawk", id: "94", name: "Residence & Spa at One&Only Royal Mirage", city: "Dubai", latitude: 25.0901, longitude: 55.1501 })]
   );
-  assert.equal(rows[0]?.status, "proposed");
-  assert.equal(rows[0]?.category, "proposed_residence");
+  assert.equal(rows[0]?.status, "none");
+  assert.equal(rows[0]?.ratehawkId, null);
 });
 
-test("inclusion seule Airport / Courtyard reste en proposed", () => {
+test("inclusion seule Airport / Courtyard est refusée", () => {
   const airport = decide(
     [hotel({ supplier: "little_emperors", id: "6", name: "Hyatt Regency San Francisco", city: "San Francisco", latitude: 37.787, longitude: -122.41 })],
     [hotel({ supplier: "ratehawk", id: "95", name: "Hyatt Regency San Francisco Airport", city: "San Francisco", latitude: 37.7871, longitude: -122.4101 })]
   );
-  assert.equal(airport[0]?.status, "proposed");
-  assert.equal(airport[0]?.category, "proposed_inclusion");
+  assert.equal(airport[0]?.status, "none");
+  assert.equal(airport[0]?.ratehawkId, null);
 
   const courtyard = decide(
     [hotel({ supplier: "little_emperors", id: "7", name: "Waldorf Astoria Beijing", city: "Beijing", latitude: 39.91, longitude: 116.41 })],
     [hotel({ supplier: "ratehawk", id: "96", name: "Waldorf Astoria Hutong Courtyard", city: "Beijing", latitude: 39.9101, longitude: 116.4101 })]
   );
-  assert.equal(courtyard[0]?.status, "proposed");
+  assert.equal(courtyard[0]?.status, "none");
+});
+
+test("Grand Hotel Mercure Biedermeier Wien ne rejoint jamais Grand Hotel Wien", () => {
+  const rows = decide(
+    [hotel({ supplier: "little_emperors", id: "v1", name: "Grand Hotel Mercure Biedermeier Wien", city: "Vienna", latitude: null, longitude: null })],
+    [hotel({ supplier: "ratehawk", id: "v2", name: "Grand Hotel Wien", city: "Vienna", latitude: 48.2, longitude: 16.37 })]
+  );
+  assert.equal(rows[0]?.status, "none");
 });
 
 test("doublon RateHawk ambigu reste en proposed", () => {
