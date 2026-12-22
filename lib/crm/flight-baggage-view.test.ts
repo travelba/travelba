@@ -76,9 +76,12 @@ test("la carte vol client montre le total et le détail par passager", () => {
   assert.match(html, /3 valises en soute \(20 kg\)/);
   assert.match(html, /1 bagage cabine \(10 kg\)/);
   assert.match(html, /5 sacs sous le siège/);
-  assert.match(html, /Bagages inclus/);
+  assert.match(html, /Bagages/);
   assert.match(html, /Alex Martin/);
   assert.match(html, /Adam Martin/);
+  assert.match(html, /Non inclus/);
+  assert.match(html, /Inclus · 20 kg/);
+  assert.match(html, /Inclus · 10 kg/);
   assert.doesNotMatch(html, /0 bagage/);
 });
 
@@ -90,7 +93,7 @@ test("une carte vol sans bagage n’invente aucune franchise", () => {
       items: [flight({ airline: "Vueling", flight_number: "VY3563", from: "ORY", to: "IBZ", city_from: "Paris", city_to: "Ibiza" })],
     })
   );
-  assert.doesNotMatch(html, /Bagages inclus/);
-  assert.doesNotMatch(html, /0 bagage/);
   assert.doesNotMatch(html, /data-bagages/);
+  assert.doesNotMatch(html, /0 bagage/);
+  assert.doesNotMatch(html, /Non inclus/);
 });
