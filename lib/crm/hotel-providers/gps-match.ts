@@ -635,16 +635,26 @@ export function matchLittleEmperorsToRatehawk(
   });
 }
 
-/** N’écrit jamais par-dessus un lien confirmed, rejected ou manuel. */
+/**
+ * N’écrit jamais par-dessus un lien RateHawk confirmed, rejected ou manuel.
+ * Le lien Little Emperors d’import (confirmed) ne verrouille pas l’écriture RateHawk.
+ */
 export function planGpsLinkWrites(decisions: GpsMatchDecision[], existing: ExistingSupplierLink[]) {
   const existingByHotel = new Map(existing.map((row) => [linkKey(row.provider, row.providerHotelId), row]));
+  const canonicalByLe = new Map<string, string>();
+  const lockedRatehawkCanonicals = new Set<string>();
+  for (const row of existing) {
+    if (row.provider === "little_emperors") canonicalByLe.set(row.providerHotelId, row.canonicalId);
+    if (row.provider === "ratehawk" && lockedLink(row)) lockedRatehawkCanonicals.add(row.canonicalId);
+  }
   const writes: GpsLinkWrite[] = [];
   let skippedLocked = 0;
   for (const decision of decisions) {
     if (!decision.ratehawkId || (decision.status !== "confirmed" && decision.status !== "proposed")) continue;
     const current = existingByHotel.get(linkKey("ratehawk", decision.ratehawkId));
-    const leLink = existingByHotel.get(linkKey("little_emperors", decision.littleEmperorsId));
-    if (lockedLink(current) || lockedLink(leLink)) {
+    const canonicalId = canonicalByLe.get(decision.littleEmperorsId);
+    const canonicalLocked = Boolean(canonicalId && lockedRatehawkCanonicals.has(canonicalId));
+    if (lockedLink(current) || canonicalLocked) {
       skippedLocked += 1;
       continue;
     }

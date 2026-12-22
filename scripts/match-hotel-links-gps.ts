@@ -1,7 +1,8 @@
 /**
  * Rapproche Little Emperors et RateHawk par GPS (500 m), sans regrouper par ville.
  * À blanc par défaut. N’écrit que dans crm_hotels_canonical et crm_hotel_supplier_links
- * si --apply est passé. N’écrase jamais un lien confirmed, rejected ou manuel.
+ * si --apply est passé. N’écrase jamais un lien RateHawk confirmed, rejected ou manuel.
+ * Le lien Little Emperors d’import ne verrouille pas l’écriture RateHawk.
  * N’appelle aucun fournisseur, ne réserve rien, ne touche pas l’espace client.
  *
  *   npx tsx scripts/match-hotel-links-gps.ts
@@ -27,7 +28,7 @@ type Row = Record<string, unknown>;
 type Result = Promise<{ data: Row[] | null; error: { message: string } | null }>;
 
 type Query = {
-  order(column: string): Query;
+  order(column: string, options?: { ascending?: boolean }): Query;
   range(from: number, to: number): Result;
   limit(count: number): Result;
   gt(column: string, value: number): Query;
@@ -64,7 +65,7 @@ function admin(): Db {
 async function loadPages(db: Db, table: string, columns: string, orderBy: string) {
   const rows: Row[] = [];
   for (let from = 0; from < 400_000; from += PAGE) {
-    const { data, error } = await db.from(table).select(columns).order(orderBy).range(from, from + PAGE - 1);
+    const { data, error } = await db.from(table).select(columns).order(orderBy, { ascending: true }).range(from, from + PAGE - 1);
     if (error) throw new Error(error.message);
     const page = data || [];
     rows.push(...page);
@@ -95,7 +96,7 @@ async function loadRatehawk(db: Db): Promise<GpsMatchHotel[]> {
   const hotels: GpsMatchHotel[] = [];
   let lastHid = 0;
   for (;;) {
-    const { data, error } = await db.from("crm_ratehawk_hotels").select(columns).gt("hid", lastHid).order("hid").limit(PAGE);
+    const { data, error } = await db.from("crm_ratehawk_hotels").select(columns).gt("hid", lastHid).order("hid", { ascending: true }).limit(PAGE);
     if (error) throw new Error(error.message);
     const page = data || [];
     for (const row of page) {
@@ -115,12 +116,18 @@ async function loadRatehawk(db: Db): Promise<GpsMatchHotel[]> {
 }
 
 async function loadLinks(db: Db): Promise<ExistingSupplierLink[]> {
-  const rows = await loadPages(
-    db,
-    "crm_hotel_supplier_links",
-    "canonical_id, provider, provider_hotel_id, status, method",
-    "created_at"
-  );
+  const rows: Row[] = [];
+  for (let from = 0; from < 400_000; from += PAGE) {
+    const { data, error } = await db
+      .from("crm_hotel_supplier_links")
+      .select("canonical_id, provider, provider_hotel_id, status, method")
+      .order("id", { ascending: true })
+      .range(from, from + PAGE - 1);
+    if (error) throw new Error(error.message);
+    const page = data || [];
+    rows.push(...page);
+    if (page.length < PAGE) break;
+  }
   return rows.map((row) => ({
     provider: String(row.provider),
     providerHotelId: String(row.provider_hotel_id),
@@ -226,6 +233,13 @@ async function main() {
     if (rhExisting && (rhExisting.status === "confirmed" || rhExisting.status === "rejected" || rhExisting.method === "manual")) {
       continue;
     }
+    const canonicalHasLockedRatehawk = existing.some(
+      (row) =>
+        row.provider === "ratehawk" &&
+        row.canonicalId === canonicalId &&
+        (row.status === "confirmed" || row.status === "rejected" || row.method === "manual")
+    );
+    if (canonicalHasLockedRatehawk) continue;
     const payload = {
       canonical_id: canonicalId,
       provider: "ratehawk",
