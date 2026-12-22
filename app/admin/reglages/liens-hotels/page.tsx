@@ -1,10 +1,12 @@
 import { notFound, redirect } from "next/navigation";
 import { HotelLinkReview, type HotelLinkReviewRow } from "@/components/admin/HotelLinkReview";
 import { HotelSupplierReview } from "@/components/admin/HotelSupplierReview";
+import { Pagination } from "@/components/admin/Pagination";
 import { TabLinks } from "@/components/admin/TabLinks";
 import { requireStaffPage } from "@/lib/crm/auth";
 import { restrictedRoleHome } from "@/lib/crm/session";
 import { listProposedReviews } from "@/lib/crm/hotel-providers/review-store";
+import { parseProposedReviewQuery } from "@/lib/crm/hotel-providers/review-page";
 import { unifiedHotelSearchEnabled } from "@/lib/crm/hotel-providers/unified-search";
 import { createServiceClient } from "@/lib/supabase/admin";
 
@@ -49,12 +51,13 @@ function supplierLabel(supplier: string) {
 export default async function HotelCorrespondencePage({
   searchParams,
 }: {
-  searchParams: Promise<{ onglet?: string }>;
+  searchParams: Promise<{ onglet?: string; page?: string; ville?: string; confiance?: string }>;
 }) {
   const { staff } = await requireStaffPage();
   const home = restrictedRoleHome(staff.role);
   if (home) redirect(home);
-  const { onglet } = await searchParams;
+  const params = await searchParams;
+  const { onglet } = params;
   const unified = unifiedHotelSearchEnabled();
   const tab = onglet === "liens" || onglet === "fiches" ? onglet : unified ? "fiches" : "liens";
   if (tab === "fiches" && !unified) notFound();
@@ -68,19 +71,65 @@ export default async function HotelCorrespondencePage({
           : "Le même établissement chez deux fournisseurs. Confirmer relie les fiches. Refuser les laisse séparées. Les chambres restent chacune chez leur fournisseur, avec leur nom."}
       </p>
       <TabLinks tabs={TABS} active={tab} ariaLabel="Correspondances hôtels" />
-      {tab === "fiches" ? <CanonicalReviews /> : <SupplierLinks admin={staff.role === "admin"} />}
+      {tab === "fiches" ? <CanonicalReviews params={params} /> : <SupplierLinks admin={staff.role === "admin"} />}
     </div>
   );
 }
 
-async function CanonicalReviews() {
-  const listed = await listProposedReviews();
-  return listed.ok ? (
-    <div className="mt-4">
+function reviewHref(page: number, ville: string, confiance: string) {
+  const query = new URLSearchParams({ onglet: "fiches" });
+  if (page > 1) query.set("page", String(page));
+  if (ville) query.set("ville", ville);
+  if (confiance) query.set("confiance", confiance);
+  return `/admin/reglages/liens-hotels?${query.toString()}`;
+}
+
+async function CanonicalReviews({
+  params,
+}: {
+  params: { page?: string; ville?: string; confiance?: string };
+}) {
+  const query = parseProposedReviewQuery(params);
+  const listed = await listProposedReviews(params);
+  if (!listed.ok) return <p className="mt-6 text-sm text-[var(--admin-navy)]">{listed.message}</p>;
+  return (
+    <div className="mt-4 space-y-4">
+      <form method="get" className="flex flex-wrap items-end gap-3">
+        <input type="hidden" name="onglet" value="fiches" />
+        <label className="text-sm text-[var(--admin-navy)]">
+          Ville
+          <input
+            name="ville"
+            defaultValue={query.city}
+            className="mt-1 block rounded-xl border border-[var(--border)] bg-white px-3 py-2 text-sm"
+          />
+        </label>
+        <label className="text-sm text-[var(--admin-navy)]">
+          Confiance minimale
+          <input
+            name="confiance"
+            defaultValue={params.confiance || ""}
+            placeholder="ex. 70"
+            className="mt-1 block rounded-xl border border-[var(--border)] bg-white px-3 py-2 text-sm"
+          />
+        </label>
+        <button type="submit" className="rounded-full bg-[var(--admin-navy)] px-4 py-2 text-sm font-semibold text-white">
+          Filtrer
+        </button>
+      </form>
+      <p className="text-sm text-muted">
+        {listed.total} rapprochement{listed.total > 1 ? "s" : ""} à valider
+        {listed.remaining ? ` · ${listed.remaining} encore après cette page` : ""}.
+      </p>
       <HotelSupplierReview rows={listed.rows} />
+      <Pagination
+        page={listed.page}
+        total={listed.total}
+        pageSize={listed.pageSize}
+        hrefFor={(page) => reviewHref(page, query.city, params.confiance || "")}
+        label="rapprochements"
+      />
     </div>
-  ) : (
-    <p className="mt-6 text-sm text-[var(--admin-navy)]">{listed.message}</p>
   );
 }
 

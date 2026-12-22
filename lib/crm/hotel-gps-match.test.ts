@@ -1,0 +1,198 @@
+import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
+import test from "node:test";
+import {
+  gpsNameScore,
+  matchLittleEmperorsToRatehawk,
+  normalizeGpsHotelName,
+  planGpsLinkWrites,
+  type ExistingSupplierLink,
+  type GpsMatchHotel,
+} from "./hotel-providers/gps-match";
+import { paginateProposedReviews, parseProposedReviewQuery, reviewCityMatches } from "./hotel-providers/review-page";
+
+const root = process.cwd();
+
+function hotel(
+  partial: Partial<GpsMatchHotel> & Pick<GpsMatchHotel, "supplier" | "id" | "name">
+): GpsMatchHotel {
+  return {
+    city: "Paris",
+    latitude: 48.868,
+    longitude: 2.329,
+    ...partial,
+  };
+}
+
+function decide(little: GpsMatchHotel[], ratehawk: GpsMatchHotel[], existing: ExistingSupplierLink[] = []) {
+  return matchLittleEmperorsToRatehawk(little, ratehawk, existing);
+}
+
+test("normalisation : suffixes de collection, ville, enseignes, garde-fou nom vidé", () => {
+  assert.equal(normalizeGpsHotelName("Hotel Plaza Athénée, Dorchester Collection", "Paris"), "plaza athenee");
+  assert.equal(normalizeGpsHotelName("Le Bristol Paris, Oetker Hotels", "Paris"), "bristol");
+  assert.equal(normalizeGpsHotelName("Hotel Café Royal (Newly Renovated)", "London"), "cafe royal");
+  assert.equal(normalizeGpsHotelName("The Ritz-Carlton Milan", "Milan"), "ritz carlton");
+  assert.equal(normalizeGpsHotelName("Four Seasons Hotel Milano", "Milano"), "four seasons");
+  assert.equal(normalizeGpsHotelName("W Barcelona", "Barcelona"), "w");
+  assert.equal(normalizeGpsHotelName("W Barcelone", "Barcelone"), "w");
+  assert.equal(normalizeGpsHotelName("Hotel Barcelona", "Barcelona"), "barcelona");
+  assert.equal(normalizeGpsHotelName("Mandarin Oriental Hyde Park", "London"), "mandarin oriental hyde park");
+  assert.ok(normalizeGpsHotelName("Hilton Rome", "Rome").includes("hilton"));
+  assert.ok(normalizeGpsHotelName("Hyatt Regency London", "Londres").includes("hyatt"));
+});
+
+test("Bulgari et Bvlgari sont proches lettre à lettre", () => {
+  const left = normalizeGpsHotelName("Bulgari Hotel Milano", "Milano");
+  const right = normalizeGpsHotelName("Bvlgari Hotel Milan", "Milan");
+  assert.ok(gpsNameScore(left, right) >= 0.85);
+});
+
+test("Auto A : nom identique à 150 m, villes Barcelone / Barcelona", () => {
+  const rows = decide(
+    [hotel({ supplier: "little_emperors", id: "1", name: "W Barcelona", city: "Barcelona", latitude: 41.368, longitude: 2.19 })],
+    [hotel({ supplier: "ratehawk", id: "90", name: "W Barcelone", city: "Barcelone", latitude: 41.3681, longitude: 2.1901 })]
+  );
+  assert.equal(rows[0]?.category, "auto_A");
+  assert.equal(rows[0]?.status, "confirmed");
+});
+
+test("Auto A : Four Seasons Milan / Milano", () => {
+  const rows = decide(
+    [hotel({ supplier: "little_emperors", id: "2", name: "Four Seasons Hotel Milano", city: "Milano", latitude: 45.466, longitude: 9.191 })],
+    [hotel({ supplier: "ratehawk", id: "91", name: "Four Seasons Milan", city: "Milan", latitude: 45.4661, longitude: 9.1911 })]
+  );
+  assert.equal(rows[0]?.category, "auto_A");
+  assert.equal(rows[0]?.status, "confirmed");
+});
+
+test("Auto B : nom identique entre 150 m et 300 m", () => {
+  const rows = decide(
+    [hotel({ supplier: "little_emperors", id: "3", name: "Hotel de Crillon", city: "Paris", latitude: 48.8679, longitude: 2.3214 })],
+    [hotel({ supplier: "ratehawk", id: "92", name: "Hôtel de Crillon", city: "Paris", latitude: 48.8696, longitude: 2.3214 })]
+  );
+  assert.equal(rows[0]?.category, "auto_B");
+  assert.equal(rows[0]?.status, "confirmed");
+  assert.ok((rows[0]?.distanceMeters || 0) > 150);
+  assert.ok((rows[0]?.distanceMeters || 0) <= 300);
+});
+
+test("Auto C : Bulgari / Bvlgari à moins de 100 m", () => {
+  const rows = decide(
+    [hotel({ supplier: "little_emperors", id: "4", name: "Bulgari Hotel Milano", city: "Milano", latitude: 45.4668, longitude: 9.1912 })],
+    [hotel({ supplier: "ratehawk", id: "93", name: "Bvlgari Hotel Milan", city: "Milan", latitude: 45.46685, longitude: 9.19125 })]
+  );
+  assert.equal(rows[0]?.category, "auto_C");
+  assert.equal(rows[0]?.status, "confirmed");
+});
+
+test("résidence contre hôtel reste en proposed", () => {
+  const rows = decide(
+    [hotel({ supplier: "little_emperors", id: "5", name: "One&Only Royal Mirage", city: "Dubai", latitude: 25.09, longitude: 55.15 })],
+    [hotel({ supplier: "ratehawk", id: "94", name: "Residence & Spa at One&Only Royal Mirage", city: "Dubai", latitude: 25.0901, longitude: 55.1501 })]
+  );
+  assert.equal(rows[0]?.status, "proposed");
+  assert.equal(rows[0]?.category, "proposed_residence");
+});
+
+test("inclusion seule Airport / Courtyard reste en proposed", () => {
+  const airport = decide(
+    [hotel({ supplier: "little_emperors", id: "6", name: "Hyatt Regency San Francisco", city: "San Francisco", latitude: 37.787, longitude: -122.41 })],
+    [hotel({ supplier: "ratehawk", id: "95", name: "Hyatt Regency San Francisco Airport", city: "San Francisco", latitude: 37.7871, longitude: -122.4101 })]
+  );
+  assert.equal(airport[0]?.status, "proposed");
+  assert.equal(airport[0]?.category, "proposed_inclusion");
+
+  const courtyard = decide(
+    [hotel({ supplier: "little_emperors", id: "7", name: "Waldorf Astoria Beijing", city: "Beijing", latitude: 39.91, longitude: 116.41 })],
+    [hotel({ supplier: "ratehawk", id: "96", name: "Waldorf Astoria Hutong Courtyard", city: "Beijing", latitude: 39.9101, longitude: 116.4101 })]
+  );
+  assert.equal(courtyard[0]?.status, "proposed");
+});
+
+test("doublon RateHawk ambigu reste en proposed", () => {
+  const rows = decide(
+    [hotel({ supplier: "little_emperors", id: "8", name: "Ritz Paris", city: "Paris", latitude: 48.868, longitude: 2.329 })],
+    [
+      hotel({ supplier: "ratehawk", id: "97", name: "Ritz Paris", city: "Paris", latitude: 48.86805, longitude: 2.32905 }),
+      hotel({ supplier: "ratehawk", id: "98", name: "Ritz Paris", city: "Paris", latitude: 48.8681, longitude: 2.3291 }),
+    ]
+  );
+  assert.equal(rows[0]?.status, "proposed");
+  assert.equal(rows[0]?.category, "proposed_ambiguity");
+});
+
+test("hid réclamé par deux hôtels Little Emperors reste en proposed", () => {
+  const rows = decide(
+    [
+      hotel({ supplier: "little_emperors", id: "9", name: "Hotel Lutetia", city: "Paris", latitude: 48.851, longitude: 2.327 }),
+      hotel({ supplier: "little_emperors", id: "10", name: "Hotel Lutetia Paris", city: "Paris", latitude: 48.85105, longitude: 2.32705 }),
+    ],
+    [hotel({ supplier: "ratehawk", id: "99", name: "Lutetia Paris", city: "Paris", latitude: 48.85102, longitude: 2.32702 })]
+  );
+  assert.equal(rows.length, 2);
+  assert.ok(rows.every((row) => row.status === "proposed"));
+  assert.ok(rows.every((row) => row.category === "proposed_uniqueness"));
+});
+
+test("hôtel Little Emperors sans GPS n’est jamais confirmé", () => {
+  const rows = decide(
+    [hotel({ supplier: "little_emperors", id: "11", name: "Hotel de Crillon", city: "Paris", latitude: null, longitude: null })],
+    [hotel({ supplier: "ratehawk", id: "100", name: "Hôtel de Crillon", city: "Paris", latitude: 48.8679, longitude: 2.3214 })]
+  );
+  assert.notEqual(rows[0]?.status, "confirmed");
+  assert.ok(rows[0]?.category === "proposed_no_gps" || rows[0]?.category === "no_gps");
+});
+
+test("un lien confirmed, rejected ou manuel n’est pas réécrit", () => {
+  const decisions = decide(
+    [hotel({ supplier: "little_emperors", id: "12", name: "Hotel de Crillon", city: "Paris", latitude: 48.8679, longitude: 2.3214 })],
+    [hotel({ supplier: "ratehawk", id: "101", name: "Hôtel de Crillon", city: "Paris", latitude: 48.868, longitude: 2.3215 })]
+  );
+  for (const status of ["confirmed", "rejected"] as const) {
+    const plan = planGpsLinkWrites(decisions, [
+      { provider: "ratehawk", providerHotelId: "101", canonicalId: "canon-1", status, method: "geo_name" },
+    ]);
+    assert.equal(plan.writes.length, 0);
+    assert.equal(plan.skippedLocked, 1);
+  }
+  const manual = planGpsLinkWrites(decisions, [
+    { provider: "ratehawk", providerHotelId: "101", canonicalId: "canon-1", status: "proposed", method: "manual" },
+  ]);
+  assert.equal(manual.writes.length, 0);
+  assert.equal(manual.skippedLocked, 1);
+});
+
+test("pagination de la revue : 588 lignes ne sont plus coupées à 80", () => {
+  const rows = Array.from({ length: 588 }, (_, index) => ({ id: String(index + 1) }));
+  const first = paginateProposedReviews(rows, parseProposedReviewQuery({ page: "1" }));
+  assert.equal(first.pageSize, 50);
+  assert.equal(first.rows.length, 50);
+  assert.equal(first.total, 588);
+  assert.equal(first.remaining, 538);
+  const last = paginateProposedReviews(rows, parseProposedReviewQuery({ page: "12" }));
+  assert.equal(last.rows.length, 38);
+  assert.equal(last.remaining, 0);
+  assert.equal(reviewCityMatches("Barcelone", ["Barcelona"]), true);
+  const store = readFileSync(join(root, "lib/crm/hotel-providers/review-store.ts"), "utf8");
+  assert.equal(store.includes(".limit(80)"), false);
+  assert.match(store, /paginateProposedReviews/);
+  assert.match(store, /remaining/);
+  const page = readFileSync(join(root, "app/admin/reglages/liens-hotels/page.tsx"), "utf8");
+  assert.match(page, /Pagination/);
+  assert.match(page, /ville/);
+});
+
+test("le script GPS est à blanc par défaut et n’entre pas dans le parcours client", () => {
+  const job = readFileSync(join(root, "scripts/match-hotel-links-gps.ts"), "utf8");
+  assert.match(job, /--apply/);
+  assert.match(job, /dry-run/);
+  assert.match(job, /crm_hotel_supplier_links/);
+  assert.equal(job.includes("process.argv.includes(\"--apply\")"), true);
+  assert.equal(job.includes("mon-compte"), false);
+  assert.equal(job.includes("app/api/client"), false);
+  const clientSearch = readFileSync(join(root, "app/api/client/hotels/search/route.ts"), "utf8");
+  assert.equal(clientSearch.includes("gps-match"), false);
+  assert.equal(clientSearch.includes("match-hotel-links-gps"), false);
+});
