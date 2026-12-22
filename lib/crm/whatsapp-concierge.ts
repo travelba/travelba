@@ -28,6 +28,7 @@ import { unsplashKeywordMatch } from "./covers";
 import { countryName } from "./countries";
 import { greetingGivenName } from "./identity";
 import { shownClientNote } from "./public-booking";
+import { flightBaggageView } from "./flight-baggage";
 import { formatDateFr, formatMoney } from "./money";
 import { siteConfig } from "../site";
 import {
@@ -47,7 +48,7 @@ import { clientVisaStepCopy, clientVisaStepNote, type ClientVisaStep } from "./v
 import { authorizationDisplayName } from "./visa-fr";
 import { stayCoverUrl, whatsappTypeImageUrl, type WhatsappImageKind } from "./concierge-notices";
 import { packBubbles, conciergeOpening, type BubbleHistory } from "../concierge/bubbles";
-import { CONCIERGE_SIGNATURE, withConciergeSignature } from "./whatsapp";
+import { CONCIERGE_CHAT_SIGNATURE, CONCIERGE_SIGNATURE, withConciergeSignature } from "./whatsapp";
 import {
   authorizationBriefLine,
   planAuthorizationReply,
@@ -145,6 +146,8 @@ export type ConciergeItem = {
   endDate: string | null;
   /** Fuseau du segment (départ du vol, sinon Paris). Le « aujourd’hui » s’y lit. */
   timezone: string;
+  /** Phrase des bagages inclus. Vide si rien n’est renseigné. */
+  baggage: string;
 };
 
 export type ConciergePending = {
@@ -446,6 +449,7 @@ function itemLines(item: RawItem, prices: boolean): ConciergeItem {
   const fromCode = detailStr(card, "from").toUpperCase();
   const toCode = detailStr(card, "to").toUpperCase();
   const flightNumber = item.kind === "flight" ? clientFlightNumber(card) : "";
+  const baggage = item.kind === "flight" ? flightBaggageView(card.details)?.resume || "" : "";
   const terminalRaw = detailStr(card, "terminal") || detailStr(card, "departure_terminal");
   const terminal = /^[A-Za-z0-9]{1,4}$/.test(terminalRaw) ? terminalRaw : "";
   if (item.kind === "hotel") {
@@ -495,6 +499,7 @@ function itemLines(item: RawItem, prices: boolean): ConciergeItem {
     arrival: endClock,
     endDate: segmentDate(item.end_at),
     timezone: itemTimezone(item.kind, fromCode, card),
+    baggage,
   };
 }
 
@@ -970,7 +975,30 @@ function topicOf(message: string) {
     return "stay";
   }
   if (/^\s*(bonjour|bonsoir|salut|hello|hi|coucou|good morning|good evening)\b/.test(text)) return "hello";
+  if (isSimpleThanks(message)) return "thanks";
   return "unknown";
+}
+
+/** Remerciement seul, sans nouvelle question. */
+export function isSimpleThanks(message: string) {
+  const text = fold(message)
+    .replace(/[!?.,;:]+/g, " ")
+    .replace(/\s+/g, " ")
+    .trim();
+  if (!text || text.length > 80) return false;
+  if (/\?/.test(message)) return false;
+  if (/\b(mais|cependant|pouvez|peux|quand|heure|vol|billet|hotel|reservation|annul|chang)\b/.test(text)) return false;
+  return /^(?:(?:top|super|parfait|ok|okay)\s+)?(?:merci(?:\s+(?:beaucoup|bien|infiniment|a vous|le concierge|concierge))?|thanks(?:\s+(?:a lot|so much))?|thank you(?:\s+(?:so much|very much))?)$/.test(
+    text
+  );
+}
+
+export function thanksReply(lang: ReplyLang) {
+  return say(lang, {
+    fr: "Je vous en prie, très bon voyage !",
+    en: "You’re welcome. Have a wonderful trip.",
+    he: "על לא דבר. נסיעה נעימה.",
+  });
 }
 
 const THIN_FR = [
@@ -2270,6 +2298,7 @@ export function routerCanAnswerAlone(
   if (["schedule", "documents", "balance", "transactions", "price", "formality", "included", "chauffeur"].includes(topic)) {
     return true;
   }
+  if (isSimpleThanks(message)) return true;
   if (asksNextFlight(message) || asksNextHotel(message)) return true;
   if (when) return true;
   const text = fold(message);
@@ -2294,6 +2323,10 @@ export function planConciergeTurn(
   }
   if (asksForSpaceAccess(message) && !classifyHandoff(message)) {
     return { ...empty, handoff: null, bookingId: null, text: "", access: true };
+  }
+  if (isSimpleThanks(message) && !classifyHandoff(message)) {
+    const text = `${thanksReply(lang)}\n\n${CONCIERGE_CHAT_SIGNATURE}`;
+    return { ...empty, handoff: null, bookingId: null, text, messages: [text] };
   }
 
   if (contestsMessage(message)) {
@@ -2520,6 +2553,7 @@ export function planConciergeTurn(
   else if (topic === "chauffeur") body = chauffeurText(message, dossier, lang);
   else if (topic === "stay") body = stayText(message, dossier, lang, now);
   else if (topic === "hello") body = helloText(dossier, lang, now);
+  else if (topic === "thanks" || isSimpleThanks(message)) body = thanksReply(lang);
   else {
     body = generalAdvice(message, lang) || offerAgency(lang);
   }

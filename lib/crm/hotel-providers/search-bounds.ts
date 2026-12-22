@@ -1,9 +1,14 @@
 import { foldHotelLabel } from "@/lib/crm/hotel-catalog";
-import type { SupplierLinkRecord } from "./canonical";
+import type { CanonicalRecord, SupplierLinkRecord } from "./canonical";
 import type { ProviderId } from "./types";
 
 /** Hôtels déjà reliés interrogés en priorité chez RateHawk. */
 export const DESTINATION_LINKED_CAP = 80;
+/**
+ * Hôtel précis : un appel hotelpage par fiche, tous les tarifs.
+ * Au-delà, la liste serp et son plafond de tarifs.
+ */
+export const PRECISE_HOTEL_CAP = 3;
 /** Lot supplémentaire, en plus des hôtels reliés. */
 export const DESTINATION_EXTRA_HOTEL_CAP = 40;
 /** Tarifs gardés par hôtel sur une recherche de destination. */
@@ -18,14 +23,50 @@ export const DESTINATION_PAIRED_CAP = 16;
 /** Moins que le délai du fournisseur : la réponse RateHawk doit arriver avant l’abandon. */
 export const RATEHAWK_DESTINATION_TIMEOUT_SECONDS = 12;
 export const RATEHAWK_EXTRA_TIMEOUT_SECONDS = 8;
+/** Hid par appel serp/hotels. Un seul lot de 80 palaces ne revient pas dans le délai. */
+export const DESTINATION_HID_CHUNK = 20;
 
-export function linkedSupplierIds(links: SupplierLinkRecord[], provider: ProviderId, cap: number): string[] {
+/**
+ * Confirmés d’abord. Parmi eux, un lien confirmé chez un autre fournisseur
+ * ou un 5 étoiles passe devant, puis la catégorie la plus haute.
+ * L’ordre d’origine départage le reste. Le plafond coupe ensuite.
+ */
+export function linkedSupplierIds(
+  links: SupplierLinkRecord[],
+  provider: ProviderId,
+  cap: number,
+  canonicals?: Pick<CanonicalRecord, "id" | "stars">[]
+): string[] {
   const ranked = links.filter((link) => link.provider === provider && link.status !== "rejected");
-  ranked.sort((a, b) => Number(a.status !== "confirmed") - Number(b.status !== "confirmed"));
+  const companions = new Map<string, boolean>();
+  for (const link of links) {
+    if (link.provider === provider || link.status !== "confirmed") continue;
+    companions.set(link.canonicalId, true);
+  }
+  const starsOf = new Map<string, number>();
+  for (const row of canonicals || []) {
+    if (row.stars != null && Number.isFinite(row.stars)) starsOf.set(row.id, row.stars);
+  }
+  const decorated = ranked.map((link, index) => ({ link, index }));
+  decorated.sort((a, b) => {
+    const rank = (link: SupplierLinkRecord) => {
+      const confirmed = link.status === "confirmed";
+      const multiConfirmed = confirmed && companions.get(link.canonicalId) === true;
+      const stars = starsOf.get(link.canonicalId) ?? 0;
+      return { confirmed, preferred: confirmed && (multiConfirmed || stars >= 5), stars, multiConfirmed };
+    };
+    const left = rank(a.link);
+    const right = rank(b.link);
+    if (left.confirmed !== right.confirmed) return left.confirmed ? -1 : 1;
+    if (left.preferred !== right.preferred) return left.preferred ? -1 : 1;
+    if (left.stars !== right.stars) return right.stars - left.stars;
+    if (left.multiConfirmed !== right.multiConfirmed) return left.multiConfirmed ? -1 : 1;
+    return a.index - b.index;
+  });
   const seen = new Set<string>();
   const out: string[] = [];
-  for (const link of ranked) {
-    const id = link.providerHotelId.trim();
+  for (const row of decorated) {
+    const id = row.link.providerHotelId.trim();
     if (!id || seen.has(id)) continue;
     seen.add(id);
     out.push(id);
@@ -53,14 +94,82 @@ export function pairedLittleEmperorsIds(links: SupplierLinkRecord[], cap = DESTI
   return out;
 }
 
-export function linkedNumericIds(links: SupplierLinkRecord[], provider: ProviderId, cap: number): number[] {
+export function linkedNumericIds(
+  links: SupplierLinkRecord[],
+  provider: ProviderId,
+  cap: number,
+  canonicals?: Pick<CanonicalRecord, "id" | "stars">[]
+): number[] {
   const out: number[] = [];
-  for (const id of linkedSupplierIds(links, provider, cap)) {
+  for (const id of linkedSupplierIds(links, provider, cap, canonicals)) {
     const parsed = Number(id);
     if (!Number.isInteger(parsed) || parsed < 1) continue;
     out.push(parsed);
   }
   return out;
+}
+
+/**
+ * Little Emperors d’une ville, dans l’ordre à garder.
+ * Les étoiles viennent du catalogue RateHawk quand la fiche n’en a pas.
+ * Un 5 étoiles lié passe devant, puis le plafond de la ville coupe.
+ */
+export function littleEmperorsCityPreferIds(
+  links: SupplierLinkRecord[],
+  canonicals: Pick<CanonicalRecord, "id" | "stars">[] | undefined,
+  starsByHid: ReadonlyMap<number, number | null | undefined>,
+  cap = Number.POSITIVE_INFINITY
+): number[] {
+  const ranked = canonicalStarsFromFacts(canonicals || [], links, starsByHid);
+  return linkedNumericIds(links, "little_emperors", cap, ranked);
+}
+
+/** L’ordre de `preferredIds` est la priorité. Un hôtel absent de la liste garde sa place. */
+export function orderByPreferredIds<T extends { id: string }>(rows: T[], preferredIds: readonly string[]): T[] {
+  const rank = new Map<string, number>();
+  for (const id of preferredIds) {
+    const key = id.trim();
+    if (!key || rank.has(key)) continue;
+    rank.set(key, rank.size);
+  }
+  return rows
+    .map((row, index) => ({ row, index, rank: rank.get(row.id) ?? Number.POSITIVE_INFINITY }))
+    .sort((a, b) => a.rank - b.rank || a.index - b.index)
+    .map((item) => item.row);
+}
+
+/**
+ * Les fiches canoniques n’ont souvent pas d’étoiles.
+ * Le catalogue RateHawk les porte : un 5 étoiles reste devant le plafond.
+ */
+export function canonicalStarsFromFacts(
+  canonicals: Pick<CanonicalRecord, "id" | "stars">[],
+  links: Pick<SupplierLinkRecord, "canonicalId" | "provider" | "providerHotelId" | "status">[],
+  starsByHid: ReadonlyMap<number, number | null | undefined>
+): { id: string; stars: number | null }[] {
+  const fromCatalog = new Map<string, number>();
+  for (const link of links) {
+    if (link.provider !== "ratehawk" || link.status === "rejected") continue;
+    const hid = Number(link.providerHotelId);
+    if (!Number.isInteger(hid) || hid < 1) continue;
+    const stars = starsByHid.get(hid);
+    if (typeof stars !== "number" || !Number.isFinite(stars) || stars < 1 || stars > 5) continue;
+    const prev = fromCatalog.get(link.canonicalId);
+    if (prev == null || stars > prev) fromCatalog.set(link.canonicalId, stars);
+  }
+  return canonicals.map((row) => {
+    const catalog = fromCatalog.get(row.id);
+    const stored = row.stars != null && Number.isFinite(row.stars) ? row.stars : null;
+    const stars = stored == null ? (catalog ?? null) : catalog == null ? stored : Math.max(stored, catalog);
+    return { id: row.id, stars };
+  });
+}
+
+export function chunkNumbers(ids: number[], size: number): number[][] {
+  const step = Number.isFinite(size) && size >= 1 ? Math.trunc(size) : ids.length || 1;
+  const chunks: number[][] = [];
+  for (let index = 0; index < ids.length; index += step) chunks.push(ids.slice(index, index + step));
+  return chunks;
 }
 
 export function dedupeRateRows<T extends { providerHotelId: string; roomName: string; netCents: number; currency: string; board: { code: string } }>(

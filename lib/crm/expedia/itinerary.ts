@@ -15,7 +15,14 @@ export function expediaCancelLinks(value: unknown): ExpediaCancelLink[] {
     if (found.some((item) => item.href === href)) return;
     found.push({ href, method: "DELETE" });
   });
-  return found.slice(0, 8);
+  const perRoom = found.filter((item) => {
+    try {
+      return new URL(item.href).pathname.includes("/rooms/");
+    } catch {
+      return false;
+    }
+  });
+  return (perRoom.length ? perRoom : found).slice(0, 8);
 }
 
 export function expediaRoomCount(value: unknown): number {

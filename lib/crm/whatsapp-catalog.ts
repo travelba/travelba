@@ -247,6 +247,7 @@ const SAMPLE_ITEM = {
   arrival: "",
   endDate: null,
   timezone: "Europe/Paris",
+  baggage: "",
 };
 
 function sampleStay(reference: string, destination: string): ConciergeStay {

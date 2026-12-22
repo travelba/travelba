@@ -56,6 +56,8 @@ export type ShownRate = {
 
 export type HotelCard = {
   hid: number;
+  /** Slug ETG (`id`), quand la recherche le donne. Sert au nom si le catalogue n’en a pas. */
+  slug?: string | null;
   name: string;
   address: string | null;
   star_rating: number | null;
@@ -199,8 +201,10 @@ export function normalizeHotels(
       .map((rate) => normalizeRate(asRecord(rate) || {}, config, roomGroups, requireHash))
       .filter((rate): rate is ShownRate => Boolean(rate));
     const liveName = typeof row.name === "string" ? row.name : null;
+    const slug = typeof row.id === "string" ? row.id.trim() : "";
     cards.push({
       hid,
+      slug: slug || null,
       name: publicHotelName(null, liveName, hid),
       address: null,
       star_rating: null,
@@ -267,15 +271,23 @@ export async function searchHids(
   return { call, hotels: normalizeHotels(call.data, config, [], rateLimit) };
 }
 
-export async function hotelPage(input: SearchInput, hid: number, config: RatehawkConfig, roomGroups: RoomGroupStatic[] = []) {
-  const call = await etgPost(
+/** Fiche hôtel. 200 tarifs pour l’écran RateHawk. L’adaptateur passe l’infini pour tout garder. */
+export async function hotelPage(
+  input: SearchInput,
+  hid: number,
+  config: RatehawkConfig,
+  roomGroups: RoomGroupStatic[] = [],
+  rateLimit = 200,
+  post: SearchPost = etgPost
+) {
+  const call = await post(
     "/api/b2b/v3/search/hp/",
     searchBody(input, { hid }, config.language),
     (input.timeout + 5) * 1000,
     null,
     config
   );
-  const hotels = normalizeHotels(call.data, config, roomGroups, 200, true);
+  const hotels = normalizeHotels(call.data, config, roomGroups, rateLimit, true);
   return { call, hotel: hotels[0] || null };
 }
 

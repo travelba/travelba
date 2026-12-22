@@ -380,6 +380,62 @@ export function publicHotelName(stored: string | null | undefined, live: string 
   return "Hôtel";
 }
 
+function foldedHotelName(value: string) {
+  return value
+    .normalize("NFD")
+    .replace(/\p{Diacritic}/gu, "")
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, " ")
+    .replace(/\s+/g, " ")
+    .trim();
+}
+
+/** « Hôtel » tout seul n’est pas un nom : il ferait fusionner des fiches différentes. */
+export function isGenericHotelName(value: string | null | undefined, hid?: number) {
+  const folded = foldedHotelName(value || "");
+  if (!folded || folded === "hotel" || folded === "hotels") return true;
+  if (hid != null && (folded === `hotel ${hid}` || folded === String(hid))) return true;
+  return false;
+}
+
+/**
+ * Un slug RateHawk lisible (`hotel_le_bristol_paris`) devient un nom.
+ * `hotel_10480189` n’en est pas un : rien n’est inventé.
+ */
+export function nameFromRatehawkSlug(slug: string | null | undefined, hid?: number) {
+  const raw = (slug || "").trim().toLowerCase();
+  if (!/^[a-z0-9]+(?:_[a-z0-9]+)+$/.test(raw)) return null;
+  if (hid != null && (raw === String(hid) || raw === `hotel_${hid}` || raw === `hid_${hid}`)) return null;
+  if (/^(hotel|hid)_\d+$/.test(raw)) return null;
+  const words = raw.split("_").filter(Boolean);
+  if (!words.some((word) => /[a-z]/.test(word) && word !== "hotel" && word !== "the")) return null;
+  return words.map((word) => word.charAt(0).toUpperCase() + word.slice(1)).join(" ");
+}
+
+/**
+ * Nom d’hôtel pour la recherche agence.
+ * Catalogue, lien déjà connu, nom vivant, puis slug lisible.
+ * Null : aucun nom exploitable, la fiche ne doit pas s’appeler « Hôtel ».
+ */
+export function agencyHotelName(input: {
+  stored?: string | null;
+  linked?: string | null;
+  live?: string | null;
+  slug?: string | null;
+  hid: number;
+}) {
+  for (const value of [input.stored, input.linked, input.live]) {
+    const name = (value || "").trim();
+    if (!name || isTechnicalHotelName(name, input.hid) || isGenericHotelName(name, input.hid)) continue;
+    return name;
+  }
+  return (
+    nameFromRatehawkSlug(input.slug, input.hid) ||
+    nameFromRatehawkSlug(input.linked, input.hid) ||
+    nameFromRatehawkSlug(input.live, input.hid)
+  );
+}
+
 export function clockLabel(value: string | null | undefined) {
   const raw = (value || "").trim();
   const match = /^(\d{2}):(\d{2})/.exec(raw);

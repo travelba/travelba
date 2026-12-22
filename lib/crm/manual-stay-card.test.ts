@@ -169,7 +169,26 @@ test("une deuxième carte au même nom porte un numéro", () => {
   assert.equal(body.label, "Camille Martin 3");
   assert.equal(bookingCardValidity("2026-10-04", "2026-11-04").validTo, "2026-11-07");
   assert.equal(bookingCardValidity("2026-10-04", null).validTo, "2027-01-02");
-  assert.equal(bookingCardValidity("2026-12-01", "2026-10-01").validTo, "2026-12-01");
+});
+
+test("carte manuelle : un séjour passé garde une fin après aujourd’hui", () => {
+  const past = bookingCardValidity("2026-12-22", "2026-12-10");
+  assert.equal(past.validFrom, "2026-12-22");
+  assert.equal(past.validTo, "2027-03-22");
+  assert.ok(past.validTo > past.validFrom);
+
+  const closedToday = bookingCardValidity("2026-12-22", "2026-12-19");
+  assert.equal(closedToday.validTo, "2027-03-22");
+  assert.ok(closedToday.validTo > closedToday.validFrom);
+
+  const stillOpen = bookingCardValidity("2026-12-22", "2026-12-20");
+  assert.equal(stillOpen.validFrom, "2026-12-22");
+  assert.equal(stillOpen.validTo, "2026-12-23");
+  assert.ok(stillOpen.validTo > stillOpen.validFrom);
+
+  const undated = bookingCardValidity("2026-12-22", null);
+  assert.equal(undated.validTo, "2027-03-22");
+  assert.ok(undated.validTo > undated.validFrom);
 });
 
 test("une carte saisie n’est pas partagée avec un autre hôtel", () => {

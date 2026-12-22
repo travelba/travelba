@@ -60,8 +60,13 @@ export function billetVoyageContentVariables(input: {
   mediaPath: string;
 }) {
   const firstName = (greetingGivenName(input.firstName) || "voyageur").slice(0, 40);
-  const passenger = clean(input.passenger, 60) || "le passager indiqué sur le PDF";
-  const label = clean(input.label, 40);
+  let passenger = clean(input.passenger, 60);
+  if (!passenger || /^le\s/i.test(passenger) || /passager indiqué/i.test(passenger)) passenger = "vos voyageurs";
+  let label = clean(input.label, 40);
+  if (label && !/^le\s/i.test(label)) {
+    label = (/train|tgv|ouigo|eurostar|inoui/i.test(label) ? `le train ${label}` : `le vol ${label}`).slice(0, 40);
+  }
+  label = label.replace(/^le le\s+/i, "le ");
   const route = clean(input.route, 80);
   const when = clean(input.when, 60);
   const mediaPath = input.mediaPath.trim();

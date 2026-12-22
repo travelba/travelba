@@ -347,38 +347,37 @@ test("la région et la liste d’hôtels gardent toutes les chambres", async () 
     assert.equal(new Set(region.rates.map((rate) => rate.canonicalId)).size, 2);
   }
 
-  const sent: number[][] = [];
+  const sent: number[] = [];
   const byHid = await searchRatehawkRates(
     { ...stay, hids: [902, 902, 77], regionId: 2734, coords: { lat: 48.86, lng: 2.32 } },
     {
       enabled: () => true,
       config,
       post: async (path, body) => {
-        assert.equal(path, "/api/b2b/v3/search/serp/hotels/");
-        const hids = (body as { hids: number[] }).hids;
-        sent.push(hids);
-        return ok({
-          hotels: hids.map((hid) =>
-            hid === 902
-              ? crillonHotel()
-              : {
-                  hid,
-                  name: "Villa Isolée",
-                  rates: [
-                    {
-                      book_hash: "h-villa",
-                      room_name: "Chambre",
-                      meal: "nomeal",
-                      payment_options: { payment_types: [deposit("40.00", "40.00")] },
-                    },
-                  ],
-                }
-          ),
-        });
+        assert.equal(path, "/api/b2b/v3/search/hp/");
+        const hid = (body as { hid: number }).hid;
+        assert.equal((body as { hids?: unknown }).hids, undefined);
+        sent.push(hid);
+        const hotel =
+          hid === 902
+            ? crillonHotel()
+            : {
+                hid,
+                name: "Villa Isolée",
+                rates: [
+                  {
+                    book_hash: "h-villa",
+                    room_name: "Chambre",
+                    meal: "nomeal",
+                    payment_options: { payment_types: [deposit("40.00", "40.00")] },
+                  },
+                ],
+              };
+        return ok({ hotels: [hotel] });
       },
     }
   );
-  assert.deepEqual(sent, [[902, 77]]);
+  assert.deepEqual(sent, [902, 77]);
   assert.equal(byHid.ok, true);
   if (byHid.ok) assert.equal(byHid.rates.length, 4);
 
@@ -511,6 +510,181 @@ test("un nom absent est repris du catalogue RateHawk", async () => {
   assert.equal(named.rates[0]?.hotel.address, "15 Place Vendôme");
   assert.equal(named.rates[0]?.hotel.city, "Paris");
   assert.equal(named.rates[0]?.hotel.coords?.lat, 48.868);
+});
+
+function pageRate(room: string, amount: string, refundable: boolean, commission?: string) {
+  return {
+    book_hash: `h-${room}`,
+    room_name: room,
+    meal: refundable ? "breakfast" : "nomeal",
+    payment_options: {
+      payment_types: [
+        deposit(amount, amount, {
+          ...(commission
+            ? { commission_info: { charge: { amount_gross: amount, amount_commission: commission } } }
+            : {}),
+          cancellation_penalties: {
+            free_cancellation_before: refundable ? "2027-01-01T18:00:00" : null,
+            policies: [],
+          },
+        }),
+      ],
+    },
+  };
+}
+
+test("une recherche par nom interroge hotelpage et garde tous les tarifs", async () => {
+  const calls: { path: string; body: Record<string, unknown> }[] = [];
+  const result = await searchRatehawkRates(
+    { ...stay, residency: undefined, hids: [7947215, 7947215], currency: "EUR" },
+    {
+      enabled: () => true,
+      config,
+      post: async (path, body) => {
+        calls.push({ path, body: body as Record<string, unknown> });
+        return ok({
+          hotels: [
+            {
+              hid: 7947215,
+              name: "Four Seasons Hotel George V",
+              rates: [
+                pageRate("Suite", "3000.00", true),
+                pageRate("Chambre cour", "1600.00", false),
+                pageRate("Deluxe", "2500.00", false),
+                pageRate("Supérieure", "1840.00", false),
+                pageRate("Deluxe jardin", "2100.00", true),
+                pageRate("Supérieure vue", "1924.00", true, "15.00"),
+              ],
+            },
+          ],
+        });
+      },
+    }
+  );
+  assert.equal(calls.length, 1);
+  assert.equal(calls[0]?.path, "/api/b2b/v3/search/hp/");
+  assert.equal(calls[0]?.body.hid, 7947215);
+  assert.equal(calls[0]?.body.hids, undefined);
+  assert.equal(calls[0]?.body.residency, "fr");
+  assert.equal(calls[0]?.body.currency, "EUR");
+  assert.deepEqual(calls[0]?.body.guests, [{ adults: 2, children: [4] }]);
+  assert.equal(result.ok, true);
+  if (!result.ok) return;
+  assert.equal(result.rates.length, 6);
+  assert.deepEqual(
+    result.rates.map((rate) => rate.netCents),
+    [160000, 184000, 192400, 210000, 250000, 300000]
+  );
+  assert.deepEqual(
+    result.rates.map((rate) => rate.cancellation.refundable),
+    [false, false, true, true, false, true]
+  );
+  const flexible = result.rates.find((rate) => rate.netCents === 192400);
+  assert.equal(flexible?.roomName, "Supérieure vue");
+  assert.equal(flexible?.commission?.amountCents, 1500);
+  assert.equal(flexible?.currency, "EUR");
+});
+
+test("trois hôtels précis passent par hotelpage, quatre restent sur la liste", async () => {
+  const precise: string[] = [];
+  const three = await searchRatehawkRates(
+    { ...stay, hids: [11, 12, 13] },
+    {
+      enabled: () => true,
+      config,
+      post: async (path, body) => {
+        precise.push(path);
+        const hid = (body as { hid: number }).hid;
+        return ok({
+          hotels: [
+            {
+              hid,
+              name: `Hôtel ${hid}`,
+              rates: [pageRate("Chambre", "100.00", true), pageRate("Suite", "200.00", false)],
+            },
+          ],
+        });
+      },
+    }
+  );
+  assert.deepEqual(precise, [
+    "/api/b2b/v3/search/hp/",
+    "/api/b2b/v3/search/hp/",
+    "/api/b2b/v3/search/hp/",
+  ]);
+  assert.equal(three.ok, true);
+  if (three.ok) assert.equal(three.rates.length, 6);
+
+  const listed: string[] = [];
+  const four = await searchRatehawkRates(
+    { ...stay, hids: [11, 12, 13, 14] },
+    {
+      enabled: () => true,
+      config,
+      post: async (path, body) => {
+        listed.push(path);
+        assert.deepEqual((body as { hids: number[] }).hids, [11, 12, 13, 14]);
+        return ok({ hotels: [] });
+      },
+    }
+  );
+  assert.deepEqual(listed, ["/api/b2b/v3/search/serp/hotels/"]);
+  assert.equal(four.ok, true);
+
+  const cappedPaths: string[] = [];
+  const capped = await searchRatehawkRates(
+    { ...stay, hids: [7947215], rateLimit: 4 },
+    {
+      enabled: () => true,
+      config,
+      post: async (path) => {
+        cappedPaths.push(path);
+        return ok({
+          hotels: [
+            {
+              hid: 7947215,
+              name: "Four Seasons Hotel George V",
+              rates: [
+                pageRate("A", "100.00", false),
+                pageRate("B", "200.00", true),
+                pageRate("C", "300.00", false),
+                pageRate("D", "400.00", true),
+                pageRate("E", "500.00", false),
+              ],
+            },
+          ],
+        });
+      },
+    }
+  );
+  assert.deepEqual(cappedPaths, ["/api/b2b/v3/search/serp/hotels/"]);
+  assert.equal(capped.ok, true);
+  if (capped.ok) assert.equal(capped.rates.length, 4);
+});
+
+test("une ville résout un slug et écarte un hôtel sans nom", async () => {
+  const result = await searchRatehawkRates(
+    { ...stay, regionId: 2734, city: "Paris", rateLimit: 4 },
+    {
+      enabled: () => true,
+      config,
+      post: async () =>
+        ok({
+          hotels: [
+            { hid: 10480189, id: "hotel_10480189", rates: [pageRate("Chambre", "100.00", true)] },
+            { hid: 8583792, id: "hotel_le_bristol_paris", rates: [pageRate("Chambre", "200.00", true)] },
+          ],
+        }),
+    }
+  );
+  assert.equal(result.ok, true);
+  if (!result.ok) return;
+  assert.equal(result.rates.length, 1);
+  assert.equal(result.rates[0]?.providerHotelId, "8583792");
+  assert.equal(result.rates[0]?.hotel.name, "Hotel Le Bristol Paris");
+  assert.equal(result.memory.canonicals.some((row) => row.id.includes("10480189")), false);
+  assert.equal(result.memory.canonicals.some((row) => row.id.startsWith("canon:hotel|")), false);
+  assert.match(result.memory.canonicals[0]?.id || "", /bristol/);
 });
 
 test("un plafond de destination garde les hôtels demandés et peu de tarifs", async () => {

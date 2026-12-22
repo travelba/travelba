@@ -30,6 +30,7 @@ import { resolveHotelBreakfastStatus } from "@/lib/crm/hotel-breakfast";
 import { ticketTravelerNames } from "@/lib/crm/document-passengers";
 import { mb3mActivityChoiceLabel, readMb3mActivityOverride } from "@/lib/crm/mb3m-activity";
 import { flightGate, flightNumberLabel, flightTerminal } from "@/lib/crm/flight-watch";
+import { flightBaggageView } from "@/lib/crm/flight-baggage";
 import { listLeAnomalies } from "@/lib/crm/le-anomalies";
 import { loadTicketDuplicateAlerts } from "@/lib/crm/ticket-duplicate-alerts";
 import { checkinMcpLine, type FlightCheckinView } from "@/lib/crm/online-checkin";
@@ -925,6 +926,17 @@ export async function readChercherDossiers(
   };
 }
 
+function flightBaggageFields(details: CrmBookingItem["details"]) {
+  const view = flightBaggageView(details && typeof details === "object" ? (details as Record<string, unknown>) : null);
+  if (!view) return {};
+  return {
+    bagages: view.resume,
+    ...(view.passagers.length
+      ? { bagages_passagers: view.passagers.map((person) => ({ nom: person.nom, bagages: person.ligne })) }
+      : {}),
+  };
+}
+
 export function flightMcpCardFields(
   item: Pick<CrmBookingItem, "start_at" | "end_at" | "details">
 ) {
@@ -967,6 +979,7 @@ function cardLine(
       fin: dossierFlightStamp(item.end_at, to, item.details?.arrival_timezone),
       reference: item.confirmation_ref,
       voyageurs: ticketTravelerNames(item.details),
+      ...flightBaggageFields(item.details),
       montre: item.visible_to_client,
       categorie_mb3m: mb3mActivityChoiceLabel(readMb3mActivityOverride(item.details)),
       enregistrement: line

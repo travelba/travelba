@@ -12,6 +12,7 @@ import {
   contestsMessage,
   contradictsPassport,
   isComplaint,
+  isSimpleThanks,
   messageLanguage,
   planConciergeTurn,
   returnScheduleMisread,
@@ -632,6 +633,7 @@ export async function planConciergeConversation(input: {
   const pending = pendingFromHistory(history, input.pending);
   const keyword = planConciergeTurn(input.message, input.dossier, now, history, pending);
   if (keyword.optOut || keyword.access) return keyword;
+  if (isSimpleThanks(input.message)) return keyword;
   if (declinesAgencyOffer(input.message, history)) {
     return declineOfferTurn(keyword, replyLanguage(input.message, history), input.dossier, now, history);
   }

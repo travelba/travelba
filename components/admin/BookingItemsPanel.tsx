@@ -24,6 +24,7 @@ import {
 } from "@/lib/crm/flight-party";
 import type { TravelerNameContext } from "@/lib/crm/person-match";
 import { TravelerChips } from "@/components/crm/TravelerChips";
+import { FlightBaggageBlock } from "@/components/crm/FlightBaggageBlock";
 import {
   cardHiddenFromClient,
   cardVisibilityUpdate,
@@ -1331,6 +1332,7 @@ export function BookingItemsPanel({
                   {doubts.length ? <p className="break-words text-xs font-semibold text-accent">{reviewHeadline(item)}</p> : null}
                   {retiredLabel ? <p className="text-xs font-semibold text-muted">{retiredLabel}</p> : null}
                   {ticketTravelers.length ? <TravelerChips people={ticketTravelers} /> : null}
+                  {item.kind === "flight" ? <FlightBaggageBlock details={item.details} /> : null}
                   {subtitle ? <p className="text-xs text-muted">{subtitle}</p> : null}
                   {checkin ? <OnlineCheckinBadge line={checkin} /> : null}
                   {documentPrice ? <p className="text-xs text-muted">Prix d’achat : {documentPrice}</p> : null}

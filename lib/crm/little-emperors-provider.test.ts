@@ -3,9 +3,9 @@ import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import test from "node:test";
 import { assignCatalogCountries, leCancellationText, ratesFromLeAvailability, searchLittleEmperorsRates } from "./hotel-providers/little-emperors-provider";
-import { pairedLittleEmperorsIds } from "./hotel-providers/search-bounds";
+import { LE_CITY_HOTEL_CAP, littleEmperorsCityPreferIds, pairedLittleEmperorsIds } from "./hotel-providers/search-bounds";
 import { activeHotelRateProviders } from "./hotel-providers/registry";
-import type { CanonicalMemory } from "./hotel-providers/canonical";
+import type { CanonicalMemory, SupplierLinkRecord } from "./hotel-providers/canonical";
 import type { NormalizedRate } from "./hotel-providers/types";
 
 const root = process.cwd();
@@ -466,6 +466,60 @@ test("une liste d’hôtels garde les réussites et un délai seul est un échec
     assert.equal(empty.ok, false);
     if (!empty.ok) assert.equal(empty.reason, "empty");
   });
+});
+
+test("une ville de plus de 80 hôtels garde les palaces 5 étoiles liés", () => {
+  const palaces = [
+    { le: 7395, hid: 6595223, name: "Ritz Paris" },
+    { le: 10505, hid: 7822859, name: "Le Meurice" },
+    { le: 7136, hid: 7947215, name: "Four Seasons Hotel George V" },
+    { le: 8065, hid: 7575606, name: "Mandarin Oriental Lutetia" },
+    { le: 7027, hid: 7857611, name: "Shangri-La Paris" },
+    { le: 9433, hid: 10119642, name: "Cheval Blanc Paris" },
+  ];
+  const ordinary = 114;
+  const links: SupplierLinkRecord[] = [];
+  const canonicals: { id: string; stars: null }[] = [];
+  const stars = new Map<number, number>();
+  const payload: unknown[] = [];
+
+  function add(index: number, le: number, hid: number, name: string, star: number) {
+    const id = `10000000-0000-4000-8000-${String(index).padStart(12, "0")}`;
+    canonicals.push({ id, stars: null });
+    const common = { canonicalId: id, providerName: null, confidence: 1, method: "import" as const, status: "confirmed" as const };
+    links.push({ ...common, provider: "little_emperors", providerHotelId: String(le) });
+    links.push({ ...common, provider: "ratehawk", providerHotelId: String(hid) });
+    stars.set(hid, star);
+    payload.push({
+      hotel_id: le,
+      hotel_name: name,
+      is_available: true,
+      room_types: [{ name: "Chambre", rates: [{ rate_index: `r-${le}`, total_to_book: 100 + index, currency_code: "EUR" }] }],
+    });
+  }
+
+  for (let index = 1; index <= ordinary; index += 1) add(index, index, 100_000 + index, `Hôtel ${index}`, 3);
+  palaces.forEach((palace, index) => add(ordinary + 1 + index, palace.le, palace.hid, palace.name, 5));
+
+  const preferred = littleEmperorsCityPreferIds(links, canonicals, stars);
+  assert.equal(preferred.length, ordinary + palaces.length);
+  for (const palace of palaces) assert.ok(preferred.indexOf(palace.le) < LE_CITY_HOTEL_CAP);
+  const legacy = pairedLittleEmperorsIds(links);
+  assert.equal(legacy.includes(7395), false);
+  assert.equal(legacy.includes(7136), false);
+
+  const { rates } = ratesFromLeAvailability(payload, {
+    city: "Paris",
+    now: NOW,
+    hotelCap: LE_CITY_HOTEL_CAP,
+    rateCap: 6,
+    preferHotelIds: preferred,
+  });
+  const kept = new Set(rates.map((rate) => rate.providerHotelId));
+  assert.equal(kept.size, LE_CITY_HOTEL_CAP);
+  for (const palace of palaces) assert.equal(kept.has(String(palace.le)), true, palace.name);
+  assert.equal(kept.has(String(ordinary)), false);
+  assert.equal(kept.has("1"), true);
 });
 
 test("le parcours client ne charge pas l’adaptateur", () => {

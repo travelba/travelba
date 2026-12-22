@@ -1,9 +1,12 @@
+import { randomUUID } from "node:crypto";
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { toAuditRow } from "@/lib/crm/audit-events";
 import type { SandboxOrderSuffix } from "./catalog";
 import type { RatehawkConfig } from "./config";
 import { RATEHAWK_BOOKING_CLOSED, ratehawkBookingEnabled, requireBookingConfig, requireConfig } from "./config";
-import { etgPost, newPartnerOrderId } from "./client";
+import { etgPost, newPartnerOrderId, type EtgCall } from "./client";
+import { initPartnerCard } from "./payota";
+import { cardItemId, prepareCard, ratehawkThreeDsReturnUrl, readThreeDs, type AgencyCard, type ThreeDsChallenge } from "./three-ds";
 import {
   decideBookingFinish,
   decideBookingForm,
@@ -118,7 +121,20 @@ type BookInput = {
   userIp: string;
   phone: string;
   partnerOrderId?: string | null;
+  /** `now` : paiement carte. Absent : dépôt, comme avant. */
+  paiement?: "deposit" | "now";
+  carte?: AgencyCard | null;
 };
+
+type BookRuntime = {
+  post?: typeof etgPost;
+  pay?: typeof initPartnerCard;
+  sleep?: (ms: number) => Promise<void>;
+  uuids?: () => { init: string; pay: string };
+  returnUrl?: string;
+};
+
+const CARD_STATUS_POLLS = 4;
 
 type FormPayment = {
   type: string;
@@ -126,12 +142,16 @@ type FormPayment = {
   currency_code: string;
   needsCard: boolean;
   orderId: number | null;
+  itemId: string | null;
 };
 
-function paymentFromForm(data: unknown): FormPayment | null {
-  const row = data && typeof data === "object" ? (data as { payment_types?: Record<string, unknown>[]; order_id?: unknown }) : null;
+function paymentFromForm(data: unknown, mode: "deposit" | "now"): FormPayment | null {
+  const row =
+    data && typeof data === "object"
+      ? (data as { payment_types?: Record<string, unknown>[]; order_id?: unknown; item_id?: unknown })
+      : null;
   const types = row?.payment_types || [];
-  const chosen = types.find((type) => type.type === "deposit");
+  const chosen = types.find((type) => type.type === mode);
   if (!chosen) return null;
   return {
     type: String(chosen.type || ""),
@@ -139,6 +159,7 @@ function paymentFromForm(data: unknown): FormPayment | null {
     currency_code: String(chosen.currency_code || ""),
     needsCard: Boolean(chosen.is_need_credit_card_data || chosen.is_need_cvc),
     orderId: typeof row?.order_id === "number" ? row.order_id : null,
+    itemId: cardItemId(row?.item_id),
   };
 }
 
@@ -185,19 +206,39 @@ function bookingRow(
   };
 }
 
-function finishBody(config: RatehawkConfig, input: BookInput, quote: RateQuote, partnerOrderId: string, payment: FormPayment) {
+function finishBody(
+  config: RatehawkConfig,
+  input: BookInput,
+  quote: RateQuote,
+  partnerOrderId: string,
+  payment: FormPayment,
+  card?: { init: string; pay: string; returnUrl: string } | null
+) {
   const net = moneyNumber(quote.show_amount);
   const sell = net == null ? null : sellFromNet(net, config.marginPercent);
   const user = bookingUser(config.agencyEmail, input.phone);
   const partner: Record<string, string> = { partner_order_id: partnerOrderId };
   if (sell != null && quote.show_currency_code === payment.currency_code) partner.amount_sell_b2b2c = sell.toFixed(2);
-  return {
+  const paymentType: Record<string, string> = { type: payment.type, amount: payment.amount, currency_code: payment.currency_code };
+  if (payment.type === "now" && card) {
+    paymentType.init_uuid = card.init;
+    paymentType.pay_uuid = card.pay;
+  }
+  const body: Record<string, unknown> = {
     user,
     partner,
     language: config.language,
     rooms: guestsPayload(input.rooms),
-    payment_type: { type: payment.type, amount: payment.amount, currency_code: payment.currency_code },
+    payment_type: paymentType,
   };
+  if (payment.type === "now" && card) body.return_path = card.returnUrl;
+  return body;
+}
+
+function sleep(ms: number) {
+  return new Promise<void>((resolve) => {
+    setTimeout(resolve, ms);
+  });
 }
 
 async function finishSaved(
@@ -206,19 +247,32 @@ async function finishSaved(
   input: BookInput,
   quote: RateQuote,
   row: { id: string; partner_order_id: string },
-  payment: FormPayment
+  payment: FormPayment,
+  runtime: BookRuntime = {}
 ) {
+  const post = runtime.post ?? etgPost;
+  if (payment.type === "now") return finishCard(supabase, config, input, quote, row, payment, runtime);
   if (payment.needsCard || payment.type !== "deposit") {
     await supabase.from("crm_ratehawk_bookings").update({ status: "failed", status_reason: "credit_card_required" }).eq("id", row.id);
     return { ok: false as const, status: "failed" as const, error: "Ce tarif demande une carte. L’agence réserve en deposit, sans numéro de carte.", partner_order_id: row.partner_order_id };
   }
-  const finish = await etgPost(
+  const finish = await post(
     "/api/b2b/v3/hotel/order/booking/finish/",
     finishBody(config, input, quote, row.partner_order_id, payment),
     60_000,
     row.partner_order_id,
     config
   );
+  return afterFinish(supabase, config, row, payment, finish);
+}
+
+async function afterFinish(
+  supabase: SupabaseClient,
+  config: RatehawkConfig,
+  row: { id: string; partner_order_id: string },
+  payment: FormPayment,
+  finish: EtgCall
+) {
   const finished = decideBookingFinish(httpOf(finish));
   if (finished.action === "fail") {
     await supabase.from("crm_ratehawk_bookings").update({ status: "failed", status_reason: finished.reason }).eq("id", row.id);
@@ -237,10 +291,91 @@ async function finishSaved(
     id: row.id,
     amount: payment.amount,
     currency_code: payment.currency_code,
+    three_ds: null as ThreeDsChallenge | null,
   };
 }
 
-export async function startBooking(input: BookInput, supabase?: SupabaseClient, given?: RatehawkConfig) {
+async function finishCard(
+  supabase: SupabaseClient,
+  config: RatehawkConfig,
+  input: BookInput,
+  quote: RateQuote,
+  row: { id: string; partner_order_id: string },
+  payment: FormPayment,
+  runtime: BookRuntime
+) {
+  const fail = async (reason: string, error: string) => {
+    await supabase.from("crm_ratehawk_bookings").update({ status: "failed", status_reason: reason }).eq("id", row.id);
+    return { ok: false as const, status: "failed" as const, error, partner_order_id: row.partner_order_id, frontend: "failed" as const };
+  };
+  if (config.environment !== "production") return fail("sandbox_card", "Le paiement par carte RateHawk ne fonctionne pas dans le bac à sable.");
+  if ((payment.currency_code || "").toUpperCase() !== "EUR") {
+    return fail("currency", "Ce tarif n’est pas en euros. La réservation RateHawk se fait en euros.");
+  }
+  if (!payment.itemId) return fail("item_id", "Le formulaire RateHawk n’a pas renvoyé d’identifiant de paiement.");
+  const guest = input.rooms[0]?.guests?.[0];
+  const prepared = prepareCard(input.carte, guest);
+  if (!prepared.ok) return fail("card_invalid", prepared.error);
+  const ids = runtime.uuids?.() ?? { init: randomUUID(), pay: randomUUID() };
+  const pay = runtime.pay ?? initPartnerCard;
+  const token = await pay({
+    config,
+    objectId: payment.itemId,
+    initUuid: ids.init,
+    payUuid: ids.pay,
+    card: prepared.card,
+  });
+  if (!token.ok) return fail("card_token", token.error);
+  const post = runtime.post ?? etgPost;
+  const finish = await post(
+    "/api/b2b/v3/hotel/order/booking/finish/",
+    finishBody(config, input, quote, row.partner_order_id, payment, {
+      init: ids.init,
+      pay: ids.pay,
+      returnUrl: runtime.returnUrl || ratehawkThreeDsReturnUrl(),
+    }),
+    60_000,
+    row.partner_order_id,
+    config
+  );
+  const started = await afterFinish(supabase, config, row, payment, finish);
+  if (!started.ok || started.status !== "in_progress") return started;
+  const pause = runtime.sleep ?? sleep;
+  let latest: Awaited<ReturnType<typeof pollBooking>> | null = null;
+  for (let attempt = 0; attempt < CARD_STATUS_POLLS; attempt += 1) {
+    latest = await pollBooking(row.partner_order_id, supabase, config, { force: true, post });
+    if (!latest.ok || latest.status !== "in_progress") break;
+    if (attempt < CARD_STATUS_POLLS - 1) await pause(5_000);
+  }
+  const challenge = latest && latest.ok && latest.status === "3ds" && "three_ds" in latest ? latest.three_ds : null;
+  if (challenge) {
+    return {
+      ok: true as const,
+      status: "3ds" as const,
+      partner_order_id: row.partner_order_id,
+      frontend: "in_progress" as const,
+      id: row.id,
+      amount: payment.amount,
+      currency_code: payment.currency_code,
+      three_ds: challenge,
+    };
+  }
+  if (latest?.ok && latest.status === "success") {
+    return { ...started, status: "success" as const, frontend: "success" as const, three_ds: null };
+  }
+  if (latest?.ok && latest.status === "failed") {
+    return {
+      ok: false as const,
+      status: "failed" as const,
+      error: ("reason" in latest && latest.reason) || "Le paiement n’a pas abouti.",
+      partner_order_id: row.partner_order_id,
+      frontend: "failed" as const,
+    };
+  }
+  return started;
+}
+
+export async function startBooking(input: BookInput, supabase?: SupabaseClient, given?: RatehawkConfig, runtime: BookRuntime = {}) {
   if (!ratehawkBookingEnabled()) return { ok: false as const, status: "failed" as const, error: RATEHAWK_BOOKING_CLOSED };
   const db = supabase ?? ratehawkDb();
   const config = given ?? requireBookingConfig();
@@ -281,7 +416,15 @@ export async function startBooking(input: BookInput, supabase?: SupabaseClient, 
   if (quote.price_increased && !input.priceAccepted) {
     return { ok: false as const, status: "failed" as const, error: "Le prix a augmenté. Confirmez-le avant de réserver." };
   }
-  if (quote.payment_type !== "deposit") {
+  const mode = input.paiement === "now" ? "now" : "deposit";
+  if (mode === "now" && config.environment !== "production") {
+    return { ok: false as const, status: "failed" as const, error: "Le paiement par carte RateHawk ne fonctionne pas dans le bac à sable." };
+  }
+  if (mode === "now") {
+    const ready = prepareCard(input.carte, input.rooms[0]?.guests?.[0]);
+    if (!ready.ok) return { ok: false as const, status: "failed" as const, error: ready.error };
+  }
+  if (mode !== "now" && quote.payment_type !== "deposit") {
     return { ok: false as const, status: "failed" as const, error: "Le paiement à l’hôtel n’est pas ouvert sur ce contrat. Le type deposit est celui de l’agence." };
   }
 
@@ -291,14 +434,15 @@ export async function startBooking(input: BookInput, supabase?: SupabaseClient, 
     if (!existing || existing.environment !== config.environment || existing.status !== "price_review" || !existing.form_payment) {
       return { ok: false as const, status: "failed" as const, error: "Aucune hausse de prix en attente pour cette réservation." };
     }
-    return finishSaved(db, config, input, quote, existing, existing.form_payment);
+    return finishSaved(db, config, input, quote, existing, existing.form_payment, runtime);
   }
 
+  const post = runtime.post ?? etgPost;
   let partnerOrderId = newPartnerOrderId(scenarioOrNull(input.scenario));
   const deadline = new Date(Date.now() + config.bookingCutoffSeconds * 1000).toISOString();
 
   for (let attempt = 1; attempt <= 10; attempt += 1) {
-    const call = await etgPost(
+    const call = await post(
       "/api/b2b/v3/hotel/order/booking/form/",
       { partner_order_id: partnerOrderId, book_hash: quote.book_hash, language: config.language, user_ip: userIp },
       20_000,
@@ -313,16 +457,22 @@ export async function startBooking(input: BookInput, supabase?: SupabaseClient, 
     if (decision.action !== "proceed") {
       return { ok: false as const, status: "failed" as const, error: decision.reason, frontend: decision.frontend };
     }
-    const payment = paymentFromForm(call.data);
+    const payment = paymentFromForm(call.data, mode);
     if (!payment) {
       return {
         ok: false as const,
         status: "failed" as const,
-        error: "Ce tarif ne se paie pas sur le dépôt. Le paiement à l’hôtel n’est pas ouvert sur ce contrat.",
+        error:
+          mode === "now"
+            ? "Ce tarif ne se paie pas par carte."
+            : "Ce tarif ne se paie pas sur le dépôt. Le paiement à l’hôtel n’est pas ouvert sur ce contrat.",
       };
     }
-    if (payment.type !== "deposit") {
+    if (mode === "deposit" && payment.type !== "deposit") {
       return { ok: false as const, status: "failed" as const, error: "Le paiement à l’hôtel n’est pas ouvert sur ce contrat." };
+    }
+    if (mode === "now" && (payment.currency_code || "").toUpperCase() !== "EUR") {
+      return { ok: false as const, status: "failed" as const, error: "Ce tarif n’est pas en euros. La réservation RateHawk se fait en euros." };
     }
     const quoted = moneyNumber(quote.amount) ?? 0;
     const formAmount = moneyNumber(payment.amount) ?? quoted;
@@ -343,7 +493,7 @@ export async function startBooking(input: BookInput, supabase?: SupabaseClient, 
         error: "Le formulaire Ratehawk indique un prix plus élevé. Confirmez-le pour lancer la réservation.",
       };
     }
-    return finishSaved(db, config, input, quote, saved, payment);
+    return finishSaved(db, config, input, quote, saved, payment, runtime);
   }
   return { ok: false as const, status: "failed" as const, error: "restart_search", frontend: "failed" as const };
 }
@@ -368,14 +518,20 @@ type BookingRow = {
   currency: string | null;
   net_amount: number | null;
   environment: string;
-  form_payment?: { commission_cents?: number | null; commission_percent?: number | null; room_name?: string | null } | null;
+  form_payment?: {
+    commission_cents?: number | null;
+    commission_percent?: number | null;
+    room_name?: string | null;
+    three_ds_at?: string | null;
+    itemId?: string | null;
+  } | null;
 };
 
 export async function pollBooking(
   partnerOrderId: string,
   supabase = ratehawkDb(),
   config = requireConfig(),
-  options: { linkCrm?: boolean } = {}
+  options: { linkCrm?: boolean; force?: boolean; post?: typeof etgPost } = {}
 ) {
   const { data, error } = await supabase.from("crm_ratehawk_bookings").select("*").eq("partner_order_id", partnerOrderId).maybeSingle();
   if (error) return { ok: false as const, error: error.message };
@@ -393,13 +549,35 @@ export async function pollBooking(
   const deadline = row.deadline_at ? new Date(row.deadline_at).getTime() : now;
   const last = row.last_polled_at ? new Date(row.last_polled_at).getTime() : null;
   const plan = pollPlan(now, last, deadline);
-  if (plan === "wait") return { ok: true as const, status: "in_progress" as const, partner_order_id: row.partner_order_id, frontend: "in_progress" as const };
-  if (plan === "fail_cutoff") {
+  if (plan === "wait" && !options.force) return { ok: true as const, status: "in_progress" as const, partner_order_id: row.partner_order_id, frontend: "in_progress" as const };
+  if (plan === "fail_cutoff" && !options.force) {
     await supabase.from("crm_ratehawk_bookings").update({ status: "failed", status_reason: "booking_cutoff" }).eq("id", row.id);
     return { ok: true as const, status: "failed" as const, reason: "booking_cutoff", partner_order_id: row.partner_order_id, frontend: "failed" as const };
   }
-  const call = await etgPost("/api/b2b/v3/hotel/order/booking/finish/status/", { partner_order_id: partnerOrderId }, 30_000, partnerOrderId, config);
+  const post = options.post ?? etgPost;
+  const call = await post("/api/b2b/v3/hotel/order/booking/finish/status/", { partner_order_id: partnerOrderId }, 30_000, partnerOrderId, config);
   let decision = decideBookingStatus(httpOf(call));
+  const challenge = readThreeDs(call.data);
+  if (challenge && decision.action !== "fail" && decision.action !== "success") {
+    const current = row.form_payment && typeof row.form_payment === "object" ? row.form_payment : {};
+    const stamp = new Date().toISOString();
+    const patch: Record<string, unknown> = { last_polled_at: stamp, status_reason: "3ds" };
+    if (!current.three_ds_at) {
+      patch.deadline_at = new Date(Date.now() + config.bookingCutoffSeconds * 1000).toISOString();
+      patch.form_payment = { ...current, three_ds_at: stamp };
+    }
+    await supabase.from("crm_ratehawk_bookings").update(patch).eq("id", row.id);
+    return {
+      ok: true as const,
+      status: "3ds" as const,
+      three_ds: challenge,
+      reason: null,
+      partner_order_id: row.partner_order_id,
+      frontend: "in_progress" as const,
+      percent: typeof (call.data as { percent?: unknown } | null)?.percent === "number" ? (call.data as { percent: number }).percent : null,
+    };
+  }
+  if (decision.action === "challenge") decision = { action: "fail", frontend: "failed", reason: "3ds" };
   if (Date.now() >= deadline && decision.action === "pending") {
     decision = { action: "fail", frontend: "failed", reason: "booking_cutoff" };
   }

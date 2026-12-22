@@ -1,19 +1,22 @@
 "use client";
 
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import Link from "next/link";
 import { BookingPickDialog } from "@/components/admin/BookingPickDialog";
+import { ExpediaRatePanel } from "@/components/admin/ExpediaRatePanel";
+import { LittleEmperorsBookingPanel } from "@/components/admin/LittleEmperorsBookingPanel";
 import { BusyBar } from "@/components/crm/BusyBar";
 import { DateFrInput, Field, fieldControlClass } from "@/components/crm/fields";
 import { StatusChip } from "@/components/crm/ui";
 import { countryName } from "@/lib/crm/countries";
 import { parisTodayIso } from "@/lib/crm/dates";
+import type { ExpediaDeskView } from "@/lib/crm/expedia/desk";
+import { RH_3DS_STORAGE, type ThreeDsChallenge } from "@/lib/crm/ratehawk/three-ds";
 import {
   commissionText,
   formatComparedNet,
   providerLabel,
   providerStatusLabel,
-  reviewBadge,
   searchRequestFromForm,
   type SearchRoomDraft,
 } from "@/lib/crm/hotel-providers/desk-view";
@@ -29,9 +32,12 @@ type RateRow = {
   eurCents?: number | null;
   commission: { amountCents: number | null; percent: number | null } | null;
   commissionLabel: string | null;
+  expedia?: ExpediaDeskView | null;
   jeton?: string | null;
   reservable?: boolean;
   reservationMotif?: string | null;
+  linkStatus?: "confirmed" | "proposed" | null;
+  aVerifier?: boolean;
 };
 
 type HotelRow = {
@@ -39,6 +45,7 @@ type HotelRow = {
   providers: string[];
   rates: RateRow[];
   lien: string;
+  aVerifier?: boolean;
 };
 
 type ProviderRow = { provider: string; status: string; message: string | null; rateCount: number; durationMs?: number };
@@ -90,6 +97,20 @@ function RatehawkReserve({ rate }: { rate: RateRow }) {
   const [priceNote, setPriceNote] = useState("");
   const [order, setOrder] = useState("");
   const [bookingId, setBookingId] = useState("");
+  const [paiement, setPaiement] = useState<"depot" | "carte">("depot");
+  const [numero, setNumero] = useState("");
+  const [mois, setMois] = useState("");
+  const [annee, setAnnee] = useState("");
+  const [titulaire, setTitulaire] = useState("");
+  const [cvc, setCvc] = useState("");
+  const [threeDs, setThreeDs] = useState<ThreeDsChallenge | null>(null);
+  const bankRef = useRef<HTMLFormElement>(null);
+
+  useEffect(() => {
+    if (!threeDs || !bankRef.current) return;
+    if (!threeDs.action_url.startsWith("https://")) return;
+    bankRef.current.submit();
+  }, [threeDs]);
 
   if (rate.source !== "ratehawk") return null;
   if (!rate.reservable || !rate.jeton) {
@@ -125,15 +146,29 @@ function RatehawkReserve({ rate }: { rate: RateRow }) {
     }
   }
 
+  function clearCard() {
+    setNumero("");
+    setMois("");
+    setAnnee("");
+    setTitulaire("");
+    setCvc("");
+  }
+
   async function book() {
     setBusy(true);
     setNote("");
     setBookingId("");
+    const payload: Record<string, unknown> = { jeton: quote, dossier, prenom, nom, telephone, prixAccepte: increased };
+    if (paiement === "carte") {
+      payload.paiement = "now";
+      payload.carte = { numero, mois, annee, titulaire, cvc };
+      clearCard();
+    }
     try {
       const response = await fetch("/api/admin/hotels/recherche/book", {
         method: "POST",
         headers: { "content-type": "application/json" },
-        body: JSON.stringify({ jeton: quote, dossier, prenom, nom, telephone, prixAccepte: increased }),
+        body: JSON.stringify(payload),
       });
       const json = (await response.json().catch(() => null)) as {
         error?: string;
@@ -141,13 +176,25 @@ function RatehawkReserve({ rate }: { rate: RateRow }) {
         status?: string;
         bookingId?: string;
         booking_id?: string;
+        three_ds?: ThreeDsChallenge | null;
       } | null;
+      if (json?.three_ds?.action_url && json.partner_order_id) {
+        window.sessionStorage.setItem(RH_3DS_STORAGE, json.partner_order_id);
+        setOrder(json.partner_order_id);
+        setNote("Redirection vers la banque pour confirmer le paiement.");
+        setThreeDs(json.three_ds);
+        return;
+      }
       if (!json?.partner_order_id) {
         setNote(json?.error || "La réservation a échoué.");
         return;
       }
       setOrder(json.partner_order_id);
       setBookingId(json.bookingId || json.booking_id || "");
+      if (json.status === "price_increase") {
+        setNote(paiement === "carte" ? `${json.error || "Le prix a augmenté."} Saisissez à nouveau la carte pour confirmer.` : json.error || "Le prix a augmenté.");
+        return;
+      }
       setNote(json.status === "success" ? "Réservation confirmée. Le prix de vente reste à saisir dans le dossier." : "Réservation lancée. Le prix de vente reste à saisir dans le dossier.");
     } catch {
       setNote("La réservation a échoué.");
@@ -163,7 +210,32 @@ function RatehawkReserve({ rate }: { rate: RateRow }) {
       </button>
       {open ? (
         <div className="space-y-2 rounded-xl border border-[var(--border)] bg-[var(--paper)] p-3">
-          <p className="text-xs text-muted">Paiement sur le dépôt RateHawk. Le prix de vente se saisit dans le dossier.</p>
+          <p className="text-xs text-muted">
+            {paiement === "carte"
+              ? "Paiement par carte. Le numéro n’est pas enregistré. La banque peut demander une confirmation."
+              : "Paiement sur le dépôt RateHawk. Le prix de vente se saisit dans le dossier."}
+          </p>
+          <div className="flex gap-2">
+            <button
+              type="button"
+              aria-pressed={paiement === "depot"}
+              className={`rounded-full px-3 py-1 text-xs font-semibold ${paiement === "depot" ? "bg-[var(--admin-navy)] text-white" : "border border-[var(--admin-navy)] text-[var(--admin-navy)]"}`}
+              onClick={() => {
+                setPaiement("depot");
+                clearCard();
+              }}
+            >
+              Dépôt
+            </button>
+            <button
+              type="button"
+              aria-pressed={paiement === "carte"}
+              className={`rounded-full px-3 py-1 text-xs font-semibold ${paiement === "carte" ? "bg-[var(--admin-navy)] text-white" : "border border-[var(--admin-navy)] text-[var(--admin-navy)]"}`}
+              onClick={() => setPaiement("carte")}
+            >
+              Carte
+            </button>
+          </div>
           {dossier ? (
             <div className="flex items-center justify-between gap-2 rounded-xl border border-[var(--border)] bg-white px-3 py-2">
               <span className="min-w-0 truncate text-sm font-semibold text-[var(--admin-navy)]">{dossierLabel || dossier}</span>
@@ -201,6 +273,41 @@ function RatehawkReserve({ rate }: { rate: RateRow }) {
             <input className={fieldControlClass} placeholder="Nom" value={nom} onChange={(event) => setNom(event.target.value)} />
           </div>
           <input className={fieldControlClass} placeholder="Téléphone" value={telephone} onChange={(event) => setTelephone(event.target.value)} />
+          {paiement === "carte" ? (
+            <div className="space-y-2">
+              <Field label="Numéro de carte" hint="Le numéro n’est pas enregistré.">
+                <input
+                  className={fieldControlClass}
+                  inputMode="numeric"
+                  autoComplete="cc-number"
+                  autoCapitalize="off"
+                  spellCheck={false}
+                  value={numero}
+                  onChange={(event) => setNumero(event.target.value)}
+                />
+              </Field>
+              <div className="grid grid-cols-2 gap-2">
+                <Field label="Mois">
+                  <input className={fieldControlClass} inputMode="numeric" autoComplete="cc-exp-month" value={mois} onChange={(event) => setMois(event.target.value)} />
+                </Field>
+                <Field label="Année">
+                  <input className={fieldControlClass} inputMode="numeric" autoComplete="cc-exp-year" value={annee} onChange={(event) => setAnnee(event.target.value)} />
+                </Field>
+              </div>
+              <Field label="Titulaire">
+                <input className={fieldControlClass} autoComplete="cc-name" value={titulaire} onChange={(event) => setTitulaire(event.target.value)} />
+              </Field>
+              <Field label="Cryptogramme">
+                <input
+                  className={fieldControlClass}
+                  inputMode="numeric"
+                  autoComplete="cc-csc"
+                  value={cvc}
+                  onChange={(event) => setCvc(event.target.value)}
+                />
+              </Field>
+            </div>
+          ) : null}
           {quote ? <p className="text-sm text-[var(--admin-navy)]">{priceNote}</p> : null}
           {order ? (
             <div className="rounded-xl border border-[var(--admin-gold)]/50 bg-[#f6f1e8] px-3 py-2 text-sm text-[var(--admin-navy)]" role="status">
@@ -224,6 +331,13 @@ function RatehawkReserve({ rate }: { rate: RateRow }) {
             </button>
           </div>
           {busy ? <BusyBar active label="Réservation…" /> : null}
+          {threeDs ? (
+            <form ref={bankRef} action={threeDs.action_url} method={threeDs.method}>
+              {Object.entries(threeDs.data).map(([key, value]) => (
+                <input key={key} type="hidden" name={key} value={value} />
+              ))}
+            </form>
+          ) : null}
         </div>
       ) : null}
     </div>
@@ -244,6 +358,9 @@ export function UnifiedHotelSearch() {
   const [checkIn, setCheckIn] = useState(plusDays(today, 21));
   const [checkOut, setCheckOut] = useState(plusDays(today, 23));
   const [rooms, setRooms] = useState<SearchRoomDraft[]>([emptyRoom()]);
+  const [purpose, setPurpose] = useState<"leisure" | "business">("leisure");
+  const [payment, setPayment] = useState<"hotel" | "prepaid">("hotel");
+  const [includePackage, setIncludePackage] = useState(false);
   const [lat, setLat] = useState("");
   const [lng, setLng] = useState("");
   const [busy, setBusy] = useState(false);
@@ -255,7 +372,7 @@ export function UnifiedHotelSearch() {
   }
 
   async function search() {
-    const parsed = searchRequestFromForm({ destination, hotel, checkIn, checkOut, rooms, lat, lng });
+    const parsed = searchRequestFromForm({ destination, hotel, checkIn, checkOut, rooms, lat, lng, purpose, payment, includePackage });
     if (!parsed.ok) {
       setNote(parsed.message);
       return;
@@ -308,12 +425,58 @@ export function UnifiedHotelSearch() {
           </Field>
         </div>
 
+        <div className="flex flex-wrap items-end gap-4">
+          <Field label="Chambres" hint="De 1 à 8. Les adultes et les enfants se règlent pour chaque chambre.">
+            <select
+              className={fieldControlClass}
+              aria-label="Nombre de chambres"
+              value={rooms.length}
+              onChange={(event) => {
+                const count = Number(event.target.value);
+                setRooms((current) => {
+                  if (count === current.length) return current;
+                  if (count < current.length) return current.slice(0, count);
+                  return [...current, ...Array.from({ length: count - current.length }, emptyRoom)];
+                });
+              }}
+            >
+              {Array.from({ length: 8 }, (_, index) => index + 1).map((count) => (
+                <option key={count} value={count}>
+                  {count}
+                </option>
+              ))}
+            </select>
+          </Field>
+          <Field label="Motif du voyage">
+            <select className={fieldControlClass} value={purpose} onChange={(event) => setPurpose(event.target.value === "business" ? "business" : "leisure")}>
+              <option value="leisure">Loisirs</option>
+              <option value="business">Affaires</option>
+            </select>
+          </Field>
+          <Field label="Paiement">
+            <select className={fieldControlClass} value={payment} onChange={(event) => setPayment(event.target.value === "prepaid" ? "prepaid" : "hotel")}>
+              <option value="hotel">Paiement à l’hôtel</option>
+              <option value="prepaid">Prépayé / package</option>
+            </select>
+          </Field>
+        </div>
+        <label className="flex items-start gap-2 text-sm text-[var(--admin-navy)]">
+          <input
+            type="checkbox"
+            checked={payment === "prepaid" || includePackage}
+            disabled={payment === "prepaid"}
+            onChange={(event) => setIncludePackage(event.target.checked)}
+          />
+          <span>Inclure les tarifs package. L’engagement se coche à l’étape de réservation.</span>
+        </label>
+        <p className="text-xs text-muted">Réservation agence : Affaires, Loisirs ou Prépayé. Les profils carte client ne sont pas proposés.</p>
+
         <div className="space-y-3">
           {rooms.map((room, index) => (
             <div key={index} className="rounded-xl border border-[var(--border)] p-3">
               <div className="flex flex-wrap items-end gap-3">
                 <p className="mr-auto text-sm font-semibold text-[var(--admin-navy)]">Chambre {index + 1}</p>
-                <Field label="Adultes" className="w-28">
+                <Field label="Adultes par chambre" className="w-36">
                   <input
                     className={fieldControlClass}
                     type="number"
@@ -390,12 +553,12 @@ export function UnifiedHotelSearch() {
         {note ? <p className="text-sm text-[var(--admin-navy)]">{note}</p> : null}
       </form>
 
-      {result ? <SearchResults result={result} hotels={hotels} /> : null}
+      {result ? <SearchResults result={result} hotels={hotels} checkIn={checkIn} checkOut={checkOut} /> : null}
     </div>
   );
 }
 
-function SearchResults({ result, hotels }: { result: SearchResponse; hotels: HotelRow[] }) {
+function SearchResults({ result, hotels, checkIn, checkOut }: { result: SearchResponse; hotels: HotelRow[]; checkIn: string; checkOut: string }) {
   const coords =
     result.coordsSource === "catalogue" && result.coords
       ? `Coordonnées du catalogue photo : ${result.coords.lat.toFixed(5)}, ${result.coords.lng.toFixed(5)}.`
@@ -434,7 +597,6 @@ function SearchResults({ result, hotels }: { result: SearchResponse; hotels: Hot
       <ul className="space-y-3">
         {hotels.map((hotel) => {
           const best = hotel.rates[0];
-          const badge = reviewBadge(hotel.lien);
           const place = hotelPlace(hotel);
           return (
             <li key={hotel.canonical.id} className="rounded-2xl border border-[var(--border)] bg-white p-4">
@@ -448,11 +610,6 @@ function SearchResults({ result, hotels }: { result: SearchResponse; hotels: Hot
                         {providerLabel(provider)}
                       </StatusChip>
                     ))}
-                    {badge ? (
-                      <Link href="/admin/reglages/liens-hotels?onglet=fiches">
-                        <StatusChip tone="gold">{badge}</StatusChip>
-                      </Link>
-                    ) : null}
                   </div>
                 </div>
                 {best ? (
@@ -482,13 +639,32 @@ function SearchResults({ result, hotels }: { result: SearchResponse; hotels: Hot
                     <tbody>
                       {hotel.rates.map((rate, index) => (
                         <tr key={`${rate.source}-${rate.providerHotelId}-${index}`} className="border-t border-[var(--border)] align-top">
-                          <td className="py-2 pr-3">{providerLabel(rate.source)}</td>
-                          <td className="py-2 pr-3">{rate.roomName}</td>
+                          <td className="py-2 pr-3">
+                            {providerLabel(rate.source)}
+                          </td>
+                          <td className="py-2 pr-3">
+                            {rate.roomName}
+                            {rate.expedia?.packageRate ? <span className="ml-2 text-xs font-bold uppercase tracking-wide">package</span> : null}
+                          </td>
                           <td className="py-2 pr-3">{rate.board.label}</td>
                           <td className="py-2 pr-3">{rate.cancellation.text || (rate.cancellation.refundable ? "Remboursable" : "Non remboursable")}</td>
                           <td className="py-2 pr-3 tabular-nums">{formatComparedNet(rate)}</td>
                           <td className="py-2 pr-3">{commissionText(rate)}</td>
-                          <td className="py-2"><RatehawkReserve rate={rate} /></td>
+                          <td className="py-2">
+                            {rate.source === "expedia" && rate.expedia ? (
+                              <ExpediaRatePanel
+                                desk={rate.expedia}
+                                hotel={hotel.canonical.name}
+                                checkIn={checkIn}
+                                checkOut={checkOut}
+                                rateKey={`${rate.providerHotelId}-${index}`}
+                              />
+                            ) : rate.source === "little_emperors" ? (
+                              <LittleEmperorsBookingPanel rate={rate} />
+                            ) : (
+                              <RatehawkReserve rate={rate} />
+                            )}
+                          </td>
                         </tr>
                       ))}
                     </tbody>

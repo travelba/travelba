@@ -95,7 +95,7 @@ test("l’écran montre le net, la commission, le badge, et la distance", () => 
     commissionText({ commission: { amountCents: 500, percent: null }, commissionLabel: null, currency: "EUR" }),
     formatNet(500, "EUR")
   );
-  assert.equal(reviewBadge("propose"), "Rapprochement à valider");
+  assert.equal(reviewBadge("propose"), null);
   assert.equal(reviewBadge("confirme"), null);
   assert.match(scoreLabel(0.72), /72/);
   assert.match(distanceLabel(120), /120/);
@@ -120,6 +120,7 @@ test("les pages agence sont coupées par défaut et le parcours client ne les li
   assert.equal(review.toLowerCase().includes("marge"), false);
   assert.equal(review.includes("prix de vente"), false);
   assert.match(search, /Meilleur prix net/);
+  assert.equal(search.includes("Lien à vérifier"), false);
   assert.match(review, /Confirmer/);
   assert.match(review, /Rejeter/);
   for (const file of [
@@ -131,13 +132,20 @@ test("les pages agence sont coupées par défaut et le parcours client ne les li
     const src = readFileSync(join(root, file), "utf8");
     assert.equal(src.includes("hotels/recherche"), false, file);
     assert.equal(src.includes("hotels/rapprochements"), false, file);
+    assert.equal(src.includes("init_partners"), false, file);
+    assert.equal(src.includes("retour-3ds"), false, file);
   }
   const prepare = classifyAgencyRoute("POST", "/api/admin/hotels/recherche/prepare");
   const book = classifyAgencyRoute("POST", "/api/admin/hotels/recherche/book");
+  const finalize = classifyAgencyRoute("POST", "/api/admin/hotels/recherche/finaliser");
   assert.equal(prepare?.permission, "edit_dossiers");
   assert.equal(prepare?.journal, true);
   assert.equal(book?.permission, "edit_dossiers");
   assert.equal(book?.journal, true);
+  assert.equal(finalize?.permission, "edit_dossiers");
+  assert.equal(finalize?.summary, "Retour 3D Secure RateHawk.");
+  assert.match(search, /Cryptogramme/);
+  assert.match(search, /n’est pas enregistré/);
   const recherche = classifyAgencyRoute("POST", "/api/admin/hotels/recherche");
   const decision = classifyAgencyRoute("POST", "/api/admin/hotels/rapprochements");
   assert.equal(recherche?.permission, "edit_dossiers");

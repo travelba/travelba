@@ -102,6 +102,7 @@ export type EngineCalls = {
     anomalie: string | null;
     phrase: string;
     terminalPhrase: string;
+    bagages: string;
   };
   lire_solde: () => { dit: string };
   formalites_pays: (pays: string) => { dit: string; action: boolean; url: string | null };
@@ -266,8 +267,13 @@ function createCalls(input: EngineInput, view: ReturnType<typeof normalizeDossie
           ? pastFlightsSentence(flights, now)
           : "Je n’ai pas l’heure de ce vol dans votre dossier.";
       const terminalPhrase = flights.length ? terminalSentence(flights, now) : "Je n’ai pas le terminal dans votre dossier.";
-      note(session, "lire_vols", dit);
-      return { dit, absent, prochain, tousPasses, anomalie, phrase, terminalPhrase };
+      const bagLines = flights
+        .filter((row) => row.bagages)
+        .map((row) => `${row.numero || "Vol"} : ${row.bagages}`);
+      const bagages = bagLines.length ? bagLines.join(" ") : "";
+      const ditBags = bagages ? `${dit} Bagages inclus : ${bagages}`.trim() : dit;
+      note(session, "lire_vols", ditBags);
+      return { dit: ditBags, absent, prochain, tousPasses, anomalie, phrase, terminalPhrase, bagages };
     },
     lire_solde() {
       const balance = view.solde;
@@ -535,6 +541,8 @@ export async function simulateEngineReply(input: {
     return { text: withAnomaly(timeReply(vols), vols.anomalie) };
   }
   if (/bagage/.test(text)) {
+    const vols = input.tools.lire_vols();
+    if (vols.bagages) return { text: vols.bagages };
     input.tools.ouvrir_demande("Question sur les bagages.", "question");
     return { text: "Je n’ai pas le détail des bagages dans votre dossier. Rien n’est envoyé. Je confirme ?" };
   }

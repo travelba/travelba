@@ -4,6 +4,8 @@ import { greetingGivenName } from "./identity";
 import { toE164 } from "./phone";
 
 export const CONCIERGE_SIGNATURE = "Le Concierge";
+/** Signature des réponses libres du Concierge. Les modèles Meta déjà approuvés gardent « Le Concierge ». */
+export const CONCIERGE_CHAT_SIGNATURE = "Le Concierge - Travel BA";
 
 /** Texte du modèle « connexion ». Le lien magique est le bouton, pas le corps. */
 export function connexionMessage(firstName: string) {
@@ -26,7 +28,7 @@ export function greetingForWhatsapp(firstName: string | null | undefined) {
 /** Enlève une signature de fin, répétée, avec ou sans point. Le « Le Concierge » d’une phrase reste. */
 function stripConciergeSignature(body: string) {
   let text = body.replace(/\s+$/u, "");
-  const tail = /(?:^|\n)[ \t]*le concierge\.?[ \t]*$/i;
+  const tail = /(?:^|\n)[ \t]*le concierge(?:\s*-\s*travel ba)?\.?[ \t]*$/i;
   while (tail.test(text)) {
     text = text.replace(tail, "").replace(/\s+$/u, "");
   }
@@ -35,8 +37,9 @@ function stripConciergeSignature(body: string) {
 
 export function withConciergeSignature(body: string) {
   const trimmed = stripConciergeSignature(body);
-  if (!trimmed) return CONCIERGE_SIGNATURE;
-  return `${trimmed}\n\n${CONCIERGE_SIGNATURE}`;
+  const signature = /le concierge\s*-\s*travel ba/i.test(body) ? CONCIERGE_CHAT_SIGNATURE : CONCIERGE_SIGNATURE;
+  if (!trimmed) return signature;
+  return `${trimmed}\n\n${signature}`;
 }
 
 export function whatsappAddress(phone: string | null | undefined) {

@@ -31,6 +31,14 @@ const PAYMENT_KEYS = [
 /** Assez pour choisir un hôtel. La fiche (hotelpage) garde ensuite tous les tarifs. */
 export const SERP_HOTEL_CAP = 48;
 
+/**
+ * Région et géo : les moins chers, sinon Paris fait tomber l’instance.
+ * Une liste `serp/hotels` demande des hid précis (palaces compris) : on les garde tous.
+ */
+export function serpHotelCap(endpoint: string) {
+  return endpoint.includes("/search/serp/hotels/") ? Number.POSITIVE_INFINITY : SERP_HOTEL_CAP;
+}
+
 function asRecord(value: unknown): Record<string, unknown> | null {
   return value && typeof value === "object" && !Array.isArray(value) ? (value as Record<string, unknown>) : null;
 }
@@ -83,6 +91,7 @@ function slimHotel(value: unknown) {
   rates.sort((left, right) => showAmount(asRecord(left) || {}) - showAmount(asRecord(right) || {}));
   return {
     hid: row.hid,
+    id: row.id,
     name: row.name,
     region_id: row.region_id,
     images: firstImage(row.images),

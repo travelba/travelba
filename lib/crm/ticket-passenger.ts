@@ -1,3 +1,4 @@
+import { greetingGivenName } from "./identity";
 import { foldName } from "./person-match";
 import { parseRailTicketText } from "./rail-ticket";
 import { parseTicketMail } from "./ticket-mail";
@@ -13,6 +14,68 @@ function cleanName(value: string) {
 
 export function ticketPersonLabel(person: TicketPerson) {
   return [cleanName(person.firstName), cleanName(person.lastName)].filter(Boolean).join(" ");
+}
+
+/** Prénom d’usage et nom, sans les autres prénoms du passeport. */
+export function ticketPersonShortLabel(person: TicketPerson) {
+  const first = greetingGivenName(person.firstName) || cleanName(person.firstName);
+  return [first, cleanName(person.lastName)].filter(Boolean).join(" ");
+}
+
+const ROUTE_NOISE =
+  /\b(cancun|acapulco|cun|aca|paris|marrakech|lyon|london|nice| vol | train )\b/i;
+
+/** Un nom de passager, jamais un titre de fichier, une ville ou un code aéroport. */
+export function plausiblePassengerLabel(label: string, known: TicketPerson[] = []) {
+  const value = cleanName(label);
+  if (!value) return false;
+  if (/^le passager\b/i.test(value) || /^vos voyageurs$/i.test(value)) return false;
+  const tokens = foldName(value).split(" ").filter(Boolean);
+  if (!tokens.length || tokens.length > 4) return false;
+  if (tokens.some((token) => token.length === 3 && /^[a-z]{3}$/.test(token) && ROUTE_NOISE.test(token))) return false;
+  if (ROUTE_NOISE.test(foldName(value)) && tokens.length > 2) return false;
+  if (!known.length) return tokens.length <= 3;
+  return known.some((person) => {
+    const first = foldName(greetingGivenName(person.firstName) || person.firstName);
+    const last = foldName(person.lastName);
+    if (first && last) return tokens.includes(first) && tokens.includes(last);
+    if (!last && first) return tokens.length === 1 && tokens[0] === first;
+    return Boolean(last && tokens.length === 1 && tokens[0] === last);
+  });
+}
+
+function joinFrench(names: string[]) {
+  if (names.length <= 1) return names[0] || "";
+  if (names.length === 2) return `${names[0]} et ${names[1]}`;
+  return `${names.slice(0, -1).join(", ")} et ${names[names.length - 1]}`;
+}
+
+/**
+ * Champ {{2}} de billet_voyage : « Voici le billet de {{2}} ».
+ * Jamais « le passager… », qui donnerait « de le ».
+ */
+export function ticketPassengerPhrase(input: {
+  fileName?: string | null;
+  text?: string | null;
+  extracted?: unknown;
+  cardPassengers?: unknown;
+  travelers?: TicketPerson[];
+}) {
+  const known = uniquePeople([...(input.travelers || []), ...peopleFromUnknown(input.cardPassengers)]);
+  const named = ticketPassengerName(input);
+  if (named && plausiblePassengerLabel(named, known)) {
+    const hit = known.find((person) => plausiblePassengerLabel(named, [person]));
+    return (hit ? ticketPersonShortLabel(hit) : named).slice(0, 60);
+  }
+  const card = peopleFromUnknown(input.cardPassengers);
+  const pool = card.length ? card : known;
+  if (pool.length === 1) return ticketPersonShortLabel(pool[0]!).slice(0, 60);
+  if (pool.length > 1) {
+    const joined = joinFrench(pool.map(ticketPersonShortLabel).filter(Boolean));
+    if (joined && joined.length <= 60) return joined;
+    return "vos voyageurs";
+  }
+  return "vos voyageurs";
 }
 
 function personKey(person: TicketPerson) {
@@ -111,10 +174,17 @@ export function ticketPassengerName(input: {
   cardPassengers?: unknown;
   travelers?: TicketPerson[];
 }) {
+  const knownHint = uniquePeople([...(input.travelers || []), ...peopleFromUnknown(input.cardPassengers)]);
   const fromExtract = extractedPeople(input.extracted);
-  if (fromExtract.length === 1) return ticketPersonLabel(fromExtract[0]!);
+  if (fromExtract.length === 1) {
+    const label = acceptExtracted(ticketPersonLabel(fromExtract[0]!), knownHint);
+    if (label) return label;
+  }
   const fromText = textPeople(input.text);
-  if (fromText.length === 1) return ticketPersonLabel(fromText[0]!);
+  if (fromText.length === 1) {
+    const label = acceptExtracted(ticketPersonLabel(fromText[0]!), knownHint);
+    if (label) return label;
+  }
   const known = uniquePeople([
     ...(input.travelers || []),
     ...peopleFromUnknown(input.cardPassengers),
@@ -126,6 +196,10 @@ export function ticketPassengerName(input: {
   const card = peopleFromUnknown(input.cardPassengers);
   if (card.length === 1) return ticketPersonLabel(card[0]!);
   return "";
+}
+
+function acceptExtracted(label: string, known: TicketPerson[]) {
+  return plausiblePassengerLabel(label, known) ? label : "";
 }
 
 /** Place de repli du modèle train_billet. Jamais « billet ». */
@@ -148,14 +222,23 @@ export function ticketFallbackPlace(input: {
   return "indiqué sur le billet";
 }
 
+function withArticle(kind: "vol" | "train", raw: string) {
+  let value = cleanName(raw);
+  value = value.replace(/^(le|la)\s+/i, "");
+  if (kind === "vol") value = value.replace(/^vol\s+/i, "");
+  if (kind === "train") value = value.replace(/^train\s+/i, "");
+  if (!value) value = kind;
+  return `le ${kind} ${value}`.replace(/\s+/g, " ").trim().slice(0, 40);
+}
+
 export function flightTicketLabel(input: { flight?: string | null; airline?: string | null; title?: string | null }) {
   const number = cleanName(input.flight || "");
   const airline = cleanName(input.airline || "");
-  if (number && /^vol\b/i.test(number)) return number.slice(0, 40);
-  if (number && airline && !number.toLowerCase().includes(airline.toLowerCase())) {
-    const labeled = `vol ${number}`;
-    return labeled.slice(0, 40);
-  }
-  if (number) return (/^\d/.test(number) ? `vol ${number}` : number).slice(0, 40);
-  return cleanName(input.title || "vol").slice(0, 40);
+  if (number) return withArticle("vol", number);
+  if (airline) return withArticle("vol", airline);
+  return withArticle("vol", cleanName(input.title || "vol"));
+}
+
+export function railTicketLabel(train: string | null | undefined) {
+  return withArticle("train", train || "train");
 }

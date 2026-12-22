@@ -867,6 +867,25 @@ test("commercial_choice demande PLIANT_VIRTUAL_TRAVEL_CC, sans repli ni 3DS", as
   assert.equal(unknown.issued.length, 0);
 });
 
+test("creer_carte_pliant ouvre une carte sur un séjour déjà passé", async () => {
+  const state = baseState();
+  state.bookings[0] = { ...state.bookings[0], end_date: "2020-01-10" };
+  const { value } = await silence(() =>
+    runWithMcpAccess(CARDS, () =>
+      createPliantCard({ reference: "TB-2026-0082", nom: "RateHawk", plafond: "10" }, fakeAdmin(state), deps(state))
+    )
+  );
+  if (!("cree" in value) || !value.cree) assert.fail("carte non créée");
+  const body = state.issued[0] as { validFrom: string; validTo: string };
+  const today = parisIsoDate(new Date());
+  const expected = bookingCardValidity(today, "2020-01-10");
+  assert.equal(body.validFrom, today);
+  assert.equal(body.validTo, expected.validTo);
+  assert.ok(body.validTo > body.validFrom);
+  assert.equal(state.cards[0]?.valid_from, body.validFrom);
+  assert.equal(state.cards[0]?.valid_to, body.validTo);
+});
+
 test("creer_carte_pliant renvoie le cardConfig réellement émis", async () => {
   const state = baseState();
   const custom = deps(state);

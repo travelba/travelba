@@ -1751,3 +1751,43 @@ VOITURE 11 - PLACE 310
     assert.equal(outbound?.amount, null);
   });
 });
+
+const VUELING = `
+Confirmation Vueling — réservation AB12CD
+Code de réservation : AB12CD
+Aller — vendredi 25 décembre 2026
+Paris (Orly) → Ibiza
+ORY 17:35 → IBZ 19:40
+Vol VY3563
+Retour — dimanche 3 janvier 2027
+Ibiza → Paris (Orly)
+IBZ 20:10 → ORY 22:15
+Vol VY3562
+Passagers et services :
+- Alex Martin : siège 30B ; 1 bagage à main sous le siège (max 40x30x20 cm) ; 1 valise enregistrée 20 kg ; 1 bagage compartiment supérieur (max 10 kg et 55x40x20 cm)
+- Camille Martin : siège 30D ; 1 bagage à main sous le siège ; 1 valise enregistrée 20 kg
+- Nora Benali : siège 30E ; 1 bagage à main sous le siège ; 1 valise enregistrée 20 kg
+- Louis Martin : siège 30A ; 1 bagage à main sous le siège
+- Adam Martin : siège 30C ; 1 bagage à main sous le siège
+`;
+
+describe("parseVuelingConfirmation", () => {
+  it("lit les deux vols et la franchise de chaque passager", () => {
+    assert.equal(classifyIngestFamily(VUELING, "confirmation.txt"), "vueling");
+    const parsed = parsedItemsFromText(VUELING);
+    assert.equal(parsed.items.length, 2);
+    assert.equal(parsed.items[0]?.details?.flight_number, "VY3563");
+    assert.equal(parsed.items[0]?.details?.from, "ORY");
+    assert.equal(parsed.items[0]?.details?.to, "IBZ");
+    assert.equal(parsed.items[0]?.start_at, "2026-12-25T17:35:00");
+    assert.equal(parsed.items[1]?.details?.flight_number, "VY3562");
+    assert.equal(parsed.items[1]?.start_at, "2027-01-03T20:10:00");
+    assert.match(String(parsed.items[0]?.details?.baggage), /3 valises en soute \(20 kg\)/);
+    assert.match(String(parsed.items[0]?.details?.baggage), /1 bagage cabine \(10 kg\)/);
+    assert.match(String(parsed.items[0]?.details?.baggage), /5 sacs sous le siège/);
+    const people = parsed.items[0]?.details?.passengers as { baggage?: string }[];
+    assert.equal(people.length, 5);
+    assert.match(String(people[0]?.baggage), /bagage cabine/);
+    assert.equal(people[4]?.baggage, "1 sac sous le siège");
+  });
+});

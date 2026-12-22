@@ -9,7 +9,7 @@ import {
   unifiedHotelSearchEnabled,
 } from "./unified-search";
 import { loadCanonicalMemory, persistSupplierLinks } from "./unified-search-store";
-import { decideProposedLink, listProposedReviews } from "./review-store";
+import { decideProposedLink, getProposedReview } from "./review-store";
 
 const CLOSED = "La recherche unifiée n’est pas ouverte.";
 
@@ -23,7 +23,11 @@ export async function rechercheHotelsUnifiee(input: unknown, persist: boolean) {
   let catalogue: { ok: true } | { ok: false; message: string } = { ok: true };
   try {
     const cityScope = filled.query.city || (filled.query.hotelName ? "" : filled.query.destination || "");
-    const loaded = await loadCanonicalMemory({ city: cityScope });
+    const loaded = await loadCanonicalMemory({
+      city: cityScope,
+      coords: filled.query.coords,
+      hotelName: filled.query.hotelName,
+    });
     memory = loaded;
     if (loaded.truncated) {
       catalogue = { ok: false, message: "Le référentiel hôtel est trop grand : une partie des fiches n’a pas été lue." };
@@ -51,11 +55,9 @@ export async function deciderRapprochementHotel(input: { id?: unknown; decision?
   if (!unifiedHotelSearchEnabled()) throw new McpWriteError(CLOSED);
   const id = typeof input.id === "string" ? input.id.trim() : "";
   if (input.confirmer !== true) {
-    const listed = await listProposedReviews();
+    const listed = await getProposedReview(id);
     if (!listed.ok) throw new McpWriteError(listed.message);
-    const row = listed.rows.find((item) => item.id === id);
-    if (!row) throw new McpWriteError("Ce rapprochement n’est plus à valider.");
-    return { apercu: true, ...row };
+    return { apercu: true, ...listed.row };
   }
   const result = await decideProposedLink({ id, decision: input.decision, staffId });
   if (!result.ok) throw new McpWriteError(result.message);

@@ -2,6 +2,7 @@ import { createServiceClient } from "@/lib/supabase/admin";
 import { createEntryLink } from "./entry-link";
 import { pathAfterPassword } from "./session";
 import { connexionMessage, greetingForWhatsapp, sendConnexionWhatsapp } from "./whatsapp";
+import { noteWhatsappBotMessage } from "./whatsapp-bot-webhook";
 
 /** Lien magique : le mot de passe est déjà posé, on n’ouvre pas sa création. */
 export const SPACE_ACCESS_OTP = "magiclink";
@@ -83,7 +84,7 @@ export async function sendSpaceAccessWhatsapp(input: {
     link,
   });
   if (whatsapp.ok || whatsapp.reason !== "no_phone") {
-    await admin.from("crm_whatsapp_messages").insert({
+    const journal = await admin.from("crm_whatsapp_messages").insert({
       customer_id: input.customerId,
       direction: "outbound",
       template_key: "connexion",
@@ -91,7 +92,8 @@ export async function sendSpaceAccessWhatsapp(input: {
       twilio_sid: whatsapp.ok ? whatsapp.sid : null,
       status: whatsapp.ok ? "sent" : "failed",
       error: whatsapp.ok ? null : whatsapp.detail || whatsapp.reason,
-    });
+    }).select("id").maybeSingle();
+    if (whatsapp.ok) noteWhatsappBotMessage((journal.data as { id?: string } | null)?.id);
   }
   return whatsapp.ok ? "sent" : whatsapp.reason === "no_phone" ? "skipped" : "failed";
 }

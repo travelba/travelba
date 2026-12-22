@@ -1,4 +1,5 @@
 import "server-only";
+import { noteWhatsappBotMessage } from "./whatsapp-bot-webhook";
 
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { toAuditRow } from "./audit-events";
@@ -14,13 +15,14 @@ import {
   type RailTicketSend,
 } from "./rail-ticket";
 import {
+  boardingPassAlreadySent,
   flightTicketFields,
   planFlightTicketSends,
   type FlightCardFace,
 } from "./flight-ticket-send";
 import { resolveTrainBilletSid } from "./train-billet-whatsapp";
 import { planTicketWhatsappSend, resolveBilletVoyageSid } from "./billet-voyage-whatsapp";
-import { flightTicketLabel, ticketFallbackPlace, ticketPassengerName, type TicketPerson } from "./ticket-passenger";
+import { flightTicketLabel, railTicketLabel, ticketFallbackPlace, ticketPassengerPhrase, type TicketPerson } from "./ticket-passenger";
 import { toE164 } from "./phone";
 import { timezoneForCity } from "./stay-timezone";
 import { sendContentTemplate } from "./whatsapp";
@@ -222,6 +224,12 @@ async function remember(
     quiet(write.error, "journal");
     return "echec" as const;
   }
+  if (input.status === "sent") {
+    const stored = prior?.id
+      ? prior.id
+      : ((await admin.from("crm_whatsapp_messages").select("id").eq("dedupe_key", input.key).maybeSingle()).data as { id?: string } | null)?.id;
+    noteWhatsappBotMessage(stored);
+  }
   return "ecrit" as const;
 }
 
@@ -418,6 +426,20 @@ export async function runRailTickets(
     travelersByBooking.set(booking.id, people);
   }
   const docsById = new Map(documents.map((doc) => [doc.id, doc]));
+  const priorMessages = await rowsOf<{
+    booking_id?: string | null;
+    status?: string | null;
+    template_key?: string | null;
+    body?: string | null;
+    payload?: { document_id?: string; booking_item_id?: string } | null;
+  }>(
+    admin
+      .from("crm_whatsapp_messages")
+      .select("booking_id, status, template_key, body, payload")
+      .in("booking_id", readyBookings.map((row) => row.id))
+      .in("template_key", ["carte_embarquement", "cartes_embarquement"])
+      .limit(800)
+  );
 
   const planned: {
     booking: BookingRow;
@@ -497,6 +519,7 @@ export async function runRailTickets(
   planned.sort((a, b) => a.send.instant - b.send.instant || a.send.documentId.localeCompare(b.send.documentId));
 
   const result: RailTicketRunResult = { ...empty, prevus: planned.length };
+  const covered = new Set<string>();
   const trains = new Set<string>();
   let delivered = 0;
   for (const row of planned) {
@@ -567,7 +590,36 @@ export async function runRailTickets(
     const card = row.flight
       ? (flightsByBooking.get(row.booking.id) || []).find((item) => item.id === row.send.itemId)
       : (cardsByBooking.get(row.booking.id) || []).find((item) => item.id === row.send.itemId);
-    const passenger = ticketPassengerName({
+    if (
+      row.flight &&
+      boardingPassAlreadySent({
+        itemId: row.send.itemId,
+        flight: row.send.train,
+        documents: documents
+          .filter((item) => item.booking_id === row.booking.id)
+          .map((item) => ({ id: item.id, itemId: item.booking_item_id, kind: item.kind, fileName: item.file_name })),
+        messages: priorMessages.filter((item) => item.booking_id === row.booking.id),
+      })
+    ) {
+      result.deja += 1;
+      const coverKey = `${row.booking.id}:${row.send.itemId}`;
+      if (!deps.dryRun && !covered.has(coverKey)) {
+        covered.add(coverKey);
+        await admin.from("crm_audit_events").insert(
+          toAuditRow({
+            actorKind: "auto",
+            action: "whatsapp_billet_couvert",
+            bookingId: row.booking.id,
+            customerId: row.recipient.customerId,
+            summary: "Billet d’avion non renvoyé : carte d’embarquement déjà envoyée",
+            detail: { document_id: row.send.documentId, booking_item_id: row.send.itemId, motif: "carte_embarquement_deja_envoyee" },
+            source: "billet_avion",
+          })
+        );
+      }
+      continue;
+    }
+    const passenger = ticketPassengerPhrase({
       fileName: doc?.file_name,
       text: texts.get(row.send.documentId) ?? storedText(doc?.extracted),
       extracted: doc?.extracted,
@@ -587,7 +639,7 @@ export async function runRailTickets(
           airline: typeof details.airline === "string" ? details.airline : card && "supplier" in card ? card.supplier : "",
           title: card?.title,
         })
-      : fields.train;
+      : railTicketLabel(fields.train);
     const prior = await admin
       .from("crm_whatsapp_messages")
       .select("id, status, created_at")
