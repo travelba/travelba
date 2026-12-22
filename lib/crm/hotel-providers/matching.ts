@@ -163,6 +163,7 @@ const BRAND_PHRASES: { phrase: string; id: string }[] = [
   { phrase: "waldorf astoria", id: "waldorf" },
   { phrase: "conrad", id: "conrad" },
   { phrase: "hilton", id: "hilton" },
+  { phrase: "jw marriott", id: "jw_marriott" },
   { phrase: "marriott", id: "marriott" },
   { phrase: "sheraton", id: "sheraton" },
   { phrase: "westin", id: "westin" },

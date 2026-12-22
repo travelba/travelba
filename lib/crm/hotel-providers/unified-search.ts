@@ -15,8 +15,8 @@ import { applyHotelName, hotelNameMatches, matchCanonicalByName } from "./hotel-
 import { scopeCanonicalMemory } from "./destination-scope";
 import { searchExpediaCatalog } from "./expedia-search";
 import { littleEmperorsRatesEnabled, searchLittleEmperorsRates } from "./little-emperors-provider";
-import { foldHotelLabel } from "@/lib/crm/hotel-catalog";
-import { chooseMatch, cityMatchKey, distanceKm, matchHotels, type MatchPlace } from "./matching";
+import { catalogHotelDuplicate } from "./internal-duplicate";
+import { chooseMatch, cityMatchKey, matchHotels, type MatchPlace } from "./matching";
 import { hotelCountryCode } from "./country";
 import { loadRatehawkCatalogFacts, lookupRatehawkHotelsByName } from "./ratehawk-catalog";
 import { leAgencySearchReservation } from "@/lib/crm/little-emperors-agency";
@@ -445,6 +445,8 @@ type Group = {
   rates: NormalizedRate[];
   lien: UnifiedHotel["lien"];
   hotels: CatalogHotel[];
+  /** Lien proposed ou rejected : la fiche reste séparée. */
+  locked: boolean;
 };
 
 function mergeLien(current: UnifiedHotel["lien"], incoming: UnifiedHotel["lien"]): UnifiedHotel["lien"] {
@@ -452,30 +454,42 @@ function mergeLien(current: UnifiedHotel["lien"], incoming: UnifiedHotel["lien"]
   return incoming;
 }
 
-function namesAlmostSame(left: string, right: string) {
-  const a = foldHotelLabel(left);
-  const b = foldHotelLabel(right);
-  if (!a || !b) return false;
-  return a === b || a.includes(b) || b.includes(a);
+function storedCanonicalId(id: string) {
+  return UUID.test(id);
 }
 
-function sameAddress(left?: string | null, right?: string | null) {
-  const a = foldHotelLabel(left || "");
-  const b = foldHotelLabel(right || "");
-  if (a.length < 8 || b.length < 8) return false;
-  return a === b || a.includes(b) || b.includes(a);
+function canonicalCompleteness(row: CanonicalRecord) {
+  return (row.address ? 1 : 0) + (row.stars != null ? 1 : 0) + (row.latitude != null && row.longitude != null ? 1 : 0);
 }
 
-function gpsUnder(left: CatalogHotel, right: CatalogHotel, meters: number) {
-  if (left.latitude == null || left.longitude == null || right.latitude == null || right.longitude == null) return false;
-  const km = distanceKm({ lat: left.latitude, lng: left.longitude }, { lat: right.latitude, lng: right.longitude });
-  return km != null && km * 1000 < meters;
+function enrichCanonical(base: CanonicalRecord, extra: CanonicalRecord): CanonicalRecord {
+  return {
+    ...base,
+    countryCode: base.countryCode || extra.countryCode,
+    address: base.address || extra.address,
+    latitude: base.latitude ?? extra.latitude,
+    longitude: base.longitude ?? extra.longitude,
+    stars: base.stars ?? extra.stars,
+  };
 }
 
-/** Doublon interne du même fournisseur : nom quasi identique, même adresse ou GPS < 25 m. */
-function internalProviderDuplicate(left: CatalogHotel, right: CatalogHotel) {
-  if (!namesAlmostSame(left.name, right.name)) return false;
-  return sameAddress(left.address, right.address) || gpsUnder(left, right, 25);
+function preferCanonical(left: CanonicalRecord, right: CanonicalRecord) {
+  const leftStored = storedCanonicalId(left.id);
+  const rightStored = storedCanonicalId(right.id);
+  if (leftStored && !rightStored) return enrichCanonical(left, right);
+  if (rightStored && !leftStored) return enrichCanonical(right, left);
+  if (canonicalCompleteness(right) > canonicalCompleteness(left)) return enrichCanonical(right, left);
+  return enrichCanonical(left, right);
+}
+
+function locatedHotel(group: Group, hotel: CatalogHotel): CatalogHotel {
+  return {
+    ...hotel,
+    city: hotel.city || group.canonical.city,
+    address: hotel.address || group.canonical.address,
+    latitude: hotel.latitude ?? group.canonical.latitude,
+    longitude: hotel.longitude ?? group.canonical.longitude,
+  };
 }
 
 function canJoinCanonical(group: Group | undefined, hotel: CatalogHotel) {
@@ -483,7 +497,70 @@ function canJoinCanonical(group: Group | undefined, hotel: CatalogHotel) {
   const same = group.hotels.filter((row) => row.supplier === hotel.supplier);
   if (!same.length) return true;
   if (same.some((row) => row.id === hotel.id)) return true;
-  return same.some((row) => internalProviderDuplicate(row, hotel));
+  const incoming = locatedHotel(group, hotel);
+  return same.some((row) => catalogHotelDuplicate(locatedHotel(group, row), incoming));
+}
+
+function groupsAreInternalDuplicates(left: Group, right: Group) {
+  if (left.locked || right.locked) return false;
+  if (
+    storedCanonicalId(left.canonical.id) &&
+    storedCanonicalId(right.canonical.id) &&
+    left.canonical.id !== right.canonical.id
+  ) {
+    return false;
+  }
+  for (const hotel of left.hotels) {
+    for (const other of right.hotels) {
+      if (
+        hotel.supplier === other.supplier &&
+        catalogHotelDuplicate(locatedHotel(left, hotel), locatedHotel(right, other))
+      ) {
+        return true;
+      }
+    }
+  }
+  return false;
+}
+
+function mergeGroupPair(left: Group, right: Group): Group {
+  return {
+    canonical: preferCanonical(left.canonical, right.canonical),
+    rates: [...left.rates, ...right.rates],
+    lien: mergeLien(left.lien, right.lien),
+    hotels: [...left.hotels, ...right.hotels],
+    locked: false,
+  };
+}
+
+/** Fusion en mémoire des doublons internes. Aucune écriture de lien. */
+function mergeInternalDuplicateGroups(groups: Map<string, Group>) {
+  let merged = true;
+  while (merged) {
+    merged = false;
+    const entries = [...groups.entries()];
+    outer: for (let i = 0; i < entries.length; i += 1) {
+      for (let j = i + 1; j < entries.length; j += 1) {
+        const left = entries[i];
+        const right = entries[j];
+        if (!left || !right) continue;
+        if (!groupsAreInternalDuplicates(left[1], right[1])) continue;
+        const next = mergeGroupPair(left[1], right[1]);
+        const keepKey = storedCanonicalId(left[1].canonical.id)
+          ? left[0]
+          : storedCanonicalId(right[1].canonical.id)
+            ? right[0]
+            : canonicalCompleteness(right[1].canonical) > canonicalCompleteness(left[1].canonical)
+              ? right[0]
+              : left[0];
+        const dropKey = keepKey === left[0] ? right[0] : left[0];
+        groups.set(keepKey, next);
+        groups.delete(dropKey);
+        merged = true;
+        break outer;
+      }
+    }
+  }
 }
 
 /**
@@ -527,7 +604,8 @@ export function presentUnifiedHotels(
  * Regroupe les tarifs par fiche canonique.
  * Seul un lien confirmé, ou un rapprochement auto-confirmé, réunit les fournisseurs.
  * Un lien proposed ou rejeté reste séparé. Un second identifiant du même fournisseur
- * ne rejoint la fiche que s’il s’agit d’un doublon interne.
+ * ne rejoint la fiche que s’il s’agit d’un doublon interne (lieu vérifié, identité stricte).
+ * Les doublons internes orphelins sont fusionnés ensuite, en mémoire seulement.
  */
 export function groupRatesByCanonical(
   rates: NormalizedRate[],
@@ -558,8 +636,19 @@ export function groupRatesByCanonical(
   function fillCanonical(canonical: CanonicalRecord, hotel: CatalogHotel): CanonicalRecord {
     const country = canonical.countryCode || countryOf(hotel.countryCode);
     const address = canonical.address || (hotel.address ? hotel.address.slice(0, 240) : null);
-    if (country === canonical.countryCode && address === canonical.address) return canonical;
-    return { ...canonical, countryCode: country, address };
+    const latitude = canonical.latitude ?? hotel.latitude;
+    const longitude = canonical.longitude ?? hotel.longitude;
+    const stars = canonical.stars ?? starsOf(hotel.stars);
+    if (
+      country === canonical.countryCode &&
+      address === canonical.address &&
+      latitude === canonical.latitude &&
+      longitude === canonical.longitude &&
+      stars === canonical.stars
+    ) {
+      return canonical;
+    }
+    return { ...canonical, countryCode: country, address, latitude, longitude, stars };
   }
 
   function soloKey(hotel: CatalogHotel) {
@@ -571,12 +660,13 @@ export function groupRatesByCanonical(
     canonical: CanonicalRecord,
     bucketRates: NormalizedRate[],
     lien: UnifiedHotel["lien"],
-    hotel: CatalogHotel
+    hotel: CatalogHotel,
+    locked = false
   ) {
     const shown = fillCanonical(canonical, hotel);
     const group = groups.get(key);
     if (group && !canJoinCanonical(group, hotel)) {
-      push(soloKey(hotel), soloCanonical(hotel), bucketRates, "aucun", hotel);
+      push(soloKey(hotel), soloCanonical(hotel), bucketRates, "aucun", hotel, locked);
       return;
     }
     if (group) {
@@ -584,16 +674,17 @@ export function groupRatesByCanonical(
       group.canonical = fillCanonical(group.canonical, hotel);
       group.lien = mergeLien(group.lien, lien);
       group.hotels.push(hotel);
+      group.locked = group.locked || locked;
       return;
     }
-    groups.set(key, { canonical: shown, rates: [...bucketRates], lien, hotels: [hotel] });
+    groups.set(key, { canonical: shown, rates: [...bucketRates], lien, hotels: [hotel], locked });
   }
 
   for (const bucket of ordered) {
     const hotel = bucket.facts;
     const prev = memory.links.find((link) => link.provider === hotel.supplier && link.providerHotelId === hotel.id);
     if (prev?.status === "rejected" || prev?.status === "proposed") {
-      push(soloKey(hotel), soloCanonical(hotel), bucket.rates, "aucun", hotel);
+      push(soloKey(hotel), soloCanonical(hotel), bucket.rates, "aucun", hotel, true);
       continue;
     }
     if (prev?.status === "confirmed") {
@@ -629,6 +720,8 @@ export function groupRatesByCanonical(
     }
     push(resolved.resolution.canonical.id, resolved.resolution.canonical, bucket.rates, "confirme", hotel);
   }
+
+  mergeInternalDuplicateGroups(groups);
 
   const hotels: UnifiedHotel[] = [...groups.values()].map((group) => {
     const sorted = sortRatesByNet(group.rates, fx);

@@ -56,12 +56,17 @@ function rate(input: {
   net: string;
   lat?: number;
   lng?: number;
+  address?: string;
+  stars?: number;
+  room?: string;
   commission?: boolean;
 }): NormalizedRate {
   const built = rateFromShownRate(shown(input.net), {
     hotelId: input.id,
     name: input.name,
     city: input.city || "Paris",
+    address: input.address,
+    stars: input.stars,
     coords: input.lat == null || input.lng == null ? null : { lat: input.lat, lng: input.lng },
   });
   assert.ok(built);
@@ -69,6 +74,7 @@ function rate(input: {
     ...built,
     provider: input.provider,
     providerHotelId: input.id,
+    roomName: input.room || built.roomName,
   };
   if (input.provider === "expedia" || input.commission === false) {
     return rateFromExpediaNormalized({ ...next, provider: "expedia" });
@@ -1234,6 +1240,293 @@ test("un second identifiant RateHawk ne rejoint pas la fiche, sauf doublon inter
   const hawk = new Set(kept?.rates.filter((row) => row.source === "ratehawk").map((row) => row.providerHotelId));
   assert.equal(hawk.size, 1);
   assert.equal(far.hotels.length, 2);
+});
+
+const nestroy = { lat: 48.21642, lng: 16.38651 };
+const nestroyNear = { lat: 48.216438, lng: 16.38651 };
+
+test("deux fiches RateHawk Imlauer à 2 m fusionnent, tarifs triés, métadonnées intactes", () => {
+  const grouped = groupRatesByCanonical(
+    [
+      rate({
+        provider: "ratehawk",
+        id: "71001",
+        name: "IMLAUER Hotel Nestroy Wien",
+        city: "Vienna",
+        address: "Rotensterngasse 12",
+        net: "210.00",
+        lat: nestroy.lat,
+        lng: nestroy.lng,
+        room: "Deluxe Nestroy",
+        stars: 4,
+      }),
+      rate({
+        provider: "ratehawk",
+        id: "71002",
+        name: "Hotel Imlauer Vienna",
+        city: "Vienna",
+        address: "Rotensterngasse 10-12",
+        net: "175.00",
+        lat: nestroyNear.lat,
+        lng: nestroyNear.lng,
+        room: "Superior Imlauer",
+        stars: 4,
+      }),
+    ],
+    memory()
+  );
+  assert.equal(grouped.hotels.length, 1);
+  const hotel = grouped.hotels[0];
+  assert.ok(hotel);
+  assert.deepEqual(
+    hotel.rates.map((row) => row.netCents),
+    [17500, 21000]
+  );
+  assert.deepEqual(
+    hotel.rates.map((row) => row.providerHotelId),
+    ["71002", "71001"]
+  );
+  assert.equal(hotel.rates[0]?.roomName, "Superior Imlauer");
+  assert.equal(hotel.rates[1]?.roomName, "Deluxe Nestroy");
+  assert.equal(hotel.rates[0]?.source, "ratehawk");
+  assert.equal(hotel.rates[1]?.source, "ratehawk");
+  assert.equal(hotel.rates[0]?.board.code, "BB");
+  assert.ok(hotel.canonical.address);
+  assert.equal(grouped.confirmedLinks.length, 0);
+});
+
+test("une fiche RateHawk orpheline rejoint la fiche canonique déjà reliée à RateHawk et Little Emperors", () => {
+  const grouped = groupRatesByCanonical(
+    [
+      rate({
+        provider: "little_emperors",
+        id: "501",
+        name: "Hotel Imlauer Vienna",
+        city: "Vienna",
+        address: "Rotensterngasse 10-12",
+        net: "240.00",
+        lat: nestroy.lat,
+        lng: nestroy.lng,
+      }),
+      rate({
+        provider: "ratehawk",
+        id: "8801",
+        name: "Hotel Imlauer Vienna",
+        city: "Vienna",
+        address: "Rotensterngasse 10-12",
+        net: "200.00",
+        lat: nestroy.lat,
+        lng: nestroy.lng,
+      }),
+      rate({
+        provider: "ratehawk",
+        id: "8802",
+        name: "IMLAUER Hotel Nestroy Wien",
+        city: "Vienna",
+        address: "Rotensterngasse 12",
+        net: "180.00",
+        lat: nestroy.lat + 0.000045,
+        lng: nestroy.lng,
+        room: "Nestroy Twin",
+      }),
+    ],
+    memory({
+      canonicals: [
+        canonical({
+          id: "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa",
+          name: "Hotel Imlauer Vienna",
+          nameKey: "hotel imlauer vienna",
+          city: "Vienna",
+          cityKey: "vienna",
+          countryCode: "AT",
+          address: "Rotensterngasse 10-12",
+          latitude: nestroy.lat,
+          longitude: nestroy.lng,
+          stars: 4,
+        }),
+      ],
+      links: [
+        link({
+          canonicalId: "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa",
+          provider: "little_emperors",
+          providerHotelId: "501",
+          providerName: "Hotel Imlauer Vienna",
+          status: "confirmed",
+        }),
+        link({
+          canonicalId: "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa",
+          provider: "ratehawk",
+          providerHotelId: "8801",
+          providerName: "Hotel Imlauer Vienna",
+          status: "confirmed",
+        }),
+      ],
+    })
+  );
+  assert.equal(grouped.hotels.length, 1);
+  const hotel = grouped.hotels[0];
+  assert.equal(hotel?.canonical.id, "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa");
+  assert.equal(hotel?.canonical.name, "Hotel Imlauer Vienna");
+  assert.deepEqual(hotel?.providers, ["little_emperors", "ratehawk"]);
+  assert.deepEqual(
+    hotel?.rates.map((row) => row.netCents),
+    [18000, 20000, 24000]
+  );
+  const orphan = hotel?.rates.find((row) => row.providerHotelId === "8802");
+  assert.equal(orphan?.roomName, "Nestroy Twin");
+  assert.equal(orphan?.source, "ratehawk");
+  assert.equal(grouped.confirmedLinks.some((row) => row.providerHotelId === "8802"), false);
+});
+
+test("deux enseignes au même immeuble restent deux fiches", () => {
+  const pairs = [
+    { left: "Novotel Wien Hauptbahnhof", right: "ibis Wien Hauptbahnhof" },
+    { left: "Marriott Vienna", right: "JW Marriott Vienna" },
+  ];
+  for (const pair of pairs) {
+    const grouped = groupRatesByCanonical(
+      [
+        rate({
+          provider: "ratehawk",
+          id: "1",
+          name: pair.left,
+          city: "Vienna",
+          address: "Hauptbahnhof 1",
+          net: "200.00",
+          lat: 48.185,
+          lng: 16.377,
+        }),
+        rate({
+          provider: "ratehawk",
+          id: "2",
+          name: pair.right,
+          city: "Vienna",
+          address: "Hauptbahnhof 1",
+          net: "180.00",
+          lat: 48.18509,
+          lng: 16.377,
+        }),
+      ],
+      memory()
+    );
+    assert.equal(grouped.hotels.length, 2, `${pair.left} / ${pair.right}`);
+  }
+});
+
+test("hôtel et résidence à la même adresse restent deux fiches", () => {
+  const grouped = groupRatesByCanonical(
+    [
+      rate({
+        provider: "ratehawk",
+        id: "11",
+        name: "King David Hotel",
+        city: "Jerusalem",
+        address: "23 King David Street",
+        net: "300.00",
+        lat: 31.774,
+        lng: 35.222,
+      }),
+      rate({
+        provider: "ratehawk",
+        id: "12",
+        name: "King David Residence",
+        city: "Jerusalem",
+        address: "23 King David Street",
+        net: "220.00",
+        lat: 31.77404,
+        lng: 35.222,
+      }),
+    ],
+    memory()
+  );
+  assert.equal(grouped.hotels.length, 2);
+});
+
+test("deux hôtels voisins qui ne partagent que des mots génériques restent séparés", () => {
+  const pairs = [
+    { left: "Grand Hotel Wien", right: "Grand Hotel Mercure Biedermeier Wien" },
+    { left: "Hotel Wien", right: "City Hotel Wien" },
+  ];
+  for (const pair of pairs) {
+    const grouped = groupRatesByCanonical(
+      [
+        rate({
+          provider: "ratehawk",
+          id: "21",
+          name: pair.left,
+          city: "Vienna",
+          address: "Karntner Ring 9",
+          net: "190.00",
+          lat: 48.201,
+          lng: 16.371,
+        }),
+        rate({
+          provider: "ratehawk",
+          id: "22",
+          name: pair.right,
+          city: "Vienna",
+          address: "Karntner Ring 8",
+          net: "160.00",
+          lat: 48.20113,
+          lng: 16.371,
+        }),
+      ],
+      memory()
+    );
+    assert.equal(grouped.hotels.length, 2, `${pair.left} / ${pair.right}`);
+  }
+});
+
+test("le même mot distinctif loin et dans une autre rue reste deux fiches", () => {
+  const grouped = groupRatesByCanonical(
+    [
+      rate({
+        provider: "ratehawk",
+        id: "31",
+        name: "IMLAUER Hotel Nestroy Wien",
+        city: "Vienna",
+        address: "Rotensterngasse 12",
+        net: "180.00",
+        lat: nestroy.lat,
+        lng: nestroy.lng,
+      }),
+      rate({
+        provider: "ratehawk",
+        id: "32",
+        name: "Hotel Imlauer Vienna",
+        city: "Vienna",
+        address: "Mariahilfer Strasse 80",
+        net: "170.00",
+        lat: nestroy.lat + 0.003,
+        lng: nestroy.lng,
+      }),
+    ],
+    memory()
+  );
+  assert.equal(grouped.hotels.length, 2);
+});
+
+test("le nom seul, sans GPS ni adresse, ne fusionne pas deux fiches RateHawk", () => {
+  const grouped = groupRatesByCanonical(
+    [
+      rate({
+        provider: "ratehawk",
+        id: "41",
+        name: "IMLAUER Hotel Nestroy Wien",
+        city: "Vienna",
+        net: "180.00",
+      }),
+      rate({
+        provider: "ratehawk",
+        id: "42",
+        name: "Hotel Imlauer Vienna",
+        city: "Vienna",
+        net: "170.00",
+      }),
+    ],
+    memory()
+  );
+  assert.equal(grouped.hotels.length, 2);
 });
 
 test("la route agence est coupée par défaut et le parcours client ne la lit pas", () => {
