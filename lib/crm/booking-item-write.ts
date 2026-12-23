@@ -12,6 +12,8 @@ import { parseItemDetails } from "@/lib/crm/ingest-types";
 import { normalizeHotelBreakfastDetails } from "@/lib/crm/hotel-breakfast";
 import { readMb3mActivityOverride, withMb3mActivity } from "@/lib/crm/mb3m-activity";
 import { applyExpensePricing, hasExpensePricingInput } from "@/lib/crm/expense-pricing";
+import { expenseLooksUnconverted, EXPENSE_EUR_MANUAL_KEY, EXPENSE_EUR_SOURCE_KEY } from "@/lib/crm/expense-eur";
+import { settleExpenseWrite } from "@/lib/crm/expense-eur-db";
 import { awaitingExpenseDetails, validatedExpenseDetails } from "@/lib/crm/expense-validation";
 import { linkedPliantTransactionIds, pliantExpenseTransactionId } from "@/lib/crm/pliant-booking";
 import { parseMoney } from "@/lib/crm/money";
@@ -119,6 +121,18 @@ export async function addStaffBookingCard(
     if (!priced.ok) return { error: priced.error === "Montant requis." ? "Montant requis" : priced.error, status: 400 };
     amount = priced.pricing.amount;
     expenseDetails = priced.details;
+    const settled = await settleExpenseWrite(supabase, bookingId, {
+      kind,
+      title,
+      amount,
+      start_at: typeof body.start_at === "string" ? body.start_at : null,
+      details: expenseDetails,
+      confirmation_ref: typeof body.confirmation_ref === "string" ? body.confirmation_ref : null,
+      supplier: typeof body.supplier === "string" ? body.supplier : null,
+    });
+    if ("error" in settled) return { error: settled.error, status: 400 };
+    amount = settled.amount;
+    expenseDetails = settled.details;
   }
   const { data: existing, error: existingError } = await supabase
     .from("crm_booking_items")
@@ -252,7 +266,7 @@ export async function patchStaffBookingCard(
 ): Promise<{ item: Record<string, unknown>; ledgerWarning: string | null } | { error: string; status: number }> {
   const { data: current, error: currentError } = await supabase
     .from("crm_booking_items")
-    .select("id, kind, amount, details")
+    .select("id, kind, title, amount, start_at, details, confirmation_ref, supplier")
     .eq("id", itemId)
     .eq("booking_id", bookingId)
     .maybeSingle();
@@ -270,7 +284,15 @@ export async function patchStaffBookingCard(
     if ("error" in details) return { error: details.error, status: 400 };
     patch.details = details.details;
   }
-  const row = current as { kind?: string | null; amount?: number | string | null; details?: unknown };
+  const row = current as {
+    kind?: string | null;
+    title?: string | null;
+    amount?: number | string | null;
+    start_at?: string | null;
+    details?: unknown;
+    confirmation_ref?: string | null;
+    supplier?: string | null;
+  };
   if ("mb3m_activity" in body || "categorie_mb3m" in body) {
     const chosen = withMb3mActivity("details" in patch ? patch.details : row.details, body.mb3m_activity ?? body.categorie_mb3m);
     if ("error" in chosen) return { error: chosen.error, status: 400 };
@@ -296,6 +318,33 @@ export async function patchStaffBookingCard(
     patch.amount = priced.pricing.amount;
     patch.details = priced.details;
     patch.include_in_ledger = true;
+    const previousAmount = parseMoney(row.amount);
+    const incoming = {
+      kind: row.kind,
+      title: typeof patch.title === "string" ? patch.title : row.title,
+      amount: priced.pricing.amount,
+      start_at: typeof patch.start_at === "string" ? patch.start_at : row.start_at,
+      details: priced.details,
+      confirmation_ref: row.confirmation_ref,
+      supplier: row.supplier,
+    };
+    if (expenseLooksUnconverted(incoming) || expenseLooksUnconverted({ amount: previousAmount, details: row.details })) {
+      const settled = await settleExpenseWrite(supabase, bookingId, incoming);
+      if ("error" in settled) return { error: settled.error, status: 400 };
+      patch.amount = settled.amount;
+      patch.details = settled.details;
+    } else if (
+      previousAmount != null &&
+      Math.round(previousAmount * 100) !== Math.round(priced.pricing.amount * 100) &&
+      ("amount" in body || hasExpensePricingInput(body))
+    ) {
+      patch.details = {
+        ...priced.details,
+        [EXPENSE_EUR_MANUAL_KEY]: true,
+        [EXPENSE_EUR_SOURCE_KEY]: "manual",
+        montant_eur: priced.pricing.amount,
+      };
+    }
   }
   if (!isLedgerExpenseKind(row.kind) && !isExtraItemKind(row.kind)) {
     const details = (

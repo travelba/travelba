@@ -41,6 +41,12 @@ export async function syncPliantAccount() {
     console.error("[pliant] lien dossier", err instanceof Error ? err.message : "échec");
   }
   try {
+    const { reconcileForeignExpensesFromPliant } = await import("./expense-eur-db");
+    await reconcileForeignExpensesFromPliant(admin);
+  } catch (err) {
+    console.error("[pliant] dépenses en devise", err instanceof Error ? err.message : "échec");
+  }
+  try {
     const open = await admin.from("crm_hotel_charge_jobs").select("pliant_card_id").in("status", ["submitted", "running"]);
     const ids = ((open.data || []) as { pliant_card_id?: string | null }[])
       .map((row) => row.pliant_card_id || "")
