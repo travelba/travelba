@@ -56,10 +56,9 @@ export function UnifiedHotelFilters({
             value={filters.stars}
             onChange={(event) => patch({ stars: event.target.value as DeskStarFilter })}
           >
-            <option value="all">Toutes</option>
+            <option value="all">4★ & 5★</option>
             <option value="5">5★</option>
             <option value="4">4★</option>
-            <option value="3">3★ et moins</option>
           </select>
         </Field>
         <Field label="Fournisseur">
@@ -86,6 +85,24 @@ export function UnifiedHotelFilters({
             <option value="stars_desc">Étoiles décroissantes</option>
             <option value="rates_desc">Nombre de tarifs / fournisseurs</option>
           </select>
+        </Field>
+        <Field label="Prix min. (€)">
+          <input
+            className={fieldControlClass}
+            inputMode="decimal"
+            value={filters.priceMin}
+            onChange={(event) => patch({ priceMin: event.target.value })}
+            placeholder="0"
+          />
+        </Field>
+        <Field label="Prix max. (€)">
+          <input
+            className={fieldControlClass}
+            inputMode="decimal"
+            value={filters.priceMax}
+            onChange={(event) => patch({ priceMax: event.target.value })}
+            placeholder="Sans plafond"
+          />
         </Field>
       </div>
       <div className="flex flex-wrap gap-3 text-sm text-[var(--admin-navy)]">

@@ -145,16 +145,21 @@ test("les filtres nom, étoiles, annulation, petit-déjeuner, fournisseur et tri
     five.map((row) => row.canonical.id),
     ["a"]
   );
-  const cheap = applyDeskFilters(rows, { ...DEFAULT_DESK_FILTERS, stars: "3" });
+  const four = applyDeskFilters(rows, { ...DEFAULT_DESK_FILTERS, stars: "4" });
   assert.deepEqual(
-    cheap.map((row) => row.canonical.id),
-    ["b"]
+    four.map((row) => row.canonical.id),
+    ["c"]
+  );
+  const luxury = applyDeskFilters(rows, DEFAULT_DESK_FILTERS);
+  assert.equal(
+    luxury.some((row) => row.canonical.id === "b"),
+    false
   );
 
   const refundable = applyDeskFilters(rows, { ...DEFAULT_DESK_FILTERS, refundableOnly: true });
   assert.deepEqual(
     refundable.map((row) => row.canonical.id),
-    ["b", "a"]
+    ["a"]
   );
   assert.equal(refundable.find((row) => row.canonical.id === "a")?.visibleRates.length, 1);
   assert.equal(refundable.find((row) => row.canonical.id === "a")?.bestRate?.netCents, 28000);
@@ -183,12 +188,12 @@ test("les filtres nom, étoiles, annulation, petit-déjeuner, fournisseur et tri
   const expensive = applyDeskFilters(rows, { ...DEFAULT_DESK_FILTERS, sort: "price_desc" });
   assert.deepEqual(
     expensive.map((row) => row.canonical.id),
-    ["a", "c", "b"]
+    ["a", "c"]
   );
   const stars = applyDeskFilters(rows, { ...DEFAULT_DESK_FILTERS, sort: "stars_desc" });
   assert.deepEqual(
     stars.map((row) => row.canonical.id),
-    ["a", "c", "b"]
+    ["a", "c"]
   );
   const many = applyDeskFilters(rows, { ...DEFAULT_DESK_FILTERS, sort: "rates_desc" });
   assert.equal(many[0]?.canonical.id, "a");
@@ -268,6 +273,8 @@ test("l’écran agence n’ajoute ni prix de vente ni parcours client", () => {
   assert.match(filters, /Réinitialiser les filtres/);
   assert.match(filters, /rounded-full border border-\[var\(--admin-navy\)\]/);
   assert.match(filters, /Annulation gratuite uniquement/);
+  assert.match(filters, /4★ & 5★/);
+  assert.equal(filters.includes("3★ et moins"), false);
   assert.match(map, /NEXT_PUBLIC_MAPBOX_TOKEN/);
   assert.match(map, /Google Maps/);
   assert.match(map, /hover:z-50/);

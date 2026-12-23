@@ -8,7 +8,10 @@ import { leAgencySearchReservation } from "@/lib/crm/little-emperors-agency";
 import { ratehawkBookingEnabled, loadRatehawkConfig } from "@/lib/crm/ratehawk/config";
 import { INTERNAL_DUPLICATE_HID_CAP } from "./internal-duplicate";
 import { searchLittleEmperorsRates, type LeRateSearchInput, type LeRateSearchResult } from "./little-emperors-provider";
-import { loadRatehawkCatalogFacts } from "./ratehawk-catalog";
+import { attachRatehawkRoomContent, littleEmperorsHotelDescription } from "./desk-content";
+import { loadRatehawkCatalogContent, loadRatehawkCatalogFacts, type RatehawkCatalogContent } from "./ratehawk-catalog";
+import { fetchRatehawkHotelInfos, RATEHAWK_HOTEL_INFO_ROOMS_CAP, type RatehawkHotelInfo } from "./ratehawk-hotel-info";
+import type { RoomGroupStatic } from "@/lib/crm/ratehawk/display";
 import { ratehawkReservationState, signRatehawkSearch } from "./ratehawk-reserve";
 import { searchRatehawkRates, type RatehawkAdapterDeps, type RatehawkAdapterQuery } from "./ratehawk-search";
 import { ratesSortedApart, sortRatesByNet, type NetSortFx } from "./rates";
@@ -38,6 +41,8 @@ export type UnifiedHotelRoomsResult = {
   leFailed: boolean;
   error: string | null;
   devisesSeparees: boolean;
+  /** Description d’hôtel déjà lue. Null si aucun fournisseur ne l’a donnée. */
+  description: string | null;
 };
 
 export type UnifiedHotelRoomsFailure = { ok: false; message: string; status: number };
@@ -55,6 +60,8 @@ export type UnifiedHotelRoomsDeps = {
   searchLittleEmperors?: LittleEmperorsRoomsSearch;
   timeoutMs?: number;
   bookingEnabled?: () => boolean;
+  loadRatehawkContent?: (hids: number[]) => Promise<Map<number, RatehawkCatalogContent>>;
+  loadRatehawkHotelInfo?: (hids: number[]) => Promise<Map<number, RatehawkHotelInfo>>;
 };
 
 function clip(value: string, max: number) {
@@ -346,7 +353,21 @@ export async function loadUnifiedHotelRooms(
   const sorted = sortRatesByNet(deduped, fx);
   const bookingOn = deps.bookingEnabled ? deps.bookingEnabled() : ratehawkBookingEnabled();
   const stay = { checkIn: input.checkIn, checkOut: input.checkOut, rooms: input.rooms };
-  const rates = sorted.map((rate) => toUnifiedRate(rate, fx, reservationOf(rate, stay, bookingOn)));
+  const content = await loadDeskRoomContent(input.ratehawkHids, deps);
+  const enriched = sorted.map((rate) => {
+    if (rate.provider !== "ratehawk") return rate;
+    const hid = Number(rate.providerHotelId);
+    const groups = content.groups.get(hid) || [];
+    return attachRatehawkRoomContent(rate, groups);
+  });
+  const rates = enriched.map((rate) => toUnifiedRate(rate, fx, reservationOf(rate, stay, bookingOn)));
+  const description =
+    content.description ||
+    littleEmperorsHotelDescription({
+      description: le.rates.map((rate) => rate.hotelDescription).find((text) => Boolean(text && text.trim())) || "",
+      benefits: le.rates.flatMap((rate) => rate.perks || []),
+    }) ||
+    null;
   const rhFailedAll = pages.length > 0 && failedHids.length === pages.length && !ratehawkRates.length;
   const errorParts = [
     failedHids.length
@@ -361,7 +382,7 @@ export async function loadUnifiedHotelRooms(
     return { ok: false, message: error || "La fiche RateHawk a échoué.", status: 502 };
   }
   if (!rates.length && !input.ratehawkHids.length && le.failed && input.littleEmperorsIds.length) {
-    return { ok: true, rates: [], failedHids: [], leFailed: true, error, devisesSeparees: false };
+    return { ok: true, rates: [], failedHids: [], leFailed: true, error, devisesSeparees: false, description: null };
   }
   return {
     ok: true,
@@ -370,5 +391,51 @@ export async function loadUnifiedHotelRooms(
     leFailed: le.failed,
     error,
     devisesSeparees: ratesSortedApart(sorted, fx),
+    description,
   };
+}
+
+async function loadDeskRoomContent(
+  hids: number[],
+  deps: UnifiedHotelRoomsDeps
+): Promise<{ groups: Map<number, RoomGroupStatic[]>; description: string | null }> {
+  const groups = new Map<number, RoomGroupStatic[]>();
+  let description: string | null = null;
+  if (!hids.length) return { groups, description };
+  const loadContent =
+    deps.loadRatehawkContent ?? (deps.searchRatehawk ? async () => new Map<number, RatehawkCatalogContent>() : loadRatehawkCatalogContent);
+  let catalog = new Map<number, RatehawkCatalogContent>();
+  try {
+    catalog = await loadContent(hids);
+  } catch {
+    catalog = new Map();
+  }
+  const missing: number[] = [];
+  for (const hid of hids) {
+    const row = catalog.get(hid);
+    if (row) {
+      groups.set(hid, row.roomGroups);
+      if (!description && row.description) description = row.description;
+    }
+    if (!row || !row.images.length || !row.roomGroups.length || !row.description) missing.push(hid);
+  }
+  const loadInfo =
+    deps.loadRatehawkHotelInfo ??
+    (deps.searchRatehawk
+      ? null
+      : async (ids: number[]) => fetchRatehawkHotelInfos(ids, { cap: RATEHAWK_HOTEL_INFO_ROOMS_CAP }));
+  if (!loadInfo || !missing.length) return { groups, description };
+  let infos = new Map<number, RatehawkHotelInfo>();
+  try {
+    infos = await loadInfo(missing.slice(0, RATEHAWK_HOTEL_INFO_ROOMS_CAP));
+  } catch {
+    infos = new Map();
+  }
+  for (const hid of missing) {
+    const info = infos.get(hid);
+    if (!info) continue;
+    if (!(groups.get(hid) || []).length && info.roomGroups.length) groups.set(hid, info.roomGroups);
+    if (!description && info.description) description = info.description;
+  }
+  return { groups, description };
 }

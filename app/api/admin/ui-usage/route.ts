@@ -2,6 +2,7 @@ import { NextResponse } from "next/server";
 import { jsonError, getSessionUser, getStaffForUser } from "@/lib/crm/auth";
 import { isAgencyRole } from "@/lib/crm/agency-access";
 import { eventsFromAuditDetail, parseUsageBatch, toUsageAuditRow, aggregateUsage } from "@/lib/crm/ui-usage";
+import { createServiceClient } from "@/lib/supabase/admin";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -40,9 +41,15 @@ export async function POST(request: Request) {
   const parsed = parseUsageBatch(body);
   if (!parsed.ok) return jsonError(parsed.error, 400);
   const row = toUsageAuditRow(auth.staff.id, auth.user.id, parsed.events);
-  const { error } = await auth.supabase.from("crm_audit_events").insert(row);
+  let error: { message?: string } | null = null;
+  try {
+    const written = await createServiceClient().from("crm_audit_events").insert(row);
+    error = written.error;
+  } catch (caught) {
+    error = { message: caught instanceof Error ? caught.message : "service" };
+  }
   if (error) {
-    console.error("[ui-usage] écriture impossible");
+    console.error("[ui-usage] écriture impossible", error.message || "erreur");
     return jsonError("Enregistrement impossible", 500);
   }
   return new NextResponse(null, { status: 204 });

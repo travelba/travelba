@@ -3,7 +3,7 @@ import { foldHotelLabel } from "@/lib/crm/hotel-catalog";
 /** Pension avec petit-déjeuner, demi-pension, pension complète ou tout compris. */
 export const DESK_BREAKFAST_BOARDS = ["BB", "HB", "FB", "AI"] as const;
 
-export type DeskStarFilter = "all" | "5" | "4" | "3";
+export type DeskStarFilter = "all" | "5" | "4";
 export type DeskProviderFilter = "all" | "compared" | "ratehawk" | "little_emperors" | "expedia";
 export type DeskSort = "price_asc" | "price_desc" | "stars_desc" | "rates_desc";
 
@@ -14,6 +14,8 @@ export type DeskFilters = {
   breakfastOnly: boolean;
   provider: DeskProviderFilter;
   sort: DeskSort;
+  priceMin: string;
+  priceMax: string;
 };
 
 export const DEFAULT_DESK_FILTERS: DeskFilters = {
@@ -23,6 +25,8 @@ export const DEFAULT_DESK_FILTERS: DeskFilters = {
   breakfastOnly: false,
   provider: "all",
   sort: "price_asc",
+  priceMin: "",
+  priceMax: "",
 };
 
 export type DeskFilterRate = {
@@ -54,8 +58,17 @@ export function deskFiltersAreDefault(filters: DeskFilters) {
     !filters.refundableOnly &&
     !filters.breakfastOnly &&
     filters.provider === "all" &&
-    filters.sort === DEFAULT_DESK_FILTERS.sort
+    filters.sort === DEFAULT_DESK_FILTERS.sort &&
+    !filters.priceMin.trim() &&
+    !filters.priceMax.trim()
   );
+}
+
+function eurosOf(value: string) {
+  const text = value.replace(",", ".").trim();
+  if (!text) return null;
+  const parsed = Number(text);
+  return Number.isFinite(parsed) && parsed >= 0 ? parsed : null;
 }
 
 export function rateHasBreakfast(rate: Pick<DeskFilterRate, "board">) {
@@ -78,12 +91,21 @@ function hotelNameHaystack(hotel: DeskFilterHotel) {
   return foldHotelLabel([hotel.canonical.name, ...(hotel.names || [])].filter(Boolean).join(" "));
 }
 
+/**
+ * 4★ et 5★ seulement. Little Emperors sans classement reste, tant que les étoiles
+ * ne sont pas explicitement sous 4. RateHawk sans étoiles est écarté.
+ */
+export function deskHotelIsLuxury(hotel: { canonical: { stars?: number | null }; providers: string[] }) {
+  const stars = hotel.canonical.stars;
+  if (stars != null && Number.isFinite(stars)) return stars >= 4;
+  return hotel.providers.includes("little_emperors");
+}
+
 function starsMatch(stars: number | null | undefined, filter: DeskStarFilter) {
   if (filter === "all") return true;
   if (stars == null || !Number.isFinite(stars)) return false;
   if (filter === "5") return stars >= 5;
-  if (filter === "4") return stars >= 4 && stars < 5;
-  return stars <= 3;
+  return stars >= 4 && stars < 5;
 }
 
 function providerMatch(hotel: DeskFilterHotel, filter: DeskProviderFilter) {
@@ -95,10 +117,20 @@ function providerMatch(hotel: DeskFilterHotel, filter: DeskProviderFilter) {
 export function hotelMatchesDeskFilters(hotel: DeskFilterHotel, filters: DeskFilters) {
   const needle = foldHotelLabel(filters.name);
   if (needle && !hotelNameHaystack(hotel).includes(needle)) return false;
+  if (!deskHotelIsLuxury(hotel)) return false;
   if (!starsMatch(hotel.canonical.stars, filters.stars)) return false;
   if (!providerMatch(hotel, filters.provider)) return false;
   const visible = visibleDeskRates(hotel.rates, filters);
   if ((filters.refundableOnly || filters.breakfastOnly) && !visible.length) return false;
+  const best = bestDeskRate(visible);
+  const min = eurosOf(filters.priceMin);
+  const max = eurosOf(filters.priceMax);
+  if (best && (min != null || max != null)) {
+    const euros = (best.eurCents ?? (best.currency === "EUR" ? best.netCents : null)) ?? best.netCents;
+    const amount = euros / 100;
+    if (min != null && amount < min) return false;
+    if (max != null && amount > max) return false;
+  }
   return true;
 }
 

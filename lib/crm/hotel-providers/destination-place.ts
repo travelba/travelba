@@ -33,6 +33,8 @@ const AGENCY_PLACES: PlaceRow[] = [
   { keys: ["dubai"], city: "Dubaï", countryCode: "AE", coords: { lat: 25.07725, lng: 55.30927 }, ratehawkQuery: "Dubai" },
   { keys: ["new york", "nyc"], city: "New York", countryCode: "US", coords: { lat: 40.71427, lng: -74.00597 }, ratehawkQuery: "New York" },
   { keys: ["marrakech", "marrakesh"], city: "Marrakech", countryCode: "MA", coords: { lat: 31.62583, lng: -7.98916 }, ratehawkQuery: "Marrakech" },
+  { keys: ["tel aviv", "telaviv", "tel aviv yafo", "tel aviv jaffa"], city: "Tel Aviv", countryCode: "IL", coords: { lat: 32.08088, lng: 34.78057 }, ratehawkQuery: "Tel Aviv" },
+  { keys: ["jerusalem", "yerushalayim"], city: "Jérusalem", countryCode: "IL", coords: { lat: 31.7683, lng: 35.2137 }, ratehawkQuery: "Jerusalem" },
 ];
 
 const US_HINT =
@@ -49,8 +51,10 @@ const US_PLACES: PlaceRow[] = [
   { keys: ["vienna"], city: "Vienna", countryCode: "US", coords: { lat: 38.9012, lng: -77.2653 }, ratehawkQuery: "Vienna, Virginia" },
 ];
 
-/** Au-delà, un hôtel RateHawk n’appartient plus à la ville demandée. */
-export const DESTINATION_KEEP_RADIUS_KM = 80;
+/** Au-delà, un hôtel n’appartient plus à la ville demandée. Jérusalem (~54 km) sort de Tel Aviv. */
+export const DESTINATION_KEEP_RADIUS_KM = 25;
+/** Une autre commune n’entre que si elle est collée au centre. */
+export const DESTINATION_NEARBY_CITY_KM = 8;
 
 function foldedQuery(value: string) {
   return foldHotelLabel((value.split(",")[0] || value).trim());
@@ -81,6 +85,31 @@ function asPlace(row: PlaceRow): AgencyDestinationPlace {
  * Ville agence : GPS, pays, et requête RateHawk.
  * « Milan » sans précision = Italie. « Milan, Ohio » reste aux États-Unis.
  */
+function editDistance(left: string, right: string) {
+  if (left === right) return 0;
+  if (!left.length) return right.length;
+  if (!right.length) return left.length;
+  const prev = Array.from({ length: right.length + 1 }, (_, index) => index);
+  for (let i = 1; i <= left.length; i += 1) {
+    let diag = prev[0]!;
+    prev[0] = i;
+    for (let j = 1; j <= right.length; j += 1) {
+      const nextDiag = prev[j]!;
+      const cost = left[i - 1] === right[j - 1] ? 0 : 1;
+      prev[j] = Math.min(prev[j]! + 1, prev[j - 1]! + 1, diag + cost);
+      diag = nextDiag;
+    }
+  }
+  return prev[right.length]!;
+}
+
+function fuzzyCityLimit(value: string) {
+  if (value.length >= 8) return 2;
+  if (value.length >= 5) return 1;
+  return 0;
+}
+
+/** Ville connue, alias, ou faute de frappe proche (« Tel Avivv » → Tel Aviv). */
 export function resolveAgencyDestination(destination: string, city = ""): AgencyDestinationPlace | null {
   const source = (city || destination).trim();
   if (source.length < 2) return null;
@@ -93,13 +122,44 @@ export function resolveAgencyDestination(destination: string, city = ""): Agency
   const agency = rowFor(AGENCY_PLACES, folded) || rowFor(AGENCY_PLACES, key);
   if (agency) return asPlace(agency);
   const photo = searchPlace(source, city);
-  if (!photo.coords) return null;
-  return {
-    city: photo.city,
-    countryCode: "",
-    coords: photo.coords,
-    ratehawkQuery: photo.city,
-  };
+  if (photo.coords) {
+    return {
+      city: photo.city,
+      countryCode: "",
+      coords: photo.coords,
+      ratehawkQuery: photo.city,
+    };
+  }
+  const limit = fuzzyCityLimit(folded);
+  if (!limit) return null;
+  let best: { row: PlaceRow; distance: number } | null = null;
+  for (const row of AGENCY_PLACES) {
+    for (const alias of row.keys) {
+      const distance = editDistance(folded, alias);
+      if (distance > 0 && distance <= limit && (!best || distance < best.distance)) best = { row, distance };
+    }
+  }
+  for (const row of PHOTOGRAPHED_CITIES) {
+    const alias = foldHotelLabel(row.key);
+    const distance = editDistance(folded, alias);
+    if (distance > 0 && distance <= limit && (!best || distance < best.distance)) {
+      best = {
+        row: {
+          keys: [alias],
+          city: row.key.replace(/\b\w/g, (letter) => letter.toUpperCase()),
+          countryCode: row.country.toUpperCase(),
+          coords: { lat: row.lat, lng: row.lon },
+          ratehawkQuery: row.key,
+        },
+        distance,
+      };
+    }
+  }
+  return best ? asPlace(best.row) : null;
+}
+
+export function suggestAgencyDestination(destination: string, city = "") {
+  return resolveAgencyDestination(destination, city);
 }
 
 export function destinationCountryCode(destination: string, city = "") {
@@ -216,17 +276,27 @@ type PlaceRate = {
  * Écarte un hôtel d’un autre pays, ou trop loin du point de la ville.
  * Sans pays ni GPS, la fiche reste : on n’invente pas une exclusion.
  */
+function cityLooksLike(hotelCity: string, placeCity: string) {
+  const left = cityMatchKey(hotelCity) || foldHotelLabel(hotelCity);
+  const right = cityMatchKey(placeCity) || foldHotelLabel(placeCity);
+  if (!left || !right) return false;
+  return left === right || left.includes(right) || right.includes(left);
+}
+
 export function rateFitsDestination(
   rate: PlaceRate,
-  place: Pick<AgencyDestinationPlace, "countryCode" | "coords"> | null
+  place: Pick<AgencyDestinationPlace, "countryCode" | "coords" | "city"> | null
 ) {
   if (!place) return true;
   const country = (rate.hotel.country || "").trim().toUpperCase();
   if (place.countryCode && /^[A-Z]{2}$/.test(country) && country !== place.countryCode) return false;
   const coords = rate.hotel.coords;
-  if (coords && Number.isFinite(coords.lat) && Number.isFinite(coords.lng)) {
-    const km = distanceKm(place.coords, coords);
-    if (km != null && km > DESTINATION_KEEP_RADIUS_KM) return false;
+  const km =
+    coords && Number.isFinite(coords.lat) && Number.isFinite(coords.lng) ? distanceKm(place.coords, coords) : null;
+  if (km != null && km > DESTINATION_KEEP_RADIUS_KM) return false;
+  const hotelCity = (rate.hotel.city || "").trim();
+  if (hotelCity && place.city && !cityLooksLike(hotelCity, place.city)) {
+    if (km == null || km > DESTINATION_NEARBY_CITY_KM) return false;
   }
   return true;
 }
@@ -248,10 +318,13 @@ export function ratesInDestination<T extends PlaceRate>(
   }
   const resolved = resolveAgencyDestination(destination, city);
   const place = resolved
-    ? { countryCode: resolved.countryCode, coords: coords ?? resolved.coords }
+    ? { countryCode: resolved.countryCode, coords: coords ?? resolved.coords, city: resolved.city }
     : coords
-      ? { countryCode: "", coords }
+      ? { countryCode: "", coords, city: city || destination }
       : null;
-  if (!place) return rates;
+  if (!place) {
+    const text = (city || destination).trim();
+    return text.length >= 2 ? [] : rates;
+  }
   return rates.filter((rate) => rateFitsDestination(rate, place));
 }

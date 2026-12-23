@@ -40,6 +40,8 @@ export function UnifiedHotelOmnibox({
   const [open, setOpen] = useState(false);
   const [active, setActive] = useState(0);
   const [loading, setLoading] = useState(false);
+  const [empty, setEmpty] = useState(false);
+  const cache = useRef(new Map<string, DeskSuggestion[]>());
 
   useEffect(() => {
     function onPointer(event: MouseEvent) {
@@ -66,6 +68,15 @@ export function UnifiedHotelOmnibox({
       setOpen(false);
       return;
     }
+    const cached = cache.current.get(q.toLowerCase());
+    if (cached) {
+      setHits(cached);
+      setEmpty(!cached.length);
+      setActive(0);
+      setOpen(true);
+      setLoading(false);
+      return;
+    }
     setLoading(true);
     timer.current = window.setTimeout(() => {
       const controller = new AbortController();
@@ -75,18 +86,21 @@ export function UnifiedHotelOmnibox({
         .then((json: { suggestions?: DeskSuggestion[] }) => {
           if (controller.signal.aborted) return;
           const next = Array.isArray(json.suggestions) ? json.suggestions : [];
+          cache.current.set(q.toLowerCase(), next);
           setHits(next);
+          setEmpty(!next.length);
           setActive(0);
           setOpen(true);
         })
         .catch(() => {
           if (controller.signal.aborted) return;
           setHits([]);
+          setEmpty(true);
         })
         .finally(() => {
           if (!controller.signal.aborted) setLoading(false);
         });
-    }, 180);
+    }, 150);
   }
 
   function pick(row: DeskSuggestion) {
@@ -162,35 +176,58 @@ export function UnifiedHotelOmnibox({
           {intent.kind === "hotel" && intent.city ? ` · ${intent.city}` : ""}
         </p>
       ) : null}
-      {open && hits.length ? (
+      {open && (hits.length || empty) ? (
         <ul
           id={listId}
           role="listbox"
           className="absolute z-30 mt-2 max-h-80 w-full overflow-auto rounded-2xl border border-[var(--border)] bg-white py-1 shadow-lg"
         >
-          {hits.map((hit, index) => (
-            <li key={`${hit.kind}-${hit.label}-${hit.city || hit.countryCode || index}`} role="option" aria-selected={index === active}>
-              <button
-                type="button"
-                className={`flex min-h-[44px] w-full items-center gap-3 px-3 py-2 text-left ${
-                  index === active ? "bg-[var(--admin-peach)]" : "bg-white"
-                }`}
-                onMouseEnter={() => setActive(index)}
-                onClick={() => pick(hit)}
-              >
-                <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-[var(--admin-navy)] text-[var(--admin-gold)]">
-                  <Icon name={KIND_ICON[hit.kind]} className="h-4 w-4" />
-                </span>
-                <span className="min-w-0 flex-1">
-                  <span className="block truncate text-sm font-semibold text-[var(--admin-navy)]">{hit.label}</span>
-                  <span className="block truncate text-xs text-muted">
-                    {KIND_LABEL[hit.kind]}
-                    {hit.subtitle ? ` · ${hit.subtitle}` : ""}
-                  </span>
-                </span>
-              </button>
-            </li>
-          ))}
+          {!hits.length ? (
+            <li className="px-3 py-3 text-sm text-muted">Aucune destination trouvée.</li>
+          ) : (
+            (["city", "country", "hotel"] as const).map((kind) => {
+              const rows = hits.filter((hit) => hit.kind === kind);
+              if (!rows.length) return null;
+              return (
+                <li key={kind}>
+                  <p className="px-3 pb-1 pt-2 text-[11px] font-semibold uppercase tracking-wide text-muted">
+                    {kind === "city" ? "Villes" : kind === "country" ? "Pays" : "Hôtels"}
+                  </p>
+                  <ul>
+                    {rows.map((hit) => {
+                      const index = hits.indexOf(hit);
+                      return (
+                        <li key={`${hit.kind}-${hit.label}-${hit.city || hit.countryCode || index}`} role="option" aria-selected={index === active}>
+                          <button
+                            type="button"
+                            className={`flex min-h-[44px] w-full items-center gap-3 px-3 py-2 text-left ${
+                              index === active ? "bg-[var(--admin-peach)]" : "bg-white"
+                            }`}
+                            onMouseEnter={() => setActive(index)}
+                            onClick={() => pick(hit)}
+                          >
+                            <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-[var(--admin-navy)] text-[var(--admin-gold)]">
+                              <Icon name={KIND_ICON[hit.kind]} className="h-4 w-4" />
+                            </span>
+                            <span className="min-w-0 flex-1">
+                              <span className="block truncate text-sm font-semibold text-[var(--admin-navy)]">{hit.label}</span>
+                              <span className="block truncate text-xs text-muted">
+                                {hit.kind === "hotel"
+                                  ? hit.subtitle || [hit.city, hit.countryCode].filter(Boolean).join(", ")
+                                  : hit.kind === "city"
+                                    ? hit.subtitle
+                                    : hit.subtitle || KIND_LABEL.country}
+                              </span>
+                            </span>
+                          </button>
+                        </li>
+                      );
+                    })}
+                  </ul>
+                </li>
+              );
+            })
+          )}
         </ul>
       ) : null}
     </div>

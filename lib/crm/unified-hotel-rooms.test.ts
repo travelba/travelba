@@ -61,6 +61,7 @@ function rate(input: {
     hotelId: input.id,
     name: input.name,
     city: "Paris",
+    stars: 5,
     coords: input.lat == null || input.lng == null ? null : { lat: input.lat, lng: input.lng },
   });
   assert.ok(built);
@@ -361,6 +362,9 @@ test("la route agence exige le personnel, et le parcours client ne la lit pas", 
   assert.match(search, /UnifiedHotelFilters/);
   assert.match(search, /UnifiedHotelMap/);
   assert.match(search, /loading="lazy"/);
+  assert.match(search, /groupRatesByRoom/);
+  assert.match(search, /net fournisseur/);
+  assert.match(search, /Lire la suite/);
   assert.equal(search.toLowerCase().includes("marge"), false);
   const slim = readFileSync(join(root, "lib/crm/ratehawk/serp-slim.ts"), "utf8");
   assert.match(slim, /rates: rates\.slice\(0, 2\)/);
