@@ -1,6 +1,7 @@
 import "server-only";
 
 import { createServiceClient } from "@/lib/supabase/admin";
+import { formatRatehawkDeskImages } from "./desk-photos";
 import { pickRatehawkHotelsByName, type DestinationScope, type RatehawkNameRow } from "./destination-scope";
 import {
   expandInternalDuplicateHids,
@@ -58,6 +59,34 @@ export async function loadRatehawkCatalogFacts(hids: number[]): Promise<Map<numb
     }
   }
   return facts;
+}
+
+/**
+ * Photos du catalogue, uniquement pour les hid déjà retenus.
+ * Une table illisible laisse la recherche continuer sans vignette.
+ */
+export async function loadRatehawkCatalogImages(hids: number[]): Promise<Map<number, string[]>> {
+  const photos = new Map<number, string[]>();
+  const unique = [...new Set(hids.filter((id) => Number.isInteger(id) && id > 0))].slice(0, 2000);
+  if (!unique.length) return photos;
+  let db: ReturnType<typeof createServiceClient>;
+  try {
+    db = createServiceClient();
+  } catch {
+    return photos;
+  }
+  for (let from = 0; from < unique.length; from += 200) {
+    const slice = unique.slice(from, from + 200);
+    const { data, error } = await db.from("crm_ratehawk_hotels").select("hid, images, images_ext").in("hid", slice);
+    if (error || !data) continue;
+    for (const row of data) {
+      const hid = Number(row.hid);
+      if (!Number.isInteger(hid)) continue;
+      const urls = formatRatehawkDeskImages(row.images, row.images_ext);
+      if (urls.length) photos.set(hid, urls);
+    }
+  }
+  return photos;
 }
 
 function likeSafe(value: string) {

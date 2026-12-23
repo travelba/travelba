@@ -17,6 +17,7 @@ export type ShownHotelCard = {
   rates: ShownHotelRate[];
   providerIds?: { ratehawk?: string[]; little_emperors?: string[]; expedia?: string[] };
   ratehawkRoomsComplete?: boolean;
+  littleEmperorsRoomsComplete?: boolean;
 };
 
 export type RoomsStayKey = {
@@ -32,6 +33,14 @@ function ratehawkIdsOf(hotel: ShownHotelCard) {
   return [...new Set(hotel.rates.filter((rate) => rate.source === "ratehawk").map((rate) => rate.providerHotelId).filter(Boolean))];
 }
 
+function littleEmperorsIdsOf(hotel: ShownHotelCard) {
+  const listed = (hotel.providerIds?.little_emperors || []).map((id) => id.trim()).filter(Boolean);
+  if (listed.length) return [...new Set(listed)];
+  return [
+    ...new Set(hotel.rates.filter((rate) => rate.source === "little_emperors").map((rate) => rate.providerHotelId).filter(Boolean)),
+  ];
+}
+
 /** La fiche a RateHawk, et la recherche n’a pas déjà tous les tarifs. */
 export function needsFullRatehawkRooms(hotel: ShownHotelCard) {
   if (hotel.ratehawkRoomsComplete) return false;
@@ -39,16 +48,29 @@ export function needsFullRatehawkRooms(hotel: ShownHotelCard) {
   return ratehawkIdsOf(hotel).length > 0;
 }
 
+/** RateHawk incomplet, ou Little Emperors encore plafonné par la recherche ville. */
+export function needsFullHotelRooms(hotel: ShownHotelCard) {
+  if (needsFullRatehawkRooms(hotel)) return true;
+  if (hotel.littleEmperorsRoomsComplete) return false;
+  if (!hotel.providers.includes("little_emperors") && !littleEmperorsIdsOf(hotel).length) return false;
+  return littleEmperorsIdsOf(hotel).length > 0;
+}
+
 export function ratehawkIdsForRooms(hotel: ShownHotelCard) {
   return ratehawkIdsOf(hotel);
 }
 
+export function littleEmperorsIdsForRooms(hotel: ShownHotelCard) {
+  return littleEmperorsIdsOf(hotel);
+}
+
 export function hotelRoomsCacheKey(hotel: ShownHotelCard, stay: RoomsStayKey) {
-  const ids = ratehawkIdsOf(hotel).slice().sort().join(",");
+  const rh = ratehawkIdsOf(hotel).slice().sort().join(",");
+  const le = littleEmperorsIdsOf(hotel).slice().sort().join(",");
   const rooms = stay.rooms
     .map((room) => `${room.adults}:${room.children.map((child) => child.age).join(".")}`)
     .join("|");
-  return [hotel.canonical.id, stay.checkIn, stay.checkOut, rooms, (stay.currency || "EUR").toUpperCase(), ids].join("::");
+  return [hotel.canonical.id, stay.checkIn, stay.checkOut, rooms, (stay.currency || "EUR").toUpperCase(), rh, le].join("::");
 }
 
 function sortKey(rate: ShownHotelRate) {
@@ -80,8 +102,29 @@ export function mergeFullRatehawkRates<T extends ShownHotelRate>(
   fullRatehawk: T[],
   failedHids: string[] = []
 ): T[] {
-  const failed = new Set(failedHids.map((id) => id.trim()).filter(Boolean));
-  const kept = existing.filter((rate) => rate.source !== "ratehawk" || failed.has(rate.providerHotelId));
-  const incoming = fullRatehawk.filter((rate) => rate.source === "ratehawk" && !failed.has(rate.providerHotelId));
+  return mergeFullHotelRates(existing, fullRatehawk, { failedHids, leFailed: true });
+}
+
+/**
+ * Remplace RateHawk et Little Emperors par le détail de la fiche.
+ * Un hid RateHawk en échec garde son aperçu. Little Emperors en échec garde l’aperçu ville.
+ */
+export function mergeFullHotelRates<T extends ShownHotelRate>(
+  existing: T[],
+  full: T[],
+  input: { failedHids?: string[]; leFailed?: boolean } = {}
+): T[] {
+  const failed = new Set((input.failedHids || []).map((id) => id.trim()).filter(Boolean));
+  const keepLe = Boolean(input.leFailed);
+  const kept = existing.filter((rate) => {
+    if (rate.source === "ratehawk") return failed.has(rate.providerHotelId);
+    if (rate.source === "little_emperors") return keepLe;
+    return true;
+  });
+  const incoming = full.filter((rate) => {
+    if (rate.source === "ratehawk") return !failed.has(rate.providerHotelId);
+    if (rate.source === "little_emperors") return !keepLe;
+    return rate.source === "expedia";
+  });
   return sortShownHotelRates([...kept, ...incoming]);
 }

@@ -12,7 +12,9 @@ import {
 } from "./hotel-providers/unified-rooms";
 import {
   hotelRoomsCacheKey,
+  mergeFullHotelRates,
   mergeFullRatehawkRates,
+  needsFullHotelRooms,
   needsFullRatehawkRooms,
 } from "./hotel-providers/unified-rooms-view";
 import { groupRatesByCanonical, ratehawkSearchUsedHotelPage, searchUnifiedHotels } from "./hotel-providers/unified-search";
@@ -171,6 +173,7 @@ test("deux identifiants RateHawk rendent tous les tarifs, dédoublonnés et tri�
   assert.equal(result.rates[1]?.commission?.amountCents, 1000);
   assert.equal(result.rates.some((row) => "sellCents" in row || "marge" in row), false);
   assert.equal(result.failedHids.length, 0);
+  assert.equal(result.leFailed, false);
 });
 
 test("un hid en échec laisse les tarifs de l’autre, et un délai total est un échec", async () => {
@@ -352,9 +355,12 @@ test("la route agence exige le personnel, et le parcours client ne la lit pas", 
   assert.equal(classified?.permission, "edit_dossiers");
   assert.equal(classified?.journal, true);
   const search = readFileSync(join(root, "components/admin/UnifiedHotelSearch.tsx"), "utf8");
-  assert.match(search, /Chargement de toutes les chambres RateHawk/);
+  assert.match(search, /Chargement de toutes les chambres/);
   assert.match(search, /Réessayer/);
   assert.match(search, /\/api\/admin\/hotels\/recherche\/rooms/);
+  assert.match(search, /UnifiedHotelFilters/);
+  assert.match(search, /UnifiedHotelMap/);
+  assert.match(search, /loading="lazy"/);
   assert.equal(search.toLowerCase().includes("marge"), false);
   const slim = readFileSync(join(root, "lib/crm/ratehawk/serp-slim.ts"), "utf8");
   assert.match(slim, /rates: rates\.slice\(0, 2\)/);
@@ -391,4 +397,120 @@ test("la déduplication ignore l’identifiant RateHawk et garde la pension", ()
     rate({ provider: "ratehawk", id: "901", name: "Crillon", net: "180.00", room: "Deluxe", meal: "nomeal" }),
   ]);
   assert.equal(rows.length, 2);
+});
+
+test("l’ouverture d’une fiche recharge Little Emperors sans plafond ville, avec RateHawk", async () => {
+  const seenLe: number[][] = [];
+  const result = await loadUnifiedHotelRooms(
+    { ratehawkHids: [900], littleEmperorsIds: ["10"], expediaPropertyIds: [], ...stay },
+    {
+      enabled: () => true,
+      bookingEnabled: () => false,
+      searchRatehawk: async () => ({
+        ok: true,
+        enabled: true,
+        memory: memory(),
+        rates: [rate({ provider: "ratehawk", id: "900", name: "Crillon", net: "220.00", room: "Deluxe" })],
+      }),
+      searchLittleEmperors: async (input) => {
+        seenLe.push(input.hotelIds || []);
+        assert.equal(input.bounds?.rateCap, undefined);
+        return {
+          ok: true,
+          memory: memory(),
+          rates: [
+            rate({ provider: "little_emperors", id: "10", name: "Crillon", net: "150.00", room: "Membre" }),
+            rate({ provider: "little_emperors", id: "10", name: "Crillon", net: "150.00", room: "Membre" }),
+            rate({ provider: "little_emperors", id: "10", name: "Crillon", net: "310.00", room: "Suite" }),
+          ],
+        };
+      },
+    }
+  );
+  assert.equal(result.ok, true);
+  if (!result.ok) return;
+  assert.deepEqual(seenLe, [[10]]);
+  assert.equal(result.leFailed, false);
+  assert.deepEqual(
+    result.rates.map((row) => `${row.source}:${row.netCents}`),
+    ["little_emperors:15000", "ratehawk:22000", "little_emperors:31000"]
+  );
+  assert.equal(result.rates.some((row) => "sellCents" in row || "marge" in row), false);
+});
+
+test("un échec Little Emperors laisse RateHawk, et l’écran garde l’aperçu LE", async () => {
+  const result = await loadUnifiedHotelRooms(
+    { ratehawkHids: [900], littleEmperorsIds: ["10"], expediaPropertyIds: [], ...stay },
+    {
+      enabled: () => true,
+      bookingEnabled: () => false,
+      searchRatehawk: async () => ({
+        ok: true,
+        enabled: true,
+        memory: memory(),
+        rates: [rate({ provider: "ratehawk", id: "900", name: "Crillon", net: "180.00" })],
+      }),
+      searchLittleEmperors: async () => ({ ok: false, reason: "timeout", rates: [] }),
+    }
+  );
+  assert.equal(result.ok, true);
+  if (!result.ok) return;
+  assert.equal(result.leFailed, true);
+  assert.equal(result.rates.length, 1);
+  assert.equal(result.rates[0]?.source, "ratehawk");
+  const preview = [
+    {
+      source: "little_emperors",
+      providerHotelId: "10",
+      roomName: "Aperçu membre",
+      board: { label: "Petit-déjeuner" },
+      cancellation: { text: "Annulation gratuite.", refundable: true, freeUntil: null as string | null },
+      netCents: 14000,
+      currency: "EUR",
+    },
+    {
+      source: "ratehawk",
+      providerHotelId: "900",
+      roomName: "Aperçu",
+      board: { label: "Sans repas" },
+      cancellation: { text: "Non remboursable.", refundable: false, freeUntil: null as string | null },
+      netCents: 20000,
+      currency: "EUR",
+    },
+  ];
+  const merged = mergeFullHotelRates(preview, result.rates, { failedHids: result.failedHids, leFailed: true });
+  assert.equal(merged.some((row) => row.roomName === "Aperçu membre"), true);
+  assert.equal(merged.some((row) => row.source === "ratehawk" && row.netCents === 18000), true);
+});
+
+test("une fiche Little Emperors seule recharge le détail, sans hotelpage", async () => {
+  const result = await loadUnifiedHotelRooms(
+    { ratehawkHids: [], littleEmperorsIds: ["10"], expediaPropertyIds: [], ...stay },
+    {
+      enabled: () => true,
+      bookingEnabled: () => false,
+      searchRatehawk: async () => {
+        throw new Error("RateHawk ne doit pas être appelé");
+      },
+      searchLittleEmperors: async () => ({
+        ok: true,
+        memory: memory(),
+        rates: [rate({ provider: "little_emperors", id: "10", name: "Crillon", net: "175.00" })],
+      }),
+    }
+  );
+  assert.equal(result.ok, true);
+  if (!result.ok) return;
+  assert.equal(result.rates[0]?.source, "little_emperors");
+  assert.equal(needsFullHotelRooms({ canonical: { id: CANON }, providers: ["little_emperors"], rates: [], providerIds: { little_emperors: ["10"] } }), true);
+  assert.equal(
+    needsFullHotelRooms({
+      canonical: { id: CANON },
+      providers: ["little_emperors"],
+      rates: [],
+      providerIds: { little_emperors: ["10"] },
+      littleEmperorsRoomsComplete: true,
+    }),
+    false
+  );
 });

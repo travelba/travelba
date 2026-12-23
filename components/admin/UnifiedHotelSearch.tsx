@@ -5,13 +5,23 @@ import Link from "next/link";
 import { BookingPickDialog } from "@/components/admin/BookingPickDialog";
 import { ExpediaRatePanel } from "@/components/admin/ExpediaRatePanel";
 import { LittleEmperorsBookingPanel } from "@/components/admin/LittleEmperorsBookingPanel";
+import { UnifiedHotelFilters } from "@/components/admin/UnifiedHotelFilters";
+import { UnifiedHotelMap } from "@/components/admin/UnifiedHotelMap";
 import { BusyBar } from "@/components/crm/BusyBar";
 import { DateFrInput, Field, fieldControlClass } from "@/components/crm/fields";
+import { Icon } from "@/components/crm/icons";
 import { StatusChip } from "@/components/crm/ui";
 import { countryName } from "@/lib/crm/countries";
 import { parisTodayIso } from "@/lib/crm/dates";
 import type { ExpediaDeskView } from "@/lib/crm/expedia/desk";
 import { RH_3DS_STORAGE, type ThreeDsChallenge } from "@/lib/crm/ratehawk/three-ds";
+import {
+  applyDeskFilters,
+  DEFAULT_DESK_FILTERS,
+  deskStarsLabel,
+  rateHasBreakfast,
+  type DeskFilters,
+} from "@/lib/crm/hotel-providers/desk-filters";
 import {
   commissionText,
   formatComparedNet,
@@ -22,8 +32,8 @@ import {
 } from "@/lib/crm/hotel-providers/desk-view";
 import {
   hotelRoomsCacheKey,
-  mergeFullRatehawkRates,
-  needsFullRatehawkRooms,
+  mergeFullHotelRates,
+  needsFullHotelRooms,
   ratehawkIdsForRooms,
   type RoomsStayKey,
 } from "@/lib/crm/hotel-providers/unified-rooms-view";
@@ -32,7 +42,7 @@ type RateRow = {
   source: string;
   providerHotelId: string;
   roomName: string;
-  board: { label: string };
+  board: { code?: string; label: string };
   cancellation: { text: string; refundable: boolean; freeUntil: string | null };
   netCents: number;
   currency: string;
@@ -48,13 +58,26 @@ type RateRow = {
 };
 
 type HotelRow = {
-  canonical: { id: string; name: string; city: string; address?: string | null; countryCode?: string | null };
+  canonical: {
+    id: string;
+    name: string;
+    city: string;
+    address?: string | null;
+    countryCode?: string | null;
+    stars?: number | null;
+    latitude?: number | null;
+    longitude?: number | null;
+  };
+  names?: string[];
   providers: string[];
   rates: RateRow[];
   lien: string;
   aVerifier?: boolean;
   providerIds?: { ratehawk?: string[]; little_emperors?: string[]; expedia?: string[] };
   ratehawkRoomsComplete?: boolean;
+  littleEmperorsRoomsComplete?: boolean;
+  imageUrl?: string | null;
+  images?: string[];
 };
 
 type RoomsLoad = {
@@ -603,15 +626,27 @@ function SearchResults({
   const cache = useRef(new Map<string, RateRow[]>());
   const inflight = useRef(new Map<string, Promise<void>>());
   const [loads, setLoads] = useState<Record<string, RoomsLoad>>({});
+  const [filters, setFilters] = useState<DeskFilters>({ ...DEFAULT_DESK_FILTERS });
+  const [view, setView] = useState<"liste" | "carte">("liste");
+  const [selectedMapId, setSelectedMapId] = useState<string | null>(null);
+  const [openHotelId, setOpenHotelId] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (!openHotelId || view !== "liste") return;
+    const node = document.getElementById(`desk-hotel-${openHotelId}`)?.querySelector("details");
+    if (node instanceof HTMLDetailsElement) node.open = true;
+  }, [openHotelId, view]);
 
   async function loadHotelRooms(hotel: HotelRow, retry = false) {
-    if (!stay || !needsFullRatehawkRooms(hotel)) return;
+    if (!stay || !needsFullHotelRooms(hotel)) return;
     const key = hotelRoomsCacheKey(hotel, stay);
     const cached = cache.current.get(key);
     if (cached && !retry) {
       onHotels((current) =>
         current.map((row) =>
-          row.canonical.id === hotel.canonical.id ? { ...row, rates: cached, ratehawkRoomsComplete: true } : row
+          row.canonical.id === hotel.canonical.id
+            ? { ...row, rates: cached, ratehawkRoomsComplete: true, littleEmperorsRoomsComplete: true }
+            : row
         )
       );
       setLoads((current) => ({ ...current, [hotel.canonical.id]: { status: "ready" } }));
@@ -638,22 +673,29 @@ function SearchResults({
           }),
         });
         const json = (await response.json().catch(() => null)) as
-          | { rates?: RateRow[]; failedHids?: string[]; error?: string }
+          | { rates?: RateRow[]; failedHids?: string[]; leFailed?: boolean; error?: string }
           | null;
         if (!response.ok || !json?.rates) {
           setLoads((current) => ({
             ...current,
-            [hotel.canonical.id]: { status: "error", error: json?.error || "Les chambres RateHawk n’ont pas pu être lues." },
+            [hotel.canonical.id]: { status: "error", error: json?.error || "Les chambres de cet hôtel n’ont pas pu être lues." },
           }));
           return;
         }
-        const complete = !(json.failedHids || []).length;
+        const rhComplete = !(json.failedHids || []).length;
+        const leComplete = !json.leFailed;
+        const complete = rhComplete && leComplete;
         onHotels((current) => {
           const latest = current.find((row) => row.canonical.id === hotel.canonical.id) || hotel;
-          const merged = mergeFullRatehawkRates(latest.rates, json.rates || [], json.failedHids || []);
+          const merged = mergeFullHotelRates(latest.rates, json.rates || [], {
+            failedHids: json.failedHids || [],
+            leFailed: Boolean(json.leFailed),
+          });
           if (complete) cache.current.set(key, merged);
           return current.map((row) =>
-            row.canonical.id === hotel.canonical.id ? { ...row, rates: merged, ratehawkRoomsComplete: complete } : row
+            row.canonical.id === hotel.canonical.id
+              ? { ...row, rates: merged, ratehawkRoomsComplete: rhComplete, littleEmperorsRoomsComplete: leComplete }
+              : row
           );
         });
         setLoads((current) => ({
@@ -663,7 +705,7 @@ function SearchResults({
       } catch {
         setLoads((current) => ({
           ...current,
-          [hotel.canonical.id]: { status: "error", error: "Les chambres RateHawk n’ont pas pu être lues." },
+          [hotel.canonical.id]: { status: "error", error: "Les chambres de cet hôtel n’ont pas pu être lues." },
         }));
       } finally {
         inflight.current.delete(key);
@@ -678,6 +720,16 @@ function SearchResults({
       : result.coordsSource === "absentes"
         ? "Aucune coordonnée. Expedia a besoin d’un point ou d’une ville du catalogue photo."
         : null;
+  const filtered = applyDeskFilters(hotels, filters);
+  const mapHotels = filtered
+    .filter((hotel) => hotel.canonical.latitude != null && hotel.canonical.longitude != null)
+    .map((hotel) => ({
+      id: hotel.canonical.id,
+      name: hotel.canonical.name,
+      lat: hotel.canonical.latitude as number,
+      lng: hotel.canonical.longitude as number,
+      priceLabel: hotel.bestRate ? formatComparedNet(hotel.bestRate) : "—",
+    }));
   return (
     <div className="space-y-4">
       <div className="flex flex-wrap gap-2">
@@ -707,47 +759,119 @@ function SearchResults({
       {result.consignation ? <p className="text-sm text-[var(--admin-navy)]">{result.consignation}</p> : null}
       {coords ? <p className="text-sm text-muted">{coords}</p> : null}
       {!hotels.length ? <p className="text-sm text-muted">Aucun hôtel pour ces dates.</p> : null}
+      {hotels.length ? (
+        <UnifiedHotelFilters filters={filters} shown={filtered.length} total={hotels.length} onChange={setFilters} />
+      ) : null}
+      {hotels.length ? (
+        <div className="flex flex-wrap gap-2">
+          <button
+            type="button"
+            aria-pressed={view === "liste"}
+            className={`rounded-full px-3 py-1 text-xs font-semibold ${view === "liste" ? "bg-[var(--admin-navy)] text-white" : "border border-[var(--admin-navy)] text-[var(--admin-navy)]"}`}
+            onClick={() => setView("liste")}
+          >
+            Liste
+          </button>
+          <button
+            type="button"
+            aria-pressed={view === "carte"}
+            className={`rounded-full px-3 py-1 text-xs font-semibold ${view === "carte" ? "bg-[var(--admin-navy)] text-white" : "border border-[var(--admin-navy)] text-[var(--admin-navy)]"}`}
+            onClick={() => setView("carte")}
+          >
+            Carte
+          </button>
+        </div>
+      ) : null}
+      {view === "carte" && hotels.length ? (
+        <UnifiedHotelMap
+          hotels={mapHotels}
+          selectedId={selectedMapId}
+          onSelect={(id) => setSelectedMapId(id || null)}
+          onOpen={(id) => {
+            setOpenHotelId(id);
+            setView("liste");
+            const hotel = hotels.find((row) => row.canonical.id === id);
+            if (hotel) void loadHotelRooms(hotel);
+            window.requestAnimationFrame(() => {
+              document.getElementById(`desk-hotel-${id}`)?.scrollIntoView({ behavior: "smooth", block: "start" });
+            });
+          }}
+        />
+      ) : null}
+      {view === "liste" && hotels.length && !filtered.length ? (
+        <p className="text-sm text-muted">Aucun hôtel ne correspond à ces filtres.</p>
+      ) : null}
+      {view === "liste" ? (
       <ul className="space-y-3">
-        {hotels.map((hotel) => {
-          const best = hotel.rates[0];
+        {filtered.map((hotel) => {
+          const best = hotel.bestRate;
           const place = hotelPlace(hotel);
+          const shownRates = hotel.visibleRates;
+          const stars = deskStarsLabel(hotel.canonical.stars);
+          const refundable = hotel.rates.some((rate) => rate.cancellation.refundable);
+          const breakfast = hotel.rates.some((rate) => rateHasBreakfast(rate));
           return (
-            <li key={hotel.canonical.id} className="rounded-2xl border border-[var(--border)] bg-white p-4">
-              <div className="flex flex-wrap items-start justify-between gap-3">
-                <div>
-                  <h2 className="font-display text-lg font-bold text-[var(--admin-navy)]">{hotel.canonical.name}</h2>
-                  {place ? <p className="text-sm text-muted">{place}</p> : null}
-                  <div className="mt-2 flex flex-wrap gap-2">
-                    {hotel.providers.map((provider) => (
-                      <StatusChip key={provider} tone="navy">
-                        {providerLabel(provider)}
-                      </StatusChip>
-                    ))}
-                  </div>
+            <li
+              key={hotel.canonical.id}
+              id={`desk-hotel-${hotel.canonical.id}`}
+              className="overflow-hidden rounded-2xl border border-[var(--border)] bg-white"
+            >
+              <div className="flex flex-col sm:flex-row">
+                <div className="relative h-40 w-full shrink-0 bg-[var(--admin-navy)] sm:h-auto sm:w-48">
+                  {hotel.imageUrl ? (
+                    // eslint-disable-next-line @next/next/no-img-element -- photo fournisseur https, hors next/image
+                    <img
+                      src={hotel.imageUrl}
+                      alt=""
+                      loading="lazy"
+                      className="absolute inset-0 h-full w-full object-cover"
+                      referrerPolicy="no-referrer"
+                    />
+                  ) : (
+                    <div className="flex h-full min-h-40 items-center justify-center text-[#C5A880]">
+                      <Icon name="hotel" className="h-8 w-8" />
+                    </div>
+                  )}
                 </div>
-                {best ? (
-                  <p className="text-right">
-                    <span className="block text-xs uppercase tracking-wide text-muted">Meilleur prix net</span>
-                    <span className="font-display text-xl font-bold text-[var(--admin-navy)]">{formatComparedNet(best)}</span>
-                  </p>
-                ) : null}
+                <div className="flex min-w-0 flex-1 flex-wrap items-start justify-between gap-3 p-4">
+                  <div>
+                    <h2 className="font-display text-lg font-bold text-[var(--admin-navy)]">{hotel.canonical.name}</h2>
+                    {stars ? <p className="text-sm tracking-wide text-[var(--admin-gold)]">{stars}</p> : null}
+                    {place ? <p className="text-sm text-muted">{place}</p> : null}
+                    <div className="mt-2 flex flex-wrap gap-2">
+                      {hotel.providers.map((provider) => (
+                        <StatusChip key={provider} tone="navy">
+                          {providerLabel(provider)}
+                        </StatusChip>
+                      ))}
+                      {refundable ? <StatusChip tone="green">Annulation gratuite</StatusChip> : null}
+                      {breakfast ? <StatusChip tone="navy">Petit-déjeuner dispo</StatusChip> : null}
+                    </div>
+                  </div>
+                  {best ? (
+                    <p className="text-right">
+                      <span className="block text-xs uppercase tracking-wide text-muted">Meilleur prix net</span>
+                      <span className="font-display text-xl font-bold text-[var(--admin-navy)]">{formatComparedNet(best)}</span>
+                    </p>
+                  ) : null}
+                </div>
               </div>
               <details
-                className="mt-3"
+                className="border-t border-[var(--border)] px-4 py-3"
                 onToggle={(event) => {
                   if (!event.currentTarget.open || !stay) return;
                   void loadHotelRooms(hotel);
                 }}
               >
                 <summary className="cursor-pointer text-sm font-semibold text-[var(--admin-navy)]">
-                  {hotel.rates.length} tarif{hotel.rates.length > 1 ? "s" : ""}
+                  {shownRates.length} tarif{shownRates.length > 1 ? "s" : ""}
                 </summary>
                 {loads[hotel.canonical.id]?.status === "loading" ? (
-                  <p className="mt-2 text-sm text-muted">Chargement de toutes les chambres RateHawk…</p>
+                  <p className="mt-2 text-sm text-muted">Chargement de toutes les chambres…</p>
                 ) : null}
                 {loads[hotel.canonical.id]?.status === "error" ? (
                   <p className="mt-2 text-sm text-[var(--admin-navy)]">
-                    {loads[hotel.canonical.id]?.error || "Les chambres RateHawk n’ont pas pu être lues."}{" "}
+                    {loads[hotel.canonical.id]?.error || "Les chambres de cet hôtel n’ont pas pu être lues."}{" "}
                     <button
                       type="button"
                       className="font-semibold underline underline-offset-2"
@@ -771,7 +895,7 @@ function SearchResults({
                       </tr>
                     </thead>
                     <tbody>
-                      {hotel.rates.map((rate, index) => (
+                      {shownRates.map((rate, index) => (
                         <tr key={`${rate.source}-${rate.providerHotelId}-${index}`} className="border-t border-[var(--border)] align-top">
                           <td className="py-2 pr-3">
                             {providerLabel(rate.source)}
@@ -809,6 +933,7 @@ function SearchResults({
           );
         })}
       </ul>
+      ) : null}
     </div>
   );
 }

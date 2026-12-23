@@ -10,8 +10,9 @@ export const preferredRegion = "cdg1";
 export const maxDuration = 90;
 
 /**
- * Toutes les chambres d’une fiche déjà trouvée. Coupée avec la recherche unifiée.
- * Le parcours client ne lit pas cette route. Aucune réservation.
+ * Toutes les chambres d’une fiche déjà trouvée : RateHawk et Little Emperors.
+ * Coupée avec la recherche unifiée. Le parcours client ne lit pas cette route.
+ * Aucune réservation.
  */
 export async function POST(request: Request) {
   const auth = await requireStaff();
