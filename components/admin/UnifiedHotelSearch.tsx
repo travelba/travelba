@@ -175,7 +175,11 @@ function RatehawkReserve({ rate }: { rate: RateRow }) {
 
   if (rate.source !== "ratehawk") return null;
   if (!rate.reservable || !rate.jeton) {
-    return <p className="text-xs text-muted">Bientôt réservable</p>;
+    return (
+      <p className="flex min-h-[44px] w-full items-center justify-center text-sm text-[var(--admin-navy)]/75 md:min-h-0 md:w-auto md:justify-end md:text-xs md:text-muted">
+        Bientôt réservable
+      </p>
+    );
   }
 
   async function prepare() {
@@ -260,8 +264,12 @@ function RatehawkReserve({ rate }: { rate: RateRow }) {
   }
 
   return (
-    <div className="space-y-2">
-      <button type="button" className="rounded-full bg-[var(--admin-navy)] px-3 py-1 text-xs font-semibold text-white" onClick={() => setOpen((value) => !value)}>
+    <div className="w-full space-y-2 md:w-auto">
+      <button
+        type="button"
+        className="inline-flex min-h-[44px] w-full items-center justify-center rounded-full bg-[var(--admin-navy)] px-3 py-2.5 text-sm font-semibold text-white md:min-h-0 md:w-auto md:py-1 md:text-xs"
+        onClick={() => setOpen((value) => !value)}
+      >
         Réserver
       </button>
       {open ? (
@@ -1100,8 +1108,10 @@ function SearchResults({
                           / nuit
                         </p>
                       ) : null}
-                      <p className="text-xs text-muted">net fournisseur · séjour</p>
-                      {best.commission || best.commissionLabel ? <p className="text-xs text-muted">{commissionText(best)}</p> : null}
+                      <p className="text-sm font-medium text-[var(--admin-navy)]/80 md:text-xs md:font-normal md:text-muted">net fournisseur · séjour</p>
+                      {best.commission || best.commissionLabel ? (
+                        <p className="text-sm font-medium text-[var(--admin-navy)]/80 md:text-xs md:font-normal md:text-muted">{commissionText(best)}</p>
+                      ) : null}
                       {refreshed[hotel.canonical.id] ? <p className="text-xs text-muted">Tarif actualisé</p> : null}
                     </div>
                   ) : null}
@@ -1156,7 +1166,7 @@ function SearchResults({
                                 <p className="text-sm text-[var(--admin-navy)]">{rate.board.label}</p>
                                 <p className="text-sm text-muted">{formatDeskCancellationLabel(rate.cancellation.text, rate.cancellation)}</p>
                               </div>
-                              <div className="sm:text-right">
+                              <div className="w-full sm:w-auto sm:text-right">
                                 <p className="font-display text-lg font-bold text-[var(--admin-navy)]">{formatComparedNet(rate)}</p>
                                 {nights > 0 && (rate.eurCents != null || rate.currency === "EUR") ? (
                                   <p className="text-xs text-muted">
@@ -1167,8 +1177,8 @@ function SearchResults({
                                     / nuit
                                   </p>
                                 ) : null}
-                                <p className="text-xs text-muted">{commissionText(rate)}</p>
-                                <div className="mt-2">
+                                <p className="text-sm font-medium text-[var(--admin-navy)]/80 md:text-xs md:font-normal md:text-muted">{commissionText(rate)}</p>
+                                <div className="mt-3 w-full md:mt-2 md:w-auto">
                                   <RateBooking rate={rate} hotel={hotel} stay={stay} index={index} />
                                 </div>
                               </div>
