@@ -40,7 +40,7 @@ export function UnifiedHotelFilters({
           </button>
         )}
       </div>
-      <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
+      <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
         <Field label="Nom de l’hôtel">
           <input
             className={fieldControlClass}
@@ -88,8 +88,8 @@ export function UnifiedHotelFilters({
           </select>
         </Field>
       </div>
-      <div className="flex flex-wrap gap-4 text-sm text-[var(--admin-navy)]">
-        <label className="flex items-center gap-2">
+      <div className="flex flex-wrap gap-3 text-sm text-[var(--admin-navy)]">
+        <label className="inline-flex min-h-11 items-center gap-2 rounded-full border border-[var(--admin-navy)] px-3">
           <input
             type="checkbox"
             checked={filters.refundableOnly}
@@ -97,7 +97,7 @@ export function UnifiedHotelFilters({
           />
           Annulation gratuite uniquement
         </label>
-        <label className="flex items-center gap-2">
+        <label className="inline-flex min-h-11 items-center gap-2 rounded-full border border-[var(--admin-navy)] px-3">
           <input
             type="checkbox"
             checked={filters.breakfastOnly}

@@ -180,7 +180,10 @@ test("les pages agence sont coupées par défaut et le parcours client ne les li
   assert.equal(review.includes("Réserver"), false);
   assert.equal(review.toLowerCase().includes("marge"), false);
   assert.equal(review.includes("prix de vente"), false);
-  assert.match(search, /Meilleur prix net/);
+  assert.match(search, /À partir de/);
+  assert.match(search, /net fournisseur/);
+  const omnibox = readFileSync(join(root, "components/admin/UnifiedHotelOmnibox.tsx"), "utf8");
+  assert.match(omnibox, /Ville, nom d’hôtel ou pays/);
   assert.match(search, /formatDeskHotelAddress/);
   assert.match(search, /formatDeskCancellationLabel/);
   assert.equal(search.includes("Lien à vérifier"), false);

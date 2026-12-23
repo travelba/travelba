@@ -193,6 +193,7 @@ export type SearchFormDraft = {
   rooms: SearchRoomDraft[];
   lat: string;
   lng: string;
+  countryCode?: string;
   purpose?: AgencyTravelPurpose;
   payment?: AgencyPaymentTiming;
   /** Ajoute les tarifs package à la recherche. Ce n’est pas l’engagement de réservation. */
@@ -228,6 +229,7 @@ export function searchRequestFromForm(form: SearchFormDraft): { ok: true; body: 
       checkOut: form.checkOut,
       rooms,
       coords,
+      countryCode: (form.countryCode || "").trim().toUpperCase() || undefined,
       currency: "EUR",
       expediaProfiles: agencyProfilesForChoice({
         purpose: form.purpose === "business" ? "business" : "leisure",

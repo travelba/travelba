@@ -30,12 +30,15 @@ export async function POST(request: Request) {
 
   let memory = emptyCanonicalMemory();
   let catalogue: { ok: true } | { ok: false; message: string } = { ok: true };
-  const cityScope = filled.query.city || (filled.query.hotelName ? "" : filled.query.destination || "");
+  const cityScope = filled.query.countryCode
+    ? ""
+    : filled.query.city || (filled.query.hotelName ? "" : filled.query.destination || "");
   try {
     const loaded = await loadCanonicalMemory({
       city: cityScope,
       coords: filled.query.coords,
       hotelName: filled.query.hotelName,
+      countryCode: filled.query.countryCode,
     });
     memory = loaded;
     if (loaded.truncated) {

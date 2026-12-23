@@ -7,19 +7,23 @@ import { ExpediaRatePanel } from "@/components/admin/ExpediaRatePanel";
 import { LittleEmperorsBookingPanel } from "@/components/admin/LittleEmperorsBookingPanel";
 import { UnifiedHotelFilters } from "@/components/admin/UnifiedHotelFilters";
 import { UnifiedHotelMap } from "@/components/admin/UnifiedHotelMap";
+import { UnifiedHotelOmnibox } from "@/components/admin/UnifiedHotelOmnibox";
 import { BusyBar } from "@/components/crm/BusyBar";
 import { DateFrInput, Field, fieldControlClass } from "@/components/crm/fields";
 import { Icon } from "@/components/crm/icons";
 import { StatusChip } from "@/components/crm/ui";
 import { parisTodayIso } from "@/lib/crm/dates";
+import { detectDeskQuery, type DeskQueryIntent } from "@/lib/crm/hotel-providers/desk-suggest";
 import type { ExpediaDeskView } from "@/lib/crm/expedia/desk";
 import { RH_3DS_STORAGE, type ThreeDsChallenge } from "@/lib/crm/ratehawk/three-ds";
 import {
   applyDeskFilters,
   DEFAULT_DESK_FILTERS,
+  deskFiltersAreDefault,
   deskStarsLabel,
   rateHasBreakfast,
   type DeskFilters,
+  type DeskSort,
 } from "@/lib/crm/hotel-providers/desk-filters";
 import {
   commissionText,
@@ -115,6 +119,22 @@ function hotelPlace(hotel: HotelRow) {
     city: hotel.canonical.city,
     countryCode: hotel.canonical.countryCode,
   });
+}
+
+function nightsBetween(checkIn: string, checkOut: string) {
+  const start = Date.parse(`${checkIn}T12:00:00Z`);
+  const end = Date.parse(`${checkOut}T12:00:00Z`);
+  if (!Number.isFinite(start) || !Number.isFinite(end)) return 0;
+  return Math.max(0, Math.round((end - start) / 86_400_000));
+}
+
+function staySummary(input: { count: number; place: string; checkIn: string; checkOut: string; adults: number }) {
+  const nights = nightsBetween(input.checkIn, input.checkOut);
+  const hotels = `${input.count} hôtel${input.count > 1 ? "s" : ""}`;
+  const where = input.place ? ` à ${input.place}` : "";
+  const nightLabel = nights ? ` · ${nights} nuit${nights > 1 ? "s" : ""}` : "";
+  const guests = ` · ${input.adults} adulte${input.adults > 1 ? "s" : ""}`;
+  return `${hotels}${where}${nightLabel}${guests}`;
 }
 
 function durationLabel(ms: number | undefined) {
@@ -394,8 +414,8 @@ const STATUS_TONE = {
 
 export function UnifiedHotelSearch() {
   const today = parisTodayIso();
-  const [destination, setDestination] = useState("");
-  const [hotel, setHotel] = useState("");
+  const [query, setQuery] = useState("");
+  const [intent, setIntent] = useState<DeskQueryIntent | null>(null);
   const [checkIn, setCheckIn] = useState(plusDays(today, 21));
   const [checkOut, setCheckOut] = useState(plusDays(today, 23));
   const [rooms, setRooms] = useState<SearchRoomDraft[]>([emptyRoom()]);
@@ -414,7 +434,20 @@ export function UnifiedHotelSearch() {
   }
 
   async function search() {
-    const parsed = searchRequestFromForm({ destination, hotel, checkIn, checkOut, rooms, lat, lng, purpose, payment, includePackage });
+    const resolved = intent || detectDeskQuery(query);
+    const parsed = searchRequestFromForm({
+      destination: resolved.destination,
+      hotel: resolved.hotel,
+      checkIn,
+      checkOut,
+      rooms,
+      lat,
+      lng,
+      countryCode: resolved.countryCode,
+      purpose,
+      payment,
+      includePackage,
+    });
     if (!parsed.ok) {
       setNote(parsed.message);
       return;
@@ -452,151 +485,159 @@ export function UnifiedHotelSearch() {
   return (
     <div className="mt-6 space-y-6">
       <form
-        className="space-y-4 rounded-2xl border border-[var(--border)] bg-white p-4"
+        className="space-y-4 rounded-2xl border border-[var(--border)] bg-white p-3 shadow-sm sm:p-4"
         onSubmit={(event) => {
           event.preventDefault();
           void search();
         }}
       >
-        <div className="grid gap-4 sm:grid-cols-2">
-          <Field label="Destination" hint="Ville ou lieu. L’un des deux champs suffit.">
-            <input className={fieldControlClass} value={destination} onChange={(event) => setDestination(event.target.value)} autoComplete="off" />
-          </Field>
-          <Field label="Nom de l’hôtel">
-            <input className={fieldControlClass} value={hotel} onChange={(event) => setHotel(event.target.value)} autoComplete="off" />
-          </Field>
-          <Field label="Arrivée">
-            <DateFrInput value={checkIn} onChange={setCheckIn} min={today} />
-          </Field>
-          <Field label="Départ">
-            <DateFrInput value={checkOut} onChange={setCheckOut} min={checkIn || today} />
-          </Field>
-        </div>
-
-        <div className="flex flex-wrap items-end gap-4">
-          <Field label="Chambres" hint="De 1 à 8. Les adultes et les enfants se règlent pour chaque chambre.">
-            <select
-              className={fieldControlClass}
-              aria-label="Nombre de chambres"
-              value={rooms.length}
-              onChange={(event) => {
-                const count = Number(event.target.value);
-                setRooms((current) => {
-                  if (count === current.length) return current;
-                  if (count < current.length) return current.slice(0, count);
-                  return [...current, ...Array.from({ length: count - current.length }, emptyRoom)];
-                });
-              }}
-            >
-              {Array.from({ length: 8 }, (_, index) => index + 1).map((count) => (
-                <option key={count} value={count}>
-                  {count}
-                </option>
+        <div className="flex flex-col gap-3 lg:flex-row lg:items-stretch">
+          <UnifiedHotelOmnibox value={query} intent={intent} onChange={setQuery} onIntent={setIntent} />
+          <div className="grid grid-cols-2 gap-2 lg:w-[22rem]">
+            <Field label="Arrivée">
+              <DateFrInput value={checkIn} onChange={setCheckIn} min={today} />
+            </Field>
+            <Field label="Départ">
+              <DateFrInput value={checkOut} onChange={setCheckOut} min={checkIn || today} />
+            </Field>
+          </div>
+          <details className="rounded-xl border border-[var(--border)] px-3 py-2 lg:w-56">
+            <summary className="flex min-h-11 cursor-pointer list-none items-center text-sm font-semibold text-[var(--admin-navy)]">
+              Voyageurs & chambres
+            </summary>
+            <div className="mt-2 space-y-3 pb-2">
+              <Field label="Chambres" hint="De 1 à 8. Les adultes et les enfants se règlent pour chaque chambre.">
+                <select
+                  className={fieldControlClass}
+                  aria-label="Nombre de chambres"
+                  value={rooms.length}
+                  onChange={(event) => {
+                    const count = Number(event.target.value);
+                    setRooms((current) => {
+                      if (count === current.length) return current;
+                      if (count < current.length) return current.slice(0, count);
+                      return [...current, ...Array.from({ length: count - current.length }, emptyRoom)];
+                    });
+                  }}
+                >
+                  {Array.from({ length: 8 }, (_, index) => index + 1).map((count) => (
+                    <option key={count} value={count}>
+                      {count}
+                    </option>
+                  ))}
+                </select>
+              </Field>
+              {rooms.map((room, index) => (
+                <div key={index} className="rounded-xl border border-[var(--border)] p-3">
+                  <div className="flex flex-wrap items-end gap-3">
+                    <p className="mr-auto text-sm font-semibold text-[var(--admin-navy)]">Chambre {index + 1}</p>
+                    <Field label="Adultes par chambre" className="w-36">
+                      <input
+                        className={fieldControlClass}
+                        type="number"
+                        min={1}
+                        max={8}
+                        value={room.adults}
+                        onChange={(event) => patchRoom(index, { ...room, adults: Number(event.target.value) })}
+                      />
+                    </Field>
+                    {rooms.length > 1 ? (
+                      <button
+                        type="button"
+                        className="mb-1 text-sm font-semibold text-[var(--admin-navy)]"
+                        onClick={() => setRooms((current) => current.filter((_, i) => i !== index))}
+                      >
+                        Retirer
+                      </button>
+                    ) : null}
+                  </div>
+                  <div className="mt-3 flex flex-wrap items-end gap-2">
+                    {room.ages.map((age, ageIndex) => (
+                      <Field key={ageIndex} label={`Enfant ${ageIndex + 1}`} className="w-24">
+                        <input
+                          className={fieldControlClass}
+                          type="number"
+                          min={0}
+                          max={17}
+                          aria-label={`Âge de l’enfant ${ageIndex + 1}, chambre ${index + 1}`}
+                          value={age}
+                          onChange={(event) => {
+                            const ages = room.ages.slice();
+                            ages[ageIndex] = Number(event.target.value);
+                            patchRoom(index, { ...room, ages });
+                          }}
+                        />
+                      </Field>
+                    ))}
+                    {room.ages.length < 6 ? (
+                      <button
+                        type="button"
+                        className="mb-1 rounded-full border border-[var(--border)] px-3 py-2 text-sm font-semibold text-[var(--admin-navy)]"
+                        onClick={() => patchRoom(index, { ...room, ages: [...room.ages, 8] })}
+                      >
+                        Ajouter un enfant
+                      </button>
+                    ) : null}
+                  </div>
+                </div>
               ))}
-            </select>
-          </Field>
-          <Field label="Motif du voyage">
-            <select className={fieldControlClass} value={purpose} onChange={(event) => setPurpose(event.target.value === "business" ? "business" : "leisure")}>
-              <option value="leisure">Loisirs</option>
-              <option value="business">Affaires</option>
-            </select>
-          </Field>
-          <Field label="Paiement">
-            <select className={fieldControlClass} value={payment} onChange={(event) => setPayment(event.target.value === "prepaid" ? "prepaid" : "hotel")}>
-              <option value="hotel">Paiement à l’hôtel</option>
-              <option value="prepaid">Prépayé / package</option>
-            </select>
-          </Field>
-        </div>
-        <label className="flex items-start gap-2 text-sm text-[var(--admin-navy)]">
-          <input
-            type="checkbox"
-            checked={payment === "prepaid" || includePackage}
-            disabled={payment === "prepaid"}
-            onChange={(event) => setIncludePackage(event.target.checked)}
-          />
-          <span>Inclure les tarifs package. L’engagement se coche à l’étape de réservation.</span>
-        </label>
-        <p className="text-xs text-muted">Réservation agence : Affaires, Loisirs ou Prépayé. Les profils carte client ne sont pas proposés.</p>
-
-        <div className="space-y-3">
-          {rooms.map((room, index) => (
-            <div key={index} className="rounded-xl border border-[var(--border)] p-3">
-              <div className="flex flex-wrap items-end gap-3">
-                <p className="mr-auto text-sm font-semibold text-[var(--admin-navy)]">Chambre {index + 1}</p>
-                <Field label="Adultes par chambre" className="w-36">
-                  <input
-                    className={fieldControlClass}
-                    type="number"
-                    min={1}
-                    max={8}
-                    value={room.adults}
-                    onChange={(event) => patchRoom(index, { ...room, adults: Number(event.target.value) })}
-                  />
-                </Field>
-                {rooms.length > 1 ? (
-                  <button
-                    type="button"
-                    className="mb-1 text-sm font-semibold text-[var(--admin-navy)]"
-                    onClick={() => setRooms((current) => current.filter((_, i) => i !== index))}
-                  >
-                    Retirer
-                  </button>
-                ) : null}
-              </div>
-              <div className="mt-3 flex flex-wrap items-end gap-2">
-                {room.ages.map((age, ageIndex) => (
-                  <Field key={ageIndex} label={`Enfant ${ageIndex + 1}`} className="w-24">
-                    <input
-                      className={fieldControlClass}
-                      type="number"
-                      min={0}
-                      max={17}
-                      aria-label={`Âge de l’enfant ${ageIndex + 1}, chambre ${index + 1}`}
-                      value={age}
-                      onChange={(event) => {
-                        const ages = room.ages.slice();
-                        ages[ageIndex] = Number(event.target.value);
-                        patchRoom(index, { ...room, ages });
-                      }}
-                    />
-                  </Field>
-                ))}
-                {room.ages.length < 6 ? (
-                  <button
-                    type="button"
-                    className="mb-1 rounded-full border border-[var(--border)] px-3 py-2 text-sm font-semibold text-[var(--admin-navy)]"
-                    onClick={() => patchRoom(index, { ...room, ages: [...room.ages, 8] })}
-                  >
-                    Ajouter un enfant
-                  </button>
-                ) : null}
-              </div>
+              {rooms.length < 8 ? (
+                <button
+                  type="button"
+                  className="text-sm font-semibold text-[var(--admin-navy)]"
+                  onClick={() => setRooms((current) => [...current, emptyRoom()])}
+                >
+                  Ajouter une chambre
+                </button>
+              ) : null}
             </div>
-          ))}
-          {rooms.length < 8 ? (
-            <button
-              type="button"
-              className="text-sm font-semibold text-[var(--admin-navy)]"
-              onClick={() => setRooms((current) => [...current, emptyRoom()])}
-            >
-              Ajouter une chambre
-            </button>
-          ) : null}
+          </details>
+          <button
+            type="submit"
+            disabled={busy}
+            className="inline-flex min-h-12 items-center justify-center rounded-full bg-[var(--admin-navy)] px-6 text-sm font-semibold text-white disabled:opacity-50 lg:self-stretch"
+          >
+            Rechercher
+          </button>
         </div>
 
-        <div className="grid gap-4 sm:grid-cols-2">
-          <Field label="Latitude" hint="Facultatif. Vide : une ville connue du catalogue photo sert à Expedia.">
-            <input className={fieldControlClass} inputMode="decimal" value={lat} onChange={(event) => setLat(event.target.value)} />
-          </Field>
-          <Field label="Longitude">
-            <input className={fieldControlClass} inputMode="decimal" value={lng} onChange={(event) => setLng(event.target.value)} />
-          </Field>
-        </div>
-
-        <button type="submit" disabled={busy} className="rounded-full bg-[var(--admin-navy)] px-5 py-2.5 text-sm font-semibold text-white disabled:opacity-50">
-          Chercher
-        </button>
+        <details className="rounded-xl border border-[var(--border)] px-3 py-2">
+          <summary className="cursor-pointer text-sm font-semibold text-[var(--admin-navy)]">Options agence</summary>
+          <div className="mt-3 space-y-3">
+            <div className="flex flex-wrap items-end gap-4">
+              <Field label="Motif du voyage">
+                <select className={fieldControlClass} value={purpose} onChange={(event) => setPurpose(event.target.value === "business" ? "business" : "leisure")}>
+                  <option value="leisure">Loisirs</option>
+                  <option value="business">Affaires</option>
+                </select>
+              </Field>
+              <Field label="Paiement">
+                <select className={fieldControlClass} value={payment} onChange={(event) => setPayment(event.target.value === "prepaid" ? "prepaid" : "hotel")}>
+                  <option value="hotel">Paiement à l’hôtel</option>
+                  <option value="prepaid">Prépayé / package</option>
+                </select>
+              </Field>
+            </div>
+            <label className="flex items-start gap-2 text-sm text-[var(--admin-navy)]">
+              <input
+                type="checkbox"
+                checked={payment === "prepaid" || includePackage}
+                disabled={payment === "prepaid"}
+                onChange={(event) => setIncludePackage(event.target.checked)}
+              />
+              <span>Inclure les tarifs package. L’engagement se coche à l’étape de réservation.</span>
+            </label>
+            <p className="text-xs text-muted">Réservation agence : Affaires, Loisirs ou Prépayé. Les profils carte client ne sont pas proposés.</p>
+            <div className="grid gap-4 sm:grid-cols-2">
+              <Field label="Latitude" hint="Facultatif. Vide : une ville connue du catalogue photo sert à Expedia.">
+                <input className={fieldControlClass} inputMode="decimal" value={lat} onChange={(event) => setLat(event.target.value)} />
+              </Field>
+              <Field label="Longitude">
+                <input className={fieldControlClass} inputMode="decimal" value={lng} onChange={(event) => setLng(event.target.value)} />
+              </Field>
+            </div>
+          </div>
+        </details>
         {busy ? <BusyBar label="Recherche chez les fournisseurs" /> : null}
         {note ? <p className="text-sm text-[var(--admin-navy)]">{note}</p> : null}
       </form>
@@ -607,6 +648,8 @@ export function UnifiedHotelSearch() {
           result={result}
           hotels={hotels}
           stay={lastStay}
+          place={(intent || detectDeskQuery(query)).destination || query}
+          adults={rooms.reduce((sum, room) => sum + room.adults, 0)}
           onHotels={(update) =>
             setResult((current) => (current ? { ...current, hotels: update(current.hotels || []) } : current))
           }
@@ -620,11 +663,15 @@ function SearchResults({
   result,
   hotels,
   stay,
+  place,
+  adults,
   onHotels,
 }: {
   result: SearchResponse;
   hotels: HotelRow[];
   stay: RoomsStayKey | null;
+  place: string;
+  adults: number;
   onHotels: (update: (hotels: HotelRow[]) => HotelRow[]) => void;
 }) {
   const cache = useRef(new Map<string, RateRow[]>());
@@ -634,6 +681,7 @@ function SearchResults({
   const [view, setView] = useState<"liste" | "carte">("liste");
   const [selectedMapId, setSelectedMapId] = useState<string | null>(null);
   const [openHotelId, setOpenHotelId] = useState<string | null>(null);
+  const [filtersOpen, setFiltersOpen] = useState(false);
 
   useEffect(() => {
     if (!openHotelId || view !== "liste") return;
@@ -764,26 +812,61 @@ function SearchResults({
       {coords ? <p className="text-sm text-muted">{coords}</p> : null}
       {!hotels.length ? <p className="text-sm text-muted">Aucun hôtel pour ces dates.</p> : null}
       {hotels.length ? (
-        <UnifiedHotelFilters filters={filters} shown={filtered.length} total={hotels.length} onChange={setFilters} />
+        <div className="flex flex-col gap-3 rounded-2xl border border-[var(--border)] bg-white p-3 sm:flex-row sm:items-center sm:justify-between">
+          <p className="text-sm font-semibold text-[var(--admin-navy)]">
+            {staySummary({
+              count: filtered.length,
+              place,
+              checkIn: stay?.checkIn || "",
+              checkOut: stay?.checkOut || "",
+              adults,
+            })}
+          </p>
+          <div className="flex flex-wrap items-center gap-2">
+            <label className="sr-only" htmlFor="desk-sort">
+              Tri
+            </label>
+            <select
+              id="desk-sort"
+              className="min-h-11 rounded-full border border-[var(--border)] bg-white px-3 text-sm text-[var(--admin-navy)]"
+              value={filters.sort}
+              onChange={(event) => setFilters({ ...filters, sort: event.target.value as DeskSort })}
+            >
+              <option value="price_asc">Prix croissant</option>
+              <option value="price_desc">Prix décroissant</option>
+              <option value="stars_desc">Étoiles décroissantes</option>
+              <option value="rates_desc">Nombre de tarifs / fournisseurs</option>
+            </select>
+            <button
+              type="button"
+              className="inline-flex min-h-11 items-center rounded-full border border-[var(--admin-navy)] px-3 text-xs font-semibold text-[var(--admin-navy)] lg:hidden"
+              onClick={() => setFiltersOpen((value) => !value)}
+            >
+              Filtres
+              {deskFiltersAreDefault(filters) ? "" : " · actifs"}
+            </button>
+            <button
+              type="button"
+              aria-pressed={view === "liste"}
+              className={`rounded-full px-3 py-1 text-xs font-semibold ${view === "liste" ? "bg-[var(--admin-navy)] text-white" : "border border-[var(--admin-navy)] text-[var(--admin-navy)]"}`}
+              onClick={() => setView("liste")}
+            >
+              Liste
+            </button>
+            <button
+              type="button"
+              aria-pressed={view === "carte"}
+              className={`rounded-full px-3 py-1 text-xs font-semibold ${view === "carte" ? "bg-[var(--admin-navy)] text-white" : "border border-[var(--admin-navy)] text-[var(--admin-navy)]"}`}
+              onClick={() => setView("carte")}
+            >
+              Carte
+            </button>
+          </div>
+        </div>
       ) : null}
       {hotels.length ? (
-        <div className="flex flex-wrap gap-2">
-          <button
-            type="button"
-            aria-pressed={view === "liste"}
-            className={`rounded-full px-3 py-1 text-xs font-semibold ${view === "liste" ? "bg-[var(--admin-navy)] text-white" : "border border-[var(--admin-navy)] text-[var(--admin-navy)]"}`}
-            onClick={() => setView("liste")}
-          >
-            Liste
-          </button>
-          <button
-            type="button"
-            aria-pressed={view === "carte"}
-            className={`rounded-full px-3 py-1 text-xs font-semibold ${view === "carte" ? "bg-[var(--admin-navy)] text-white" : "border border-[var(--admin-navy)] text-[var(--admin-navy)]"}`}
-            onClick={() => setView("carte")}
-          >
-            Carte
-          </button>
+        <div className={filtersOpen ? "block" : "hidden lg:block"}>
+          <UnifiedHotelFilters filters={filters} shown={filtered.length} total={hotels.length} onChange={setFilters} />
         </div>
       ) : null}
       {view === "carte" && hotels.length ? (
@@ -809,7 +892,7 @@ function SearchResults({
       <ul className="space-y-3">
         {filtered.map((hotel) => {
           const best = hotel.bestRate;
-          const place = hotelPlace(hotel);
+          const address = hotelPlace(hotel);
           const shownRates = hotel.visibleRates;
           const stars = deskStarsLabel(hotel.canonical.stars);
           const refundable = hotel.rates.some((rate) => rate.cancellation.refundable);
@@ -818,17 +901,17 @@ function SearchResults({
             <li
               key={hotel.canonical.id}
               id={`desk-hotel-${hotel.canonical.id}`}
-              className="overflow-hidden rounded-2xl border border-[var(--border)] bg-white"
+              className="overflow-hidden rounded-2xl border border-[var(--border)] bg-white shadow-sm"
             >
               <div className="flex flex-col sm:flex-row">
-                <div className="relative h-40 w-full shrink-0 bg-[var(--admin-navy)] sm:h-auto sm:w-48">
+                <div className="relative aspect-[16/9] w-full shrink-0 overflow-hidden bg-[var(--admin-navy)] sm:aspect-auto sm:h-auto sm:w-56">
                   {hotel.imageUrl ? (
                     // eslint-disable-next-line @next/next/no-img-element -- photo fournisseur https, hors next/image
                     <img
                       src={hotel.imageUrl}
                       alt=""
                       loading="lazy"
-                      className="absolute inset-0 h-full w-full object-cover"
+                      className="absolute inset-0 h-full w-full object-cover sm:rounded-none"
                       referrerPolicy="no-referrer"
                     />
                   ) : (
@@ -837,11 +920,11 @@ function SearchResults({
                     </div>
                   )}
                 </div>
-                <div className="flex min-w-0 flex-1 flex-wrap items-start justify-between gap-3 p-4">
-                  <div>
+                <div className="flex min-w-0 flex-1 flex-col gap-3 p-4 sm:flex-row sm:items-start sm:justify-between">
+                  <div className="min-w-0">
                     <h2 className="font-display text-lg font-bold text-[var(--admin-navy)]">{hotel.canonical.name}</h2>
                     {stars ? <p className="text-sm tracking-wide text-[var(--admin-gold)]">{stars}</p> : null}
-                    {place ? <p className="text-sm text-muted">{place}</p> : null}
+                    {address ? <p className="truncate text-sm text-muted">{address}</p> : null}
                     <div className="mt-2 flex flex-wrap gap-2">
                       {hotel.providers.map((provider) => (
                         <StatusChip key={provider} tone="navy">
@@ -853,10 +936,11 @@ function SearchResults({
                     </div>
                   </div>
                   {best ? (
-                    <p className="text-right">
-                      <span className="block text-xs uppercase tracking-wide text-muted">Meilleur prix net</span>
-                      <span className="font-display text-xl font-bold text-[var(--admin-navy)]">{formatComparedNet(best)}</span>
-                    </p>
+                    <div className="shrink-0 sm:text-right">
+                      <p className="text-xs uppercase tracking-wide text-muted">À partir de</p>
+                      <p className="font-display text-xl font-bold text-[var(--admin-navy)]">{formatComparedNet(best)}</p>
+                      <p className="text-xs text-muted">net fournisseur</p>
+                    </div>
                   ) : null}
                 </div>
               </div>
@@ -868,7 +952,7 @@ function SearchResults({
                 }}
               >
                 <summary className="cursor-pointer text-sm font-semibold text-[var(--admin-navy)]">
-                  {shownRates.length} tarif{shownRates.length > 1 ? "s" : ""}
+                  Voir les chambres · {shownRates.length} tarif{shownRates.length > 1 ? "s" : ""}
                 </summary>
                 {loads[hotel.canonical.id]?.status === "loading" ? (
                   <p className="mt-2 text-sm text-muted">Chargement de toutes les chambres…</p>
