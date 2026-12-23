@@ -15,6 +15,7 @@ import {
 } from "@/lib/crm/types";
 import { statedTicketCount } from "@/lib/crm/item-match";
 import { expenseAwaitsValidation, expenseCountsForClient } from "@/lib/crm/expense-validation";
+import { expenseLooksUnconverted } from "@/lib/crm/expense-eur";
 import { detailsForCardVisibility, flightAmountIsGroupTotal, hotelDisplayName, publishRevealIds } from "@/lib/crm/carnet";
 import { shownClientNote } from "@/lib/crm/public-booking";
 import { nextStayLabels } from "@/lib/crm/staff-stay";
@@ -221,6 +222,7 @@ export function itemSellingAmount(item: {
 }): number | null {
   const unit = Number(item.amount);
   if (!Number.isFinite(unit) || unit <= 0) return null;
+  if (isLedgerExpenseKind(item.kind) && expenseLooksUnconverted(item)) return null;
   if ((item.kind || "") !== "flight") return Math.round(unit * 100) / 100;
   if (flightAmountIsGroupTotal(item.details)) return Math.round(unit * 100) / 100;
   const count = statedTicketCount(item);
@@ -1018,6 +1020,12 @@ export async function syncBookingTitleFromSteps(supabase: SupabaseClient, bookin
 }
 
 export async function refreshBookingLedger(supabase: SupabaseClient, bookingId: string) {
+  try {
+    const { settleBookingExpenses } = await import("@/lib/crm/expense-eur-db");
+    await settleBookingExpenses(supabase, bookingId);
+  } catch (error) {
+    console.error("[expense-eur] règlement", error instanceof Error ? error.message : "échec");
+  }
   await syncBookingTotalFromItems(supabase, bookingId);
   await syncBookingTitleFromSteps(supabase, bookingId);
   const { data } = await supabase.from("crm_bookings").select("*").eq("id", bookingId).maybeSingle();
