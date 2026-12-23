@@ -56,6 +56,11 @@ export function TravelerChips({ people }: { people: TicketTravelerFace[] }) {
                 {person.detail ? (
                   <span className="mt-0.5 block text-[10px] font-medium leading-tight text-muted">{person.detail}</span>
                 ) : null}
+                {person.checkedBag ? (
+                  <span className="mt-0.5 block text-[10px] font-medium leading-tight tracking-wide text-[#0B192C]/75">
+                    {person.checkedBag}
+                  </span>
+                ) : null}
               </span>
             </span>
           </li>

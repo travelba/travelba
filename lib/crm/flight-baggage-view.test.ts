@@ -49,48 +49,108 @@ function flight(details: Record<string, unknown>): CrmBookingItem {
   };
 }
 
-test("la carte vol client montre le total et le détail par passager", () => {
+function renderFlight(details: Record<string, unknown>) {
+  return renderToStaticMarkup(
+    createElement(CarnetItinerary, {
+      booking,
+      docs: [],
+      items: [flight(details)],
+    })
+  );
+}
+
+test("la carte vol client dit la soute sous chaque voyageur, sans total en bas", () => {
+  const html = renderFlight({
+    airline: "Vueling",
+    flight_number: "VY3563",
+    from: "ORY",
+    to: "IBZ",
+    city_from: "Paris",
+    city_to: "Ibiza",
+    baggage: "Valise 20 kg : Alex, Camille, Nora ; bagage cabine 10 kg : Alex ; bagage sous le siège : tous",
+    passengers: [
+      {
+        first_name: "Alex",
+        last_name: "Martin",
+        seat: "30B",
+        baggage: "1 valise 20 kg + 1 bagage cabine 10 kg + 1 sac sous le siège",
+      },
+      { first_name: "Camille", last_name: "Martin", seat: "30D", baggage: "1 valise 20 kg + 1 sac sous le siège" },
+      { first_name: "Nora", last_name: "Benali", seat: "30E", baggage: "1 valise 20 kg + 1 sac sous le siège" },
+      { first_name: "Louis", last_name: "Martin", seat: "30A", baggage: "1 sac sous le siège" },
+      { first_name: "Adam", last_name: "Martin", seat: "30C", baggage: "1 sac sous le siège" },
+    ],
+  });
+  assert.match(html, /Alex Martin/);
+  assert.match(html, /30B/);
+  assert.match(html, /Bagage soute inclus/);
+  assert.match(html, /Bagage soute non inclus/);
+  assert.equal((html.match(/Bagage soute inclus/g) || []).length, 3);
+  assert.equal((html.match(/Bagage soute non inclus/g) || []).length, 1);
+  assert.match(html, /\+1/);
+  assert.match(html, /Adam Martin/);
+  assert.doesNotMatch(html, /valises en soute/);
+  assert.doesNotMatch(html, /bagages? cabine/);
+  assert.doesNotMatch(html, /sacs? sous le siège/);
+  assert.doesNotMatch(html, /data-bagages/);
+  assert.doesNotMatch(html, /0 bagage/);
+});
+
+test("la franchise du vol s’applique à chaque voyageur quand elle est commune", () => {
+  const html = renderFlight({
+    airline: "Air France",
+    flight_number: "AF1234",
+    from: "CDG",
+    to: "NCE",
+    city_from: "Paris",
+    city_to: "Nice",
+    baggage: "1PC",
+    passengers: [
+      { first_name: "Alex", last_name: "Martin", seat: "12A" },
+      { first_name: "Camille", last_name: "Martin", seat: "12B" },
+    ],
+  });
+  assert.equal((html.match(/Bagage soute inclus/g) || []).length, 2);
+  assert.doesNotMatch(html, /Bagage soute non inclus/);
+  assert.doesNotMatch(html, /valise en soute/);
+});
+
+test("une carte vol sans bagage n’invente aucune franchise", () => {
+  const html = renderFlight({
+    airline: "Vueling",
+    flight_number: "VY3563",
+    from: "ORY",
+    to: "IBZ",
+    city_from: "Paris",
+    city_to: "Ibiza",
+    passengers: [{ first_name: "Alex", last_name: "Martin", seat: "30B" }],
+  });
+  assert.match(html, /Alex Martin/);
+  assert.doesNotMatch(html, /Bagage soute/);
+  assert.doesNotMatch(html, /data-bagages/);
+  assert.doesNotMatch(html, /0 bagage/);
+  assert.doesNotMatch(html, /Non inclus/);
+});
+
+test("un train ne reçoit pas la mention bagage soute", () => {
   const html = renderToStaticMarkup(
     createElement(CarnetItinerary, {
       booking,
       docs: [],
       items: [
-        flight({
-          airline: "Vueling",
-          flight_number: "VY3563",
-          from: "ORY",
-          to: "IBZ",
-          city_from: "Paris",
-          city_to: "Ibiza",
-          passengers: [
-            { first_name: "Alex", last_name: "Martin", baggage: "1 valise 20 kg + 1 bagage cabine 10 kg + 1 sac sous le siège" },
-            { first_name: "Camille", last_name: "Martin", baggage: "1 valise 20 kg + 1 sac sous le siège" },
-            { first_name: "Nora", last_name: "Benali", baggage: "1 valise 20 kg + 1 sac sous le siège" },
-            { first_name: "Louis", last_name: "Martin", baggage: "1 sac sous le siège" },
-            { first_name: "Adam", last_name: "Martin", baggage: "1 sac sous le siège" },
-          ],
-        }),
+        {
+          ...flight({}),
+          id: "train",
+          kind: "rail",
+          title: "Paris → Lyon",
+          supplier: "SNCF",
+          details: {
+            passengers: [{ first_name: "Alex", last_name: "Martin", seat: "12", voiture: "3" }],
+          },
+        },
       ],
     })
   );
-  assert.match(html, /3 valises en soute \(20 kg\)/);
-  assert.match(html, /1 bagage cabine \(10 kg\)/);
-  assert.match(html, /5 sacs sous le siège/);
-  assert.match(html, /Bagages inclus/);
   assert.match(html, /Alex Martin/);
-  assert.match(html, /Adam Martin/);
-  assert.doesNotMatch(html, /0 bagage/);
-});
-
-test("une carte vol sans bagage n’invente aucune franchise", () => {
-  const html = renderToStaticMarkup(
-    createElement(CarnetItinerary, {
-      booking,
-      docs: [],
-      items: [flight({ airline: "Vueling", flight_number: "VY3563", from: "ORY", to: "IBZ", city_from: "Paris", city_to: "Ibiza" })],
-    })
-  );
-  assert.doesNotMatch(html, /Bagages inclus/);
-  assert.doesNotMatch(html, /0 bagage/);
-  assert.doesNotMatch(html, /data-bagages/);
+  assert.doesNotMatch(html, /Bagage soute/);
 });

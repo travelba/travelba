@@ -29,7 +29,7 @@ import {
   flightWatchBadge,
 } from "@/lib/crm/flight-watch";
 import { ticketTravelerFaces } from "@/lib/crm/document-passengers";
-import { FlightBaggageBlock } from "@/components/crm/FlightBaggageBlock";
+import { withCheckedBagMentions } from "@/lib/crm/flight-baggage";
 import { TravelerChips } from "@/components/crm/TravelerChips";
 import {
   documentsForItems,
@@ -250,7 +250,11 @@ function CardBody({
   const city = detailStr(item, "city");
   const hotelName = item.kind === "hotel" ? hotelDisplayName(item) : "";
   const ticketTravelers =
-    item.kind === "flight" || item.kind === "rail" ? ticketTravelerFaces(item.details) : [];
+    item.kind === "flight"
+      ? withCheckedBagMentions(ticketTravelerFaces(item.details), item.details, returnLeg?.details || null)
+      : item.kind === "rail"
+        ? ticketTravelerFaces(item.details)
+        : [];
   const pnrRows = item.kind === "flight" ? flightPnrRows(item) : [];
   const durationLine =
     item.kind === "flight" || item.kind === "rail" || item.kind === "transfer"
@@ -294,9 +298,6 @@ function CardBody({
           {cities ? <p>{cities}</p> : null}
           {iata ? <p>{iata}</p> : null}
           {cabin ? <p>Classe {cabin}</p> : null}
-          {item.kind === "flight" ? (
-            <FlightBaggageBlock details={item.details} returnDetails={returnLeg?.details || null} />
-          ) : null}
           {railBaggage ? <p>Bagages {railBaggage}</p> : null}
           {seat ? <p>Siège {seat}</p> : null}
           {gate ? <p>Porte {gate}</p> : null}
@@ -556,13 +557,6 @@ function CardBody({
                 <p className="break-words text-xs leading-snug text-muted">{returnSchedule}</p>
               ) : null}
               {ticketTravelers.length ? <TravelerChips people={ticketTravelers} /> : null}
-              {item.kind === "flight" ? (
-                <FlightBaggageBlock
-                  compact
-                  details={item.details}
-                  returnDetails={returnLeg?.details || null}
-                />
-              ) : null}
               {item.kind === "flight" && (flightSchedule ? gate : terminal || gate) ? (
                 <p className="break-words text-xs font-semibold leading-snug text-[var(--admin-navy)]">
                   {placeLine(flightSchedule ? "" : terminal, gate)}

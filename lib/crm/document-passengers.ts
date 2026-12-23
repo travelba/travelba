@@ -60,6 +60,8 @@ export type TicketTravelerFace = {
   initials: string;
   /** Siège, voiture ou classe déjà écrits sur cette personne. Rien n’est inventé. */
   detail: string | null;
+  /** « Bagage soute inclus » ou « Bagage soute non inclus ». Absent si la franchise est inconnue. */
+  checkedBag?: string | null;
 };
 
 type TravelerDraft = {

@@ -2,6 +2,9 @@ import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 import {
   applyMcpFlightBaggage,
+  CHECKED_BAG_EXCLUDED,
+  CHECKED_BAG_INCLUDED,
+  checkedBagMention,
   flightBaggageView,
   parseBaggageText,
   passengerBaggageFromConfirmation,
@@ -26,6 +29,7 @@ describe("franchise bagage", () => {
     assert.equal(flightBaggageView({ baggage: "" }), null);
     assert.equal(flightBaggageView({ baggage: "0 bagage" }), null);
     assert.equal(flightBaggageView({ passengers: [{ first_name: "Alex", last_name: "Martin" }] }), null);
+    assert.equal(flightBaggageView({ baggage: "1PC" })?.passagers.length, 0);
   });
 
   it("lit les codes Amadeus sans inventer un poids", () => {
@@ -36,6 +40,27 @@ describe("franchise bagage", () => {
     assert.doesNotMatch(view?.resume || "", /0 bagage/);
   });
 
+  it("ne prend pas le poids pour une quantité", () => {
+    assert.deepEqual(parseBaggageText("Valise 20 kg"), [
+      { type: "soute", quantite: 1, poids_kg: 20, dimensions: null },
+    ]);
+    assert.deepEqual(parseBaggageText("bagage cabine 10 kg"), [
+      { type: "cabine", quantite: 1, poids_kg: 10, dimensions: null },
+    ]);
+    const view = flightBaggageView({
+      baggage: "Valise 20 kg : Alex, Camille ; bagage cabine 10 kg : Alex ; bagage sous le siège : tous",
+      passengers: [
+        { first_name: "Alex", last_name: "Martin" },
+        { first_name: "Camille", last_name: "Martin" },
+        { first_name: "Louis", last_name: "Martin" },
+      ],
+    });
+    assert.equal(view?.pieces.find((piece) => piece.type === "soute")?.quantite, 2);
+    assert.equal(view?.pieces.find((piece) => piece.type === "cabine")?.quantite, 1);
+    assert.doesNotMatch(view?.resume || "", /20 valises/);
+    assert.doesNotMatch(view?.resume || "", /10 bagages cabine/);
+  });
+
   it("additionne une franchise différente selon le passager", () => {
     const view = flightBaggageView(mixed);
     assert.equal(view?.parPassager, false);
@@ -44,6 +69,11 @@ describe("franchise bagage", () => {
     assert.match(view?.passagers[0]?.ligne || "", /valise en soute \(20 kg\)/);
     assert.match(view?.passagers[0]?.ligne || "", /bagage cabine \(10 kg\)/);
     assert.equal(view?.passagers[2]?.ligne, "1 sac sous le siège");
+    assert.deepEqual(
+      view?.passagers[2]?.statuts.map((row) => `${row.type}:${row.libelle}`),
+      ["soute:Non inclus", "cabine:Non inclus", "sous_siege:Inclus"]
+    );
+    assert.equal(view?.passagers[0]?.statuts.find((row) => row.type === "cabine")?.libelle, "Inclus · 10 kg");
   });
 
   it("dit la franchise par passager quand elle est la même pour tous", () => {
@@ -81,6 +111,42 @@ describe("franchise bagage", () => {
       )
     );
     assert.equal(view?.resume, "2 valises en soute (20 kg) · 1 bagage cabine (10 kg) · 3 sacs sous le siège");
+    assert.equal(
+      flightBaggageView({
+        passengers: [
+          { first_name: "Alex", last_name: "Martin", baggage: "1 sac sous le siège, 40 × 30 × 20 cm" },
+          { first_name: "Noa", last_name: "Martin", baggage: "1 sac sous le siège" },
+        ],
+      })?.pieces.find((piece) => piece.type === "sous_siege")?.quantite,
+      2
+    );
+  });
+
+  it("dit la soute voyageur par voyageur, sinon celle du vol", () => {
+    const mixed = {
+      passengers: [
+        { first_name: "Alex", last_name: "Martin", baggage: "1 valise 20 kg + 1 sac sous le siège" },
+        { first_name: "Louis", last_name: "Martin", baggage: "1 sac sous le siège" },
+      ],
+    };
+    assert.equal(checkedBagMention(mixed, "Alex Martin"), CHECKED_BAG_INCLUDED);
+    assert.equal(checkedBagMention(mixed, "Louis Martin"), CHECKED_BAG_EXCLUDED);
+    assert.equal(checkedBagMention({ baggage: "1PC" }, "Alex Martin"), CHECKED_BAG_INCLUDED);
+    assert.equal(checkedBagMention({ baggage: "0 bagage" }, "Alex Martin"), CHECKED_BAG_EXCLUDED);
+    assert.equal(checkedBagMention({ passengers: [{ first_name: "Alex", last_name: "Martin" }] }, "Alex Martin"), null);
+    assert.equal(
+      checkedBagMention(
+        {
+          baggage: "Valise 20 kg : Alex ; bagage sous le siège : tous",
+          passengers: [
+            { first_name: "Alex", last_name: "Martin" },
+            { first_name: "Louis", last_name: "Martin" },
+          ],
+        },
+        "Louis Martin"
+      ),
+      CHECKED_BAG_EXCLUDED
+    );
   });
 
   it("enregistre la franchise MCP et la retire", () => {
