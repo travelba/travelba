@@ -34,6 +34,7 @@ import {
 } from "@/lib/crm/session";
 import { applyAdminReturn, adminReturnTarget } from "@/lib/crm/admin-return";
 import { isNativeAppUserAgent } from "@/lib/crm/native-portal";
+import { isStaffGoogleCallbackPath } from "@/lib/crm/staff-google-callback";
 import { publicSupabaseEnv } from "@/lib/supabase/env";
 import { readVerifiedUser } from "@/lib/crm/verified-user";
 
@@ -145,6 +146,10 @@ export async function updateSession(request: NextRequest) {
   }
 
   if (isAdmin) {
+    // Le retour Google n’a pas encore de session : le handler échange le code PKCE.
+    if (isStaffGoogleCallbackPath(pathname)) {
+      return seal(supabaseResponse);
+    }
     if (user && showPasswordSetup) {
       const url = request.nextUrl.clone();
       url.pathname = SET_PASSWORD_PATH;

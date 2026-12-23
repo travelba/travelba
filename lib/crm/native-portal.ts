@@ -1,3 +1,5 @@
+import { isStaffGoogleCallbackPath } from "./staff-google-callback";
+
 /** Marque ajoutée à l’agent utilisateur par l’application iOS (Capacitor). */
 export const NATIVE_APP_UA_MARK = "TBA-iOS";
 
@@ -80,8 +82,10 @@ export function portalNavigation(input: { url: string; base?: string }): PortalN
 export function nativeStaffGoogleCallbackTarget(
   staff: string | null | undefined,
   userAgent: string | null | undefined,
+  pathname?: string | null,
 ) {
-  if (staff !== "google") return null;
+  const staffGoogle = staff === "google" || isStaffGoogleCallbackPath(pathname || "");
+  if (!staffGoogle) return null;
   if (!isNativeAppUserAgent(userAgent)) return null;
   return "/connexion?error=application";
 }

@@ -31,6 +31,8 @@ test("le portail client reste dans l’application, l’agence jamais", () => {
   assert.equal(isPortalPath("/api/client/devices"), true);
   assert.equal(isNativeBlockedPath("/admin"), true);
   assert.equal(isNativeBlockedPath("/admin/login"), true);
+  assert.equal(isNativeBlockedPath("/admin/auth/callback"), true);
+  assert.equal(isPortalPath("/admin/auth/callback"), false);
   assert.equal(isNativeBlockedPath("/api/admin/clients"), true);
   assert.equal(isNativeBlockedPath("/api/mcp"), true);
   assert.equal(isPortalPath("/admin"), false);
