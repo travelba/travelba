@@ -3,7 +3,7 @@ import { cronAuthorized, cronSecret } from "@/lib/crm/cron-auth";
 import { runRailTickets } from "@/lib/crm/rail-ticket-run";
 import { createServiceClient } from "@/lib/supabase/admin";
 
-/** Toutes les 10 minutes. La fenêtre d’envoi couvre plus qu’un intervalle, jusqu’au départ. */
+/** Toutes les 10 minutes. Billets de train seulement, 24 h avant le départ. Les reçus de billet d’avion ne partent pas. */
 export const runtime = "nodejs";
 export const maxDuration = 60;
 
