@@ -34,6 +34,7 @@ import {
   LE_CITY_HOTEL_CAP,
   LE_CITY_RATE_CAP,
   LE_CITY_SHORT_RESULT,
+  PRECISE_HOTEL_CAP,
   RATEHAWK_DESTINATION_TIMEOUT_SECONDS,
   RATEHAWK_EXTRA_TIMEOUT_SECONDS,
   canonicalStarsFromFacts,
@@ -133,6 +134,13 @@ export type UnifiedHotel = {
   names?: string[];
   /** Fournisseurs qui ont au moins un tarif sur cette fiche. */
   providers: ProviderId[];
+  /** Identifiants fournisseurs de la fiche, y compris les doublons internes fusionnés. */
+  providerIds: Record<ProviderId, string[]>;
+  /**
+   * Vrai quand RateHawk a déjà rendu tous les tarifs (hotelpage).
+   * Une recherche ville ne garde qu’un aperçu : la fiche recharge alors les chambres.
+   */
+  ratehawkRoomsComplete: boolean;
   rates: UnifiedRate[];
   /**
    * confirme : fiche canonique, tarifs regroupés.
@@ -390,6 +398,32 @@ function linkFor(
     method,
     status,
   };
+}
+
+function providerIdsOf(group: Group, links: CanonicalMemory["links"]): Record<ProviderId, string[]> {
+  const bag: Record<ProviderId, string[]> = { little_emperors: [], ratehawk: [], expedia: [] };
+  const seen = new Set<string>();
+  const add = (provider: ProviderId, id: string) => {
+    const value = id.trim();
+    const key = `${provider}|${value}`;
+    if (!value || seen.has(key)) return;
+    seen.add(key);
+    bag[provider].push(value);
+  };
+  for (const hotel of group.hotels) add(hotel.supplier, hotel.id);
+  if (UUID.test(group.canonical.id)) {
+    for (const link of links) {
+      if (link.canonicalId !== group.canonical.id || link.status === "rejected") continue;
+      add(link.provider, link.providerHotelId);
+    }
+  }
+  return bag;
+}
+
+/** Hotelpage : un à trois hid, sans plafond de ville. Au-delà, l’aperçu serp. */
+export function ratehawkSearchUsedHotelPage(query: Pick<UnifiedHotelSearchInput, "hids" | "restrictToIds">) {
+  const hids = [...new Set((query.hids || []).filter((id) => Number.isInteger(id) && id > 0))];
+  return Boolean(query.restrictToIds && hids.length >= 1 && hids.length <= PRECISE_HOTEL_CAP);
 }
 
 function hotelSortKey(hotel: UnifiedHotel) {
@@ -746,6 +780,8 @@ export function groupRatesByCanonical(
       canonical: group.canonical,
       names,
       providers: PROVIDER_ORDER.filter((id) => sorted.some((rate) => rate.provider === id)),
+      providerIds: providerIdsOf(group, source.links),
+      ratehawkRoomsComplete: false,
       rates: sorted.map((rate) =>
         toUnifiedRate(rate, fx, reservationOf?.(rate), {
           status: group.lien === "confirme" ? "confirmed" : null,
@@ -1290,7 +1326,11 @@ export async function searchUnifiedHotels(input: UnifiedHotelSearchInput, deps: 
     }
   }
   const grouped = groupRatesByCanonical(rates, memory, fx, reservationOf);
-  const hotels = presentUnifiedHotels(grouped.hotels, query, memory.canonicals, memory.links);
+  const hotelPage = ratehawkSearchUsedHotelPage(query);
+  const hotels = presentUnifiedHotels(grouped.hotels, query, memory.canonicals, memory.links).map((hotel) => ({
+    ...hotel,
+    ratehawkRoomsComplete: !hotel.providers.includes("ratehawk") || hotelPage,
+  }));
   const remembered = grouped.confirmedLinks.filter(supplierLinkCanBeStored);
   let consignation: string | null = null;
   if (remembered.length && deps.persist) {

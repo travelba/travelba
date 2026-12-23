@@ -12,6 +12,7 @@ const PARIS = [
   "app/api/admin/hotels/recherche/book/route.ts",
   "app/api/admin/hotels/recherche/finaliser/route.ts",
   "app/api/admin/hotels/recherche/prepare/route.ts",
+  "app/api/admin/hotels/recherche/rooms/route.ts",
   "app/api/admin/hotels/recherche/route.ts",
   "app/api/admin/ratehawk/book/route.ts",
   "app/api/admin/ratehawk/cancel/route.ts",

@@ -369,6 +369,16 @@ export function classifyAgencyRoute(method: string, rawPath: string): AgencyRout
     });
   }
 
+  if (path === "/api/admin/hotels/recherche/rooms") {
+    return classify({
+      permission: "edit_dossiers",
+      action: "view",
+      entity: "setting",
+      journal: true,
+      summary: "Chambres d’une fiche hôtel.",
+    });
+  }
+
   if (path === "/api/admin/hotels/recherche/prepare") {
     return classify({
       permission: "edit_dossiers",

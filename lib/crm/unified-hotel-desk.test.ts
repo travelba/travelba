@@ -156,8 +156,10 @@ test("les pages agence sont coupées par défaut et le parcours client ne les li
   assert.match(search, /Cryptogramme/);
   assert.match(search, /n’est pas enregistré/);
   const recherche = classifyAgencyRoute("POST", "/api/admin/hotels/recherche");
+  const rooms = classifyAgencyRoute("POST", "/api/admin/hotels/recherche/rooms");
   const decision = classifyAgencyRoute("POST", "/api/admin/hotels/rapprochements");
   assert.equal(recherche?.permission, "edit_dossiers");
   assert.equal(recherche?.journal, true);
+  assert.equal(rooms?.summary, "Chambres d’une fiche hôtel.");
   assert.equal(decision?.summary, "Rapprochement d’hôtel confirmé ou rejeté.");
 });
