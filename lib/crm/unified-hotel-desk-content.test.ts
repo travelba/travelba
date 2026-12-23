@@ -92,6 +92,14 @@ test("la recherche agence garde 4★, 5★ et Little Emperors sans étoiles, pas
     result.hotels.map((hotel) => hotel.canonical.name).sort(),
     ["Palace", "Soho House"]
   );
+
+  const search = readFileSync(join(root, "components/admin/UnifiedHotelSearch.tsx"), "utf8");
+  assert.match(search, /HotelSearchSkeletons/);
+  assert.match(search, /Bientôt réservable/);
+  assert.equal(search.includes("Coordonnées du catalogue photo"), false);
+  assert.equal(search.includes("Latitude"), false);
+  const usage = readFileSync(join(root, "app/api/admin/ui-usage/route.ts"), "utf8");
+  assert.match(usage, /createServiceClient/);
 });
 
 test("hotel/info complète photo et étoiles d’un RateHawk absent du catalogue", async () => {

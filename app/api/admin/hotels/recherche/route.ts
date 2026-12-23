@@ -8,6 +8,7 @@ import {
   unifiedHotelSearchEnabled,
 } from "@/lib/crm/hotel-providers/unified-search";
 import { loadCanonicalMemory, persistSupplierLinks } from "@/lib/crm/hotel-providers/unified-search-store";
+import { resolveAgencyCountry, resolveAgencyDestination } from "@/lib/crm/hotel-providers/destination-place";
 
 export const runtime = "nodejs";
 /** Paris : l’appel sortant RateHawk part d’ici. */
@@ -26,7 +27,30 @@ export async function POST(request: Request) {
 
   const parsed = parseUnifiedHotelSearch(await request.json().catch(() => null));
   if (!parsed.ok) return jsonError(parsed.message, 400);
-  const filled = fillSearchCoords(parsed.query);
+  const typed = (parsed.query.hotelName || parsed.query.destination || "").trim();
+  const cityHit = resolveAgencyDestination(parsed.query.destination || parsed.query.city || "", parsed.query.city || "");
+  const countryHit = resolveAgencyCountry(parsed.query.destination || "");
+  if (!parsed.query.hotelName && typed && !cityHit && !countryHit && !parsed.query.coords) {
+    return NextResponse.json({
+      enabled: true,
+      hotels: [],
+      providers: [],
+      proposedLinks: [],
+      confirmedLinks: [],
+      consignation: null,
+      devisesSeparees: false,
+      catalogue: { ok: true },
+      coords: null,
+      coordsSource: "absentes",
+      unresolved: true,
+      suggestion: null,
+      message: "Aucune destination trouvée.",
+    });
+  }
+  const rewritten = cityHit && !parsed.query.hotelName
+    ? { ...parsed.query, destination: cityHit.city, city: parsed.query.city || cityHit.city, countryCode: parsed.query.countryCode || cityHit.countryCode }
+    : parsed.query;
+  const filled = fillSearchCoords(rewritten);
 
   let memory = emptyCanonicalMemory();
   let catalogue: { ok: true } | { ok: false; message: string } = { ok: true };

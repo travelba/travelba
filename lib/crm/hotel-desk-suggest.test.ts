@@ -28,11 +28,26 @@ test("l’autocomplétion distingue hôtel, ville et pays, accents et alias comp
 
   const hotels = suggestHotels("ritz", [
     { id: "c1", name: "Ritz Paris", city: "Paris", countryCode: "FR", stars: 5, canonical: true },
+    { id: "c2", name: "Ritz Paris Hotel", city: "Paris", countryCode: "FR", stars: 5, canonical: true },
     { id: "99", name: "Hotel Ritz Madrid", city: "Madrid", countryCode: "ES", stars: 5, canonical: false },
+    { id: "88", name: "Ritz Sofia", city: "Sofia", countryCode: "BG", stars: 4, canonical: false },
   ]);
   assert.equal(hotels[0]?.kind, "hotel");
   assert.equal(hotels[0]?.canonicalId, "c1");
   assert.match(hotels[0]?.subtitle || "", /Paris/);
+  assert.equal(hotels.filter((row) => /ritz paris/i.test(row.label)).length, 1);
+  assert.ok(hotels.findIndex((row) => /sofia/i.test(row.label)) > 0);
+
+  const soho = suggestHotels("Soho House", [
+    { id: "le1", name: "Soho House Tel Aviv", city: "Tel Aviv", countryCode: "IL", stars: null, canonical: false },
+  ]);
+  assert.equal(soho[0]?.label, "Soho House Tel Aviv");
+  assert.match(soho[0]?.subtitle || "", /Tel Aviv/);
+
+  const israel = suggestCountries("Israel");
+  assert.equal(israel[0]?.label, "Israël");
+  assert.equal(israel[0]?.subtitle, "IL");
+  assert.ok(suggestCountries("Israël").some((row) => row.countryCode === "IL"));
 
   const mixed = buildDeskSuggestions({
     query: "paris",
@@ -50,6 +65,9 @@ test("Entrée sans clic détecte un pays, une ville ou un hôtel", () => {
   const paris = detectDeskQuery("Paris");
   assert.equal(paris.kind, "city");
   assert.equal(paris.destination, "Paris");
+  const typo = detectDeskQuery("Tel Avivv");
+  assert.equal(typo.kind, "city");
+  assert.equal(typo.destination, "Tel Aviv");
   const hotel = detectDeskQuery("Ritz Paris", null, [
     {
       kind: "hotel",

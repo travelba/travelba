@@ -23,7 +23,6 @@ import {
   deskStarsLabel,
   rateHasBreakfast,
   type DeskFilters,
-  type DeskSort,
 } from "@/lib/crm/hotel-providers/desk-filters";
 import {
   commissionText,
@@ -106,6 +105,8 @@ type SearchResponse = {
   coords?: { lat: number; lng: number } | null;
   coordsSource?: string;
   error?: string;
+  unresolved?: boolean;
+  message?: string;
 };
 
 function plusDays(iso: string, days: number) {
@@ -142,12 +143,6 @@ function staySummary(input: { count: number; place: string; checkIn: string; che
   return `${hotels}${where}${nightLabel}${guests}`;
 }
 
-function durationLabel(ms: number | undefined) {
-  if (ms == null || ms < 0) return "";
-  const text = new Intl.NumberFormat("fr-FR", { maximumFractionDigits: 1 }).format(ms / 1000);
-  return ` · ${text} s`;
-}
-
 function RatehawkReserve({ rate }: { rate: RateRow }) {
   const [open, setOpen] = useState(false);
   const [dossier, setDossier] = useState("");
@@ -180,12 +175,7 @@ function RatehawkReserve({ rate }: { rate: RateRow }) {
 
   if (rate.source !== "ratehawk") return null;
   if (!rate.reservable || !rate.jeton) {
-    if (!rate.reservationMotif) return null;
-    return (
-      <button type="button" disabled className="rounded-full border border-[var(--border)] px-3 py-1 text-xs text-muted" title={rate.reservationMotif}>
-        Réserver
-      </button>
-    );
+    return <p className="text-xs text-muted">Bientôt réservable</p>;
   }
 
   async function prepare() {
@@ -427,8 +417,6 @@ export function UnifiedHotelSearch() {
   const [purpose, setPurpose] = useState<"leisure" | "business">("leisure");
   const [payment, setPayment] = useState<"hotel" | "prepaid">("hotel");
   const [includePackage, setIncludePackage] = useState(false);
-  const [lat, setLat] = useState("");
-  const [lng, setLng] = useState("");
   const [busy, setBusy] = useState(false);
   const [note, setNote] = useState("");
   const [result, setResult] = useState<SearchResponse | null>(null);
@@ -446,8 +434,8 @@ export function UnifiedHotelSearch() {
       checkIn,
       checkOut,
       rooms,
-      lat,
-      lng,
+      lat: "",
+      lng: "",
       countryCode: resolved.countryCode,
       purpose,
       payment,
@@ -459,6 +447,7 @@ export function UnifiedHotelSearch() {
     }
     setBusy(true);
     setNote("");
+    setResult(null);
     try {
       const response = await fetch("/api/admin/hotels/recherche", {
         method: "POST",
@@ -469,6 +458,11 @@ export function UnifiedHotelSearch() {
       if (!response.ok) {
         setResult(null);
         setNote(json?.error || "La recherche n’a pas abouti.");
+        return;
+      }
+      if (json?.unresolved) {
+        setResult(json);
+        setNote(json.message || "Aucune destination trouvée.");
         return;
       }
       setResult(json);
@@ -600,7 +594,7 @@ export function UnifiedHotelSearch() {
           <button
             type="submit"
             disabled={busy}
-            className="inline-flex min-h-12 items-center justify-center rounded-full bg-[var(--admin-navy)] px-6 text-sm font-semibold text-white disabled:opacity-50 lg:self-stretch"
+            className="inline-flex h-12 shrink-0 items-center justify-center self-start rounded-full bg-[var(--admin-navy)] px-6 text-sm font-semibold text-white disabled:opacity-50"
           >
             Rechercher
           </button>
@@ -633,21 +627,15 @@ export function UnifiedHotelSearch() {
               <span>Inclure les tarifs package. L’engagement se coche à l’étape de réservation.</span>
             </label>
             <p className="text-xs text-muted">Réservation agence : Affaires, Loisirs ou Prépayé. Les profils carte client ne sont pas proposés.</p>
-            <div className="grid gap-4 sm:grid-cols-2">
-              <Field label="Latitude" hint="Facultatif. Vide : une ville connue du catalogue photo sert à Expedia.">
-                <input className={fieldControlClass} inputMode="decimal" value={lat} onChange={(event) => setLat(event.target.value)} />
-              </Field>
-              <Field label="Longitude">
-                <input className={fieldControlClass} inputMode="decimal" value={lng} onChange={(event) => setLng(event.target.value)} />
-              </Field>
-            </div>
           </div>
         </details>
         {busy ? <BusyBar label="Recherche chez les fournisseurs" /> : null}
         {note ? <p className="text-sm text-[var(--admin-navy)]">{note}</p> : null}
       </form>
 
-      {result ? (
+      {busy ? <HotelSearchSkeletons /> : null}
+
+      {result && !busy ? (
         <SearchResults
           key={lastStay ? hotelRoomsCacheKey({ canonical: { id: "sejour" }, providers: [], rates: [] }, lastStay) : "sejour"}
           result={result}
@@ -662,6 +650,79 @@ export function UnifiedHotelSearch() {
       ) : null}
     </div>
   );
+}
+
+function HotelSearchSkeletons() {
+  return (
+    <ul className="space-y-3" aria-hidden>
+      {Array.from({ length: 4 }, (_, index) => (
+        <li key={index} className="overflow-hidden rounded-2xl border border-[var(--border)] bg-white">
+          <div className="flex flex-col sm:flex-row">
+            <div className="h-40 w-full animate-pulse bg-[var(--admin-navy)]/15 sm:h-36 sm:w-56" />
+            <div className="flex-1 space-y-3 p-4">
+              <div className="h-5 w-2/3 animate-pulse rounded bg-[var(--admin-navy)]/10" />
+              <div className="h-4 w-1/3 animate-pulse rounded bg-[var(--admin-navy)]/10" />
+              <div className="h-4 w-1/2 animate-pulse rounded bg-[var(--admin-navy)]/10" />
+            </div>
+          </div>
+        </li>
+      ))}
+    </ul>
+  );
+}
+
+function HotelPhotoCarousel({ images, name }: { images: string[]; name: string }) {
+  const [active, setActive] = useState(0);
+  if (!images.length) {
+    return (
+      <div className="flex h-full min-h-40 items-center justify-center text-[#C5A880]">
+        <Icon name="hotel" className="h-8 w-8" />
+      </div>
+    );
+  }
+  const current = images[Math.min(active, images.length - 1)] || images[0];
+  return (
+    <div className="relative h-full min-h-40">
+      {/* eslint-disable-next-line @next/next/no-img-element -- photo fournisseur https, hors next/image */}
+      <img src={current} alt={`Photo de ${name}`} loading="lazy" className="absolute inset-0 h-full w-full object-cover" referrerPolicy="no-referrer" />
+      {images.length > 1 ? (
+        <>
+          <button
+            type="button"
+            aria-label="Photo précédente"
+            className="absolute left-2 top-1/2 inline-flex h-11 w-11 -translate-y-1/2 items-center justify-center rounded-full bg-white/90 text-[var(--admin-navy)]"
+            onClick={() => setActive((value) => (value - 1 + images.length) % images.length)}
+          >
+            ‹
+          </button>
+          <button
+            type="button"
+            aria-label="Photo suivante"
+            className="absolute right-2 top-1/2 inline-flex h-11 w-11 -translate-y-1/2 items-center justify-center rounded-full bg-white/90 text-[var(--admin-navy)]"
+            onClick={() => setActive((value) => (value + 1) % images.length)}
+          >
+            ›
+          </button>
+        </>
+      ) : null}
+    </div>
+  );
+}
+
+function groupRatesByRoom(rates: RateRow[]) {
+  const groups: { name: string; rates: RateRow[] }[] = [];
+  const index = new Map<string, number>();
+  for (const rate of rates) {
+    const key = rate.roomName.trim().toLowerCase() || "chambre";
+    const found = index.get(key);
+    if (found == null) {
+      index.set(key, groups.length);
+      groups.push({ name: rate.roomName || "Chambre", rates: [rate] });
+    } else {
+      groups[found]!.rates.push(rate);
+    }
+  }
+  return groups;
 }
 
 function HotelDescription({ text }: { text: string }) {
@@ -688,7 +749,7 @@ function RoomPhotos({ images, name }: { images: string[]; name: string }) {
     <div className="space-y-2">
       <div className="relative h-28 w-full overflow-hidden rounded-xl bg-[var(--admin-navy)] sm:h-24 sm:w-36">
         {/* eslint-disable-next-line @next/next/no-img-element -- photo fournisseur https, hors next/image */}
-        <img src={current} alt="" loading="lazy" className="absolute inset-0 h-full w-full object-cover" referrerPolicy="no-referrer" />
+        <img src={current} alt={`Photo de ${name}`} loading="lazy" className="absolute inset-0 h-full w-full object-cover" referrerPolicy="no-referrer" />
       </div>
       {images.length > 1 ? (
         <div className="flex gap-1 overflow-x-auto">
@@ -701,7 +762,7 @@ function RoomPhotos({ images, name }: { images: string[]; name: string }) {
               onClick={() => setActive(index)}
             >
               {/* eslint-disable-next-line @next/next/no-img-element -- photo fournisseur https, hors next/image */}
-              <img src={url} alt="" loading="lazy" className="absolute inset-0 h-full w-full object-cover" referrerPolicy="no-referrer" />
+              <img src={url} alt={`Photo ${index + 1} de ${name}`} loading="lazy" className="absolute inset-0 h-full w-full object-cover" referrerPolicy="no-referrer" />
             </button>
           ))}
         </div>
@@ -771,6 +832,8 @@ function SearchResults({
   const [selectedMapId, setSelectedMapId] = useState<string | null>(null);
   const [openHotelId, setOpenHotelId] = useState<string | null>(null);
   const [filtersOpen, setFiltersOpen] = useState(false);
+  const [refreshed, setRefreshed] = useState<Record<string, boolean>>({});
+  const nights = stay ? nightsBetween(stay.checkIn, stay.checkOut) : 0;
 
   useEffect(() => {
     if (!openHotelId || view !== "liste") return;
@@ -851,6 +914,7 @@ function SearchResults({
           ...current,
           [hotel.canonical.id]: json.error ? { status: "error", error: json.error } : { status: "ready" },
         }));
+        if (!json.error) setRefreshed((current) => ({ ...current, [hotel.canonical.id]: true }));
       } catch {
         setLoads((current) => ({
           ...current,
@@ -863,12 +927,6 @@ function SearchResults({
     inflight.current.set(key, task);
     await task;
   }
-  const coords =
-    result.coordsSource === "catalogue" && result.coords
-      ? `Coordonnées du catalogue photo : ${result.coords.lat.toFixed(5)}, ${result.coords.lng.toFixed(5)}.`
-      : result.coordsSource === "absentes"
-        ? "Aucune coordonnée. Expedia a besoin d’un point ou d’une ville du catalogue photo."
-        : null;
   const filtered = applyDeskFilters(hotels, filters);
   const mapHotels = filtered
     .filter((hotel) => hotel.canonical.latitude != null && hotel.canonical.longitude != null)
@@ -886,7 +944,6 @@ function SearchResults({
           <StatusChip key={row.provider} tone={STATUS_TONE[row.status as keyof typeof STATUS_TONE] || "navy"}>
             {providerLabel(row.provider)} · {providerStatusLabel(row.status)}
             {row.rateCount ? ` · ${row.rateCount}` : ""}
-            {durationLabel(row.durationMs)}
           </StatusChip>
         ))}
       </div>
@@ -906,8 +963,7 @@ function SearchResults({
         <p className="text-sm text-[var(--admin-navy)]">Certaines devises n’ont pas de cours. Elles ne sont pas mélangées aux euros.</p>
       ) : null}
       {result.consignation ? <p className="text-sm text-[var(--admin-navy)]">{result.consignation}</p> : null}
-      {coords ? <p className="text-sm text-muted">{coords}</p> : null}
-      {!hotels.length ? <p className="text-sm text-muted">Aucun hôtel pour ces dates.</p> : null}
+      {!hotels.length ? <p className="text-sm text-muted">{result.unresolved ? "Aucune destination trouvée." : "Aucun hôtel pour ces dates."}</p> : null}
       {hotels.length ? (
         <div className="flex flex-col gap-3 rounded-2xl border border-[var(--border)] bg-white p-3 sm:flex-row sm:items-center sm:justify-between">
           <p className="text-sm font-semibold text-[var(--admin-navy)]">
@@ -920,20 +976,6 @@ function SearchResults({
             })}
           </p>
           <div className="flex flex-wrap items-center gap-2">
-            <label className="sr-only" htmlFor="desk-sort">
-              Tri
-            </label>
-            <select
-              id="desk-sort"
-              className="min-h-11 rounded-full border border-[var(--border)] bg-white px-3 text-sm text-[var(--admin-navy)]"
-              value={filters.sort}
-              onChange={(event) => setFilters({ ...filters, sort: event.target.value as DeskSort })}
-            >
-              <option value="price_asc">Prix croissant</option>
-              <option value="price_desc">Prix décroissant</option>
-              <option value="stars_desc">Étoiles décroissantes</option>
-              <option value="rates_desc">Nombre de tarifs / fournisseurs</option>
-            </select>
             <button
               type="button"
               className="inline-flex min-h-11 items-center rounded-full border border-[var(--admin-navy)] px-3 text-xs font-semibold text-[var(--admin-navy)] lg:hidden"
@@ -1001,21 +1043,8 @@ function SearchResults({
               className="overflow-hidden rounded-2xl border border-[var(--border)] bg-white shadow-sm"
             >
               <div className="flex flex-col sm:flex-row">
-                <div className="relative aspect-[16/9] w-full shrink-0 overflow-hidden bg-[var(--admin-navy)] sm:aspect-auto sm:h-auto sm:w-56">
-                  {hotel.imageUrl ? (
-                    // eslint-disable-next-line @next/next/no-img-element -- photo fournisseur https, hors next/image
-                    <img
-                      src={hotel.imageUrl}
-                      alt=""
-                      loading="lazy"
-                      className="absolute inset-0 h-full w-full object-cover sm:rounded-none"
-                      referrerPolicy="no-referrer"
-                    />
-                  ) : (
-                    <div className="flex h-full min-h-40 items-center justify-center text-[#C5A880]">
-                      <Icon name="hotel" className="h-8 w-8" />
-                    </div>
-                  )}
+                <div className="relative aspect-[16/9] w-full shrink-0 overflow-hidden bg-[var(--admin-navy)] sm:aspect-auto sm:min-h-40 sm:w-56">
+                  <HotelPhotoCarousel images={hotel.images?.length ? hotel.images : hotel.imageUrl ? [hotel.imageUrl] : []} name={hotel.canonical.name} />
                 </div>
                 <div className="flex min-w-0 flex-1 flex-col gap-3 p-4 sm:flex-row sm:items-start sm:justify-between">
                   <div className="min-w-0">
@@ -1037,7 +1066,18 @@ function SearchResults({
                     <div className="shrink-0 sm:text-right">
                       <p className="text-xs uppercase tracking-wide text-muted">À partir de</p>
                       <p className="font-display text-xl font-bold text-[var(--admin-navy)]">{formatComparedNet(best)}</p>
-                      <p className="text-xs text-muted">net fournisseur</p>
+                      {nights > 0 && (best.eurCents != null || best.currency === "EUR") ? (
+                        <p className="text-xs text-muted">
+                          {formatComparedNet({
+                            netCents: Math.round((best.eurCents ?? best.netCents) / nights),
+                            currency: "EUR",
+                          })}{" "}
+                          / nuit
+                        </p>
+                      ) : null}
+                      <p className="text-xs text-muted">net fournisseur · séjour</p>
+                      {best.commission || best.commissionLabel ? <p className="text-xs text-muted">{commissionText(best)}</p> : null}
+                      {refreshed[hotel.canonical.id] ? <p className="text-xs text-muted">Tarif actualisé</p> : null}
                     </div>
                   ) : null}
                 </div>
@@ -1067,76 +1107,48 @@ function SearchResults({
                     </button>
                   </p>
                 ) : null}
-                <ul className="mt-3 space-y-3 md:hidden">
-                  {shownRates.map((rate, index) => (
-                    <li key={`${rate.source}-${rate.providerHotelId}-${index}`} className="rounded-2xl border border-[var(--border)] p-3">
-                      <div className="flex gap-3">
-                        <RoomPhotos images={rate.roomImages || []} name={rate.roomName} />
-                        <div className="min-w-0 flex-1">
-                          <div className="flex flex-wrap items-start justify-between gap-2">
-                            <div>
-                              <p className="font-semibold text-[var(--admin-navy)]">{rate.roomName}</p>
-                              <StatusChip tone="navy">{providerLabel(rate.source)}</StatusChip>
-                            </div>
-                            <div className="text-right">
-                              <p className="font-display text-lg font-bold text-[var(--admin-navy)]">{formatComparedNet(rate)}</p>
-                              <p className="text-xs text-muted">net fournisseur</p>
-                              <p className="text-xs text-muted">{commissionText(rate)}</p>
-                            </div>
+                <div className="mt-3 space-y-4">
+                  {groupRatesByRoom(shownRates.slice().sort((a, b) => (a.eurCents ?? a.netCents) - (b.eurCents ?? b.netCents))).map((group) => {
+                    const sample = group.rates[0];
+                    return (
+                      <section key={group.name} className="rounded-2xl border border-[var(--border)] p-3">
+                        <div className="flex flex-col gap-3 sm:flex-row">
+                          <RoomPhotos images={sample?.roomImages || []} name={group.name} />
+                          <div className="min-w-0 flex-1">
+                            <h3 className="font-semibold text-[var(--admin-navy)]">{group.name}</h3>
+                            {sample ? <RoomRateDetails rate={sample} /> : null}
                           </div>
-                          <p className="mt-2 text-sm text-[var(--admin-navy)]">{rate.board.label}</p>
-                          <p className="text-sm text-muted">{formatDeskCancellationLabel(rate.cancellation.text, rate.cancellation)}</p>
                         </div>
-                      </div>
-                      <div className="mt-2">
-                        <RoomRateDetails rate={rate} />
-                      </div>
-                      <div className="mt-3">
-                        <RateBooking rate={rate} hotel={hotel} stay={stay} index={index} />
-                      </div>
-                    </li>
-                  ))}
-                </ul>
-                <div className="mt-3 hidden overflow-x-auto md:block">
-                  <table className="w-full min-w-[720px] text-left text-sm">
-                    <thead className="text-xs uppercase tracking-wide text-muted">
-                      <tr>
-                        <th className="py-2 pr-3 font-semibold">Source</th>
-                        <th className="py-2 pr-3 font-semibold">Chambre</th>
-                        <th className="py-2 pr-3 font-semibold">Pension</th>
-                        <th className="py-2 pr-3 font-semibold">Annulation</th>
-                        <th className="py-2 pr-3 font-semibold">Prix net</th>
-                        <th className="py-2 pr-3 font-semibold">Commission</th>
-                        <th className="py-2 font-semibold">Réserver</th>
-                      </tr>
-                    </thead>
-                    <tbody>
-                      {shownRates.map((rate, index) => (
-                        <tr key={`${rate.source}-${rate.providerHotelId}-${index}`} className="border-t border-[var(--border)] align-top">
-                          <td className="py-2 pr-3">{providerLabel(rate.source)}</td>
-                          <td className="py-2 pr-3">
-                            <div className="flex gap-3">
-                              <RoomPhotos images={rate.roomImages || []} name={rate.roomName} />
-                              <div>
-                                <p>
-                                  {rate.roomName}
-                                  {rate.expedia?.packageRate ? <span className="ml-2 text-xs font-bold uppercase tracking-wide">package</span> : null}
-                                </p>
-                                <RoomRateDetails rate={rate} />
+                        <ul className="mt-3 space-y-2">
+                          {group.rates.map((rate, index) => (
+                            <li key={`${rate.source}-${rate.providerHotelId}-${index}`} className="flex flex-col gap-2 rounded-xl bg-[var(--admin-peach)]/40 p-3 sm:flex-row sm:items-center sm:justify-between">
+                              <div className="min-w-0">
+                                <p className="text-sm font-semibold text-[var(--admin-navy)]">{providerLabel(rate.source)}</p>
+                                <p className="text-sm text-[var(--admin-navy)]">{rate.board.label}</p>
+                                <p className="text-sm text-muted">{formatDeskCancellationLabel(rate.cancellation.text, rate.cancellation)}</p>
                               </div>
-                            </div>
-                          </td>
-                          <td className="py-2 pr-3">{rate.board.label}</td>
-                          <td className="py-2 pr-3">{formatDeskCancellationLabel(rate.cancellation.text, rate.cancellation)}</td>
-                          <td className="py-2 pr-3 tabular-nums">{formatComparedNet(rate)}</td>
-                          <td className="py-2 pr-3">{commissionText(rate)}</td>
-                          <td className="py-2">
-                            <RateBooking rate={rate} hotel={hotel} stay={stay} index={index} />
-                          </td>
-                        </tr>
-                      ))}
-                    </tbody>
-                  </table>
+                              <div className="sm:text-right">
+                                <p className="font-display text-lg font-bold text-[var(--admin-navy)]">{formatComparedNet(rate)}</p>
+                                {nights > 0 && (rate.eurCents != null || rate.currency === "EUR") ? (
+                                  <p className="text-xs text-muted">
+                                    {formatComparedNet({
+                                      netCents: Math.round((rate.eurCents ?? rate.netCents) / nights),
+                                      currency: "EUR",
+                                    })}{" "}
+                                    / nuit
+                                  </p>
+                                ) : null}
+                                <p className="text-xs text-muted">{commissionText(rate)}</p>
+                                <div className="mt-2">
+                                  <RateBooking rate={rate} hotel={hotel} stay={stay} index={index} />
+                                </div>
+                              </div>
+                            </li>
+                          ))}
+                        </ul>
+                      </section>
+                    );
+                  })}
                 </div>
               </details>
             </li>

@@ -14,6 +14,8 @@ export type DeskFilters = {
   breakfastOnly: boolean;
   provider: DeskProviderFilter;
   sort: DeskSort;
+  priceMin: string;
+  priceMax: string;
 };
 
 export const DEFAULT_DESK_FILTERS: DeskFilters = {
@@ -23,6 +25,8 @@ export const DEFAULT_DESK_FILTERS: DeskFilters = {
   breakfastOnly: false,
   provider: "all",
   sort: "price_asc",
+  priceMin: "",
+  priceMax: "",
 };
 
 export type DeskFilterRate = {
@@ -54,8 +58,17 @@ export function deskFiltersAreDefault(filters: DeskFilters) {
     !filters.refundableOnly &&
     !filters.breakfastOnly &&
     filters.provider === "all" &&
-    filters.sort === DEFAULT_DESK_FILTERS.sort
+    filters.sort === DEFAULT_DESK_FILTERS.sort &&
+    !filters.priceMin.trim() &&
+    !filters.priceMax.trim()
   );
+}
+
+function eurosOf(value: string) {
+  const text = value.replace(",", ".").trim();
+  if (!text) return null;
+  const parsed = Number(text);
+  return Number.isFinite(parsed) && parsed >= 0 ? parsed : null;
 }
 
 export function rateHasBreakfast(rate: Pick<DeskFilterRate, "board">) {
@@ -109,6 +122,15 @@ export function hotelMatchesDeskFilters(hotel: DeskFilterHotel, filters: DeskFil
   if (!providerMatch(hotel, filters.provider)) return false;
   const visible = visibleDeskRates(hotel.rates, filters);
   if ((filters.refundableOnly || filters.breakfastOnly) && !visible.length) return false;
+  const best = bestDeskRate(visible);
+  const min = eurosOf(filters.priceMin);
+  const max = eurosOf(filters.priceMax);
+  if (best && (min != null || max != null)) {
+    const euros = (best.eurCents ?? (best.currency === "EUR" ? best.netCents : null)) ?? best.netCents;
+    const amount = euros / 100;
+    if (min != null && amount < min) return false;
+    if (max != null && amount > max) return false;
+  }
   return true;
 }
 

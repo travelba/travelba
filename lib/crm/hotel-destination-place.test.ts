@@ -37,6 +37,8 @@ test("Milan et les homonymes européens prennent le GPS et le pays de la grande 
   assert.equal(resolveAgencyDestination("Athènes")?.countryCode, "GR");
   assert.equal(resolveAgencyDestination("Vienne")?.countryCode, "AT");
   assert.equal(resolveAgencyDestination("Paris")?.countryCode, "FR");
+  assert.equal(resolveAgencyDestination("Tel Aviv")?.city, "Tel Aviv");
+  assert.equal(resolveAgencyDestination("Tel Avivv")?.city, "Tel Aviv");
 });
 
 test("un homonyme américain explicite reste aux États-Unis", () => {
@@ -74,6 +76,23 @@ test("RateHawk seul, « Milan » désigne l’Ohio : la requête agence envoie M
   });
   assert.equal(italy?.kind, "region");
   if (italy?.kind === "region") assert.equal(italy.id, 2);
+});
+
+test("Tel Aviv écarte Jérusalem et une destination inconnue ne garde aucun hôtel", () => {
+  const kept = ratesInDestination(
+    [
+      { hotel: { city: "Tel Aviv", country: "IL", coords: { lat: 32.08, lng: 34.78 } }, providerHotelId: "norman" },
+      { hotel: { city: "Jerusalem", country: "IL", coords: { lat: 31.77, lng: 35.21 } }, providerHotelId: "mamilla" },
+      { hotel: { city: "Herzliya", country: "IL", coords: { lat: 32.16, lng: 34.84 } }, providerHotelId: "herzliya" },
+    ],
+    "Tel Aviv"
+  );
+  assert.deepEqual(
+    kept.map((row) => row.providerHotelId),
+    ["norman"]
+  );
+  assert.equal(ratesInDestination([{ hotel: { city: "Shanghai", country: "CN" }, providerHotelId: "cn" }], "Tel Avivv").length, 0);
+  assert.equal(ratesInDestination([{ hotel: { city: "Porto", country: "PT" }, providerHotelId: "pt" }], "Xyzzyville").length, 0);
 });
 
 test("un hôtel RateHawk de l’Ohio sort d’une recherche Milan Italie", () => {

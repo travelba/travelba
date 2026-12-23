@@ -6,7 +6,7 @@ import { attachAgencyBedHolds } from "@/lib/crm/expedia/agency-hold";
 import { expediaSearchEnabled, loadExpediaConfig } from "@/lib/crm/expedia/config";
 import type { AgencyExpediaProfileId, ExpediaDeskView } from "@/lib/crm/expedia/desk";
 import { searchPlace } from "@/lib/crm/expedia/places";
-import { ratehawkQueryForDestination, ratesInDestination, resolveAgencyCountry, resolveAgencyDestination } from "./destination-place";
+import { rateFitsDestination, ratehawkQueryForDestination, ratesInDestination, resolveAgencyCountry, resolveAgencyDestination } from "./destination-place";
 import type { HotelRoomOccupancy } from "@/lib/crm/hotel-search";
 import { littleEmperorsConfigured } from "@/lib/crm/little-emperors";
 import { deskHotelIsLuxury } from "./desk-filters";
@@ -1425,7 +1425,27 @@ export async function searchUnifiedHotels(input: UnifiedHotelSearchInput, deps: 
     littleEmperorsRoomsComplete: !hotel.providers.includes("little_emperors") || leDetail,
   }));
   const enriched = await enrichUnifiedHotelPhotos(presented, deps);
-  const hotels = enriched.filter(deskHotelIsLuxury);
+  const luxury = enriched.filter(deskHotelIsLuxury);
+  const place = query.hotelName
+    ? null
+    : resolveAgencyDestination(query.destination || query.city || "", query.city || "");
+  const hotels = place
+    ? luxury.filter((hotel) =>
+        rateFitsDestination(
+          {
+            hotel: {
+              city: hotel.canonical.city,
+              country: hotel.canonical.countryCode || undefined,
+              coords:
+                hotel.canonical.latitude != null && hotel.canonical.longitude != null
+                  ? { lat: hotel.canonical.latitude, lng: hotel.canonical.longitude }
+                  : null,
+            },
+          },
+          place
+        )
+      )
+    : luxury;
   const remembered = grouped.confirmedLinks.filter(supplierLinkCanBeStored);
   let consignation: string | null = null;
   if (remembered.length && deps.persist) {

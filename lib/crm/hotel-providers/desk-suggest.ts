@@ -48,10 +48,28 @@ export type DeskQueryIntent = {
   query: string;
 };
 
-const SUGGEST_CAP = 8;
-const HOTEL_CAP = 5;
+const SUGGEST_CAP = 12;
+const HOTEL_CAP = 6;
 const CITY_CAP = 4;
 const COUNTRY_CAP = 3;
+
+const MAJOR_CITIES = new Set([
+  "paris",
+  "london",
+  "londres",
+  "dubai",
+  "new york",
+  "milan",
+  "milano",
+  "rome",
+  "roma",
+  "tel aviv",
+  "madrid",
+  "barcelona",
+  "barcelone",
+  "lisbon",
+  "lisbonne",
+]);
 
 function englishCountryName(iso2: string) {
   try {
@@ -69,6 +87,28 @@ function startsOrIncludes(hay: string, needle: string) {
   const words = hay.split(" ");
   if (words.some((word) => word.startsWith(needle))) return 70;
   return 0;
+}
+
+function queryTokens(query: string) {
+  return foldHotelLabel(query)
+    .split(" ")
+    .map((token) => token.trim())
+    .filter((token) => token.length >= 2 && !/^(hotel|hotels|the|and|le|la|les)$/i.test(token));
+}
+
+function hotelNameKey(name: string) {
+  return foldHotelLabel(name)
+    .replace(/\b(hotel|hotels|the|resort)\b/g, " ")
+    .replace(/\s+/g, " ")
+    .trim();
+}
+
+function tokensMatch(hay: string, tokens: string[]) {
+  if (!tokens.length) return 0;
+  if (!tokens.every((token) => hay.includes(token) || hay.split(" ").some((word) => word.startsWith(token)))) return 0;
+  if (hay === tokens.join(" ")) return 100;
+  if (hay.startsWith(tokens.join(" "))) return 88;
+  return 64;
 }
 
 function cityLabel(city: string) {
@@ -99,7 +139,7 @@ export function suggestCountries(query: string, limit = COUNTRY_CAP): DeskSugges
       row: {
         kind: "country",
         label: country.name,
-        subtitle: "Pays",
+        subtitle: country.iso2,
         query: country.name,
         countryCode: country.iso2,
       },
@@ -162,10 +202,13 @@ export function suggestCities(query: string, extra: DeskCityHit[] = [], limit = 
   return scored.slice(0, limit).map((item) => item.row);
 }
 
-function hotelScore(query: string, name: string) {
-  const needle = foldHotelLabel(query);
-  const hay = foldHotelLabel(name);
-  return startsOrIncludes(hay, needle);
+function hotelScore(query: string, name: string, city: string) {
+  const tokens = queryTokens(query);
+  const hay = foldHotelLabel(`${name} ${city}`);
+  const nameHay = foldHotelLabel(name);
+  const multi = tokensMatch(hay, tokens);
+  if (multi) return multi;
+  return Math.max(startsOrIncludes(nameHay, foldHotelLabel(query)), startsOrIncludes(hay, foldHotelLabel(query)));
 }
 
 /** Hôtels déjà lus. Les fiches canoniques passent devant le catalogue RateHawk. */
@@ -177,15 +220,21 @@ export function suggestHotels(query: string, hotels: DeskHotelHit[], limit = HOT
   const ordered = hotels.slice().sort((a, b) => Number(Boolean(b.canonical)) - Number(Boolean(a.canonical)));
   for (const hotel of ordered) {
     if (/\b(train|orient[- ]express)\b/i.test(hotel.name)) continue;
-    const score = hotelScore(query, hotel.name);
+    if (hotel.stars != null && hotel.stars < 4) continue;
+    const score = hotelScore(query, hotel.name, hotel.city);
     if (!score) continue;
-    const key = `${foldHotelLabel(hotel.name)}|${cityMatchKey(hotel.city)}`;
+    const key = `${hotelNameKey(hotel.name)}|${cityMatchKey(hotel.city)}`;
     if (seen.has(key)) continue;
     seen.add(key);
     const country = countrySubtitle(hotel.countryCode);
     const stars = hotel.stars && hotel.stars >= 1 ? ` · ${Math.round(hotel.stars)}★` : "";
+    const cityKey = cityMatchKey(hotel.city) || foldHotelLabel(hotel.city);
     scored.push({
-      score: score + (hotel.canonical ? 15 : 0) + (hotel.stars || 0),
+      score:
+        score +
+        (hotel.canonical ? 15 : 0) +
+        (hotel.stars || 0) * 3 +
+        (MAJOR_CITIES.has(cityKey) || MAJOR_CITIES.has(foldHotelLabel(hotel.city)) ? 18 : 0),
       row: {
         kind: "hotel",
         label: hotel.name,
@@ -210,7 +259,7 @@ export function mergeDeskSuggestions(parts: {
 }): DeskSuggestion[] {
   const out: DeskSuggestion[] = [];
   const seen = new Set<string>();
-  for (const row of [...(parts.countries || []), ...(parts.cities || []), ...(parts.hotels || [])]) {
+  for (const row of [...(parts.cities || []), ...(parts.countries || []), ...(parts.hotels || [])]) {
     const key = `${row.kind}|${foldHotelLabel(row.label)}|${foldHotelLabel(row.city || row.countryCode || "")}`;
     if (seen.has(key)) continue;
     seen.add(key);
@@ -310,6 +359,17 @@ export function detectDeskQuery(
   if (countryHit && foldHotelLabel(countryHit.label).startsWith(foldHotelLabel(query))) {
     return intentFromSuggestion(countryHit, query);
   }
+  const fuzzy = resolveAgencyDestination(query);
+  if (fuzzy) {
+    return {
+      kind: "city",
+      destination: fuzzy.city,
+      hotel: "",
+      city: fuzzy.city,
+      countryCode: fuzzy.countryCode,
+      query,
+    };
+  }
   if (query.split(" ").length >= 2) {
     return { kind: "hotel", destination: "", hotel: query, city: "", countryCode: "", query };
   }
@@ -319,4 +379,16 @@ export function detectDeskQuery(
 export function suggestionQueryValue(row: DeskSuggestion) {
   if (row.kind === "hotel") return row.city ? `${row.label}, ${row.city}` : row.label;
   return row.label;
+}
+
+/** Texte libre sans ville, pays ni hôtel reconnu. */
+export function deskQueryUnresolved(typed: string, suggestions: DeskSuggestion[] = []) {
+  const query = typed.replace(/\s+/g, " ").trim();
+  if (query.length < 2) return true;
+  if (resolveAgencyCountry(query) || resolveAgencyDestination(query)) return false;
+  if (suggestions.some((row) => row.kind === "city" || row.kind === "country")) return false;
+  if (suggestions.some((row) => row.kind === "hotel" && foldHotelLabel(row.label).includes(foldHotelLabel(query)))) return false;
+  const intent = detectDeskQuery(query, null, suggestions);
+  if (intent.kind === "hotel" && intent.hotel) return false;
+  return intent.kind === "city" && !resolveAgencyDestination(intent.city || intent.destination);
 }

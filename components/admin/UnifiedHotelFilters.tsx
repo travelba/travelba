@@ -86,6 +86,24 @@ export function UnifiedHotelFilters({
             <option value="rates_desc">Nombre de tarifs / fournisseurs</option>
           </select>
         </Field>
+        <Field label="Prix min. (€)">
+          <input
+            className={fieldControlClass}
+            inputMode="decimal"
+            value={filters.priceMin}
+            onChange={(event) => patch({ priceMin: event.target.value })}
+            placeholder="0"
+          />
+        </Field>
+        <Field label="Prix max. (€)">
+          <input
+            className={fieldControlClass}
+            inputMode="decimal"
+            value={filters.priceMax}
+            onChange={(event) => patch({ priceMax: event.target.value })}
+            placeholder="Sans plafond"
+          />
+        </Field>
       </div>
       <div className="flex flex-wrap gap-3 text-sm text-[var(--admin-navy)]">
         <label className="inline-flex min-h-11 items-center gap-2 rounded-full border border-[var(--admin-navy)] px-3">
