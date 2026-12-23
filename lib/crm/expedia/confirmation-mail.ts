@@ -48,6 +48,37 @@ export function planExpediaConfirmation(input: {
   return { apiKey, from: expediaConfirmationFrom(env), to, motif: "ok" };
 }
 
+const MAIL_ERROR = "L’e-mail n’a pas été envoyé.";
+
+/** Envoi réel après une réservation déjà créée. Un échec du courrier ne défait pas la réservation. */
+export async function notifyExpediaConfirmation(input: {
+  email: string;
+  subject: string;
+  html: string;
+  env?: Record<string, string | undefined>;
+  send?: (message: { from: string; to: string; subject: string; html: string; apiKey: string }) => Promise<{ ok: boolean; id?: string; message?: string }>;
+}): Promise<{ emailSent: boolean; emailError: string | null }> {
+  const plan = planExpediaConfirmation({
+    env: input.env,
+    travellerEmail: input.email,
+    accountEmail: input.email,
+  });
+  try {
+    const sent = await deliverExpediaConfirmation({
+      plan,
+      subject: input.subject,
+      html: input.html,
+      send: input.send,
+    });
+    if (sent.emailSent) return { emailSent: true, emailError: null };
+    if (sent.motif === "cle_absente") return { emailSent: false, emailError: `${MAIL_ERROR} La clé d’envoi est absente.` };
+    if (sent.motif === "destinataire") return { emailSent: false, emailError: `${MAIL_ERROR} Le destinataire n’est pas une adresse de l’agence.` };
+    return { emailSent: false, emailError: MAIL_ERROR };
+  } catch {
+    return { emailSent: false, emailError: MAIL_ERROR };
+  }
+}
+
 export async function deliverExpediaConfirmation(input: {
   plan: ConfirmationMailPlan;
   subject: string;

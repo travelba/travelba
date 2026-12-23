@@ -1,5 +1,5 @@
 import { pliantCardNomination, pliantStayCaption } from "./eta-il-fee";
-import { addIsoDays, cardCloseDate, isoDate, parseEurosToCents } from "./hotel-arrival";
+import { addIsoDays, cardCloseDate, HOTEL_CARD_OPEN_DAYS, isoDate, parseEurosToCents } from "./hotel-arrival";
 import { parsePliantTransactionCount, pliantCardForTransactionCount } from "./pliant-controls";
 
 /** Marque une carte dont le montant a été choisi sur le dossier. Le cron ne la réécrit pas. */
@@ -31,11 +31,15 @@ export function sameCardNameCount(
   ).length;
 }
 
-/** Aujourd’hui jusqu’à trois jours après la fin du dossier. Sans date, quatre-vingt-dix jours. */
+/**
+ * Aujourd’hui jusqu’à trois jours après la fin du dossier.
+ * Sans date, ou si cette fin est déjà atteinte, quatre-vingt-dix jours.
+ * Pliant exige une fin strictement après le début.
+ */
 export function bookingCardValidity(today: string, endDate: string | null | undefined) {
   const end = isoDate(endDate);
-  const close = end ? cardCloseDate(end) : addIsoDays(today, 90);
-  return { validFrom: today, validTo: close < today ? today : close };
+  const close = end ? cardCloseDate(end) : addIsoDays(today, HOTEL_CARD_OPEN_DAYS);
+  return { validFrom: today, validTo: close > today ? close : addIsoDays(today, HOTEL_CARD_OPEN_DAYS) };
 }
 
 /** Montant maximum d’un achat. La carte est à usage unique : pas de nombre de transactions. */

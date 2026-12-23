@@ -20,9 +20,11 @@ import { createServiceClient } from "@/lib/supabase/admin";
 import { resolveCanonical, type CanonicalMemory, type CatalogHotel } from "./canonical";
 import { hotelCountryCode } from "./country";
 import { boardFromText, decimalToCents, sortRatesByNet } from "./rates";
+import { citySearchKeys } from "./matching";
+import { orderByPreferredIds } from "./search-bounds";
 import type { NormalizedRate, PaymentMode, ProviderId, RateCommission } from "./types";
 
-const SEARCH_TIMEOUT_MS = 25_000;
+const SEARCH_TIMEOUT_MS = 40_000;
 const SUGGEST_TIMEOUT_MS = 8_000;
 const HOTEL_CAP = 8;
 const RATE_TTL_MS = 15 * 60 * 1000;
@@ -414,9 +416,11 @@ export function ratesFromLeAvailability(
     if (lowestBuilt) parsed.push({ id: hotelId == null ? "" : String(hotelId), rates: [lowestBuilt] });
   }
 
-  const prefer = new Set((options?.preferHotelIds || []).map(String));
-  parsed.sort((a, b) => Number(prefer.has(b.id)) - Number(prefer.has(a.id)));
-  const kept = options?.hotelCap != null && options.hotelCap >= 0 ? parsed.slice(0, options.hotelCap) : parsed;
+  const ordered = orderByPreferredIds(
+    parsed,
+    (options?.preferHotelIds || []).map((id) => String(id))
+  );
+  const kept = options?.hotelCap != null && options.hotelCap >= 0 ? ordered.slice(0, options.hotelCap) : ordered;
   const rates = kept.flatMap((hotel) => {
     const unique = dedupeLeRates(sortRatesByNet(hotel.rates));
     return options?.rateCap != null && options.rateCap >= 0 ? unique.slice(0, options.rateCap) : unique;
@@ -576,6 +580,34 @@ export function assignCatalogCountries(
   return rates;
 }
 
+/** Identifiants Little Emperors du catalogue pour une ville. Lecture seule. */
+export async function loadLeCityHotelIds(city: string, cap = 200): Promise<number[]> {
+  const keys = citySearchKeys(city);
+  if (!keys.length) return [];
+  try {
+    const db = createServiceClient();
+    const labels = [...new Set(keys.flatMap((key) => [key, key.replace(/\b\w/g, (letter) => letter.toUpperCase())]))];
+    const { data, error } = await db.from("crm_le_hotels").select("le_hotel_id, city").in("city", labels).limit(cap);
+    if (error || !data) return [];
+    const wanted = new Set(keys);
+    const out: number[] = [];
+    const seen = new Set<number>();
+    for (const row of data) {
+      const id = Number(row.le_hotel_id);
+      const label = typeof row.city === "string" ? row.city : "";
+      if (!Number.isInteger(id) || id < 1 || seen.has(id)) continue;
+      const folded = citySearchKeys(label);
+      if (label && !folded.some((key) => wanted.has(key))) continue;
+      seen.add(id);
+      out.push(id);
+      if (out.length >= cap) break;
+    }
+    return out;
+  } catch {
+    return [];
+  }
+}
+
 async function fillCatalogCountries(rates: NormalizedRate[]) {
   const ids = [
     ...new Set(
@@ -683,7 +715,7 @@ export async function searchLittleEmperorsRates(input: LeRateSearchInput): Promi
   if (!input.checkIn || !input.checkOut || !input.rooms?.length) return { ok: false, reason: "empty", rates: [] };
   const hotelIds = hotelIdsOf(input.hotelIds, input.bounds?.hotelCap ?? HOTEL_CAP);
   const budget = input.timeoutMs && input.timeoutMs > 0 ? Math.min(input.timeoutMs, SEARCH_TIMEOUT_MS) : SEARCH_TIMEOUT_MS;
-  const timeoutMs = input.timeoutMs ? Math.max(1_000, budget - 2_000) : budget;
+  const timeoutMs = input.timeoutMs ? Math.max(1_000, budget - 500) : budget;
   if (hotelIds.length) {
     const slots: Slot[] = new Array(hotelIds.length);
     let cursor = 0;

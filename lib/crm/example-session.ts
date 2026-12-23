@@ -171,6 +171,13 @@ function items(): CrmBookingItem[] {
         city_to: "New York",
         terminal: "2E",
         gate: "K42",
+        passengers: [
+          { first_name: "Camille", last_name: "Morel", baggage: "1 valise 20 kg + 1 bagage cabine 10 kg, 55 × 40 × 20 cm + 1 sac sous le siège, 40 × 30 × 20 cm" },
+          { first_name: "Inès", last_name: "Morel", baggage: "1 valise 20 kg + 1 sac sous le siège" },
+          { first_name: "Nora", last_name: "Benali", baggage: "1 valise 20 kg + 1 sac sous le siège" },
+          { first_name: "Louis", last_name: "Morel", baggage: "1 sac sous le siège" },
+          { first_name: "Adam", last_name: "Morel", baggage: "1 sac sous le siège" },
+        ],
       },
     }),
     item({
@@ -229,7 +236,19 @@ function items(): CrmBookingItem[] {
       sort_order: 7,
       start_at: exampleStayEnd(),
       end_at: exampleStayEnd(),
-      details: { from: "JFK", to: "CDG", city_from: "New York", city_to: "Paris" },
+      details: {
+        from: "JFK",
+        to: "CDG",
+        city_from: "New York",
+        city_to: "Paris",
+        passengers: [
+          { first_name: "Camille", last_name: "Morel", baggage: "1 valise 20 kg + 1 bagage cabine 10 kg, 55 × 40 × 20 cm + 1 sac sous le siège, 40 × 30 × 20 cm" },
+          { first_name: "Inès", last_name: "Morel", baggage: "1 valise 20 kg + 1 sac sous le siège" },
+          { first_name: "Nora", last_name: "Benali", baggage: "1 valise 20 kg + 1 sac sous le siège" },
+          { first_name: "Louis", last_name: "Morel", baggage: "1 sac sous le siège" },
+          { first_name: "Adam", last_name: "Morel", baggage: "1 sac sous le siège" },
+        ],
+      },
     }),
     item({
       id: "exemple-assurance",

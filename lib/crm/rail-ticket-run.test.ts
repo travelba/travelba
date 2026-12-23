@@ -188,7 +188,6 @@ test("à H-1 en hiver le PDF part une fois et ne repart pas", async () => {
     readText: async () => TICKET,
     resolveTrainSid: async () => "HXtrainbillet",
     resolveVoyageSid: async () => null,
-    resolveFlightH24Sid: async () => null,
     resolveTrainH24Sid: async () => null,
     sendTemplate: async (input) => {
       sent.push(input.contentSid);
@@ -212,7 +211,6 @@ test("à H-1 en hiver le PDF part une fois et ne repart pas", async () => {
     readText: async () => TICKET,
     resolveTrainSid: async () => "HXtrainbillet",
     resolveVoyageSid: async () => null,
-    resolveFlightH24Sid: async () => null,
     resolveTrainH24Sid: async () => null,
     sendTemplate: async () => {
       throw new Error("second envoi");
@@ -231,7 +229,6 @@ test("le retour du même PDF part à son heure, un essai n’écrit rien, un opt
     readText: async () => TICKET,
     resolveTrainSid: async () => "HXtrainbillet",
     resolveVoyageSid: async () => null,
-    resolveFlightH24Sid: async () => null,
     resolveTrainH24Sid: async () => null,
     sendTemplate: async () => {
       throw new Error("essai");
@@ -248,7 +245,6 @@ test("le retour du même PDF part à son heure, un essai n’écrit rien, un opt
     readText: async () => TICKET,
     resolveTrainSid: async () => "HXtrainbillet",
     resolveVoyageSid: async () => null,
-    resolveFlightH24Sid: async () => null,
     resolveTrainH24Sid: async () => null,
     sendTemplate: async () => ({ ok: true, sid: "SM" }),
     signFree: () => "token/Billet.pdf",
@@ -260,7 +256,6 @@ test("le retour du même PDF part à son heure, un essai n’écrit rien, un opt
     readText: async () => TICKET,
     resolveTrainSid: async () => "HXtrainbillet",
     resolveVoyageSid: async () => null,
-    resolveFlightH24Sid: async () => null,
     resolveTrainH24Sid: async () => null,
     sendTemplate: async () => ({ ok: true, sid: "SM" }),
     signFree: () => "token/Billet.pdf",
@@ -290,7 +285,6 @@ test("le billet part aussi au voyageur qui a son propre numéro, une seule fois 
     readText: async () => TICKET,
     resolveTrainSid: async () => "HXtrainbillet",
     resolveVoyageSid: async () => null,
-    resolveFlightH24Sid: async () => null,
     resolveTrainH24Sid: async () => null,
     sendTemplate: async (input) => {
       phones.push(input.phone);
@@ -309,7 +303,6 @@ test("sans modèle, l’abandon est écrit et ne reste pas silencieux", async ()
     readText: async () => TICKET,
     resolveTrainSid: async () => null,
     resolveVoyageSid: async () => null,
-    resolveFlightH24Sid: async () => null,
     resolveTrainH24Sid: async () => null,
     sendTemplate: async () => {
       throw new Error("ne doit pas partir");
@@ -323,114 +316,69 @@ test("sans modèle, l’abandon est écrit et ne reste pas silencieux", async ()
   assert.equal(db.tables.crm_audit_events[0]?.action, "whatsapp_billet_abandon");
 });
 
-test("un billet d’avion part avec vol_depart_h24, jamais train_billet", async () => {
+test("à H-24 le reçu de billet d’avion ne part pas, le billet de train part", async () => {
   const db = world();
-  db.tables.crm_booking_items = [
-    {
-      id: OUT,
-      booking_id: BOOKING,
-      kind: "flight",
-      title: "Hô Chi Minh → Con Dao",
-      supplier: "Vietnam Airlines",
-      start_at: "2026-12-21 15:10:00+00",
-      visible_to_client: true,
-      lifecycle: "active",
-      details: {
-        flight_number: "8087",
-        from: "SGN",
-        to: "VCS",
-        departure_timezone: "Asia/Ho_Chi_Minh",
-        passengers: [
-          { first_name: "Camille", last_name: "Martin" },
-          { first_name: "Lea", last_name: "Martin" },
-        ],
-      },
+  db.tables.crm_booking_items.push({
+    id: "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaa3",
+    booking_id: BOOKING,
+    kind: "flight",
+    title: "Hô Chi Minh → Con Dao",
+    supplier: "Vietnam Airlines",
+    start_at: "2026-12-20 15:10:00+00",
+    visible_to_client: true,
+    lifecycle: "active",
+    details: {
+      flight_number: "8087",
+      from: "SGN",
+      to: "VCS",
+      departure_timezone: "Asia/Ho_Chi_Minh",
+      passengers: [{ first_name: "Camille", last_name: "Martin" }],
     },
-  ];
-  db.tables.crm_booking_documents = [
-    {
-      id: DOC,
-      booking_id: BOOKING,
-      booking_item_id: OUT,
-      kind: "billet",
-      file_name: "Billet_VN_Camille_Martin.pdf",
-      mime_type: "application/pdf",
-      storage_path: "bookings/Billet_VN_Camille_Martin.pdf",
-      visible_to_client: true,
-      extracted: null,
-    },
-  ];
-  const bodies: string[] = [];
+  });
+  db.tables.crm_booking_documents[0] = {
+    ...db.tables.crm_booking_documents[0],
+    kind: "billet de train",
+    visible_to_client: true,
+  };
+  db.tables.crm_booking_documents.push({
+    id: "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbb2",
+    booking_id: BOOKING,
+    booking_item_id: "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaa3",
+    kind: "billet",
+    file_name: "Billet_VN_Camille_Martin.pdf",
+    mime_type: "application/pdf",
+    storage_path: "bookings/Billet_VN_Camille_Martin.pdf",
+    visible_to_client: true,
+    extracted: null,
+  });
+  const sentKinds: string[] = [];
   const sent = await runRailTickets(db as unknown as SupabaseClient, {
-    now: new Date("2026-12-21T01:20:00.000Z"),
-    readText: async () => "",
+    now: winter,
+    readText: async (path) => (String(path).includes("Billet_VN") ? "" : TICKET),
     resolveTrainSid: async () => "HXtrainbillet",
     resolveVoyageSid: async () => null,
-    resolveFlightH24Sid: async () => "HXa9fc38ddec3ea9a24b6be20afa0bbd2d",
     resolveTrainH24Sid: async () => null,
     sendTemplate: async (input) => {
-      bodies.push(String(input.contentSid));
-      assert.equal(input.variables?.["2"], "8087");
-      assert.equal(input.variables?.["8"], "token/Billet-avion.pdf");
-      assert.equal(input.variables?.["4"]?.includes("SGN"), true);
-      return { ok: true, sid: "SM-vol" };
+      sentKinds.push(String(input.variables?.["2"] || ""));
+      return { ok: true, sid: "SM-train" };
     },
-    signFree: () => "token/Billet-avion.pdf",
+    signFree: () => "token/Billet-train.pdf",
   });
   assert.equal(sent.envoyes, 1);
-  assert.equal(bodies[0], "HXa9fc38ddec3ea9a24b6be20afa0bbd2d");
-  assert.equal(db.tables.crm_whatsapp_messages[0]?.template_key, "vol_depart_h24");
-  assert.equal(db.tables.crm_whatsapp_messages[0]?.media_path, "bookings/Billet_VN_Camille_Martin.pdf");
-  assert.doesNotMatch(String(db.tables.crm_whatsapp_messages[0]?.body), /Place : billet/);
-  assert.doesNotMatch(String(db.tables.crm_whatsapp_messages[0]?.template_key), /train_billet/);
+  assert.equal(sent.prevus, 1);
+  assert.match(sent.trains[0] || "", /6941/);
+  assert.equal(sentKinds.length, 1);
+  assert.match(sentKinds[0] || "", /6941/);
+  assert.equal(db.tables.crm_whatsapp_messages.length, 1);
+  assert.match(String(db.tables.crm_whatsapp_messages[0]?.dedupe_key), new RegExp(OUT));
+  assert.equal(db.tables.crm_whatsapp_messages[0]?.media_path, "bookings/billet.pdf");
+  assert.equal(
+    db.tables.crm_audit_events.some((row) => row.action === "whatsapp_billet_avion" || row.action === "whatsapp_billet_couvert"),
+    false
+  );
 });
 
-test("sans vol_depart_h24, un vol n’emprunte pas train_billet", async () => {
-  const db = world();
-  db.tables.crm_booking_items = [
-    {
-      id: OUT,
-      booking_id: BOOKING,
-      kind: "flight",
-      title: "Hô Chi Minh → Con Dao",
-      supplier: "Vietnam Airlines",
-      start_at: "2026-12-21 15:10:00+00",
-      visible_to_client: true,
-      lifecycle: "active",
-      details: { flight_number: "8087", from: "SGN", to: "VCS", departure_timezone: "Asia/Ho_Chi_Minh" },
-    },
-  ];
-  db.tables.crm_booking_documents = [
-    {
-      id: DOC,
-      booking_id: BOOKING,
-      booking_item_id: OUT,
-      kind: "billet",
-      file_name: "Billet_VN.pdf",
-      mime_type: "application/pdf",
-      storage_path: "bookings/Billet_VN.pdf",
-      visible_to_client: true,
-      extracted: null,
-    },
-  ];
-  const sent = await runRailTickets(db as unknown as SupabaseClient, {
-    now: new Date("2026-12-21T01:20:00.000Z"),
-    readText: async () => "",
-    resolveTrainSid: async () => "HXtrainbillet",
-    resolveVoyageSid: async () => "HXbilletvoyage",
-    resolveFlightH24Sid: async () => null,
-    resolveTrainH24Sid: async () => null,
-    sendTemplate: async () => {
-      throw new Error("train_billet ne doit pas partir pour un vol");
-    },
-    signFree: () => "token/Billet-avion.pdf",
-  });
-  assert.equal(sent.envoyes, 0);
-  assert.equal(sent.sans_modele, 1);
-  assert.equal(db.tables.crm_whatsapp_messages[0]?.template_key, "vol_depart_h24");
-});
-
-test("VB 6398 : le billet H-24 ne repart pas si la carte d’embarquement est déjà partie", async () => {
+test("VB 6398 : à H-24 le reçu de billet d’avion ne part pas, même sans carte d’embarquement", async () => {
   const db = world();
   db.tables.crm_booking_items = [
     {
@@ -478,29 +426,40 @@ test("VB 6398 : le billet H-24 ne repart pas si la carte d’embarquement est d�
       extracted: null,
     },
   ];
-  db.tables.crm_whatsapp_messages = [
-    {
-      id: "pass-sent",
-      booking_id: BOOKING,
-      status: "read",
-      template_key: "carte_embarquement",
-      body: "Votre carte d’embarquement pour le vol VB 6398",
-      payload: { document_id: "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbb2" },
-    },
-  ];
   const sent = await runRailTickets(db as unknown as SupabaseClient, {
     now: new Date("2026-12-21T20:59:00.000Z"),
     readText: async () => "",
     resolveTrainSid: async () => "HXtrainbillet",
     resolveVoyageSid: async () => "HXbilletvoyage",
-    resolveFlightH24Sid: async () => "HXa9fc38ddec3ea9a24b6be20afa0bbd2d",
     resolveTrainH24Sid: async () => null,
     sendTemplate: async () => {
-      throw new Error("le billet ne doit pas repartir");
+      throw new Error("le reçu de billet d’avion ne doit pas partir");
     },
     signFree: () => "token/Billet-avion.pdf",
   });
   assert.equal(sent.envoyes, 0);
-  assert.equal(sent.deja > 0, true);
-  assert.equal(db.tables.crm_audit_events.some((row) => row.action === "whatsapp_billet_couvert"), true);
+  assert.equal(sent.prevus, 0);
+  assert.equal(db.tables.crm_whatsapp_messages.length, 0);
 });
+
+test("un train part avec train_depart_h24 dès que le modèle est approuvé", async () => {
+  const db = world();
+  const sent = await runRailTickets(db as unknown as SupabaseClient, {
+    now: winter,
+    readText: async () => TICKET,
+    resolveTrainSid: async () => "HXtrainbillet",
+    resolveVoyageSid: async () => "HXbilletvoyage",
+    resolveTrainH24Sid: async () => "HX80aba1cf3f1eebbcd17317a9d5ff25cc",
+    sendTemplate: async (input) => {
+      assert.equal(input.contentSid, "HX80aba1cf3f1eebbcd17317a9d5ff25cc");
+      assert.match(String(input.variables?.["2"] || ""), /6941/);
+      assert.match(String(input.variables?.["8"] || ""), /\.pdf$/);
+      return { ok: true, sid: "SM-h24" };
+    },
+    signFree: () => "token/Billet-train.pdf",
+  });
+  assert.equal(sent.envoyes, 1);
+  assert.equal(db.tables.crm_whatsapp_messages[0]?.template_key, "train_depart_h24");
+  assert.doesNotMatch(String(db.tables.crm_whatsapp_messages[0]?.body), /Place : billet/);
+});
+

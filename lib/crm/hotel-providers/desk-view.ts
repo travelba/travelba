@@ -1,3 +1,4 @@
+import { agencyProfilesForChoice, type AgencyPaymentTiming, type AgencyTravelPurpose } from "@/lib/crm/expedia/desk";
 import { formatMoney } from "@/lib/crm/money";
 import type { ProviderId } from "./types";
 
@@ -21,9 +22,10 @@ const METHOD_LABEL: Record<string, string> = {
   import: "Import",
 };
 
-/** Badge quand le lien est encore à valider. */
-export function reviewBadge(lien: string) {
-  return lien === "propose" ? "Rapprochement à valider" : null;
+/** L’écran de recherche n’affiche plus de badge de revue : les liens douteux restent séparés. */
+export function reviewBadge(lien?: string | null) {
+  void lien;
+  return null;
 }
 
 export function providerLabel(provider: string) {
@@ -118,6 +120,10 @@ export type SearchFormDraft = {
   rooms: SearchRoomDraft[];
   lat: string;
   lng: string;
+  purpose?: AgencyTravelPurpose;
+  payment?: AgencyPaymentTiming;
+  /** Ajoute les tarifs package à la recherche. Ce n’est pas l’engagement de réservation. */
+  includePackage?: boolean;
 };
 
 /** Corps envoyé à la route agence. Les messages sont ceux de la recherche. */
@@ -150,6 +156,11 @@ export function searchRequestFromForm(form: SearchFormDraft): { ok: true; body: 
       rooms,
       coords,
       currency: "EUR",
+      expediaProfiles: agencyProfilesForChoice({
+        purpose: form.purpose === "business" ? "business" : "leisure",
+        payment: form.payment === "prepaid" ? "prepaid" : "hotel",
+        includePackage: Boolean(form.includePackage),
+      }),
     },
   };
 }

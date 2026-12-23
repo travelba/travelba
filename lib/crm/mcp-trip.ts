@@ -55,6 +55,7 @@ import { countsAsCarnetCard, isActiveItem, isLedgerExpenseKind, type CrmBooking,
 import { createServiceClient } from "@/lib/supabase/admin";
 import { MCP_BOOKING_COLUMNS, MCP_ITEM_COLUMNS } from "@/lib/crm/mcp-columns";
 import { McpWriteError } from "@/lib/crm/mcp-write";
+import { applyMcpFlightBaggage, flightBaggageView } from "@/lib/crm/flight-baggage";
 import { applyStayCommit, planDeletedCardDocuments } from "@/lib/crm/stay-commit";
 import { recordStepJournals } from "@/lib/crm/step-journal";
 
@@ -658,6 +659,26 @@ function flightClocks(item: Record<string, unknown>) {
   };
 }
 
+function flightBaggageReply(item: Record<string, unknown>) {
+  const details = item.details && typeof item.details === "object" ? (item.details as Record<string, unknown>) : {};
+  const view = flightBaggageView(details);
+  if (!view) return {};
+  return {
+    bagages: view.resume,
+    ...(view.passagers.length
+      ? { bagages_passagers: view.passagers.map((person) => ({ nom: person.nom, bagages: person.ligne })) }
+      : {}),
+  };
+}
+
+function applyFlightBaggageInput(details: Record<string, unknown>, input: Record<string, unknown>) {
+  try {
+    return applyMcpFlightBaggage(details, input);
+  } catch (error) {
+    throw new McpWriteError(error instanceof Error ? error.message : "Bagages invalides.");
+  }
+}
+
 function cardReply(item: Record<string, unknown>, booking: CrmBooking, price: PricePlan, warning: string | null) {
   const tickets = price.ticketCount && price.ticketCount > 0 ? price.ticketCount : null;
   const groupTotal = price.amountIsTotal === true;
@@ -672,7 +693,7 @@ function cardReply(item: Record<string, unknown>, booking: CrmBooking, price: Pr
     prix_document: price.documentAmount,
     devise: price.devise,
     devise_dossier: booking.currency || "EUR",
-    ...(item.kind === "flight" ? { ...flightClocks(item), ...flightIdentity(item) } : {}),
+    ...(item.kind === "flight" ? { ...flightClocks(item), ...flightIdentity(item), ...flightBaggageReply(item) } : {}),
     visible: item.visible_to_client === true,
     notifie: false,
     ...(warning ? { avertissement: warning } : {}),
@@ -1070,6 +1091,7 @@ export async function addVol(input: Record<string, unknown>, admin?: Admin) {
   if (input.avec_prix === true && !selling) throw new McpWriteError("Indiquez le prix de vente.");
   if (input.sans_prix === true && selling) throw new McpWriteError("Sans prix ne porte pas de montant.");
   body.details = withCardPriceMode(body.details as Record<string, unknown>, selling && input.sans_prix !== true ? "avec" : "sans");
+  body.details = applyFlightBaggageInput(body.details as Record<string, unknown>, input);
   const saved = await addStaffBookingCard(db, booking.id, body);
   if ("error" in saved) throw new McpWriteError(saved.error);
   return cardReply(saved.item, booking, price, saved.ledgerWarning);
@@ -1258,6 +1280,9 @@ export async function updateVol(input: Record<string, unknown>, admin?: Admin) {
   }
 
   stampFlightZones(details);
+  const withBags = applyFlightBaggageInput({ ...details }, input);
+  for (const key of Object.keys(details)) delete details[key];
+  Object.assign(details, withBags);
   clearPrintedIataDoubt(details);
   const routeFrom = detailText(details, "city_from");
   const routeTo = detailText(details, "city_to");

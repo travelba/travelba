@@ -34,7 +34,7 @@ export function HotelSupplierReview({ rows }: { rows: ProposedReviewRow[] }) {
   if (!rows.length) return <p className="mt-6 text-sm text-muted">Aucun rapprochement à valider.</p>;
 
   return (
-    <div className="mt-6 space-y-4">
+    <div className="space-y-4">
       {note ? <p className="text-sm text-[var(--admin-navy)]">{note}</p> : null}
       <ul className="space-y-4">
         {rows.map((row) => (

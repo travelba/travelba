@@ -151,6 +151,66 @@ test("Montrer au client révèle aussi les cartes masquées, en une écriture", 
   );
 });
 
+test("un séjour déjà visible, Confirmer révèle les cartes client_hidden et les pièces masquées", async () => {
+  const shown = booking({ visible_to_client: true, prices_visible: true });
+  const hiddenDocs = [
+    { id: "d1", booking_item_id: "i1", visible_to_client: true },
+    { id: "d2", booking_item_id: "i2", visible_to_client: false },
+    { id: "d3", booking_item_id: null, visible_to_client: false },
+  ];
+  const { client, writes } = fakeSupabase({
+    booking: { ...shown },
+    items: cards.map((row) => ({
+      ...row,
+      title: row.title || "Étape",
+      visible_to_client: row.id === "i1",
+    })),
+    documents: hiddenDocs,
+  });
+  await setCarnetPublished(client, "b1", true, { includeKeptHidden: true, revealDocuments: true });
+  const revealItems = writes.find((w) => w.table === "crm_booking_items" && w.op === "upsert");
+  const patches = revealItems?.payload as {
+    id: string;
+    visible_to_client: boolean;
+    details: Record<string, unknown>;
+  }[];
+  assert.deepEqual(
+    patches.map((row) => row.id),
+    ["i1", "i2"]
+  );
+  assert.equal("client_hidden" in (patches.find((row) => row.id === "i2")?.details || {}), false);
+  const revealDocs = writes.find((w) => w.table === "crm_booking_documents" && w.op === "update");
+  assert.deepEqual(revealDocs?.filters[0], { method: "in", args: ["id", ["d1", "d2", "d3"]] });
+});
+
+test("un séjour déjà visible sans reveal_pending ne rouvre ni carte client_hidden ni pièce masquée", async () => {
+  const shown = booking({ visible_to_client: true, prices_visible: true });
+  const { client, writes } = fakeSupabase({
+    booking: { ...shown },
+    items: cards.map((row) => ({
+      ...row,
+      title: row.title || "Étape",
+      visible_to_client: row.id === "i1",
+    })),
+    documents: [
+      { id: "d1", booking_item_id: "i1", visible_to_client: true },
+      { id: "d2", booking_item_id: "i2", visible_to_client: false },
+      { id: "d3", booking_item_id: null, visible_to_client: false },
+    ],
+  });
+  await setCarnetPublished(client, "b1", true, { includeKeptHidden: false, revealDocuments: false });
+  const revealItems = writes.find((w) => w.table === "crm_booking_items" && w.op === "update");
+  assert.deepEqual(revealItems?.filters[0], { method: "in", args: ["id", ["i1"]] });
+  assert.equal(
+    writes.some((w) => w.table === "crm_booking_items" && w.op === "upsert"),
+    false
+  );
+  assert.equal(
+    writes.some((w) => w.table === "crm_booking_documents"),
+    false
+  );
+});
+
 test("cacher le carnet masque aussi les prix ; montrer suit l’option", async () => {
   const shown = booking({ visible_to_client: true });
   const hide = fakeSupabase({ booking: { ...shown }, items: cards, documents });

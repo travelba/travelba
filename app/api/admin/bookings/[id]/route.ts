@@ -27,7 +27,7 @@ import {
   remindMissingPieces,
   safeConcierge,
 } from "@/lib/crm/concierge-send";
-import { revealKeptHiddenOnShow, stayJustShown } from "@/lib/crm/piece-publish";
+import { carnetPublishReveal, revealPendingOnPublish, stayJustShown } from "@/lib/crm/piece-publish";
 import { clientDossierRevalidations } from "@/lib/crm/client-stay-paths";
 import { countsAsCarnetCard, type BookingStatus, type CrmBooking, type CrmCustomer } from "@/lib/crm/types";
 
@@ -225,14 +225,19 @@ export async function PATCH(request: Request, ctx: Ctx) {
         if (!before.error) beforeCards = (before.data || []) as typeof beforeCards;
       }
       const announced = justShown ? await stayAlreadyAnnounced(auth.supabase, id) : false;
+      const reveal = carnetPublishReveal({
+        justShown,
+        alreadyAnnounced: announced,
+        revealPending: revealPendingOnPublish(body),
+      });
       await setCarnetPublished(auth.supabase, id, Boolean(body.visible_to_client), {
-        includeKeptHidden: revealKeptHiddenOnShow(justShown, announced),
-        revealDocuments: justShown,
+        includeKeptHidden: reveal.includeKeptHidden,
+        revealDocuments: reveal.revealDocuments,
       });
       if (beforeCards.length) {
-        const reveal = new Set(publishRevealIds(beforeCards));
+        const shown = new Set(publishRevealIds(beforeCards, { includeKeptHidden: reveal.includeKeptHidden }));
         const additions = beforeCards
-          .filter((row) => reveal.has(row.id) && row.visible_to_client !== true && countsAsCarnetCard(row.kind))
+          .filter((row) => shown.has(row.id) && row.visible_to_client !== true && countsAsCarnetCard(row.kind))
           .map((row) => ({ id: row.id, kind: row.kind }));
         await noteCarnetAdditions(auth.supabase, id, additions);
       }

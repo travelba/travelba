@@ -2,6 +2,8 @@ import { formatDateTimeFr } from "@/lib/crm/dates";
 import type { HotelRoomOccupancy } from "@/lib/crm/hotel-search";
 import { rateFromExpediaNormalized } from "@/lib/crm/hotel-providers/rates";
 import type { ExpediaProfileId } from "./profiles";
+import { sanitizeExpediaOccupancy } from "./occupancy";
+import { expediaBedTokens, expediaDeskCore } from "./quote";
 import { EXPEDIA_TAX_LEGAL_FR } from "./legal";
 import { decimalStringToCents, sumCents } from "./money";
 import type { ExpediaPropertyContent } from "./content-parse";
@@ -272,6 +274,7 @@ function rateFromPriced(input: {
   propertyId: string;
   content: ExpediaPropertyContent;
   picked: PricedRate;
+  rooms: HotelRoomOccupancy[];
   profileId?: ExpediaProfileId | null;
   rateType?: string | null;
 }): NormalizedRate {
@@ -282,9 +285,19 @@ function rateFromPriced(input: {
   const payNow = merchant === "property" ? 0 : picked.price.cents;
   const payLater = merchant === "property" ? picked.price.cents + (due || 0) : due || 0;
   const rateId = typeof picked.rate.id === "string" ? picked.rate.id : "";
-  const priceCheck = priceCheckHref(picked.rate);
+  const beds = expediaBedTokens(picked.rate, picked.roomName);
+  const priceCheck = beds.find((bed) => bed.priceCheck)?.priceCheck || priceCheckHref(picked.rate);
   const kind = expediaRateKind(picked.rate);
   const rateType = kind ?? input.rateType ?? null;
+  const core = expediaDeskCore({
+    rate: picked.rate,
+    rooms: input.rooms,
+    profileId: input.profileId,
+    content: input.content,
+    cancellation: picked.cancellation.text,
+    refundable: picked.cancellation.refundable,
+    merchant,
+  });
   const draft: NormalizedRate = {
     provider: "expedia",
     canonicalId: null,
@@ -295,6 +308,7 @@ function rateFromPriced(input: {
       rateId,
       profileId: input.profileId ?? null,
       priceCheck,
+      bedGroups: beds,
     },
     roomName: picked.roomName,
     board: { code: "RO", label: "Sans repas" },
@@ -339,6 +353,13 @@ function rateFromPriced(input: {
     },
     perks: [],
     legalLines: content.checkInText ? [EXPEDIA_TAX_LEGAL_FR, content.checkInText] : [EXPEDIA_TAX_LEGAL_FR],
+    expedia: core
+      ? {
+          ...core,
+          beds: beds.map((bed) => ({ id: bed.id, description: bed.description, hold: null })),
+          occupancy: sanitizeExpediaOccupancy(input.rooms) ?? undefined,
+        }
+      : null,
     expiresAt: new Date(Date.now() + 15 * 60 * 1000).toISOString(),
   };
   return rateFromExpediaNormalized(draft, {
@@ -363,7 +384,7 @@ export function normalizeExpediaRates(input: {
   if (!property || !propertyId || !input.content || !name) return [];
   const content = { ...input.content, name };
   return listPricedRates(property, input.rooms, input.now || new Date()).map((picked) =>
-    rateFromPriced({ propertyId, content, picked, profileId: input.profileId, rateType: input.rateType })
+    rateFromPriced({ propertyId, content, picked, rooms: input.rooms, profileId: input.profileId, rateType: input.rateType })
   );
 }
 
@@ -385,6 +406,7 @@ export function normalizeExpediaProperty(input: {
     propertyId,
     content: { ...input.content, name },
     picked,
+    rooms: input.rooms,
     profileId: input.profileId,
     rateType: input.rateType,
   });

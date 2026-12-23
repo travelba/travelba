@@ -6,7 +6,7 @@ import { fileURLToPath } from "node:url";
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { setCarnetPublished } from "./bookings";
 import { deliverQueuedConcierge, PIECE_QUEUE_ABANDON, queuePublishedPieces } from "./concierge-send";
-import { revealKeptHiddenOnShow, stayJustShown } from "./piece-publish";
+import { carnetPublishReveal, revealKeptHiddenOnShow, revealPendingOnPublish, stayJustShown } from "./piece-publish";
 
 const root = join(dirname(fileURLToPath(import.meta.url)), "../..");
 const BOOKING = "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb";
@@ -157,9 +157,30 @@ test("enregistrer le titre d’un dossier déjà visible n’enfile aucune pièc
   assert.equal(revealKeptHiddenOnShow(true, false), true);
   assert.equal(revealKeptHiddenOnShow(true, true), false);
   assert.equal(revealKeptHiddenOnShow(false, false), false);
+  assert.equal(revealPendingOnPublish({ visible_to_client: true, reveal_pending: true }), true);
+  assert.equal(revealPendingOnPublish({ visible_to_client: true }), false);
+  assert.equal(revealPendingOnPublish({ visible_to_client: true, reveal_pending: false }), false);
+  assert.equal(revealPendingOnPublish({ reveal_pending: true }), false);
+  assert.deepEqual(carnetPublishReveal({ justShown: false, alreadyAnnounced: true, revealPending: true }), {
+    includeKeptHidden: true,
+    revealDocuments: true,
+  });
+  assert.deepEqual(carnetPublishReveal({ justShown: false, alreadyAnnounced: false, revealPending: false }), {
+    includeKeptHidden: false,
+    revealDocuments: false,
+  });
+  assert.deepEqual(carnetPublishReveal({ justShown: true, alreadyAnnounced: false, revealPending: false }), {
+    includeKeptHidden: true,
+    revealDocuments: true,
+  });
+  assert.deepEqual(carnetPublishReveal({ justShown: true, alreadyAnnounced: true, revealPending: false }), {
+    includeKeptHidden: false,
+    revealDocuments: true,
+  });
   const src = readFileSync(join(root, "app/api/admin/bookings/[id]/route.ts"), "utf8");
   assert.match(src, /stayJustShown\(prev\.visible_to_client, body\)/);
-  assert.match(src, /revealDocuments: justShown/);
+  assert.match(src, /revealPendingOnPublish\(body\)/);
+  assert.match(src, /revealDocuments: reveal\.revealDocuments/);
   assert.match(src, /\.eq\("visible_to_client", true\)/);
   assert.doesNotMatch(src, /eq\("visible_to_client", false\)/);
   assert.doesNotMatch(src, /revealedPieces/);

@@ -5,6 +5,7 @@ import { createPortal } from "react-dom";
 import { TrainRequestButton } from "@/components/admin/TrainRequestButton";
 import { BusyBar } from "@/components/crm/BusyBar";
 import { DateFrInput, Field, MoneyInput, fieldControlClass } from "@/components/crm/fields";
+import { FlightBaggageFields } from "@/components/crm/FlightBaggageFields";
 import { adminAction } from "@/lib/crm/admin-action";
 import { serviceRequestPrefill } from "@/lib/crm/service-request";
 import {
@@ -569,6 +570,12 @@ function StepForm({
             <Field label="Classe">
               <input value={String(details.cabin || "")} onChange={(event) => setDetail("cabin", event.target.value)} className={fieldControlClass} />
             </Field>
+            {step.kind === "flight" ? (
+              <FlightBaggageFields
+                details={details}
+                onChange={(next) => onChange({ ...step, details: next })}
+              />
+            ) : null}
             <Field label={step.kind === "flight" ? "PNR" : "Référence"}>
               <input value={step.confirmation_ref} onChange={(event) => onChange({ ...step, confirmation_ref: event.target.value })} className={fieldControlClass} />
             </Field>

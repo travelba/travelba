@@ -164,6 +164,12 @@ export async function flushDeferredWhatsapp(admin: SupabaseClient, now = new Dat
     });
     if (result.ok || result.reason === "duplicate") {
       await admin.from("crm_whatsapp_deferred").update({ status: "sent" }).eq("id", row.id);
+      if (result.ok && row.dedupe_key) {
+        await admin
+          .from("crm_whatsapp_messages")
+          .update({ status: "sent", twilio_sid: result.sid })
+          .eq("dedupe_key", row.dedupe_key);
+      }
       envoyes += 1;
     } else if (result.reason !== "deferred") {
       await admin.from("crm_whatsapp_deferred").update({ status: "failed" }).eq("id", row.id);

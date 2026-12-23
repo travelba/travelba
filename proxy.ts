@@ -83,6 +83,10 @@ export default async function proxy(request: NextRequest) {
 
 async function route(request: NextRequest) {
   const path = request.nextUrl.pathname;
+  // La banque peut renvoyer le navigateur en POST. On ne lit pas le corps : le statut se relit chez RateHawk.
+  if (path === "/admin/hotels/recherche/retour-3ds" && request.method === "POST") {
+    return NextResponse.redirect(request.nextUrl, 303);
+  }
   // Avant updateSession : ce retour Google ne doit ni relire ni rafraîchir la session client.
   if (path === "/auth/callback") {
     const nativeStaff = nativeStaffGoogleCallbackTarget(

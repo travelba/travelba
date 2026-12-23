@@ -32,6 +32,7 @@ import {
   itemPriceLabel,
   nextFlightPass,
   nextTimelineFlight,
+  clientShowDocs,
   clientShowList,
   pendingPublishCards,
   publishRevealIds,
@@ -609,6 +610,33 @@ describe("carnet", () => {
       clientShowList(batch, true).map((row) => row.id),
       ["importe", "choisi"]
     );
+    const pendingDocs = [
+      { id: "piece-hotel", booking_item_id: "importe", visible_to_client: false },
+      { id: "piece-vol", booking_item_id: "choisi", visible_to_client: false },
+      { id: "piece-deja", booking_item_id: "deja", visible_to_client: true },
+      { id: "piece-retire", booking_item_id: "retire", visible_to_client: false },
+      { id: "piece-dossier", booking_item_id: null, visible_to_client: false },
+    ];
+    assert.deepEqual(
+      clientShowDocs(pendingDocs, batch, true).map((doc) => doc.id),
+      ["piece-hotel", "piece-vol", "piece-dossier"]
+    );
+    assert.equal(
+      clientShowList(batch, true).length + clientShowDocs(pendingDocs, batch, true).length,
+      5
+    );
+    const shownBatch = batch.map((row) =>
+      row.id === "importe" || row.id === "choisi"
+        ? { ...row, visible_to_client: true, details: detailsForCardVisibility(row.details, true) }
+        : row
+    );
+    const shownDocs = pendingDocs.map((doc) =>
+      doc.id === "piece-hotel" || doc.id === "piece-vol" || doc.id === "piece-dossier"
+        ? { ...doc, visible_to_client: true }
+        : doc
+    );
+    assert.deepEqual(clientShowList(shownBatch, true).map((row) => row.id), []);
+    assert.deepEqual(clientShowDocs(shownDocs, shownBatch, true).map((doc) => doc.id), []);
     assert.equal(showClientCardCountCopy(0), "");
     assert.equal(showClientCardCountCopy(1), "1 carte va devenir visible.");
     assert.equal(showClientCardCountCopy(3), "3 cartes vont devenir visibles.");

@@ -720,6 +720,30 @@ export function clientShowList<T extends RevealRow>(rows: T[], stayVisible: bool
   return rows.filter((row) => ids.has(row.id) && (!stayVisible || row.visible_to_client !== true));
 }
 
+export type RevealDoc = {
+  id: string;
+  booking_item_id?: string | null;
+  visible_to_client?: boolean | null;
+};
+
+/**
+ * Pièces listées dans la confirmation de « Montrer au client ».
+ * Séjour déjà montré : seulement celles encore masquées, rattachées au dossier
+ * ou à une carte que le client verra (`includeKeptHidden`).
+ */
+export function clientShowDocs<T extends RevealDoc>(
+  documents: T[],
+  items: RevealRow[],
+  stayVisible: boolean
+) {
+  const revealIds = new Set(publishRevealIds(items, { includeKeptHidden: true }));
+  return documents.filter((doc) => {
+    if (stayVisible && doc.visible_to_client) return false;
+    if (!doc.booking_item_id) return true;
+    return revealIds.has(doc.booking_item_id);
+  });
+}
+
 /** Phrase de confirmation. Vide s’il n’y a aucune carte nouvelle. */
 export function showClientCardCountCopy(count: number) {
   if (count < 1) return "";

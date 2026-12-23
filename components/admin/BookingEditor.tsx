@@ -66,6 +66,7 @@ import { chargeableTicketingFee } from "@/lib/crm/ticketing-fee";
 import { passengersFromDetails, peopleNotOnStay } from "@/lib/crm/document-passengers";
 import {
   canConfirmCarnetPublish,
+  clientShowDocs,
   clientShowList,
   publishConfirmHold,
   publishRevealIds,
@@ -1110,7 +1111,7 @@ export function BookingEditor({
     router.refresh();
   }
 
-  async function publishStay(visible: boolean, stepsJustSaved: boolean) {
+  async function publishStay(visible: boolean, stepsJustSaved: boolean, revealPending = false) {
     const payload = dirty ? metaPayload() : null;
     if (dirty && !payload) {
       noteStepError("Enregistrement impossible. Réessayez.");
@@ -1123,7 +1124,11 @@ export function BookingEditor({
       const res = await fetch(`/api/admin/bookings/${booking.id}`, {
         method: "PATCH",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ ...(payload || {}), visible_to_client: visible }),
+        body: JSON.stringify({
+          ...(payload || {}),
+          visible_to_client: visible,
+          ...(revealPending ? { reveal_pending: true } : {}),
+        }),
       });
       const json = (await res.json().catch(() => ({}))) as { error?: string };
       if (!res.ok) {
@@ -1160,7 +1165,7 @@ export function BookingEditor({
       setBusy("idle");
       return;
     }
-    await publishStay(visible, hadSteps);
+    await publishStay(visible, hadSteps, visible && Boolean(booking.visible_to_client));
   }
 
   async function saveAndShow() {
@@ -1332,11 +1337,7 @@ export function BookingEditor({
   const revealIds = new Set(publishRevealIds(items, { includeKeptHidden: true }));
   const revealItems = clientShowList(items, booking.visible_to_client);
   const becomingVisible = revealItems.filter((item) => item.visible_to_client !== true);
-  const revealDocs = documents.filter((doc) => {
-    if (booking.visible_to_client && doc.visible_to_client) return false;
-    if (!doc.booking_item_id) return true;
-    return revealIds.has(doc.booking_item_id);
-  });
+  const revealDocs = clientShowDocs(documents, items, booking.visible_to_client);
   const hiddenFromClient = items.filter(
     (item) => isActiveItem(item) && countsAsCarnetCard(item.kind) && !revealIds.has(item.id)
   );

@@ -1,35 +1,47 @@
 import "server-only";
 
 import { isValidIsoDate } from "@/lib/crm/dates";
-import { expediaSearchEnabled } from "@/lib/crm/expedia/config";
+import { agencyProfileIds } from "@/lib/crm/expedia/agency";
+import { attachAgencyBedHolds } from "@/lib/crm/expedia/agency-hold";
+import { expediaSearchEnabled, loadExpediaConfig } from "@/lib/crm/expedia/config";
+import type { AgencyExpediaProfileId, ExpediaDeskView } from "@/lib/crm/expedia/desk";
 import { searchPlace } from "@/lib/crm/expedia/places";
+import { ratehawkQueryForDestination, ratesInDestination, resolveAgencyDestination } from "./destination-place";
 import type { HotelRoomOccupancy } from "@/lib/crm/hotel-search";
 import { littleEmperorsConfigured } from "@/lib/crm/little-emperors";
 import { ratehawkSearchEnabled, ratehawkBookingEnabled, loadRatehawkConfig } from "@/lib/crm/ratehawk/config";
 import { completeQuery } from "@/lib/crm/ratehawk/search";
 import { resolveCanonical, type CanonicalMemory, type CanonicalRecord, type CatalogHotel, type SupplierLinkRecord } from "./canonical";
-import { applyHotelName, matchCanonicalByName } from "./hotel-name-search";
+import { applyHotelName, hotelNameMatchesAny, matchCanonicalByName } from "./hotel-name-search";
+import { scopeCanonicalMemory } from "./destination-scope";
 import { searchExpediaCatalog } from "./expedia-search";
-import { littleEmperorsRatesEnabled, searchLittleEmperorsRates } from "./little-emperors-provider";
+import { littleEmperorsRatesEnabled, loadLeCityHotelIds, searchLittleEmperorsRates } from "./little-emperors-provider";
+import { catalogHotelDuplicate } from "./internal-duplicate";
 import { chooseMatch, cityMatchKey, matchHotels, type MatchPlace } from "./matching";
 import { hotelCountryCode } from "./country";
-import { loadRatehawkCatalogFacts } from "./ratehawk-catalog";
+import { expandRatehawkHidsWithInternalDuplicates, loadRatehawkCatalogFacts, lookupRatehawkHotelsByName } from "./ratehawk-catalog";
+import { leAgencySearchReservation } from "@/lib/crm/little-emperors-agency";
 import { ratehawkReservationState, signRatehawkSearch } from "./ratehawk-reserve";
-import { searchRatehawkRates, type RatehawkAdapterQuery } from "./ratehawk-search";
+import { searchRatehawkRates, type RatehawkAdapterQuery, type RatehawkListedFact } from "./ratehawk-search";
 import { unifiedHotelSearchEnabled } from "./search-flag";
 import {
   DESTINATION_EXTRA_HOTEL_CAP,
   DESTINATION_EXTRA_RADIUS_M,
+  DESTINATION_HID_CHUNK,
   DESTINATION_LINKED_CAP,
+  DESTINATION_PAIRED_CAP,
   DESTINATION_RATE_CAP,
   LE_CITY_HOTEL_CAP,
   LE_CITY_RATE_CAP,
+  LE_CITY_SHORT_RESULT,
   RATEHAWK_DESTINATION_TIMEOUT_SECONDS,
   RATEHAWK_EXTRA_TIMEOUT_SECONDS,
+  canonicalStarsFromFacts,
+  chunkNumbers,
   dedupeRateRows,
   linkedNumericIds,
+  littleEmperorsCityPreferIds,
   mergeBoundedRates,
-  pairedLittleEmperorsIds,
 } from "./search-bounds";
 import { loadEcbBoard, parisDay } from "@/lib/crm/eur-fx";
 import { eurSortCents, ratesSortedApart, sortRatesByNet, type NetSortFx } from "./rates";
@@ -47,7 +59,7 @@ import {
 export { unifiedHotelSearchEnabled };
 
 /** Délai d’un fournisseur. Les autres ne l’attendent pas. */
-export const UNIFIED_PROVIDER_TIMEOUT_MS = 25_000;
+export const UNIFIED_PROVIDER_TIMEOUT_MS = 45_000;
 
 const PROVIDER_ORDER: ProviderId[] = ["little_emperors", "ratehawk", "expedia"];
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
@@ -67,6 +79,8 @@ export type UnifiedHotelSearchInput = {
   regionId?: number | null;
   hids?: number[];
   expediaPropertyIds?: string[];
+  /** Absent : les trois profils B2B. Une liste vide refuse les profils carte client. */
+  expediaProfiles?: AgencyExpediaProfileId[];
   leHotelIds?: number[];
   /** Le nom d’hôtel a trouvé des fiches : ne pas élargir à toute la ville. */
   restrictToIds?: boolean;
@@ -102,23 +116,30 @@ export type UnifiedRate = {
   commissionLabel: string | null;
   paymentMode: PaymentMode;
   rapidProfile: NormalizedRate["rapidProfile"];
+  /** Détail Expedia pour l’agence. Null hors Expedia. */
+  expedia?: ExpediaDeskView | null;
   /** Jeton de recherche RateHawk, quand la réservation est ouverte et le tarif est en euros. */
   jeton?: string | null;
   reservable?: boolean;
   reservationMotif?: string | null;
+  /** Statut du lien fournisseur. Seul `confirmed` regroupe. */
+  linkStatus?: "confirmed" | "proposed" | null;
+  aVerifier?: boolean;
 };
 
 export type UnifiedHotel = {
   canonical: CanonicalRecord;
+  /** Nom affiché et noms des fiches fusionnées, pour le filtre par nom. */
+  names?: string[];
   /** Fournisseurs qui ont au moins un tarif sur cette fiche. */
   providers: ProviderId[];
   rates: UnifiedRate[];
   /**
    * confirme : fiche canonique, tarifs regroupés.
-   * propose : lien à valider, l’hôtel reste seul.
-   * aucun : pas de candidat, ou lien rejeté.
+   * aucun : pas de candidat, lien proposed, ou lien rejeté.
    */
   lien: "confirme" | "propose" | "aucun";
+  aVerifier: boolean;
 };
 
 export type UnifiedSearchResult = {
@@ -152,7 +173,26 @@ export type UnifiedSearchDeps = {
   memory?: CanonicalMemory;
   timeoutMs?: number;
   persist?: (links: SupplierLinkRecord[]) => Promise<void>;
+  /** Catalogue RateHawk par nom, quand aucune fiche canonique n’est rapprochée. */
+  lookupRatehawkByName?: (
+    hotelName: string,
+    scope: { city?: string; coords?: { lat: number; lng: number } | null }
+  ) => Promise<number[]>;
+  /** Doublons internes RateHawk des hid déjà retenus par nom. Lecture seule. */
+  expandRatehawkDuplicates?: (hids: number[]) => Promise<number[]>;
 };
+
+/** Hid RateHawk reliés aux fiches de la destination, quelle que soit la graphie. */
+export function destinationLinkedHids(
+  memory: CanonicalMemory,
+  scope: { city?: string; destination?: string; coords?: { lat: number; lng: number } | null }
+) {
+  const scoped = scopeCanonicalMemory(memory, {
+    city: scope.city || scope.destination || "",
+    coords: scope.coords,
+  });
+  return linkedNumericIds(scoped.links, "ratehawk", DESTINATION_LINKED_CAP, scoped.canonicals);
+}
 
 /** Un lien ne s’écrit que vers une fiche déjà en base (identifiant uuid). */
 export function supplierLinkCanBeStored(link: SupplierLinkRecord) {
@@ -232,6 +272,9 @@ export function parseUnifiedHotelSearch(input: unknown): { ok: true; query: Unif
   if (coords === undefined) return { ok: false, message: "Les coordonnées sont illisibles." };
   const currency = typeof body.currency === "string" && /^[A-Za-z]{3}$/.test(body.currency.trim()) ? body.currency.trim().toUpperCase() : "EUR";
   const city = typeof body.city === "string" ? clip(body.city, 80) : "";
+  const expediaProfiles = Array.isArray(body.expediaProfiles)
+    ? agencyProfileIds(body.expediaProfiles.filter((item): item is string => typeof item === "string"))
+    : undefined;
   return {
     ok: true,
     query: {
@@ -243,6 +286,7 @@ export function parseUnifiedHotelSearch(input: unknown): { ok: true; query: Unif
       currency,
       city,
       coords,
+      expediaProfiles,
     },
   };
 }
@@ -256,6 +300,13 @@ export function fillSearchCoords(query: UnifiedHotelSearchInput): {
   source: "saisies" | "catalogue" | "absentes";
 } {
   if (query.coords) return { query, source: "saisies" };
+  const agency = resolveAgencyDestination(query.destination || query.city || "", query.city || "");
+  if (agency) {
+    return {
+      query: { ...query, coords: agency.coords, city: query.city || agency.city },
+      source: "catalogue",
+    };
+  }
   const typed = searchPlace(query.destination || query.city || "", query.city || "");
   const place = typed.coords ? typed : searchPlace(query.hotelName || "", "");
   if (!place.coords) return { query, source: "absentes" };
@@ -370,7 +421,8 @@ function commissionLabelOf(rate: NormalizedRate) {
 export function toUnifiedRate(
   rate: NormalizedRate,
   fx?: NetSortFx | null,
-  reservation?: { jeton: string | null; reservable: boolean; motif: string | null }
+  reservation?: { jeton: string | null; reservable: boolean; motif: string | null },
+  link?: { status: "confirmed" | "proposed" | null }
 ): UnifiedRate {
   const code = (rate.currency || "EUR").trim().toUpperCase() || "EUR";
   const eur = code === "EUR" ? null : eurSortCents(rate.netCents, code, fx);
@@ -392,9 +444,12 @@ export function toUnifiedRate(
     commissionLabel: commissionLabelOf(rate),
     paymentMode: rate.paymentMode,
     rapidProfile: rate.rapidProfile,
+    expedia: rate.expedia ?? null,
     jeton: reservation?.jeton ?? null,
     reservable: reservation?.reservable ?? false,
     reservationMotif: reservation?.motif ?? null,
+    linkStatus: link?.status === "confirmed" ? "confirmed" : null,
+    aVerifier: false,
   };
 }
 
@@ -402,13 +457,171 @@ type Group = {
   canonical: CanonicalRecord;
   rates: NormalizedRate[];
   lien: UnifiedHotel["lien"];
+  hotels: CatalogHotel[];
+  /** Lien proposed ou rejected : la fiche reste séparée. */
+  locked: boolean;
 };
+
+function mergeLien(current: UnifiedHotel["lien"], incoming: UnifiedHotel["lien"]): UnifiedHotel["lien"] {
+  if (current === "confirme" || incoming === "confirme") return "confirme";
+  return incoming;
+}
+
+function storedCanonicalId(id: string) {
+  return UUID.test(id);
+}
+
+function canonicalCompleteness(row: CanonicalRecord) {
+  return (row.address ? 1 : 0) + (row.stars != null ? 1 : 0) + (row.latitude != null && row.longitude != null ? 1 : 0);
+}
+
+function enrichCanonical(base: CanonicalRecord, extra: CanonicalRecord): CanonicalRecord {
+  return {
+    ...base,
+    countryCode: base.countryCode || extra.countryCode,
+    address: base.address || extra.address,
+    latitude: base.latitude ?? extra.latitude,
+    longitude: base.longitude ?? extra.longitude,
+    stars: base.stars ?? extra.stars,
+  };
+}
+
+function preferCanonical(left: CanonicalRecord, right: CanonicalRecord) {
+  const leftStored = storedCanonicalId(left.id);
+  const rightStored = storedCanonicalId(right.id);
+  if (leftStored && !rightStored) return enrichCanonical(left, right);
+  if (rightStored && !leftStored) return enrichCanonical(right, left);
+  if (canonicalCompleteness(right) > canonicalCompleteness(left)) return enrichCanonical(right, left);
+  return enrichCanonical(left, right);
+}
+
+function locatedHotel(group: Group, hotel: CatalogHotel): CatalogHotel {
+  return {
+    ...hotel,
+    city: hotel.city || group.canonical.city,
+    address: hotel.address || group.canonical.address,
+    latitude: hotel.latitude ?? group.canonical.latitude,
+    longitude: hotel.longitude ?? group.canonical.longitude,
+  };
+}
+
+function canJoinCanonical(group: Group | undefined, hotel: CatalogHotel) {
+  if (!group) return true;
+  const same = group.hotels.filter((row) => row.supplier === hotel.supplier);
+  if (!same.length) return true;
+  if (same.some((row) => row.id === hotel.id)) return true;
+  const incoming = locatedHotel(group, hotel);
+  return same.some((row) => catalogHotelDuplicate(locatedHotel(group, row), incoming));
+}
+
+function groupsAreInternalDuplicates(left: Group, right: Group) {
+  if (left.locked || right.locked) return false;
+  if (
+    storedCanonicalId(left.canonical.id) &&
+    storedCanonicalId(right.canonical.id) &&
+    left.canonical.id !== right.canonical.id
+  ) {
+    return false;
+  }
+  for (const hotel of left.hotels) {
+    for (const other of right.hotels) {
+      if (
+        hotel.supplier === other.supplier &&
+        catalogHotelDuplicate(locatedHotel(left, hotel), locatedHotel(right, other))
+      ) {
+        return true;
+      }
+    }
+  }
+  return false;
+}
+
+function mergeGroupPair(left: Group, right: Group): Group {
+  return {
+    canonical: preferCanonical(left.canonical, right.canonical),
+    rates: [...left.rates, ...right.rates],
+    lien: mergeLien(left.lien, right.lien),
+    hotels: [...left.hotels, ...right.hotels],
+    locked: false,
+  };
+}
+
+/** Fusion en mémoire des doublons internes. Aucune écriture de lien. */
+function mergeInternalDuplicateGroups(groups: Map<string, Group>) {
+  let merged = true;
+  while (merged) {
+    merged = false;
+    const entries = [...groups.entries()];
+    outer: for (let i = 0; i < entries.length; i += 1) {
+      for (let j = i + 1; j < entries.length; j += 1) {
+        const left = entries[i];
+        const right = entries[j];
+        if (!left || !right) continue;
+        if (!groupsAreInternalDuplicates(left[1], right[1])) continue;
+        const next = mergeGroupPair(left[1], right[1]);
+        const keepKey = storedCanonicalId(left[1].canonical.id)
+          ? left[0]
+          : storedCanonicalId(right[1].canonical.id)
+            ? right[0]
+            : canonicalCompleteness(right[1].canonical) > canonicalCompleteness(left[1].canonical)
+              ? right[0]
+              : left[0];
+        const dropKey = keepKey === left[0] ? right[0] : left[0];
+        groups.set(keepKey, next);
+        groups.delete(dropKey);
+        merged = true;
+        break outer;
+      }
+    }
+  }
+}
+
+/**
+ * Garde les tarifs des identifiants demandés.
+ * En recherche par nom, un fournisseur sans identifiant ne ramène pas la ville.
+ */
+export function ratesRestrictedToIds(rates: NormalizedRate[], input: UnifiedHotelSearchInput) {
+  if (!input.restrictToIds) return rates;
+  const le = new Set((input.leHotelIds || []).filter((id) => Number.isInteger(id) && id > 0).map(String));
+  const rh = new Set((input.hids || []).filter((id) => Number.isInteger(id) && id > 0).map(String));
+  const expedia = new Set((input.expediaPropertyIds || []).map((id) => id.trim()).filter(Boolean));
+  return rates.filter((rate) => {
+    if (rate.provider === "little_emperors") return le.has(rate.providerHotelId);
+    if (rate.provider === "ratehawk") return rh.has(rate.providerHotelId);
+    if (rate.provider === "expedia") return expedia.has(rate.providerHotelId);
+    return false;
+  });
+}
+
+/**
+ * Fiches finales : jamais un hôtel sans tarif.
+ * Un nom d’hôtel, dès qu’un résultat correspond, écarte les voisins de la destination.
+ */
+export function presentUnifiedHotels(
+  hotels: UnifiedHotel[],
+  query: Pick<UnifiedHotelSearchInput, "hotelName" | "city" | "destination" | "coords" | "restrictToIds">,
+  canonicals: CanonicalRecord[] = [],
+  links: CanonicalMemory["links"] = []
+) {
+  const priced = hotels.filter((hotel) => hotel.rates.length > 0);
+  const hotelName = (query.hotelName || "").trim();
+  if (hotelName.length < 2) return priced;
+  const city = query.city || query.destination || "";
+  const matchedIds = new Set(matchCanonicalByName(hotelName, canonicals, city, query.coords, links).map((row) => row.id));
+  const named = priced.filter(
+    (hotel) =>
+      matchedIds.has(hotel.canonical.id) ||
+      hotelNameMatchesAny(hotelName, [hotel.canonical.name, ...(hotel.names || [])])
+  );
+  return named.length ? named : priced;
+}
 
 /**
  * Regroupe les tarifs par fiche canonique.
- * Un lien confirmé, ou un score sûr, réunit les fournisseurs.
- * Un score douteux consigne un lien proposed et laisse l’hôtel seul.
- * Un lien rejeté n’est pas recalculé.
+ * Seul un lien confirmé, ou un rapprochement auto-confirmé, réunit les fournisseurs.
+ * Un lien proposed ou rejeté reste séparé. Un second identifiant du même fournisseur
+ * ne rejoint la fiche que s’il s’agit d’un doublon interne (lieu vérifié, identité stricte).
+ * Les doublons internes orphelins sont fusionnés ensuite, en mémoire seulement.
  */
 export function groupRatesByCanonical(
   rates: NormalizedRate[],
@@ -439,31 +652,55 @@ export function groupRatesByCanonical(
   function fillCanonical(canonical: CanonicalRecord, hotel: CatalogHotel): CanonicalRecord {
     const country = canonical.countryCode || countryOf(hotel.countryCode);
     const address = canonical.address || (hotel.address ? hotel.address.slice(0, 240) : null);
-    if (country === canonical.countryCode && address === canonical.address) return canonical;
-    return { ...canonical, countryCode: country, address };
+    const latitude = canonical.latitude ?? hotel.latitude;
+    const longitude = canonical.longitude ?? hotel.longitude;
+    const stars = canonical.stars ?? starsOf(hotel.stars);
+    if (
+      country === canonical.countryCode &&
+      address === canonical.address &&
+      latitude === canonical.latitude &&
+      longitude === canonical.longitude &&
+      stars === canonical.stars
+    ) {
+      return canonical;
+    }
+    return { ...canonical, countryCode: country, address, latitude, longitude, stars };
   }
 
-  function push(key: string, canonical: CanonicalRecord, bucketRates: NormalizedRate[], lien: UnifiedHotel["lien"], hotel: CatalogHotel) {
+  function soloKey(hotel: CatalogHotel) {
+    return `seul:${hotel.supplier}:${hotel.id}`;
+  }
+
+  function push(
+    key: string,
+    canonical: CanonicalRecord,
+    bucketRates: NormalizedRate[],
+    lien: UnifiedHotel["lien"],
+    hotel: CatalogHotel,
+    locked = false
+  ) {
     const shown = fillCanonical(canonical, hotel);
     const group = groups.get(key);
+    if (group && !canJoinCanonical(group, hotel)) {
+      push(soloKey(hotel), soloCanonical(hotel), bucketRates, "aucun", hotel, locked);
+      return;
+    }
     if (group) {
       group.rates.push(...bucketRates);
       group.canonical = fillCanonical(group.canonical, hotel);
-      if (lien === "confirme") group.lien = "confirme";
+      group.lien = mergeLien(group.lien, lien);
+      group.hotels.push(hotel);
+      group.locked = group.locked || locked;
       return;
     }
-    groups.set(key, { canonical: shown, rates: [...bucketRates], lien });
+    groups.set(key, { canonical: shown, rates: [...bucketRates], lien, hotels: [hotel], locked });
   }
 
   for (const bucket of ordered) {
     const hotel = bucket.facts;
     const prev = memory.links.find((link) => link.provider === hotel.supplier && link.providerHotelId === hotel.id);
-    if (prev?.status === "rejected") {
-      push(`seul:${hotel.supplier}:${hotel.id}`, soloCanonical(hotel), bucket.rates, "aucun", hotel);
-      continue;
-    }
-    if (prev?.status === "proposed") {
-      push(`seul:${hotel.supplier}:${hotel.id}`, soloCanonical(hotel), bucket.rates, "propose", hotel);
+    if (prev?.status === "rejected" || prev?.status === "proposed") {
+      push(soloKey(hotel), soloCanonical(hotel), bucket.rates, "aucun", hotel, true);
       continue;
     }
     if (prev?.status === "confirmed") {
@@ -479,37 +716,43 @@ export function groupRatesByCanonical(
       ...matchHotels(placeOfHotel(hotel), placeOfCanonical(canonical)),
     }));
     const best = chooseMatch(scored);
-    if (best && best.status === "confirmed") {
+    if (best && best.status === "confirmed" && canJoinCanonical(groups.get(best.canonical.id), hotel)) {
       const link = linkFor(best.canonical.id, hotel, best.score, best.method, "confirmed");
       memory = { ...memory, links: [...memory.links, link] };
       confirmedLinks.push(link);
       push(best.canonical.id, best.canonical, bucket.rates, "confirme", hotel);
       continue;
     }
-    if (best && best.status === "proposed") {
-      const link = linkFor(best.canonical.id, hotel, best.score, best.method, "proposed");
-      memory = { ...memory, links: [...memory.links, link] };
-      proposedLinks.push(link);
-      push(`seul:${hotel.supplier}:${hotel.id}`, soloCanonical(hotel), bucket.rates, "propose", hotel);
-      continue;
-    }
 
     const resolved = resolveCanonical(hotel.supplier, hotel.id, memory, hotel);
     memory = resolved.memory;
     if (!resolved.resolution.ok) {
-      push(`seul:${hotel.supplier}:${hotel.id}`, soloCanonical(hotel), bucket.rates, "aucun", hotel);
+      push(soloKey(hotel), soloCanonical(hotel), bucket.rates, "aucun", hotel);
+      continue;
+    }
+    if (resolved.resolution.link.status !== "confirmed") {
+      push(soloKey(hotel), soloCanonical(hotel), bucket.rates, "aucun", hotel);
       continue;
     }
     push(resolved.resolution.canonical.id, resolved.resolution.canonical, bucket.rates, "confirme", hotel);
   }
 
+  mergeInternalDuplicateGroups(groups);
+
   const hotels: UnifiedHotel[] = [...groups.values()].map((group) => {
     const sorted = sortRatesByNet(group.rates, fx);
+    const names = [...new Set([group.canonical.name, ...group.hotels.map((hotel) => hotel.name)].filter(Boolean))];
     return {
       canonical: group.canonical,
+      names,
       providers: PROVIDER_ORDER.filter((id) => sorted.some((rate) => rate.provider === id)),
-      rates: sorted.map((rate) => toUnifiedRate(rate, fx, reservationOf?.(rate))),
+      rates: sorted.map((rate) =>
+        toUnifiedRate(rate, fx, reservationOf?.(rate), {
+          status: group.lien === "confirme" ? "confirmed" : null,
+        })
+      ),
       lien: group.lien,
+      aVerifier: false,
     };
   });
   hotels.sort((a, b) => compareHotels(a, b));
@@ -561,17 +804,46 @@ async function runBounded(runner: UnifiedProviderRunner, input: UnifiedHotelSear
   }
 }
 
-function mergeLeResults(
+export function mergeLeResults(
   city: Awaited<ReturnType<typeof searchLittleEmperorsRates>>,
-  paired: Awaited<ReturnType<typeof searchLittleEmperorsRates>> | null
+  paired: Awaited<ReturnType<typeof searchLittleEmperorsRates>> | null,
+  catalog: Awaited<ReturnType<typeof searchLittleEmperorsRates>> | null = null
 ) {
-  const found = [city, paired].filter((row): row is Extract<typeof city, { ok: true }> => Boolean(row?.ok));
+  const found = [city, catalog, paired].filter((row): row is Extract<typeof city, { ok: true }> => Boolean(row?.ok));
   if (!found.length) return city;
   return { ok: true as const, rates: dedupeRateRows(found.flatMap((row) => row.rates)), memory: found[0].memory };
 }
 
+export function uniqueLeHotelCount(rates: { providerHotelId: string }[]) {
+  return new Set(rates.map((rate) => rate.providerHotelId).filter(Boolean)).size;
+}
+
 function placeText(input: UnifiedHotelSearchInput) {
   return (input.hotelName || input.destination || "").trim();
+}
+
+/**
+ * Ordre Little Emperors d’une ville : 5 étoiles du catalogue RateHawk, puis bi-fournisseur.
+ * Sans catalogue, le lien confirmé des deux côtés reste devant.
+ */
+async function leCityPreferredIds(input: UnifiedHotelSearchInput): Promise<number[]> {
+  const scoped = scopeCanonicalMemory(input.memory ?? emptyCanonicalMemory(), {
+    city: input.city || input.destination || "",
+    coords: input.coords,
+  });
+  const links = scoped.links;
+  const canonicals = scoped.canonicals;
+  const stars = new Map<number, number | null>();
+  const hids = linkedNumericIds(links, "ratehawk", Number.POSITIVE_INFINITY);
+  if (hids.length) {
+    try {
+      const facts = await loadRatehawkCatalogFacts(hids);
+      for (const [hid, fact] of facts) stars.set(hid, fact.stars ?? null);
+    } catch {
+      /* Le catalogue illisible laisse le classement sur les liens. */
+    }
+  }
+  return littleEmperorsCityPreferIds(links, canonicals, stars);
 }
 
 async function searchLittle(input: UnifiedHotelSearchInput): Promise<ProviderSearchHit> {
@@ -580,7 +852,8 @@ async function searchLittle(input: UnifiedHotelSearchInput): Promise<ProviderSea
   }
   const named = (input.leHotelIds || []).some((id) => Number.isInteger(id) && id > 0);
   const destination = !input.restrictToIds && !named;
-  const paired = destination ? pairedLittleEmperorsIds(input.memory?.links || []) : [];
+  const preferred = destination ? await leCityPreferredIds(input) : [];
+  const paired = preferred.slice(0, DESTINATION_PAIRED_CAP);
   const shared = {
     city: input.city || input.destination || "",
     checkIn: input.checkIn,
@@ -590,23 +863,60 @@ async function searchLittle(input: UnifiedHotelSearchInput): Promise<ProviderSea
     timeoutMs: input.timeoutMs,
     signal: input.signal,
   };
+  const cityTimeout = Math.max(input.timeoutMs ?? UNIFIED_PROVIDER_TIMEOUT_MS, UNIFIED_PROVIDER_TIMEOUT_MS);
   const cityCall = searchLittleEmperorsRates({
     ...shared,
+    timeoutMs: cityTimeout,
     destination: placeText(input),
     hotelIds: input.leHotelIds,
     bounds: destination
-      ? { hotelCap: LE_CITY_HOTEL_CAP, rateCap: LE_CITY_RATE_CAP, preferHotelIds: paired }
-      : undefined,
+      ? { hotelCap: LE_CITY_HOTEL_CAP, rateCap: LE_CITY_RATE_CAP, preferHotelIds: preferred }
+      : input.restrictToIds
+        ? { hotelCap: (input.leHotelIds || []).filter((id) => Number.isInteger(id) && id > 0).length }
+        : undefined,
   });
   const pairedCall = paired.length
     ? searchLittleEmperorsRates({
         ...shared,
         hotelIds: paired,
-        bounds: { hotelCap: paired.length, rateCap: DESTINATION_RATE_CAP },
+        bounds: { hotelCap: paired.length, rateCap: LE_CITY_RATE_CAP },
       })
     : null;
-  const [cityResult, pairedResult] = await Promise.all([cityCall, pairedCall]);
-  const result = mergeLeResults(cityResult, pairedResult);
+  const [firstCity, pairedResult] = await Promise.all([cityCall, pairedCall]);
+  let cityResult = firstCity;
+  if (destination && (!cityResult.ok || uniqueLeHotelCount(cityResult.rates) < LE_CITY_SHORT_RESULT)) {
+    const retry = await searchLittleEmperorsRates({
+      ...shared,
+      timeoutMs: cityTimeout,
+      destination: placeText(input),
+      bounds: { hotelCap: LE_CITY_HOTEL_CAP, rateCap: LE_CITY_RATE_CAP, preferHotelIds: preferred },
+    });
+    if (retry.ok && uniqueLeHotelCount(retry.rates) > (cityResult.ok ? uniqueLeHotelCount(cityResult.rates) : 0)) {
+      cityResult = retry;
+    }
+  }
+  let catalogResult: Awaited<ReturnType<typeof searchLittleEmperorsRates>> | null = null;
+  const cityHotels = cityResult.ok ? uniqueLeHotelCount(cityResult.rates) : 0;
+  if (destination && cityHotels < LE_CITY_SHORT_RESULT) {
+    try {
+      const seen = new Set([
+        ...(cityResult.ok ? cityResult.rates.map((rate) => Number(rate.providerHotelId)) : []),
+        ...paired,
+      ]);
+      const catalogIds = (await loadLeCityHotelIds(shared.city, LE_CITY_HOTEL_CAP)).filter((id) => !seen.has(id));
+      if (catalogIds.length) {
+        catalogResult = await searchLittleEmperorsRates({
+          ...shared,
+          timeoutMs: cityTimeout,
+          hotelIds: catalogIds.slice(0, LE_CITY_HOTEL_CAP),
+          bounds: { hotelCap: Math.min(catalogIds.length, LE_CITY_HOTEL_CAP), rateCap: LE_CITY_RATE_CAP, preferHotelIds: preferred },
+        });
+      }
+    } catch {
+      catalogResult = null;
+    }
+  }
+  const result = mergeLeResults(cityResult, pairedResult, catalogResult);
   if (result.ok) return { rates: result.rates };
   if (result.reason === "disabled" || result.reason === "unconfigured") return { rates: [], disabled: true };
   if (result.reason === "timeout") return { rates: [], timedOut: true, error: "Délai dépassé." };
@@ -647,6 +957,7 @@ export async function collectRatehawkDestination(
     currency?: string;
     signal?: AbortSignal;
     memory?: CanonicalMemory;
+    facts?: RatehawkAdapterQuery["facts"];
   },
   search: (query: RatehawkAdapterQuery, timeoutSeconds: number) => Promise<RatehawkLeg> = searchRatehawkOnce,
   options?: { guardMs?: (seconds: number) => number }
@@ -661,6 +972,7 @@ export async function collectRatehawkDestination(
     currency: input.currency,
     signal: input.signal,
     memory: input.memory,
+    facts: input.facts,
   };
   async function leg(query: RatehawkAdapterQuery, seconds: number): Promise<RatehawkLeg> {
     let timer: ReturnType<typeof setTimeout> | undefined;
@@ -677,24 +989,25 @@ export async function collectRatehawkDestination(
     }
   }
   const tasks: Promise<RatehawkLeg & { primary: boolean }>[] = [];
-  if (input.linkedHids.length) {
+  for (const hids of chunkNumbers(input.linkedHids, DESTINATION_HID_CHUNK)) {
     tasks.push(
       leg(
         {
           ...base,
-          hids: input.linkedHids,
-          hotelCap: input.linkedHids.length,
+          hids,
+          hotelCap: hids.length,
           rateLimit: DESTINATION_RATE_CAP,
         },
         RATEHAWK_DESTINATION_TIMEOUT_SECONDS
       ).then((row) => ({ ...row, primary: true }))
     );
   }
-  const extra = input.coords
-    ? { coords: input.coords, radius: DESTINATION_EXTRA_RADIUS_M }
-    : input.regionId
+  const extra =
+    input.regionId != null && input.regionId > 0
       ? { regionId: input.regionId }
-      : null;
+      : input.coords
+        ? { coords: input.coords, radius: DESTINATION_EXTRA_RADIUS_M }
+        : null;
   if (extra) {
     tasks.push(
       leg(
@@ -705,7 +1018,7 @@ export async function collectRatehawkDestination(
   }
   if (!tasks.length) return { rates: [], error: "Recherche incomplète." };
   const legs = await Promise.all(tasks);
-  const primary = legs.find((row) => row.primary)?.rates || [];
+  const primary = legs.filter((row) => row.primary).flatMap((row) => row.rates);
   const rest = legs.filter((row) => !row.primary).flatMap((row) => row.rates);
   const rates = mergeBoundedRates(primary, rest, input.linkedHids.length + DESTINATION_EXTRA_HOTEL_CAP);
   if (rates.length) return { rates, error: null };
@@ -724,7 +1037,7 @@ async function searchRatehawk(input: UnifiedHotelSearchInput): Promise<ProviderS
       const text = placeText(input);
       if (!text) return { rates: [], error: "Recherche incomplète." };
       try {
-        const done = await completeQuery(text, loadRatehawkConfig());
+        const done = await completeQuery(ratehawkQueryForDestination(text, input.city || ""), loadRatehawkConfig());
         if (!done.choice) return { rates: [], error: "Destination introuvable." };
         if (done.choice.kind === "hotel") hids = [done.choice.hid];
         else regionId = done.choice.id;
@@ -743,6 +1056,7 @@ async function searchRatehawk(input: UnifiedHotelSearchInput): Promise<ProviderS
         regionId,
         coords,
         hids,
+        hotelCap: input.restrictToIds && hids.length ? hids.length : undefined,
         signal: input.signal,
         memory: input.memory,
       },
@@ -750,13 +1064,32 @@ async function searchRatehawk(input: UnifiedHotelSearchInput): Promise<ProviderS
     );
   }
 
-  const linked = linkedNumericIds(input.memory?.links || [], "ratehawk", DESTINATION_LINKED_CAP);
+  const scopedMemory = scopeCanonicalMemory(input.memory ?? emptyCanonicalMemory(), {
+    city: input.city || input.destination || "",
+    coords,
+  });
+  const memoryLinks = scopedMemory.links;
+  const memoryCanonicals = scopedMemory.canonicals;
+  let rankedCanonicals: { id: string; stars: number | null }[] = memoryCanonicals;
+  let knownFacts: Map<number, RatehawkListedFact> | undefined;
+  const everyHid = linkedNumericIds(memoryLinks, "ratehawk", Number.POSITIVE_INFINITY);
+  if (everyHid.length) {
+    try {
+      knownFacts = await loadRatehawkCatalogFacts(everyHid);
+      const stars = new Map<number, number | null>();
+      for (const [hid, fact] of knownFacts) stars.set(hid, fact.stars ?? null);
+      rankedCanonicals = canonicalStarsFromFacts(memoryCanonicals, memoryLinks, stars);
+    } catch {
+      knownFacts = undefined;
+    }
+  }
+  const linked = linkedNumericIds(memoryLinks, "ratehawk", DESTINATION_LINKED_CAP, rankedCanonicals);
   if (regionId == null && !coords) {
     const text = placeText(input);
     if (!text && !linked.length) return { rates: [], error: "Recherche incomplète." };
     if (text) {
       try {
-        const done = await completeQuery(text, loadRatehawkConfig());
+        const done = await completeQuery(ratehawkQueryForDestination(text, input.city || ""), loadRatehawkConfig());
         if (!done.choice && !linked.length) return { rates: [], error: "Destination introuvable." };
         if (done.choice?.kind === "hotel" && !linked.length) {
           return searchRatehawkOnce(
@@ -792,6 +1125,7 @@ async function searchRatehawk(input: UnifiedHotelSearchInput): Promise<ProviderS
     currency: input.currency,
     signal: input.signal,
     memory: input.memory,
+    facts: knownFacts,
   });
   if (collected.disabled) return { rates: [], disabled: true };
   if (!collected.rates.length && collected.error) {
@@ -813,13 +1147,26 @@ async function searchExpedia(input: UnifiedHotelSearchInput): Promise<ProviderSe
     city: input.city || input.destination || "",
     coords: input.coords,
     corporate: input.corporate,
+    profiles: input.expediaProfiles,
+    withStay: true,
     signal: input.signal,
     timeoutMs: input.timeoutMs,
   });
   if (result.disabled) return { rates: [], disabled: true };
   const message = result.failures[0]?.message || null;
   if (!result.rates.length && !result.ok) return { rates: [], error: message || "Expedia a échoué." };
-  return { rates: result.rates, error: result.failures.length ? message : null };
+  let rates = result.rates;
+  try {
+    const secret = loadExpediaConfig().sharedSecret;
+    if (secret) {
+      rates = rates.map((rate) =>
+        attachAgencyBedHolds(rate, secret, { checkIn: input.checkIn, checkOut: input.checkOut, rooms: input.rooms })
+      );
+    }
+  } catch {
+    rates = result.rates;
+  }
+  return { rates, error: result.failures.length ? message : null };
 }
 
 function defaultRunners(): UnifiedProviderRunner[] {
@@ -862,8 +1209,38 @@ export async function searchUnifiedHotels(input: UnifiedHotelSearchInput, deps: 
     };
   }
 
-  const memory = deps.memory ?? emptyCanonicalMemory();
-  const query = { ...applyHotelName(input, memory), memory };
+  const loaded = deps.memory ?? emptyCanonicalMemory();
+  const memory = scopeCanonicalMemory(loaded, {
+    city: input.city || input.destination || "",
+    coords: input.coords,
+  });
+  let named = applyHotelName(input, memory);
+  const hotelName = (input.hotelName || "").trim();
+  if (hotelName.length >= 2 && !named.restrictToIds) {
+    try {
+      const lookup = deps.lookupRatehawkByName ?? lookupRatehawkHotelsByName;
+      const hids = await lookup(hotelName, {
+        city: input.city || input.destination || "",
+        coords: input.coords,
+      });
+      if (hids.length) named = { ...named, hids, restrictToIds: true };
+    } catch {
+      /* Le catalogue RateHawk illisible laisse la recherche ville. */
+    }
+  }
+  if (hotelName.length >= 2 && (named.hids || []).some((id) => Number.isInteger(id) && id > 0)) {
+    const expand =
+      deps.expandRatehawkDuplicates ?? (deps.providers ? null : expandRatehawkHidsWithInternalDuplicates);
+    if (expand) {
+      try {
+        const hids = await expand(named.hids || []);
+        if (hids.length) named = { ...named, hids, restrictToIds: true };
+      } catch {
+        /* Le catalogue illisible garde les hid déjà retenus. */
+      }
+    }
+  }
+  const query = { ...named, memory };
   const timeoutMs = deps.timeoutMs ?? query.timeoutMs ?? UNIFIED_PROVIDER_TIMEOUT_MS;
   const active = runners.filter((runner) => runner.enabled());
   const settled = await Promise.allSettled(active.map((runner) => runBounded(runner, query, timeoutMs)));
@@ -879,12 +1256,25 @@ export async function searchUnifiedHotels(input: UnifiedHotelSearchInput, deps: 
       byId.set(runner.id, { provider: runner.id, status: "erreur", message: "La recherche a échoué.", rateCount: 0, durationMs: 0 });
       return;
     }
-    byId.set(runner.id, statusOf(runner.id, result.value));
-    if (!result.value.disabled) rates.push(...result.value.rates);
+    const kept = ratesInDestination(
+      ratesRestrictedToIds(result.value.rates, query),
+      query.destination || "",
+      query.city || "",
+      query.coords
+    );
+    byId.set(runner.id, statusOf(runner.id, { ...result.value, rates: kept }));
+    if (!result.value.disabled) rates.push(...kept);
   });
 
   const fx = await fxBoardFor(rates);
   function reservationOf(rate: NormalizedRate) {
+    if (rate.provider === "little_emperors") {
+      return leAgencySearchReservation(rate, {
+        checkIn: query.checkIn,
+        checkOut: query.checkOut,
+        rooms: query.rooms,
+      });
+    }
     if (!ratehawkBookingEnabled()) return { jeton: null, reservable: false, motif: null };
     const state = ratehawkReservationState(rate, true);
     if (!state.reservable) return { jeton: null, reservable: false, motif: state.motif };
@@ -900,28 +1290,21 @@ export async function searchUnifiedHotels(input: UnifiedHotelSearchInput, deps: 
     }
   }
   const grouped = groupRatesByCanonical(rates, memory, fx, reservationOf);
-  if (query.restrictToIds && query.hotelName) {
-    const present = new Set(grouped.hotels.map((hotel) => hotel.canonical.id));
-    const city = query.city || query.destination || "";
-    for (const row of matchCanonicalByName(query.hotelName, memory.canonicals, city)) {
-      if (present.has(row.id)) continue;
-      grouped.hotels.push({ canonical: row, providers: [], rates: [], lien: "confirme" });
-    }
-  }
-  const remembered = [...grouped.confirmedLinks, ...grouped.proposedLinks].filter(supplierLinkCanBeStored);
+  const hotels = presentUnifiedHotels(grouped.hotels, query, memory.canonicals, memory.links);
+  const remembered = grouped.confirmedLinks.filter(supplierLinkCanBeStored);
   let consignation: string | null = null;
   if (remembered.length && deps.persist) {
     try {
       await deps.persist(remembered);
     } catch {
-      consignation = "Le lien à vérifier n’a pas été enregistré.";
+      consignation = "Le lien confirmé n’a pas été enregistré.";
     }
   }
 
   const providers = PROVIDER_ORDER.map((id) => byId.get(id)).filter((row): row is ProviderSearchStatus => Boolean(row));
   return {
     enabled: true,
-    hotels: grouped.hotels,
+    hotels,
     providers,
     proposedLinks: grouped.proposedLinks,
     confirmedLinks: grouped.confirmedLinks,

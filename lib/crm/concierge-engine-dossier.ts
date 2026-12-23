@@ -31,6 +31,7 @@ export type EngineFlight = {
   fuseau: string;
   etat: "a_venir" | "passe";
   acteur: string;
+  bagages: string;
 };
 
 export type EngineStayView = {
@@ -382,6 +383,7 @@ function flightsOf(stay: ConciergeStay, checkins: EngineCheckin[], cards: boolea
       fuseau: zone,
       etat: segmentEtat(item.date, item.clock, zone, now),
       acteur: check?.actor === "agence" || check?.actor === "bot" ? check.actor : "",
+      bagages: item.baggage || "",
     };
   });
   if (mapped.length >= 2) {

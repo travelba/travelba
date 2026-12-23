@@ -1042,10 +1042,12 @@ export function canPublishCarnet(items: { kind: string; lifecycle?: string | nul
 /**
  * Montrer / cacher le carnet. Publier révèle les cartes (`publishRevealIds`) et, sauf
  * `revealDocuments: false`, leurs pièces. Un dossier déjà visible ne doit pas rouvrir
- * les pièces masquées : l’appelant passe `revealDocuments: false`.
+ * les pièces masquées : l’appelant passe `revealDocuments: false`, sauf Confirmer
+ * « Mettre à jour le carnet » (`reveal_pending`).
  * `prices` (défaut : suivre `visible`) : la formalité ouvre le séjour sans révéler des prix masqués.
- * `includeKeptHidden` : le bouton « Montrer au client ». Même écriture que le Montrer d’une carte
- * (`detailsForCardVisibility`), en une seule requête. Le grand livre suit ensuite, comme aujourd’hui.
+ * `includeKeptHidden` : le bouton « Montrer au client », et Confirmer « Mettre à jour le carnet ».
+ * Même écriture que le Montrer d’une carte (`detailsForCardVisibility`), en une seule requête.
+ * Le grand livre suit ensuite, comme aujourd’hui.
  */
 export async function setCarnetPublished(
   supabase: SupabaseClient,

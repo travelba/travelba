@@ -309,6 +309,56 @@ export function classifyAgencyRoute(method: string, rawPath: string): AgencyRout
     return classify({ permission: "change_settings", action, entity: "setting", journal: true });
   }
 
+  if (path === "/api/admin/hotels/little-emperors/verifier") {
+    return classify({
+      permission: "edit_dossiers",
+      action: "view",
+      entity: "dossier",
+      journal: true,
+      summary: "Disponibilité Little Emperors, réservation agence.",
+    });
+  }
+
+  if (path === "/api/admin/hotels/little-emperors/reserver") {
+    return classify({
+      permission: "edit_dossiers",
+      action: "update",
+      entity: "dossier",
+      journal: true,
+      summary: "Réservation Little Emperors agence.",
+    });
+  }
+
+  if (path === "/api/admin/hotels/expedia/reserver") {
+    return classify({
+      permission: "edit_dossiers",
+      action: "update",
+      entity: "dossier",
+      journal: true,
+      summary: "Réservation Expedia agence.",
+    });
+  }
+
+  if (path === "/api/admin/hotels/expedia/annuler") {
+    return classify({
+      permission: "edit_dossiers",
+      action: "update",
+      entity: "dossier",
+      journal: true,
+      summary: "Annulation Expedia, chambre par chambre.",
+    });
+  }
+
+  if (path === "/api/admin/hotels/expedia/transport") {
+    return classify({
+      permission: "edit_dossiers",
+      action: "view",
+      entity: "dossier",
+      journal: true,
+      summary: "Transport du dossier pour un tarif package.",
+    });
+  }
+
   if (path === "/api/admin/hotels/recherche") {
     return classify({
       permission: "edit_dossiers",
@@ -336,6 +386,16 @@ export function classifyAgencyRoute(method: string, rawPath: string): AgencyRout
       entity: "dossier",
       journal: true,
       summary: "Réservation RateHawk lancée.",
+    });
+  }
+
+  if (path === "/api/admin/hotels/recherche/finaliser") {
+    return classify({
+      permission: "edit_dossiers",
+      action: "update",
+      entity: "dossier",
+      journal: true,
+      summary: "Retour 3D Secure RateHawk.",
     });
   }
 

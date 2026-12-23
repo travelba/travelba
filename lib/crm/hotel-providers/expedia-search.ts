@@ -4,7 +4,9 @@ import type { HotelRoomOccupancy } from "@/lib/crm/hotel-search";
 import { foldHotelLabel } from "@/lib/crm/hotel-catalog";
 import { eanGet, expediaFailureCode, expediaFailureText } from "@/lib/crm/expedia/client";
 import { expediaSearchEnabled, loadExpediaConfig, type ExpediaConfig } from "@/lib/crm/expedia/config";
-import { parseExpediaRegions, type ExpediaPropertyContent } from "@/lib/crm/expedia/content-parse";
+import { agencyProfileIds } from "@/lib/crm/expedia/agency";
+import { parseExpediaContent, parseExpediaRegions, type ExpediaPropertyContent } from "@/lib/crm/expedia/content-parse";
+import { stayHasCopy } from "@/lib/crm/expedia/desk";
 import { dedupeExpediaProfileRates, normalizeExpediaRates } from "@/lib/crm/expedia/normalize";
 import { EXPEDIA_PROFILES, applyExpediaProfile, type ExpediaProfile, type ExpediaProfileId } from "@/lib/crm/expedia/profiles";
 import { chunkPropertyIds, EXPEDIA_PROPERTY_BATCH } from "@/lib/crm/expedia/search";
@@ -68,6 +70,13 @@ export type ExpediaCatalogQuery = {
   coords?: { lat: number; lng: number } | null;
   /** Dossier au nom d’une société : le profil 616820 part en business. */
   corporate?: boolean;
+  /**
+   * Profils agence à interroger. Absent : les trois profils B2B.
+   * 616821 et 616822 sont ignorés.
+   */
+  profiles?: ExpediaProfileId[] | null;
+  /** Lit les consignes Content API et les pose sur les tarifs. */
+  withStay?: boolean;
   customerIp?: string | null;
   signal?: AbortSignal;
   timeoutMs?: number;
@@ -79,7 +88,13 @@ export type ExpediaCatalogQuery = {
   loadCatalog?: (ids: string[]) => Promise<ExpediaCatalogSnapshot>;
 };
 
-const SHOP_PROFILES = (Object.keys(EXPEDIA_PROFILES) as ExpediaProfileId[]).map((id) => EXPEDIA_PROFILES[id]);
+const AGENCY_SHOP_IDS: ExpediaProfileId[] = ["616818", "616819", "616820"];
+
+/** Profils B2B seulement. Une liste vide après filtre veut dire que l’appel ne part pas. */
+export function agencyShopProfiles(ids?: readonly string[] | null): ExpediaProfile[] {
+  const picked = ids ? agencyProfileIds(ids) : agencyProfileIds(AGENCY_SHOP_IDS);
+  return picked.map((id) => EXPEDIA_PROFILES[id]);
+}
 
 function failure(profileId: ExpediaProfileId | null, code: string, message: string): ExpediaShopFailure {
   return { ok: false, profileId, code, message };
@@ -246,6 +261,13 @@ function contentOf(row: ExpediaCachedProperty): ExpediaPropertyContent {
     stars: row.stars ?? null,
     image,
     checkInText: null,
+    stay: {
+      checkinInstructions: "",
+      checkinSpecial: "",
+      checkout: "",
+      fees: "",
+      policies: "",
+    },
   };
 }
 
@@ -423,8 +445,24 @@ function attachCanonical(rates: NormalizedRate[], snapshot: ExpediaCatalogSnapsh
   });
 }
 
+async function stayMapFor(ids: string[], call: CallOptions) {
+  const query = new URLSearchParams();
+  query.set("language", "fr-FR");
+  query.set("supply_source", "expedia");
+  query.set("include", "details");
+  for (const id of ids.slice(0, 250)) query.append("property_id", id);
+  try {
+    const result = await readRapid("/properties/content", query, call);
+    if (!result.ok) return new Map<string, ExpediaPropertyContent["stay"]>();
+    return new Map(parseExpediaContent(result.data).map((row) => [row.propertyId, row.stay]));
+  } catch {
+    return new Map<string, ExpediaPropertyContent["stay"]>();
+  }
+}
+
 /**
- * Shopping Rapid pour les cinq profils.
+ * Shopping Rapid pour les profils agence (616818, 616819, 616820).
+ * Les profils carte client ne sont ni listés ni appelés.
  * Lecture seule : pas de price check, pas de hold, pas de réservation.
  * Désactivé sans EXPEDIA_RAPID_ENABLED. test.ean.com seulement.
  */
@@ -487,9 +525,23 @@ export async function searchExpediaCatalog(input: ExpediaCatalogQuery): Promise<
   }
   if (!propertyIds.length) return { ok: true, disabled: false, rates: [], failures: [] };
 
+  const profiles = agencyShopProfiles(input.profiles);
+  if (input.profiles && !profiles.length) {
+    return {
+      ok: false,
+      disabled: false,
+      rates: [],
+      failures: [failure(null, "profil_refuse", "Les profils carte client ne sont pas ouverts pour l’agence.")],
+    };
+  }
+  if (!profiles.length) {
+    return { ok: true, disabled: false, rates: [], failures: [] };
+  }
+
   const chunks = chunkPropertyIds(propertyIds);
+  const stayTask = input.withStay ? stayMapFor(propertyIds, call) : Promise.resolve(new Map<string, ExpediaPropertyContent["stay"]>());
   const shops = await Promise.all(
-    SHOP_PROFILES.map(async (profile) => {
+    profiles.map(async (profile) => {
       const results = await Promise.all(
         chunks.map((batch) =>
           readRapid(
@@ -542,6 +594,7 @@ export async function searchExpediaCatalog(input: ExpediaCatalogQuery): Promise<
   }
 
   const byId = new Map(snapshot.properties.map((row) => [row.propertyId, row]));
+  const stayById = await stayTask;
   const missing = new Set<string>();
   const priced: NormalizedRate[] = [];
   for (const shop of shops) {
@@ -553,9 +606,12 @@ export async function searchExpediaCatalog(input: ExpediaCatalogQuery): Promise<
         missing.add(id);
         continue;
       }
+      const cached = contentOf(row);
+      const stay = stayById.get(id);
+      const content = stay && stayHasCopy(stay) ? { ...cached, stay } : cached;
       for (const rate of normalizeExpediaRates({
         property,
-        content: contentOf(row),
+        content,
         rooms: input.rooms,
         now: input.now,
         profileId: shop.profileId,
@@ -567,7 +623,8 @@ export async function searchExpediaCatalog(input: ExpediaCatalogQuery): Promise<
   }
   const failures = profileFailures.slice();
   if (missing.size) failures.push(failure(null, "fiche_absente", ficheMessage(missing.size)));
-  const rates = sortRatesByNet(attachCanonical(dedupeExpediaProfileRates(priced), snapshot));
+  const agencyRates = priced.filter((rate) => rate.rapidProfile === "616818" || rate.rapidProfile === "616819" || rate.rapidProfile === "616820");
+  const rates = sortRatesByNet(attachCanonical(dedupeExpediaProfileRates(agencyRates), snapshot));
   const httpOk = shops.some((shop) => !shop.failure);
   return { ok: httpOk, disabled: false, rates, failures };
 }
