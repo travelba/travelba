@@ -9,6 +9,8 @@ import { searchPlace } from "@/lib/crm/expedia/places";
 import { ratehawkQueryForDestination, ratesInDestination, resolveAgencyCountry, resolveAgencyDestination } from "./destination-place";
 import type { HotelRoomOccupancy } from "@/lib/crm/hotel-search";
 import { littleEmperorsConfigured } from "@/lib/crm/little-emperors";
+import { deskHotelIsLuxury } from "./desk-filters";
+import { littleEmperorsHotelDescription } from "./desk-content";
 import { ratehawkSearchEnabled, ratehawkBookingEnabled, loadRatehawkConfig } from "@/lib/crm/ratehawk/config";
 import { completeQuery } from "@/lib/crm/ratehawk/search";
 import { resolveCanonical, type CanonicalMemory, type CanonicalRecord, type CatalogHotel, type SupplierLinkRecord } from "./canonical";
@@ -30,6 +32,7 @@ import {
   loadRatehawkCatalogImages,
   lookupRatehawkHotelsByName,
 } from "./ratehawk-catalog";
+import { fetchRatehawkHotelInfos } from "./ratehawk-hotel-info";
 import { leAgencySearchReservation } from "@/lib/crm/little-emperors-agency";
 import { ratehawkReservationState, signRatehawkSearch } from "./ratehawk-reserve";
 import { searchRatehawkRates, type RatehawkAdapterQuery, type RatehawkListedFact } from "./ratehawk-search";
@@ -128,6 +131,12 @@ export type UnifiedRate = {
   commissionLabel: string | null;
   paymentMode: PaymentMode;
   rapidProfile: NormalizedRate["rapidProfile"];
+  /** Photos de la chambre, https seulement. */
+  roomImages?: string[];
+  roomDescription?: string | null;
+  roomAmenities?: string[];
+  perks?: string[];
+  rgExt?: Record<string, number> | null;
   /** Détail Expedia pour l’agence. Null hors Expedia. */
   expedia?: ExpediaDeskView | null;
   /** Jeton de recherche RateHawk, quand la réservation est ouverte et le tarif est en euros. */
@@ -160,6 +169,8 @@ export type UnifiedHotel = {
   /** Première photo https. RateHawk `640x400`, sinon Little Emperors. */
   imageUrl?: string | null;
   images?: string[];
+  /** Description déjà lue, propre et lisible. */
+  description?: string | null;
   rates: UnifiedRate[];
   /**
    * confirme : fiche canonique, tarifs regroupés.
@@ -209,6 +220,10 @@ export type UnifiedSearchDeps = {
   expandRatehawkDuplicates?: (hids: number[]) => Promise<number[]>;
   /** Photos catalogue RateHawk des fiches déjà regroupées. Lecture seule. */
   loadRatehawkImages?: (hids: number[]) => Promise<Map<number, string[]>>;
+  /** Étoiles catalogue, pour écarter un RateHawk sans classement avant hotel/info. */
+  loadRatehawkStars?: (hids: number[]) => Promise<Map<number, number | null>>;
+  /** Repli `hotel/info`. Absent avec des fournisseurs de test : aucun appel live. */
+  loadRatehawkHotelInfo?: (hids: number[]) => Promise<Map<number, { stars: number | null; images: string[]; description: string }>>;
 };
 
 /** Hid RateHawk reliés aux fiches de la destination, quelle que soit la graphie. */
@@ -526,6 +541,11 @@ export function toUnifiedRate(
     paymentMode: rate.paymentMode,
     rapidProfile: rate.rapidProfile,
     expedia: rate.expedia ?? null,
+    roomImages: rate.room.images?.length ? rate.room.images : undefined,
+    roomDescription: rate.room.description ?? null,
+    roomAmenities: rate.room.amenities?.length ? rate.room.amenities : undefined,
+    perks: rate.perks?.length ? rate.perks : undefined,
+    rgExt: rate.room.rgExt ?? null,
     jeton: reservation?.jeton ?? null,
     reservable: reservation?.reservable ?? false,
     reservationMotif: reservation?.motif ?? null,
@@ -836,6 +856,11 @@ export function groupRatesByCanonical(
       littleEmperorsRoomsComplete: false,
       imageUrl: photos.imageUrl,
       images: photos.images,
+      description:
+        littleEmperorsHotelDescription({
+          description: sorted.map((rate) => rate.hotelDescription).find((text) => Boolean(text && text.trim())) || "",
+          benefits: sorted.filter((rate) => rate.provider === "little_emperors").flatMap((rate) => rate.perks || []),
+        }) || null,
       rates: sorted.map((rate) =>
         toUnifiedRate(rate, fx, reservationOf?.(rate), {
           status: group.lien === "confirme" ? "confirmed" : null,
@@ -1399,7 +1424,8 @@ export async function searchUnifiedHotels(input: UnifiedHotelSearchInput, deps: 
     ratehawkRoomsComplete: !hotel.providers.includes("ratehawk") || hotelPage,
     littleEmperorsRoomsComplete: !hotel.providers.includes("little_emperors") || leDetail,
   }));
-  const hotels = await enrichUnifiedHotelPhotos(presented, deps);
+  const enriched = await enrichUnifiedHotelPhotos(presented, deps);
+  const hotels = enriched.filter(deskHotelIsLuxury);
   const remembered = grouped.confirmedLinks.filter(supplierLinkCanBeStored);
   let consignation: string | null = null;
   if (remembered.length && deps.persist) {
@@ -1432,7 +1458,7 @@ function ratehawkHidsOf(hotel: UnifiedHotel) {
  */
 export async function enrichUnifiedHotelPhotos(
   hotels: UnifiedHotel[],
-  deps: Pick<UnifiedSearchDeps, "loadRatehawkImages" | "providers"> = {}
+  deps: Pick<UnifiedSearchDeps, "loadRatehawkImages" | "loadRatehawkStars" | "loadRatehawkHotelInfo" | "providers"> = {}
 ): Promise<UnifiedHotel[]> {
   const hids = [...new Set(hotels.flatMap((hotel) => ratehawkHidsOf(hotel)))];
   if (!hids.length) return hotels;
@@ -1444,21 +1470,90 @@ export async function enrichUnifiedHotelPhotos(
   } catch {
     catalog = new Map();
   }
-  return hotels.map((hotel) => {
+  let stars = new Map<number, number | null>();
+  const loadStars =
+    deps.loadRatehawkStars ??
+    (deps.providers
+      ? async () => new Map<number, number | null>()
+      : async (ids: number[]) => {
+          const facts = await loadRatehawkCatalogFacts(ids);
+          return new Map([...facts].map(([hid, fact]) => [hid, fact.stars ?? null]));
+        });
+  try {
+    stars = await loadStars(hids);
+  } catch {
+    stars = new Map();
+  }
+  const pictured = hotels.map((hotel) => {
     const fromCatalog: string[] = [];
+    let catalogStars: number | null = hotel.canonical.stars ?? null;
     for (const hid of ratehawkHidsOf(hotel)) {
       for (const url of catalog.get(hid) || []) {
         if (!fromCatalog.includes(url)) fromCatalog.push(url);
       }
+      if (catalogStars == null && stars.get(hid) != null) catalogStars = stars.get(hid) ?? null;
     }
     const photos = pickDeskHotelPhotos({
       ratehawkImages: fromCatalog.length ? fromCatalog : hotel.images,
       littleEmperorsImages: hotel.images,
     });
+    const next = {
+      ...hotel,
+      canonical: catalogStars != null && hotel.canonical.stars == null ? { ...hotel.canonical, stars: catalogStars } : hotel.canonical,
+    };
     if (!fromCatalog.length) {
-      return { ...hotel, imageUrl: hotel.imageUrl ?? photos.imageUrl, images: hotel.images?.length ? hotel.images : photos.images };
+      return {
+        ...next,
+        imageUrl: next.imageUrl ?? photos.imageUrl,
+        images: next.images?.length ? next.images : photos.images,
+      };
     }
-    return { ...hotel, imageUrl: photos.imageUrl, images: photos.images };
+    return { ...next, imageUrl: photos.imageUrl, images: photos.images };
+  });
+
+  const missing = pictured
+    .filter((hotel) => ratehawkHidsOf(hotel).length && (!hotel.imageUrl || hotel.canonical.stars == null))
+    .flatMap((hotel) => ratehawkHidsOf(hotel));
+  const loadInfo =
+    deps.loadRatehawkHotelInfo ??
+    (deps.providers
+      ? null
+      : async (ids: number[]) => {
+          const found = await fetchRatehawkHotelInfos(ids);
+          return new Map(
+            [...found].map(([hid, info]) => [hid, { stars: info.stars, images: info.images, description: info.description }])
+          );
+        });
+  if (!loadInfo || !missing.length) return pictured;
+  let infos = new Map<number, { stars: number | null; images: string[]; description: string }>();
+  try {
+    infos = await loadInfo(missing);
+  } catch {
+    infos = new Map();
+  }
+  if (!infos.size) return pictured;
+  return pictured.map((hotel) => {
+    let images = hotel.images || [];
+    let starCount = hotel.canonical.stars ?? null;
+    let description = hotel.description || null;
+    for (const hid of ratehawkHidsOf(hotel)) {
+      const info = infos.get(hid);
+      if (!info) continue;
+      if (!images.length && info.images.length) images = info.images;
+      if (starCount == null && info.stars != null) starCount = info.stars;
+      if (!description && info.description) description = info.description;
+    }
+    const photos = pickDeskHotelPhotos({
+      ratehawkImages: images,
+      littleEmperorsImages: hotel.images,
+    });
+    return {
+      ...hotel,
+      canonical: starCount != null && hotel.canonical.stars == null ? { ...hotel.canonical, stars: starCount } : hotel.canonical,
+      imageUrl: hotel.imageUrl || photos.imageUrl,
+      images: hotel.images?.length ? hotel.images : photos.images,
+      description,
+    };
   });
 }
 

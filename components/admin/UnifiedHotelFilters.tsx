@@ -56,10 +56,9 @@ export function UnifiedHotelFilters({
             value={filters.stars}
             onChange={(event) => patch({ stars: event.target.value as DeskStarFilter })}
           >
-            <option value="all">Toutes</option>
+            <option value="all">4★ & 5★</option>
             <option value="5">5★</option>
             <option value="4">4★</option>
-            <option value="3">3★ et moins</option>
           </select>
         </Field>
         <Field label="Fournisseur">

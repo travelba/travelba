@@ -68,7 +68,7 @@ function rate(input: {
     name: input.name,
     city: input.city || "Paris",
     address: input.address,
-    stars: input.stars,
+    stars: input.stars ?? 5,
     coords: input.lat == null || input.lng == null ? null : { lat: input.lat, lng: input.lng },
   });
   assert.ok(built);

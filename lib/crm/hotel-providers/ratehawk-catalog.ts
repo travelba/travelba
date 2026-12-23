@@ -1,7 +1,9 @@
 import "server-only";
 
 import { createServiceClient } from "@/lib/supabase/admin";
+import { descriptionFromStruct, roomGroupsOf } from "./desk-content";
 import { formatRatehawkDeskImages } from "./desk-photos";
+import type { RoomGroupStatic } from "@/lib/crm/ratehawk/display";
 import { pickRatehawkHotelsByName, type DestinationScope, type RatehawkNameRow } from "./destination-scope";
 import {
   expandInternalDuplicateHids,
@@ -77,16 +79,73 @@ export async function loadRatehawkCatalogImages(hids: number[]): Promise<Map<num
   }
   for (let from = 0; from < unique.length; from += 200) {
     const slice = unique.slice(from, from + 200);
-    const { data, error } = await db.from("crm_ratehawk_hotels").select("hid, images, images_ext").in("hid", slice);
-    if (error || !data) continue;
+    const selected = await db
+      .from("crm_ratehawk_hotels")
+      .select("hid, images, images_ext, raw_images:raw->images_ext")
+      .in("hid", slice);
+    const fallback =
+      selected.error && /raw_images|images_ext|schema cache/i.test(selected.error.message || "")
+        ? await db.from("crm_ratehawk_hotels").select("hid, images, images_ext").in("hid", slice)
+        : selected;
+    const data = fallback.data;
+    if (fallback.error || !data) continue;
     for (const row of data) {
       const hid = Number(row.hid);
       if (!Number.isInteger(hid)) continue;
-      const urls = formatRatehawkDeskImages(row.images, row.images_ext);
+      const rawImages = "raw_images" in row ? (row as { raw_images?: unknown }).raw_images : null;
+      const urls = formatRatehawkDeskImages(row.images, row.images_ext ?? rawImages);
       if (urls.length) photos.set(hid, urls);
     }
   }
   return photos;
+}
+
+export type RatehawkCatalogContent = {
+  hid: number;
+  stars: number | null;
+  images: string[];
+  description: string;
+  roomGroups: RoomGroupStatic[];
+};
+
+/**
+ * Photos, étoiles, description et groupes de chambres du catalogue.
+ * Une table illisible laisse la fiche continuer sans ce contenu.
+ */
+export async function loadRatehawkCatalogContent(hids: number[]): Promise<Map<number, RatehawkCatalogContent>> {
+  const content = new Map<number, RatehawkCatalogContent>();
+  const unique = [...new Set(hids.filter((id) => Number.isInteger(id) && id > 0))].slice(0, 40);
+  if (!unique.length) return content;
+  let db: ReturnType<typeof createServiceClient>;
+  try {
+    db = createServiceClient();
+  } catch {
+    return content;
+  }
+  const selected = await db
+    .from("crm_ratehawk_hotels")
+    .select("hid, star_rating, images, images_ext, room_groups, description:raw->description_struct, raw_images:raw->images_ext")
+    .in("hid", unique);
+  const fallback =
+    selected.error && /description|raw_images|images_ext|schema cache/i.test(selected.error.message || "")
+      ? await db.from("crm_ratehawk_hotels").select("hid, star_rating, images, images_ext, room_groups").in("hid", unique)
+      : selected;
+  if (fallback.error || !fallback.data) return content;
+  for (const row of fallback.data) {
+    const hid = Number(row.hid);
+    if (!Number.isInteger(hid)) continue;
+    const stars = Number(row.star_rating);
+    const rawImages = "raw_images" in row ? (row as { raw_images?: unknown }).raw_images : null;
+    const descriptionRaw = "description" in row ? (row as { description?: unknown }).description : null;
+    content.set(hid, {
+      hid,
+      stars: Number.isInteger(stars) && stars >= 1 && stars <= 5 ? stars : null,
+      images: formatRatehawkDeskImages(row.images, row.images_ext ?? rawImages),
+      description: descriptionFromStruct(descriptionRaw),
+      roomGroups: roomGroupsOf(row.room_groups),
+    });
+  }
+  return content;
 }
 
 function likeSafe(value: string) {

@@ -54,6 +54,10 @@ type RateRow = {
   eurCents?: number | null;
   commission: { amountCents: number | null; percent: number | null } | null;
   commissionLabel: string | null;
+  roomImages?: string[];
+  roomDescription?: string | null;
+  roomAmenities?: string[];
+  perks?: string[];
   expedia?: ExpediaDeskView | null;
   jeton?: string | null;
   reservable?: boolean;
@@ -83,6 +87,7 @@ type HotelRow = {
   littleEmperorsRoomsComplete?: boolean;
   imageUrl?: string | null;
   images?: string[];
+  description?: string | null;
 };
 
 type RoomsLoad = {
@@ -659,6 +664,90 @@ export function UnifiedHotelSearch() {
   );
 }
 
+function HotelDescription({ text }: { text: string }) {
+  const [open, setOpen] = useState(false);
+  const long = text.length > 280;
+  const shown = !long || open ? text : `${text.slice(0, 280).trim()}…`;
+  return (
+    <div className="mt-3 text-sm text-[var(--admin-navy)]">
+      <p>{shown}</p>
+      {long ? (
+        <button type="button" className="mt-1 text-sm font-semibold underline underline-offset-2" onClick={() => setOpen((value) => !value)}>
+          {open ? "Réduire" : "Lire la suite"}
+        </button>
+      ) : null}
+    </div>
+  );
+}
+
+function RoomPhotos({ images, name }: { images: string[]; name: string }) {
+  const [active, setActive] = useState(0);
+  if (!images.length) return null;
+  const current = images[Math.min(active, images.length - 1)] || images[0];
+  return (
+    <div className="space-y-2">
+      <div className="relative h-28 w-full overflow-hidden rounded-xl bg-[var(--admin-navy)] sm:h-24 sm:w-36">
+        {/* eslint-disable-next-line @next/next/no-img-element -- photo fournisseur https, hors next/image */}
+        <img src={current} alt="" loading="lazy" className="absolute inset-0 h-full w-full object-cover" referrerPolicy="no-referrer" />
+      </div>
+      {images.length > 1 ? (
+        <div className="flex gap-1 overflow-x-auto">
+          {images.slice(0, 6).map((url, index) => (
+            <button
+              key={`${name}-${url}`}
+              type="button"
+              aria-label={`Photo ${index + 1} de ${name}`}
+              className={`relative h-10 w-14 shrink-0 overflow-hidden rounded-md ${index === active ? "ring-2 ring-[var(--admin-gold)]" : ""}`}
+              onClick={() => setActive(index)}
+            >
+              {/* eslint-disable-next-line @next/next/no-img-element -- photo fournisseur https, hors next/image */}
+              <img src={url} alt="" loading="lazy" className="absolute inset-0 h-full w-full object-cover" referrerPolicy="no-referrer" />
+            </button>
+          ))}
+        </div>
+      ) : null}
+    </div>
+  );
+}
+
+function RateBooking({
+  rate,
+  hotel,
+  stay,
+  index,
+}: {
+  rate: RateRow;
+  hotel: HotelRow;
+  stay: RoomsStayKey | null;
+  index: number;
+}) {
+  if (rate.source === "expedia" && rate.expedia) {
+    return (
+      <ExpediaRatePanel
+        desk={rate.expedia}
+        hotel={hotel.canonical.name}
+        checkIn={stay?.checkIn || ""}
+        checkOut={stay?.checkOut || ""}
+        rateKey={`${rate.providerHotelId}-${index}`}
+      />
+    );
+  }
+  if (rate.source === "little_emperors") return <LittleEmperorsBookingPanel rate={rate} />;
+  return <RatehawkReserve rate={rate} />;
+}
+
+function RoomRateDetails({ rate }: { rate: RateRow }) {
+  const amenities = rate.roomAmenities || [];
+  const perks = rate.perks || [];
+  return (
+    <div className="space-y-1 text-sm text-muted">
+      {rate.roomDescription ? <p>{rate.roomDescription}</p> : null}
+      {amenities.length ? <p>{amenities.join(" · ")}</p> : null}
+      {perks.length ? <p className="text-[var(--admin-navy)]">{perks.join(" · ")}</p> : null}
+    </div>
+  );
+}
+
 function SearchResults({
   result,
   hotels,
@@ -690,7 +779,9 @@ function SearchResults({
   }, [openHotelId, view]);
 
   async function loadHotelRooms(hotel: HotelRow, retry = false) {
-    if (!stay || !needsFullHotelRooms(hotel)) return;
+    if (!stay) return;
+    const needsContent = !hotel.description || hotel.rates.every((rate) => !(rate.roomImages || []).length);
+    if (!needsFullHotelRooms(hotel) && !needsContent && !retry) return;
     const key = hotelRoomsCacheKey(hotel, stay);
     const cached = cache.current.get(key);
     if (cached && !retry) {
@@ -725,7 +816,7 @@ function SearchResults({
           }),
         });
         const json = (await response.json().catch(() => null)) as
-          | { rates?: RateRow[]; failedHids?: string[]; leFailed?: boolean; error?: string }
+          | { rates?: RateRow[]; failedHids?: string[]; leFailed?: boolean; error?: string; description?: string | null }
           | null;
         if (!response.ok || !json?.rates) {
           setLoads((current) => ({
@@ -746,7 +837,13 @@ function SearchResults({
           if (complete) cache.current.set(key, merged);
           return current.map((row) =>
             row.canonical.id === hotel.canonical.id
-              ? { ...row, rates: merged, ratehawkRoomsComplete: rhComplete, littleEmperorsRoomsComplete: leComplete }
+              ? {
+                  ...row,
+                  rates: merged,
+                  description: json.description || row.description || null,
+                  ratehawkRoomsComplete: rhComplete,
+                  littleEmperorsRoomsComplete: leComplete,
+                }
               : row
           );
         });
@@ -925,6 +1022,7 @@ function SearchResults({
                     <h2 className="font-display text-lg font-bold text-[var(--admin-navy)]">{hotel.canonical.name}</h2>
                     {stars ? <p className="text-sm tracking-wide text-[var(--admin-gold)]">{stars}</p> : null}
                     {address ? <p className="truncate text-sm text-muted">{address}</p> : null}
+                    {hotel.description ? <HotelDescription text={hotel.description} /> : null}
                     <div className="mt-2 flex flex-wrap gap-2">
                       {hotel.providers.map((provider) => (
                         <StatusChip key={provider} tone="navy">
@@ -969,7 +1067,37 @@ function SearchResults({
                     </button>
                   </p>
                 ) : null}
-                <div className="mt-3 overflow-x-auto">
+                <ul className="mt-3 space-y-3 md:hidden">
+                  {shownRates.map((rate, index) => (
+                    <li key={`${rate.source}-${rate.providerHotelId}-${index}`} className="rounded-2xl border border-[var(--border)] p-3">
+                      <div className="flex gap-3">
+                        <RoomPhotos images={rate.roomImages || []} name={rate.roomName} />
+                        <div className="min-w-0 flex-1">
+                          <div className="flex flex-wrap items-start justify-between gap-2">
+                            <div>
+                              <p className="font-semibold text-[var(--admin-navy)]">{rate.roomName}</p>
+                              <StatusChip tone="navy">{providerLabel(rate.source)}</StatusChip>
+                            </div>
+                            <div className="text-right">
+                              <p className="font-display text-lg font-bold text-[var(--admin-navy)]">{formatComparedNet(rate)}</p>
+                              <p className="text-xs text-muted">net fournisseur</p>
+                              <p className="text-xs text-muted">{commissionText(rate)}</p>
+                            </div>
+                          </div>
+                          <p className="mt-2 text-sm text-[var(--admin-navy)]">{rate.board.label}</p>
+                          <p className="text-sm text-muted">{formatDeskCancellationLabel(rate.cancellation.text, rate.cancellation)}</p>
+                        </div>
+                      </div>
+                      <div className="mt-2">
+                        <RoomRateDetails rate={rate} />
+                      </div>
+                      <div className="mt-3">
+                        <RateBooking rate={rate} hotel={hotel} stay={stay} index={index} />
+                      </div>
+                    </li>
+                  ))}
+                </ul>
+                <div className="mt-3 hidden overflow-x-auto md:block">
                   <table className="w-full min-w-[720px] text-left text-sm">
                     <thead className="text-xs uppercase tracking-wide text-muted">
                       <tr>
@@ -985,31 +1113,25 @@ function SearchResults({
                     <tbody>
                       {shownRates.map((rate, index) => (
                         <tr key={`${rate.source}-${rate.providerHotelId}-${index}`} className="border-t border-[var(--border)] align-top">
+                          <td className="py-2 pr-3">{providerLabel(rate.source)}</td>
                           <td className="py-2 pr-3">
-                            {providerLabel(rate.source)}
-                          </td>
-                          <td className="py-2 pr-3">
-                            {rate.roomName}
-                            {rate.expedia?.packageRate ? <span className="ml-2 text-xs font-bold uppercase tracking-wide">package</span> : null}
+                            <div className="flex gap-3">
+                              <RoomPhotos images={rate.roomImages || []} name={rate.roomName} />
+                              <div>
+                                <p>
+                                  {rate.roomName}
+                                  {rate.expedia?.packageRate ? <span className="ml-2 text-xs font-bold uppercase tracking-wide">package</span> : null}
+                                </p>
+                                <RoomRateDetails rate={rate} />
+                              </div>
+                            </div>
                           </td>
                           <td className="py-2 pr-3">{rate.board.label}</td>
                           <td className="py-2 pr-3">{formatDeskCancellationLabel(rate.cancellation.text, rate.cancellation)}</td>
                           <td className="py-2 pr-3 tabular-nums">{formatComparedNet(rate)}</td>
                           <td className="py-2 pr-3">{commissionText(rate)}</td>
                           <td className="py-2">
-                            {rate.source === "expedia" && rate.expedia ? (
-                              <ExpediaRatePanel
-                                desk={rate.expedia}
-                                hotel={hotel.canonical.name}
-                                checkIn={stay?.checkIn || ""}
-                                checkOut={stay?.checkOut || ""}
-                                rateKey={`${rate.providerHotelId}-${index}`}
-                              />
-                            ) : rate.source === "little_emperors" ? (
-                              <LittleEmperorsBookingPanel rate={rate} />
-                            ) : (
-                              <RatehawkReserve rate={rate} />
-                            )}
+                            <RateBooking rate={rate} hotel={hotel} stay={stay} index={index} />
                           </td>
                         </tr>
                       ))}
