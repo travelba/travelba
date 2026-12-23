@@ -1,0 +1,314 @@
+import "server-only";
+
+import { isValidIsoDate } from "@/lib/crm/dates";
+import { loadEcbBoard, parisDay } from "@/lib/crm/eur-fx";
+import type { HotelRoomOccupancy } from "@/lib/crm/hotel-search";
+import { foldHotelLabel } from "@/lib/crm/hotel-catalog";
+import { leAgencySearchReservation } from "@/lib/crm/little-emperors-agency";
+import { ratehawkBookingEnabled, loadRatehawkConfig } from "@/lib/crm/ratehawk/config";
+import { INTERNAL_DUPLICATE_HID_CAP } from "./internal-duplicate";
+import { loadRatehawkCatalogFacts } from "./ratehawk-catalog";
+import { ratehawkReservationState, signRatehawkSearch } from "./ratehawk-reserve";
+import { searchRatehawkRates, type RatehawkAdapterDeps, type RatehawkAdapterQuery } from "./ratehawk-search";
+import { ratesSortedApart, sortRatesByNet, type NetSortFx } from "./rates";
+import { unifiedHotelSearchEnabled } from "./search-flag";
+import { toUnifiedRate, type UnifiedRate } from "./unified-search";
+import type { NormalizedRate } from "./types";
+
+/** Délai d’une fiche hôtel. Les autres identifiants de la même fiche ne l’attendent pas. */
+export const UNIFIED_ROOMS_TIMEOUT_MS = 25_000;
+
+export type UnifiedHotelRoomsInput = {
+  ratehawkHids: number[];
+  littleEmperorsIds: string[];
+  expediaPropertyIds: string[];
+  checkIn: string;
+  checkOut: string;
+  rooms: HotelRoomOccupancy[];
+  currency: string;
+  residency?: string;
+};
+
+export type UnifiedHotelRoomsResult = {
+  ok: true;
+  rates: UnifiedRate[];
+  failedHids: string[];
+  error: string | null;
+  devisesSeparees: boolean;
+};
+
+export type UnifiedHotelRoomsFailure = { ok: false; message: string; status: number };
+
+export type RatehawkRoomsSearch = (
+  query: RatehawkAdapterQuery,
+  deps?: RatehawkAdapterDeps
+) => Promise<Awaited<ReturnType<typeof searchRatehawkRates>>>;
+
+export type UnifiedHotelRoomsDeps = {
+  enabled?: () => boolean;
+  searchRatehawk?: RatehawkRoomsSearch;
+  timeoutMs?: number;
+  bookingEnabled?: () => boolean;
+};
+
+function clip(value: string, max: number) {
+  return value.replace(/\s+/g, " ").trim().slice(0, max);
+}
+
+function nightsBetween(checkIn: string, checkOut: string) {
+  const start = Date.parse(`${checkIn}T12:00:00Z`);
+  const end = Date.parse(`${checkOut}T12:00:00Z`);
+  if (!Number.isFinite(start) || !Number.isFinite(end)) return 0;
+  return Math.round((end - start) / 86_400_000);
+}
+
+function parseRooms(value: unknown): HotelRoomOccupancy[] | null {
+  if (!Array.isArray(value) || value.length < 1 || value.length > 8) return null;
+  const rooms: HotelRoomOccupancy[] = [];
+  for (const item of value) {
+    if (!item || typeof item !== "object") return null;
+    const row = item as { adults?: unknown; children?: unknown };
+    const adults = typeof row.adults === "number" ? row.adults : Number(row.adults);
+    if (!Number.isInteger(adults) || adults < 1 || adults > 8) return null;
+    const rawChildren = Array.isArray(row.children) ? row.children : [];
+    if (rawChildren.length > 6) return null;
+    const children: { age: number }[] = [];
+    for (const child of rawChildren) {
+      const age =
+        typeof child === "number"
+          ? child
+          : child && typeof child === "object"
+            ? Number((child as { age?: unknown }).age)
+            : Number.NaN;
+      if (!Number.isInteger(age) || age < 0 || age > 17) return null;
+      children.push({ age });
+    }
+    rooms.push({ adults, children });
+  }
+  return rooms;
+}
+
+function roomsFromParty(body: Record<string, unknown>): HotelRoomOccupancy[] | null {
+  if (body.rooms != null) return parseRooms(body.rooms);
+  const adults = typeof body.adults === "number" ? body.adults : Number(body.adults);
+  if (!Number.isInteger(adults) || adults < 1 || adults > 8) return null;
+  const ages = Array.isArray(body.childrenAges) ? body.childrenAges : Array.isArray(body.children) ? body.children : [];
+  if (ages.length > 6) return null;
+  const children: { age: number }[] = [];
+  for (const age of ages) {
+    const value = typeof age === "number" ? age : Number(age);
+    if (!Number.isInteger(value) || value < 0 || value > 17) return null;
+    children.push({ age: value });
+  }
+  return [{ adults, children }];
+}
+
+function numericIds(value: unknown): number[] {
+  const raw = Array.isArray(value) ? value : [];
+  const out: number[] = [];
+  const seen = new Set<number>();
+  for (const item of raw) {
+    const id = typeof item === "number" ? item : typeof item === "string" && item.trim() ? Number(item.trim()) : Number.NaN;
+    if (!Number.isInteger(id) || id < 1 || seen.has(id)) continue;
+    seen.add(id);
+    out.push(id);
+    if (out.length >= INTERNAL_DUPLICATE_HID_CAP) break;
+  }
+  return out;
+}
+
+function textIds(value: unknown): string[] {
+  const raw = Array.isArray(value) ? value : [];
+  const out: string[] = [];
+  const seen = new Set<string>();
+  for (const item of raw) {
+    const id = typeof item === "number" && Number.isFinite(item) ? String(item) : typeof item === "string" ? item.trim() : "";
+    if (!id || seen.has(id)) continue;
+    seen.add(id);
+    out.push(id);
+  }
+  return out;
+}
+
+function providerBag(body: Record<string, unknown>) {
+  const bag = body.providerIds && typeof body.providerIds === "object" ? (body.providerIds as Record<string, unknown>) : {};
+  return bag;
+}
+
+/** Identifiants de la fiche, dates, occupation. Pas de prix de vente. */
+export function parseUnifiedHotelRooms(input: unknown): { ok: true; query: UnifiedHotelRoomsInput } | { ok: false; message: string } {
+  const body = input && typeof input === "object" ? (input as Record<string, unknown>) : {};
+  const bag = providerBag(body);
+  const ratehawkHids = numericIds(body.ratehawkHids ?? body.hids ?? bag.ratehawk);
+  const littleEmperorsIds = textIds(body.littleEmperorsIds ?? bag.little_emperors);
+  const expediaPropertyIds = textIds(body.expediaPropertyIds ?? bag.expedia);
+  if (!ratehawkHids.length && !littleEmperorsIds.length && !expediaPropertyIds.length) {
+    return { ok: false, message: "Indiquez les identifiants de la fiche hôtel." };
+  }
+  const checkIn = typeof body.checkIn === "string" ? body.checkIn.trim() : "";
+  const checkOut = typeof body.checkOut === "string" ? body.checkOut.trim() : "";
+  if (!isValidIsoDate(checkIn) || !isValidIsoDate(checkOut)) {
+    return { ok: false, message: "Indiquez les dates du séjour." };
+  }
+  const nights = nightsBetween(checkIn, checkOut);
+  if (nights < 1) return { ok: false, message: "Le départ suit l’arrivée." };
+  if (nights > 30) return { ok: false, message: "La recherche couvre trente nuits au plus." };
+  const rooms = roomsFromParty(body);
+  if (!rooms) return { ok: false, message: "Indiquez les chambres, les adultes et l’âge de chaque enfant." };
+  const currency = typeof body.currency === "string" && /^[A-Za-z]{3}$/.test(body.currency.trim()) ? body.currency.trim().toUpperCase() : "EUR";
+  const residency = typeof body.residency === "string" ? clip(body.residency, 2).toLowerCase() : undefined;
+  return {
+    ok: true,
+    query: { ratehawkHids, littleEmperorsIds, expediaPropertyIds, checkIn, checkOut, rooms, currency, residency },
+  };
+}
+
+function cancellationKey(rate: Pick<NormalizedRate, "cancellation">) {
+  return [rate.cancellation.refundable ? "1" : "0", rate.cancellation.freeUntil || "", foldHotelLabel(rate.cancellation.text || "")].join("|");
+}
+
+/** Même chambre, pension, annulation, prix et fournisseur : un seul tarif. */
+export function dedupeHotelRoomRates<T extends Pick<NormalizedRate, "provider" | "roomName" | "board" | "cancellation" | "netCents" | "currency">>(
+  rates: T[]
+): T[] {
+  const seen = new Set<string>();
+  const out: T[] = [];
+  for (const rate of rates) {
+    const key = [
+      rate.provider,
+      foldHotelLabel(rate.roomName),
+      rate.board.code,
+      cancellationKey(rate),
+      rate.netCents,
+      (rate.currency || "").toUpperCase(),
+    ].join("|");
+    if (seen.has(key)) continue;
+    seen.add(key);
+    out.push(rate);
+  }
+  return out;
+}
+
+/**
+ * Expedia Rapid se branchera ici. Aucun appel, aucun drapeau touché.
+ * Les identifiants Expedia de la fiche sont acceptés et ignorés jusque-là.
+ */
+export async function loadExpediaHotelRooms(_input: {
+  propertyIds: string[];
+  checkIn: string;
+  checkOut: string;
+  rooms: HotelRoomOccupancy[];
+  currency: string;
+}): Promise<NormalizedRate[]> {
+  return [];
+}
+
+async function fxBoardFor(rates: NormalizedRate[]): Promise<NetSortFx | null> {
+  const foreign = rates.some((rate) => (rate.currency || "EUR").trim().toUpperCase() !== "EUR");
+  if (!foreign) return null;
+  const day = parisDay();
+  try {
+    return { board: await loadEcbBoard(day), day };
+  } catch {
+    return { board: null, day };
+  }
+}
+
+function reservationOf(
+  rate: NormalizedRate,
+  stay: { checkIn: string; checkOut: string; rooms: HotelRoomOccupancy[] },
+  bookingOn: boolean
+) {
+  if (rate.provider === "little_emperors") return leAgencySearchReservation(rate, stay);
+  if (!bookingOn) return { jeton: null, reservable: false, motif: null };
+  const state = ratehawkReservationState(rate, true);
+  if (!state.reservable) return { jeton: null, reservable: false, motif: state.motif };
+  try {
+    const jeton = signRatehawkSearch(rate, loadRatehawkConfig(), stay);
+    return { jeton, reservable: Boolean(jeton), motif: jeton ? null : "Ce tarif ne peut pas être pré-réservé." };
+  } catch {
+    return { jeton: null, reservable: false, motif: null };
+  }
+}
+
+async function withTimeout<T>(promise: Promise<T>, timeoutMs: number, fallback: T): Promise<T> {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const timeout = new Promise<T>((resolve) => {
+    timer = setTimeout(() => resolve(fallback), timeoutMs);
+  });
+  try {
+    return await Promise.race([promise, timeout]);
+  } finally {
+    if (timer) clearTimeout(timer);
+  }
+}
+
+/**
+ * Tous les tarifs RateHawk d’une fiche, un appel hotelpage par identifiant.
+ * Les doublons internes fusionnés sont interrogés ensemble. Aucune marge.
+ */
+export async function loadUnifiedHotelRooms(
+  input: UnifiedHotelRoomsInput,
+  deps: UnifiedHotelRoomsDeps = {}
+): Promise<UnifiedHotelRoomsResult | UnifiedHotelRoomsFailure> {
+  const enabled = deps.enabled ? deps.enabled() : unifiedHotelSearchEnabled();
+  if (!enabled) return { ok: false, message: "Introuvable", status: 404 };
+  if (!input.ratehawkHids.length) {
+    return { ok: true, rates: [], failedHids: [], error: null, devisesSeparees: false };
+  }
+  const search = deps.searchRatehawk ?? searchRatehawkRates;
+  const timeoutMs = deps.timeoutMs ?? UNIFIED_ROOMS_TIMEOUT_MS;
+  const pages = await Promise.all(
+    input.ratehawkHids.map(async (hid) => {
+      try {
+        const result = await withTimeout(
+          search(
+            {
+              checkIn: input.checkIn,
+              checkOut: input.checkOut,
+              rooms: input.rooms,
+              residency: input.residency,
+              currency: input.currency,
+              hids: [hid],
+            },
+            { loadCatalogFacts: loadRatehawkCatalogFacts }
+          ),
+          timeoutMs,
+          { ok: false as const, error: "RateHawk n’a pas répondu à temps." }
+        );
+        if (!result.ok) return { hid, rates: [] as NormalizedRate[], error: result.error };
+        if (!result.enabled) return { hid, rates: [] as NormalizedRate[], error: null, disabled: true };
+        return { hid, rates: result.rates, error: null };
+      } catch {
+        return { hid, rates: [] as NormalizedRate[], error: "La fiche RateHawk a échoué." };
+      }
+    })
+  );
+  const disabled = pages.length > 0 && pages.every((page) => "disabled" in page && page.disabled);
+  if (disabled) return { ok: true, rates: [], failedHids: [], error: null, devisesSeparees: false };
+
+  const failedHids = pages.filter((page) => page.error).map((page) => String(page.hid));
+  const expediaRates = await loadExpediaHotelRooms({
+    propertyIds: input.expediaPropertyIds,
+    checkIn: input.checkIn,
+    checkOut: input.checkOut,
+    rooms: input.rooms,
+    currency: input.currency,
+  });
+  const collected = [...pages.flatMap((page) => page.rates), ...expediaRates];
+  const deduped = sortRatesByNet(dedupeHotelRoomRates(collected));
+  const fx = await fxBoardFor(deduped);
+  const sorted = sortRatesByNet(deduped, fx);
+  const bookingOn = deps.bookingEnabled ? deps.bookingEnabled() : ratehawkBookingEnabled();
+  const stay = { checkIn: input.checkIn, checkOut: input.checkOut, rooms: input.rooms };
+  const rates = sorted.map((rate) => toUnifiedRate(rate, fx, reservationOf(rate, stay, bookingOn)));
+  const error = failedHids.length
+    ? collected.length
+      ? "Certains tarifs RateHawk n’ont pas pu être lus."
+      : pages.find((page) => page.error)?.error || "La fiche RateHawk a échoué."
+    : null;
+  if (!rates.length && failedHids.length === pages.length) {
+    return { ok: false, message: error || "La fiche RateHawk a échoué.", status: 502 };
+  }
+  return { ok: true, rates, failedHids, error, devisesSeparees: ratesSortedApart(sorted, fx) };
+}

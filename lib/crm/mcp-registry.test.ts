@@ -196,6 +196,7 @@ const EXPECTED = [
   "gerer_societe_partagee",
   "creer_societe_partagee",
   "recherche_hotels_unifiee",
+  "chambres_hotel_unifiee",
   "decider_rapprochement_hotel",
   "anomalies_little_emperors",
   "chaine_hotel_production",

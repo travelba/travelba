@@ -34,7 +34,7 @@ import {
   updateBookingExpense,
   updateClient,
 } from "@/lib/crm/mcp-write";
-import { deciderRapprochementHotel, rechercheHotelsUnifiee } from "@/lib/crm/hotel-providers/desk-mcp";
+import { chambresHotelUnifiee, deciderRapprochementHotel, rechercheHotelsUnifiee } from "@/lib/crm/hotel-providers/desk-mcp";
 import { notifyBoardingPass } from "@/lib/crm/mcp-boarding-pass";
 import { envoyerBilletWhatsapp } from "@/lib/crm/mcp-ticket-whatsapp";
 import { addTravelPiece, notifyTravelPiece, requalifyPiece } from "@/lib/crm/mcp-piece";
@@ -188,7 +188,7 @@ import { attachPostedCredit, payerKindFromInput } from "@/lib/crm/attach-credit"
 import { redactPaymentUrlsInText } from "@/lib/crm/payment-url";
 
 /** Plafond = nombre d’outils. Le relever dans le même changement qu’un outil nouveau. */
-export const MCP_TOOL_CAP = 198;
+export const MCP_TOOL_CAP = 199;
 
 async function attachCreditFromRegistry(args: Record<string, unknown>) {
   const id = [args.id, args.mouvement_id].find((value) => typeof value === "string" && value.trim());
@@ -4059,6 +4059,38 @@ export const MCP_TOOLS: ToolDef[] = [
       confirmer: z.boolean().optional().describe("true pour consigner un lien. Sans true : recherche seule"),
     },
     run: (args) => rechercheHotelsUnifiee(args, args.confirmer === true),
+  },
+  {
+    name: "chambres_hotel_unifiee",
+    write: false,
+    description:
+      "Toutes les chambres RateHawk d’une fiche déjà trouvée : identifiants de la fiche, dates, occupation. Tarifs au format de la recherche, prix net, commission, tri par prix fournisseur. Aucun prix de vente, aucune réservation. Coupé si UNIFIED_HOTEL_SEARCH_ENABLED est fermé. Expedia Rapid n’est pas appelé.",
+    input: {
+      ratehawkHids: z.array(z.union([z.number().int().positive(), z.string().trim().max(20)])).max(40).optional().describe("Identifiants RateHawk de la fiche, doublons compris"),
+      providerIds: z
+        .object({
+          ratehawk: z.array(z.union([z.number().int().positive(), z.string().trim().max(20)])).max(40).optional(),
+          little_emperors: z.array(z.string().trim().max(40)).max(20).optional(),
+          expedia: z.array(z.string().trim().max(40)).max(20).optional(),
+        })
+        .optional(),
+      checkIn: z.string().trim().max(10).describe("Arrivée, aaaa-mm-jj"),
+      checkOut: z.string().trim().max(10).describe("Départ, aaaa-mm-jj"),
+      rooms: z
+        .array(
+          z.object({
+            adults: z.number().int().min(1).max(8),
+            children: z.array(z.object({ age: z.number().int().min(0).max(17) })).max(6).optional(),
+          })
+        )
+        .min(1)
+        .max(8)
+        .optional(),
+      adults: z.number().int().min(1).max(8).optional(),
+      childrenAges: z.array(z.number().int().min(0).max(17)).max(6).optional(),
+      currency: z.string().trim().max(3).optional(),
+    },
+    run: (args) => chambresHotelUnifiee(args),
   },
   {
     name: "decider_rapprochement_hotel",

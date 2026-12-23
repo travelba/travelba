@@ -8,6 +8,7 @@ import {
   searchUnifiedHotels,
   unifiedHotelSearchEnabled,
 } from "./unified-search";
+import { loadUnifiedHotelRooms, parseUnifiedHotelRooms } from "./unified-rooms";
 import { loadCanonicalMemory, persistSupplierLinks } from "./unified-search-store";
 import { decideProposedLink, getProposedReview } from "./review-store";
 
@@ -48,6 +49,16 @@ export async function rechercheHotelsUnifiee(input: unknown, persist: boolean) {
     coordsSource: filled.source,
     consigne: persist,
   };
+}
+
+/** Toutes les chambres d’une fiche déjà trouvée. Aucune réservation. */
+export async function chambresHotelUnifiee(input: unknown) {
+  if (!unifiedHotelSearchEnabled()) return { ouvert: false, message: CLOSED };
+  const parsed = parseUnifiedHotelRooms(input);
+  if (!parsed.ok) throw new McpWriteError(parsed.message);
+  const result = await loadUnifiedHotelRooms(parsed.query);
+  if (!result.ok) throw new McpWriteError(result.message);
+  return { ouvert: true, ...result };
 }
 
 /** Aperçu, puis confirmation ou rejet d’un lien proposed. */

@@ -20,6 +20,13 @@ import {
   searchRequestFromForm,
   type SearchRoomDraft,
 } from "@/lib/crm/hotel-providers/desk-view";
+import {
+  hotelRoomsCacheKey,
+  mergeFullRatehawkRates,
+  needsFullRatehawkRooms,
+  ratehawkIdsForRooms,
+  type RoomsStayKey,
+} from "@/lib/crm/hotel-providers/unified-rooms-view";
 
 type RateRow = {
   source: string;
@@ -46,6 +53,13 @@ type HotelRow = {
   rates: RateRow[];
   lien: string;
   aVerifier?: boolean;
+  providerIds?: { ratehawk?: string[]; little_emperors?: string[]; expedia?: string[] };
+  ratehawkRoomsComplete?: boolean;
+};
+
+type RoomsLoad = {
+  status: "idle" | "loading" | "ready" | "error";
+  error?: string;
 };
 
 type ProviderRow = { provider: string; status: string; message: string | null; rateCount: number; durationMs?: number };
@@ -366,6 +380,7 @@ export function UnifiedHotelSearch() {
   const [busy, setBusy] = useState(false);
   const [note, setNote] = useState("");
   const [result, setResult] = useState<SearchResponse | null>(null);
+  const [lastStay, setLastStay] = useState<RoomsStayKey | null>(null);
 
   function patchRoom(index: number, next: SearchRoomDraft) {
     setRooms((current) => current.map((room, i) => (i === index ? next : room)));
@@ -392,6 +407,12 @@ export function UnifiedHotelSearch() {
         return;
       }
       setResult(json);
+      setLastStay({
+        checkIn,
+        checkOut,
+        rooms: rooms.map((room) => ({ adults: room.adults, children: room.ages.map((age) => ({ age })) })),
+        currency: "EUR",
+      });
     } catch {
       setNote("La recherche n’a pas abouti.");
     } finally {
@@ -553,12 +574,104 @@ export function UnifiedHotelSearch() {
         {note ? <p className="text-sm text-[var(--admin-navy)]">{note}</p> : null}
       </form>
 
-      {result ? <SearchResults result={result} hotels={hotels} checkIn={checkIn} checkOut={checkOut} /> : null}
+      {result ? (
+        <SearchResults
+          key={lastStay ? hotelRoomsCacheKey({ canonical: { id: "sejour" }, providers: [], rates: [] }, lastStay) : "sejour"}
+          result={result}
+          hotels={hotels}
+          stay={lastStay}
+          onHotels={(update) =>
+            setResult((current) => (current ? { ...current, hotels: update(current.hotels || []) } : current))
+          }
+        />
+      ) : null}
     </div>
   );
 }
 
-function SearchResults({ result, hotels, checkIn, checkOut }: { result: SearchResponse; hotels: HotelRow[]; checkIn: string; checkOut: string }) {
+function SearchResults({
+  result,
+  hotels,
+  stay,
+  onHotels,
+}: {
+  result: SearchResponse;
+  hotels: HotelRow[];
+  stay: RoomsStayKey | null;
+  onHotels: (update: (hotels: HotelRow[]) => HotelRow[]) => void;
+}) {
+  const cache = useRef(new Map<string, RateRow[]>());
+  const inflight = useRef(new Map<string, Promise<void>>());
+  const [loads, setLoads] = useState<Record<string, RoomsLoad>>({});
+
+  async function loadHotelRooms(hotel: HotelRow, retry = false) {
+    if (!stay || !needsFullRatehawkRooms(hotel)) return;
+    const key = hotelRoomsCacheKey(hotel, stay);
+    const cached = cache.current.get(key);
+    if (cached && !retry) {
+      onHotels((current) =>
+        current.map((row) =>
+          row.canonical.id === hotel.canonical.id ? { ...row, rates: cached, ratehawkRoomsComplete: true } : row
+        )
+      );
+      setLoads((current) => ({ ...current, [hotel.canonical.id]: { status: "ready" } }));
+      return;
+    }
+    const pending = inflight.current.get(key);
+    if (pending && !retry) {
+      await pending;
+      return;
+    }
+    const task = (async () => {
+      setLoads((current) => ({ ...current, [hotel.canonical.id]: { status: "loading" } }));
+      try {
+        const response = await fetch("/api/admin/hotels/recherche/rooms", {
+          method: "POST",
+          headers: { "content-type": "application/json" },
+          body: JSON.stringify({
+            providerIds: hotel.providerIds,
+            ratehawkHids: ratehawkIdsForRooms(hotel),
+            checkIn: stay.checkIn,
+            checkOut: stay.checkOut,
+            rooms: stay.rooms,
+            currency: stay.currency || "EUR",
+          }),
+        });
+        const json = (await response.json().catch(() => null)) as
+          | { rates?: RateRow[]; failedHids?: string[]; error?: string }
+          | null;
+        if (!response.ok || !json?.rates) {
+          setLoads((current) => ({
+            ...current,
+            [hotel.canonical.id]: { status: "error", error: json?.error || "Les chambres RateHawk n’ont pas pu être lues." },
+          }));
+          return;
+        }
+        const complete = !(json.failedHids || []).length;
+        onHotels((current) => {
+          const latest = current.find((row) => row.canonical.id === hotel.canonical.id) || hotel;
+          const merged = mergeFullRatehawkRates(latest.rates, json.rates || [], json.failedHids || []);
+          if (complete) cache.current.set(key, merged);
+          return current.map((row) =>
+            row.canonical.id === hotel.canonical.id ? { ...row, rates: merged, ratehawkRoomsComplete: complete } : row
+          );
+        });
+        setLoads((current) => ({
+          ...current,
+          [hotel.canonical.id]: json.error ? { status: "error", error: json.error } : { status: "ready" },
+        }));
+      } catch {
+        setLoads((current) => ({
+          ...current,
+          [hotel.canonical.id]: { status: "error", error: "Les chambres RateHawk n’ont pas pu être lues." },
+        }));
+      } finally {
+        inflight.current.delete(key);
+      }
+    })();
+    inflight.current.set(key, task);
+    await task;
+  }
   const coords =
     result.coordsSource === "catalogue" && result.coords
       ? `Coordonnées du catalogue photo : ${result.coords.lat.toFixed(5)}, ${result.coords.lng.toFixed(5)}.`
@@ -619,10 +732,31 @@ function SearchResults({ result, hotels, checkIn, checkOut }: { result: SearchRe
                   </p>
                 ) : null}
               </div>
-              <details className="mt-3">
+              <details
+                className="mt-3"
+                onToggle={(event) => {
+                  if (!event.currentTarget.open || !stay) return;
+                  void loadHotelRooms(hotel);
+                }}
+              >
                 <summary className="cursor-pointer text-sm font-semibold text-[var(--admin-navy)]">
                   {hotel.rates.length} tarif{hotel.rates.length > 1 ? "s" : ""}
                 </summary>
+                {loads[hotel.canonical.id]?.status === "loading" ? (
+                  <p className="mt-2 text-sm text-muted">Chargement de toutes les chambres RateHawk…</p>
+                ) : null}
+                {loads[hotel.canonical.id]?.status === "error" ? (
+                  <p className="mt-2 text-sm text-[var(--admin-navy)]">
+                    {loads[hotel.canonical.id]?.error || "Les chambres RateHawk n’ont pas pu être lues."}{" "}
+                    <button
+                      type="button"
+                      className="font-semibold underline underline-offset-2"
+                      onClick={() => void loadHotelRooms(hotel, true)}
+                    >
+                      Réessayer
+                    </button>
+                  </p>
+                ) : null}
                 <div className="mt-3 overflow-x-auto">
                   <table className="w-full min-w-[720px] text-left text-sm">
                     <thead className="text-xs uppercase tracking-wide text-muted">
@@ -655,8 +789,8 @@ function SearchResults({ result, hotels, checkIn, checkOut }: { result: SearchRe
                               <ExpediaRatePanel
                                 desk={rate.expedia}
                                 hotel={hotel.canonical.name}
-                                checkIn={checkIn}
-                                checkOut={checkOut}
+                                checkIn={stay?.checkIn || ""}
+                                checkOut={stay?.checkOut || ""}
                                 rateKey={`${rate.providerHotelId}-${index}`}
                               />
                             ) : rate.source === "little_emperors" ? (
