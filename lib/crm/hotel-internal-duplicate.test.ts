@@ -34,6 +34,76 @@ test("Rotensterngasse 12 et 10-12 sont la même adresse normalisée", () => {
   assert.equal(sameNormalizedAddress("Mariahilfer Str. 80", "Mariahilfer Strasse 80", "Vienna", "Vienna"), true);
 });
 
+const criviShort = {
+  name: "Crivi's Hotel",
+  city: "Milan",
+  address: "Corso di Porta Vigentina, 46, Milan",
+  lat: 45.452972,
+  lng: 9.196165,
+};
+
+const criviLong = {
+  name: "Hotel Crivi's",
+  city: "Milan",
+  address: "Corso di Porta Vigentina, 46 , Milan , Mi , IT , 20122, Milan",
+  lat: 45.45295,
+  lng: 9.196285,
+};
+
+test("les codes région et pays en fin d’adresse RateHawk sortent de la rue", () => {
+  const short = parseHotelAddress(criviShort.address, "Milan");
+  const long = parseHotelAddress(criviLong.address, "Milan");
+  assert.equal(short?.street, "corso di porta vigentina");
+  assert.equal(long?.street, "corso di porta vigentina");
+  assert.equal(short?.start, 46);
+  assert.equal(long?.start, 46);
+  assert.equal(sameNormalizedAddress(criviShort.address, criviLong.address, "Milan", "Milan"), true);
+  assert.equal(parseHotelAddress("Rue de la Paix 12, Paris", "Paris")?.street, "rue de la paix");
+});
+
+test("Crivi's Hotel et Hotel Crivi's sont un doublon interne", () => {
+  assert.equal(hotelMatchRefusal(criviShort, criviLong), null);
+  assert.equal(physicallyColocated(criviShort, criviLong), true);
+  assert.equal(isInternalProviderDuplicate(criviShort, criviLong), true);
+});
+
+test("Four Seasons George V et Prince de Galles restent distincts", () => {
+  const george = {
+    name: "Four Seasons George V Hotel",
+    city: "Paris",
+    address: "Avenue George V 31, Paris",
+    lat: 48.868744,
+    lng: 2.300932,
+  };
+  const galles = {
+    name: "Prince de Galles, a Luxury Collection Hotel, Paris",
+    city: "Paris",
+    address: "Avenue George V 33, Paris",
+    lat: 48.869102,
+    lng: 2.300798,
+  };
+  assert.equal(isInternalProviderDuplicate(george, galles), false);
+});
+
+test("SIRO One Za'abeel et One&Only One Za'abeel restent distincts", () => {
+  const siro = {
+    name: "SIRO One Za'abeel",
+    city: "Dubai",
+    address: "Za'abeel Street, Zabeel 1, Dubaï",
+    lat: 25.22773,
+    lng: 55.29099,
+  };
+  const one = {
+    name: "One&Only One Za'abeel",
+    city: "Dubai",
+    address: "Za'abeel Street, Za'abeel 1, Dubaï",
+    lat: 25.22791,
+    lng: 55.29116,
+  };
+  assert.equal(physicallyColocated(siro, one), false);
+  assert.equal(isInternalProviderDuplicate(siro, one), false);
+});
+
 test("Imlauer Nestroy et Hotel Imlauer Vienna sont un doublon interne", () => {
   assert.equal(hotelMatchRefusal(nestroy, imlauer), null);
   assert.equal(physicallyColocated(nestroy, imlauer), true);

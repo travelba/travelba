@@ -1508,6 +1508,98 @@ test("le même mot distinctif loin et dans une autre rue reste deux fiches", () 
   assert.equal(grouped.hotels.length, 2);
 });
 
+test("Crivi's Hotel et Hotel Crivi's fusionnent malgré l’ordre des mots et les codes Mi IT", () => {
+  const grouped = groupRatesByCanonical(
+    [
+      rate({
+        provider: "ratehawk",
+        id: "7500804",
+        name: "Crivi's Hotel",
+        city: "Milan",
+        address: "Corso di Porta Vigentina, 46, Milan",
+        net: "77.00",
+        lat: 45.452972,
+        lng: 9.196165,
+      }),
+      rate({
+        provider: "ratehawk",
+        id: "11252167",
+        name: "Hotel Crivi's",
+        city: "Milan",
+        address: "Corso di Porta Vigentina, 46 , Milan , Mi , IT , 20122, Milan",
+        net: "86.00",
+        lat: 45.45295,
+        lng: 9.196285,
+      }),
+    ],
+    memory()
+  );
+  assert.equal(grouped.hotels.length, 1);
+  assert.deepEqual(
+    grouped.hotels[0]?.rates.map((row) => row.providerHotelId),
+    ["7500804", "11252167"]
+  );
+  assert.equal(grouped.confirmedLinks.every((link) => !supplierLinkCanBeStored(link)), true);
+});
+
+test("Four Seasons George V et Prince de Galles restent deux fiches RateHawk", () => {
+  const grouped = groupRatesByCanonical(
+    [
+      rate({
+        provider: "ratehawk",
+        id: "7947215",
+        name: "Four Seasons George V Hotel",
+        city: "Paris",
+        address: "Avenue George V 31, Paris",
+        net: "900.00",
+        lat: 48.868744,
+        lng: 2.300932,
+      }),
+      rate({
+        provider: "ratehawk",
+        id: "7571978",
+        name: "Prince de Galles, a Luxury Collection Hotel, Paris",
+        city: "Paris",
+        address: "Avenue George V 33, Paris",
+        net: "820.00",
+        lat: 48.869102,
+        lng: 2.300798,
+      }),
+    ],
+    memory()
+  );
+  assert.equal(grouped.hotels.length, 2);
+});
+
+test("SIRO One Za'abeel et One&Only One Za'abeel restent deux fiches RateHawk", () => {
+  const grouped = groupRatesByCanonical(
+    [
+      rate({
+        provider: "ratehawk",
+        id: "11167781",
+        name: "SIRO One Za'abeel",
+        city: "Dubai",
+        address: "Za'abeel Street, Zabeel 1, Dubaï",
+        net: "410.00",
+        lat: 25.22773,
+        lng: 55.29099,
+      }),
+      rate({
+        provider: "ratehawk",
+        id: "10680371",
+        name: "One&Only One Za'abeel",
+        city: "Dubai",
+        address: "Za'abeel Street, Za'abeel 1, Dubaï",
+        net: "980.00",
+        lat: 25.22791,
+        lng: 55.29116,
+      }),
+    ],
+    memory()
+  );
+  assert.equal(grouped.hotels.length, 2);
+});
+
 test("le nom seul, sans GPS ni adresse, ne fusionne pas deux fiches RateHawk", () => {
   const grouped = groupRatesByCanonical(
     [
