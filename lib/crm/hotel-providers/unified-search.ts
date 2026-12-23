@@ -6,7 +6,7 @@ import { attachAgencyBedHolds } from "@/lib/crm/expedia/agency-hold";
 import { expediaSearchEnabled, loadExpediaConfig } from "@/lib/crm/expedia/config";
 import type { AgencyExpediaProfileId, ExpediaDeskView } from "@/lib/crm/expedia/desk";
 import { searchPlace } from "@/lib/crm/expedia/places";
-import { ratehawkQueryForDestination, ratesInDestination, resolveAgencyDestination } from "./destination-place";
+import { ratehawkQueryForDestination, ratesInDestination, resolveAgencyCountry, resolveAgencyDestination } from "./destination-place";
 import type { HotelRoomOccupancy } from "@/lib/crm/hotel-search";
 import { littleEmperorsConfigured } from "@/lib/crm/little-emperors";
 import { ratehawkSearchEnabled, ratehawkBookingEnabled, loadRatehawkConfig } from "@/lib/crm/ratehawk/config";
@@ -83,6 +83,7 @@ export type UnifiedHotelSearchInput = {
   rooms: HotelRoomOccupancy[];
   currency?: string;
   city?: string;
+  countryCode?: string;
   coords?: { lat: number; lng: number } | null;
   residency?: string;
   corporate?: boolean;
@@ -300,6 +301,8 @@ export function parseUnifiedHotelSearch(input: unknown): { ok: true; query: Unif
   if (coords === undefined) return { ok: false, message: "Les coordonnées sont illisibles." };
   const currency = typeof body.currency === "string" && /^[A-Za-z]{3}$/.test(body.currency.trim()) ? body.currency.trim().toUpperCase() : "EUR";
   const city = typeof body.city === "string" ? clip(body.city, 80) : "";
+  const rawCountry = typeof body.countryCode === "string" ? body.countryCode.trim().toUpperCase() : "";
+  const countryCode = /^[A-Z]{2}$/.test(rawCountry) ? rawCountry : resolveAgencyCountry(destination)?.countryCode || "";
   const expediaProfiles = Array.isArray(body.expediaProfiles)
     ? agencyProfileIds(body.expediaProfiles.filter((item): item is string => typeof item === "string"))
     : undefined;
@@ -313,6 +316,7 @@ export function parseUnifiedHotelSearch(input: unknown): { ok: true; query: Unif
       rooms,
       currency,
       city,
+      countryCode: countryCode || undefined,
       coords,
       expediaProfiles,
     },
@@ -328,6 +332,21 @@ export function fillSearchCoords(query: UnifiedHotelSearchInput): {
   source: "saisies" | "catalogue" | "absentes";
 } {
   if (query.coords) return { query, source: "saisies" };
+  const country = !((query.hotelName || "").trim())
+    ? resolveAgencyCountry(query.destination || query.city || "")
+    : null;
+  if (country) {
+    return {
+      query: {
+        ...query,
+        coords: country.coords,
+        city: "",
+        countryCode: country.countryCode,
+        destination: query.destination || country.name,
+      },
+      source: "catalogue",
+    };
+  }
   const agency = resolveAgencyDestination(query.destination || query.city || "", query.city || "");
   if (agency) {
     return {
@@ -1104,7 +1123,7 @@ async function searchRatehawk(input: UnifiedHotelSearchInput): Promise<ProviderS
   if (input.restrictToIds && !hids.length) return { rates: [] };
   const destination = !input.restrictToIds && !hids.length;
   if (!destination) {
-    if (regionId == null && !hids.length && !coords) {
+    if (regionId == null && !hids.length && (!coords || input.countryCode)) {
       const text = placeText(input);
       if (!text) return { rates: [], error: "Recherche incomplète." };
       try {
@@ -1136,8 +1155,9 @@ async function searchRatehawk(input: UnifiedHotelSearchInput): Promise<ProviderS
   }
 
   const scopedMemory = scopeCanonicalMemory(input.memory ?? emptyCanonicalMemory(), {
-    city: input.city || input.destination || "",
-    coords,
+    city: input.countryCode ? "" : input.city || input.destination || "",
+    coords: input.countryCode ? null : coords,
+    countryCode: input.countryCode,
   });
   const memoryLinks = scopedMemory.links;
   const memoryCanonicals = scopedMemory.canonicals;
@@ -1155,7 +1175,7 @@ async function searchRatehawk(input: UnifiedHotelSearchInput): Promise<ProviderS
     }
   }
   const linked = linkedNumericIds(memoryLinks, "ratehawk", DESTINATION_LINKED_CAP, rankedCanonicals);
-  if (regionId == null && !coords) {
+  if (regionId == null && (!coords || input.countryCode)) {
     const text = placeText(input);
     if (!text && !linked.length) return { rates: [], error: "Recherche incomplète." };
     if (text) {
@@ -1281,11 +1301,21 @@ export async function searchUnifiedHotels(input: UnifiedHotelSearchInput, deps: 
   }
 
   const loaded = deps.memory ?? emptyCanonicalMemory();
+  const country = input.countryCode || resolveAgencyCountry(input.destination || input.city || "")?.countryCode || "";
   const memory = scopeCanonicalMemory(loaded, {
-    city: input.city || input.destination || "",
-    coords: input.coords,
+    city: country ? "" : input.city || input.destination || "",
+    coords: country ? null : input.coords,
+    countryCode: country || undefined,
   });
-  let named = applyHotelName(input, memory);
+  const scopedInput = country
+    ? {
+        ...input,
+        countryCode: country,
+        city: "",
+        destination: resolveAgencyCountry(input.destination || "")?.englishName || input.destination,
+      }
+    : input;
+  let named = applyHotelName(scopedInput, memory);
   const hotelName = (input.hotelName || "").trim();
   if (hotelName.length >= 2 && !named.restrictToIds) {
     try {
@@ -1331,7 +1361,8 @@ export async function searchUnifiedHotels(input: UnifiedHotelSearchInput, deps: 
       ratesRestrictedToIds(result.value.rates, query),
       query.destination || "",
       query.city || "",
-      query.coords
+      query.coords,
+      query.countryCode || country
     );
     byId.set(runner.id, statusOf(runner.id, { ...result.value, rates: kept }));
     if (!result.value.disabled) rates.push(...kept);

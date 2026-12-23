@@ -3,6 +3,7 @@ import test from "node:test";
 import {
   ratehawkQueryForDestination,
   ratesInDestination,
+  resolveAgencyCountry,
   resolveAgencyDestination,
 } from "./hotel-providers/destination-place";
 import { fillSearchCoords } from "./hotel-providers/unified-search";
@@ -92,6 +93,39 @@ test("un hôtel RateHawk de l’Ohio sort d’une recherche Milan Italie", () =>
   assert.deepEqual(
     kept.map((row) => row.providerHotelId),
     ["bulgari"]
+  );
+});
+
+test("un pays donne un point et une requête RateHawk, une ville reste une ville", () => {
+  const italy = resolveAgencyCountry("Italie");
+  assert.equal(italy?.countryCode, "IT");
+  assert.equal(italy?.ratehawkQuery, "Italy");
+  assert.ok(italy && italy.coords.lat > 41 && italy.coords.lat < 42);
+  assert.equal(resolveAgencyCountry("Italy")?.countryCode, "IT");
+  assert.equal(resolveAgencyCountry("Suisse")?.countryCode, "CH");
+  assert.equal(resolveAgencyCountry("France")?.countryCode, "FR");
+  assert.equal(resolveAgencyCountry("Seychelles")?.countryCode, "SC");
+  assert.equal(resolveAgencyCountry("États-Unis")?.countryCode, "US");
+  assert.equal(resolveAgencyCountry("United States")?.countryCode, "US");
+  assert.equal(resolveAgencyCountry("Paris"), null);
+  assert.equal(resolveAgencyDestination("Paris")?.city, "Paris");
+  assert.equal(ratehawkQueryForDestination("Italie"), "Italy");
+  const filled = fillSearchCoords({ destination: "Italie", ...stay, coords: null });
+  assert.equal(filled.source, "catalogue");
+  assert.equal(filled.query.countryCode, "IT");
+  const kept = ratesInDestination(
+    [
+      { hotel: { city: "Rome", country: "IT", coords: { lat: 41.89, lng: 12.51 } }, providerHotelId: "rome" },
+      { hotel: { city: "Paris", country: "FR", coords: { lat: 48.85, lng: 2.35 } }, providerHotelId: "paris" },
+    ],
+    "Italie",
+    "",
+    italy?.coords,
+    "IT"
+  );
+  assert.deepEqual(
+    kept.map((row) => row.providerHotelId),
+    ["rome"]
   );
 });
 

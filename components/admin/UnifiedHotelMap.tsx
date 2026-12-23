@@ -121,7 +121,7 @@ export function UnifiedHotelMap({
   return (
     <div className="space-y-3" data-desk-map={useMapbox ? "mapbox" : "osm"}>
       {useMapbox && token ? (
-        <div className="relative h-80 overflow-hidden rounded-2xl border border-[var(--border)]">
+        <div className="relative h-[22rem] overflow-hidden rounded-2xl border border-[var(--border)] sm:h-[28rem]">
           <UnifiedHotelMapbox
             key={styleUrl}
             hotels={hotels}
@@ -136,9 +136,9 @@ export function UnifiedHotelMap({
         <OsmDeskMap hotels={hotels} selectedId={selectedId} onSelect={onSelect} />
       )}
       {selected ? (
-        <div className="rounded-2xl border border-[var(--border)] bg-white p-3">
+        <div className="rounded-2xl border border-[var(--border)] bg-white p-4 shadow-sm">
           <p className="font-display text-base font-bold text-[var(--admin-navy)]">{selected.name}</p>
-          <p className="text-sm text-[var(--admin-navy)]">{selected.priceLabel}</p>
+          <p className="text-sm text-[var(--admin-navy)]">{selected.priceLabel} · net fournisseur</p>
           <div className="mt-2 flex flex-wrap gap-3 text-sm font-semibold">
             <button type="button" className="text-[var(--admin-navy)] underline underline-offset-2" onClick={() => onOpen?.(selected.id)}>
               Voir la fiche

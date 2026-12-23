@@ -149,7 +149,7 @@ export function UnifiedHotelMapbox({
         element.type = "button";
         element.dataset.deskMapPin = "1";
         element.className =
-          "z-10 rounded-full bg-[var(--admin-navy)] px-1.5 py-0.5 text-[11px] font-semibold text-white shadow-sm hover:z-50 hover:shadow-md";
+          "z-10 rounded-full bg-[var(--admin-navy)] px-2 py-1 text-[12px] font-semibold text-white shadow-sm hover:z-50 hover:shadow-md";
         element.addEventListener("click", (event) => {
           event.stopPropagation();
           const key = element.dataset.hotelId;
