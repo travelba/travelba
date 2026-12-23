@@ -61,8 +61,19 @@ function expandStreetToken(token: string) {
 }
 
 /**
+ * Codes région / pays en fin d’adresse RateHawk (`Mi`, `IT`, `Du`, `AE`).
+ * Uniquement en suffixe : `di`, `de`, `la` restent dans la rue.
+ */
+function stripTrailingAdminCodes(tokens: string[]) {
+  const kept = tokens.slice();
+  while (kept.length > 1 && /^[a-z]{2}$/.test(kept[kept.length - 1] || "")) kept.pop();
+  return kept;
+}
+
+/**
  * Rue et numéro, plages comprises (`10-12`).
- * Le code postal et la ville sortent. Les abréviations de voie sont ramenées à une forme unique.
+ * Le code postal, la ville et les codes région/pays de fin sortent.
+ * Les abréviations de voie sont ramenées à une forme unique.
  */
 export function parseHotelAddress(address: string | null | undefined, city = ""): ParsedHotelAddress | null {
   const folded = foldAddress(address || "");
@@ -95,7 +106,7 @@ export function parseHotelAddress(address: string | null | undefined, city = "")
     if (dropCity.has(token) || token === cityKey) continue;
     streetTokens.push(expandStreetToken(token));
   }
-  const street = streetTokens.join(" ").trim();
+  const street = stripTrailingAdminCodes(streetTokens).join(" ").trim();
   if (!street) return null;
   return { street, start, end };
 }
