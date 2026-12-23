@@ -4064,7 +4064,7 @@ export const MCP_TOOLS: ToolDef[] = [
     name: "chambres_hotel_unifiee",
     write: false,
     description:
-      "Toutes les chambres RateHawk d’une fiche déjà trouvée : identifiants de la fiche, dates, occupation. Tarifs au format de la recherche, prix net, commission, tri par prix fournisseur. Aucun prix de vente, aucune réservation. Coupé si UNIFIED_HOTEL_SEARCH_ENABLED est fermé. Expedia Rapid n’est pas appelé.",
+      "Toutes les chambres d’une fiche déjà trouvée : RateHawk et Little Emperors, identifiants de la fiche, dates, occupation. Tarifs au format de la recherche, prix net, commission, tri par prix fournisseur. Aucun prix de vente, aucune réservation. Coupé si UNIFIED_HOTEL_SEARCH_ENABLED est fermé. Expedia Rapid n’est pas appelé.",
     input: {
       ratehawkHids: z.array(z.union([z.number().int().positive(), z.string().trim().max(20)])).max(40).optional().describe("Identifiants RateHawk de la fiche, doublons compris"),
       providerIds: z

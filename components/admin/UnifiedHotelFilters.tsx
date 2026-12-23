@@ -1,0 +1,111 @@
+"use client";
+
+import { Field, fieldControlClass } from "@/components/crm/fields";
+import {
+  DEFAULT_DESK_FILTERS,
+  deskFilterCountLabel,
+  deskFiltersAreDefault,
+  type DeskFilters,
+  type DeskProviderFilter,
+  type DeskSort,
+  type DeskStarFilter,
+} from "@/lib/crm/hotel-providers/desk-filters";
+
+export function UnifiedHotelFilters({
+  filters,
+  shown,
+  total,
+  onChange,
+}: {
+  filters: DeskFilters;
+  shown: number;
+  total: number;
+  onChange: (next: DeskFilters) => void;
+}) {
+  function patch(partial: Partial<DeskFilters>) {
+    onChange({ ...filters, ...partial });
+  }
+
+  return (
+    <div className="space-y-3 rounded-2xl border border-[var(--border)] bg-white p-4">
+      <div className="flex flex-wrap items-end justify-between gap-3">
+        <p className="text-sm font-semibold text-[var(--admin-navy)]">{deskFilterCountLabel(shown, total)}</p>
+        {deskFiltersAreDefault(filters) ? null : (
+          <button
+            type="button"
+            className="text-sm font-semibold text-[var(--admin-navy)] underline underline-offset-2"
+            onClick={() => onChange({ ...DEFAULT_DESK_FILTERS })}
+          >
+            Réinitialiser les filtres
+          </button>
+        )}
+      </div>
+      <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
+        <Field label="Nom de l’hôtel">
+          <input
+            className={fieldControlClass}
+            value={filters.name}
+            onChange={(event) => patch({ name: event.target.value })}
+            autoComplete="off"
+            placeholder="Filtrer les résultats"
+          />
+        </Field>
+        <Field label="Étoiles">
+          <select
+            className={fieldControlClass}
+            value={filters.stars}
+            onChange={(event) => patch({ stars: event.target.value as DeskStarFilter })}
+          >
+            <option value="all">Toutes</option>
+            <option value="5">5★</option>
+            <option value="4">4★</option>
+            <option value="3">3★ et moins</option>
+          </select>
+        </Field>
+        <Field label="Fournisseur">
+          <select
+            className={fieldControlClass}
+            value={filters.provider}
+            onChange={(event) => patch({ provider: event.target.value as DeskProviderFilter })}
+          >
+            <option value="all">Tous</option>
+            <option value="compared">Comparés multi-fournisseurs</option>
+            <option value="ratehawk">RateHawk</option>
+            <option value="little_emperors">Little Emperors</option>
+            <option value="expedia">Expedia</option>
+          </select>
+        </Field>
+        <Field label="Tri">
+          <select
+            className={fieldControlClass}
+            value={filters.sort}
+            onChange={(event) => patch({ sort: event.target.value as DeskSort })}
+          >
+            <option value="price_asc">Prix croissant</option>
+            <option value="price_desc">Prix décroissant</option>
+            <option value="stars_desc">Étoiles décroissantes</option>
+            <option value="rates_desc">Nombre de tarifs / fournisseurs</option>
+          </select>
+        </Field>
+      </div>
+      <div className="flex flex-wrap gap-4 text-sm text-[var(--admin-navy)]">
+        <label className="flex items-center gap-2">
+          <input
+            type="checkbox"
+            checked={filters.refundableOnly}
+            onChange={(event) => patch({ refundableOnly: event.target.checked })}
+          />
+          Annulation gratuite uniquement
+        </label>
+        <label className="flex items-center gap-2">
+          <input
+            type="checkbox"
+            checked={filters.breakfastOnly}
+            onChange={(event) => patch({ breakfastOnly: event.target.checked })}
+          />
+          Petit-déjeuner inclus
+        </label>
+      </div>
+    </div>
+  );
+}

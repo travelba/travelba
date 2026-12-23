@@ -7,6 +7,7 @@ import { foldHotelLabel } from "@/lib/crm/hotel-catalog";
 import { leAgencySearchReservation } from "@/lib/crm/little-emperors-agency";
 import { ratehawkBookingEnabled, loadRatehawkConfig } from "@/lib/crm/ratehawk/config";
 import { INTERNAL_DUPLICATE_HID_CAP } from "./internal-duplicate";
+import { searchLittleEmperorsRates, type LeRateSearchInput, type LeRateSearchResult } from "./little-emperors-provider";
 import { loadRatehawkCatalogFacts } from "./ratehawk-catalog";
 import { ratehawkReservationState, signRatehawkSearch } from "./ratehawk-reserve";
 import { searchRatehawkRates, type RatehawkAdapterDeps, type RatehawkAdapterQuery } from "./ratehawk-search";
@@ -33,6 +34,8 @@ export type UnifiedHotelRoomsResult = {
   ok: true;
   rates: UnifiedRate[];
   failedHids: string[];
+  /** Vrai si le détail Little Emperors a échoué : l’écran garde l’aperçu déjà affiché. */
+  leFailed: boolean;
   error: string | null;
   devisesSeparees: boolean;
 };
@@ -44,9 +47,12 @@ export type RatehawkRoomsSearch = (
   deps?: RatehawkAdapterDeps
 ) => Promise<Awaited<ReturnType<typeof searchRatehawkRates>>>;
 
+export type LittleEmperorsRoomsSearch = (input: LeRateSearchInput) => Promise<LeRateSearchResult>;
+
 export type UnifiedHotelRoomsDeps = {
   enabled?: () => boolean;
   searchRatehawk?: RatehawkRoomsSearch;
+  searchLittleEmperors?: LittleEmperorsRoomsSearch;
   timeoutMs?: number;
   bookingEnabled?: () => boolean;
 };
@@ -243,9 +249,49 @@ async function withTimeout<T>(promise: Promise<T>, timeoutMs: number, fallback: 
   }
 }
 
+function littleEmperorsNumericIds(ids: string[]) {
+  return [...new Set(ids.map((id) => Number(id)).filter((id) => Number.isInteger(id) && id > 0))];
+}
+
+async function loadLittleEmperorsHotelRooms(
+  input: UnifiedHotelRoomsInput,
+  deps: UnifiedHotelRoomsDeps,
+  timeoutMs: number
+): Promise<{ rates: NormalizedRate[]; failed: boolean; error: string | null }> {
+  const hotelIds = littleEmperorsNumericIds(input.littleEmperorsIds);
+  if (!hotelIds.length) return { rates: [], failed: false, error: null };
+  const search = deps.searchLittleEmperors ?? searchLittleEmperorsRates;
+  try {
+    const result = await withTimeout(
+      search({
+        hotelIds,
+        checkIn: input.checkIn,
+        checkOut: input.checkOut,
+        rooms: input.rooms,
+        currency: input.currency,
+        timeoutMs,
+        bounds: { hotelCap: hotelIds.length },
+      }),
+      timeoutMs,
+      { ok: false as const, reason: "timeout" as const, rates: [] as [] }
+    );
+    if (!result.ok) {
+      if (result.reason === "disabled" || result.reason === "unconfigured") {
+        return { rates: [], failed: true, error: null };
+      }
+      const error =
+        result.reason === "timeout" ? "Little Emperors n’a pas répondu à temps." : "La fiche Little Emperors a échoué.";
+      return { rates: [], failed: true, error };
+    }
+    return { rates: result.rates, failed: false, error: null };
+  } catch {
+    return { rates: [], failed: true, error: "La fiche Little Emperors a échoué." };
+  }
+}
+
 /**
- * Tous les tarifs RateHawk d’une fiche, un appel hotelpage par identifiant.
- * Les doublons internes fusionnés sont interrogés ensemble. Aucune marge.
+ * Tous les tarifs d’une fiche : hotelpage RateHawk et détail Little Emperors, sans plafond ville.
+ * Expedia Rapid reste un branchement vide. Aucune marge.
  */
 export async function loadUnifiedHotelRooms(
   input: UnifiedHotelRoomsInput,
@@ -253,40 +299,38 @@ export async function loadUnifiedHotelRooms(
 ): Promise<UnifiedHotelRoomsResult | UnifiedHotelRoomsFailure> {
   const enabled = deps.enabled ? deps.enabled() : unifiedHotelSearchEnabled();
   if (!enabled) return { ok: false, message: "Introuvable", status: 404 };
-  if (!input.ratehawkHids.length) {
-    return { ok: true, rates: [], failedHids: [], error: null, devisesSeparees: false };
-  }
-  const search = deps.searchRatehawk ?? searchRatehawkRates;
   const timeoutMs = deps.timeoutMs ?? UNIFIED_ROOMS_TIMEOUT_MS;
-  const pages = await Promise.all(
-    input.ratehawkHids.map(async (hid) => {
-      try {
-        const result = await withTimeout(
-          search(
-            {
-              checkIn: input.checkIn,
-              checkOut: input.checkOut,
-              rooms: input.rooms,
-              residency: input.residency,
-              currency: input.currency,
-              hids: [hid],
-            },
-            { loadCatalogFacts: loadRatehawkCatalogFacts }
-          ),
-          timeoutMs,
-          { ok: false as const, error: "RateHawk n’a pas répondu à temps." }
-        );
-        if (!result.ok) return { hid, rates: [] as NormalizedRate[], error: result.error };
-        if (!result.enabled) return { hid, rates: [] as NormalizedRate[], error: null, disabled: true };
-        return { hid, rates: result.rates, error: null };
-      } catch {
-        return { hid, rates: [] as NormalizedRate[], error: "La fiche RateHawk a échoué." };
-      }
-    })
-  );
+  const search = deps.searchRatehawk ?? searchRatehawkRates;
+  const [pages, le] = await Promise.all([
+    Promise.all(
+      input.ratehawkHids.map(async (hid) => {
+        try {
+          const result = await withTimeout(
+            search(
+              {
+                checkIn: input.checkIn,
+                checkOut: input.checkOut,
+                rooms: input.rooms,
+                residency: input.residency,
+                currency: input.currency,
+                hids: [hid],
+              },
+              { loadCatalogFacts: loadRatehawkCatalogFacts }
+            ),
+            timeoutMs,
+            { ok: false as const, error: "RateHawk n’a pas répondu à temps." }
+          );
+          if (!result.ok) return { hid, rates: [] as NormalizedRate[], error: result.error };
+          if (!result.enabled) return { hid, rates: [] as NormalizedRate[], error: null, disabled: true };
+          return { hid, rates: result.rates, error: null };
+        } catch {
+          return { hid, rates: [] as NormalizedRate[], error: "La fiche RateHawk a échoué." };
+        }
+      })
+    ),
+    loadLittleEmperorsHotelRooms(input, deps, timeoutMs),
+  ]);
   const disabled = pages.length > 0 && pages.every((page) => "disabled" in page && page.disabled);
-  if (disabled) return { ok: true, rates: [], failedHids: [], error: null, devisesSeparees: false };
-
   const failedHids = pages.filter((page) => page.error).map((page) => String(page.hid));
   const expediaRates = await loadExpediaHotelRooms({
     propertyIds: input.expediaPropertyIds,
@@ -295,20 +339,36 @@ export async function loadUnifiedHotelRooms(
     rooms: input.rooms,
     currency: input.currency,
   });
-  const collected = [...pages.flatMap((page) => page.rates), ...expediaRates];
+  const ratehawkRates = disabled ? [] : pages.flatMap((page) => page.rates);
+  const collected = [...ratehawkRates, ...le.rates, ...expediaRates];
   const deduped = sortRatesByNet(dedupeHotelRoomRates(collected));
   const fx = await fxBoardFor(deduped);
   const sorted = sortRatesByNet(deduped, fx);
   const bookingOn = deps.bookingEnabled ? deps.bookingEnabled() : ratehawkBookingEnabled();
   const stay = { checkIn: input.checkIn, checkOut: input.checkOut, rooms: input.rooms };
   const rates = sorted.map((rate) => toUnifiedRate(rate, fx, reservationOf(rate, stay, bookingOn)));
-  const error = failedHids.length
-    ? collected.length
-      ? "Certains tarifs RateHawk n’ont pas pu être lus."
-      : pages.find((page) => page.error)?.error || "La fiche RateHawk a échoué."
-    : null;
-  if (!rates.length && failedHids.length === pages.length) {
+  const rhFailedAll = pages.length > 0 && failedHids.length === pages.length && !ratehawkRates.length;
+  const errorParts = [
+    failedHids.length
+      ? collected.length
+        ? "Certains tarifs RateHawk n’ont pas pu être lus."
+        : pages.find((page) => page.error)?.error || "La fiche RateHawk a échoué."
+      : null,
+    le.failed && le.error ? le.error : null,
+  ].filter(Boolean);
+  const error = errorParts.length ? errorParts.join(" ") : null;
+  if (!rates.length && rhFailedAll && (le.failed || !input.littleEmperorsIds.length)) {
     return { ok: false, message: error || "La fiche RateHawk a échoué.", status: 502 };
   }
-  return { ok: true, rates, failedHids, error, devisesSeparees: ratesSortedApart(sorted, fx) };
+  if (!rates.length && !input.ratehawkHids.length && le.failed && input.littleEmperorsIds.length) {
+    return { ok: true, rates: [], failedHids: [], leFailed: true, error, devisesSeparees: false };
+  }
+  return {
+    ok: true,
+    rates,
+    failedHids: disabled ? [] : failedHids,
+    leFailed: le.failed,
+    error,
+    devisesSeparees: ratesSortedApart(sorted, fx),
+  };
 }
