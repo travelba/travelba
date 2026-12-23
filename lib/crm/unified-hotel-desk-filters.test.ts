@@ -265,9 +265,14 @@ test("l’écran agence n’ajoute ni prix de vente ni parcours client", () => {
   const photos = readFileSync(join(root, "lib/crm/hotel-providers/desk-photos.ts"), "utf8");
   assert.match(search, /Meilleur prix net/);
   assert.match(filters, /Réinitialiser les filtres/);
+  assert.match(filters, /rounded-full border border-\[var\(--admin-navy\)\]/);
   assert.match(filters, /Annulation gratuite uniquement/);
   assert.match(map, /NEXT_PUBLIC_MAPBOX_TOKEN/);
   assert.match(map, /Google Maps/);
+  assert.match(map, /hover:z-50/);
+  const mapbox = readFileSync(join(root, "components/admin/UnifiedHotelMapbox.tsx"), "utf8");
+  assert.match(mapbox, /hover:z-50/);
+  assert.match(mapbox, /zIndex = "50"/);
   assert.match(photos, /640x400/);
   assert.equal(search.toLowerCase().includes("marge"), false);
   assert.equal(filters.toLowerCase().includes("prix de vente"), false);

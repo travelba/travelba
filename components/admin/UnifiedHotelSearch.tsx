@@ -11,7 +11,6 @@ import { BusyBar } from "@/components/crm/BusyBar";
 import { DateFrInput, Field, fieldControlClass } from "@/components/crm/fields";
 import { Icon } from "@/components/crm/icons";
 import { StatusChip } from "@/components/crm/ui";
-import { countryName } from "@/lib/crm/countries";
 import { parisTodayIso } from "@/lib/crm/dates";
 import type { ExpediaDeskView } from "@/lib/crm/expedia/desk";
 import { RH_3DS_STORAGE, type ThreeDsChallenge } from "@/lib/crm/ratehawk/three-ds";
@@ -25,6 +24,8 @@ import {
 import {
   commissionText,
   formatComparedNet,
+  formatDeskCancellationLabel,
+  formatDeskHotelAddress,
   providerLabel,
   providerStatusLabel,
   searchRequestFromForm,
@@ -109,8 +110,11 @@ function emptyRoom(): SearchRoomDraft {
 }
 
 function hotelPlace(hotel: HotelRow) {
-  const country = hotel.canonical.countryCode ? countryName(hotel.canonical.countryCode) : "";
-  return [hotel.canonical.address, hotel.canonical.city, country].filter(Boolean).join(", ");
+  return formatDeskHotelAddress({
+    address: hotel.canonical.address,
+    city: hotel.canonical.city,
+    countryCode: hotel.canonical.countryCode,
+  });
 }
 
 function durationLabel(ms: number | undefined) {
@@ -905,7 +909,7 @@ function SearchResults({
                             {rate.expedia?.packageRate ? <span className="ml-2 text-xs font-bold uppercase tracking-wide">package</span> : null}
                           </td>
                           <td className="py-2 pr-3">{rate.board.label}</td>
-                          <td className="py-2 pr-3">{rate.cancellation.text || (rate.cancellation.refundable ? "Remboursable" : "Non remboursable")}</td>
+                          <td className="py-2 pr-3">{formatDeskCancellationLabel(rate.cancellation.text, rate.cancellation)}</td>
                           <td className="py-2 pr-3 tabular-nums">{formatComparedNet(rate)}</td>
                           <td className="py-2 pr-3">{commissionText(rate)}</td>
                           <td className="py-2">

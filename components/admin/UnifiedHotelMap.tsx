@@ -84,8 +84,8 @@ function OsmDeskMap({
             aria-label={`${hotel.name}, ${hotel.priceLabel}`}
             aria-pressed={selected}
             onClick={() => onSelect?.(hotel.id)}
-            className={`absolute -translate-x-1/2 -translate-y-full rounded-full px-2 py-1 text-[11px] font-semibold shadow-sm ${
-              selected ? "bg-[var(--admin-gold)] text-[var(--admin-navy)]" : "bg-[var(--admin-navy)] text-white"
+            className={`absolute -translate-x-1/2 -translate-y-full rounded-full px-1.5 py-0.5 text-[11px] font-semibold shadow-sm hover:z-50 hover:shadow-md ${
+              selected ? "z-50 bg-[var(--admin-gold)] text-[var(--admin-navy)]" : "z-10 bg-[var(--admin-navy)] text-white"
             }`}
             style={{ left: `${left.toFixed(2)}%`, top: `${top.toFixed(2)}%` }}
           >

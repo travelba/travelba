@@ -7,6 +7,8 @@ import { classifyAgencyRoute } from "./agency-routes";
 import {
   commissionText,
   distanceLabel,
+  formatDeskCancellationLabel,
+  formatDeskHotelAddress,
   formatNet,
   parseReviewDecision,
   reviewBadge,
@@ -114,6 +116,56 @@ test("l’écran montre le net, la commission, le badge, et la distance", () => 
   assert.equal(parseReviewDecision("autre"), null);
 });
 
+test("l’adresse d’une carte hôtel ne répète ni la ville ni le pays", () => {
+  assert.equal(
+    formatDeskHotelAddress({
+      address: "15 Rue de la Grande Chaumiere, 75006 Paris, France, 75006, Paris, France, Paris, Paris, France",
+      city: "Paris",
+      countryCode: "FR",
+    }),
+    "15 Rue de la Grande Chaumiere, 75006 Paris, France"
+  );
+  assert.equal(
+    formatDeskHotelAddress({
+      address: "15 Rue de la Grande Chaumiere",
+      city: "Paris",
+      countryCode: "FR",
+    }),
+    "15 Rue de la Grande Chaumiere, Paris, France"
+  );
+  assert.equal(
+    formatDeskHotelAddress({
+      address: "15 Rue de la Grande Chaumière, 75006, Paris, France",
+      city: "paris",
+      countryCode: "France",
+    }),
+    "15 Rue de la Grande Chaumière, 75006, Paris, France"
+  );
+  assert.equal(formatDeskHotelAddress({ address: "  ", city: "", countryCode: null }), "");
+});
+
+test("le libellé d’annulation formate l’ISO RateHawk et laisse Little Emperors", () => {
+  assert.equal(
+    formatDeskCancellationLabel("Annulation gratuite jusqu’au 2027-01-05T00:00:00."),
+    "Annulation gratuite jusqu’au 5 janvier 2027"
+  );
+  assert.equal(
+    formatDeskCancellationLabel("Annulation gratuite jusqu’au 2027-01-05T23:59:00."),
+    "Annulation gratuite jusqu’au 5 janvier 2027 à 23h59"
+  );
+  assert.equal(
+    formatDeskCancellationLabel("Annulation gratuite jusqu’au 2027-06-01."),
+    "Annulation gratuite jusqu’au 1 juin 2027"
+  );
+  assert.equal(
+    formatDeskCancellationLabel("Annulation gratuite jusqu’au 5 janvier 2027 à 23:59"),
+    "Annulation gratuite jusqu’au 5 janvier 2027 à 23:59"
+  );
+  assert.equal(formatDeskCancellationLabel("Non remboursable."), "Non remboursable.");
+  assert.equal(formatDeskCancellationLabel("", { refundable: true }), "Remboursable");
+  assert.equal(formatDeskCancellationLabel(null, { refundable: false }), "Non remboursable");
+});
+
 test("les pages agence sont coupées par défaut et le parcours client ne les lit pas", () => {
   for (const file of ["app/admin/hotels/recherche/page.tsx", "app/admin/reglages/liens-hotels/page.tsx"]) {
     const src = readFileSync(join(root, file), "utf8");
@@ -129,6 +181,8 @@ test("les pages agence sont coupées par défaut et le parcours client ne les li
   assert.equal(review.toLowerCase().includes("marge"), false);
   assert.equal(review.includes("prix de vente"), false);
   assert.match(search, /Meilleur prix net/);
+  assert.match(search, /formatDeskHotelAddress/);
+  assert.match(search, /formatDeskCancellationLabel/);
   assert.equal(search.includes("Lien à vérifier"), false);
   assert.match(review, /Confirmer/);
   assert.match(review, /Rejeter/);

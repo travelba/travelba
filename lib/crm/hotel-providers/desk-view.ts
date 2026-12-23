@@ -1,4 +1,7 @@
+import { countryName } from "@/lib/crm/countries";
+import { FR_MONTHS } from "@/lib/crm/dates";
 import { agencyProfilesForChoice, type AgencyPaymentTiming, type AgencyTravelPurpose } from "@/lib/crm/expedia/desk";
+import { foldHotelLabel } from "@/lib/crm/hotel-catalog";
 import { formatMoney } from "@/lib/crm/money";
 import type { ProviderId } from "./types";
 
@@ -84,6 +87,76 @@ export function gpsLabel(lat: number | null, lng: number | null) {
   if (lat == null || lng == null || !Number.isFinite(lat) || !Number.isFinite(lng)) return "Coordonnées inconnues";
   const format = (value: number) => new Intl.NumberFormat("fr-FR", { minimumFractionDigits: 5, maximumFractionDigits: 5 }).format(value);
   return `${format(lat)}, ${format(lng)}`;
+}
+
+function addressSegmentCovered(haystack: string, needle: string) {
+  const foldedNeedle = foldHotelLabel(needle);
+  if (!foldedNeedle) return true;
+  const foldedHaystack = foldHotelLabel(haystack);
+  if (!foldedHaystack) return false;
+  if (foldedHaystack === foldedNeedle) return true;
+  return ` ${foldedHaystack} `.includes(` ${foldedNeedle} `);
+}
+
+/**
+ * Adresse d’une carte hôtel agence : segments uniques, sans répéter
+ * le code postal, la ville ou le pays déjà présents dans `address`.
+ */
+export function formatDeskHotelAddress(input: {
+  address?: string | null;
+  city?: string | null;
+  countryCode?: string | null;
+}) {
+  const country = input.countryCode ? countryName(input.countryCode) : "";
+  const raw = [input.address, input.city, country]
+    .flatMap((part) => (part || "").split(","))
+    .map((part) => part.replace(/\s+/g, " ").trim())
+    .filter(Boolean);
+  const kept: string[] = [];
+  for (const segment of raw) {
+    if (kept.some((prev) => addressSegmentCovered(prev, segment))) continue;
+    const shorter = kept.findIndex(
+      (prev) => addressSegmentCovered(segment, prev) && foldHotelLabel(segment) !== foldHotelLabel(prev)
+    );
+    if (shorter >= 0) {
+      kept[shorter] = segment;
+      continue;
+    }
+    kept.push(segment);
+  }
+  return kept.join(", ");
+}
+
+function isoInText() {
+  return /\b(\d{4})-(\d{2})-(\d{2})(?:[T ](\d{2}):(\d{2})(?::(\d{2}))?(?:\.\d+)?(?:Z|[+-]\d{2}:?\d{2})?)?\b/g;
+}
+
+function frenchDeskDeadline(raw: string, year: string, monthNum: string, dayNum: string, hour?: string, minute?: string) {
+  const month = FR_MONTHS[Number(monthNum) - 1];
+  const day = Number(dayNum);
+  if (!month || day < 1 || day > 31) return raw;
+  const date = `${day} ${month} ${year}`;
+  if (!hour || (hour === "00" && minute === "00")) return date;
+  return `${date} à ${hour}h${minute}`;
+}
+
+/**
+ * Libellé d’annulation à l’écran agence.
+ * Une date ISO RateHawk devient une date française. Un texte Little Emperors déjà formaté reste tel quel.
+ */
+export function formatDeskCancellationLabel(
+  text: string | null | undefined,
+  fallback?: { refundable?: boolean }
+) {
+  const raw = (text || "").replace(/\s+/g, " ").trim();
+  if (!raw) return fallback?.refundable ? "Remboursable" : "Non remboursable";
+  let replaced = false;
+  const formatted = raw.replace(isoInText(), (iso, year, month, day, hour, minute) => {
+    replaced = true;
+    return frenchDeskDeadline(iso, year, month, day, hour, minute);
+  });
+  if (!replaced) return raw;
+  return formatted.replace(/\.+$/, "").trim();
 }
 
 /** Confirmer ou rejeter. Les deux libellés de l’écran et de l’API. */

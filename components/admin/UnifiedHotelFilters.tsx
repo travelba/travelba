@@ -33,7 +33,7 @@ export function UnifiedHotelFilters({
         {deskFiltersAreDefault(filters) ? null : (
           <button
             type="button"
-            className="text-sm font-semibold text-[var(--admin-navy)] underline underline-offset-2"
+            className="rounded-full border border-[var(--admin-navy)] bg-white px-3 py-1.5 text-sm font-semibold text-[var(--admin-navy)]"
             onClick={() => onChange({ ...DEFAULT_DESK_FILTERS })}
           >
             Réinitialiser les filtres
