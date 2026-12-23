@@ -91,12 +91,12 @@ OIDC Vercel : `aiGatewayConfigured()` peut être vrai sur Vercel sans `sk-`. L�
 ## Supabase Auth (dashboard prod)
 
 - Site URL : `https://travelba.fr`
-- Redirect allowlist : `https://travelba.fr/auth/callback`, `http://localhost:3000/auth/callback`. Ajouter `https://<preview>.vercel.app/auth/callback` seulement si les previews auth sont utilisées.
+- Redirect allowlist : `https://travelba.fr/auth/callback`, `https://travelba.fr/admin/auth/callback`, `http://localhost:3000/auth/callback`, `http://localhost:3000/admin/auth/callback`. Ajouter `https://<preview>.vercel.app/auth/callback` et `https://<preview>.vercel.app/admin/auth/callback` seulement si les previews auth sont utilisées. Sans `/admin/auth/callback`, le retour Google agence retombe sur le Site URL.
 - Inscriptions publiques **OFF**. Clients = `generateLink` (invite / recovery / magiclink) côté service role.
 - Sessions : time-box **et** inactivity timeout **OFF** (session jusqu’à déconnexion ; cookies 400 j).
 - Confirm e-mail : géré par nos liens `token_hash`, pas un SMTP Supabase parallèle si Resend envoie déjà.
 
-`proxy.ts` forward `?code=` / `?token_hash=` hors `/auth/callback` vers le handler — au cas où l’allowlist renvoie sur le Site URL.
+`proxy.ts` forward `?code=` / `?token_hash=` hors des callbacks (`/auth/callback`, `/admin/auth/callback`) vers le handler — au cas où l’allowlist renvoie sur le Site URL. `staff=google` revient sur `/admin/auth/callback`.
 
 ## Stripe
 

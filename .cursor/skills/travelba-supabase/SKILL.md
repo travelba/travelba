@@ -131,7 +131,7 @@ Skill `travelba-go-live` pour l’allowlist. Rappel :
 
 - Signup public OFF
 - Timeouts session OFF
-- Redirect `/auth/callback`
+- Redirect `/auth/callback` (client) et `/admin/auth/callback` (Google agence)
 
 Premier staff : si `crm_staff` vide, `ensureStaff` insert. Ensuite : insérer explicitement les agents (ne pas compter sur le bootstrap).
 

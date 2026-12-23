@@ -24,6 +24,8 @@ export function GET() {
             { "/": "/mon-compte" },
             { "/": "/mon-compte/*" },
             // Avant /auth/* : le premier composant qui correspond gagne.
+            // Le retour Google agence vit sur /admin/auth/callback, hors des chemins revendiqués.
+            // L’exclusion garde les anciens liens /auth/callback?staff=google dans Safari.
             // Le lien magique client, sans staff=google, continue d’ouvrir l’application.
             { "/": "/auth/callback", "?": { staff: "google" }, exclude: true },
             { "/": "/auth/*" },
