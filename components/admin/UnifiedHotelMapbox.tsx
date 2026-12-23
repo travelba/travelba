@@ -149,11 +149,17 @@ export function UnifiedHotelMapbox({
         element.type = "button";
         element.dataset.deskMapPin = "1";
         element.className =
-          "rounded-full bg-[var(--admin-navy)] px-2 py-1 text-[11px] font-semibold text-white shadow-sm";
+          "z-10 rounded-full bg-[var(--admin-navy)] px-1.5 py-0.5 text-[11px] font-semibold text-white shadow-sm hover:z-50 hover:shadow-md";
         element.addEventListener("click", (event) => {
           event.stopPropagation();
           const key = element.dataset.hotelId;
           if (key) onSelectRef.current?.(key);
+        });
+        element.addEventListener("mouseenter", () => {
+          element.style.zIndex = "50";
+        });
+        element.addEventListener("mouseleave", () => {
+          element.style.zIndex = element.getAttribute("aria-pressed") === "true" ? "50" : "";
         });
         marker = new mapboxgl.Marker({ element, anchor: "bottom" }).setLngLat([hotel.lng, hotel.lat]).addTo(map);
         markers.set(hotel.id, marker);
@@ -163,8 +169,16 @@ export function UnifiedHotelMapbox({
       element.textContent = hotel.priceLabel;
       element.setAttribute("aria-label", `${hotel.name}, ${hotel.priceLabel}`);
       element.setAttribute("aria-pressed", hotel.id === selectedId ? "true" : "false");
-      element.classList.toggle("ring-2", hotel.id === selectedId);
-      element.classList.toggle("ring-[var(--admin-gold)]", hotel.id === selectedId);
+      const selected = hotel.id === selectedId;
+      element.classList.toggle("z-50", selected);
+      element.classList.toggle("z-10", !selected);
+      element.classList.toggle("ring-2", selected);
+      element.classList.toggle("ring-[var(--admin-gold)]", selected);
+      element.classList.toggle("bg-[var(--admin-gold)]", selected);
+      element.classList.toggle("text-[var(--admin-navy)]", selected);
+      element.classList.toggle("bg-[var(--admin-navy)]", !selected);
+      element.classList.toggle("text-white", !selected);
+      element.style.zIndex = selected ? "50" : "";
       marker.setLngLat([hotel.lng, hotel.lat]);
     }
     for (const [key, marker] of markers) {

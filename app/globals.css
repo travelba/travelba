@@ -1493,6 +1493,12 @@ body[data-hotel-lock] [data-account-tabs] {
   color: #faf9f6;
 }
 
+/* Mapbox pose un z-index inline : le survol et la sélection doivent passer devant. */
+[data-desk-map-pin]:hover,
+[data-desk-map-pin][aria-pressed="true"] {
+  z-index: 50 !important;
+}
+
 @keyframes booking-hidden-flash {
   0% {
     box-shadow: 0 0 0 0 rgba(197, 168, 128, 0);
