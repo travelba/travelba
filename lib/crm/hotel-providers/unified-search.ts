@@ -10,7 +10,7 @@ import { rateFitsDestination, ratehawkQueryForDestination, ratesInDestination, r
 import type { HotelRoomOccupancy } from "@/lib/crm/hotel-search";
 import { littleEmperorsConfigured } from "@/lib/crm/little-emperors";
 import { deskHotelIsLuxury } from "./desk-filters";
-import { littleEmperorsHotelDescription } from "./desk-content";
+import { frenchRoomAmenities, littleEmperorsHotelDescription, preferDeskDescription } from "./desk-content";
 import { ratehawkSearchEnabled, ratehawkBookingEnabled, loadRatehawkConfig } from "@/lib/crm/ratehawk/config";
 import { completeQuery } from "@/lib/crm/ratehawk/search";
 import { resolveCanonical, type CanonicalMemory, type CanonicalRecord, type CatalogHotel, type SupplierLinkRecord } from "./canonical";
@@ -543,7 +543,7 @@ export function toUnifiedRate(
     expedia: rate.expedia ?? null,
     roomImages: rate.room.images?.length ? rate.room.images : undefined,
     roomDescription: rate.room.description ?? null,
-    roomAmenities: rate.room.amenities?.length ? rate.room.amenities : undefined,
+    roomAmenities: rate.room.amenities?.length ? frenchRoomAmenities(rate.room.amenities) : undefined,
     perks: rate.perks?.length ? rate.perks : undefined,
     rgExt: rate.room.rgExt ?? null,
     jeton: reservation?.jeton ?? null,
@@ -856,11 +856,13 @@ export function groupRatesByCanonical(
       littleEmperorsRoomsComplete: false,
       imageUrl: photos.imageUrl,
       images: photos.images,
-      description:
+      description: preferDeskDescription(
         littleEmperorsHotelDescription({
           description: sorted.map((rate) => rate.hotelDescription).find((text) => Boolean(text && text.trim())) || "",
           benefits: sorted.filter((rate) => rate.provider === "little_emperors").flatMap((rate) => rate.perks || []),
         }) || null,
+        null
+      ),
       rates: sorted.map((rate) =>
         toUnifiedRate(rate, fx, reservationOf?.(rate), {
           status: group.lien === "confirme" ? "confirmed" : null,
@@ -1561,7 +1563,7 @@ export async function enrichUnifiedHotelPhotos(
       if (!info) continue;
       if (!images.length && info.images.length) images = info.images;
       if (starCount == null && info.stars != null) starCount = info.stars;
-      if (!description && info.description) description = info.description;
+      if (info.description) description = preferDeskDescription(description, info.description);
     }
     const photos = pickDeskHotelPhotos({
       ratehawkImages: images,

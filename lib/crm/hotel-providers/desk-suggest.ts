@@ -89,11 +89,16 @@ function startsOrIncludes(hay: string, needle: string) {
   return 0;
 }
 
-function queryTokens(query: string) {
-  return foldHotelLabel(query)
+const QUERY_STOP = /^(hotel|hotels|the|and|le|la|les)$/i;
+
+/** Mots de la saisie. Un jeton d’une lettre (`v`) reste dès qu’il y a un autre mot. */
+export function deskQueryTokens(query: string) {
+  const tokens = foldHotelLabel(query)
     .split(" ")
     .map((token) => token.trim())
-    .filter((token) => token.length >= 2 && !/^(hotel|hotels|the|and|le|la|les)$/i.test(token));
+    .filter((token) => token && !QUERY_STOP.test(token));
+  if (tokens.length >= 2) return tokens.filter((token) => token.length >= 1);
+  return tokens.filter((token) => token.length >= 2);
 }
 
 function hotelNameKey(name: string) {
@@ -103,12 +108,30 @@ function hotelNameKey(name: string) {
     .trim();
 }
 
+function hayWords(hay: string) {
+  return hay.split(" ").filter(Boolean);
+}
+
+function hasExactPhrase(hay: string, phrase: string) {
+  if (!hay || !phrase) return false;
+  return hay === phrase || ` ${hay} `.includes(` ${phrase} `);
+}
+
+function wordHit(word: string, token: string) {
+  if (word === token) return 2;
+  if (token.length >= 2 && word.startsWith(token)) return 1;
+  return 0;
+}
+
 function tokensMatch(hay: string, tokens: string[]) {
   if (!tokens.length) return 0;
-  if (!tokens.every((token) => hay.includes(token) || hay.split(" ").some((word) => word.startsWith(token)))) return 0;
-  if (hay === tokens.join(" ")) return 100;
-  if (hay.startsWith(tokens.join(" "))) return 88;
-  return 64;
+  const words = hayWords(hay);
+  const hits = tokens.map((token) => Math.max(0, ...words.map((word) => wordHit(word, token))));
+  if (!hits.every((hit) => hit > 0)) return 0;
+  const phrase = tokens.join(" ");
+  if (hasExactPhrase(hay, phrase)) return 160;
+  if (hits.every((hit) => hit === 2)) return 130;
+  return 88;
 }
 
 function cityLabel(city: string) {
@@ -203,12 +226,16 @@ export function suggestCities(query: string, extra: DeskCityHit[] = [], limit = 
 }
 
 function hotelScore(query: string, name: string, city: string) {
-  const tokens = queryTokens(query);
+  const tokens = deskQueryTokens(query);
   const hay = foldHotelLabel(`${name} ${city}`);
   const nameHay = foldHotelLabel(name);
+  const phrase = foldHotelLabel(query);
   const multi = tokensMatch(hay, tokens);
-  if (multi) return multi;
-  return Math.max(startsOrIncludes(nameHay, foldHotelLabel(query)), startsOrIncludes(hay, foldHotelLabel(query)));
+  const named = tokensMatch(nameHay, tokens);
+  let score = Math.max(multi, named);
+  if (hasExactPhrase(nameHay, phrase) || hasExactPhrase(hay, phrase)) score = Math.max(score, 180);
+  if (score) return score;
+  return Math.max(startsOrIncludes(nameHay, phrase), startsOrIncludes(hay, phrase));
 }
 
 /** Hôtels déjà lus. Les fiches canoniques passent devant le catalogue RateHawk. */
@@ -234,6 +261,7 @@ export function suggestHotels(query: string, hotels: DeskHotelHit[], limit = HOT
         score +
         (hotel.canonical ? 15 : 0) +
         (hotel.stars || 0) * 3 +
+        (hotel.stars != null && hotel.stars >= 5 ? 24 : 0) +
         (MAJOR_CITIES.has(cityKey) || MAJOR_CITIES.has(foldHotelLabel(hotel.city)) ? 18 : 0),
       row: {
         kind: "hotel",

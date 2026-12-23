@@ -4,6 +4,7 @@ import { createServiceClient } from "@/lib/supabase/admin";
 import { foldHotelLabel } from "@/lib/crm/hotel-catalog";
 import {
   buildDeskSuggestions,
+  deskQueryTokens,
   type DeskCityHit,
   type DeskHotelHit,
   type DeskSuggestion,
@@ -23,10 +24,7 @@ function likeSafe(value: string) {
 }
 
 function queryTokens(query: string) {
-  return likeSafe(query)
-    .split(/\s+/)
-    .map((token) => token.trim())
-    .filter((token) => token.length >= 2 && !/^(hotel|hotels|the|and|le|la|les)$/i.test(token));
+  return deskQueryTokens(likeSafe(query));
 }
 
 function finiteStars(value: unknown) {

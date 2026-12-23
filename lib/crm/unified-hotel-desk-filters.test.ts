@@ -6,6 +6,7 @@ import {
   applyDeskFilters,
   DEFAULT_DESK_FILTERS,
   deskFilterCountLabel,
+  deskStarBadge,
   deskStarsLabel,
   rateHasBreakfast,
   visibleDeskRates,
@@ -200,6 +201,9 @@ test("les filtres nom, étoiles, annulation, petit-déjeuner, fournisseur et tri
   assert.equal(deskFilterCountLabel(2, 3), "2 sur 3 hôtels");
   assert.equal(deskStarsLabel(5), "★★★★★");
   assert.equal(deskStarsLabel(null), "");
+  assert.deepEqual(deskStarBadge(5, ["ratehawk"]), { kind: "stars", label: "★★★★★" });
+  assert.deepEqual(deskStarBadge(null, ["little_emperors"]), { kind: "luxury", label: "Sélection luxe" });
+  assert.equal(deskStarBadge(null, ["ratehawk"]), null);
 });
 
 test("la recherche unifiée pose la photo RateHawk du catalogue, sinon Little Emperors", async () => {

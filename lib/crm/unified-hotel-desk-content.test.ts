@@ -4,10 +4,12 @@ import { join } from "node:path";
 import test from "node:test";
 import {
   attachRatehawkRoomContent,
+  cleanDeskText,
   descriptionFromStruct,
   frenchRoomAmenities,
   littleEmperorsHotelDescription,
   matchDeskRoomGroup,
+  preferDeskDescription,
 } from "./hotel-providers/desk-content";
 import { deskHotelIsLuxury } from "./hotel-providers/desk-filters";
 import { parseRatehawkHotelInfo, fetchRatehawkHotelInfos } from "./hotel-providers/ratehawk-hotel-info";
@@ -102,6 +104,36 @@ test("la recherche agence garde 4★, 5★ et Little Emperors sans étoiles, pas
   assert.match(usage, /createServiceClient/);
 });
 
+test("un hôtel Little Emperors sans étoiles reprend le classement RateHawk lié", async () => {
+  const result = await searchUnifiedHotels(
+    { destination: "Tel Aviv", checkIn: "2027-06-10", checkOut: "2027-06-12", rooms: [{ adults: 2, children: [] }] },
+    {
+      enabled: () => true,
+      memory,
+      loadRatehawkImages: async () => new Map(),
+      loadRatehawkStars: async () => new Map([[77, 5]]),
+      providers: [
+        {
+          id: "little_emperors",
+          enabled: () => true,
+          search: async () => ({
+            rates: [rate({ provider: "little_emperors", id: "8174", name: "The Jaffa Hotel, Tel Aviv", net: "350.00", stars: null })],
+          }),
+        },
+        {
+          id: "ratehawk",
+          enabled: () => true,
+          search: async () => ({
+            rates: [rate({ provider: "ratehawk", id: "77", name: "The Jaffa Hotel, Tel Aviv", net: "340.00", stars: 5 })],
+          }),
+        },
+      ],
+    }
+  );
+  assert.equal(result.hotels.length, 1);
+  assert.equal(result.hotels[0]?.canonical.stars, 5);
+});
+
 test("hotel/info complète photo et étoiles d’un RateHawk absent du catalogue", async () => {
   const template = "https://cdn.worldota.net/t/{size}/content/cucu.jpeg";
   const result = await searchUnifiedHotels(
@@ -143,6 +175,16 @@ test("la fiche rapproche rg_ext, traduit les équipements et lit hotel/info", as
   ];
   assert.equal(matchDeskRoomGroup({ rgExt: { class: 3, quality: 2 }, roomName: "Autre" }, groups)?.name, "Deluxe King");
   assert.deepEqual(frenchRoomAmenities(["air-conditioning", "wifi"]), ["Climatisation", "Wifi"]);
+  assert.deepEqual(frenchRoomAmenities(["private-bathroom", "fan", "hypoallergenic", "Private Bathroom"]), [
+    "Salle de bain privative",
+    "Ventilateur",
+    "Hypoallergénique",
+  ]);
+  assert.match(cleanDeskText("Bienvenue au Hôtel. Il est situé àà quelques pas."), /situé à quelques pas/);
+  assert.equal(
+    preferDeskDescription("Palace au calme, face à la mer.", "Bienvenue au Hôtel. Il est situé àà quelques pas du centre."),
+    "Palace au calme, face à la mer."
+  );
   assert.match(descriptionFromStruct([{ title: "Lieu", paragraphs: ["Près de la plage."] }]), /Près de la plage/);
   assert.match(littleEmperorsHotelDescription({ description: "Palace.", benefits: ["Petit-déjeuner"] }), /Avantages/);
 
@@ -207,6 +249,54 @@ test("la fiche rapproche rg_ext, traduit les équipements et lit hotel/info", as
   assert.equal(rooms.ok, true);
   if (!rooms.ok) return;
   assert.equal(rooms.description, "Boutique près de la plage.");
+
+  const kept = await loadUnifiedHotelRooms(
+    {
+      ratehawkHids: [900],
+      littleEmperorsIds: ["30"],
+      expediaPropertyIds: [],
+      checkIn: "2027-06-10",
+      checkOut: "2027-06-12",
+      rooms: [{ adults: 2, children: [] }],
+      currency: "EUR",
+    },
+    {
+      enabled: () => true,
+      bookingEnabled: () => false,
+      searchRatehawk: async () => ({
+        ok: true,
+        enabled: true,
+        memory,
+        rates: [rate({ provider: "ratehawk", id: "900", name: "The Norman Tel Aviv", net: "180.00", room: "Deluxe King" })],
+      }),
+      searchLittleEmperors: async () => ({
+        ok: true,
+        memory,
+        rates: [
+          {
+            ...rate({ provider: "little_emperors", id: "30", name: "The Norman Tel Aviv", net: "220.00", room: "Deluxe King" }),
+            hotelDescription: "Maison de ville au cœur de Tel Aviv.",
+          },
+        ],
+      }),
+      loadRatehawkContent: async () => new Map(),
+      loadRatehawkHotelInfo: async () =>
+        new Map([
+          [
+            900,
+            {
+              hid: 900,
+              stars: 5,
+              images: [],
+              description: "Bienvenue au Hôtel. Il est situé àà quelques pas du centre-ville.",
+              roomGroups: groups,
+            },
+          ],
+        ]),
+    }
+  );
+  assert.equal(kept.ok, true);
+  if (kept.ok) assert.equal(kept.description, "Maison de ville au cœur de Tel Aviv.");
   assert.equal(rooms.rates[0]?.roomImages?.[0], "https://cdn.worldota.net/t/640x400/content/room.jpeg");
   assert.deepEqual(rooms.rates[0]?.roomAmenities, ["Climatisation", "Minibar"]);
   assert.equal(JSON.stringify(rooms).includes("sellCents"), false);

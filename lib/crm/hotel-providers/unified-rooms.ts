@@ -8,7 +8,7 @@ import { leAgencySearchReservation } from "@/lib/crm/little-emperors-agency";
 import { ratehawkBookingEnabled, loadRatehawkConfig } from "@/lib/crm/ratehawk/config";
 import { INTERNAL_DUPLICATE_HID_CAP } from "./internal-duplicate";
 import { searchLittleEmperorsRates, type LeRateSearchInput, type LeRateSearchResult } from "./little-emperors-provider";
-import { attachRatehawkRoomContent, littleEmperorsHotelDescription } from "./desk-content";
+import { attachRatehawkRoomContent, littleEmperorsHotelDescription, preferDeskDescription } from "./desk-content";
 import { loadRatehawkCatalogContent, loadRatehawkCatalogFacts, type RatehawkCatalogContent } from "./ratehawk-catalog";
 import { fetchRatehawkHotelInfos, RATEHAWK_HOTEL_INFO_ROOMS_CAP, type RatehawkHotelInfo } from "./ratehawk-hotel-info";
 import type { RoomGroupStatic } from "@/lib/crm/ratehawk/display";
@@ -361,13 +361,12 @@ export async function loadUnifiedHotelRooms(
     return attachRatehawkRoomContent(rate, groups);
   });
   const rates = enriched.map((rate) => toUnifiedRate(rate, fx, reservationOf(rate, stay, bookingOn)));
-  const description =
-    content.description ||
+  const leDescription =
     littleEmperorsHotelDescription({
       description: le.rates.map((rate) => rate.hotelDescription).find((text) => Boolean(text && text.trim())) || "",
       benefits: le.rates.flatMap((rate) => rate.perks || []),
-    }) ||
-    null;
+    }) || null;
+  const description = preferDeskDescription(leDescription, content.description);
   const rhFailedAll = pages.length > 0 && failedHids.length === pages.length && !ratehawkRates.length;
   const errorParts = [
     failedHids.length
