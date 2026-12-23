@@ -15,6 +15,7 @@ import {
 import type { BookingExtract } from "@/lib/crm/ingest-types";
 import { readDocumentAmount } from "@/lib/crm/booking-issues";
 import { ticketTravelerFaces } from "@/lib/crm/document-passengers";
+import { withCheckedBagMentions } from "@/lib/crm/flight-baggage";
 import {
   flightPassengerDetails,
   flightPartyShortfall,
@@ -24,7 +25,6 @@ import {
 } from "@/lib/crm/flight-party";
 import type { TravelerNameContext } from "@/lib/crm/person-match";
 import { TravelerChips } from "@/components/crm/TravelerChips";
-import { FlightBaggageBlock } from "@/components/crm/FlightBaggageBlock";
 import {
   cardHiddenFromClient,
   cardVisibilityUpdate,
@@ -1124,9 +1124,11 @@ export function BookingItemsPanel({
           const flightDetails =
             item.kind === "flight" && flightSources ? flightPassengerDetails(item, flightSources) : null;
           const ticketTravelers =
-            item.kind === "flight" || item.kind === "rail"
-              ? ticketTravelerFaces(flightDetails || item.details)
-              : [];
+            item.kind === "flight"
+              ? withCheckedBagMentions(ticketTravelerFaces(flightDetails || item.details), flightDetails || item.details)
+              : item.kind === "rail"
+                ? ticketTravelerFaces(item.details)
+                : [];
           const partyKeys = Array.isArray(item.details?.party_keys)
             ? item.details.party_keys.map((key) => String(key || "")).filter(Boolean)
             : [];
@@ -1332,7 +1334,6 @@ export function BookingItemsPanel({
                   {doubts.length ? <p className="break-words text-xs font-semibold text-accent">{reviewHeadline(item)}</p> : null}
                   {retiredLabel ? <p className="text-xs font-semibold text-muted">{retiredLabel}</p> : null}
                   {ticketTravelers.length ? <TravelerChips people={ticketTravelers} /> : null}
-                  {item.kind === "flight" ? <FlightBaggageBlock details={item.details} /> : null}
                   {subtitle ? <p className="text-xs text-muted">{subtitle}</p> : null}
                   {checkin ? <OnlineCheckinBadge line={checkin} /> : null}
                   {documentPrice ? <p className="text-xs text-muted">Prix d’achat : {documentPrice}</p> : null}

@@ -136,11 +136,21 @@ export function parseBaggageText(value: unknown): BaggagePiece[] {
   return mergePieces(pieces);
 }
 
+/** Un poids (`20 kg`) n’est pas une quantité. Seul un nombre devant valise / bagage / sac compte. */
+function quantityFromChunk(chunk: string) {
+  const named = chunk.match(
+    /(?:^|[^\d.,])(\d+)\s*(?:x|×)?\s*(?:valises?|bagages?|sacs?|pi[eè]ces?|pieces?)\b/i
+  );
+  if (named) return positiveInt(named[1]) || 1;
+  const times = chunk.match(/(?:^|[^\d.,])(\d+)\s*[x×](?!\s*\d)/i);
+  if (times) return positiveInt(times[1]) || 1;
+  return 1;
+}
+
 function parseBaggageChunk(chunk: string): BaggagePiece | null {
   const kind = kindFromText(chunk);
   if (!kind) return null;
-  const qtyMatch = chunk.match(/(\d+)\s*(?:x|×)?\s*(?:valises?|bagages?|sacs?|pieces?|pièces?)?/i);
-  const quantite = qtyMatch ? positiveInt(qtyMatch[1]) || 1 : 1;
+  const quantite = quantityFromChunk(chunk);
   const weightMatch = chunk.match(/(\d+(?:[.,]\d+)?)\s*kg/i);
   const poids = weightMatch ? weightOf(weightMatch[1]) : null;
   return {
@@ -149,6 +159,86 @@ function parseBaggageChunk(chunk: string): BaggagePiece | null {
     poids_kg: poids,
     dimensions: normalizeDimensions(chunk),
   };
+}
+
+function explicitNoCheckedBag(value: unknown) {
+  const raw = fold(cleanText(value));
+  if (!raw) return false;
+  if (/^(0|0pc|0kg|0 bagages?|nil|none|aucun|sans bagage|no baggage|no checked bag)$/.test(raw)) return true;
+  return /sans (?:bagage )?(?:en )?soute|pas de (?:valise|bagage en soute)|no checked(?: bag)?|checked bag(?:gage)? not included|soute non inclus/.test(
+    raw
+  );
+}
+
+function allPassengersToken(value: string) {
+  return /^(tous|toutes|all|chaque passager|tous les passagers|all passengers)$/.test(fold(value));
+}
+
+function passengerNameTokens(details: Record<string, unknown> | null | undefined) {
+  const rows = Array.isArray(details?.passengers) ? details.passengers : [];
+  const names: string[] = [];
+  for (const entry of rows) {
+    if (!entry || typeof entry !== "object" || Array.isArray(entry)) continue;
+    const nom = passengerName(entry as Record<string, unknown>);
+    if (nom) names.push(nom);
+  }
+  return names;
+}
+
+function listedNameHits(token: string, names: string[]) {
+  const needle = fold(token);
+  if (!needle) return [];
+  const exact = names.filter((nom) => fold(nom) === needle);
+  if (exact.length) return exact;
+  return names.filter((nom) => {
+    const parts = fold(nom).split(" ").filter(Boolean);
+    return parts[0] === needle || parts[parts.length - 1] === needle || namesClose(nom, token);
+  });
+}
+
+/**
+ * Phrase du type « Valise 20 kg : Rudy, Yael ; bagage cabine 10 kg : Rudy ».
+ * Chaque nom cité reçoit cette catégorie. « tous » s’applique au groupe.
+ */
+function passengersFromNamedSummary(
+  details: Record<string, unknown> | null | undefined
+): PassengerBaggage[] {
+  const raw = cleanText(details?.baggage);
+  if (!raw || !raw.includes(":")) return [];
+  const names = passengerNameTokens(details);
+  if (!names.length) return [];
+  const chunks = raw
+    .split(/\s*;\s*/)
+    .map((part) => part.trim())
+    .filter(Boolean);
+  if (!chunks.some((chunk) => chunk.includes(":"))) return [];
+  const byName = new Map<string, BaggagePiece[]>();
+  for (const nom of names) byName.set(nom, []);
+  let matched = 0;
+  for (const chunk of chunks) {
+    const split = chunk.split(/\s*:\s*/);
+    if (split.length < 2) continue;
+    const who = split.slice(1).join(":").trim();
+    const pieces = parseBaggageText(split[0]);
+    if (!pieces.length || !who) continue;
+    const targets = allPassengersToken(who)
+      ? names
+      : who
+          .split(/\s*,\s*|\s+et\s+/i)
+          .map((part) => part.trim())
+          .filter(Boolean)
+          .flatMap((token) => listedNameHits(token, names));
+    const unique = [...new Set(targets)];
+    if (!unique.length) continue;
+    matched += 1;
+    for (const nom of unique) {
+      byName.set(nom, mergePieces([...(byName.get(nom) || []), ...pieces]));
+    }
+  }
+  if (!matched) return [];
+  return names
+    .map((nom) => ({ nom, pieces: byName.get(nom) || [] }))
+    .filter((row) => row.pieces.length);
 }
 
 function readStructuredPiece(value: unknown): BaggagePiece | null {
@@ -204,7 +294,8 @@ function passengersFromDetails(details: Record<string, unknown> | null | undefin
     if (!nom || !pieces.length) continue;
     parsed.push({ nom, pieces });
   }
-  return parsed;
+  if (parsed.length) return parsed;
+  return passengersFromNamedSummary(details);
 }
 
 function sumPieces(passengers: PassengerBaggage[]) {
@@ -299,8 +390,109 @@ function fallbackSummary(details: Record<string, unknown> | null | undefined) {
     }
   }
   if (pieces.length) return formatBaggagePieces(pieces);
-  if (/^0(\s|$)/.test(raw) || /^0\s*bagage/i.test(raw)) return "";
+  if (explicitNoCheckedBag(raw) || /^0(\s|$)/.test(raw) || /^0\s*bagage/i.test(raw)) return "";
   return raw;
+}
+
+export const CHECKED_BAG_INCLUDED = "Bagage soute inclus";
+export const CHECKED_BAG_EXCLUDED = "Bagage soute non inclus";
+
+function piecesHaveCheckedBag(pieces: BaggagePiece[]) {
+  return mergePieces(pieces).some((piece) => piece.type === "soute" && piece.quantite > 0);
+}
+
+function mentionFromPieces(pieces: BaggagePiece[] | null) {
+  if (!pieces) return null;
+  return piecesHaveCheckedBag(pieces) ? CHECKED_BAG_INCLUDED : CHECKED_BAG_EXCLUDED;
+}
+
+function findPassengerBaggage(rows: PassengerBaggage[], passengerNameValue: string) {
+  const needle = fold(passengerNameValue);
+  if (!needle) return null;
+  return (
+    rows.find((row) => fold(row.nom) === needle) ||
+    rows.find((row) => namesClose(row.nom, passengerNameValue)) ||
+    null
+  );
+}
+
+function passengerOwnPieces(
+  details: Record<string, unknown> | null | undefined,
+  passengerNameValue: string
+): BaggagePiece[] | null {
+  const rows = Array.isArray(details?.passengers) ? details.passengers : [];
+  for (const entry of rows) {
+    if (!entry || typeof entry !== "object" || Array.isArray(entry)) continue;
+    const row = entry as Record<string, unknown>;
+    const nom = passengerName(row);
+    if (!nom) continue;
+    if (fold(nom) !== fold(passengerNameValue) && !namesClose(nom, passengerNameValue)) continue;
+    if (explicitNoCheckedBag(row.baggage)) return [];
+    const pieces = parseBaggageText(row.baggage);
+    if (pieces.length) return pieces;
+    return null;
+  }
+  return null;
+}
+
+function sharedFlightPieces(details: Record<string, unknown> | null | undefined): BaggagePiece[] | null {
+  if (!details) return null;
+  const shared = readStructuredPieces(
+    details.baggage_allowance && typeof details.baggage_allowance === "object"
+      ? (details.baggage_allowance as { pieces?: unknown }).pieces
+      : null
+  );
+  if (shared.length) return shared;
+  if (explicitNoCheckedBag(details.baggage)) return [];
+  const raw = cleanText(details.baggage);
+  if (!raw) return null;
+  const pieces = parseBaggageText(raw);
+  if (pieces.length) return pieces;
+  return null;
+}
+
+/**
+ * Mention client sous un voyageur. `null` si la soute n’est pas renseignée.
+ * Le voyageur d’abord, le vol seulement si la franchise est la même pour tous.
+ */
+export function checkedBagMention(
+  details: Record<string, unknown> | null | undefined,
+  passengerNameValue: string
+): string | null {
+  if (!details) return null;
+  const own = passengerOwnPieces(details, passengerNameValue);
+  if (own) return mentionFromPieces(own);
+
+  const named = passengersFromDetails(details);
+  if (named.length) {
+    const hit = findPassengerBaggage(named, passengerNameValue);
+    if (hit) return mentionFromPieces(hit.pieces);
+    if (named.some((row) => piecesHaveCheckedBag(row.pieces))) return CHECKED_BAG_EXCLUDED;
+    return null;
+  }
+
+  const shared = sharedFlightPieces(details);
+  if (shared) return mentionFromPieces(shared);
+  return null;
+}
+
+/** Pastilles vol : la mention soute suit le voyageur, sans bloc global. */
+export function withCheckedBagMentions<T extends { name: string; checkedBag?: string | null }>(
+  people: T[],
+  details: Record<string, unknown> | null | undefined,
+  returnDetails?: Record<string, unknown> | null
+): T[] {
+  return people.map((person) => {
+    const outbound = checkedBagMention(details, person.name);
+    const inbound = returnDetails ? checkedBagMention(returnDetails, person.name) : null;
+    let checkedBag = outbound;
+    if (returnDetails && outbound && inbound && outbound !== inbound) {
+      checkedBag = `Aller · ${outbound} · Retour · ${inbound}`;
+    } else {
+      checkedBag = outbound || inbound;
+    }
+    return { ...person, checkedBag };
+  });
 }
 
 /** Vue client d’une carte vol. `null` si aucun bagage n’est renseigné. */
