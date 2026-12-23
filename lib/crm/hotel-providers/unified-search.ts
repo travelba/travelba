@@ -6,6 +6,7 @@ import { attachAgencyBedHolds } from "@/lib/crm/expedia/agency-hold";
 import { expediaSearchEnabled, loadExpediaConfig } from "@/lib/crm/expedia/config";
 import type { AgencyExpediaProfileId, ExpediaDeskView } from "@/lib/crm/expedia/desk";
 import { searchPlace } from "@/lib/crm/expedia/places";
+import { ratehawkQueryForDestination, ratesInDestination, resolveAgencyDestination } from "./destination-place";
 import type { HotelRoomOccupancy } from "@/lib/crm/hotel-search";
 import { littleEmperorsConfigured } from "@/lib/crm/little-emperors";
 import { ratehawkSearchEnabled, ratehawkBookingEnabled, loadRatehawkConfig } from "@/lib/crm/ratehawk/config";
@@ -14,7 +15,7 @@ import { resolveCanonical, type CanonicalMemory, type CanonicalRecord, type Cata
 import { applyHotelName, hotelNameMatchesAny, matchCanonicalByName } from "./hotel-name-search";
 import { scopeCanonicalMemory } from "./destination-scope";
 import { searchExpediaCatalog } from "./expedia-search";
-import { littleEmperorsRatesEnabled, searchLittleEmperorsRates } from "./little-emperors-provider";
+import { littleEmperorsRatesEnabled, loadLeCityHotelIds, searchLittleEmperorsRates } from "./little-emperors-provider";
 import { catalogHotelDuplicate } from "./internal-duplicate";
 import { chooseMatch, cityMatchKey, matchHotels, type MatchPlace } from "./matching";
 import { hotelCountryCode } from "./country";
@@ -32,6 +33,7 @@ import {
   DESTINATION_RATE_CAP,
   LE_CITY_HOTEL_CAP,
   LE_CITY_RATE_CAP,
+  LE_CITY_SHORT_RESULT,
   RATEHAWK_DESTINATION_TIMEOUT_SECONDS,
   RATEHAWK_EXTRA_TIMEOUT_SECONDS,
   canonicalStarsFromFacts,
@@ -57,7 +59,7 @@ import {
 export { unifiedHotelSearchEnabled };
 
 /** Délai d’un fournisseur. Les autres ne l’attendent pas. */
-export const UNIFIED_PROVIDER_TIMEOUT_MS = 25_000;
+export const UNIFIED_PROVIDER_TIMEOUT_MS = 45_000;
 
 const PROVIDER_ORDER: ProviderId[] = ["little_emperors", "ratehawk", "expedia"];
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
@@ -298,6 +300,13 @@ export function fillSearchCoords(query: UnifiedHotelSearchInput): {
   source: "saisies" | "catalogue" | "absentes";
 } {
   if (query.coords) return { query, source: "saisies" };
+  const agency = resolveAgencyDestination(query.destination || query.city || "", query.city || "");
+  if (agency) {
+    return {
+      query: { ...query, coords: agency.coords, city: query.city || agency.city },
+      source: "catalogue",
+    };
+  }
   const typed = searchPlace(query.destination || query.city || "", query.city || "");
   const place = typed.coords ? typed : searchPlace(query.hotelName || "", "");
   if (!place.coords) return { query, source: "absentes" };
@@ -795,13 +804,18 @@ async function runBounded(runner: UnifiedProviderRunner, input: UnifiedHotelSear
   }
 }
 
-function mergeLeResults(
+export function mergeLeResults(
   city: Awaited<ReturnType<typeof searchLittleEmperorsRates>>,
-  paired: Awaited<ReturnType<typeof searchLittleEmperorsRates>> | null
+  paired: Awaited<ReturnType<typeof searchLittleEmperorsRates>> | null,
+  catalog: Awaited<ReturnType<typeof searchLittleEmperorsRates>> | null = null
 ) {
-  const found = [city, paired].filter((row): row is Extract<typeof city, { ok: true }> => Boolean(row?.ok));
+  const found = [city, catalog, paired].filter((row): row is Extract<typeof city, { ok: true }> => Boolean(row?.ok));
   if (!found.length) return city;
   return { ok: true as const, rates: dedupeRateRows(found.flatMap((row) => row.rates)), memory: found[0].memory };
+}
+
+export function uniqueLeHotelCount(rates: { providerHotelId: string }[]) {
+  return new Set(rates.map((rate) => rate.providerHotelId).filter(Boolean)).size;
 }
 
 function placeText(input: UnifiedHotelSearchInput) {
@@ -849,8 +863,10 @@ async function searchLittle(input: UnifiedHotelSearchInput): Promise<ProviderSea
     timeoutMs: input.timeoutMs,
     signal: input.signal,
   };
+  const cityTimeout = Math.max(input.timeoutMs ?? UNIFIED_PROVIDER_TIMEOUT_MS, UNIFIED_PROVIDER_TIMEOUT_MS);
   const cityCall = searchLittleEmperorsRates({
     ...shared,
+    timeoutMs: cityTimeout,
     destination: placeText(input),
     hotelIds: input.leHotelIds,
     bounds: destination
@@ -863,11 +879,44 @@ async function searchLittle(input: UnifiedHotelSearchInput): Promise<ProviderSea
     ? searchLittleEmperorsRates({
         ...shared,
         hotelIds: paired,
-        bounds: { hotelCap: paired.length, rateCap: DESTINATION_RATE_CAP },
+        bounds: { hotelCap: paired.length, rateCap: LE_CITY_RATE_CAP },
       })
     : null;
-  const [cityResult, pairedResult] = await Promise.all([cityCall, pairedCall]);
-  const result = mergeLeResults(cityResult, pairedResult);
+  const [firstCity, pairedResult] = await Promise.all([cityCall, pairedCall]);
+  let cityResult = firstCity;
+  if (destination && (!cityResult.ok || uniqueLeHotelCount(cityResult.rates) < LE_CITY_SHORT_RESULT)) {
+    const retry = await searchLittleEmperorsRates({
+      ...shared,
+      timeoutMs: cityTimeout,
+      destination: placeText(input),
+      bounds: { hotelCap: LE_CITY_HOTEL_CAP, rateCap: LE_CITY_RATE_CAP, preferHotelIds: preferred },
+    });
+    if (retry.ok && uniqueLeHotelCount(retry.rates) > (cityResult.ok ? uniqueLeHotelCount(cityResult.rates) : 0)) {
+      cityResult = retry;
+    }
+  }
+  let catalogResult: Awaited<ReturnType<typeof searchLittleEmperorsRates>> | null = null;
+  const cityHotels = cityResult.ok ? uniqueLeHotelCount(cityResult.rates) : 0;
+  if (destination && cityHotels < LE_CITY_SHORT_RESULT) {
+    try {
+      const seen = new Set([
+        ...(cityResult.ok ? cityResult.rates.map((rate) => Number(rate.providerHotelId)) : []),
+        ...paired,
+      ]);
+      const catalogIds = (await loadLeCityHotelIds(shared.city, LE_CITY_HOTEL_CAP)).filter((id) => !seen.has(id));
+      if (catalogIds.length) {
+        catalogResult = await searchLittleEmperorsRates({
+          ...shared,
+          timeoutMs: cityTimeout,
+          hotelIds: catalogIds.slice(0, LE_CITY_HOTEL_CAP),
+          bounds: { hotelCap: Math.min(catalogIds.length, LE_CITY_HOTEL_CAP), rateCap: LE_CITY_RATE_CAP, preferHotelIds: preferred },
+        });
+      }
+    } catch {
+      catalogResult = null;
+    }
+  }
+  const result = mergeLeResults(cityResult, pairedResult, catalogResult);
   if (result.ok) return { rates: result.rates };
   if (result.reason === "disabled" || result.reason === "unconfigured") return { rates: [], disabled: true };
   if (result.reason === "timeout") return { rates: [], timedOut: true, error: "Délai dépassé." };
@@ -988,7 +1037,7 @@ async function searchRatehawk(input: UnifiedHotelSearchInput): Promise<ProviderS
       const text = placeText(input);
       if (!text) return { rates: [], error: "Recherche incomplète." };
       try {
-        const done = await completeQuery(text, loadRatehawkConfig());
+        const done = await completeQuery(ratehawkQueryForDestination(text, input.city || ""), loadRatehawkConfig());
         if (!done.choice) return { rates: [], error: "Destination introuvable." };
         if (done.choice.kind === "hotel") hids = [done.choice.hid];
         else regionId = done.choice.id;
@@ -1040,7 +1089,7 @@ async function searchRatehawk(input: UnifiedHotelSearchInput): Promise<ProviderS
     if (!text && !linked.length) return { rates: [], error: "Recherche incomplète." };
     if (text) {
       try {
-        const done = await completeQuery(text, loadRatehawkConfig());
+        const done = await completeQuery(ratehawkQueryForDestination(text, input.city || ""), loadRatehawkConfig());
         if (!done.choice && !linked.length) return { rates: [], error: "Destination introuvable." };
         if (done.choice?.kind === "hotel" && !linked.length) {
           return searchRatehawkOnce(
@@ -1207,7 +1256,12 @@ export async function searchUnifiedHotels(input: UnifiedHotelSearchInput, deps: 
       byId.set(runner.id, { provider: runner.id, status: "erreur", message: "La recherche a échoué.", rateCount: 0, durationMs: 0 });
       return;
     }
-    const kept = ratesRestrictedToIds(result.value.rates, query);
+    const kept = ratesInDestination(
+      ratesRestrictedToIds(result.value.rates, query),
+      query.destination || "",
+      query.city || "",
+      query.coords
+    );
     byId.set(runner.id, statusOf(runner.id, { ...result.value, rates: kept }));
     if (!result.value.disabled) rates.push(...kept);
   });

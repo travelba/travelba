@@ -3,23 +3,28 @@ import type { CanonicalRecord, SupplierLinkRecord } from "./canonical";
 import type { ProviderId } from "./types";
 
 /** Hôtels déjà reliés interrogés en priorité chez RateHawk. */
-export const DESTINATION_LINKED_CAP = 80;
+export const DESTINATION_LINKED_CAP = 120;
 /**
  * Hôtel précis : un appel hotelpage par fiche, tous les tarifs.
  * Au-delà, la liste serp et son plafond de tarifs.
  */
 export const PRECISE_HOTEL_CAP = 3;
-/** Lot supplémentaire, en plus des hôtels reliés. */
-export const DESTINATION_EXTRA_HOTEL_CAP = 40;
+/** Lot supplémentaire, en plus des hôtels reliés. Aligné sur le plafond SERP région/géo. */
+export const DESTINATION_EXTRA_HOTEL_CAP = 48;
 /** Tarifs gardés par hôtel sur une recherche de destination. */
 export const DESTINATION_RATE_CAP = 4;
 /** Rayon du lot supplémentaire, en mètres. Les hôtels reliés ne dépendent pas de ce cercle. */
 export const DESTINATION_EXTRA_RADIUS_M = 2_000;
-/** Little Emperors : hôtels et tarifs gardés pour une ville. */
-export const LE_CITY_HOTEL_CAP = 80;
-export const LE_CITY_RATE_CAP = 6;
+/**
+ * Little Emperors : hôtels et tarifs gardés pour une ville.
+ * Londres a 164 fiches au catalogue : 80 coupait déjà Paris (119) et New York (102).
+ */
+export const LE_CITY_HOTEL_CAP = 200;
+export const LE_CITY_RATE_CAP = 8;
 /** Hôtels Little Emperors déjà reliés à RateHawk, interrogés avec la ville. */
-export const DESTINATION_PAIRED_CAP = 16;
+export const DESTINATION_PAIRED_CAP = 40;
+/** Sous ce nombre, la recherche ville est trop courte : on complète par le catalogue. */
+export const LE_CITY_SHORT_RESULT = 24;
 /** Moins que le délai du fournisseur : la réponse RateHawk doit arriver avant l’abandon. */
 export const RATEHAWK_DESTINATION_TIMEOUT_SECONDS = 12;
 export const RATEHAWK_EXTRA_TIMEOUT_SECONDS = 8;

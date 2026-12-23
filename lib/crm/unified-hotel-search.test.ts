@@ -381,7 +381,7 @@ test("une ville interroge d’abord les hôtels reliés, et le lot lent n’effa
         return { rates: [rate({ provider: "ratehawk", id: "7", name: "Ritz", net: "180.00" })], error: null };
       }
       assert.equal(query.radius, 2_000);
-      assert.equal(query.hotelCap, 40);
+      assert.equal(query.hotelCap, 48);
       await new Promise(() => {});
       return { rates: [], error: null };
     },
@@ -1895,6 +1895,41 @@ test("W Barcelona reste une fiche, sans voisin, même avec l’expansion des dou
     result.hotels.some((hotel) => hotel.canonical.name.includes("Arts") || hotel.canonical.name.includes("SLS")),
     false
   );
+});
+
+test("une recherche Milan écarte les hôtels RateHawk de l’Ohio", async () => {
+  const result = await searchUnifiedHotels(
+    { destination: "Milan", checkIn: "2027-03-10", checkOut: "2027-03-12", rooms: [{ adults: 2, children: [] }], coords: { lat: 45.4642, lng: 9.19 } },
+    {
+      enabled: () => true,
+      memory: memory(),
+      providers: [
+        runner("little_emperors", async () => ({ rates: [] }), false),
+        runner("ratehawk", async () => ({
+          rates: [
+            {
+              ...rate({ provider: "ratehawk", id: "1", name: "Days Inn Milan", city: "Milan", net: "80.00", lat: 41.29, lng: -82.6 }),
+              hotel: {
+                ...rate({ provider: "ratehawk", id: "1", name: "Days Inn Milan", city: "Milan", net: "80.00", lat: 41.29, lng: -82.6 }).hotel,
+                country: "US",
+              },
+            },
+            {
+              ...rate({ provider: "ratehawk", id: "2", name: "Bulgari Hotel Milano", city: "Milan", net: "900.00", lat: 45.467, lng: 9.191 }),
+              hotel: {
+                ...rate({ provider: "ratehawk", id: "2", name: "Bulgari Hotel Milano", city: "Milan", net: "900.00", lat: 45.467, lng: 9.191 }).hotel,
+                country: "IT",
+              },
+            },
+          ],
+        })),
+        runner("expedia", async () => ({ rates: [] }), false),
+      ],
+    }
+  );
+  assert.equal(result.hotels.length, 1);
+  assert.equal(result.hotels[0]?.canonical.name, "Bulgari Hotel Milano");
+  assert.equal(result.providers.find((row) => row.provider === "ratehawk")?.rateCount, 1);
 });
 
 test("la route agence est coupée par défaut et le parcours client ne la lit pas", () => {

@@ -86,6 +86,15 @@ test("la saisie du formulaire et les coordonnées du catalogue", () => {
     coords: null,
   });
   assert.equal(unknown.source, "absentes");
+  const milan = fillSearchCoords({
+    destination: "Milan",
+    checkIn: "2027-06-10",
+    checkOut: "2027-06-12",
+    rooms: [{ adults: 2, children: [] }],
+    coords: null,
+  });
+  assert.equal(milan.source, "catalogue");
+  assert.ok((milan.query.coords?.lat || 0) > 45);
 });
 
 test("l’écran montre le net, la commission, le badge, et la distance", () => {

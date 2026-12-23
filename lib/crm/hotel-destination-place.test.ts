@@ -1,0 +1,106 @@
+import assert from "node:assert/strict";
+import test from "node:test";
+import {
+  ratehawkQueryForDestination,
+  ratesInDestination,
+  resolveAgencyDestination,
+} from "./hotel-providers/destination-place";
+import { fillSearchCoords } from "./hotel-providers/unified-search";
+import {
+  DESTINATION_EXTRA_HOTEL_CAP,
+  DESTINATION_LINKED_CAP,
+  DESTINATION_PAIRED_CAP,
+  LE_CITY_HOTEL_CAP,
+  LE_CITY_RATE_CAP,
+  LE_CITY_SHORT_RESULT,
+} from "./hotel-providers/search-bounds";
+import { pickCompletion } from "./ratehawk/search";
+
+const stay = {
+  checkIn: "2027-03-10",
+  checkOut: "2027-03-12",
+  rooms: [{ adults: 2, children: [] }],
+};
+
+test("Milan et les homonymes européens prennent le GPS et le pays de la grande ville", () => {
+  const milan = resolveAgencyDestination("Milan");
+  assert.equal(milan?.countryCode, "IT");
+  assert.ok(milan && milan.coords.lat > 45 && milan.coords.lat < 46);
+  assert.ok(milan && milan.coords.lng > 9 && milan.coords.lng < 10);
+  assert.equal(ratehawkQueryForDestination("Milan"), "Milano");
+  assert.equal(resolveAgencyDestination("Milano")?.countryCode, "IT");
+  assert.equal(resolveAgencyDestination("Rome")?.countryCode, "IT");
+  assert.equal(resolveAgencyDestination("Naples")?.countryCode, "IT");
+  assert.equal(resolveAgencyDestination("Venise")?.countryCode, "IT");
+  assert.equal(resolveAgencyDestination("Florence")?.countryCode, "IT");
+  assert.equal(resolveAgencyDestination("Athènes")?.countryCode, "GR");
+  assert.equal(resolveAgencyDestination("Vienne")?.countryCode, "AT");
+  assert.equal(resolveAgencyDestination("Paris")?.countryCode, "FR");
+});
+
+test("un homonyme américain explicite reste aux États-Unis", () => {
+  const ohio = resolveAgencyDestination("Milan, Ohio");
+  assert.equal(ohio?.countryCode, "US");
+  assert.ok(ohio && ohio.coords.lat > 41 && ohio.coords.lat < 42);
+  assert.ok(ohio && ohio.coords.lng < -80);
+  assert.equal(resolveAgencyDestination("Paris, Texas")?.countryCode, "US");
+  assert.equal(resolveAgencyDestination("Naples Florida")?.countryCode, "US");
+});
+
+test("la recherche unifiée donne un point catalogue à Milan, contrairement à une ville inconnue", () => {
+  const milan = fillSearchCoords({ destination: "Milan", ...stay, coords: null });
+  assert.equal(milan.source, "catalogue");
+  assert.ok(milan.query.coords);
+  assert.ok((milan.query.coords?.lat || 0) > 45);
+  const unknown = fillSearchCoords({ destination: "Zzzvilleqq", ...stay, coords: null });
+  assert.equal(unknown.source, "absentes");
+});
+
+test("RateHawk seul, « Milan » désigne l’Ohio : la requête agence envoie Milano", () => {
+  const ohioFirst = pickCompletion("Milan", {
+    regions: [
+      { id: 1, name: "Milan", type: "City" },
+      { id: 2, name: "Milano", type: "City" },
+    ],
+  });
+  assert.equal(ohioFirst?.kind, "region");
+  if (ohioFirst?.kind === "region") assert.equal(ohioFirst.id, 1);
+  const italy = pickCompletion(ratehawkQueryForDestination("Milan"), {
+    regions: [
+      { id: 1, name: "Milan", type: "City" },
+      { id: 2, name: "Milano", type: "City" },
+    ],
+  });
+  assert.equal(italy?.kind, "region");
+  if (italy?.kind === "region") assert.equal(italy.id, 2);
+});
+
+test("un hôtel RateHawk de l’Ohio sort d’une recherche Milan Italie", () => {
+  const kept = ratesInDestination(
+    [
+      {
+        hotel: { city: "Milan", country: "US", coords: { lat: 41.29, lng: -82.6 } },
+        providerHotelId: "ohio",
+      },
+      {
+        hotel: { city: "Milan", country: "IT", coords: { lat: 45.46, lng: 9.19 } },
+        providerHotelId: "bulgari",
+      },
+    ],
+    "Milan"
+  );
+  assert.deepEqual(
+    kept.map((row) => row.providerHotelId),
+    ["bulgari"]
+  );
+});
+
+test("les plafonds ville couvrent Londres, Paris et le lot jumelé n’est plus le seul repli", () => {
+  assert.ok(LE_CITY_HOTEL_CAP >= 164);
+  assert.ok(LE_CITY_HOTEL_CAP > 80);
+  assert.ok(LE_CITY_RATE_CAP >= 6);
+  assert.ok(DESTINATION_PAIRED_CAP > 16);
+  assert.ok(LE_CITY_SHORT_RESULT < LE_CITY_HOTEL_CAP);
+  assert.ok(DESTINATION_LINKED_CAP >= 80);
+  assert.ok(DESTINATION_EXTRA_HOTEL_CAP >= 40);
+});
