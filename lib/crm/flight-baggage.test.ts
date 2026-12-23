@@ -2,6 +2,9 @@ import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 import {
   applyMcpFlightBaggage,
+  CHECKED_BAG_EXCLUDED,
+  CHECKED_BAG_INCLUDED,
+  checkedBagMention,
   flightBaggageView,
   parseBaggageText,
   passengerBaggageFromConfirmation,
@@ -35,6 +38,27 @@ describe("franchise bagage", () => {
     const view = flightBaggageView({ baggage: "1PC" });
     assert.equal(view?.resume, "Par passager : 1 valise en soute");
     assert.doesNotMatch(view?.resume || "", /0 bagage/);
+  });
+
+  it("ne prend pas le poids pour une quantité", () => {
+    assert.deepEqual(parseBaggageText("Valise 20 kg"), [
+      { type: "soute", quantite: 1, poids_kg: 20, dimensions: null },
+    ]);
+    assert.deepEqual(parseBaggageText("bagage cabine 10 kg"), [
+      { type: "cabine", quantite: 1, poids_kg: 10, dimensions: null },
+    ]);
+    const view = flightBaggageView({
+      baggage: "Valise 20 kg : Alex, Camille ; bagage cabine 10 kg : Alex ; bagage sous le siège : tous",
+      passengers: [
+        { first_name: "Alex", last_name: "Martin" },
+        { first_name: "Camille", last_name: "Martin" },
+        { first_name: "Louis", last_name: "Martin" },
+      ],
+    });
+    assert.equal(view?.pieces.find((piece) => piece.type === "soute")?.quantite, 2);
+    assert.equal(view?.pieces.find((piece) => piece.type === "cabine")?.quantite, 1);
+    assert.doesNotMatch(view?.resume || "", /20 valises/);
+    assert.doesNotMatch(view?.resume || "", /10 bagages cabine/);
   });
 
   it("additionne une franchise différente selon le passager", () => {
@@ -95,6 +119,33 @@ describe("franchise bagage", () => {
         ],
       })?.pieces.find((piece) => piece.type === "sous_siege")?.quantite,
       2
+    );
+  });
+
+  it("dit la soute voyageur par voyageur, sinon celle du vol", () => {
+    const mixed = {
+      passengers: [
+        { first_name: "Alex", last_name: "Martin", baggage: "1 valise 20 kg + 1 sac sous le siège" },
+        { first_name: "Louis", last_name: "Martin", baggage: "1 sac sous le siège" },
+      ],
+    };
+    assert.equal(checkedBagMention(mixed, "Alex Martin"), CHECKED_BAG_INCLUDED);
+    assert.equal(checkedBagMention(mixed, "Louis Martin"), CHECKED_BAG_EXCLUDED);
+    assert.equal(checkedBagMention({ baggage: "1PC" }, "Alex Martin"), CHECKED_BAG_INCLUDED);
+    assert.equal(checkedBagMention({ baggage: "0 bagage" }, "Alex Martin"), CHECKED_BAG_EXCLUDED);
+    assert.equal(checkedBagMention({ passengers: [{ first_name: "Alex", last_name: "Martin" }] }, "Alex Martin"), null);
+    assert.equal(
+      checkedBagMention(
+        {
+          baggage: "Valise 20 kg : Alex ; bagage sous le siège : tous",
+          passengers: [
+            { first_name: "Alex", last_name: "Martin" },
+            { first_name: "Louis", last_name: "Martin" },
+          ],
+        },
+        "Louis Martin"
+      ),
+      CHECKED_BAG_EXCLUDED
     );
   });
 
