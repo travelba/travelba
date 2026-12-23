@@ -210,3 +210,14 @@ export function deskStarsLabel(stars: number | null | undefined) {
   const filled = Math.max(1, Math.min(5, Math.round(stars)));
   return "★".repeat(filled);
 }
+
+/** Étoiles si on les a, sinon le badge Little Emperors sans classement. */
+export function deskStarBadge(
+  stars: number | null | undefined,
+  providers: string[] = []
+): { kind: "stars" | "luxury"; label: string } | null {
+  const label = deskStarsLabel(stars);
+  if (label) return { kind: "stars", label };
+  if (providers.includes("little_emperors")) return { kind: "luxury", label: "Sélection luxe" };
+  return null;
+}

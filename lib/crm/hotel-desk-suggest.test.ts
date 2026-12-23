@@ -44,6 +44,15 @@ test("l’autocomplétion distingue hôtel, ville et pays, accents et alias comp
   assert.equal(soho[0]?.label, "Soho House Tel Aviv");
   assert.match(soho[0]?.subtitle || "", /Tel Aviv/);
 
+  const george = suggestHotels("george v", [
+    { id: "c1", name: "Georges Blanc Parc & Spa", city: "Vonnas", countryCode: "FR", stars: 5, canonical: true },
+    { id: "rh1", name: "Georgette Hotel", city: "Paris", countryCode: "FR", stars: 4, canonical: false },
+    { id: "c2", name: "Four Seasons Hotel George V, Paris", city: "Paris", countryCode: "FR", stars: 5, canonical: true },
+    { id: "rh2", name: "Four Seasons George V Hotel", city: "Paris", countryCode: "FR", stars: 5, canonical: false },
+  ]);
+  assert.equal(george[0]?.label, "Four Seasons Hotel George V, Paris");
+  assert.equal(george.some((row) => /blanc|georgette/i.test(row.label)), false);
+
   const israel = suggestCountries("Israel");
   assert.equal(israel[0]?.label, "Israël");
   assert.equal(israel[0]?.subtitle, "IL");

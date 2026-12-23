@@ -20,7 +20,7 @@ import {
   applyDeskFilters,
   DEFAULT_DESK_FILTERS,
   deskFiltersAreDefault,
-  deskStarsLabel,
+  deskStarBadge,
   rateHasBreakfast,
   type DeskFilters,
 } from "@/lib/crm/hotel-providers/desk-filters";
@@ -717,12 +717,32 @@ function groupRatesByRoom(rates: RateRow[]) {
     const found = index.get(key);
     if (found == null) {
       index.set(key, groups.length);
-      groups.push({ name: rate.roomName || "Chambre", rates: [rate] });
+      groups.push({ name: rate.roomName.trim() || "Chambre", rates: [rate] });
     } else {
       groups[found]!.rates.push(rate);
     }
   }
   return groups;
+}
+
+function roomsAwaitFullLoad(hotel: HotelRow, load: RoomsLoad | undefined, stay: RoomsStayKey | null) {
+  if (!stay) return false;
+  if (load?.status === "ready" || load?.status === "error") return false;
+  const needsContent = !hotel.description || hotel.rates.every((rate) => !(rate.roomImages || []).length);
+  return needsFullHotelRooms(hotel) || needsContent;
+}
+
+function RoomGroupsSkeleton() {
+  return (
+    <div className="mt-3 space-y-3" aria-hidden>
+      {Array.from({ length: 2 }, (_, index) => (
+        <div key={index} className="rounded-2xl border border-[var(--border)] p-3">
+          <div className="h-5 w-1/2 animate-pulse rounded bg-[var(--admin-navy)]/10" />
+          <div className="mt-3 h-16 animate-pulse rounded-xl bg-[var(--admin-peach)]/50" />
+        </div>
+      ))}
+    </div>
+  );
 }
 
 function HotelDescription({ text }: { text: string }) {
@@ -903,7 +923,7 @@ function SearchResults({
               ? {
                   ...row,
                   rates: merged,
-                  description: json.description || row.description || null,
+                  description: row.description?.trim() ? row.description : json.description || null,
                   ratehawkRoomsComplete: rhComplete,
                   littleEmperorsRoomsComplete: leComplete,
                 }
@@ -1033,7 +1053,7 @@ function SearchResults({
           const best = hotel.bestRate;
           const address = hotelPlace(hotel);
           const shownRates = hotel.visibleRates;
-          const stars = deskStarsLabel(hotel.canonical.stars);
+          const stars = deskStarBadge(hotel.canonical.stars, hotel.providers);
           const refundable = hotel.rates.some((rate) => rate.cancellation.refundable);
           const breakfast = hotel.rates.some((rate) => rateHasBreakfast(rate));
           return (
@@ -1049,7 +1069,12 @@ function SearchResults({
                 <div className="flex min-w-0 flex-1 flex-col gap-3 p-4 sm:flex-row sm:items-start sm:justify-between">
                   <div className="min-w-0">
                     <h2 className="font-display text-lg font-bold text-[var(--admin-navy)]">{hotel.canonical.name}</h2>
-                    {stars ? <p className="text-sm tracking-wide text-[var(--admin-gold)]">{stars}</p> : null}
+                    {stars?.kind === "stars" ? <p className="text-sm tracking-wide text-[var(--admin-gold)]">{stars.label}</p> : null}
+                    {stars?.kind === "luxury" ? (
+                      <p className="mt-1 inline-flex rounded-full border border-[var(--admin-gold)]/50 bg-[#f6f1e8] px-2 py-0.5 text-[11px] font-semibold uppercase tracking-wide text-[var(--admin-navy)]">
+                        {stars.label}
+                      </p>
+                    ) : null}
                     {address ? <p className="truncate text-sm text-muted">{address}</p> : null}
                     {hotel.description ? <HotelDescription text={hotel.description} /> : null}
                     <div className="mt-2 flex flex-wrap gap-2">
@@ -1092,8 +1117,11 @@ function SearchResults({
                 <summary className="cursor-pointer text-sm font-semibold text-[var(--admin-navy)]">
                   Voir les chambres · {shownRates.length} tarif{shownRates.length > 1 ? "s" : ""}
                 </summary>
-                {loads[hotel.canonical.id]?.status === "loading" ? (
-                  <p className="mt-2 text-sm text-muted">Chargement de toutes les chambres…</p>
+                {roomsAwaitFullLoad(hotel, loads[hotel.canonical.id], stay) || loads[hotel.canonical.id]?.status === "loading" ? (
+                  <>
+                    <p className="mt-2 text-sm text-muted">Chargement de toutes les chambres…</p>
+                    <RoomGroupsSkeleton />
+                  </>
                 ) : null}
                 {loads[hotel.canonical.id]?.status === "error" ? (
                   <p className="mt-2 text-sm text-[var(--admin-navy)]">
@@ -1107,6 +1135,7 @@ function SearchResults({
                     </button>
                   </p>
                 ) : null}
+                {roomsAwaitFullLoad(hotel, loads[hotel.canonical.id], stay) || loads[hotel.canonical.id]?.status === "loading" ? null : (
                 <div className="mt-3 space-y-4">
                   {groupRatesByRoom(shownRates.slice().sort((a, b) => (a.eurCents ?? a.netCents) - (b.eurCents ?? b.netCents))).map((group) => {
                     const sample = group.rates[0];
@@ -1150,6 +1179,7 @@ function SearchResults({
                     );
                   })}
                 </div>
+                )}
               </details>
             </li>
           );
