@@ -58,7 +58,8 @@ import {
   mergeBoundedRates,
 } from "./search-bounds";
 import { loadEcbBoard, parisDay } from "@/lib/crm/eur-fx";
-import { eurSortCents, ratesSortedApart, sortRatesByNet, type NetSortFx } from "./rates";
+import { eurSortCents, ratesSortedApart, type NetSortFx } from "./rates";
+import { agencyComparedCents, agencyComparedEurCents, sortRatesByAgencyCompare } from "./ratehawk-agency-markup";
 import {
   COMMISSION_NON_COMMUNIQUEE,
   type BoardPlan,
@@ -491,9 +492,9 @@ export function littleEmperorsSearchUsedHotelDetail(
 function hotelSortKey(hotel: UnifiedHotel) {
   const rate = hotel.rates[0];
   if (!rate) return { group: 2, currency: "EUR", cents: 0 };
-  const eur = rate.eurCents ?? (rate.currency === "EUR" ? rate.netCents : null);
+  const eur = agencyComparedEurCents(rate);
   if (eur != null) return { group: 0, currency: rate.currency, cents: eur };
-  return { group: 1, currency: rate.currency, cents: rate.netCents };
+  return { group: 1, currency: rate.currency, cents: agencyComparedCents(rate) };
 }
 
 function compareHotels(a: UnifiedHotel, b: UnifiedHotel) {
@@ -841,7 +842,7 @@ export function groupRatesByCanonical(
   mergeInternalDuplicateGroups(groups);
 
   const hotels: UnifiedHotel[] = [...groups.values()].map((group) => {
-    const sorted = sortRatesByNet(group.rates, fx);
+    const sorted = sortRatesByAgencyCompare(group.rates, fx);
     const names = [...new Set([group.canonical.name, ...group.hotels.map((hotel) => hotel.name)].filter(Boolean))];
     const photos = pickDeskHotelPhotos({
       ratehawkImages: ratehawkImagesFromRates(sorted),
@@ -1310,7 +1311,7 @@ function defaultRunners(): UnifiedProviderRunner[] {
 /**
  * Interroge les fournisseurs activés en parallèle, puis regroupe par hôtel.
  * L’échec ou le délai de l’un laisse les autres s’afficher.
- * Aucune marge, aucun prix de vente.
+ * Le net fournisseur reste le montant API. L’écran agence compare RateHawk à × 1,10.
  */
 export async function searchUnifiedHotels(input: UnifiedHotelSearchInput, deps: UnifiedSearchDeps = {}): Promise<UnifiedSearchResult> {
   const enabled = deps.enabled ? deps.enabled() : unifiedHotelSearchEnabled();

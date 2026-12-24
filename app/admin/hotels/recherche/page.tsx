@@ -18,7 +18,7 @@ export default async function UnifiedHotelSearchPage() {
       <PageEyebrow>Espace agence</PageEyebrow>
       <PageTitle
         title="Recherche hôtels"
-        subtitle="Chaque hôtel une fois, avec le prix net fournisseur et la commission."
+        subtitle="Chaque hôtel une fois. RateHawk s’affiche avec +10 %, le net fournisseur reste visible."
       />
       <UnifiedHotelSearch />
     </div>

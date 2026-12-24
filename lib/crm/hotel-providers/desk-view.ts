@@ -3,6 +3,12 @@ import { FR_MONTHS } from "@/lib/crm/dates";
 import { agencyProfilesForChoice, type AgencyPaymentTiming, type AgencyTravelPurpose } from "@/lib/crm/expedia/desk";
 import { foldHotelLabel } from "@/lib/crm/hotel-catalog";
 import { formatMoney } from "@/lib/crm/money";
+import {
+  agencyComparedCents,
+  agencyComparedEurCents,
+  applyRatehawkAgencyMarkup,
+  type AgencyComparedRate,
+} from "./ratehawk-agency-markup";
 import type { ProviderId } from "./types";
 
 export const PROVIDER_LABEL: Record<ProviderId, string> = {
@@ -45,12 +51,31 @@ export function formatNet(cents: number, currency: string) {
   return formatMoney(amount, currency || "EUR");
 }
 
-/** Devise d’origine, et l’équivalent en euros marqué comme approximatif. */
-export function formatComparedNet(rate: { netCents: number; currency: string; eurCents?: number | null }) {
-  const own = formatNet(rate.netCents, rate.currency);
+/** Prix comparé agence : RateHawk × 1,10, les autres fournisseurs au net. */
+export function formatComparedNet(rate: AgencyComparedRate & { currency: string }) {
+  const compared = agencyComparedCents(rate);
+  const own = formatNet(compared, rate.currency);
   const code = (rate.currency || "EUR").trim().toUpperCase();
-  if (code === "EUR" || rate.eurCents == null) return own;
-  return `${own} · environ ${formatNet(rate.eurCents, "EUR")}`;
+  const eur = agencyComparedEurCents(rate);
+  if (code === "EUR" || eur == null) return own;
+  return `${own} · environ ${formatNet(eur, "EUR")}`;
+}
+
+/** Prix / nuit du séjour, calculé sur le prix comparé. */
+export function formatComparedNightly(rate: AgencyComparedRate & { currency: string }, nights: number) {
+  if (!(nights > 0)) return null;
+  const code = (rate.currency || "EUR").trim().toUpperCase();
+  const total = agencyComparedEurCents(rate) ?? (code === "EUR" ? agencyComparedCents(rate) : null);
+  if (total == null) return null;
+  return formatNet(Math.round(total / nights), "EUR");
+}
+
+/** Sous le prix RateHawk : net fournisseur exact et commission d’affichage +10 %. */
+export function ratehawkAgencyPriceNote(rate: AgencyComparedRate & { currency: string }) {
+  const provider = (rate.source || rate.provider || "").trim();
+  if (provider !== "ratehawk") return null;
+  const marked = applyRatehawkAgencyMarkup(rate);
+  return `Net RateHawk : ${formatNet(marked.supplierNetCents, rate.currency)} · Commission +10 % : ${formatNet(marked.commissionCents, rate.currency)} (10 %)`;
 }
 
 export function commissionText(input: {
