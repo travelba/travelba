@@ -169,8 +169,9 @@ test("The Norman : Little Emperors et RateHawk se regroupent par type de chambre
   assert.equal(corner?.rates.length, 2);
   assert.deepEqual(
     groups.map((group) => group.best.netCents),
-    [71000, 78500, 155000]
+    [74000, 82000, 160000]
   );
+  assert.equal(groups.some((group) => group.rates.some((row) => row.source === "ratehawk" && row.netCents === 71000)), true);
 });
 
 test("les tarifs d’une chambre et les chambres suivent le prix net croissant", () => {
@@ -363,19 +364,20 @@ test("dans une chambre, les critères se regroupent et le moins cher passe devan
   );
   assert.deepEqual(
     groups.map((group) => group.best.netCents),
-    [40000, 42000, 49000, 56000]
+    [40000, 45000, 49000, 56000]
   );
   const cheapestRoomOnly = groups[1]!;
   assert.deepEqual(
     cheapestRoomOnly.rates.map((row) => row.netCents),
-    [42000, 45000]
+    [45000, 42000]
   );
+  assert.equal(cheapestRoomOnly.rates[0]?.source, "expedia");
   assert.equal(isCheapestRateInGroup(cheapestRoomOnly.rates, cheapestRoomOnly.rates[0]!), true);
   assert.equal(isCheapestRateInGroup(cheapestRoomOnly.rates, cheapestRoomOnly.rates[1]!), false);
   assert.equal(cheapestRoomOnly.providers.length, 2);
   assert.equal(
-    criteriaGroupHeading(cheapestRoomOnly, "420 €"),
-    "Non remboursable · Sans petit-déjeuner · dès 420 € · 2 fournisseurs"
+    criteriaGroupHeading(cheapestRoomOnly, "450 €"),
+    "Non remboursable · Sans petit-déjeuner · dès 450 € · 2 fournisseurs"
   );
   const unknown = groups[0]!;
   assert.equal(isCheapestRateInGroup(unknown.rates, unknown.rates[0]!), false);

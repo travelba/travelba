@@ -14,7 +14,8 @@ import { fetchRatehawkHotelInfos, RATEHAWK_HOTEL_INFO_ROOMS_CAP, type RatehawkHo
 import type { RoomGroupStatic } from "@/lib/crm/ratehawk/display";
 import { ratehawkReservationState, signRatehawkSearch } from "./ratehawk-reserve";
 import { searchRatehawkRates, type RatehawkAdapterDeps, type RatehawkAdapterQuery } from "./ratehawk-search";
-import { ratesSortedApart, sortRatesByNet, type NetSortFx } from "./rates";
+import { ratesSortedApart, type NetSortFx } from "./rates";
+import { sortRatesByAgencyCompare } from "./ratehawk-agency-markup";
 import { unifiedHotelSearchEnabled } from "./search-flag";
 import { toUnifiedRate, type UnifiedRate } from "./unified-search";
 import type { NormalizedRate } from "./types";
@@ -298,7 +299,7 @@ async function loadLittleEmperorsHotelRooms(
 
 /**
  * Tous les tarifs d’une fiche : hotelpage RateHawk et détail Little Emperors, sans plafond ville.
- * Expedia Rapid reste un branchement vide. Aucune marge.
+ * Expedia Rapid reste un branchement vide. Le net RateHawk n’est pas réécrit.
  */
 export async function loadUnifiedHotelRooms(
   input: UnifiedHotelRoomsInput,
@@ -348,9 +349,9 @@ export async function loadUnifiedHotelRooms(
   });
   const ratehawkRates = disabled ? [] : pages.flatMap((page) => page.rates);
   const collected = [...ratehawkRates, ...le.rates, ...expediaRates];
-  const deduped = sortRatesByNet(dedupeHotelRoomRates(collected));
+  const deduped = sortRatesByAgencyCompare(dedupeHotelRoomRates(collected));
   const fx = await fxBoardFor(deduped);
-  const sorted = sortRatesByNet(deduped, fx);
+  const sorted = sortRatesByAgencyCompare(deduped, fx);
   const bookingOn = deps.bookingEnabled ? deps.bookingEnabled() : ratehawkBookingEnabled();
   const stay = { checkIn: input.checkIn, checkOut: input.checkOut, rooms: input.rooms };
   const content = await loadDeskRoomContent(input.ratehawkHids, deps);

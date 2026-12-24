@@ -1,3 +1,5 @@
+import { agencyComparedCents, agencyComparedEurCents } from "./ratehawk-agency-markup";
+
 /** Fusion et cache côté écran. Pas d’appel fournisseur, pas de prix de vente. */
 
 export type ShownHotelRate = {
@@ -75,9 +77,9 @@ export function hotelRoomsCacheKey(hotel: ShownHotelCard, stay: RoomsStayKey) {
 
 function sortKey(rate: ShownHotelRate) {
   const code = (rate.currency || "EUR").trim().toUpperCase() || "EUR";
-  const eur = rate.eurCents ?? (code === "EUR" ? rate.netCents : null);
+  const eur = agencyComparedEurCents(rate);
   if (eur != null) return { group: 0, currency: code, cents: eur };
-  return { group: 1, currency: code, cents: rate.netCents };
+  return { group: 1, currency: code, cents: agencyComparedCents(rate) };
 }
 
 /** Du moins cher au plus cher. L’ordre d’entrée départage un prix égal. */

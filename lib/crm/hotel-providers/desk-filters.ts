@@ -1,4 +1,5 @@
 import { foldHotelLabel } from "@/lib/crm/hotel-catalog";
+import { agencyComparedCents, agencyComparedEurCents } from "./ratehawk-agency-markup";
 
 /** Pension avec petit-déjeuner, demi-pension, pension complète ou tout compris. */
 export const DESK_BREAKFAST_BOARDS = ["BB", "HB", "FB", "AI"] as const;
@@ -126,7 +127,7 @@ export function hotelMatchesDeskFilters(hotel: DeskFilterHotel, filters: DeskFil
   const min = eurosOf(filters.priceMin);
   const max = eurosOf(filters.priceMax);
   if (best && (min != null || max != null)) {
-    const euros = (best.eurCents ?? (best.currency === "EUR" ? best.netCents : null)) ?? best.netCents;
+    const euros = agencyComparedEurCents(best) ?? agencyComparedCents(best);
     const amount = euros / 100;
     if (min != null && amount < min) return false;
     if (max != null && amount > max) return false;
@@ -136,9 +137,9 @@ export function hotelMatchesDeskFilters(hotel: DeskFilterHotel, filters: DeskFil
 
 function rateSortCents(rate: DeskFilterRate) {
   const code = (rate.currency || "EUR").trim().toUpperCase() || "EUR";
-  const eur = rate.eurCents ?? (code === "EUR" ? rate.netCents : null);
+  const eur = agencyComparedEurCents(rate);
   if (eur != null) return { group: 0, currency: code, cents: eur };
-  return { group: 1, currency: code, cents: rate.netCents };
+  return { group: 1, currency: code, cents: agencyComparedCents(rate) };
 }
 
 export function bestDeskRate<T extends DeskFilterRate>(rates: T[]): T | null {
@@ -192,7 +193,7 @@ export type FilteredDeskHotel<T extends DeskFilterHotel> = T & {
   bestRate: T["rates"][number] | null;
 };
 
-/** Filtre et trie en mémoire. Aucun appel fournisseur, aucun prix de vente. */
+/** Filtre et trie en mémoire. RateHawk compte pour le prix affiché × 1,10. Aucun appel fournisseur. */
 export function applyDeskFilters<T extends DeskFilterHotel>(hotels: T[], filters: DeskFilters): FilteredDeskHotel<T>[] {
   const kept = hotels.filter((hotel) => hotelMatchesDeskFilters(hotel, filters)).map((hotel) => {
     const visibleRates = visibleDeskRates(hotel.rates, filters);
