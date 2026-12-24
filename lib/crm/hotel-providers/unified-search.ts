@@ -1182,9 +1182,10 @@ async function searchRatehawk(input: UnifiedHotelSearchInput): Promise<ProviderS
     );
   }
 
+  const countryQuery = Boolean(resolveAgencyCountry(input.destination || "") && !(input.city || "").trim());
   const scopedMemory = scopeCanonicalMemory(input.memory ?? emptyCanonicalMemory(), {
-    city: input.countryCode ? "" : input.city || input.destination || "",
-    coords: input.countryCode ? null : coords,
+    city: countryQuery ? "" : input.city || input.destination || "",
+    coords: countryQuery ? null : coords,
     countryCode: input.countryCode,
   });
   const memoryLinks = scopedMemory.links;
@@ -1330,9 +1331,10 @@ export async function searchUnifiedHotels(input: UnifiedHotelSearchInput, deps: 
 
   const loaded = deps.memory ?? emptyCanonicalMemory();
   const country = input.countryCode || resolveAgencyCountry(input.destination || input.city || "")?.countryCode || "";
+  const countryQuery = Boolean(!input.hotelName && resolveAgencyCountry(input.destination || "") && !(input.city || "").trim());
   const memory = scopeCanonicalMemory(loaded, {
-    city: country ? "" : input.city || input.destination || "",
-    coords: country ? null : input.coords,
+    city: countryQuery ? "" : input.city || input.destination || "",
+    coords: countryQuery ? null : input.coords,
     countryCode: country || undefined,
   });
   const scopedInput = country
@@ -1429,9 +1431,19 @@ export async function searchUnifiedHotels(input: UnifiedHotelSearchInput, deps: 
   }));
   const enriched = await enrichUnifiedHotelPhotos(presented, deps);
   const luxury = enriched.filter(deskHotelIsLuxury);
-  const place = query.hotelName
+  const frozenPlace = query.hotelName
     ? null
     : resolveAgencyDestination(query.destination || query.city || "", query.city || "");
+  const place =
+    frozenPlace ||
+    (!query.hotelName && query.coords
+      ? {
+          city: query.city || query.destination || "",
+          countryCode: query.countryCode || "",
+          coords: query.coords,
+          ratehawkQuery: query.city || query.destination || "",
+        }
+      : null);
   const hotels = place
     ? luxury.filter((hotel) =>
         rateFitsDestination(

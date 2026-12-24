@@ -9,6 +9,7 @@ import {
   type DeskHotelHit,
   type DeskSuggestion,
 } from "./desk-suggest";
+import { mergeSuggestCities, readRatehawkSuggestCities } from "./destination-catalog-store";
 import { resolveAgencyCountry } from "./destination-place";
 import { cityMatchKey, citySearchKeys } from "./matching";
 
@@ -175,16 +176,17 @@ export async function loadDeskSuggestions(query: string): Promise<DeskSuggestion
   const tokens = queryTokens(text);
   if (!tokens.length) return [];
   const country = resolveAgencyCountry(text);
-  const [canonical, ratehawk, little, cities] = await Promise.all([
+  const [canonical, ratehawk, little, cities, ratehawkCities] = await Promise.all([
     country ? Promise.resolve([] as DeskHotelHit[]) : readCanonicalHotels(tokens).catch(() => [] as DeskHotelHit[]),
     country ? Promise.resolve([] as DeskHotelHit[]) : readRatehawkHotels(tokens).catch(() => [] as DeskHotelHit[]),
     country ? Promise.resolve([] as DeskHotelHit[]) : readLeHotels(tokens).catch(() => [] as DeskHotelHit[]),
     country ? Promise.resolve([] as DeskCityHit[]) : readCanonicalCities(text).catch(() => [] as DeskCityHit[]),
+    country ? Promise.resolve([] as DeskCityHit[]) : readRatehawkSuggestCities(text).catch(() => [] as DeskCityHit[]),
   ]);
   const rows = buildDeskSuggestions({
     query: text,
     hotels: [...canonical, ...little, ...ratehawk],
-    cities,
+    cities: mergeSuggestCities(cities, ratehawkCities),
   });
   remember(text.toLowerCase(), rows);
   return rows;

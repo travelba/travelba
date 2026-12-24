@@ -36,7 +36,10 @@ export function canonicalInDestination(row: CanonicalRecord, scope: DestinationS
   if (country && /^[A-Z]{2}$/.test(country)) {
     const rowCountry = (row.countryCode || "").trim().toUpperCase();
     if (rowCountry && rowCountry !== country) return false;
-    return true;
+    if (!city && !coords) return true;
+    if (city && cityAgrees(row, city)) return true;
+    if (coords && nearCoords(row, coords, scope.radiusKm ?? DESTINATION_MEMORY_RADIUS_KM)) return true;
+    return false;
   }
   if (!city && !coords) return true;
   if (city && cityAgrees(row, city)) return true;

@@ -377,6 +377,10 @@ export function detectDeskQuery(
   }
   const exactCity = suggestions.find((row) => row.kind === "city" && foldHotelLabel(row.label) === foldHotelLabel(query));
   if (exactCity) return intentFromSuggestion(exactCity, query);
+  const cityAlias = suggestions.find(
+    (row) => row.kind === "city" && foldHotelLabel(row.city || row.label) === foldHotelLabel(query)
+  );
+  if (cityAlias) return intentFromSuggestion(cityAlias, query);
   const hotel = suggestions.find((row) => row.kind === "hotel");
   if (hotel && foldHotelLabel(hotel.label).includes(foldHotelLabel(query))) {
     return intentFromSuggestion(hotel, query);

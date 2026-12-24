@@ -9,6 +9,7 @@ import {
   unifiedHotelSearchEnabled,
 } from "./unified-search";
 import { loadUnifiedHotelRooms, parseUnifiedHotelRooms } from "./unified-rooms";
+import { prepareDeskHotelSearch } from "./destination-catalog-store";
 import { loadCanonicalMemory, persistSupplierLinks } from "./unified-search-store";
 import { decideProposedLink, getProposedReview } from "./review-store";
 
@@ -19,7 +20,25 @@ export async function rechercheHotelsUnifiee(input: unknown, persist: boolean) {
   if (!unifiedHotelSearchEnabled()) return { ouvert: false, message: CLOSED };
   const parsed = parseUnifiedHotelSearch(input);
   if (!parsed.ok) throw new McpWriteError(parsed.message);
-  const filled = fillSearchCoords(parsed.query);
+  const prepared = await prepareDeskHotelSearch(parsed.query);
+  if (prepared.unresolved) {
+    return {
+      ouvert: true,
+      hotels: [],
+      providers: [],
+      proposedLinks: [],
+      confirmedLinks: [],
+      consignation: null,
+      devisesSeparees: false,
+      catalogue: { ok: true },
+      coords: null,
+      coordsSource: "absentes",
+      unresolved: true,
+      message: "Aucune destination trouvée.",
+      consigne: persist,
+    };
+  }
+  const filled = fillSearchCoords(prepared.query);
   let memory = emptyCanonicalMemory();
   let catalogue: { ok: true } | { ok: false; message: string } = { ok: true };
   try {
