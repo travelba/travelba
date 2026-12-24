@@ -3,6 +3,7 @@ import { pushDefaultsPatch, shouldRequestIosPush } from "@/lib/crm/push-permissi
 import { pushActionTarget } from "@/lib/crm/push-actions";
 import { createPushRegistrar } from "@/lib/crm/push-registration";
 import { isIosNativeApp } from "@/lib/native/detect";
+import type { PushDiag } from "@/lib/crm/push-registration";
 
 const TOKEN_KEY = "tba.apns.token";
 const DEFAULTS_KEY = "tba.push.defaults";
@@ -66,6 +67,68 @@ async function enableDefaultPreferences() {
 }
 
 let listenersPromise: Promise<void> | null = null;
+let lastEventToken = "";
+let registrationFailed = false;
+const tokenWaiters = new Set<(token: string) => void>();
+
+function noteEventToken(token: string) {
+  lastEventToken = token;
+  for (const waiter of [...tokenWaiters]) waiter(token);
+}
+
+/** Jeton déjà reçu pendant cette page, sinon celui gardé sur l’appareil. */
+async function currentToken() {
+  if (isApnsDeviceToken(lastEventToken)) return lastEventToken;
+  return loadToken();
+}
+
+/**
+ * register() rend la main avant que iOS ne rende le jeton. Sans jeton gardé
+ * (déconnexion, nouvelle installation), on attend l’événement « registration ».
+ */
+function waitForToken(timeoutMs: number) {
+  return currentToken().then((known) => {
+    if (isApnsDeviceToken(known) || registrationFailed) return known;
+    return new Promise<string>((resolve) => {
+      const done = (token: string) => {
+        clearTimeout(timer);
+        tokenWaiters.delete(done);
+        resolve(token);
+      };
+      const timer = setTimeout(() => {
+        tokenWaiters.delete(done);
+        void currentToken().then(resolve);
+      }, timeoutMs);
+      tokenWaiters.add(done);
+    });
+  });
+}
+
+/** Diagnostic sans jeton, sans e-mail : seulement l’étape, la permission et le statut HTTP. */
+function sendDiag(diag: PushDiag) {
+  if (typeof window === "undefined") return;
+  const body = JSON.stringify({
+    diag: true,
+    step: diag.step,
+    permission: diag.permission,
+    hasToken: diag.hasToken,
+    status: diag.status,
+    force: diag.force,
+    waitedMs: diag.waitedMs,
+    registrationFailed,
+  });
+  try {
+    void fetch("/api/client/devices", {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      credentials: "same-origin",
+      body,
+      keepalive: true,
+    }).catch(() => {});
+  } catch {
+    /* rien */
+  }
+}
 
 function attachListeners() {
   if (listenersPromise) return listenersPromise;
@@ -75,8 +138,14 @@ function attachListeners() {
     await PushNotifications.addListener("registration", (token) => {
       const value = token.value.replace(/\s+/g, "");
       if (!isApnsDeviceToken(value)) return;
+      registrationFailed = false;
+      noteEventToken(value);
       void import("@/lib/native/widgets").then((mod) => mod.flushLiveActivityTokens());
       void registrar.onTokenReceived(value);
+    });
+    await PushNotifications.addListener("registrationError", () => {
+      registrationFailed = true;
+      sendDiag({ step: "registration-error", hasToken: false });
     });
     await PushNotifications.addListener("pushNotificationReceived", () => {
       void import("@/lib/native/widgets").then((mod) => mod.refreshNativeWidgets({ force: true }));
@@ -98,7 +167,7 @@ function attachListeners() {
  * iOS ne la montre qu’une fois. Le jeton est gardé sur l’appareil jusqu’à la connexion.
  */
 export async function askIosNotificationPermission() {
-  if (!isIosNativeApp()) return "denied" as const;
+  if (!isIosNativeApp()) return "not-ios" as const;
   const { PushNotifications } = await import("@capacitor/push-notifications");
   await attachListeners();
   const current = await PushNotifications.checkPermissions();
@@ -111,8 +180,10 @@ export async function askIosNotificationPermission() {
 
 const registrar = createPushRegistrar({
   ensurePermissionAndRegister: askIosNotificationPermission,
-  loadToken,
+  loadToken: currentToken,
   persistToken,
+  waitForToken,
+  diagnose: sendDiag,
   clearSessionToken: () => rememberToken(""),
   postDevice: async (token) => {
     const { nativeAppVersion } = await import("@/lib/native/portal");

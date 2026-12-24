@@ -155,3 +155,52 @@ test("boot.ts réenregistre les push au retour au premier plan (appStateChange e
   assert.match(client, /isIosNativeApp\(\)/);
   assert.match(client, /listenersPromise/);
 });
+
+test("jeton absent du stockage : attend l’événement registration puis publie", async () => {
+  const posts: string[] = [];
+  const diags: string[] = [];
+  let waits = 0;
+  const registrar = createPushRegistrar({
+    ensurePermissionAndRegister: async () => "granted",
+    loadToken: async () => "",
+    persistToken: async () => {},
+    clearSessionToken: () => {},
+    postDevice: async (token) => {
+      posts.push(token);
+      return { ok: true, status: 200 };
+    },
+    deleteDevice: async () => {},
+    enableDefaultPreferences: async () => {},
+    waitForToken: async () => {
+      waits += 1;
+      return VALID_TOKEN;
+    },
+    diagnose: (d) => diags.push(d.step),
+  });
+  assert.equal(await registrar.register(), true);
+  assert.equal(waits, 1);
+  assert.equal(posts.length, 1);
+  assert.ok(diags.includes("published"));
+});
+
+test("aucun jeton même après l’attente : rien n’est publié et le diagnostic le dit", async () => {
+  const posts: string[] = [];
+  const diags: string[] = [];
+  const registrar = createPushRegistrar({
+    ensurePermissionAndRegister: async () => "granted",
+    loadToken: async () => "",
+    persistToken: async () => {},
+    clearSessionToken: () => {},
+    postDevice: async (token) => {
+      posts.push(token);
+      return { ok: true, status: 200 };
+    },
+    deleteDevice: async () => {},
+    enableDefaultPreferences: async () => {},
+    waitForToken: async () => "",
+    diagnose: (d) => diags.push(d.step),
+  });
+  assert.equal(await registrar.register(), false);
+  assert.equal(posts.length, 0);
+  assert.ok(diags.includes("token-missing"));
+});
