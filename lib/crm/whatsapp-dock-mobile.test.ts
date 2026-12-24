@@ -10,10 +10,7 @@ const Module = nodeRequire("module") as { _load: (...args: unknown[]) => unknown
 const load = Module._load;
 Module._load = function (request: unknown, parent: unknown, isMain: unknown) {
   if (request === "next/navigation") {
-    return {
-      useRouter: () => ({ refresh() {}, push() {} }),
-      usePathname: () => "/admin",
-    };
+    return { useRouter: () => ({ refresh() {}, push() {} }) };
   }
   return load.call(this, request, parent, isMain);
 };
@@ -182,4 +179,3 @@ test("la bulle affiche les non-lus et reste au-dessus de la barre", async () => 
   assert.match(html, /bottom-\[calc\(4\.75rem\+env\(safe-area-inset-bottom\)\)\]/);
   assert.match(html, /lg:hidden/);
 });
-

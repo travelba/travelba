@@ -4,7 +4,7 @@ import Link from "next/link";
 import { whatsappThreadHref } from "@/lib/crm/boite-tabs";
 import { bookingTabHref } from "@/lib/crm/booking-tabs";
 import { useEffect, useMemo, useRef, useState, useSyncExternalStore, type CSSProperties, type PointerEvent as ReactPointerEvent } from "react";
-import { usePathname, useRouter } from "next/navigation";
+import { useRouter } from "next/navigation";
 import { WhatsappHoldButton } from "@/components/admin/WhatsappHoldButton";
 import { Icon } from "@/components/crm/icons";
 import { PAGE_POLL_MS, pollRunsWhileVisible } from "@/lib/crm/page-poll";
@@ -80,8 +80,6 @@ export function WhatsappDock({
   live?: boolean;
 }) {
   const router = useRouter();
-  const pathname = usePathname();
-  const hideHotelSearchBubble = (pathname || "") === "/admin/hotels/recherche" || (pathname || "").startsWith("/admin/hotels/recherche/");
   const [threads, setThreads] = useState(initialThreads);
   const [threadSource, setThreadSource] = useState(initialThreads);
   if (threadSource !== initialThreads) {
@@ -535,7 +533,7 @@ export function WhatsappDock({
           {panel}
         </div>
       ) : (
-        <DockBubble unread={unread} hidden={Boolean(expanded) || hideHotelSearchBubble} onOpen={() => setDrawer(true)} />
+        <DockBubble unread={unread} hidden={Boolean(expanded)} onOpen={() => setDrawer(true)} />
       )}
 
       <div className={`fixed bottom-0 z-40 hidden items-end gap-2 lg:flex ${panelOpen ? "right-80" : "right-11"}`}>
