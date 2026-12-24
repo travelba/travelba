@@ -367,6 +367,8 @@ test("la route agence exige le personnel, et le parcours client ne la lit pas", 
   assert.match(search, /UnifiedHotelMap/);
   assert.match(search, /loading="lazy"/);
   assert.match(search, /groupRatesByRoom/);
+  assert.match(search, /groupEquivalentRooms/);
+  assert.match(search, /fournisseurs/);
   assert.match(search, /net fournisseur/);
   assert.match(search, /Lire la suite/);
   assert.equal(search.toLowerCase().includes("marge"), false);
