@@ -189,6 +189,17 @@ test("les pages agence sont coupées par défaut et le parcours client ne les li
   assert.match(page, /lg:pb-0/);
   const omnibox = readFileSync(join(root, "components/admin/UnifiedHotelOmnibox.tsx"), "utf8");
   assert.match(omnibox, /Ville, nom d’hôtel ou pays/);
+  assert.match(search, /UnifiedHotelStayCalendar/);
+  assert.match(search, /UnifiedHotelPartyPicker/);
+  assert.equal(search.includes("DateFrInput"), false);
+  assert.equal(search.includes('type="date"'), false);
+  const calendar = readFileSync(join(root, "components/admin/UnifiedHotelStayCalendar.tsx"), "utf8");
+  assert.match(calendar, /Confirmer les dates/);
+  assert.match(calendar, /Lu/);
+  const party = readFileSync(join(root, "components/admin/UnifiedHotelPartyPicker.tsx"), "utf8");
+  assert.match(party, /Confirmer les voyageurs/);
+  assert.match(party, /Nombre de chambres/);
+  assert.match(party, /Adultes par chambre/);
   assert.match(search, /formatDeskHotelAddress/);
   assert.match(search, /formatDeskCancellationLabel/);
   assert.equal(search.includes("Lien à vérifier"), false);

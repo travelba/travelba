@@ -8,8 +8,14 @@ import { LittleEmperorsBookingPanel } from "@/components/admin/LittleEmperorsBoo
 import { UnifiedHotelFilters } from "@/components/admin/UnifiedHotelFilters";
 import { UnifiedHotelMap } from "@/components/admin/UnifiedHotelMap";
 import { UnifiedHotelOmnibox } from "@/components/admin/UnifiedHotelOmnibox";
+import { partySummary, UnifiedHotelPartyPicker } from "@/components/admin/UnifiedHotelPartyPicker";
+import {
+  compactStayDates,
+  nightsBetween as stayNights,
+  UnifiedHotelStayCalendar,
+} from "@/components/admin/UnifiedHotelStayCalendar";
 import { BusyBar } from "@/components/crm/BusyBar";
-import { DateFrInput, Field, fieldControlClass } from "@/components/crm/fields";
+import { Field, fieldControlClass } from "@/components/crm/fields";
 import { Icon } from "@/components/crm/icons";
 import { StatusChip } from "@/components/crm/ui";
 import { parisTodayIso } from "@/lib/crm/dates";
@@ -128,10 +134,7 @@ function hotelPlace(hotel: HotelRow) {
 }
 
 function nightsBetween(checkIn: string, checkOut: string) {
-  const start = Date.parse(`${checkIn}T12:00:00Z`);
-  const end = Date.parse(`${checkOut}T12:00:00Z`);
-  if (!Number.isFinite(start) || !Number.isFinite(end)) return 0;
-  return Math.max(0, Math.round((end - start) / 86_400_000));
+  return stayNights(checkIn, checkOut);
 }
 
 function staySummary(input: { count: number; place: string; checkIn: string; checkOut: string; adults: number }) {
@@ -427,11 +430,34 @@ export function UnifiedHotelSearch() {
   const [includePackage, setIncludePackage] = useState(false);
   const [busy, setBusy] = useState(false);
   const [note, setNote] = useState("");
+  const [dateNote, setDateNote] = useState("");
+  const [datesOpen, setDatesOpen] = useState(false);
+  const [partyOpen, setPartyOpen] = useState(false);
   const [result, setResult] = useState<SearchResponse | null>(null);
   const [lastStay, setLastStay] = useState<RoomsStayKey | null>(null);
+  const party = partySummary(rooms);
+  const nightCount = checkIn && checkOut ? nightsBetween(checkIn, checkOut) : 0;
+  const nightLabel = nightCount > 0 ? `${nightCount} nuit${nightCount > 1 ? "s" : ""}` : "";
+  const barDates = compactStayDates(checkIn, checkOut);
 
-  function patchRoom(index: number, next: SearchRoomDraft) {
-    setRooms((current) => current.map((room, i) => (i === index ? next : room)));
+  function pickDay(iso: string) {
+    if (iso < today) return;
+    setDateNote("");
+    if (!checkIn || checkOut) {
+      setCheckIn(iso);
+      setCheckOut("");
+      return;
+    }
+    if (iso <= checkIn) {
+      setCheckIn(iso);
+      setCheckOut("");
+      return;
+    }
+    if (nightsBetween(checkIn, iso) > 30) {
+      setDateNote("La recherche couvre trente nuits au plus.");
+      return;
+    }
+    setCheckOut(iso);
   }
 
   async function search() {
@@ -451,6 +477,7 @@ export function UnifiedHotelSearch() {
     });
     if (!parsed.ok) {
       setNote(parsed.message);
+      if (!checkIn || !checkOut) setDatesOpen(true);
       return;
     }
     setBusy(true);
@@ -490,123 +517,84 @@ export function UnifiedHotelSearch() {
   const hotels = result?.hotels || [];
 
   return (
-    <div className="mt-6 space-y-6">
+    <div className="mt-6 min-w-0 max-w-full space-y-6 overflow-x-hidden">
       <form
-        className="space-y-4 rounded-2xl border border-[var(--border)] bg-white p-3 shadow-sm sm:p-4"
+        className="admin-hotel-search min-w-0 space-y-3 rounded-2xl border border-[var(--border)] bg-[#f4efe6] p-3 shadow-sm sm:p-4"
         onSubmit={(event) => {
           event.preventDefault();
           void search();
         }}
       >
-        <div className="flex flex-col gap-3 lg:flex-row lg:items-stretch">
-          <UnifiedHotelOmnibox value={query} intent={intent} onChange={setQuery} onIntent={setIntent} />
-          <div className="grid grid-cols-2 gap-2 lg:w-[22rem]">
-            <Field label="Arrivée">
-              <DateFrInput value={checkIn} onChange={setCheckIn} min={today} />
-            </Field>
-            <Field label="Départ">
-              <DateFrInput value={checkOut} onChange={setCheckOut} min={checkIn || today} />
-            </Field>
-          </div>
-          <details className="rounded-xl border border-[var(--border)] px-3 py-2 lg:w-56">
-            <summary className="flex min-h-11 cursor-pointer list-none items-center text-sm font-semibold text-[var(--admin-navy)]">
-              Voyageurs & chambres
-            </summary>
-            <div className="mt-2 space-y-3 pb-2">
-              <Field label="Chambres" hint="De 1 à 8. Les adultes et les enfants se règlent pour chaque chambre.">
-                <select
-                  className={fieldControlClass}
-                  aria-label="Nombre de chambres"
-                  value={rooms.length}
-                  onChange={(event) => {
-                    const count = Number(event.target.value);
-                    setRooms((current) => {
-                      if (count === current.length) return current;
-                      if (count < current.length) return current.slice(0, count);
-                      return [...current, ...Array.from({ length: count - current.length }, emptyRoom)];
-                    });
-                  }}
-                >
-                  {Array.from({ length: 8 }, (_, index) => index + 1).map((count) => (
-                    <option key={count} value={count}>
-                      {count}
-                    </option>
-                  ))}
-                </select>
-              </Field>
-              {rooms.map((room, index) => (
-                <div key={index} className="rounded-xl border border-[var(--border)] p-3">
-                  <div className="flex flex-wrap items-end gap-3">
-                    <p className="mr-auto text-sm font-semibold text-[var(--admin-navy)]">Chambre {index + 1}</p>
-                    <Field label="Adultes par chambre" className="w-36">
-                      <input
-                        className={fieldControlClass}
-                        type="number"
-                        min={1}
-                        max={8}
-                        value={room.adults}
-                        onChange={(event) => patchRoom(index, { ...room, adults: Number(event.target.value) })}
-                      />
-                    </Field>
-                    {rooms.length > 1 ? (
-                      <button
-                        type="button"
-                        className="mb-1 text-sm font-semibold text-[var(--admin-navy)]"
-                        onClick={() => setRooms((current) => current.filter((_, i) => i !== index))}
-                      >
-                        Retirer
-                      </button>
-                    ) : null}
-                  </div>
-                  <div className="mt-3 flex flex-wrap items-end gap-2">
-                    {room.ages.map((age, ageIndex) => (
-                      <Field key={ageIndex} label={`Enfant ${ageIndex + 1}`} className="w-24">
-                        <input
-                          className={fieldControlClass}
-                          type="number"
-                          min={0}
-                          max={17}
-                          aria-label={`Âge de l’enfant ${ageIndex + 1}, chambre ${index + 1}`}
-                          value={age}
-                          onChange={(event) => {
-                            const ages = room.ages.slice();
-                            ages[ageIndex] = Number(event.target.value);
-                            patchRoom(index, { ...room, ages });
-                          }}
-                        />
-                      </Field>
-                    ))}
-                    {room.ages.length < 6 ? (
-                      <button
-                        type="button"
-                        className="mb-1 rounded-full border border-[var(--border)] px-3 py-2 text-sm font-semibold text-[var(--admin-navy)]"
-                        onClick={() => patchRoom(index, { ...room, ages: [...room.ages, 8] })}
-                      >
-                        Ajouter un enfant
-                      </button>
-                    ) : null}
-                  </div>
-                </div>
-              ))}
-              {rooms.length < 8 ? (
-                <button
-                  type="button"
-                  className="text-sm font-semibold text-[var(--admin-navy)]"
-                  onClick={() => setRooms((current) => [...current, emptyRoom()])}
-                >
-                  Ajouter une chambre
-                </button>
-              ) : null}
-            </div>
-          </details>
+        <div className="flex flex-col gap-3 lg:grid lg:grid-cols-[minmax(11rem,1.4fr)_minmax(8.5rem,0.85fr)_minmax(8.5rem,0.9fr)_auto] lg:items-stretch">
+          <UnifiedHotelOmnibox
+            value={query}
+            intent={intent}
+            compact
+            onChange={setQuery}
+            onIntent={setIntent}
+            onPicked={() => {
+              setDateNote("");
+              setDatesOpen(true);
+            }}
+          />
+          <button
+            type="button"
+            data-admin-hotel-dates="1"
+            onClick={() => {
+              setDateNote("");
+              setDatesOpen(true);
+            }}
+            className="flex min-h-14 min-w-0 items-center gap-3 rounded-xl bg-white px-4 text-left text-[15px] font-semibold text-[var(--admin-navy)] shadow-[0_1px_2px_rgba(26,26,26,0.04)]"
+            aria-label={checkIn && checkOut ? `Dates, ${barDates}` : "Dates"}
+          >
+            <Icon name="event" className="h-4 w-4 shrink-0 text-[var(--admin-gold-dark)]" strokeWidth={1.5} />
+            <span className="truncate lg:hidden">{checkIn && checkOut ? `${barDates}${nightLabel ? ` (${nightLabel})` : ""}` : "Dates"}</span>
+            <span className="hidden truncate lg:inline">{checkIn && checkOut ? barDates : "Dates"}</span>
+          </button>
+          <button
+            type="button"
+            data-admin-hotel-party="1"
+            onClick={() => setPartyOpen(true)}
+            className="flex min-h-14 min-w-0 items-center gap-3 rounded-xl bg-white px-4 text-left text-[15px] font-semibold text-[var(--admin-navy)] shadow-[0_1px_2px_rgba(26,26,26,0.04)]"
+            aria-label={`Voyageurs & chambres, ${party.guestLine}, ${party.roomLabel}. Nombre de chambres. Adultes par chambre.`}
+          >
+            <Icon name="person" className="h-4 w-4 shrink-0 text-[var(--admin-gold-dark)]" strokeWidth={1.5} />
+            <span className="min-w-0 flex-1 truncate lg:hidden">{party.guestLine}</span>
+            <span className="hidden min-w-0 flex-1 text-left leading-tight lg:block">
+              <span className="block truncate">{party.adults > 1 ? `${party.adults} adultes` : "1 adulte"}</span>
+              <span className="block truncate text-[11px] font-medium text-[var(--admin-gold-dark)]">{party.roomLabel}</span>
+            </span>
+            <Icon name="bed" className="h-4 w-4 shrink-0 text-[var(--admin-gold-dark)] lg:hidden" strokeWidth={1.5} />
+            <span className="shrink-0 lg:hidden">{party.roomLabel}</span>
+          </button>
           <button
             type="submit"
             disabled={busy}
-            className="inline-flex h-12 shrink-0 items-center justify-center self-start rounded-full bg-[var(--admin-navy)] px-6 text-sm font-semibold text-white disabled:opacity-50"
+            data-admin-hotel-search-cta="1"
+            className="inline-flex h-14 w-full shrink-0 items-center justify-center gap-1.5 rounded-xl bg-[var(--admin-navy)] px-6 text-sm font-semibold text-white disabled:opacity-50 lg:w-auto"
           >
+            <Icon name="search" className="h-4 w-4 text-[var(--admin-gold)]" strokeWidth={1.75} />
             Rechercher
           </button>
         </div>
+        <UnifiedHotelStayCalendar
+          open={datesOpen}
+          today={today}
+          checkIn={checkIn}
+          checkOut={checkOut}
+          note={dateNote}
+          onPick={pickDay}
+          onClose={() => setDatesOpen(false)}
+          onConfirm={() => {
+            if (!checkIn || !checkOut) {
+              setDateNote("Indiquez les dates du séjour.");
+              return;
+            }
+            setDateNote("");
+            setDatesOpen(false);
+          }}
+        />
+        <UnifiedHotelPartyPicker open={partyOpen} rooms={rooms} onChange={setRooms} onClose={() => setPartyOpen(false)} />
 
         <details className="rounded-xl border border-[var(--border)] px-3 py-2">
           <summary className="cursor-pointer text-sm font-semibold text-[var(--admin-navy)]">Options agence</summary>

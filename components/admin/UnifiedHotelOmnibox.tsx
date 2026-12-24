@@ -26,11 +26,15 @@ export function UnifiedHotelOmnibox({
   intent,
   onChange,
   onIntent,
+  onPicked,
+  compact = false,
 }: {
   value: string;
   intent: DeskQueryIntent | null;
   onChange: (value: string) => void;
   onIntent: (intent: DeskQueryIntent | null) => void;
+  onPicked?: () => void;
+  compact?: boolean;
 }) {
   const listId = useId();
   const root = useRef<HTMLDivElement>(null);
@@ -109,6 +113,7 @@ export function UnifiedHotelOmnibox({
     onIntent(detectDeskQuery(next, row, hits));
     setHits([]);
     setOpen(false);
+    onPicked?.();
   }
 
   return (
@@ -116,11 +121,17 @@ export function UnifiedHotelOmnibox({
       <label className="sr-only" htmlFor={`${listId}-input`}>
         Ville, nom d’hôtel ou pays
       </label>
-      <div className="flex min-h-12 items-center gap-2 rounded-xl border border-[var(--border)] bg-white px-3 focus-within:border-[var(--admin-navy)]">
-        <Icon name="search" className="h-5 w-5 shrink-0 text-[var(--admin-gold-dark)]" />
+      <div
+        className={
+          compact
+            ? "flex min-h-14 items-center gap-3 rounded-xl bg-white px-4 shadow-[0_1px_2px_rgba(26,26,26,0.04)] focus-within:shadow-[inset_0_0_0_1px_var(--admin-navy)]"
+            : "flex min-h-12 items-center gap-2 rounded-xl border border-[var(--border)] bg-white px-3 focus-within:border-[var(--admin-navy)]"
+        }
+      >
+        <Icon name="search" className={`shrink-0 text-[var(--admin-gold-dark)] ${compact ? "h-4 w-4" : "h-5 w-5"}`} />
         <input
           id={`${listId}-input`}
-          className="min-h-12 w-full bg-transparent text-base text-[var(--admin-navy)] outline-none placeholder:text-muted"
+          className={`w-full bg-transparent text-base text-[var(--admin-navy)] outline-none placeholder:text-muted ${compact ? "min-h-14 font-semibold" : "min-h-12"}`}
           value={value}
           placeholder="Ville, nom d’hôtel ou pays…"
           autoComplete="off"
