@@ -1,7 +1,7 @@
 import { isApnsDeviceToken } from "@/lib/crm/apns-token";
 import { pushDefaultsPatch, shouldRequestIosPush } from "@/lib/crm/push-permission";
 import { pushActionTarget } from "@/lib/crm/push-actions";
-import { createPushRegistrar } from "@/lib/crm/push-registration";
+import { createPushRegistrar, settleWithin } from "@/lib/crm/push-registration";
 import { isIosNativeApp } from "@/lib/native/detect";
 import type { PushDiag } from "@/lib/crm/push-registration";
 
@@ -9,43 +9,87 @@ const TOKEN_KEY = "tba.apns.token";
 const DEFAULTS_KEY = "tba.push.defaults";
 
 export function nativeDeviceToken() {
+  return readWeb(TOKEN_KEY);
+}
+
+/** Au-delà, un appel au plugin Preferences est considéré comme bloqué : on garde le stockage web. */
+export const NATIVE_STORAGE_TIMEOUT_MS = 700;
+/** Version du binaire : facultative, ne doit jamais retarder l’envoi du jeton. */
+const APP_VERSION_TIMEOUT_MS = 1500;
+
+type PreferencesStore = {
+  get: (options: { key: string }) => Promise<{ value: string | null }>;
+  set: (options: { key: string; value: string }) => Promise<void>;
+  remove: (options: { key: string }) => Promise<void>;
+};
+
+function readWeb(key: string) {
   try {
-    return sessionStorage.getItem(TOKEN_KEY) || "";
+    const session = sessionStorage.getItem(key);
+    if (session) return session;
+  } catch {
+    /* session privée */
+  }
+  try {
+    return localStorage.getItem(key) || "";
   } catch {
     return "";
   }
 }
 
-function rememberedToken() {
-  return nativeDeviceToken();
-}
-
-function rememberToken(token: string) {
+function writeWeb(key: string, value: string) {
   try {
-    if (token) sessionStorage.setItem(TOKEN_KEY, token);
-    else sessionStorage.removeItem(TOKEN_KEY);
+    if (value) sessionStorage.setItem(key, value);
+    else sessionStorage.removeItem(key);
   } catch {
     /* session privée */
   }
+  try {
+    if (value) localStorage.setItem(key, value);
+    else localStorage.removeItem(key);
+  } catch {
+    /* stockage indisponible */
+  }
 }
 
-async function preferences() {
+function rememberedToken() {
+  return readWeb(TOKEN_KEY);
+}
+
+function rememberToken(token: string) {
+  writeWeb(TOKEN_KEY, token);
+}
+
+async function preferences(): Promise<PreferencesStore> {
   const { Preferences } = await import("@capacitor/preferences");
   return Preferences;
 }
 
+/**
+ * Appel Preferences borné dans le temps. Le chargement du module comme l’appel natif
+ * peuvent ne jamais rendre la main : passé le délai, on rend `fallback`.
+ */
+function withPreferences<T>(run: (store: PreferencesStore) => Promise<T>, fallback: T): Promise<T> {
+  const call = (async () => {
+    const store = await preferences();
+    return run(store);
+  })();
+  return settleWithin(call, NATIVE_STORAGE_TIMEOUT_MS, fallback);
+}
+
 async function persistToken(token: string) {
   rememberToken(token);
-  const store = await preferences();
-  if (token) await store.set({ key: TOKEN_KEY, value: token }).catch(() => {});
-  else await store.remove({ key: TOKEN_KEY }).catch(() => {});
+  if (token) await withPreferences((store) => store.set({ key: TOKEN_KEY, value: token }).catch(() => {}), undefined);
+  else await withPreferences((store) => store.remove({ key: TOKEN_KEY }).catch(() => {}), undefined);
 }
 
 async function loadToken() {
   const current = rememberedToken();
   if (isApnsDeviceToken(current)) return current;
-  const store = await preferences();
-  const saved = await store.get({ key: TOKEN_KEY }).catch(() => ({ value: null }));
+  const saved = await withPreferences<{ value: string | null }>(
+    (store) => store.get({ key: TOKEN_KEY }).catch(() => ({ value: null })),
+    { value: null }
+  );
   const token = (saved.value || "").replace(/\s+/g, "");
   if (!isApnsDeviceToken(token)) return "";
   rememberToken(token);
@@ -54,16 +98,25 @@ async function loadToken() {
 
 /** Une fois, après l’accord iOS et la connexion. Les choix suivants du profil restent. */
 async function enableDefaultPreferences() {
-  const store = await preferences();
-  const done = await store.get({ key: DEFAULTS_KEY }).catch(() => ({ value: null }));
-  if (done.value === "1") return;
+  if (readWeb(DEFAULTS_KEY) === "1") return;
+  const done = await withPreferences<{ value: string | null }>(
+    (store) => store.get({ key: DEFAULTS_KEY }).catch(() => ({ value: null })),
+    { value: null }
+  );
+  if (done.value === "1") {
+    writeWeb(DEFAULTS_KEY, "1");
+    return;
+  }
   const response = await fetch("/api/client/notifications", {
     method: "PATCH",
     headers: { "content-type": "application/json" },
     credentials: "same-origin",
     body: JSON.stringify(pushDefaultsPatch()),
   }).catch(() => null);
-  if (response?.ok) await store.set({ key: DEFAULTS_KEY, value: "1" }).catch(() => {});
+  if (response?.ok) {
+    writeWeb(DEFAULTS_KEY, "1");
+    void withPreferences((store) => store.set({ key: DEFAULTS_KEY, value: "1" }).catch(() => {}), undefined);
+  }
 }
 
 let listenersPromise: Promise<void> | null = null;
@@ -187,7 +240,11 @@ const registrar = createPushRegistrar({
   clearSessionToken: () => rememberToken(""),
   postDevice: async (token) => {
     const { nativeAppVersion } = await import("@/lib/native/portal");
-    const appVersion = await nativeAppVersion().catch(() => "");
+    const appVersion = await settleWithin(
+      nativeAppVersion().catch(() => ""),
+      APP_VERSION_TIMEOUT_MS,
+      ""
+    );
     const response = await fetch("/api/client/devices", {
       method: "POST",
       headers: { "content-type": "application/json" },
