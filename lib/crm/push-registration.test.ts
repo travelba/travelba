@@ -204,3 +204,95 @@ test("aucun jeton même après l’attente : rien n’est publié et le diagnost
   assert.equal(posts.length, 0);
   assert.ok(diags.includes("token-missing"));
 });
+
+const never = () => new Promise<never>(() => {});
+
+function within<T>(promise: Promise<T>, ms: number): Promise<T | "timeout"> {
+  return Promise.race([promise, new Promise<"timeout">((resolve) => setTimeout(() => resolve("timeout"), ms))]);
+}
+
+test("stockage bloqué (loadToken ne rend jamais la main) : register() aboutit quand même et publie le jeton", async () => {
+  const posts: string[] = [];
+  const diags: string[] = [];
+  const registrar = createPushRegistrar({
+    ensurePermissionAndRegister: async () => "granted",
+    loadToken: never,
+    persistToken: async () => {},
+    clearSessionToken: () => {},
+    postDevice: async (token) => {
+      posts.push(token);
+      return { ok: true, status: 200 };
+    },
+    deleteDevice: async () => {},
+    enableDefaultPreferences: async () => {},
+    waitForToken: async () => VALID_TOKEN,
+    diagnose: (d) => diags.push(d.step),
+  });
+  const result = await within(registrar.register(), 4000);
+  assert.equal(result, true);
+  assert.deepEqual(posts, [VALID_TOKEN]);
+  assert.ok(diags.includes("published"));
+});
+
+test("stockage bloqué et attente du jeton bloquée : register() se termine sans rester en vol", async () => {
+  const diags: string[] = [];
+  const registrar = createPushRegistrar({
+    ensurePermissionAndRegister: async () => "granted",
+    loadToken: never,
+    persistToken: async () => {},
+    clearSessionToken: () => {},
+    postDevice: async () => ({ ok: true, status: 200 }),
+    deleteDevice: async () => {},
+    enableDefaultPreferences: async () => {},
+    waitForToken: never,
+    diagnose: (d) => diags.push(d.step),
+  });
+  const result = await within(registrar.register(), 9000);
+  assert.equal(result, false);
+  assert.ok(diags.includes("token-missing"));
+});
+
+test("persistance bloquée (persistToken ne rend jamais la main) : onTokenReceived publie quand même le jeton", async () => {
+  const posts: string[] = [];
+  const diags: string[] = [];
+  const registrar = createPushRegistrar({
+    ensurePermissionAndRegister: async () => "granted",
+    loadToken: async () => "",
+    persistToken: never,
+    clearSessionToken: () => {},
+    postDevice: async (token) => {
+      posts.push(token);
+      return { ok: true, status: 200 };
+    },
+    deleteDevice: async () => {},
+    enableDefaultPreferences: async () => {},
+    diagnose: (d) => diags.push(d.step),
+  });
+  const result = await within(registrar.onTokenReceived(VALID_TOKEN), 1000);
+  assert.equal(result, true);
+  assert.deepEqual(posts, [VALID_TOKEN]);
+  assert.deepEqual(diags, ["token-event", "published"]);
+});
+
+test("préférences par défaut bloquées : la publication reste acquise et register() rend la main", async () => {
+  const registrar = createPushRegistrar({
+    ensurePermissionAndRegister: async () => "granted",
+    loadToken: async () => VALID_TOKEN,
+    persistToken: async () => {},
+    clearSessionToken: () => {},
+    postDevice: async () => ({ ok: true, status: 200 }),
+    deleteDevice: async () => {},
+    enableDefaultPreferences: never,
+  });
+  assert.equal(await within(registrar.register(), 8000), true);
+  assert.equal(registrar.isPublished(), true);
+});
+
+test("le client natif borne les appels Preferences et garde un repli localStorage", () => {
+  const client = readFileSync(join(process.cwd(), "lib/native/push-client.ts"), "utf8");
+  assert.match(client, /settleWithin\(call, NATIVE_STORAGE_TIMEOUT_MS, fallback\)/);
+  assert.match(client, /localStorage\.setItem/);
+  assert.match(client, /localStorage\.getItem/);
+  const registrar = readFileSync(join(process.cwd(), "lib/crm/push-registration.ts"), "utf8");
+  assert.doesNotMatch(registrar, /await deps\.persistToken/);
+});
