@@ -48,9 +48,14 @@ import {
   type RoomsStayKey,
 } from "@/lib/crm/hotel-providers/unified-rooms-view";
 import {
+  criteriaGroupHeading,
+  filterRatesByCriteria,
   groupEquivalentRooms,
+  groupRatesByCriteria,
   groupedRoomProviderLabel,
+  isCheapestRateInGroup,
   supplierRoomLabelDiffers,
+  type RateCriteriaFilter,
 } from "@/lib/crm/hotel-providers/room-grouping";
 
 type RateRow = {
@@ -715,6 +720,140 @@ function groupRatesByRoom(rates: RateRow[]) {
   return groupEquivalentRooms(rates);
 }
 
+const ROOM_CRITERIA_FILTERS: Array<{ id: RateCriteriaFilter; label: string }> = [
+  { id: "all", label: "Tous" },
+  { id: "refundable", label: "Annulable" },
+  { id: "breakfast", label: "Petit-déjeuner inclus" },
+];
+
+function RoomCriteriaFilters({
+  value,
+  onChange,
+}: {
+  value: RateCriteriaFilter;
+  onChange: (next: RateCriteriaFilter) => void;
+}) {
+  return (
+    <div className="flex flex-wrap gap-2" role="group" aria-label="Filtrer les tarifs">
+      {ROOM_CRITERIA_FILTERS.map((filter) => (
+        <button
+          key={filter.id}
+          type="button"
+          aria-pressed={value === filter.id}
+          className={`inline-flex min-h-11 items-center rounded-full px-3 text-xs font-semibold ${
+            value === filter.id
+              ? "bg-[var(--admin-navy)] text-white"
+              : "border border-[var(--admin-navy)] text-[var(--admin-navy)]"
+          }`}
+          onClick={() => onChange(filter.id)}
+        >
+          {filter.label}
+        </button>
+      ))}
+    </div>
+  );
+}
+
+function HotelRoomGroups({
+  rates,
+  hotel,
+  stay,
+  nights,
+  criteria,
+  onCriteria,
+}: {
+  rates: RateRow[];
+  hotel: HotelRow;
+  stay: RoomsStayKey | null;
+  nights: number;
+  criteria: RateCriteriaFilter;
+  onCriteria: (next: RateCriteriaFilter) => void;
+}) {
+  const visibleRooms = filterRatesByCriteria(rates, criteria);
+  const groups = groupRatesByRoom(visibleRooms);
+  return (
+    <div className="mt-3 space-y-4">
+      <RoomCriteriaFilters value={criteria} onChange={onCriteria} />
+      {!groups.length ? <p className="text-sm text-muted">Aucun tarif pour ce filtre.</p> : null}
+      {groups.map((group) => {
+        const perks = [...new Set(group.rates.flatMap((rate) => rate.perks || []))];
+        const providerCount = groupedRoomProviderLabel(group.providers.length);
+        const criteriaGroups = groupRatesByCriteria(group.rates);
+        return (
+          <section key={group.key} className="rounded-2xl border border-[var(--border)] p-3">
+            <div className="flex flex-col gap-3 sm:flex-row">
+              <RoomPhotos images={group.images} name={group.name} />
+              <div className="min-w-0 flex-1">
+                {providerCount ? (
+                  <p className="text-sm font-semibold text-[var(--admin-navy)]">
+                    {providerCount} · dès {formatComparedNet(group.best)}
+                  </p>
+                ) : null}
+                <h3 className="font-semibold text-[var(--admin-navy)]">{group.name}</h3>
+                <RoomRateDetails
+                  description={group.description}
+                  amenities={group.amenities}
+                  perks={perks}
+                  capacity={group.capacity}
+                />
+              </div>
+            </div>
+            <div className="mt-3 space-y-3">
+              {criteriaGroups.map((criteriaGroup) => (
+                <div key={criteriaGroup.key} className="space-y-2">
+                  <p className="text-sm font-semibold text-[var(--admin-navy)]">
+                    {criteriaGroupHeading(criteriaGroup, formatComparedNet(criteriaGroup.best))}
+                  </p>
+                  <ul className="space-y-2">
+                    {criteriaGroup.rates.map((rate, index) => (
+                      <li
+                        key={`${rate.source}-${rate.providerHotelId}-${rate.roomName}-${rate.netCents}-${index}`}
+                        className="flex flex-col gap-2 rounded-xl bg-[var(--admin-peach)]/40 p-3 sm:flex-row sm:items-center sm:justify-between"
+                      >
+                        <div className="min-w-0">
+                          <div className="flex flex-wrap items-center gap-2">
+                            <p className="text-sm font-semibold text-[var(--admin-navy)]">{providerLabel(rate.source)}</p>
+                            {isCheapestRateInGroup(criteriaGroup.rates, rate) ? (
+                              <span className="rounded-full border border-[var(--admin-gold)]/60 bg-[#f6f1e8] px-2 py-0.5 text-[11px] font-semibold text-[var(--admin-navy)]">
+                                Le moins cher
+                              </span>
+                            ) : null}
+                          </div>
+                          {supplierRoomLabelDiffers(group.name, rate.roomName) ? (
+                            <p className="text-xs text-muted">{rate.roomName}</p>
+                          ) : null}
+                          <p className="text-sm text-[var(--admin-navy)]">{rate.board.label}</p>
+                          <p className="text-sm text-muted">{formatDeskCancellationLabel(rate.cancellation.text, rate.cancellation)}</p>
+                        </div>
+                        <div className="w-full sm:w-auto sm:text-right">
+                          <p className="font-display text-lg font-bold text-[var(--admin-navy)]">{formatComparedNet(rate)}</p>
+                          {nights > 0 && (rate.eurCents != null || rate.currency === "EUR") ? (
+                            <p className="text-xs text-muted">
+                              {formatComparedNet({
+                                netCents: Math.round((rate.eurCents ?? rate.netCents) / nights),
+                                currency: "EUR",
+                              })}{" "}
+                              / nuit
+                            </p>
+                          ) : null}
+                          <p className="text-sm font-medium text-[var(--admin-navy)]/80 md:text-xs md:font-normal md:text-muted">{commissionText(rate)}</p>
+                          <div className="mt-3 w-full md:mt-2 md:w-auto">
+                            <RateBooking rate={rate} hotel={hotel} stay={stay} index={`${criteriaGroup.key}-${index}`} />
+                          </div>
+                        </div>
+                      </li>
+                    ))}
+                  </ul>
+                </div>
+              ))}
+            </div>
+          </section>
+        );
+      })}
+    </div>
+  );
+}
+
 function roomsAwaitFullLoad(hotel: HotelRow, load: RoomsLoad | undefined, stay: RoomsStayKey | null) {
   if (!stay) return false;
   if (load?.status === "ready" || load?.status === "error") return false;
@@ -790,7 +929,7 @@ function RateBooking({
   rate: RateRow;
   hotel: HotelRow;
   stay: RoomsStayKey | null;
-  index: number;
+  index: string | number;
 }) {
   if (rate.source === "expedia" && rate.expedia) {
     return (
@@ -852,6 +991,7 @@ function SearchResults({
   const [openHotelId, setOpenHotelId] = useState<string | null>(null);
   const [filtersOpen, setFiltersOpen] = useState(false);
   const [refreshed, setRefreshed] = useState<Record<string, boolean>>({});
+  const [roomCriteria, setRoomCriteria] = useState<Record<string, RateCriteriaFilter>>({});
   const nights = stay ? nightsBetween(stay.checkIn, stay.checkOut) : 0;
 
   useEffect(() => {
@@ -1137,63 +1277,14 @@ function SearchResults({
                   </p>
                 ) : null}
                 {roomsAwaitFullLoad(hotel, loads[hotel.canonical.id], stay) || loads[hotel.canonical.id]?.status === "loading" ? null : (
-                <div className="mt-3 space-y-4">
-                  {groupRatesByRoom(shownRates).map((group) => {
-                    const perks = [...new Set(group.rates.flatMap((rate) => rate.perks || []))];
-                    const providerCount = groupedRoomProviderLabel(group.providers.length);
-                    return (
-                      <section key={group.key} className="rounded-2xl border border-[var(--border)] p-3">
-                        <div className="flex flex-col gap-3 sm:flex-row">
-                          <RoomPhotos images={group.images} name={group.name} />
-                          <div className="min-w-0 flex-1">
-                            {providerCount ? (
-                              <p className="text-sm font-semibold text-[var(--admin-navy)]">
-                                {providerCount} · dès {formatComparedNet(group.best)}
-                              </p>
-                            ) : null}
-                            <h3 className="font-semibold text-[var(--admin-navy)]">{group.name}</h3>
-                            <RoomRateDetails
-                              description={group.description}
-                              amenities={group.amenities}
-                              perks={perks}
-                              capacity={group.capacity}
-                            />
-                          </div>
-                        </div>
-                        <ul className="mt-3 space-y-2">
-                          {group.rates.map((rate, index) => (
-                            <li key={`${rate.source}-${rate.providerHotelId}-${rate.roomName}-${rate.netCents}-${index}`} className="flex flex-col gap-2 rounded-xl bg-[var(--admin-peach)]/40 p-3 sm:flex-row sm:items-center sm:justify-between">
-                              <div className="min-w-0">
-                                <p className="text-sm font-semibold text-[var(--admin-navy)]">{providerLabel(rate.source)}</p>
-                                {supplierRoomLabelDiffers(group.name, rate.roomName) ? (
-                                  <p className="text-xs text-muted">{rate.roomName}</p>
-                                ) : null}
-                                <p className="text-sm text-[var(--admin-navy)]">{rate.board.label}</p>
-                                <p className="text-sm text-muted">{formatDeskCancellationLabel(rate.cancellation.text, rate.cancellation)}</p>
-                              </div>
-                              <div className="w-full sm:w-auto sm:text-right">
-                                <p className="font-display text-lg font-bold text-[var(--admin-navy)]">{formatComparedNet(rate)}</p>
-                                {nights > 0 && (rate.eurCents != null || rate.currency === "EUR") ? (
-                                  <p className="text-xs text-muted">
-                                    {formatComparedNet({
-                                      netCents: Math.round((rate.eurCents ?? rate.netCents) / nights),
-                                      currency: "EUR",
-                                    })}{" "}
-                                    / nuit
-                                  </p>
-                                ) : null}
-                                <p className="text-sm font-medium text-[var(--admin-navy)]/80 md:text-xs md:font-normal md:text-muted">{commissionText(rate)}</p>
-                                <div className="mt-3 w-full md:mt-2 md:w-auto">
-                                  <RateBooking rate={rate} hotel={hotel} stay={stay} index={index} />
-                                </div>
-                              </div>
-                            </li>
-                          ))}
-                        </ul>
-                      </section>
-                    );
-                  })}
-                </div>
+                  <HotelRoomGroups
+                    rates={shownRates}
+                    hotel={hotel}
+                    stay={stay}
+                    nights={nights}
+                    criteria={roomCriteria[hotel.canonical.id] || "all"}
+                    onCriteria={(next) => setRoomCriteria((current) => ({ ...current, [hotel.canonical.id]: next }))}
+                  />
                 )}
               </details>
             </li>

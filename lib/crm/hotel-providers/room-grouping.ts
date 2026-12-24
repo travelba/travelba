@@ -704,3 +704,190 @@ export function supplierRoomLabelDiffers(unified: string, supplier: string) {
   const right = foldHotelLabel(supplier);
   return Boolean(right) && left !== right;
 }
+
+/** Annulation comparable. Un inconnu n’est jamais classé annulable. */
+export type RateCancellationKind = "refundable" | "non_refundable" | "unknown";
+
+/** Pension comparable. Les régimes restent distincts du petit-déjeuner seul. */
+export type RateBoardKind = "breakfast" | "room_only" | "half_board" | "full_board" | "all_inclusive" | "unknown";
+
+export type RateCriteriaFilter = "all" | "refundable" | "breakfast";
+
+export type RateCriteriaInput = {
+  board?: { code?: string; label?: string } | null;
+  cancellation?: { text?: string | null; refundable?: boolean | null } | null;
+};
+
+export type CriteriaRateGroup<T extends GroupableRoomRate> = {
+  key: string;
+  cancellation: RateCancellationKind;
+  board: RateBoardKind;
+  cancellationLabel: string;
+  boardLabel: string;
+  rates: T[];
+  best: T;
+  providers: string[];
+};
+
+const CANCELLATION_LABEL: Record<RateCancellationKind, string> = {
+  refundable: "Annulable",
+  non_refundable: "Non remboursable",
+  unknown: "Conditions à vérifier",
+};
+
+const BOARD_LABEL: Record<RateBoardKind, string> = {
+  breakfast: "Petit-déjeuner inclus",
+  room_only: "Sans petit-déjeuner",
+  half_board: "Demi-pension",
+  full_board: "Pension complète",
+  all_inclusive: "Tout inclus",
+  unknown: "Pension à vérifier",
+};
+
+const BOARD_CODE: Record<string, RateBoardKind> = {
+  BB: "breakfast",
+  RO: "room_only",
+  HB: "half_board",
+  FB: "full_board",
+  AI: "all_inclusive",
+};
+
+const NON_REFUNDABLE_TEXT =
+  /\b(non remboursable|non refundable|not refundable|non cancellable|non annulable|sans remboursement)\b/;
+const REFUNDABLE_TEXT =
+  /\b(annulation gratuite|free cancellation|fully refundable|remboursable|refundable|annulable)\b/;
+
+function cancellationTextOf(rate: RateCriteriaInput) {
+  return foldHotelLabel(rate.cancellation?.text || "");
+}
+
+/**
+ * Annulable seulement si le fournisseur le dit clairement.
+ * Texte vide, contradictoire ou absent : Conditions à vérifier.
+ */
+export function rateCancellationKind(rate: RateCriteriaInput): RateCancellationKind {
+  const text = cancellationTextOf(rate);
+  const saysNonRefundable = Boolean(text) && NON_REFUNDABLE_TEXT.test(text);
+  const saysRefundable = Boolean(text) && !saysNonRefundable && REFUNDABLE_TEXT.test(text);
+  const flag = rate.cancellation?.refundable;
+
+  if (flag === true) {
+    if (saysNonRefundable) return "unknown";
+    return "refundable";
+  }
+  if (saysRefundable) return "unknown";
+  if (saysNonRefundable) return "non_refundable";
+  if (flag === false && text) return "non_refundable";
+  return "unknown";
+}
+
+function boardKindFromLabel(label: string): RateBoardKind | null {
+  const text = foldHotelLabel(label);
+  if (!text) return null;
+  if (/\b(tout compris|tout inclus|all inclusive|ultra all|soft all)\b/.test(text)) return "all_inclusive";
+  if (/\b(pension complete|full board)\b/.test(text)) return "full_board";
+  if (/\b(demi pension|half board)\b/.test(text)) return "half_board";
+  if (/\b(petit dejeuner|breakfast|bed and breakfast)\b/.test(text) && !/\b(non inclus|not included|sans petit dejeuner|exclu)\b/.test(text)) {
+    return "breakfast";
+  }
+  if (/\b(sans repas|sans petit dejeuner|chambre seule|room only|nomeal|no meals?|logement seul|hebergement seul)\b/.test(text)) {
+    return "room_only";
+  }
+  if (text === "ro" || text === "bb" || text === "hb" || text === "fb" || text === "ai") {
+    return BOARD_CODE[text.toUpperCase()] || null;
+  }
+  return null;
+}
+
+/** Pension à partir du code, sinon du libellé. Sans indice : pension à vérifier. */
+export function rateBoardKind(rate: RateCriteriaInput): RateBoardKind {
+  const code = (rate.board?.code || "").trim().toUpperCase();
+  if (code && BOARD_CODE[code]) return BOARD_CODE[code]!;
+  return boardKindFromLabel(rate.board?.label || "") || "unknown";
+}
+
+export function rateCancellationLabel(kind: RateCancellationKind) {
+  return CANCELLATION_LABEL[kind];
+}
+
+export function rateBoardLabel(kind: RateBoardKind) {
+  return BOARD_LABEL[kind];
+}
+
+export function rateCriteriaKey(rate: RateCriteriaInput) {
+  return `${rateCancellationKind(rate)}|${rateBoardKind(rate)}`;
+}
+
+export function rateIncludesBreakfast(rate: RateCriteriaInput) {
+  const kind = rateBoardKind(rate);
+  return kind === "breakfast" || kind === "half_board" || kind === "full_board" || kind === "all_inclusive";
+}
+
+export function rateMatchesCriteriaFilter(rate: RateCriteriaInput, filter: RateCriteriaFilter) {
+  if (filter === "refundable") return rateCancellationKind(rate) === "refundable";
+  if (filter === "breakfast") return rateIncludesBreakfast(rate);
+  return true;
+}
+
+export function filterRatesByCriteria<T extends RateCriteriaInput>(rates: T[], filter: RateCriteriaFilter): T[] {
+  if (filter === "all") return rates;
+  return rates.filter((rate) => rateMatchesCriteriaFilter(rate, filter));
+}
+
+/**
+ * Sous-groupes d’une chambre : mêmes conditions d’annulation et même pension.
+ * Tri par prix net croissant. Aucun tarif n’est retiré.
+ */
+export function groupRatesByCriteria<T extends GroupableRoomRate>(rates: T[]): CriteriaRateGroup<T>[] {
+  const buckets = new Map<string, T[]>();
+  for (const rate of rates) {
+    const key = rateCriteriaKey(rate);
+    const list = buckets.get(key);
+    if (list) list.push(rate);
+    else buckets.set(key, [rate]);
+  }
+
+  const grouped = [...buckets.entries()]
+    .map(([key, rows]) => {
+      const sorted = sortShownHotelRates(rows);
+      const cancellation = rateCancellationKind(sorted[0]!);
+      const board = rateBoardKind(sorted[0]!);
+      return {
+        key,
+        cancellation,
+        board,
+        cancellationLabel: rateCancellationLabel(cancellation),
+        boardLabel: rateBoardLabel(board),
+        rates: sorted,
+        best: sorted[0]!,
+        providers: providersOf(sorted),
+      };
+    })
+    .sort((left, right) => {
+      const order = sortShownHotelRates([left.best, right.best]);
+      if (order[0] === left.best && order[1] === right.best) {
+        return left.best === right.best ? 0 : -1;
+      }
+      return 1;
+    });
+
+  const kept = grouped.reduce((count, group) => count + group.rates.length, 0);
+  if (kept !== rates.length) {
+    throw new Error("La catégorisation des tarifs a perdu un tarif.");
+  }
+  return grouped;
+}
+
+export function criteriaGroupHeading(
+  group: Pick<CriteriaRateGroup<GroupableRoomRate>, "cancellationLabel" | "boardLabel" | "providers">,
+  priceLabel: string
+) {
+  const providers = groupedRoomProviderLabel(group.providers.length);
+  return providers
+    ? `${group.cancellationLabel} · ${group.boardLabel} · dès ${priceLabel} · ${providers}`
+    : `${group.cancellationLabel} · ${group.boardLabel} · dès ${priceLabel}`;
+}
+
+export function isCheapestRateInGroup<T>(rates: T[], rate: T) {
+  return rates.length >= 2 && rates[0] === rate;
+}

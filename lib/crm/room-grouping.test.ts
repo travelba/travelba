@@ -3,9 +3,15 @@ import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import test from "node:test";
 import {
+  criteriaGroupHeading,
+  filterRatesByCriteria,
   frenchGroupedRoomName,
   groupEquivalentRooms,
+  groupRatesByCriteria,
+  isCheapestRateInGroup,
   parseRoomIdentity,
+  rateBoardKind,
+  rateCancellationKind,
   supplierRoomLabelDiffers,
   type GroupableRoomRate,
 } from "./hotel-providers/room-grouping";
@@ -222,6 +228,9 @@ test("le libellé fournisseur reste visible s’il diffère du titre unifié", (
 test("l’écran agence groupe les chambres équivalentes, le client ne lit pas ce module", () => {
   const search = readFileSync(join(root, "components/admin/UnifiedHotelSearch.tsx"), "utf8");
   assert.match(search, /groupEquivalentRooms/);
+  assert.match(search, /groupRatesByCriteria/);
+  assert.match(search, /Le moins cher/);
+  assert.match(search, /Petit-déjeuner inclus/);
   assert.match(search, /fournisseurs/);
   assert.match(search, /dès/);
   assert.match(search, /min-h-\[44px\]/);
@@ -238,5 +247,164 @@ test("l’écran agence groupe les chambres équivalentes, le client ne lit pas 
     const src = readFileSync(join(root, file), "utf8");
     assert.equal(src.includes("room-grouping"), false, file);
     assert.equal(src.includes("groupEquivalentRooms"), false, file);
+    assert.equal(src.includes("groupRatesByCriteria"), false, file);
   }
+});
+
+test("annulable et non remboursable restent deux catégories", () => {
+  assert.equal(
+    rateCancellationKind({
+      cancellation: { text: "Annulation gratuite jusqu’au 1 juin 2027", refundable: true },
+    }),
+    "refundable"
+  );
+  assert.equal(
+    rateCancellationKind({
+      cancellation: { text: "Remboursable.", refundable: true },
+    }),
+    "refundable"
+  );
+  assert.equal(
+    rateCancellationKind({
+      cancellation: { text: "Non remboursable.", refundable: false },
+    }),
+    "non_refundable"
+  );
+});
+
+test("une condition inconnue n’est jamais classée annulable", () => {
+  assert.equal(rateCancellationKind({ cancellation: { text: "", refundable: false } }), "unknown");
+  assert.equal(rateCancellationKind({ cancellation: { text: "", refundable: true } }), "refundable");
+  assert.equal(rateCancellationKind({}), "unknown");
+  assert.equal(
+    rateCancellationKind({
+      cancellation: { text: "Annulation gratuite", refundable: false },
+    }),
+    "unknown"
+  );
+  assert.equal(
+    rateCancellationKind({
+      cancellation: { text: "Non remboursable.", refundable: true },
+    }),
+    "unknown"
+  );
+});
+
+test("petit-déjeuner, sans petit-déjeuner et les autres pensions restent distincts", () => {
+  assert.equal(rateBoardKind({ board: { code: "BB", label: "Petit-déjeuner" } }), "breakfast");
+  assert.equal(rateBoardKind({ board: { code: "RO", label: "Sans repas" } }), "room_only");
+  assert.equal(rateBoardKind({ board: { code: "HB", label: "Demi-pension" } }), "half_board");
+  assert.equal(rateBoardKind({ board: { code: "FB", label: "Pension complète" } }), "full_board");
+  assert.equal(rateBoardKind({ board: { code: "AI", label: "Tout compris" } }), "all_inclusive");
+  assert.equal(rateBoardKind({ board: { label: "Demi-pension" } }), "half_board");
+  assert.equal(rateBoardKind({}), "unknown");
+});
+
+test("dans une chambre, les critères se regroupent et le moins cher passe devant", () => {
+  const input = [
+    rate({
+      source: "little_emperors",
+      roomName: "Deluxe Room",
+      netCents: 49000,
+      board: { code: "BB", label: "Petit-déjeuner" },
+      cancellation: { text: "Annulation gratuite", refundable: true, freeUntil: null },
+    }),
+    rate({
+      source: "ratehawk",
+      roomName: "Chambre Deluxe",
+      netCents: 42000,
+      board: { code: "RO", label: "Sans repas" },
+      cancellation: { text: "Non remboursable.", refundable: false, freeUntil: null },
+    }),
+    rate({
+      source: "expedia",
+      roomName: "Deluxe Room",
+      netCents: 45000,
+      board: { code: "RO", label: "Sans repas" },
+      cancellation: { text: "Non remboursable.", refundable: false, freeUntil: null },
+    }),
+    rate({
+      source: "ratehawk",
+      roomName: "Deluxe Room",
+      netCents: 51000,
+      board: { code: "BB", label: "Petit-déjeuner" },
+      cancellation: { text: "Annulation gratuite jusqu’au 2027-06-01.", refundable: true, freeUntil: "2027-06-01" },
+    }),
+    rate({
+      source: "little_emperors",
+      roomName: "Deluxe Room",
+      netCents: 56000,
+      board: { code: "HB", label: "Demi-pension" },
+      cancellation: { text: "Annulation gratuite", refundable: true, freeUntil: null },
+    }),
+    rate({
+      source: "expedia",
+      roomName: "Deluxe Room",
+      netCents: 40000,
+      board: { code: "RO", label: "Sans repas" },
+      cancellation: { text: "", refundable: false, freeUntil: null },
+    }),
+  ];
+  const rooms = groupEquivalentRooms(input);
+  assert.equal(rooms.length, 1);
+  const groups = groupRatesByCriteria(rooms[0]!.rates);
+  assert.equal(
+    groups.reduce((count, group) => count + group.rates.length, 0),
+    input.length
+  );
+  assert.deepEqual(
+    groups.map((group) => `${group.cancellationLabel} · ${group.boardLabel}`),
+    [
+      "Conditions à vérifier · Sans petit-déjeuner",
+      "Non remboursable · Sans petit-déjeuner",
+      "Annulable · Petit-déjeuner inclus",
+      "Annulable · Demi-pension",
+    ]
+  );
+  assert.deepEqual(
+    groups.map((group) => group.best.netCents),
+    [40000, 42000, 49000, 56000]
+  );
+  const cheapestRoomOnly = groups[1]!;
+  assert.deepEqual(
+    cheapestRoomOnly.rates.map((row) => row.netCents),
+    [42000, 45000]
+  );
+  assert.equal(isCheapestRateInGroup(cheapestRoomOnly.rates, cheapestRoomOnly.rates[0]!), true);
+  assert.equal(isCheapestRateInGroup(cheapestRoomOnly.rates, cheapestRoomOnly.rates[1]!), false);
+  assert.equal(cheapestRoomOnly.providers.length, 2);
+  assert.equal(
+    criteriaGroupHeading(cheapestRoomOnly, "420 €"),
+    "Non remboursable · Sans petit-déjeuner · dès 420 € · 2 fournisseurs"
+  );
+  const unknown = groups[0]!;
+  assert.equal(isCheapestRateInGroup(unknown.rates, unknown.rates[0]!), false);
+});
+
+test("les filtres rapides gardent tous les tarifs tant que Tous est actif", () => {
+  const input = [
+    rate({
+      source: "ratehawk",
+      roomName: "Deluxe Room",
+      netCents: 42000,
+      board: { code: "RO", label: "Sans repas" },
+      cancellation: { text: "Non remboursable.", refundable: false, freeUntil: null },
+    }),
+    rate({
+      source: "little_emperors",
+      roomName: "Deluxe Room",
+      netCents: 49000,
+      board: { code: "BB", label: "Petit-déjeuner" },
+      cancellation: { text: "Annulation gratuite", refundable: true, freeUntil: null },
+    }),
+  ];
+  assert.equal(filterRatesByCriteria(input, "all").length, 2);
+  assert.deepEqual(
+    filterRatesByCriteria(input, "refundable").map((row) => row.netCents),
+    [49000]
+  );
+  assert.deepEqual(
+    filterRatesByCriteria(input, "breakfast").map((row) => row.netCents),
+    [49000]
+  );
 });
