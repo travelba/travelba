@@ -14,7 +14,7 @@ export default async function UnifiedHotelSearchPage() {
   if (!unifiedHotelSearchEnabled()) notFound();
 
   return (
-    <div>
+    <div className="pb-[calc(7rem+env(safe-area-inset-bottom))] lg:pb-0">
       <PageEyebrow>Espace agence</PageEyebrow>
       <PageTitle
         title="Recherche hôtels"

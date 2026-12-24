@@ -196,15 +196,28 @@ export function descriptionBlocksFromStruct(value: unknown): DeskDescriptionBloc
     .filter((block) => block.text);
 }
 
+/** Un avantage une fois : casse et espaces ignorés. */
+function uniqueDeskBenefits(values: string[]) {
+  const out: string[] = [];
+  const seen = new Set<string>();
+  for (const item of values) {
+    const key = foldHotelLabel(item);
+    if (!key || seen.has(key)) continue;
+    seen.add(key);
+    out.push(item);
+  }
+  return out;
+}
+
 /** Little Emperors : description, puis le bloc d’avantages s’il est là. */
 export function littleEmperorsHotelDescription(input: {
   description?: unknown;
   benefits?: unknown;
 }): string {
   const description = cleanDeskText(input.description);
-  const benefits = Array.isArray(input.benefits)
-    ? input.benefits.map((item) => cleanDeskText(item, 160)).filter(Boolean)
-    : [];
+  const benefits = uniqueDeskBenefits(
+    Array.isArray(input.benefits) ? input.benefits.map((item) => cleanDeskText(item, 160)).filter(Boolean) : []
+  );
   if (description && benefits.length) return clipText(`${description} Avantages : ${benefits.join(" · ")}.`);
   if (description) return description;
   if (benefits.length) return clipText(`Avantages : ${benefits.join(" · ")}.`);

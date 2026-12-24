@@ -187,6 +187,13 @@ test("la fiche rapproche rg_ext, traduit les équipements et lit hotel/info", as
   );
   assert.match(descriptionFromStruct([{ title: "Lieu", paragraphs: ["Près de la plage."] }]), /Près de la plage/);
   assert.match(littleEmperorsHotelDescription({ description: "Palace.", benefits: ["Petit-déjeuner"] }), /Avantages/);
+  assert.equal(
+    littleEmperorsHotelDescription({
+      description: "Maison de ville.",
+      benefits: ["Petit-déjeuner", "petit-déjeuner", "  Petit-déjeuner  ", "Crédit hôtel", "Crédit  hôtel"],
+    }),
+    "Maison de ville. Avantages : Petit-déjeuner · Crédit hôtel."
+  );
 
   const attached = attachRatehawkRoomContent(
     {
