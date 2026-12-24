@@ -41,6 +41,11 @@ import {
   ratehawkIdsForRooms,
   type RoomsStayKey,
 } from "@/lib/crm/hotel-providers/unified-rooms-view";
+import {
+  groupEquivalentRooms,
+  groupedRoomProviderLabel,
+  supplierRoomLabelDiffers,
+} from "@/lib/crm/hotel-providers/room-grouping";
 
 type RateRow = {
   source: string;
@@ -56,6 +61,7 @@ type RateRow = {
   roomImages?: string[];
   roomDescription?: string | null;
   roomAmenities?: string[];
+  rgExt?: Record<string, number> | null;
   perks?: string[];
   expedia?: ExpediaDeskView | null;
   jeton?: string | null;
@@ -718,19 +724,7 @@ function HotelPhotoCarousel({ images, name }: { images: string[]; name: string }
 }
 
 function groupRatesByRoom(rates: RateRow[]) {
-  const groups: { name: string; rates: RateRow[] }[] = [];
-  const index = new Map<string, number>();
-  for (const rate of rates) {
-    const key = rate.roomName.trim().toLowerCase() || "chambre";
-    const found = index.get(key);
-    if (found == null) {
-      index.set(key, groups.length);
-      groups.push({ name: rate.roomName.trim() || "Chambre", rates: [rate] });
-    } else {
-      groups[found]!.rates.push(rate);
-    }
-  }
-  return groups;
+  return groupEquivalentRooms(rates);
 }
 
 function roomsAwaitFullLoad(hotel: HotelRow, load: RoomsLoad | undefined, stay: RoomsStayKey | null) {
@@ -825,12 +819,21 @@ function RateBooking({
   return <RatehawkReserve rate={rate} />;
 }
 
-function RoomRateDetails({ rate }: { rate: RateRow }) {
-  const amenities = rate.roomAmenities || [];
-  const perks = rate.perks || [];
+function RoomRateDetails({
+  description,
+  amenities,
+  perks,
+  capacity,
+}: {
+  description?: string | null;
+  amenities: string[];
+  perks: string[];
+  capacity?: number | null;
+}) {
   return (
     <div className="space-y-1 text-sm text-muted">
-      {rate.roomDescription ? <p>{rate.roomDescription}</p> : null}
+      {capacity ? <p>{capacity} personne{capacity > 1 ? "s" : ""}</p> : null}
+      {description ? <p>{description}</p> : null}
       {amenities.length ? <p>{amenities.join(" · ")}</p> : null}
       {perks.length ? <p className="text-[var(--admin-navy)]">{perks.join(" · ")}</p> : null}
     </div>
@@ -1147,22 +1150,36 @@ function SearchResults({
                 ) : null}
                 {roomsAwaitFullLoad(hotel, loads[hotel.canonical.id], stay) || loads[hotel.canonical.id]?.status === "loading" ? null : (
                 <div className="mt-3 space-y-4">
-                  {groupRatesByRoom(shownRates.slice().sort((a, b) => (a.eurCents ?? a.netCents) - (b.eurCents ?? b.netCents))).map((group) => {
-                    const sample = group.rates[0];
+                  {groupRatesByRoom(shownRates).map((group) => {
+                    const perks = [...new Set(group.rates.flatMap((rate) => rate.perks || []))];
+                    const providerCount = groupedRoomProviderLabel(group.providers.length);
                     return (
-                      <section key={group.name} className="rounded-2xl border border-[var(--border)] p-3">
+                      <section key={group.key} className="rounded-2xl border border-[var(--border)] p-3">
                         <div className="flex flex-col gap-3 sm:flex-row">
-                          <RoomPhotos images={sample?.roomImages || []} name={group.name} />
+                          <RoomPhotos images={group.images} name={group.name} />
                           <div className="min-w-0 flex-1">
+                            {providerCount ? (
+                              <p className="text-sm font-semibold text-[var(--admin-navy)]">
+                                {providerCount} · dès {formatComparedNet(group.best)}
+                              </p>
+                            ) : null}
                             <h3 className="font-semibold text-[var(--admin-navy)]">{group.name}</h3>
-                            {sample ? <RoomRateDetails rate={sample} /> : null}
+                            <RoomRateDetails
+                              description={group.description}
+                              amenities={group.amenities}
+                              perks={perks}
+                              capacity={group.capacity}
+                            />
                           </div>
                         </div>
                         <ul className="mt-3 space-y-2">
                           {group.rates.map((rate, index) => (
-                            <li key={`${rate.source}-${rate.providerHotelId}-${index}`} className="flex flex-col gap-2 rounded-xl bg-[var(--admin-peach)]/40 p-3 sm:flex-row sm:items-center sm:justify-between">
+                            <li key={`${rate.source}-${rate.providerHotelId}-${rate.roomName}-${rate.netCents}-${index}`} className="flex flex-col gap-2 rounded-xl bg-[var(--admin-peach)]/40 p-3 sm:flex-row sm:items-center sm:justify-between">
                               <div className="min-w-0">
                                 <p className="text-sm font-semibold text-[var(--admin-navy)]">{providerLabel(rate.source)}</p>
+                                {supplierRoomLabelDiffers(group.name, rate.roomName) ? (
+                                  <p className="text-xs text-muted">{rate.roomName}</p>
+                                ) : null}
                                 <p className="text-sm text-[var(--admin-navy)]">{rate.board.label}</p>
                                 <p className="text-sm text-muted">{formatDeskCancellationLabel(rate.cancellation.text, rate.cancellation)}</p>
                               </div>
