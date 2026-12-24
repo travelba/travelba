@@ -33,7 +33,9 @@ import {
 import {
   commissionText,
   formatComparedNet,
+  formatComparedNightly,
   formatDeskCancellationLabel,
+  ratehawkAgencyPriceNote,
   formatDeskHotelAddress,
   providerLabel,
   providerStatusLabel,
@@ -1090,17 +1092,15 @@ function SearchResults({
                     <div className="shrink-0 sm:text-right">
                       <p className="text-xs uppercase tracking-wide text-muted">À partir de</p>
                       <p className="font-display text-xl font-bold text-[var(--admin-navy)]">{formatComparedNet(best)}</p>
-                      {nights > 0 && (best.eurCents != null || best.currency === "EUR") ? (
-                        <p className="text-xs text-muted">
-                          {formatComparedNet({
-                            netCents: Math.round((best.eurCents ?? best.netCents) / nights),
-                            currency: "EUR",
-                          })}{" "}
-                          / nuit
-                        </p>
+                      {formatComparedNightly(best, nights) ? (
+                        <p className="text-xs text-muted">{formatComparedNightly(best, nights)} / nuit</p>
                       ) : null}
-                      <p className="text-sm font-medium text-[var(--admin-navy)]/80 md:text-xs md:font-normal md:text-muted">net fournisseur · séjour</p>
-                      {best.commission || best.commissionLabel ? (
+                      {ratehawkAgencyPriceNote(best) ? (
+                        <p className="text-sm font-medium text-[var(--admin-navy)]/80 md:text-xs md:font-normal md:text-muted">{ratehawkAgencyPriceNote(best)}</p>
+                      ) : (
+                        <p className="text-sm font-medium text-[var(--admin-navy)]/80 md:text-xs md:font-normal md:text-muted">net fournisseur · séjour</p>
+                      )}
+                      {best.source !== "ratehawk" && (best.commission || best.commissionLabel) ? (
                         <p className="text-sm font-medium text-[var(--admin-navy)]/80 md:text-xs md:font-normal md:text-muted">{commissionText(best)}</p>
                       ) : null}
                       {refreshed[hotel.canonical.id] ? <p className="text-xs text-muted">Tarif actualisé</p> : null}
@@ -1173,16 +1173,14 @@ function SearchResults({
                               </div>
                               <div className="w-full sm:w-auto sm:text-right">
                                 <p className="font-display text-lg font-bold text-[var(--admin-navy)]">{formatComparedNet(rate)}</p>
-                                {nights > 0 && (rate.eurCents != null || rate.currency === "EUR") ? (
-                                  <p className="text-xs text-muted">
-                                    {formatComparedNet({
-                                      netCents: Math.round((rate.eurCents ?? rate.netCents) / nights),
-                                      currency: "EUR",
-                                    })}{" "}
-                                    / nuit
-                                  </p>
+                                {formatComparedNightly(rate, nights) ? (
+                                  <p className="text-xs text-muted">{formatComparedNightly(rate, nights)} / nuit</p>
                                 ) : null}
-                                <p className="text-sm font-medium text-[var(--admin-navy)]/80 md:text-xs md:font-normal md:text-muted">{commissionText(rate)}</p>
+                                {ratehawkAgencyPriceNote(rate) ? (
+                                  <p className="text-sm font-medium text-[var(--admin-navy)]/80 md:text-xs md:font-normal md:text-muted">{ratehawkAgencyPriceNote(rate)}</p>
+                                ) : (
+                                  <p className="text-sm font-medium text-[var(--admin-navy)]/80 md:text-xs md:font-normal md:text-muted">{commissionText(rate)}</p>
+                                )}
                                 <div className="mt-3 w-full md:mt-2 md:w-auto">
                                   <RateBooking rate={rate} hotel={hotel} stay={stay} index={index} />
                                 </div>

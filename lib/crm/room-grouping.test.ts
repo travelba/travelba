@@ -163,8 +163,9 @@ test("The Norman : Little Emperors et RateHawk se regroupent par type de chambre
   assert.equal(corner?.rates.length, 2);
   assert.deepEqual(
     groups.map((group) => group.best.netCents),
-    [71000, 78500, 155000]
+    [74000, 82000, 160000]
   );
+  assert.equal(groups.some((group) => group.rates.some((row) => row.source === "ratehawk" && row.netCents === 71000)), true);
 });
 
 test("les tarifs d’une chambre et les chambres suivent le prix net croissant", () => {

@@ -138,7 +138,7 @@ export function UnifiedHotelMap({
       {selected ? (
         <div className="rounded-2xl border border-[var(--border)] bg-white p-4 shadow-sm">
           <p className="font-display text-base font-bold text-[var(--admin-navy)]">{selected.name}</p>
-          <p className="text-sm text-[var(--admin-navy)]">{selected.priceLabel} · net fournisseur</p>
+          <p className="text-sm text-[var(--admin-navy)]">{selected.priceLabel} · à partir de</p>
           <div className="mt-2 flex flex-wrap gap-3 text-sm font-semibold">
             <button type="button" className="text-[var(--admin-navy)] underline underline-offset-2" onClick={() => onOpen?.(selected.id)}>
               Voir la fiche
