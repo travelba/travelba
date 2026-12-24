@@ -1,6 +1,8 @@
 import { isApnsDeviceToken } from "@/lib/crm/apns-token";
 import { pushDefaultsPatch, shouldRequestIosPush } from "@/lib/crm/push-permission";
 import { pushActionTarget } from "@/lib/crm/push-actions";
+import { createPushRegistrar } from "@/lib/crm/push-registration";
+import { isIosNativeApp } from "@/lib/native/detect";
 
 const TOKEN_KEY = "tba.apns.token";
 const DEFAULTS_KEY = "tba.push.defaults";
@@ -49,20 +51,6 @@ async function loadToken() {
   return token;
 }
 
-async function publishToken(token: string) {
-  if (!isApnsDeviceToken(token)) return;
-  const { nativeAppVersion } = await import("@/lib/native/portal");
-  const appVersion = await nativeAppVersion().catch(() => "");
-  const response = await fetch("/api/client/devices", {
-    method: "POST",
-    headers: { "content-type": "application/json" },
-    credentials: "same-origin",
-    body: JSON.stringify({ token, platform: "ios", appVersion: appVersion || undefined }),
-  }).catch(() => null);
-  if (!response || response.status === 401) return;
-  if (response.ok) await enableDefaultPreferences();
-}
-
 /** Une fois, après l’accord iOS et la connexion. Les choix suivants du profil restent. */
 async function enableDefaultPreferences() {
   const store = await preferences();
@@ -77,28 +65,32 @@ async function enableDefaultPreferences() {
   if (response?.ok) await store.set({ key: DEFAULTS_KEY, value: "1" }).catch(() => {});
 }
 
-let listenersReady = false;
+let listenersPromise: Promise<void> | null = null;
 
-async function attachListeners() {
-  if (listenersReady) return;
-  listenersReady = true;
-  const { PushNotifications } = await import("@capacitor/push-notifications");
-  await PushNotifications.removeAllListeners();
-  await PushNotifications.addListener("registration", (token) => {
-    const value = token.value.replace(/\s+/g, "");
-    if (!isApnsDeviceToken(value)) return;
-    void persistToken(value);
-    void import("@/lib/native/widgets").then((mod) => mod.flushLiveActivityTokens());
-    void publishToken(value);
+function attachListeners() {
+  if (listenersPromise) return listenersPromise;
+  listenersPromise = (async () => {
+    const { PushNotifications } = await import("@capacitor/push-notifications");
+    await PushNotifications.removeAllListeners();
+    await PushNotifications.addListener("registration", (token) => {
+      const value = token.value.replace(/\s+/g, "");
+      if (!isApnsDeviceToken(value)) return;
+      void import("@/lib/native/widgets").then((mod) => mod.flushLiveActivityTokens());
+      void registrar.onTokenReceived(value);
+    });
+    await PushNotifications.addListener("pushNotificationReceived", () => {
+      void import("@/lib/native/widgets").then((mod) => mod.refreshNativeWidgets({ force: true }));
+    });
+    await PushNotifications.addListener("pushNotificationActionPerformed", (action) => {
+      const url = pushActionTarget(action.actionId, action.notification?.data);
+      if (url) location.assign(url);
+      void import("@/lib/native/widgets").then((mod) => mod.refreshNativeWidgets({ force: true }));
+    });
+  })().catch((error) => {
+    listenersPromise = null;
+    throw error;
   });
-  await PushNotifications.addListener("pushNotificationReceived", () => {
-    void import("@/lib/native/widgets").then((mod) => mod.refreshNativeWidgets({ force: true }));
-  });
-  await PushNotifications.addListener("pushNotificationActionPerformed", (action) => {
-    const url = pushActionTarget(action.actionId, action.notification?.data);
-    if (url) location.assign(url);
-    void import("@/lib/native/widgets").then((mod) => mod.refreshNativeWidgets({ force: true }));
-  });
+  return listenersPromise;
 }
 
 /**
@@ -106,6 +98,7 @@ async function attachListeners() {
  * iOS ne la montre qu’une fois. Le jeton est gardé sur l’appareil jusqu’à la connexion.
  */
 export async function askIosNotificationPermission() {
+  if (!isIosNativeApp()) return "denied" as const;
   const { PushNotifications } = await import("@capacitor/push-notifications");
   await attachListeners();
   const current = await PushNotifications.checkPermissions();
@@ -116,11 +109,41 @@ export async function askIosNotificationPermission() {
   return "granted" as const;
 }
 
-/** Après la connexion : envoie le jeton déjà obtenu, et ouvre toutes les catégories une fois. */
-export async function registerNativePush() {
-  await askIosNotificationPermission().catch(() => {});
-  const token = await loadToken();
-  if (token) await publishToken(token);
+const registrar = createPushRegistrar({
+  ensurePermissionAndRegister: askIosNotificationPermission,
+  loadToken,
+  persistToken,
+  clearSessionToken: () => rememberToken(""),
+  postDevice: async (token) => {
+    const { nativeAppVersion } = await import("@/lib/native/portal");
+    const appVersion = await nativeAppVersion().catch(() => "");
+    const response = await fetch("/api/client/devices", {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      credentials: "same-origin",
+      body: JSON.stringify({ token, platform: "ios", appVersion: appVersion || undefined }),
+    }).catch(() => null);
+    if (!response) return { ok: false, status: 0 };
+    return { ok: response.ok, status: response.status };
+  },
+  deleteDevice: async (payload) => {
+    await fetch("/api/client/devices", {
+      method: "DELETE",
+      headers: { "content-type": "application/json" },
+      credentials: "same-origin",
+      body: JSON.stringify(payload),
+    }).catch(() => {});
+  },
+  enableDefaultPreferences,
+  onPublishFailed: (status) => {
+    console.warn("[push] device registration failed", status || "network");
+  },
+});
+
+/** Après la connexion ou au retour au premier plan : envoie le jeton et réessaie si un essai précédent a échoué. */
+export async function registerNativePush(options?: { force?: boolean }) {
+  if (!isIosNativeApp()) return false;
+  return registrar.register(options);
 }
 
 export async function iosPushDenied() {
@@ -141,13 +164,5 @@ export async function openIosNotificationSettings() {
 
 /** Retire cet appareil, ou tous les appareils si la déconnexion est globale. */
 export async function unregisterNativePush(all = false) {
-  const token = (await loadToken()) || rememberedToken();
-  if (!all && !token) return;
-  await fetch("/api/client/devices", {
-    method: "DELETE",
-    headers: { "content-type": "application/json" },
-    credentials: "same-origin",
-    body: JSON.stringify(all ? { all: true } : { token }),
-  }).catch(() => {});
-  rememberToken("");
+  await registrar.unregister(all);
 }

@@ -219,9 +219,17 @@ async function startNativeShell() {
     hiddenAt = 0;
     void import("@/lib/native/widgets").then((mod) => mod.refreshNativeWidgets({ force: true }));
     void syncAppBadge(true);
+    if (location.pathname.startsWith("/mon-compte")) {
+      void registerNativePush({ force: true }).catch(() => {});
+    }
     void biometricChoice().then((choice) => {
       if (shouldLockWithBiometric(choice, elapsed, location.pathname)) void lockScreen();
     });
+  });
+  document.addEventListener("visibilitychange", () => {
+    if (document.visibilityState !== "visible") return;
+    if (!location.pathname.startsWith("/mon-compte")) return;
+    void registerNativePush({ force: true }).catch(() => {});
   });
   await App.addListener("appUrlOpen", ({ url }) => {
     const decision = portalNavigation({ url });

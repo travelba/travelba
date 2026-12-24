@@ -1409,10 +1409,10 @@ body[data-hotel-lock] [data-account-tabs] {
 .account-tabbar.account-tabbar-night .account-hotel-fab {
   background: #c5a880;
   color: #1a1a1a;
-  box-shadow: 0 10px 22px rgba(197, 168, 128, 0.48);
+  box-shadow: 0 2px 8px rgba(197, 168, 128, 0.35);
 }
 .account-tabbar.account-tabbar-night .account-hotel-tab[aria-current="page"] .account-hotel-fab {
-  box-shadow: 0 0 0 3px #f6f1e7, 0 10px 22px rgba(197, 168, 128, 0.48);
+  box-shadow: 0 0 0 2px #f6f1e7, 0 2px 8px rgba(197, 168, 128, 0.35);
 }
 .account-tabbar.account-tabbar-night .account-hotel-tab[aria-current="page"] .account-tab-label {
   color: #f6f1e7;
