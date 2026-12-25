@@ -221,6 +221,28 @@ test("rg_ext complète un nom RateHawk trop court", () => {
   assert.match(frenchGroupedRoomName(identity, "Room"), /Suite junior/);
 });
 
+test("The Loft et Garden Suite gardent leur vrai nom, sans fusion générique", () => {
+  assert.deepEqual(parseRoomIdentity({ roomName: "The Loft" }).named, ["loft"]);
+  const loft = groupEquivalentRooms([
+    rate({ source: "little_emperors", roomName: "The Loft", netCents: 120000 }),
+    rate({ source: "ratehawk", roomName: "Chambre", netCents: 110000 }),
+  ]);
+  assert.equal(loft.length, 2);
+  assert.equal(loft.find((group) => group.rates[0]?.roomName === "The Loft")?.name, "The Loft");
+  const garden = groupEquivalentRooms([
+    rate({ source: "little_emperors", roomName: "Garden Suite", netCents: 180000 }),
+    rate({ source: "little_emperors", roomName: "Corner Suite", netCents: 190000 }),
+  ]);
+  assert.equal(garden.length, 2);
+  assert.equal(garden.find((group) => group.rates[0]?.roomName === "Garden Suite")?.name, "Garden Suite");
+  const grouped = groupEquivalentRooms([
+    rate({ source: "little_emperors", roomName: "The Loft", netCents: 120000 }),
+    rate({ source: "ratehawk", roomName: "Loft", netCents: 118000 }),
+  ]);
+  assert.equal(grouped.length, 1);
+  assert.match(grouped[0]?.name || "", /loft/i);
+});
+
 test("le libellé fournisseur reste visible s’il diffère du titre unifié", () => {
   assert.equal(supplierRoomLabelDiffers("Chambre deluxe, lit king", "Deluxe King Room"), true);
   assert.equal(supplierRoomLabelDiffers("Chambre deluxe", "Chambre deluxe"), false);
@@ -228,9 +250,10 @@ test("le libellé fournisseur reste visible s’il diffère du titre unifié", (
 
 test("l’écran agence groupe les chambres équivalentes, le client ne lit pas ce module", () => {
   const search = readFileSync(join(root, "components/admin/UnifiedHotelSearch.tsx"), "utf8");
+  const compare = readFileSync(join(root, "components/admin/UnifiedHotelRateCompare.tsx"), "utf8");
   assert.match(search, /groupEquivalentRooms/);
   assert.match(search, /groupRatesByCriteria/);
-  assert.match(search, /Le moins cher/);
+  assert.match(compare, /Le moins cher/);
   assert.match(search, /Petit-déjeuner inclus/);
   assert.match(search, /fournisseurs/);
   assert.match(search, /dès/);

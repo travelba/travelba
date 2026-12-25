@@ -180,8 +180,11 @@ test("les pages agence sont coupées par défaut et le parcours client ne les li
   assert.equal(review.includes("Réserver"), false);
   assert.equal(review.toLowerCase().includes("marge"), false);
   assert.equal(review.includes("prix de vente"), false);
-  assert.match(search, /À partir de/);
-  assert.match(search, /net fournisseur/);
+  const compare = readFileSync(join(root, "components/admin/UnifiedHotelRateCompare.tsx"), "utf8");
+  const helpers = readFileSync(join(root, "lib/crm/hotel-providers/desk-rate-compare.ts"), "utf8");
+  assert.match(search, /À partir de|DeskStartingPrice/);
+  assert.match(compare, /À partir de/);
+  assert.match(helpers, /net fournisseur/);
   assert.match(search, /min-h-\[44px\]/);
   assert.match(search, /md:w-auto/);
   const page = readFileSync(join(root, "app/admin/hotels/recherche/page.tsx"), "utf8");
@@ -201,7 +204,8 @@ test("les pages agence sont coupées par défaut et le parcours client ne les li
   assert.match(party, /Nombre de chambres/);
   assert.match(party, /Adultes par chambre/);
   assert.match(search, /formatDeskHotelAddress/);
-  assert.match(search, /formatDeskCancellationLabel/);
+  assert.match(search, /DeskRateCancelLine/);
+  assert.match(helpers, /formatDeskRateCancellation/);
   assert.equal(search.includes("Lien à vérifier"), false);
   assert.match(review, /Confirmer/);
   assert.match(review, /Rejeter/);

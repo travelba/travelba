@@ -419,6 +419,16 @@ export function classifyAgencyRoute(method: string, rawPath: string): AgencyRout
     });
   }
 
+  if (path === "/api/admin/hotels/recherche/dossier") {
+    return classify({
+      permission: "edit_dossiers",
+      action: "create",
+      entity: "dossier",
+      journal: true,
+      summary: "Proposition d’hôtel posée sur le dossier.",
+    });
+  }
+
   if (path === "/api/admin/hotels/expedia-cache") {
     return classify({
       permission: "edit_dossiers",

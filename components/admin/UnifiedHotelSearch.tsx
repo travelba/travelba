@@ -3,11 +3,21 @@
 import { useEffect, useRef, useState } from "react";
 import Link from "next/link";
 import { BookingPickDialog } from "@/components/admin/BookingPickDialog";
+import { AddHotelToDossierModal } from "@/components/admin/hotel-search/AddHotelToDossierModal";
+import { QuoteRateActions } from "@/components/admin/hotel-search/QuoteRateActions";
+import { QuoteSelectionBar } from "@/components/admin/hotel-search/QuoteSelectionBar";
 import { ExpediaRatePanel } from "@/components/admin/ExpediaRatePanel";
 import { LittleEmperorsBookingPanel } from "@/components/admin/LittleEmperorsBookingPanel";
 import { UnifiedHotelFilters } from "@/components/admin/UnifiedHotelFilters";
 import { UnifiedHotelMap } from "@/components/admin/UnifiedHotelMap";
 import { UnifiedHotelOmnibox } from "@/components/admin/UnifiedHotelOmnibox";
+import {
+  DeskCheapestBadge,
+  DeskRateCancelLine,
+  DeskRatePerkPills,
+  DeskRatePriceBlock,
+  DeskStartingPrice,
+} from "@/components/admin/UnifiedHotelRateCompare";
 import { partySummary, UnifiedHotelPartyPicker } from "@/components/admin/UnifiedHotelPartyPicker";
 import {
   compactStayDates,
@@ -31,11 +41,7 @@ import {
   type DeskFilters,
 } from "@/lib/crm/hotel-providers/desk-filters";
 import {
-  commissionText,
   formatComparedNet,
-  formatComparedNightly,
-  formatDeskCancellationLabel,
-  ratehawkAgencyPriceNote,
   formatDeskHotelAddress,
   providerLabel,
   providerStatusLabel,
@@ -59,6 +65,13 @@ import {
   supplierRoomLabelDiffers,
   type RateCriteriaFilter,
 } from "@/lib/crm/hotel-providers/room-grouping";
+import {
+  formatHotelQuoteWhatsApp,
+  hotelQuoteOptionFromDesk,
+  MAX_HOTEL_QUOTE_OPTIONS,
+  toggleHotelQuoteSelection,
+  type HotelQuoteOption,
+} from "@/lib/crm/hotel-providers/quote-formatter";
 
 type RateRow = {
   source: string;
@@ -763,6 +776,10 @@ function HotelRoomGroups({
   nights,
   criteria,
   onCriteria,
+  selectedKeys,
+  selectionFull,
+  onToggleQuote,
+  onAddQuote,
 }: {
   rates: RateRow[];
   hotel: HotelRow;
@@ -770,6 +787,10 @@ function HotelRoomGroups({
   nights: number;
   criteria: RateCriteriaFilter;
   onCriteria: (next: RateCriteriaFilter) => void;
+  selectedKeys: Set<string>;
+  selectionFull: boolean;
+  onToggleQuote: (option: HotelQuoteOption) => void;
+  onAddQuote: (option: HotelQuoteOption) => void;
 }) {
   const visibleRooms = filterRatesByCriteria(rates, criteria);
   const groups = groupRatesByRoom(visibleRooms);
@@ -778,7 +799,6 @@ function HotelRoomGroups({
       <RoomCriteriaFilters value={criteria} onChange={onCriteria} />
       {!groups.length ? <p className="text-sm text-muted">Aucun tarif pour ce filtre.</p> : null}
       {groups.map((group) => {
-        const perks = [...new Set(group.rates.flatMap((rate) => rate.perks || []))];
         const providerCount = groupedRoomProviderLabel(group.providers.length);
         const criteriaGroups = groupRatesByCriteria(group.rates);
         return (
@@ -795,7 +815,6 @@ function HotelRoomGroups({
                 <RoomRateDetails
                   description={group.description}
                   amenities={group.amenities}
-                  perks={perks}
                   capacity={group.capacity}
                 />
               </div>
@@ -807,7 +826,21 @@ function HotelRoomGroups({
                     {criteriaGroupHeading(criteriaGroup, formatComparedNet(criteriaGroup.best))}
                   </p>
                   <ul className="space-y-2">
-                    {criteriaGroup.rates.map((rate, index) => (
+                    {criteriaGroup.rates.map((rate, index) => {
+                      const quote =
+                        stay &&
+                        hotelQuoteOptionFromDesk({
+                          hotelId: hotel.canonical.id,
+                          hotel: {
+                            name: hotel.canonical.name,
+                            city: hotel.canonical.city,
+                            stars: hotel.canonical.stars,
+                            providers: hotel.providers,
+                          },
+                          rate,
+                          stay,
+                        });
+                      return (
                       <li
                         key={`${rate.source}-${rate.providerHotelId}-${rate.roomName}-${rate.netCents}-${index}`}
                         className="flex flex-col gap-2 rounded-xl bg-[var(--admin-peach)]/40 p-3 sm:flex-row sm:items-center sm:justify-between"
@@ -815,34 +848,37 @@ function HotelRoomGroups({
                         <div className="min-w-0">
                           <div className="flex flex-wrap items-center gap-2">
                             <p className="text-sm font-semibold text-[var(--admin-navy)]">{providerLabel(rate.source)}</p>
-                            {isCheapestRateInGroup(criteriaGroup.rates, rate) ? (
-                              <span className="rounded-full border border-[var(--admin-gold)]/60 bg-[#f6f1e8] px-2 py-0.5 text-[11px] font-semibold text-[var(--admin-navy)]">
-                                Le moins cher
-                              </span>
-                            ) : null}
+                            {isCheapestRateInGroup(criteriaGroup.rates, rate) ? <DeskCheapestBadge /> : null}
                           </div>
                           {supplierRoomLabelDiffers(group.name, rate.roomName) ? (
                             <p className="text-xs text-muted">{rate.roomName}</p>
                           ) : null}
                           <p className="text-sm text-[var(--admin-navy)]">{rate.board.label}</p>
-                          <p className="text-sm text-muted">{formatDeskCancellationLabel(rate.cancellation.text, rate.cancellation)}</p>
+                          <DeskRatePerkPills perks={rate.perks} />
+                          <DeskRateCancelLine rate={rate} />
                         </div>
                         <div className="w-full sm:w-auto sm:text-right">
-                          <p className="font-display text-lg font-bold text-[var(--admin-navy)]">{formatComparedNet(rate)}</p>
-                          {formatComparedNightly(rate, nights) ? (
-                            <p className="text-xs text-muted">{formatComparedNightly(rate, nights)} / nuit</p>
-                          ) : null}
-                          {ratehawkAgencyPriceNote(rate) ? (
-                            <p className="text-sm font-medium text-[var(--admin-navy)]/80 md:text-xs md:font-normal md:text-muted">{ratehawkAgencyPriceNote(rate)}</p>
-                          ) : (
-                            <p className="text-sm font-medium text-[var(--admin-navy)]/80 md:text-xs md:font-normal md:text-muted">{commissionText(rate)}</p>
-                          )}
+                          <DeskRatePriceBlock
+                            rate={rate}
+                            cheapest={criteriaGroup.best}
+                            nights={nights}
+                            showDelta={!isCheapestRateInGroup(criteriaGroup.rates, rate) && criteriaGroup.rates.length >= 2}
+                          />
                           <div className="mt-3 w-full md:mt-2 md:w-auto">
                             <RateBooking rate={rate} hotel={hotel} stay={stay} index={`${criteriaGroup.key}-${index}`} />
                           </div>
+                          {quote ? (
+                            <QuoteRateActions
+                              selected={selectedKeys.has(quote.key)}
+                              disabled={selectionFull}
+                              onToggle={() => onToggleQuote(quote)}
+                              onAdd={() => onAddQuote(quote)}
+                            />
+                          ) : null}
                         </div>
                       </li>
-                    ))}
+                      );
+                    })}
                   </ul>
                 </div>
               ))}
@@ -949,12 +985,10 @@ function RateBooking({
 function RoomRateDetails({
   description,
   amenities,
-  perks,
   capacity,
 }: {
   description?: string | null;
   amenities: string[];
-  perks: string[];
   capacity?: number | null;
 }) {
   return (
@@ -962,7 +996,6 @@ function RoomRateDetails({
       {capacity ? <p>{capacity} personne{capacity > 1 ? "s" : ""}</p> : null}
       {description ? <p>{description}</p> : null}
       {amenities.length ? <p>{amenities.join(" · ")}</p> : null}
-      {perks.length ? <p className="text-[var(--admin-navy)]">{perks.join(" · ")}</p> : null}
     </div>
   );
 }
@@ -992,7 +1025,31 @@ function SearchResults({
   const [filtersOpen, setFiltersOpen] = useState(false);
   const [refreshed, setRefreshed] = useState<Record<string, boolean>>({});
   const [roomCriteria, setRoomCriteria] = useState<Record<string, RateCriteriaFilter>>({});
+  const [selectedQuotes, setSelectedQuotes] = useState<HotelQuoteOption[]>([]);
+  const [quoteCopied, setQuoteCopied] = useState(false);
+  const [dossierQuotes, setDossierQuotes] = useState<HotelQuoteOption[] | null>(null);
+  const selectedKeys = new Set(selectedQuotes.map((row) => row.key));
   const nights = stay ? nightsBetween(stay.checkIn, stay.checkOut) : 0;
+
+  function toggleQuote(option: HotelQuoteOption) {
+    setQuoteCopied(false);
+    setSelectedQuotes((current) => toggleHotelQuoteSelection(current, option));
+  }
+
+  function addQuote(option: HotelQuoteOption) {
+    setDossierQuotes([option]);
+  }
+
+  async function copyQuotes() {
+    const text = formatHotelQuoteWhatsApp(selectedQuotes);
+    if (!text) return;
+    try {
+      await navigator.clipboard.writeText(text);
+      setQuoteCopied(true);
+    } catch {
+      setQuoteCopied(false);
+    }
+  }
 
   useEffect(() => {
     if (!openHotelId || view !== "liste") return;
@@ -1186,6 +1243,17 @@ function SearchResults({
       {view === "liste" && hotels.length && !filtered.length ? (
         <p className="text-sm text-muted">Aucun hôtel ne correspond à ces filtres.</p>
       ) : null}
+      <QuoteSelectionBar
+        count={selectedQuotes.length}
+        copied={quoteCopied}
+        onCopy={() => void copyQuotes()}
+        onClear={() => {
+          setSelectedQuotes([]);
+          setQuoteCopied(false);
+        }}
+        onAdd={() => setDossierQuotes(selectedQuotes)}
+      />
+      <AddHotelToDossierModal open={Boolean(dossierQuotes?.length)} options={dossierQuotes || []} onClose={() => setDossierQuotes(null)} />
       {view === "liste" ? (
       <ul className="space-y-3">
         {filtered.map((hotel) => {
@@ -1226,24 +1294,7 @@ function SearchResults({
                       {breakfast ? <StatusChip tone="navy">Petit-déjeuner dispo</StatusChip> : null}
                     </div>
                   </div>
-                  {best ? (
-                    <div className="shrink-0 sm:text-right">
-                      <p className="text-xs uppercase tracking-wide text-muted">À partir de</p>
-                      <p className="font-display text-xl font-bold text-[var(--admin-navy)]">{formatComparedNet(best)}</p>
-                      {formatComparedNightly(best, nights) ? (
-                        <p className="text-xs text-muted">{formatComparedNightly(best, nights)} / nuit</p>
-                      ) : null}
-                      {ratehawkAgencyPriceNote(best) ? (
-                        <p className="text-sm font-medium text-[var(--admin-navy)]/80 md:text-xs md:font-normal md:text-muted">{ratehawkAgencyPriceNote(best)}</p>
-                      ) : (
-                        <p className="text-sm font-medium text-[var(--admin-navy)]/80 md:text-xs md:font-normal md:text-muted">net fournisseur · séjour</p>
-                      )}
-                      {best.source !== "ratehawk" && (best.commission || best.commissionLabel) ? (
-                        <p className="text-sm font-medium text-[var(--admin-navy)]/80 md:text-xs md:font-normal md:text-muted">{commissionText(best)}</p>
-                      ) : null}
-                      {refreshed[hotel.canonical.id] ? <p className="text-xs text-muted">Tarif actualisé</p> : null}
-                    </div>
-                  ) : null}
+                  {best ? <DeskStartingPrice rate={best} nights={nights} refreshed={refreshed[hotel.canonical.id]} /> : null}
                 </div>
               </div>
               <details
@@ -1282,6 +1333,10 @@ function SearchResults({
                     nights={nights}
                     criteria={roomCriteria[hotel.canonical.id] || "all"}
                     onCriteria={(next) => setRoomCriteria((current) => ({ ...current, [hotel.canonical.id]: next }))}
+                    selectedKeys={selectedKeys}
+                    selectionFull={selectedQuotes.length >= MAX_HOTEL_QUOTE_OPTIONS}
+                    onToggleQuote={toggleQuote}
+                    onAddQuote={addQuote}
                   />
                 )}
               </details>
