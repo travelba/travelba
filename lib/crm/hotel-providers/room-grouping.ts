@@ -104,6 +104,9 @@ const PHRASES: Array<[RegExp, string]> = [
   [/\bvue ville\b/g, " cityview "],
   [/\bgarden view\b/g, " gardenview "],
   [/\bvue jardin\b/g, " gardenview "],
+  [/\bgarden suite\b/g, " suite gardenview "],
+  [/\bsuite garden\b/g, " suite gardenview "],
+  [/\bgarden room\b/g, " room gardenview "],
   [/\bpool view\b/g, " poolview "],
   [/\bvue piscine\b/g, " poolview "],
   [/\bcourtyard view\b/g, " courtyard "],
@@ -473,6 +476,10 @@ export function parseRoomIdentity(input: {
       identity.corner = true;
       continue;
     }
+    if (token === "garden" && !kinds.length && !VIEW_TOKENS[token]) {
+      identity.view = identity.view || "garden";
+      continue;
+    }
     if (KIND_TOKENS[token]) {
       kinds.push(KIND_TOKENS[token]!);
       continue;
@@ -610,7 +617,25 @@ export function groupedRoomDisplayName(identity: RoomIdentity, rates: Array<{ ro
     names.find((name) => identity.named.every((token) => foldHotelLabel(name).includes(token))) ||
     names[0] ||
     "Chambre";
-  return frenchGroupedRoomName(identity, fallback);
+  const unified = frenchGroupedRoomName(identity, fallback);
+  const foldedUnified = foldHotelLabel(unified);
+  const branded = names.find((name) => {
+    const folded = foldHotelLabel(name);
+    if (!folded || folded === foldedUnified) return false;
+    if (identity.named.length && identity.named.every((token) => folded.includes(token))) return true;
+    if (identity.view && folded.includes(identity.view) && !/\b(vue|view)\b/.test(folded) && folded.split(" ").length <= 3) {
+      return true;
+    }
+    if (identity.corner && /\b(corner|angle)\b/.test(folded) && folded.split(" ").length <= 3) return true;
+    return false;
+  });
+  if (branded) return branded;
+  const generic = /^(chambre( standard)?|suite(, lit double)?|appartement)$/i.test(foldedUnified);
+  if (generic) {
+    const precise = names.find((name) => foldHotelLabel(name) !== foldedUnified && name.length > unified.length);
+    if (precise) return precise;
+  }
+  return unified;
 }
 
 function pickImages(rates: GroupableRoomRate[]) {

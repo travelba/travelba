@@ -7,6 +7,8 @@ import {
   resolveAgencyCountry,
   resolveAgencyDestination,
 } from "./destination-place";
+import { deskLodgingAllowed } from "./desk-lodging";
+import { distinctiveHotelKey } from "./matching";
 import { cityMatchKey } from "./matching";
 
 export type DeskSuggestKind = "hotel" | "city" | "country";
@@ -31,6 +33,7 @@ export type DeskHotelHit = {
   countryCode?: string | null;
   stars?: number | null;
   canonical?: boolean;
+  kind?: string | null;
 };
 
 export type DeskCityHit = {
@@ -225,27 +228,12 @@ export function suggestCities(query: string, extra: DeskCityHit[] = [], limit = 
   return scored.slice(0, limit).map((item) => item.row);
 }
 
-const OFF_DESK_LODGING =
-  /\b(camping|campings|hostel|hostels|motel|motels|gite|gites|auberge de jeunesse|youth hostel|bed and breakfast|chambre d hotes|chambres d hotes)\b/;
-const PRIVATE_RENTAL =
-  /\b(apartment|apartments|appartement|appartements|departamento|departamentos|apartamento|apartamentos|condo|condos)\b/;
-const RESIDENCE = /\b(residence|residences)\b/;
-const AUBERGE = /\bauberge\b/;
-const LUXURY_AUBERGE = /\bauberge resorts collection\b/;
-
 /**
  * Hébergements hors positionnement agence 4–5★.
  * Un camping noté 5★ chez RateHawk reste un camping.
  */
-export function deskSuggestHotelAllowed(hotel: { name: string; stars?: number | null }) {
-  const hay = foldHotelLabel(hotel.name);
-  if (!hay) return false;
-  if (OFF_DESK_LODGING.test(hay)) return false;
-  if (PRIVATE_RENTAL.test(hay)) return false;
-  if (AUBERGE.test(hay) && !LUXURY_AUBERGE.test(hay) && !(hotel.stars != null && hotel.stars >= 4)) return false;
-  if (RESIDENCE.test(hay) && !(hotel.stars != null && hotel.stars >= 4)) return false;
-  if (hotel.stars != null && hotel.stars < 4) return false;
-  return true;
+export function deskSuggestHotelAllowed(hotel: { name: string; stars?: number | null; kind?: string | null }) {
+  return deskLodgingAllowed(hotel);
 }
 
 function hotelInCity(hotelCity: string, city: string) {
@@ -284,13 +272,26 @@ export function suggestHotels(query: string, hotels: DeskHotelHit[], limit = HOT
   if (needle.length < 2) return [];
   const scored: { score: number; row: DeskSuggestion }[] = [];
   const seen = new Set<string>();
-  const ordered = hotels.slice().sort((a, b) => Number(Boolean(b.canonical)) - Number(Boolean(a.canonical)));
+  const starsByKey = new Map<string, number>();
+  for (const hotel of hotels) {
+    if (hotel.stars == null || hotel.stars < 1) continue;
+    const key = `${distinctiveHotelKey(hotel.name, hotel.city) || hotelNameKey(hotel.name)}|${cityMatchKey(hotel.city)}`;
+    const prev = starsByKey.get(key);
+    if (prev == null || hotel.stars > prev) starsByKey.set(key, hotel.stars);
+  }
+  const enriched = hotels.map((hotel) => {
+    if (hotel.stars != null && hotel.stars >= 1) return hotel;
+    const key = `${distinctiveHotelKey(hotel.name, hotel.city) || hotelNameKey(hotel.name)}|${cityMatchKey(hotel.city)}`;
+    const stars = starsByKey.get(key);
+    return stars != null ? { ...hotel, stars } : hotel;
+  });
+  const ordered = enriched.slice().sort((a, b) => Number(Boolean(b.canonical)) - Number(Boolean(a.canonical)));
   for (const hotel of ordered) {
     if (/\b(train|orient[- ]express)\b/i.test(hotel.name)) continue;
     if (!deskSuggestHotelAllowed(hotel)) continue;
     const score = hotelScore(query, hotel.name, hotel.city);
     if (!score) continue;
-    const key = `${hotelNameKey(hotel.name)}|${cityMatchKey(hotel.city)}`;
+    const key = `${distinctiveHotelKey(hotel.name, hotel.city) || hotelNameKey(hotel.name)}|${cityMatchKey(hotel.city)}`;
     if (seen.has(key)) continue;
     seen.add(key);
     const country = countrySubtitle(hotel.countryCode);
@@ -299,13 +300,19 @@ export function suggestHotels(query: string, hotels: DeskHotelHit[], limit = HOT
     const queryCity = foldHotelLabel(query);
     const located =
       cityMatchKey(hotel.city) === cityMatchKey(query) || foldHotelLabel(hotel.city) === queryCity ? 70 : 0;
+    const hotelQuery = deskQueryTokens(query).length >= 2 || /^(hotel|the)\b/i.test(query.trim());
     const namedElsewhere =
-      located === 0 && hasExactPhrase(foldHotelLabel(hotel.name), queryCity) && queryCity.length >= 4 ? -50 : 0;
+      !hotelQuery && located === 0 && hasExactPhrase(foldHotelLabel(hotel.name), queryCity) && queryCity.length >= 4
+        ? -50
+        : 0;
+    const exactName = hasExactPhrase(foldHotelLabel(hotel.name), foldHotelLabel(query)) ? 40 : 0;
     scored.push({
       score:
         score +
         located +
         namedElsewhere +
+        exactName +
+
         (hotel.canonical ? 15 : 0) +
         (hotel.stars || 0) * 3 +
         (hotel.stars != null && hotel.stars >= 5 ? 24 : 0) +
@@ -331,10 +338,14 @@ export function mergeDeskSuggestions(parts: {
   hotels?: DeskSuggestion[];
   cities?: DeskSuggestion[];
   countries?: DeskSuggestion[];
+  hotelFirst?: boolean;
 }): DeskSuggestion[] {
   const out: DeskSuggestion[] = [];
   const seen = new Set<string>();
-  for (const row of [...(parts.cities || []), ...(parts.countries || []), ...(parts.hotels || [])]) {
+  const ordered = parts.hotelFirst
+    ? [...(parts.hotels || []), ...(parts.cities || []), ...(parts.countries || [])]
+    : [...(parts.cities || []), ...(parts.countries || []), ...(parts.hotels || [])];
+  for (const row of ordered) {
     const key = `${row.kind}|${foldHotelLabel(row.label)}|${foldHotelLabel(row.city || row.countryCode || "")}`;
     if (seen.has(key)) continue;
     seen.add(key);
@@ -357,10 +368,13 @@ export function buildDeskSuggestions(input: {
   const located = cityHit
     ? hotels.filter((row) => hotelInCity(row.city || "", cityHit.city || cityHit.label))
     : hotels;
+  const tokens = deskQueryTokens(query);
+  const hotelFirst = tokens.length >= 2 || /^(hotel|the)\b/i.test(query.trim());
   return mergeDeskSuggestions({
     countries: suggestCountries(query),
     cities,
     hotels: located,
+    hotelFirst,
   });
 }
 
