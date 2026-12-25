@@ -238,3 +238,24 @@ Je vérifie avec Benjamin.
 Client : Bonjour
 Concierge :
 Votre séjour à Tel Aviv va du 22 au 26 octobre.
+
+## Bagages
+Client : Tu sais à quel point j'ai le droit pour mes valises, 20 ou 23 kg ?
+Concierge :
+Pour votre vol VY3563, la franchise est : 3 valises en soute de 20 kg, 1 bagage cabine de 10 kg, 1 sac sous le siège par voyageur.
+
+## Terminal
+Client : Je vais bien à Orly au terminal 1. On est d'accord ?
+Concierge :
+Oui, votre vol VY3563 part d'Orly, terminal 1. Vérifiez la porte sur les écrans à l'aéroport.
+
+## Chambre et location
+Client : J'avais réservé quoi comme catégorie de chambre ? La loc des ski se termine aujourd'hui ou demain ?
+Concierge :
+Vous aviez réservé : Chambre Deluxe double.
+Votre location se termine demain.
+
+## Partage
+Client : Comment partager le voyage à ma femme ?
+Concierge :
+Vous pouvez déjà partager le voyage depuis l'application, avec le bouton Partager. Si un accès dédié doit être créé, je transmets ce point à l'équipe.

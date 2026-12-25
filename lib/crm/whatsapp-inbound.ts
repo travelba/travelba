@@ -16,6 +16,7 @@ import {
   dropUnrecordedHandoff,
   HANDOFF_LABELS,
   isConciergeStop,
+  isSimpleThanks,
   leadReply,
   messageLanguage,
   panRefusedReply,
@@ -34,7 +35,8 @@ import { knowledgeSeed, type KnowledgeChunk } from "./concierge-knowledge";
 import type { PlannedFollowup, ProposalDraft, TripBrief } from "./concierge-journey";
 import type { QualityMark } from "./concierge-quality";
 import { sessionAddress } from "./whatsapp-session";
-import { humanPauseUntil, threadIsPaused } from "./whatsapp-takeover";
+import { conciergeMaySpeakDuringReplyPause } from "./concierge-autonomy";
+import { humanPauseUntil, replyPauseUntil, threadHoldKind } from "./whatsapp-takeover";
 import {
   inboundAudio,
   normalizeAudioType,
@@ -142,7 +144,9 @@ export type WhatsappStore = {
   companionByPhone?(e164: string): Promise<WhatsappCompanion | null>;
   /** Faux si un humain a repris le fil et que la pause tient encore. */
   threadOpen?(phone: string): Promise<boolean>;
-  pauseThread?(phone: string, customerId: string | null): Promise<void>;
+  /** hold : Reprendre la main. reply : réponse ponctuelle. Absent : threadOpen suffit. */
+  threadHold?(phone: string): Promise<"open" | "hold" | "reply">;
+  pauseThread?(phone: string, customerId: string | null, kind?: "hold" | "reply"): Promise<void>;
   loadBrief?(phone: string): Promise<TripBrief | null>;
   saveBrief?(brief: TripBrief, customerId: string | null): Promise<void>;
   insertProposal?(row: ProposalDraft & { phone: string; customerId: string | null; bookingId: string | null }): Promise<void>;
@@ -468,7 +472,7 @@ export async function receiveWhatsappWebhook(input: {
       media_path: voice?.path || null,
       transcript: voice?.transcript || null,
     });
-    if (clientPhone) await input.store.pauseThread?.(clientPhone, holder?.id || null);
+    if (clientPhone) await input.store.pauseThread?.(clientPhone, holder?.id || null, "reply");
     return done(200);
   }
 
@@ -592,7 +596,16 @@ export async function receiveWhatsappWebhook(input: {
     if (gate === "stop") return done(200);
   }
 
-  if (customer && (await input.store.threadOpen?.(e164)) === false) {
+  const hold = input.store.threadHold
+    ? await input.store.threadHold(e164)
+    : (await input.store.threadOpen?.(e164)) === false
+      ? "hold"
+      : "open";
+  if (customer && hold === "hold") {
+    await emitShadow(journal);
+    return done(200);
+  }
+  if (customer && hold === "reply" && !conciergeMaySpeakDuringReplyPause(journal)) {
     await emitShadow(journal);
     return done(200);
   }
@@ -621,6 +634,13 @@ export async function receiveWhatsappWebhook(input: {
   }
   if (voice?.failed) said = withoutUnheardVoice(said);
   const voiceUnheard = Boolean(voice?.failed) && !said.trim();
+  if (customer && isSimpleThanks(said) && input.store.conversationHistory) {
+    const history = await input.store.conversationHistory(customer.id, e164);
+    const lastOut = [...history].reverse().find((row) => row.direction === "outbound" && row.body.trim());
+    const at = lastOut?.created_at ? new Date(lastOut.created_at).getTime() : 0;
+    const nowMs = (input.now ?? new Date()).getTime();
+    if (at && nowMs - at < 3 * 60 * 1000) return done(200);
+  }
 
   let bookingId: string | null = linkedBooking;
   let handoff: HandoffKind | null = null;
@@ -1342,7 +1362,7 @@ export function createWhatsappSupabaseStore(admin: SupabaseClient): WhatsappStor
         ids.length
           ? admin
               .from("crm_booking_items")
-              .select("id, booking_id, kind, title, supplier, start_at, end_at, amount, details, visible_to_client")
+              .select("id, booking_id, kind, title, supplier, start_at, end_at, amount, details, visible_to_client, confirmation_ref")
               .in("booking_id", ids)
           : Promise.resolve({ data: [], error: null }),
         ids.length
@@ -1520,7 +1540,7 @@ export function createWhatsappSupabaseStore(admin: SupabaseClient): WhatsappStor
       if (error && error.code !== "42703" && error.code !== "PGRST204") throw error;
     },
     async recentThread(customerId, phone) {
-      const since = new Date(Date.now() - 60_000).toISOString();
+      const since = new Date(Date.now() - 90_000).toISOString();
       let query = admin
         .from("crm_whatsapp_messages")
         .select("direction, body, twilio_sid, created_at")
@@ -1569,21 +1589,29 @@ export function createWhatsappSupabaseStore(admin: SupabaseClient): WhatsappStor
       };
     },
     async threadOpen(phone) {
+      const hold = await this.threadHold?.(phone);
+      return hold === "open" || hold === "reply";
+    },
+    async threadHold(phone) {
       const { data, error } = await admin
         .from("crm_whatsapp_threads")
-        .select("paused_until")
+        .select("paused_at, paused_until")
         .eq("phone", phone)
         .maybeSingle();
-      if (error || !data?.paused_until) return true;
-      return !threadIsPaused(data.paused_until, new Date());
+      if (error || !data?.paused_until) return "open";
+      return threadHoldKind(
+        typeof data.paused_at === "string" ? data.paused_at : null,
+        data.paused_until,
+        new Date()
+      );
     },
-    async pauseThread(phone, customerId) {
+    async pauseThread(phone, customerId, kind = "reply") {
       const now = new Date();
       const { error } = await admin.from("crm_whatsapp_threads").upsert({
         phone,
         customer_id: customerId,
         paused_at: now.toISOString(),
-        paused_until: humanPauseUntil(now).toISOString(),
+        paused_until: (kind === "hold" ? humanPauseUntil(now) : replyPauseUntil(now)).toISOString(),
         updated_at: now.toISOString(),
       });
       if (error) console.error("[whatsapp-concierge] pause", error.code || "error");

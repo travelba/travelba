@@ -373,12 +373,12 @@ async function liveInboxReply(request: InboxRequest, admin: SupabaseClient, staf
     author_staff_id: staffId,
   }).select("id").maybeSingle();
   noteWhatsappBotMessage((journal.data as { id?: string } | null)?.id);
-  const { humanPauseUntil } = await import("@/lib/crm/whatsapp-takeover");
+  const { replyPauseUntil } = await import("@/lib/crm/whatsapp-takeover");
   await admin.from("crm_whatsapp_threads").upsert({
     phone: request.phone,
     customer_id: request.clientId || null,
     paused_at: now.toISOString(),
-    paused_until: humanPauseUntil(now).toISOString(),
+    paused_until: replyPauseUntil(now).toISOString(),
     paused_by: staffId,
     updated_at: now.toISOString(),
   });
