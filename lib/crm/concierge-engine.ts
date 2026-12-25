@@ -19,6 +19,7 @@ import {
   sortFlights,
   terminalSentence,
   truncateHistory,
+  itinerarySentence,
   upcomingFlightSentence,
   type EngineCheckin,
   type EngineFlight,
@@ -171,9 +172,9 @@ export function filterEngineReply(input: {
       .split("\n")
       .map((line) => line.trim())
       .filter(Boolean)
-      .slice(0, 3)
+      .slice(0, 8)
       .join("\n");
-    const cut = lines.length > 280 ? lines.slice(0, 277).replace(/\s+\S*$/, "") : lines;
+    const cut = lines.length > 900 ? lines.slice(0, 897).replace(/\s+\S*$/, "") : lines;
     if (replyUsesUnknownFact(cut, input.dossier, input.history, input.corpus)) return { text: SAFE_REPLY, blocked: true };
     return { text: cut, blocked: false };
   }
@@ -192,10 +193,11 @@ function routerOwned(message: string) {
 
 function systemPrompt() {
   return [
-    "Tu es Le Concierge de Travel Business Agency. Vouvoiement, une ou deux phrases, trois lignes au plus. Tu ne signes pas.",
+    "Tu es Le Concierge de Travel Business Agency. Vouvoiement, ton sobre et chaleureux. Un seul message. Tu ne signes pas.",
     "Tu réponds avec les outils. Un fait d’heure, de vol, de solde, d’hôtel ou de formalité ne se dit que s’il sort d’un outil.",
-    "Heure ou terminal : lire_vols, et seulement le prochain segment à venir. S’ils sont tous passés, dis-le. « Aujourd’hui » et « demain » seulement s’ils sont déjà dans la ligne du segment, et toujours avec la date absolue. Heure locale et heure de Paris, avec le fuseau. Une anomalie (retour daté avant l’aller) se signale telle quelle, sans l’interpréter.",
+    "Vols : lire_vols. Cite chaque segment à venir avec les villes (Acapulco → Mexico), le numéro, le jour et les heures. Si l’arrivée est le lendemain, dis la date d’arrivée. Un itinéraire à plusieurs vols se dit en entier, sans le couper à deux segments. Si le client demande un jour sans vol, dis-le et annonce tout de suite le prochain vol enregistré, sans ouvrir de demande à l’agence. « Aujourd’hui » et « demain » seulement avec la date absolue. Heure locale. Une anomalie (retour daté avant l’aller) se signale telle quelle, sans l’interpréter.",
     "Si le vol demandé n’est pas dans lire_vols, dis que ce vol n’est pas encore dans le dossier.",
+    "Si le client corrige, doute ou demande les destinations, relis l’historique et donne le trajet complet. Ne renvoie pas la même phrase. Pas de repli « Je n’ai pas cette information » quand le dossier a les villes.",
     "Enregistrement : statut_checkin. Ne promets que ce que l’outil dit (prévu, fait, cartes déposées, fenêtre). Sinon propose de transmettre la demande à l’agence, sans engagement.",
     "Restaurant : recherche_web, deux ou trois adresses près de l’hôtel, puis propose de transmettre la réservation à l’agence. Tu ne réserves pas.",
     "Une règle générale (aéroport, formalité, météo) se présente comme une règle générale. L’agence confirme les visas et les horaires critiques.",
@@ -251,8 +253,12 @@ function createCalls(input: EngineInput, view: ReturnType<typeof normalizeDossie
       const tousPasses = flights.length > 0 && !prochain;
       const anomalie = flightAnomaly(flights);
       const past = flights.filter((row) => row.etat === "passe");
+      const upcoming = flights.filter((row) => row.etat === "a_venir");
       const lines = [
         prochain ? `Prochain segment : ${describeSegment(prochain, now)}${prochain.terminal ? `, terminal ${prochain.terminal}` : ""}.` : "",
+        upcoming.length
+          ? `Itinéraire à venir, tous les segments : ${upcoming.map((row) => describeSegment(row, now)).join(" ; ")}.`
+          : "",
         past.length
           ? `Segments passés, à ne pas donner pour l’heure ou le terminal : ${past.map((row) => `${describeSegment(row, now)}${row.terminal ? `, terminal ${row.terminal}` : ""}`).join(" ; ")}.`
           : "",
@@ -262,7 +268,9 @@ function createCalls(input: EngineInput, view: ReturnType<typeof normalizeDossie
         ? `Ce vol n’est pas encore dans votre dossier. ${lines.join(" ")}`.trim()
         : lines.join(" ") || "Aucun vol dans le dossier.";
       const phrase = prochain
-        ? upcomingFlightSentence(prochain, now)
+        ? upcoming.length > 1
+          ? `Votre prochain vol enregistré :\n${itinerarySentence(flights, now)}`
+          : upcomingFlightSentence(prochain, now)
         : tousPasses
           ? pastFlightsSentence(flights, now)
           : "Je n’ai pas l’heure de ce vol dans votre dossier.";
@@ -615,7 +623,7 @@ export async function generateEngineReply(input: {
     abortSignal: AbortSignal.timeout(ENGINE_TIMEOUT_MS),
     maxRetries: 0,
     temperature: 0.2,
-    maxOutputTokens: 500,
+    maxOutputTokens: 700,
     stopWhen: stepCountIs(5),
     tools: asyncTools(input.base, input.web, input.session, input.hidden),
     providerOptions: {
@@ -925,9 +933,15 @@ async function syncShadowActions(admin: ShadowAdmin, event: ShadowEvent, result:
   }
 }
 
-/** shadow par défaut. off coupe le calcul. Toute autre valeur reste l’ombre : rien n’est envoyé. */
-export function conciergeEngineMode(env: Record<string, string | undefined> = process.env): "off" | "shadow" {
-  const raw = (env.CONCIERGE_ENGINE ?? "shadow").trim().toLowerCase();
+/** live par défaut. shadow observe sans envoyer. off coupe le moteur. */
+export function conciergeEngineMode(env: Record<string, string | undefined> = process.env): "off" | "shadow" | "live" {
+  const raw = (env.CONCIERGE_ENGINE ?? "live").trim().toLowerCase();
   if (raw === "off" || raw === "0" || raw === "false") return "off";
-  return "shadow";
+  if (raw === "shadow") return "shadow";
+  return "live";
+}
+
+export function conciergeEngineCanSpeak(env: Record<string, string | undefined> = process.env) {
+  if (conciergeEngineMode(env) !== "live") return false;
+  return Boolean(env.OPENAI_API_KEY || env.AI_GATEWAY_API_KEY || env.VERCEL_OIDC_TOKEN);
 }

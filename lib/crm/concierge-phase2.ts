@@ -9,6 +9,9 @@ import { qualityMarks, type QualityMark } from "@/lib/crm/concierge-quality";
 import type { SearchMode } from "@/lib/crm/concierge-search";
 import type { HotelDirectoryEntry } from "@/lib/crm/hotel-catalog";
 import { planConciergeAgent, type AgentAction, type AgentContext } from "@/lib/crm/concierge-agent";
+import { conciergeEngineCanSpeak, runConciergeEngine, type EngineGenerate } from "@/lib/crm/concierge-engine";
+import { conciergeOpening, packBubbles } from "@/lib/concierge/bubbles";
+import { leakInText } from "@/lib/crm/concierge-guard";
 
 export type Phase2Result = {
   turn: ConciergeTurn;
@@ -45,6 +48,8 @@ export async function planPhase2(input: {
   lastInbound?: Date | null;
   pending?: ConciergePending[];
   agent?: AgentContext | null;
+  engineGenerate?: EngineGenerate;
+  engineEnv?: Record<string, string | undefined>;
 }): Promise<Phase2Result> {
   const now = input.now || new Date();
   const lang: ReplyLang = messageLanguage(input.message);
@@ -96,15 +101,53 @@ export async function planPhase2(input: {
       access: false,
     };
   } else {
-    turn = await planConciergeConversation({
-      message: input.message,
-      dossier: input.dossier,
-      history,
-      generate: input.generate,
-      knowledge: facts,
-      now,
-      pending: input.pending,
-    });
+    const live = Boolean(input.engineGenerate) || conciergeEngineCanSpeak(input.engineEnv);
+    let engineTurn: ConciergeTurn | null = null;
+    if (live) {
+      const engine = await runConciergeEngine({
+        message: input.message,
+        dossier: input.dossier,
+        history,
+        now,
+        generate: input.engineGenerate,
+      });
+      const usable =
+        Boolean(engine.reply.trim()) &&
+        !engine.blocked &&
+        !engine.skipped &&
+        !engine.access &&
+        !engine.optOut &&
+        !leakInText(engine.reply);
+      if (usable) {
+        const packed = packBubbles({
+          text: engine.reply,
+          opening: conciergeOpening(history, now),
+          firstName: input.dossier.firstName,
+          lang,
+        });
+        engineTurn = {
+          handoff: engine.handoff,
+          bookingId: input.dossier.stays.length === 1 ? input.dossier.stays[0].id : null,
+          text: packed.join("\n\n"),
+          messages: packed,
+          cover: null,
+          optOut: false,
+          access: false,
+          tools: engine.tools,
+        };
+      }
+    }
+    turn = engineTurn
+      ? engineTurn
+      : await planConciergeConversation({
+          message: input.message,
+          dossier: input.dossier,
+          history,
+          generate: input.generate,
+          knowledge: facts,
+          now,
+          pending: input.pending,
+        });
     if (turn.handoff === "quote" && !isServiceQuote(input.message) && !contestsOffTopic(input.message)) {
       const step = await advanceJourney({
         phone: input.phone,

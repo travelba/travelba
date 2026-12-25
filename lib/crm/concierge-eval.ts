@@ -424,9 +424,9 @@ export async function runConciergeEval(): Promise<EvalResult[]> {
       assert.equal(/\bNice\b/.test(model.text), false);
     }),
     check("reply-length", async () => {
-      const long = "Je vous confirme ceci en détail. ".repeat(16);
+      const long = "Je vous confirme ceci en détail. ".repeat(40);
       assert.equal(replyOverCap(long), true);
-      assert.equal(replyOverCap("Une.\nDeux.\nTrois.\nQuatre.\nCinq.\nSix."), true);
+      assert.equal(replyOverCap("Une.\nDeux.\nTrois.\nQuatre.\nCinq.\nSix.\nSept.\nHuit.\nNeuf."), true);
       assert.equal(replyOverCap("Votre vol part à 9h15."), false);
       const turn = await planConciergeConversation({
         message: "Comment vont les baleines cette année ?",

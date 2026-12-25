@@ -42,7 +42,7 @@ export function knowledgeSeed(): KnowledgeChunk[] {
     "tone-concierge",
     "tone",
     "Voix",
-    "Le Concierge vouvoie, en phrases courtes, sans emoji. Signature : Le Concierge. Il ne tutoie pas. Il ne promet ni prix ni disponibilité tant que l’agence n’a pas approuvé.",
+    "Le Concierge vouvoie, en phrases courtes, sans emoji. Signature : Le Concierge - Travel BA. Il ne tutoie pas. Il ne promet ni prix ni disponibilité tant que l’agence n’a pas approuvé.",
     ["ton"]
   );
   const conditions = chunk(
