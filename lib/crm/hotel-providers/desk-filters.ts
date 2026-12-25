@@ -6,7 +6,7 @@ export const DESK_BREAKFAST_BOARDS = ["BB", "HB", "FB", "AI"] as const;
 
 export type DeskStarFilter = "all" | "5" | "4";
 export type DeskProviderFilter = "all" | "compared" | "ratehawk" | "little_emperors" | "expedia";
-export type DeskSort = "price_asc" | "price_desc" | "stars_desc" | "rates_desc";
+export type DeskSort = "price_asc" | "price_desc" | "stars_desc" | "rates_desc" | "commission_desc";
 
 export type DeskFilters = {
   name: string;
@@ -37,6 +37,7 @@ export type DeskFilterRate = {
   netCents: number;
   currency: string;
   eurCents?: number | null;
+  commission?: { amountCents: number | null; percent: number | null } | null;
 };
 
 export type DeskFilterHotel = {
@@ -168,10 +169,47 @@ function comparePrice(a: DeskFilterHotel, b: DeskFilterHotel, direction: 1 | -1)
   return byPrice * direction || a.canonical.name.localeCompare(b.canonical.name, "fr");
 }
 
+/** Commission d’un tarif, en pourcentage. RateHawk compte le +10 % d’affichage. */
+export function deskRateCommissionPct(rate: DeskFilterRate): number | null {
+  const source = (rate.source || "").trim();
+  if (source === "ratehawk") return 10;
+  const percent = rate.commission?.percent;
+  if (percent != null && Number.isFinite(percent)) return percent;
+  const amount = rate.commission?.amountCents;
+  if (amount != null && Number.isFinite(amount) && rate.netCents > 0) return (amount / rate.netCents) * 100;
+  return null;
+}
+
+function ratesForCommission(hotel: DeskFilterHotel) {
+  const visible = (hotel as DeskFilterHotel & { visibleRates?: DeskFilterRate[] }).visibleRates;
+  return visible?.length ? visible : hotel.rates;
+}
+
+/** Meilleure commission communiquée parmi les tarifs. Null si aucune n’est connue. */
+export function deskHotelCommissionPct(hotel: DeskFilterHotel): number | null {
+  let best: number | null = null;
+  for (const rate of ratesForCommission(hotel)) {
+    const pct = deskRateCommissionPct(rate);
+    if (pct == null) continue;
+    if (best == null || pct > best) best = pct;
+  }
+  return best;
+}
+
+function compareCommission(a: DeskFilterHotel, b: DeskFilterHotel) {
+  const left = deskHotelCommissionPct(a);
+  const right = deskHotelCommissionPct(b);
+  if (left == null && right == null) return comparePrice(a, b, 1);
+  if (left == null) return 1;
+  if (right == null) return -1;
+  return right - left || comparePrice(a, b, 1);
+}
+
 export function sortDeskHotels<T extends DeskFilterHotel>(hotels: T[], sort: DeskSort): T[] {
   const rows = hotels.slice();
   rows.sort((a, b) => {
     if (sort === "price_desc") return comparePrice(a, b, -1);
+    if (sort === "commission_desc") return compareCommission(a, b);
     if (sort === "stars_desc") {
       const left = a.canonical.stars ?? -1;
       const right = b.canonical.stars ?? -1;

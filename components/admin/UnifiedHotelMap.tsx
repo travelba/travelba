@@ -138,10 +138,16 @@ export function UnifiedHotelMap({
       {selected ? (
         <div className="rounded-2xl border border-[var(--border)] bg-white p-4 shadow-sm">
           <p className="font-display text-base font-bold text-[var(--admin-navy)]">{selected.name}</p>
+          {selected.starLabel ? <p className="text-sm tracking-wide text-[var(--admin-gold)]">{selected.starLabel}</p> : null}
           <p className="text-sm text-[var(--admin-navy)]">{selected.priceLabel} · à partir de</p>
+          {selected.providerCount ? (
+            <p className="text-sm text-muted">
+              {selected.providerCount} fournisseur{selected.providerCount > 1 ? "s" : ""}
+            </p>
+          ) : null}
           <div className="mt-2 flex flex-wrap gap-3 text-sm font-semibold">
             <button type="button" className="text-[var(--admin-navy)] underline underline-offset-2" onClick={() => onOpen?.(selected.id)}>
-              Voir la fiche
+              Voir les chambres
             </button>
             <a
               href={googleMapsHref(selected)}

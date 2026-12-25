@@ -6,11 +6,13 @@ import {
   applyDeskFilters,
   DEFAULT_DESK_FILTERS,
   deskFilterCountLabel,
+  deskHotelCommissionPct,
   deskStarBadge,
   deskStarsLabel,
   rateHasBreakfast,
   visibleDeskRates,
 } from "./hotel-providers/desk-filters";
+import { hotelResultsMapRows } from "./hotel-providers/desk-map-rows";
 import {
   formatLittleEmperorsDeskImages,
   formatRatehawkDeskImages,
@@ -80,6 +82,7 @@ function hotel(partial: {
     cancellation: { refundable: boolean };
     netCents: number;
     currency: string;
+    commission?: { amountCents: number | null; percent: number | null } | null;
   }[];
   names?: string[];
 }) {
@@ -198,6 +201,101 @@ test("les filtres nom, étoiles, annulation, petit-déjeuner, fournisseur et tri
   );
   const many = applyDeskFilters(rows, { ...DEFAULT_DESK_FILTERS, sort: "rates_desc" });
   assert.equal(many[0]?.canonical.id, "a");
+
+  const commissionRows = [
+    hotel({
+      id: "low",
+      name: "Low Commission",
+      stars: 5,
+      providers: ["little_emperors"],
+      rates: [
+        {
+          source: "little_emperors",
+          board: { code: "RO" },
+          cancellation: { refundable: true },
+          netCents: 20000,
+          currency: "EUR",
+          commission: { amountCents: 1000, percent: 5 },
+        },
+      ],
+    }),
+    hotel({
+      id: "high",
+      name: "High Commission",
+      stars: 5,
+      providers: ["expedia"],
+      rates: [
+        {
+          source: "expedia",
+          board: { code: "RO" },
+          cancellation: { refundable: true },
+          netCents: 40000,
+          currency: "EUR",
+          commission: { amountCents: 8000, percent: 20 },
+        },
+      ],
+    }),
+    hotel({
+      id: "none",
+      name: "Sans commission",
+      stars: 5,
+      providers: ["little_emperors"],
+      rates: [
+        {
+          source: "little_emperors",
+          board: { code: "RO" },
+          cancellation: { refundable: true },
+          netCents: 15000,
+          currency: "EUR",
+          commission: null,
+        },
+      ],
+    }),
+    hotel({
+      id: "rh",
+      name: "RateHawk Dix",
+      stars: 5,
+      providers: ["ratehawk"],
+      rates: [
+        {
+          source: "ratehawk",
+          board: { code: "RO" },
+          cancellation: { refundable: true },
+          netCents: 18000,
+          currency: "EUR",
+          commission: null,
+        },
+      ],
+    }),
+  ];
+  const byCommission = applyDeskFilters(commissionRows, { ...DEFAULT_DESK_FILTERS, sort: "commission_desc" });
+  assert.deepEqual(
+    byCommission.map((row) => row.canonical.id),
+    ["high", "rh", "low", "none"]
+  );
+  assert.equal(deskHotelCommissionPct(commissionRows[3]!), 10);
+  assert.equal(deskHotelCommissionPct(commissionRows[2]!), null);
+
+  const mapped = hotelResultsMapRows(
+    [
+      {
+        canonical: { id: "gps", name: "Avec GPS", stars: 5, latitude: 16.8, longitude: -99.8 },
+        providers: ["ratehawk", "little_emperors"],
+        bestRate: { currency: "EUR" },
+      },
+      {
+        canonical: { id: "nogps", name: "Sans GPS", stars: 4, latitude: null, longitude: null },
+        providers: ["ratehawk"],
+        bestRate: { currency: "EUR" },
+      },
+    ],
+    () => "266 €"
+  );
+  assert.equal(mapped.length, 1);
+  assert.equal(mapped[0]?.priceLabel, "266 €");
+  assert.equal(mapped[0]?.providerCount, 2);
+  assert.equal(mapped[0]?.starLabel, "★★★★★");
+
   assert.equal(deskFilterCountLabel(2, 3), "2 sur 3 hôtels");
   assert.equal(deskStarsLabel(5), "★★★★★");
   assert.equal(deskStarsLabel(null), "");
@@ -269,19 +367,28 @@ test("la recherche unifiée pose la photo RateHawk du catalogue, sinon Little Em
 
 test("l’écran agence n’ajoute ni prix de vente ni parcours client", () => {
   const search = readFileSync(join(root, "components/admin/UnifiedHotelSearch.tsx"), "utf8");
-  const filters = readFileSync(join(root, "components/admin/UnifiedHotelFilters.tsx"), "utf8");
+  const filters = readFileSync(join(root, "components/admin/hotel-search/HotelResultsFilters.tsx"), "utf8");
   const map = readFileSync(join(root, "components/admin/UnifiedHotelMap.tsx"), "utf8");
+  const resultsMap = readFileSync(join(root, "components/admin/hotel-search/HotelResultsMap.tsx"), "utf8");
   const photos = readFileSync(join(root, "lib/crm/hotel-providers/desk-photos.ts"), "utf8");
   assert.match(search, /À partir de/);
   assert.match(search, /net fournisseur/);
+  assert.match(search, /HotelResultsFilters/);
+  assert.match(search, /HotelResultsMap/);
   assert.match(filters, /Réinitialiser les filtres/);
   assert.match(filters, /rounded-full border border-\[var\(--admin-navy\)\]/);
   assert.match(filters, /Annulation gratuite uniquement/);
   assert.match(filters, /4★ & 5★/);
+  assert.match(filters, /Multi-fournisseurs uniquement/);
+  assert.match(filters, /5★ uniquement/);
+  assert.match(filters, /Commission décroissante/);
+  assert.match(filters, /Filtrer les résultats/);
   assert.equal(filters.includes("3★ et moins"), false);
   assert.match(map, /NEXT_PUBLIC_MAPBOX_TOKEN/);
   assert.match(map, /Google Maps/);
   assert.match(map, /hover:z-50/);
+  assert.match(map, /Voir les chambres/);
+  assert.match(resultsMap, /UnifiedHotelMap/);
   const mapbox = readFileSync(join(root, "components/admin/UnifiedHotelMapbox.tsx"), "utf8");
   assert.match(mapbox, /hover:z-50/);
   assert.match(mapbox, /zIndex = "50"/);
@@ -299,6 +406,8 @@ test("l’écran agence n’ajoute ni prix de vente ni parcours client", () => {
     const src = readFileSync(join(root, file), "utf8");
     assert.equal(src.includes("desk-filters"), false, file);
     assert.equal(src.includes("UnifiedHotelMap"), false, file);
+    assert.equal(src.includes("HotelResultsMap"), false, file);
+    assert.equal(src.includes("HotelResultsFilters"), false, file);
     assert.equal(src.includes("desk-photos"), false, file);
   }
 });
