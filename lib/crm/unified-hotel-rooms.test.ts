@@ -369,9 +369,11 @@ test("la route agence exige le personnel, et le parcours client ne la lit pas", 
   assert.match(search, /groupRatesByRoom/);
   assert.match(search, /groupEquivalentRooms/);
   assert.match(search, /groupRatesByCriteria/);
-  assert.match(search, /Le moins cher/);
+  const compare = readFileSync(join(root, "components/admin/UnifiedHotelRateCompare.tsx"), "utf8");
+  const helpers = readFileSync(join(root, "lib/crm/hotel-providers/desk-rate-compare.ts"), "utf8");
+  assert.match(compare, /Le moins cher/);
   assert.match(search, /fournisseurs/);
-  assert.match(search, /net fournisseur/);
+  assert.match(helpers, /net fournisseur/);
   assert.match(search, /Lire la suite/);
   assert.equal(search.toLowerCase().includes("marge"), false);
   const slim = readFileSync(join(root, "lib/crm/ratehawk/serp-slim.ts"), "utf8");
