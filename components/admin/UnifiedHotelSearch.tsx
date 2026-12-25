@@ -505,7 +505,7 @@ export function UnifiedHotelSearch() {
       }
       if (json?.unresolved) {
         setResult(json);
-        setNote(json.message || "Aucune destination trouvée.");
+        setNote("");
         return;
       }
       setResult(json);

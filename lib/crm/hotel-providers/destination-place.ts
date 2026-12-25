@@ -320,7 +320,7 @@ export function ratesInDestination<T extends PlaceRate>(
   const place = resolved
     ? { countryCode: resolved.countryCode, coords: coords ?? resolved.coords, city: resolved.city }
     : coords
-      ? { countryCode: "", coords, city: city || destination }
+      ? { countryCode: countryCode || "", coords, city: city || destination }
       : null;
   if (!place) {
     const text = (city || destination).trim();
