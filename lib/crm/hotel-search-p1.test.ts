@@ -199,6 +199,7 @@ test("Courchevel écarte Méribel, Paris écarte Bagnolet et Montreuil", () => {
   const paris = ratesInDestination(
     [
       { hotel: { city: "Paris", country: "FR", coords: { lat: 48.869, lng: 2.313 } }, providerHotelId: "reserve" },
+      { hotel: { city: "Paris", country: "FR", coords: { lat: 48.863, lng: 2.398 } }, providerHotelId: "novotel-paris" },
       { hotel: { city: "Bagnolet", country: "FR", coords: { lat: 48.867, lng: 2.418 } }, providerHotelId: "bagnolet" },
       { hotel: { city: "Montreuil", country: "FR", coords: { lat: 48.861, lng: 2.443 } }, providerHotelId: "montreuil" },
     ],
@@ -206,7 +207,7 @@ test("Courchevel écarte Méribel, Paris écarte Bagnolet et Montreuil", () => {
   );
   assert.deepEqual(
     paris.map((row) => row.providerHotelId),
-    ["reserve"]
+    ["reserve", "novotel-paris"]
   );
   const acapulco = ratesInDestination(
     [{ hotel: { city: "Acapulco", country: "MX", coords: { lat: 16.79, lng: -99.86 } }, providerHotelId: "banyan" }],

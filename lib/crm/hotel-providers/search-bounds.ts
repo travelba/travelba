@@ -80,6 +80,44 @@ export function linkedSupplierIds(
   return out;
 }
 
+/** Identifiants Little Emperors qui ont effectivement renvoyé au moins un tarif. */
+export function leHotelIdsWithRates(rates: readonly { providerHotelId: string }[]): number[] {
+  const seen = new Set<number>();
+  const out: number[] = [];
+  for (const rate of rates) {
+    const id = Number(rate.providerHotelId);
+    if (!Number.isInteger(id) || id < 1 || seen.has(id)) continue;
+    seen.add(id);
+    out.push(id);
+  }
+  return out;
+}
+
+/**
+ * Repli catalogue : on ne saute un hôtel que s’il a déjà un tarif.
+ * Un lot jumelé en échec, vide ou partiel laisse ses identifiants retentables.
+ */
+export function leCatalogFallbackIds(
+  catalogIds: readonly number[],
+  input: {
+    cityRates?: readonly { providerHotelId: string }[];
+    pairedResult?: { ok: boolean; rates: readonly { providerHotelId: string }[] } | null;
+  }
+): number[] {
+  const seen = new Set<number>([
+    ...leHotelIdsWithRates(input.cityRates || []),
+    ...(input.pairedResult?.ok ? leHotelIdsWithRates(input.pairedResult.rates) : []),
+  ]);
+  const out: number[] = [];
+  const queued = new Set<number>();
+  for (const id of catalogIds) {
+    if (!Number.isInteger(id) || id < 1 || seen.has(id) || queued.has(id)) continue;
+    queued.add(id);
+    out.push(id);
+  }
+  return out;
+}
+
 /** Identifiants Little Emperors dont la fiche a déjà un RateHawk confirmé. */
 export function pairedLittleEmperorsIds(links: SupplierLinkRecord[], cap = DESTINATION_PAIRED_CAP): number[] {
   const confirmed = new Set(

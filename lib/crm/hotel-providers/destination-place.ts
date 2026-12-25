@@ -53,8 +53,30 @@ const US_PLACES: PlaceRow[] = [
 
 /** Au-delà, un hôtel n’appartient plus à la ville demandée. Jérusalem (~54 km) sort de Tel Aviv. */
 export const DESTINATION_KEEP_RADIUS_KM = 25;
-/** Une commune voisine distincte n’entre plus dans la ville demandée. */
-export const DESTINATION_NEARBY_CITY_KM = 0;
+/** Une autre commune n’entre que si elle est collée au centre. */
+export const DESTINATION_NEARBY_CITY_KM = 8;
+
+/**
+ * Faux voisins : une station ou une commune distincte, même à moins de 8 km.
+ * Les clés sont pliées (sans accent ni casse). Le filtre porte sur `hotelCity`, jamais sur le nom.
+ */
+const EXCLUDED_NEARBY_CITIES: Record<string, readonly string[]> = {
+  courchevel: ["meribel", "meribel mottaret", "les allues", "brides les bains", "bozel", "tania", "la tania"],
+  paris: [
+    "bagnolet",
+    "montreuil",
+    "saint ouen",
+    "clichy",
+    "levallois perret",
+    "ivry sur seine",
+    "vincennes",
+    "issy les moulineaux",
+    "boulogne billancourt",
+    "neuilly sur seine",
+    "courbevoie",
+    "puteaux",
+  ],
+};
 
 function foldedQuery(value: string) {
   return foldHotelLabel((value.split(",")[0] || value).trim());
@@ -273,14 +295,42 @@ type PlaceRate = {
 };
 
 /**
- * Écarte un hôtel d’un autre pays, ou trop loin du point de la ville.
- * Sans pays ni GPS, la fiche reste : on n’invente pas une exclusion.
+ * Écarte un hôtel d’un autre pays, trop loin, ou d’une commune voisine hors tolérance.
+ * Une autre commune n’entre que si le GPS est connu et à 8 km au plus, hors faux voisins.
+ * Sans ville d’hôtel, la fiche reste : on n’invente pas une exclusion.
  */
 function cityLooksLike(hotelCity: string, placeCity: string) {
   const left = cityMatchKey(hotelCity) || foldHotelLabel(hotelCity);
   const right = cityMatchKey(placeCity) || foldHotelLabel(placeCity);
   if (!left || !right) return false;
   return left === right || left.includes(right) || right.includes(left);
+}
+
+function destinationExclusionKey(placeCity: string) {
+  const folded = foldHotelLabel(placeCity);
+  const key = cityMatchKey(placeCity) || folded;
+  if (key === "paris" || folded === "paris" || folded.startsWith("paris ")) return "paris";
+  if (key.includes("courchevel") || folded.includes("courchevel")) return "courchevel";
+  return key;
+}
+
+function cityNameListed(hotelCity: string, names: readonly string[]) {
+  const folded = foldHotelLabel(hotelCity);
+  if (!folded) return false;
+  return names.some(
+    (name) =>
+      folded === name ||
+      folded.startsWith(`${name} `) ||
+      folded.endsWith(` ${name}`) ||
+      folded.includes(` ${name} `)
+  );
+}
+
+/** Voisin connu à écarter pour cette destination. Un hôtel dont la ville est Paris reste. */
+function nearbyCityExcluded(hotelCity: string, placeCity: string) {
+  if (cityLooksLike(hotelCity, placeCity)) return false;
+  const names = EXCLUDED_NEARBY_CITIES[destinationExclusionKey(placeCity)];
+  return Boolean(names && cityNameListed(hotelCity, names));
 }
 
 export function rateFitsDestination(
@@ -295,7 +345,10 @@ export function rateFitsDestination(
     coords && Number.isFinite(coords.lat) && Number.isFinite(coords.lng) ? distanceKm(place.coords, coords) : null;
   if (km != null && km > DESTINATION_KEEP_RADIUS_KM) return false;
   const hotelCity = (rate.hotel.city || "").trim();
-  if (hotelCity && place.city && !cityLooksLike(hotelCity, place.city)) return false;
+  if (hotelCity && place.city && !cityLooksLike(hotelCity, place.city)) {
+    if (nearbyCityExcluded(hotelCity, place.city)) return false;
+    if (km == null || km > DESTINATION_NEARBY_CITY_KM) return false;
+  }
   return true;
 }
 

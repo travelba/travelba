@@ -62,6 +62,7 @@ import {
   canonicalStarsFromFacts,
   chunkNumbers,
   dedupeRateRows,
+  leCatalogFallbackIds,
   linkedNumericIds,
   littleEmperorsCityPreferIds,
   mergeBoundedRates,
@@ -1130,11 +1131,10 @@ async function searchLittle(input: UnifiedHotelSearchInput): Promise<ProviderSea
   const cityHotels = cityResult.ok ? uniqueLeHotelCount(cityResult.rates) : 0;
   if (destination && cityHotels < LE_CITY_SHORT_RESULT) {
     try {
-      const seen = new Set([
-        ...(cityResult.ok ? cityResult.rates.map((rate) => Number(rate.providerHotelId)) : []),
-        ...paired,
-      ]);
-      const catalogIds = (await loadLeCityHotelIds(shared.city, LE_CITY_HOTEL_CAP)).filter((id) => !seen.has(id));
+      const catalogIds = leCatalogFallbackIds(await loadLeCityHotelIds(shared.city, LE_CITY_HOTEL_CAP), {
+        cityRates: cityResult.ok ? cityResult.rates : [],
+        pairedResult,
+      });
       if (catalogIds.length) {
         catalogResult = await searchLittleEmperorsRates({
           ...shared,
