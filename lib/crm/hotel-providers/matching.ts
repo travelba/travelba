@@ -432,7 +432,7 @@ function gpsMetersOf(left: MatchPlace, right: MatchPlace) {
   return km == null ? null : km * 1000;
 }
 
-function namesStrictlyEqual(left: MatchPlace, right: MatchPlace) {
+export function namesStrictlyEqual(left: MatchPlace, right: MatchPlace) {
   const city = left.city || right.city;
   const a = tokenKey(hotelNameTokens(left.name, city));
   const b = tokenKey(hotelNameTokens(right.name, city));

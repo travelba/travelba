@@ -32,16 +32,16 @@ function rate(input: {
   name: string;
   city: string;
   net: string;
-  lat: number;
-  lng: number;
-  stars?: number;
+  lat?: number;
+  lng?: number;
+  stars?: number | null;
 }): NormalizedRate {
   const built = rateFromShownRate(shown(input.net), {
     hotelId: input.id,
     name: input.name,
     city: input.city,
     stars: input.stars ?? 5,
-    coords: { lat: input.lat, lng: input.lng },
+    coords: input.lat != null && input.lng != null ? { lat: input.lat, lng: input.lng } : undefined,
   });
   assert.ok(built);
   return { ...built, provider: input.provider, providerHotelId: input.id };
@@ -92,6 +92,80 @@ test("Hotel Saint Roch et Saint Roch à Courchevel sont le même hôtel", () => 
   ]);
   assert.equal(grouped.hotels.length, 1);
   assert.deepEqual(grouped.hotels[0]?.providers, ["little_emperors", "ratehawk"]);
+
+  const withoutGps = groupRatesByCanonical([
+    rate({
+      provider: "little_emperors",
+      id: "9001",
+      name: "Hotel Saint Roch",
+      city: "Courchevel 1850",
+      net: "820.00",
+      stars: null,
+    }),
+    rate({
+      provider: "ratehawk",
+      id: "8852284",
+      name: "Saint Roch",
+      city: "Courchevel",
+      net: "790.00",
+      lat: 45.41223,
+      lng: 6.637232,
+    }),
+  ]);
+  assert.equal(withoutGps.hotels.length, 1);
+  assert.deepEqual(withoutGps.hotels[0]?.providers, ["little_emperors", "ratehawk"]);
+  assert.equal(withoutGps.confirmedLinks.length, 0);
+
+  const ambiguous = groupRatesByCanonical([
+    rate({
+      provider: "little_emperors",
+      id: "9001",
+      name: "Hotel Saint Roch",
+      city: "Courchevel 1850",
+      net: "820.00",
+      stars: null,
+    }),
+    rate({
+      provider: "ratehawk",
+      id: "8852284",
+      name: "Saint Roch",
+      city: "Courchevel",
+      net: "790.00",
+      lat: 45.41223,
+      lng: 6.637232,
+    }),
+    rate({
+      provider: "ratehawk",
+      id: "8852285",
+      name: "Saint Roch",
+      city: "Courchevel",
+      net: "810.00",
+      lat: 45.42,
+      lng: 6.64,
+    }),
+  ]);
+  assert.equal(ambiguous.hotels.length, 3);
+
+  const otherCity = groupRatesByCanonical([
+    rate({
+      provider: "little_emperors",
+      id: "9001",
+      name: "Hotel Saint Roch",
+      city: "Courchevel 1850",
+      net: "820.00",
+      stars: null,
+    }),
+    rate({
+      provider: "ratehawk",
+      id: "8333916",
+      name: "Hotel Saint Roch",
+      city: "Puy-Saint-Vincent",
+      net: "210.00",
+      lat: 44.82699,
+      lng: 6.497051,
+    }),
+  ]);
+  assert.equal(otherCity.hotels.length, 2);
 });
 
 test("Hotel Norman Paris et Norman Hotel ne font qu’une suggestion", () => {

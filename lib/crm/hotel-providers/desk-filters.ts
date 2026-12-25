@@ -7,6 +7,20 @@ export const DESK_BREAKFAST_BOARDS = ["BB", "HB", "FB", "AI"] as const;
 
 export type DeskStarFilter = "all" | "5" | "4";
 export type DeskProviderFilter = "all" | "compared" | "ratehawk" | "little_emperors" | "expedia";
+
+export type DeskProviderFilterOption = { value: DeskProviderFilter; label: string };
+
+/** Options du filtre fournisseur. Expedia n’apparaît que si Rapid est ouvert. */
+export function deskProviderFilterOptions(expediaEnabled: boolean): DeskProviderFilterOption[] {
+  const options: DeskProviderFilterOption[] = [
+    { value: "all", label: "Tous" },
+    { value: "compared", label: "Comparés multi-fournisseurs" },
+    { value: "ratehawk", label: "RateHawk" },
+    { value: "little_emperors", label: "Little Emperors" },
+  ];
+  if (expediaEnabled) options.push({ value: "expedia", label: "Expedia" });
+  return options;
+}
 export type DeskSort = "price_asc" | "price_desc" | "stars_desc" | "rates_desc" | "commission_desc";
 
 export type DeskFilters = {

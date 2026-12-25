@@ -20,7 +20,15 @@ import { scopeCanonicalMemory } from "./destination-scope";
 import { searchExpediaCatalog } from "./expedia-search";
 import { littleEmperorsRatesEnabled, loadLeCityHotelIds, searchLittleEmperorsRates } from "./little-emperors-provider";
 import { catalogHotelDuplicate } from "./internal-duplicate";
-import { chooseMatch, cityMatchKey, matchHotels, type MatchPlace } from "./matching";
+import {
+  chooseMatch,
+  cityMatchKey,
+  distinctiveHotelKey,
+  matchHotels,
+  namesStrictlyEqual,
+  sameCity,
+  type MatchPlace,
+} from "./matching";
 import { hotelCountryCode } from "./country";
 import {
   littleEmperorsImagesFromRates,
@@ -649,6 +657,107 @@ function mergeGroupPair(left: Group, right: Group): Group {
   };
 }
 
+function hotelNameCityKey(hotel: CatalogHotel) {
+  return distinctiveHotelKey(hotel.name, hotel.city);
+}
+
+function countriesAgree(left?: string | null, right?: string | null) {
+  const a = countryOf(left);
+  const b = countryOf(right);
+  return !a || !b || a === b;
+}
+
+function uniqueNameCityKeys(groups: Map<string, Group>) {
+  const counts = new Map<string, Map<string, number>>();
+  for (const group of groups.values()) {
+    if (group.locked) continue;
+    for (const hotel of group.hotels) {
+      const key = hotelNameCityKey(hotel);
+      if (!key) continue;
+      const bySupplier = counts.get(key) || new Map<string, number>();
+      bySupplier.set(hotel.supplier, (bySupplier.get(hotel.supplier) || 0) + 1);
+      counts.set(key, bySupplier);
+    }
+  }
+  const unique = new Set<string>();
+  for (const [key, bySupplier] of counts) {
+    if ([...bySupplier.values()].every((count) => count === 1)) unique.add(key);
+  }
+  return unique;
+}
+
+function hotelsShareStrictNameCity(left: CatalogHotel, right: CatalogHotel, unique: Set<string>) {
+  if (left.supplier === right.supplier) return false;
+  if (!countriesAgree(left.countryCode, right.countryCode)) return false;
+  if (left.city && right.city && !sameCity(left.city, right.city)) return false;
+  const key = hotelNameCityKey(left);
+  if (!key || key !== hotelNameCityKey(right) || !unique.has(key)) return false;
+  if (!namesStrictlyEqual(placeOfHotel(left), placeOfHotel(right))) return false;
+  const match = matchHotels(placeOfHotel(left), placeOfHotel(right));
+  if (match.status === "none") return false;
+  if (match.status === "confirmed") return true;
+  return match.status === "proposed" && match.method === "name_city";
+}
+
+function groupNameKeys(group: Group) {
+  return [...new Set(group.hotels.map((hotel) => hotelNameCityKey(hotel)).filter(Boolean))];
+}
+
+function groupsShareStrictNameCity(left: Group, right: Group, unique: Set<string>) {
+  if (left.locked || right.locked) return false;
+  if (
+    storedCanonicalId(left.canonical.id) &&
+    storedCanonicalId(right.canonical.id) &&
+    left.canonical.id !== right.canonical.id
+  ) {
+    return false;
+  }
+  const leftKeys = groupNameKeys(left);
+  const rightKeys = groupNameKeys(right);
+  if (leftKeys.length !== 1 || rightKeys.length !== 1 || leftKeys[0] !== rightKeys[0]) return false;
+  for (const hotel of left.hotels) {
+    for (const other of right.hotels) {
+      if (hotelsShareStrictNameCity(locatedHotel(left, hotel), locatedHotel(right, other), unique)) return true;
+    }
+  }
+  return false;
+}
+
+/**
+ * Sans GPS, un nom strictement identique dans la même ville reste proposed.
+ * La recherche agence réunit alors les fournisseurs, seulement si ce nom est unique.
+ * Un lien proposed ou rejected déjà stocké reste séparé. Aucune écriture.
+ */
+function mergeUniqueNameCityGroups(groups: Map<string, Group>) {
+  const unique = uniqueNameCityKeys(groups);
+  let merged = true;
+  while (merged) {
+    merged = false;
+    const entries = [...groups.entries()];
+    outer: for (let i = 0; i < entries.length; i += 1) {
+      for (let j = i + 1; j < entries.length; j += 1) {
+        const left = entries[i];
+        const right = entries[j];
+        if (!left || !right) continue;
+        if (!groupsShareStrictNameCity(left[1], right[1], unique)) continue;
+        const next = mergeGroupPair(left[1], right[1]);
+        const keepKey = storedCanonicalId(left[1].canonical.id)
+          ? left[0]
+          : storedCanonicalId(right[1].canonical.id)
+            ? right[0]
+            : canonicalCompleteness(right[1].canonical) > canonicalCompleteness(left[1].canonical)
+              ? right[0]
+              : left[0];
+        const dropKey = keepKey === left[0] ? right[0] : left[0];
+        groups.set(keepKey, next);
+        groups.delete(dropKey);
+        merged = true;
+        break outer;
+      }
+    }
+  }
+}
+
 /** Fusion en mémoire des doublons internes. Aucune écriture de lien. */
 function mergeInternalDuplicateGroups(groups: Map<string, Group>) {
   let merged = true;
@@ -843,6 +952,7 @@ export function groupRatesByCanonical(
   }
 
   mergeInternalDuplicateGroups(groups);
+  mergeUniqueNameCityGroups(groups);
 
   const hotels: UnifiedHotel[] = [...groups.values()].map((group) => {
     const sorted = sortRatesByAgencyCompare(group.rates, fx);

@@ -9,6 +9,7 @@ import {
   deskHotelCommissionPct,
   deskStarBadge,
   deskStarsLabel,
+  deskProviderFilterOptions,
   rateHasBreakfast,
   visibleDeskRates,
 } from "./hotel-providers/desk-filters";
@@ -363,6 +364,27 @@ test("la recherche unifiée pose la photo RateHawk du catalogue, sinon Little Em
     loadRatehawkImages: async () => new Map(),
   });
   assert.equal(kept[0]?.imageUrl, lePhoto);
+});
+
+test("le filtre fournisseur masque Expedia tant que Rapid est désactivé", () => {
+  assert.deepEqual(
+    deskProviderFilterOptions(false).map((row) => row.value),
+    ["all", "compared", "ratehawk", "little_emperors"]
+  );
+  assert.equal(
+    deskProviderFilterOptions(false).some((row) => row.value === "expedia" || row.label === "Expedia"),
+    false
+  );
+  assert.equal(deskProviderFilterOptions(true).some((row) => row.value === "expedia"), true);
+  const filters = readFileSync(join(root, "components/admin/hotel-search/HotelResultsFilters.tsx"), "utf8");
+  const search = readFileSync(join(root, "components/admin/UnifiedHotelSearch.tsx"), "utf8");
+  const page = readFileSync(join(root, "app/admin/hotels/recherche/page.tsx"), "utf8");
+  assert.match(filters, /deskProviderFilterOptions\(expediaEnabled\)/);
+  assert.equal(filters.includes('<option value="expedia">Expedia</option>'), false);
+  assert.match(search, /expediaEnabled=\{expediaEnabled\}/);
+  assert.match(search, /SearchResults/);
+  assert.match(page, /expediaSearchEnabled\(\)/);
+  assert.match(page, /expediaEnabled=\{expediaSearchEnabled\(\)\}/);
 });
 
 test("l’écran agence n’ajoute ni prix de vente ni parcours client", () => {
