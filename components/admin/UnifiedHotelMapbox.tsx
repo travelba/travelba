@@ -12,6 +12,9 @@ export type DeskMapHotel = {
   lat: number;
   lng: number;
   priceLabel: string;
+  stars?: number | null;
+  starLabel?: string;
+  providerCount?: number;
 };
 
 function frameReady(node: HTMLElement) {
