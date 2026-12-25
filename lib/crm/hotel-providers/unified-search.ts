@@ -10,6 +10,7 @@ import { rateFitsDestination, ratehawkQueryForDestination, ratesInDestination, r
 import type { HotelRoomOccupancy } from "@/lib/crm/hotel-search";
 import { littleEmperorsConfigured } from "@/lib/crm/little-emperors";
 import { deskHotelIsLuxury } from "./desk-filters";
+import { deskLodgingAllowed } from "./desk-lodging";
 import { frenchRoomAmenities, littleEmperorsHotelDescription, preferDeskDescription } from "./desk-content";
 import { ratehawkSearchEnabled, ratehawkBookingEnabled, loadRatehawkConfig } from "@/lib/crm/ratehawk/config";
 import { completeQuery } from "@/lib/crm/ratehawk/search";
@@ -756,7 +757,9 @@ export function groupRatesByCanonical(
     const address = canonical.address || (hotel.address ? hotel.address.slice(0, 240) : null);
     const latitude = canonical.latitude ?? hotel.latitude;
     const longitude = canonical.longitude ?? hotel.longitude;
-    const stars = canonical.stars ?? starsOf(hotel.stars);
+    const hotelStars = starsOf(hotel.stars);
+    const stars =
+      canonical.stars == null ? hotelStars : hotelStars == null ? canonical.stars : Math.max(canonical.stars, hotelStars);
     if (
       country === canonical.countryCode &&
       address === canonical.address &&
@@ -1393,10 +1396,78 @@ export async function searchUnifiedHotels(input: UnifiedHotelSearchInput, deps: 
       query.city || "",
       query.coords,
       query.countryCode || country
-    );
+    ).filter((rate) => deskLodgingAllowed({ name: rate.hotel.name, stars: rate.hotel.stars }));
     byId.set(runner.id, statusOf(runner.id, { ...result.value, rates: kept }));
     if (!result.value.disabled) rates.push(...kept);
   });
+
+  if (!deps.providers) {
+    const rhIds = [...new Set(rates.filter((rate) => rate.provider === "ratehawk").map((rate) => Number(rate.providerHotelId)))].filter(
+      (hid) => Number.isInteger(hid) && hid > 0
+    );
+    if (rhIds.length) {
+      try {
+        const facts = await loadRatehawkCatalogFacts(rhIds);
+        for (let index = rates.length - 1; index >= 0; index -= 1) {
+          const rate = rates[index]!;
+          if (rate.provider !== "ratehawk") continue;
+          const fact = facts.get(Number(rate.providerHotelId));
+          if (!fact) continue;
+          if (fact.city) rate.hotel.city = fact.city;
+          if (fact.stars != null) rate.hotel.stars = fact.stars;
+          if (fact.latitude != null && fact.longitude != null) rate.hotel.coords = { lat: fact.latitude, lng: fact.longitude };
+          if (fact.countryCode) rate.hotel.country = fact.countryCode;
+          if (!deskLodgingAllowed({ name: fact.name || rate.hotel.name, stars: rate.hotel.stars, kind: fact.kind })) {
+            rates.splice(index, 1);
+          }
+        }
+      } catch {
+        /* Le catalogue illisible laisse le filtre sur le nom. */
+      }
+    }
+    const missingLe = [
+      ...new Set(
+        rates
+          .filter((rate) => rate.provider === "little_emperors" && (rate.hotel.coords?.lat == null || rate.hotel.coords?.lng == null))
+          .map((rate) => Number(rate.providerHotelId))
+      ),
+    ].filter((id) => Number.isInteger(id) && id > 0);
+    if (missingLe.length) {
+      try {
+        const { createServiceClient } = await import("@/lib/supabase/admin");
+        const db = createServiceClient();
+        const { data } = await db.from("crm_le_hotels").select("le_hotel_id, latitude, longitude, city").in("le_hotel_id", missingLe);
+        const byId = new Map(
+          (data || []).map((row) => [
+            Number(row.le_hotel_id),
+            {
+              lat: typeof row.latitude === "number" ? row.latitude : Number(row.latitude),
+              lng: typeof row.longitude === "number" ? row.longitude : Number(row.longitude),
+              city: typeof row.city === "string" ? row.city : "",
+            },
+          ])
+        );
+        for (const rate of rates) {
+          if (rate.provider !== "little_emperors") continue;
+          const point = byId.get(Number(rate.providerHotelId));
+          if (!point || !Number.isFinite(point.lat) || !Number.isFinite(point.lng)) continue;
+          rate.hotel.coords = { lat: point.lat, lng: point.lng };
+          if (point.city) rate.hotel.city = point.city;
+        }
+      } catch {
+        /* Sans GPS catalogue, le nom et la ville restent. */
+      }
+    }
+    const relocated = ratesInDestination(
+      rates,
+      query.destination || "",
+      query.city || "",
+      query.coords,
+      query.countryCode || country
+    );
+    rates.length = 0;
+    rates.push(...relocated);
+  }
 
   const fx = await fxBoardFor(rates);
   function reservationOf(rate: NormalizedRate) {
@@ -1526,7 +1597,8 @@ export async function enrichUnifiedHotelPhotos(
       for (const url of catalog.get(hid) || []) {
         if (!fromCatalog.includes(url)) fromCatalog.push(url);
       }
-      if (catalogStars == null && stars.get(hid) != null) catalogStars = stars.get(hid) ?? null;
+      const hidStars = stars.get(hid);
+      if (hidStars != null && (catalogStars == null || hidStars > catalogStars)) catalogStars = hidStars;
     }
     const photos = pickDeskHotelPhotos({
       ratehawkImages: fromCatalog.length ? fromCatalog : hotel.images,
@@ -1534,7 +1606,10 @@ export async function enrichUnifiedHotelPhotos(
     });
     const next = {
       ...hotel,
-      canonical: catalogStars != null && hotel.canonical.stars == null ? { ...hotel.canonical, stars: catalogStars } : hotel.canonical,
+      canonical:
+        catalogStars != null && (hotel.canonical.stars == null || catalogStars > hotel.canonical.stars)
+          ? { ...hotel.canonical, stars: catalogStars }
+          : hotel.canonical,
     };
     if (!fromCatalog.length) {
       return {

@@ -53,8 +53,8 @@ const US_PLACES: PlaceRow[] = [
 
 /** Au-delà, un hôtel n’appartient plus à la ville demandée. Jérusalem (~54 km) sort de Tel Aviv. */
 export const DESTINATION_KEEP_RADIUS_KM = 25;
-/** Une autre commune n’entre que si elle est collée au centre. */
-export const DESTINATION_NEARBY_CITY_KM = 8;
+/** Une commune voisine distincte n’entre plus dans la ville demandée. */
+export const DESTINATION_NEARBY_CITY_KM = 0;
 
 function foldedQuery(value: string) {
   return foldHotelLabel((value.split(",")[0] || value).trim());
@@ -295,9 +295,7 @@ export function rateFitsDestination(
     coords && Number.isFinite(coords.lat) && Number.isFinite(coords.lng) ? distanceKm(place.coords, coords) : null;
   if (km != null && km > DESTINATION_KEEP_RADIUS_KM) return false;
   const hotelCity = (rate.hotel.city || "").trim();
-  if (hotelCity && place.city && !cityLooksLike(hotelCity, place.city)) {
-    if (km == null || km > DESTINATION_NEARBY_CITY_KM) return false;
-  }
+  if (hotelCity && place.city && !cityLooksLike(hotelCity, place.city)) return false;
   return true;
 }
 

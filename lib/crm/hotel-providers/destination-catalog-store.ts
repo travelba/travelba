@@ -3,7 +3,6 @@ import "server-only";
 import { createServiceClient } from "@/lib/supabase/admin";
 import { foldHotelLabel } from "@/lib/crm/hotel-catalog";
 import {
-  accentLooseLike,
   catalogDestinationKeys,
   catalogRatehawkRegionNames,
   groupRatehawkRegionCities,
@@ -81,17 +80,27 @@ async function readCanonicalCityRows(query: string, countryCode: string): Promis
 
 async function readRatehawkRegionRows(query: string, countryCode: string, prefix: boolean): Promise<RatehawkRegionRow[]> {
   const db = createServiceClient();
-  const names = catalogRatehawkRegionNames(query).map(likeSafe).filter((name) => name.length >= 2);
-  const loose = accentLooseLike(query, prefix);
-  const patterns = new Set<string>();
-  for (const name of names) patterns.add(prefix ? `${name}%` : name);
-  if (loose) patterns.add(loose);
-  if (prefix) {
-    const folded = likeSafe(foldHotelLabel(query));
-    if (folded.length >= 2) patterns.add(`${folded}%`);
+  const folded = likeSafe(foldHotelLabel(query));
+  if (folded.length >= 2) {
+    let named = db
+      .from("crm_ratehawk_hotels")
+      .select("region_id, region_name, country_code, latitude, longitude, star_rating")
+      .ilike("name", `%${folded}%`)
+      .gte("star_rating", 4)
+      .limit(RATEHAWK_READ);
+    if (/^[A-Z]{2}$/.test(countryCode)) named = named.eq("country_code", countryCode);
+    const { data } = await named;
+    const fromNames = (data || [])
+      .map((raw) => ratehawkRowOf(raw as Record<string, unknown>))
+      .filter((row): row is RatehawkRegionRow => Boolean(row));
+    if (fromNames.length) return fromNames;
   }
+  const names = catalogRatehawkRegionNames(query).map(likeSafe).filter((name) => name.length >= 2);
+  const patterns = new Set<string>();
+  for (const name of names) patterns.add(prefix ? `${name}%` : `${name}%`);
+  if (folded.length >= 2) patterns.add(`${folded}%`);
   const pages = await Promise.all(
-    [...patterns].map(async (pattern) => {
+    [...patterns].slice(0, 3).map(async (pattern) => {
       let request = db
         .from("crm_ratehawk_hotels")
         .select("region_id, region_name, country_code, latitude, longitude, star_rating")

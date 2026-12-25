@@ -13,7 +13,7 @@ import { mergeSuggestCities, readRatehawkSuggestCities } from "./destination-cat
 import { resolveAgencyCountry } from "./destination-place";
 import { cityMatchKey, citySearchKeys } from "./matching";
 
-const HOTEL_READ = 24;
+const HOTEL_READ = 48;
 const CITY_READ = 40;
 const CACHE_TTL_MS = 30_000;
 const CACHE_CAP = 80;
@@ -47,6 +47,8 @@ function canonicalHotelOf(row: Record<string, unknown>): DeskHotelHit | null {
   };
 }
 
+const OFF_KIND_FILTER = '("Apartment","apartment","Apart-hotel","Cottages_and_Houses","Guesthouse","BNB","Hostel","Camping","Glamping","Farm")';
+
 function applyTokens<T extends { ilike: (column: string, value: string) => T }>(query: T, column: string, tokens: string[]) {
   let next = query;
   for (const token of tokens) next = next.ilike(column, `%${token}%`);
@@ -74,10 +76,21 @@ async function readCanonicalHotels(tokens: string[]): Promise<DeskHotelHit[]> {
 
 async function readRatehawkHotels(tokens: string[]): Promise<DeskHotelHit[]> {
   const db = createServiceClient();
-  const columns = "hid, name, region_name, country_code, star_rating";
+  const columns = "hid, name, region_name, country_code, star_rating, kind";
   const folded = tokens.join(" ");
-  const prefix = db.from("crm_ratehawk_hotels").select(columns).ilike("name", `${folded}%`).gte("star_rating", 4).limit(HOTEL_READ);
-  const extra = applyTokens(db.from("crm_ratehawk_hotels").select(columns), "name", tokens).gte("star_rating", 4).limit(HOTEL_READ);
+  const prefix = db
+    .from("crm_ratehawk_hotels")
+    .select(columns)
+    .ilike("name", `${folded}%`)
+    .gte("star_rating", 4)
+    .not("kind", "in", OFF_KIND_FILTER)
+    .order("star_rating", { ascending: false })
+    .limit(HOTEL_READ);
+  const extra = applyTokens(db.from("crm_ratehawk_hotels").select(columns), "name", tokens)
+    .gte("star_rating", 4)
+    .not("kind", "in", OFF_KIND_FILTER)
+    .order("star_rating", { ascending: false })
+    .limit(HOTEL_READ);
   const [first, second] = await Promise.all([prefix, extra]);
   const rows = [...(first.data || []), ...(second.data || [])];
   const seen = new Set<string>();
@@ -94,6 +107,7 @@ async function readRatehawkHotels(tokens: string[]): Promise<DeskHotelHit[]> {
       countryCode: typeof row.country_code === "string" ? row.country_code : null,
       stars: finiteStars(row.star_rating),
       canonical: false,
+      kind: typeof row.kind === "string" ? row.kind : null,
     });
   }
   return hotels;
@@ -101,7 +115,8 @@ async function readRatehawkHotels(tokens: string[]): Promise<DeskHotelHit[]> {
 
 async function readLeHotels(tokens: string[]): Promise<DeskHotelHit[]> {
   const db = createServiceClient();
-  const query = applyTokens(db.from("crm_le_hotels").select("le_hotel_id, hotel_name, city, country"), "hotel_name", tokens).limit(HOTEL_READ);
+  const query = applyTokens(db.from("crm_le_hotels").select("le_hotel_id, hotel_name, city, country"), "hotel_name", tokens)
+    .limit(HOTEL_READ);
   const { data, error } = await query;
   if (error || !data) return [];
   const hotels: DeskHotelHit[] = [];
@@ -176,12 +191,15 @@ export async function loadDeskSuggestions(query: string): Promise<DeskSuggestion
   const tokens = queryTokens(text);
   if (!tokens.length) return [];
   const country = resolveAgencyCountry(text);
+  const hotelQuery = tokens.length >= 2;
   const [canonical, ratehawk, little, cities, ratehawkCities] = await Promise.all([
     country ? Promise.resolve([] as DeskHotelHit[]) : readCanonicalHotels(tokens).catch(() => [] as DeskHotelHit[]),
     country ? Promise.resolve([] as DeskHotelHit[]) : readRatehawkHotels(tokens).catch(() => [] as DeskHotelHit[]),
     country ? Promise.resolve([] as DeskHotelHit[]) : readLeHotels(tokens).catch(() => [] as DeskHotelHit[]),
     country ? Promise.resolve([] as DeskCityHit[]) : readCanonicalCities(text).catch(() => [] as DeskCityHit[]),
-    country ? Promise.resolve([] as DeskCityHit[]) : readRatehawkSuggestCities(text).catch(() => [] as DeskCityHit[]),
+    country || hotelQuery
+      ? Promise.resolve([] as DeskCityHit[])
+      : readRatehawkSuggestCities(text).catch(() => [] as DeskCityHit[]),
   ]);
   const rows = buildDeskSuggestions({
     query: text,

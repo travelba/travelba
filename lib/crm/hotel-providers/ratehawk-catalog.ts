@@ -41,7 +41,7 @@ export async function loadRatehawkCatalogFacts(hids: number[]): Promise<Map<numb
     const slice = unique.slice(from, from + 200);
     const { data, error } = await db
       .from("crm_ratehawk_hotels")
-      .select("hid, name, address, latitude, longitude, country_code, star_rating, region_name")
+      .select("hid, name, address, latitude, longitude, country_code, star_rating, region_name, kind")
       .in("hid", slice);
     if (error || !data) continue;
     for (const row of data) {
@@ -57,6 +57,7 @@ export async function loadRatehawkCatalogFacts(hids: number[]): Promise<Map<numb
         longitude: finite(row.longitude, 180),
         countryCode: /^[A-Z]{2}$/.test(country) ? country : null,
         stars: Number.isInteger(stars) && stars >= 1 && stars <= 5 ? stars : null,
+        kind: typeof row.kind === "string" ? row.kind : null,
       });
     }
   }

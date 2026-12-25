@@ -1,4 +1,5 @@
 import { foldHotelLabel } from "@/lib/crm/hotel-catalog";
+import { deskLodgingAllowed } from "./desk-lodging";
 import { agencyComparedCents, agencyComparedEurCents } from "./ratehawk-agency-markup";
 
 /** Pension avec petit-déjeuner, demi-pension, pension complète ou tout compris. */
@@ -97,7 +98,19 @@ function hotelNameHaystack(hotel: DeskFilterHotel) {
  * 4★ et 5★ seulement. Little Emperors sans classement reste, tant que les étoiles
  * ne sont pas explicitement sous 4. RateHawk sans étoiles est écarté.
  */
-export function deskHotelIsLuxury(hotel: { canonical: { stars?: number | null }; providers: string[] }) {
+export function deskHotelIsLuxury(hotel: {
+  canonical: { name?: string; stars?: number | null };
+  providers: string[];
+  names?: string[];
+  kind?: string | null;
+}) {
+  const names = [hotel.canonical.name, ...(hotel.names || [])].filter((name): name is string => Boolean(name && name.trim()));
+  if (names.length && names.every((name) => !deskLodgingAllowed({ name, stars: hotel.canonical.stars, kind: hotel.kind }))) {
+    return false;
+  }
+  if (hotel.canonical.name && !deskLodgingAllowed({ name: hotel.canonical.name, stars: hotel.canonical.stars, kind: hotel.kind })) {
+    return false;
+  }
   const stars = hotel.canonical.stars;
   if (stars != null && Number.isFinite(stars)) return stars >= 4;
   return hotel.providers.includes("little_emperors");
