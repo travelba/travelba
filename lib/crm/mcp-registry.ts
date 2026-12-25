@@ -188,7 +188,7 @@ import { attachPostedCredit, payerKindFromInput } from "@/lib/crm/attach-credit"
 import { redactPaymentUrlsInText } from "@/lib/crm/payment-url";
 
 /** Plafond = nombre d’outils. Le relever dans le même changement qu’un outil nouveau. */
-export const MCP_TOOL_CAP = 199;
+export const MCP_TOOL_CAP = 200;
 
 async function attachCreditFromRegistry(args: Record<string, unknown>) {
   const id = [args.id, args.mouvement_id].find((value) => typeof value === "string" && value.trim());
@@ -4091,6 +4091,59 @@ export const MCP_TOOLS: ToolDef[] = [
       currency: z.string().trim().max(3).optional(),
     },
     run: (args) => chambresHotelUnifiee(args),
+  },
+  {
+    name: "ajouter_tarif_recherche_hotel",
+    write: true,
+    description:
+      "Pose un tarif de la recherche hôtels agence sur un dossier existant, comme le bouton Ajouter au dossier client. Carte hôtel cachée, sans prix de vente, sans fournisseur. Le prix proposé est celui affiché au client. Aucune réservation fournisseur, aucun paiement, aucun message. Sans confirmer, aperçu. confirmer true écrit.",
+    input: {
+      dossier_id: z.string().trim().max(80).optional().describe("Identifiant du dossier"),
+      reference: z.string().trim().max(80).optional().describe("Référence TB-…"),
+      options: z
+        .array(
+          z.object({
+            hotel: z.object({
+              name: z.string().trim().max(160),
+              city: z.string().trim().max(80).optional(),
+              stars: z.number().optional(),
+            }),
+            rate: z.object({
+              source: z.string().trim().max(40),
+              roomName: z.string().trim().max(160).optional(),
+              netCents: z.number(),
+              currency: z.string().trim().max(3).optional(),
+              eurCents: z.number().nullable().optional(),
+              board: z.object({ code: z.string().optional(), label: z.string().optional() }).optional(),
+              cancellation: z
+                .object({
+                  text: z.string().optional(),
+                  refundable: z.boolean().optional(),
+                  freeUntil: z.string().nullable().optional(),
+                })
+                .optional(),
+            }),
+            stay: z.object({
+              checkIn: z.string().trim().max(10),
+              checkOut: z.string().trim().max(10),
+              rooms: z.array(
+                z.object({
+                  adults: z.number().int().min(1).max(8),
+                  children: z.array(z.object({ age: z.number().int().min(0).max(17) })).optional(),
+                })
+              ),
+            }),
+          })
+        )
+        .min(1)
+        .max(3),
+      confirmer: confirmOpt,
+    },
+    run: async (args) => {
+      const { createServiceClient } = await import("@/lib/supabase/admin");
+      const { attachHotelQuotesFromMcp } = await import("@/lib/crm/hotel-providers/quote-dossier-run");
+      return attachHotelQuotesFromMcp(createServiceClient(), args);
+    },
   },
   {
     name: "decider_rapprochement_hotel",

@@ -152,6 +152,7 @@ export const MCP_TOOL_GATES: Record<string, McpToolGate> = {
   recherches_hotels: "agency",
   recherche_hotels_unifiee: "edit_dossiers",
   chambres_hotel_unifiee: "edit_dossiers",
+  ajouter_tarif_recherche_hotel: "edit_dossiers",
   decider_rapprochement_hotel: "edit_dossiers",
   anomalies_little_emperors: "edit_dossiers",
   chaine_hotel_production: "agency",
