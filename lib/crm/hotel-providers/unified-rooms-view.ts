@@ -11,6 +11,9 @@ export type ShownHotelRate = {
   netCents: number;
   currency: string;
   eurCents?: number | null;
+  taxesIncludedCents?: number | null;
+  taxesExcludedCents?: number | null;
+  dueAtPropertyCents?: number | null;
 };
 
 export type ShownHotelCard = {

@@ -252,7 +252,7 @@ test("l’écran agence groupe les chambres équivalentes, le client ne lit pas 
   const search = readFileSync(join(root, "components/admin/UnifiedHotelSearch.tsx"), "utf8");
   const compare = readFileSync(join(root, "components/admin/UnifiedHotelRateCompare.tsx"), "utf8");
   assert.match(search, /groupEquivalentRooms/);
-  assert.match(search, /groupRatesByCriteria/);
+  assert.match(search, /groupComparableRates/);
   assert.match(compare, /Le moins cher/);
   assert.match(search, /Petit-déjeuner inclus/);
   assert.match(search, /fournisseurs/);

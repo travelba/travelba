@@ -14,8 +14,10 @@ import { UnifiedHotelOmnibox } from "@/components/admin/UnifiedHotelOmnibox";
 import {
   DeskCheapestBadge,
   DeskRateCancelLine,
+  DeskRateCriteriaPills,
   DeskRatePerkPills,
   DeskRatePriceBlock,
+  DeskRateTaxLine,
   DeskStartingPrice,
 } from "@/components/admin/UnifiedHotelRateCompare";
 import { partySummary, UnifiedHotelPartyPicker } from "@/components/admin/UnifiedHotelPartyPicker";
@@ -58,15 +60,25 @@ import {
   type RoomsStayKey,
 } from "@/lib/crm/hotel-providers/unified-rooms-view";
 import {
-  criteriaGroupHeading,
   filterRatesByCriteria,
   groupEquivalentRooms,
-  groupRatesByCriteria,
   groupedRoomProviderLabel,
-  isCheapestRateInGroup,
+  rateBoardKind,
+  rateBoardLabel,
+  rateCancellationKind,
+  rateCancellationLabel,
   supplierRoomLabelDiffers,
   type RateCriteriaFilter,
 } from "@/lib/crm/hotel-providers/room-grouping";
+import {
+  comparableGroupHeading,
+  comparableOffersLabel,
+  groupComparableRates,
+  hiddenRatesToggleLabel,
+  isCheapestVisibleRate,
+  roomRateCounters,
+  type ComparableRateGroup,
+} from "@/lib/crm/hotel-providers/rate-dedupe";
 import {
   formatHotelQuoteWhatsApp,
   hotelQuoteOptionFromDesk,
@@ -91,6 +103,9 @@ type RateRow = {
   roomAmenities?: string[];
   rgExt?: Record<string, number> | null;
   perks?: string[];
+  taxesIncludedCents?: number | null;
+  taxesExcludedCents?: number | null;
+  dueAtPropertyCents?: number | null;
   expedia?: ExpediaDeskView | null;
   jeton?: string | null;
   reservable?: boolean;
@@ -833,9 +848,8 @@ function HotelRoomGroups({
       {!groups.length ? <p className="text-sm text-muted">Aucun tarif pour ce filtre.</p> : null}
       {groups.map((group) => {
         const providerCount = groupedRoomProviderLabel(group.providers.length);
-        const criteriaGroups = groupRatesByCriteria(group.rates);
         return (
-          <section key={group.key} className="rounded-2xl border border-[var(--border)] p-3">
+          <section key={group.key} className="overflow-x-hidden rounded-2xl border border-[var(--border)] p-3">
             <div className="flex flex-col gap-3 sm:flex-row">
               <RoomPhotos images={group.images} name={group.name} />
               <div className="min-w-0 flex-1">
@@ -852,74 +866,271 @@ function HotelRoomGroups({
                 />
               </div>
             </div>
-            <div className="mt-3 space-y-3">
-              {criteriaGroups.map((criteriaGroup) => (
-                <div key={criteriaGroup.key} className="space-y-2">
-                  <p className="text-sm font-semibold text-[var(--admin-navy)]">
-                    {criteriaGroupHeading(criteriaGroup, formatComparedNet(criteriaGroup.best))}
-                  </p>
-                  <ul className="space-y-2">
-                    {criteriaGroup.rates.map((rate, index) => {
-                      const quote =
-                        stay &&
-                        hotelQuoteOptionFromDesk({
-                          hotelId: hotel.canonical.id,
-                          hotel: {
-                            name: hotel.canonical.name,
-                            city: hotel.canonical.city,
-                            stars: hotel.canonical.stars,
-                            providers: hotel.providers,
-                          },
-                          rate,
-                          stay,
-                        });
-                      return (
-                      <li
-                        key={`${rate.source}-${rate.providerHotelId}-${rate.roomName}-${rate.netCents}-${index}`}
-                        className="flex flex-col gap-2 rounded-xl bg-[var(--admin-peach)]/40 p-3 sm:flex-row sm:items-center sm:justify-between"
-                      >
-                        <div className="min-w-0">
-                          <div className="flex flex-wrap items-center gap-2">
-                            <p className="text-sm font-semibold text-[var(--admin-navy)]">{providerLabel(rate.source)}</p>
-                            {isCheapestRateInGroup(criteriaGroup.rates, rate) ? <DeskCheapestBadge /> : null}
-                          </div>
-                          {supplierRoomLabelDiffers(group.name, rate.roomName) ? (
-                            <p className="text-xs text-muted">{rate.roomName}</p>
-                          ) : null}
-                          <p className="text-sm text-[var(--admin-navy)]">{rate.board.label}</p>
-                          <DeskRatePerkPills perks={rate.perks} />
-                          <DeskRateCancelLine rate={rate} />
-                        </div>
-                        <div className="w-full sm:w-auto sm:text-right">
-                          <DeskRatePriceBlock
-                            rate={rate}
-                            cheapest={criteriaGroup.best}
-                            nights={nights}
-                            showDelta={!isCheapestRateInGroup(criteriaGroup.rates, rate) && criteriaGroup.rates.length >= 2}
-                          />
-                          <div className="mt-3 w-full md:mt-2 md:w-auto">
-                            <RateBooking rate={rate} hotel={hotel} stay={stay} index={`${criteriaGroup.key}-${index}`} />
-                          </div>
-                          {quote ? (
-                            <QuoteRateActions
-                              selected={selectedKeys.has(quote.key)}
-                              disabled={selectionFull}
-                              onToggle={() => onToggleQuote(quote)}
-                              onAdd={() => onAddQuote(quote)}
-                            />
-                          ) : null}
-                        </div>
-                      </li>
-                      );
-                    })}
-                  </ul>
-                </div>
-              ))}
-            </div>
+            <RoomComparableRates
+              groupName={group.name}
+              rates={group.rates}
+              hotel={hotel}
+              stay={stay}
+              nights={nights}
+              selectedKeys={selectedKeys}
+              selectionFull={selectionFull}
+              onToggleQuote={onToggleQuote}
+              onAddQuote={onAddQuote}
+            />
           </section>
         );
       })}
     </div>
+  );
+}
+
+function hotelComparableSummary(rates: RateRow[]) {
+  const rooms = groupEquivalentRooms(rates);
+  const counters = rooms.reduce(
+    (total, room) => {
+      const next = roomRateCounters(groupComparableRates(room.rates));
+      return {
+        comparable: total.comparable + next.comparable,
+        hidden: total.hidden + next.hidden,
+        total: total.total + next.total,
+      };
+    },
+    { comparable: 0, hidden: 0, total: 0 }
+  );
+  return comparableOffersLabel(counters);
+}
+
+function RoomComparableRates({
+  groupName,
+  rates,
+  hotel,
+  stay,
+  nights,
+  selectedKeys,
+  selectionFull,
+  onToggleQuote,
+  onAddQuote,
+}: {
+  groupName: string;
+  rates: RateRow[];
+  hotel: HotelRow;
+  stay: RoomsStayKey | null;
+  nights: number;
+  selectedKeys: Set<string>;
+  selectionFull: boolean;
+  onToggleQuote: (option: HotelQuoteOption) => void;
+  onAddQuote: (option: HotelQuoteOption) => void;
+}) {
+  const groups = groupComparableRates(rates);
+  const counters = roomRateCounters(groups);
+  const roomBest = groups[0]?.best;
+  const [openHidden, setOpenHidden] = useState<Record<string, boolean>>({});
+  return (
+    <div className="mt-3 space-y-3">
+      <p className="text-sm text-[var(--admin-navy)]" data-desk-rate-counters="1">
+        {comparableOffersLabel(counters)}
+      </p>
+      {groups.map((comparableGroup) => (
+        <ComparableRateCategory
+          key={comparableGroup.key}
+          groupName={groupName}
+          group={comparableGroup}
+          roomBest={roomBest}
+          hotel={hotel}
+          stay={stay}
+          nights={nights}
+          selectedKeys={selectedKeys}
+          selectionFull={selectionFull}
+          hiddenOpen={Boolean(openHidden[comparableGroup.key])}
+          onToggleHidden={() =>
+            setOpenHidden((current) => ({ ...current, [comparableGroup.key]: !current[comparableGroup.key] }))
+          }
+          onToggleQuote={onToggleQuote}
+          onAddQuote={onAddQuote}
+        />
+      ))}
+    </div>
+  );
+}
+
+function ComparableRateCategory({
+  groupName,
+  group,
+  roomBest,
+  hotel,
+  stay,
+  nights,
+  selectedKeys,
+  selectionFull,
+  hiddenOpen,
+  onToggleHidden,
+  onToggleQuote,
+  onAddQuote,
+}: {
+  groupName: string;
+  group: ComparableRateGroup<RateRow>;
+  roomBest?: RateRow;
+  hotel: HotelRow;
+  stay: RoomsStayKey | null;
+  nights: number;
+  selectedKeys: Set<string>;
+  selectionFull: boolean;
+  hiddenOpen: boolean;
+  onToggleHidden: () => void;
+  onToggleQuote: (option: HotelQuoteOption) => void;
+  onAddQuote: (option: HotelQuoteOption) => void;
+}) {
+  const hiddenEntries = Object.entries(group.hiddenByProvider);
+  return (
+    <div className="space-y-2">
+      <p className="break-words text-sm font-semibold text-[var(--admin-navy)]">
+        {comparableGroupHeading(group, formatComparedNet(group.best))}
+      </p>
+      <ul className="space-y-2">
+        {group.visible.map((rate, index) => (
+          <ComparableRateCard
+            key={`${rate.source}-${rate.providerHotelId}-${rate.roomName}-${rate.netCents}-v-${index}`}
+            rate={rate}
+            groupName={groupName}
+            cheapest={group.best}
+            roomBest={roomBest}
+            nights={nights}
+            hotel={hotel}
+            stay={stay}
+            bookingIndex={`${group.key}-v-${index}`}
+            selectedKeys={selectedKeys}
+            selectionFull={selectionFull}
+            onToggleQuote={onToggleQuote}
+            onAddQuote={onAddQuote}
+            showDelta={!isCheapestVisibleRate(group.visible, rate) && group.visible.length >= 2}
+          />
+        ))}
+      </ul>
+      {group.hidden.length ? (
+        <div className="space-y-2">
+          <button
+            type="button"
+            className="inline-flex min-h-11 items-center text-sm font-semibold text-[var(--admin-navy)] underline underline-offset-2"
+            aria-expanded={hiddenOpen}
+            onClick={onToggleHidden}
+          >
+            {hiddenOpen
+              ? "Replier les tarifs redondants"
+              : hiddenEntries.length === 1
+                ? hiddenRatesToggleLabel(hiddenEntries[0]![1], hiddenEntries[0]![0])
+                : hiddenRatesToggleLabel(group.hidden.length)}
+          </button>
+          {hiddenOpen ? (
+            <ul className="space-y-2">
+              {group.hidden.map((rate, index) => (
+                <ComparableRateCard
+                  key={`${rate.source}-${rate.providerHotelId}-${rate.roomName}-${rate.netCents}-h-${index}`}
+                  rate={rate}
+                  groupName={groupName}
+                  cheapest={group.best}
+                  roomBest={roomBest}
+                  nights={nights}
+                  hotel={hotel}
+                  stay={stay}
+                  bookingIndex={`${group.key}-h-${index}`}
+                  selectedKeys={selectedKeys}
+                  selectionFull={selectionFull}
+                  onToggleQuote={onToggleQuote}
+                  onAddQuote={onAddQuote}
+                  showDelta
+                  folded
+                />
+              ))}
+            </ul>
+          ) : null}
+        </div>
+      ) : null}
+    </div>
+  );
+}
+
+function ComparableRateCard({
+  rate,
+  groupName,
+  cheapest,
+  roomBest,
+  nights,
+  hotel,
+  stay,
+  bookingIndex,
+  selectedKeys,
+  selectionFull,
+  onToggleQuote,
+  onAddQuote,
+  showDelta,
+  folded = false,
+}: {
+  rate: RateRow;
+  groupName: string;
+  cheapest: RateRow;
+  roomBest?: RateRow;
+  nights: number;
+  hotel: HotelRow;
+  stay: RoomsStayKey | null;
+  bookingIndex: string;
+  selectedKeys: Set<string>;
+  selectionFull: boolean;
+  onToggleQuote: (option: HotelQuoteOption) => void;
+  onAddQuote: (option: HotelQuoteOption) => void;
+  showDelta: boolean;
+  folded?: boolean;
+}) {
+  const quote =
+    stay &&
+    hotelQuoteOptionFromDesk({
+      hotelId: hotel.canonical.id,
+      hotel: {
+        name: hotel.canonical.name,
+        city: hotel.canonical.city,
+        stars: hotel.canonical.stars,
+        providers: hotel.providers,
+      },
+      rate,
+      stay,
+    });
+  const cheapestInRoom = Boolean(roomBest && roomBest === rate);
+  return (
+    <li
+      className={`flex min-w-0 flex-col gap-3 rounded-xl p-3 sm:flex-row sm:items-start sm:justify-between ${
+        folded ? "border border-dashed border-[var(--border)] bg-white" : "bg-[var(--admin-peach)]/40"
+      }`}
+    >
+      <div className="min-w-0 flex-1">
+        <div className="flex flex-wrap items-center gap-2">
+          <p className="text-sm font-semibold text-[var(--admin-navy)]">{providerLabel(rate.source)}</p>
+          {cheapestInRoom ? <DeskCheapestBadge /> : null}
+        </div>
+        {supplierRoomLabelDiffers(groupName, rate.roomName) ? (
+          <p className="break-words text-xs text-muted">{rate.roomName}</p>
+        ) : null}
+        <DeskRateCriteriaPills
+          boardLabel={rateBoardLabel(rateBoardKind(rate))}
+          cancellationLabel={rateCancellationLabel(rateCancellationKind(rate))}
+        />
+        <DeskRatePerkPills perks={rate.perks} />
+        <DeskRateCancelLine rate={rate} />
+        <DeskRateTaxLine rate={rate} />
+      </div>
+      <div className="w-full min-w-0 sm:w-auto sm:max-w-xs sm:text-right">
+        <DeskRatePriceBlock rate={rate} cheapest={cheapest} nights={nights} showDelta={showDelta} />
+        <div className="mt-3 w-full md:mt-2 md:w-auto">
+          <RateBooking rate={rate} hotel={hotel} stay={stay} index={bookingIndex} />
+        </div>
+        {quote ? (
+          <QuoteRateActions
+            selected={selectedKeys.has(quote.key)}
+            disabled={selectionFull}
+            onToggle={() => onToggleQuote(quote)}
+            onAdd={() => onAddQuote(quote)}
+          />
+        ) : null}
+      </div>
+    </li>
   );
 }
 
@@ -1360,7 +1571,7 @@ function SearchResults({
                 }}
               >
                 <summary className="cursor-pointer text-sm font-semibold text-[var(--admin-navy)]">
-                  Voir les chambres · {shownRates.length} tarif{shownRates.length > 1 ? "s" : ""}
+                  Voir les chambres · {hotelComparableSummary(shownRates)}
                 </summary>
                 {roomsAwaitFullLoad(hotel, loads[hotel.canonical.id], stay) || loads[hotel.canonical.id]?.status === "loading" ? (
                   <>
