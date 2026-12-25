@@ -368,7 +368,7 @@ test("la route agence exige le personnel, et le parcours client ne la lit pas", 
   assert.match(search, /loading="lazy"/);
   assert.match(search, /groupRatesByRoom/);
   assert.match(search, /groupEquivalentRooms/);
-  assert.match(search, /groupRatesByCriteria/);
+  assert.match(search, /groupComparableRates/);
   const compare = readFileSync(join(root, "components/admin/UnifiedHotelRateCompare.tsx"), "utf8");
   const helpers = readFileSync(join(root, "lib/crm/hotel-providers/desk-rate-compare.ts"), "utf8");
   assert.match(compare, /Le moins cher/);

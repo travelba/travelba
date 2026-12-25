@@ -148,6 +148,12 @@ export type UnifiedRate = {
   roomAmenities?: string[];
   perks?: string[];
   rgExt?: Record<string, number> | null;
+  /** Taxes déjà dans le net. Null si le fournisseur ne les détaille pas. */
+  taxesIncludedCents?: number | null;
+  /** Taxes à régler sur place. Null si le fournisseur ne les détaille pas. */
+  taxesExcludedCents?: number | null;
+  /** Montant dû à l’hôtel. Null si le fournisseur ne le détaille pas. */
+  dueAtPropertyCents?: number | null;
   /** Détail Expedia pour l’agence. Null hors Expedia. */
   expedia?: ExpediaDeskView | null;
   /** Jeton de recherche RateHawk, quand la réservation est ouverte et le tarif est en euros. */
@@ -557,6 +563,9 @@ export function toUnifiedRate(
     roomAmenities: rate.room.amenities?.length ? frenchRoomAmenities(rate.room.amenities) : undefined,
     perks: rate.perks?.length ? rate.perks : undefined,
     rgExt: rate.room.rgExt ?? null,
+    taxesIncludedCents: rate.taxesIncludedCents,
+    taxesExcludedCents: rate.taxesExcludedCents,
+    dueAtPropertyCents: rate.dueAtPropertyCents,
     jeton: reservation?.jeton ?? null,
     reservable: reservation?.reservable ?? false,
     reservationMotif: reservation?.motif ?? null,

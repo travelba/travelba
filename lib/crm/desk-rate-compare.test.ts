@@ -146,6 +146,8 @@ test("l’écran agence lit les helpers de comparaison, le client non", () => {
   assert.match(search, /DeskRatePerkPills/);
   assert.match(search, /DeskRateCancelLine/);
   assert.match(search, /DeskRatePriceBlock/);
+  assert.match(search, /DeskRateTaxLine/);
+  assert.match(compare, /DeskRateTaxLine|sur place/);
   assert.match(compare, /Le moins cher/);
   assert.match(compare, /Commission non communiquée|deskCommissionCaption/);
   assert.match(compare, /\(Paris\)|formatDeskRateCancellation/);

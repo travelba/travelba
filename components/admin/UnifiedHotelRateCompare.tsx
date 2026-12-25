@@ -8,6 +8,7 @@ import {
   formatDeskRateCancellation,
   type DeskComparedRate,
 } from "@/lib/crm/hotel-providers/desk-rate-compare";
+import { deskTaxesOnSiteLabel } from "@/lib/crm/hotel-providers/rate-dedupe";
 import {
   formatComparedNet,
   formatComparedNightly,
@@ -68,6 +69,24 @@ export function DeskRateCancelLine({
   return <p className="text-sm text-muted">{formatDeskRateCancellation(rate)}</p>;
 }
 
+export function DeskRateTaxLine({
+  rate,
+}: {
+  rate: { currency?: string | null; dueAtPropertyCents?: number | null; taxesExcludedCents?: number | null };
+}) {
+  const label = deskTaxesOnSiteLabel({
+    currency: rate.currency || "EUR",
+    dueAtPropertyCents: rate.dueAtPropertyCents,
+    taxesExcludedCents: rate.taxesExcludedCents,
+  });
+  if (!label) return null;
+  return (
+    <p className="text-sm font-medium text-[var(--admin-navy)]" data-desk-taxes-on-site="1">
+      {label}
+    </p>
+  );
+}
+
 export function DeskRatePriceBlock({
   rate,
   cheapest,
@@ -109,5 +128,31 @@ export function DeskCheapestBadge() {
     <span className="rounded-full border border-[var(--admin-gold)]/60 bg-[#f6f1e8] px-2 py-0.5 text-[11px] font-semibold text-[var(--admin-navy)]">
       Le moins cher
     </span>
+  );
+}
+
+export function DeskRateCriteriaPills({
+  boardLabel,
+  cancellationLabel,
+  taxesLabel,
+}: {
+  boardLabel: string;
+  cancellationLabel: string;
+  taxesLabel?: string | null;
+}) {
+  return (
+    <ul className="mt-1 flex flex-wrap gap-1" data-desk-rate-criteria="1">
+      <li className="max-w-full whitespace-normal rounded-full border border-[var(--admin-navy)]/15 bg-white px-2 py-0.5 text-[11px] font-semibold leading-snug text-[var(--admin-navy)]">
+        {boardLabel}
+      </li>
+      <li className="max-w-full whitespace-normal rounded-full border border-[var(--admin-navy)]/15 bg-white px-2 py-0.5 text-[11px] font-semibold leading-snug text-[var(--admin-navy)]">
+        {cancellationLabel}
+      </li>
+      {taxesLabel ? (
+        <li className="max-w-full whitespace-normal rounded-full border border-[var(--admin-navy)]/15 bg-white px-2 py-0.5 text-[11px] font-semibold leading-snug text-[var(--admin-navy)]">
+          {taxesLabel}
+        </li>
+      ) : null}
+    </ul>
   );
 }
