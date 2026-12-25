@@ -64,7 +64,7 @@ export async function POST(request: Request) {
         params,
         authToken: token,
         accountSid: process.env.TWILIO_ACCOUNT_SID,
-        burstWaitMs: 1200,
+        burstWaitMs: 4500,
         agencyFrom: process.env.TWILIO_WHATSAPP_FROM,
         typingFetch: fetch,
         allow: (phone) =>

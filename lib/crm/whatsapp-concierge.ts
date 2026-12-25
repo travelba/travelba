@@ -29,6 +29,13 @@ import { countryName } from "./countries";
 import { greetingGivenName } from "./identity";
 import { shownClientNote } from "./public-booking";
 import { flightBaggageView } from "./flight-baggage";
+import { hotelRoomLine } from "./hotel-gallery";
+import { flightGate } from "./flight-watch";
+import {
+  dossierFactAnswer,
+  isCourtesyThanks,
+  pickObviousStay,
+} from "./concierge-autonomy";
 import { formatDateFr, formatMoney } from "./money";
 import { siteConfig } from "../site";
 import {
@@ -68,8 +75,8 @@ export const MISSING_FORMALITY = "Je n’ai pas de formalité déposée dans vot
 export const VERIFY_SENTENCE = "Je vérifie avec Benjamin.";
 /** Paiement, plainte, doute : Benjamin reprend. Le reste reste à l’agence. */
 export const BENJAMIN_HANDOFF = "Je transmets à Benjamin.";
-export const CONCIERGE_REPLY_MAX_CHARS = 280;
-export const CONCIERGE_REPLY_MAX_LINES = 3;
+export const CONCIERGE_REPLY_MAX_CHARS = 420;
+export const CONCIERGE_REPLY_MAX_LINES = 5;
 
 export const HANDOFF_KINDS = [
   "change",
@@ -148,6 +155,14 @@ export type ConciergeItem = {
   timezone: string;
   /** Phrase des bagages inclus. Vide si rien n’est renseigné. */
   baggage: string;
+  /** Catégorie de chambre. Vide hors hôtel. */
+  room: string;
+  pnr: string;
+  seats: string;
+  gate: string;
+  /** Loueur ou prestataire connu du client. Jamais un grossiste. */
+  vendor: string;
+  reference: string;
 };
 
 export type ConciergePending = {
@@ -254,8 +269,8 @@ type RawBooking = Pick<
 
 type RawItem = Pick<
   CrmBookingItem,
-  "id" | "booking_id" | "kind" | "title" | "start_at" | "end_at" | "amount" | "details" | "visible_to_client"
-> & { supplier?: string | null };
+  "id" | "booking_id" | "kind" | "title" | "start_at" | "end_at" |   "amount" | "details" | "visible_to_client"
+> & { supplier?: string | null; confirmation_ref?: string | null };
 
 type RawVisa = {
   booking_id: string;
@@ -452,24 +467,50 @@ function itemLines(item: RawItem, prices: boolean): ConciergeItem {
   const baggage = item.kind === "flight" ? flightBaggageView(card.details)?.resume || "" : "";
   const terminalRaw = detailStr(card, "terminal") || detailStr(card, "departure_terminal");
   const terminal = /^[A-Za-z0-9]{1,4}$/.test(terminalRaw) ? terminalRaw : "";
+  const room = item.kind === "hotel" ? hotelRoomLine(card) : "";
+  const pnr = scrubClientText(
+    (typeof item.confirmation_ref === "string" && item.confirmation_ref.trim()) || detailStr(card, "pnr") || "",
+    hidden
+  );
+  const seats = item.kind === "flight" ? flightSeats(card) : "";
+  const gate =
+    item.kind === "flight"
+      ? flightGate({ start_at: card.start_at, end_at: card.end_at, details: (card.details || {}) as Record<string, unknown> })
+      : "";
+  const vendorRaw = (item.supplier || detailStr(card, "supplier") || "").trim();
+  const vendor =
+    vendorRaw && !CLIENT_SECRET.test(vendorRaw) && fold(vendorRaw) !== fold(hotelDisplayName(card))
+      ? scrubClientText(vendorRaw, [])
+      : "";
+  const reference = pnr;
   if (item.kind === "hotel") {
     const name = hotelDisplayName(card);
     const city = hotelCityLine(card);
     lines.push(city ? `${name}, ${city}` : name);
+    if (room) lines.push(room);
     if (card.start_at) lines.push(hotelStayLabel(card));
     if (date) lines.push(`${weekday} ${frenchLongDate(date)}`);
   } else if (item.kind === "flight") {
     const when = [weekday, date ? frenchLongDate(date) : "", clock ? `à ${clock}` : ""].filter(Boolean).join(" ");
-    const head = [flightNumber, when, terminal ? `terminal ${terminal}` : ""].filter(Boolean).join(", ");
+    const head = [flightNumber, when, terminal ? `terminal ${terminal}` : "", gate ? `porte ${gate}` : ""]
+      .filter(Boolean)
+      .join(", ");
     if (head) lines.push(head);
     else if (item.title?.trim()) lines.push(item.title.trim());
+    if (baggage) lines.push(baggage);
+    if (seats) lines.push(`sièges ${seats}`);
+    if (pnr) lines.push(`référence ${pnr}`);
   } else {
     const title = item.title?.trim();
     if (title) lines.push(title);
     const day = date ? `${weekday} ${frenchLongDate(date)}` : dateLabel(item.start_at);
-    if (day && clock && endClock && endClock !== clock) lines.push(`${day}, ${clock}–${endClock}`);
+    const endDay = segmentDate(item.end_at);
+    if (day && endDay && endDay !== date) lines.push(`${day} → ${frenchLongDate(endDay)}`);
+    else if (day && clock && endClock && endClock !== clock) lines.push(`${day}, ${clock}–${endClock}`);
     else if (day && clock) lines.push(`${day} à ${clock}`);
     else if (day) lines.push(day);
+    if (vendor) lines.push(vendor);
+    if (reference) lines.push(`référence ${reference}`);
   }
   const board = detailStr(card, "board");
   if (board) included.push(board);
@@ -500,7 +541,29 @@ function itemLines(item: RawItem, prices: boolean): ConciergeItem {
     endDate: segmentDate(item.end_at),
     timezone: itemTimezone(item.kind, fromCode, card),
     baggage,
+    room,
+    pnr,
+    seats,
+    gate,
+    vendor,
+    reference,
   };
+}
+
+function flightSeats(card: CrmBookingItem) {
+  const raw = card.details?.passengers;
+  if (!Array.isArray(raw)) {
+    const one = detailStr(card, "seat") || detailStr(card, "siege");
+    return one;
+  }
+  const seats = raw
+    .map((row) => {
+      if (!row || typeof row !== "object") return "";
+      const rec = row as Record<string, unknown>;
+      return String(rec.seat || rec.siege || rec.place || "").trim();
+    })
+    .filter(Boolean);
+  return [...new Set(seats)].join(", ");
 }
 
 function storedZone(value: unknown) {
@@ -867,24 +930,24 @@ export function stayCityTokens(stay: ConciergeStay) {
 
 /**
  * La ville écrite gagne sur la référence. Deauville ne se rattache pas au dossier de Nice.
- * Sans ville, la référence, puis l’unique séjour.
+ * Sans indice, le séjour en cours, puis celui qui part sous 48 h, puis l’unique séjour.
  */
-function focusStay(message: string, stays: ConciergeStay[]) {
+function focusStay(message: string, stays: ConciergeStay[], now: Date = new Date()) {
   if (!stays.length) return null;
   const text = fold(message);
   const byCity = stays.filter((stay) => stayCityTokens(stay).some((token) => hasWord(text, token)));
   if (byCity.length === 1) return byCity[0];
-  if (byCity.length > 1) return null;
+  if (byCity.length > 1) return pickObviousStay(message, byCity, now);
   const byRef = stays.find((stay) => text.includes(fold(stay.reference)));
   if (byRef) return byRef;
-  const hits = stays.filter((stay) => stayCityTokens(stay).some((token) => hasWord(text, token)));
-  if (hits.length === 1) return hits[0];
+  const obvious = pickObviousStay(message, stays, now);
+  if (obvious) return obvious;
   if (stays.length === 1) return stays[0];
   return null;
 }
 
-export function stayForRequest(message: string, stays: ConciergeStay[]) {
-  return focusStay(message, stays);
+export function stayForRequest(message: string, stays: ConciergeStay[], now: Date = new Date()) {
+  return focusStay(message, stays, now);
 }
 
 function nextStay(stays: ConciergeStay[]) {
@@ -981,16 +1044,7 @@ function topicOf(message: string) {
 
 /** Remerciement seul, sans nouvelle question. */
 export function isSimpleThanks(message: string) {
-  const text = fold(message)
-    .replace(/[!?.,;:]+/g, " ")
-    .replace(/\s+/g, " ")
-    .trim();
-  if (!text || text.length > 80) return false;
-  if (/\?/.test(message)) return false;
-  if (/\b(mais|cependant|pouvez|peux|quand|heure|vol|billet|hotel|reservation|annul|chang)\b/.test(text)) return false;
-  return /^(?:(?:top|super|parfait|ok|okay)\s+)?(?:merci(?:\s+(?:beaucoup|bien|infiniment|a vous|le concierge|concierge))?|thanks(?:\s+(?:a lot|so much))?|thank you(?:\s+(?:so much|very much))?)$/.test(
-    text
-  );
+  return isCourtesyThanks(message);
 }
 
 export function thanksReply(lang: ReplyLang) {
@@ -1130,13 +1184,18 @@ export function forbiddenClientPlaces(dossier: ConciergeDossier) {
   return [...found];
 }
 
-export function replyMentionsForbiddenPlace(text: string, dossier: ConciergeDossier) {
+export function replyMentionsForbiddenPlace(text: string, dossier: ConciergeDossier, message = "") {
   const folded = fold(text);
+  const asked = fold(message);
   for (const place of forbiddenClientPlaces(dossier)) {
     const token = fold(place);
     if (token.length < 3) continue;
     const escaped = token.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
-    if (new RegExp(`(?:^|[^a-z0-9])${escaped}(?:[^a-z0-9]|$)`).test(folded)) return true;
+    const cited = new RegExp(`(?:^|[^a-z0-9])${escaped}(?:[^a-z0-9]|$)`);
+    if (!cited.test(folded)) continue;
+    if (asked && cited.test(asked)) continue;
+    if (/\b(terminal|porte|orly|aeroport|airport|embarqu)\b/.test(asked)) continue;
+    return true;
   }
   return false;
 }
@@ -1268,8 +1327,20 @@ export function conciergeBrief(dossier: ConciergeDossier, now: Date = new Date()
       const hidden = [item.fromPlace, item.fromCode, airportSpokenName(item.fromCode), item.toPlace && !cityIsStay(item.toPlace, dossier.stays) ? item.toPlace : "", item.toCode]
         .filter(Boolean)
         .join(", ");
+      const facts = [
+        item.room ? `chambre ${item.room}` : "",
+        item.baggage ? `bagages ${item.baggage}` : "",
+        item.seats ? `sièges ${item.seats}` : "",
+        item.gate ? `porte ${item.gate}` : "",
+        item.pnr ? `référence ${item.pnr}` : "",
+        item.endDate && item.endDate !== item.date ? `jusqu’au ${item.endDate}` : "",
+        item.vendor ? item.vendor : "",
+        item.included.length ? item.included.join(", ") : "",
+      ]
+        .filter(Boolean)
+        .join(" · ");
       lines.push(
-        `- ${item.label}${item.flightNumber ? ` ${item.flightNumber}` : ""}${when ? `, ${when}` : ""}${item.lines[0] ? `. Au client : ${item.lines[0]}` : ""}${hidden ? `. Ne pas citer : ${hidden}` : ""}${item.terminal ? `. Terminal ${item.terminal}` : ""}`
+        `- ${item.label}${item.flightNumber ? ` ${item.flightNumber}` : ""}${when ? `, ${when}` : ""}${item.lines[0] ? `. Au client : ${item.lines[0]}` : ""}${facts ? `. ${facts}` : ""}${hidden ? `. Ne pas citer : ${hidden}` : ""}${item.terminal ? `. Terminal ${item.terminal}` : ""}`
       );
     }
     for (const formality of stay.formalities) lines.push(`- Formalité ${formality.name} : ${formality.copy}`);
@@ -1894,7 +1965,7 @@ export function replyNamesWrongCity(message: string, text: string, dossier: Conc
 }
 
 function scheduleText(message: string, dossier: ConciergeDossier, lang: ReplyLang, now: Date) {
-  const stay = focusStay(message, dossier.stays);
+  const stay = focusStay(message, dossier.stays, now);
   if (!stay && dossier.stays.length > 1 && !asksNextFlight(message) && !asksNextHotel(message)) {
     return whichStayText(dossier.stays, lang);
   }
@@ -2019,7 +2090,7 @@ function chauffeurText(message: string, dossier: ConciergeDossier, lang: ReplyLa
 }
 
 function stayText(message: string, dossier: ConciergeDossier, lang: ReplyLang, now: Date) {
-  const stay = focusStay(message, dossier.stays);
+  const stay = focusStay(message, dossier.stays, now);
   if (stay) return describeStay(stay, lang, now);
   if (!dossier.stays.length) {
     return lang === "en" ? "I don’t have a published stay on your account." : "Je n’ai pas de séjour publié sur votre compte.";
@@ -2029,6 +2100,8 @@ function stayText(message: string, dossier: ConciergeDossier, lang: ReplyLang, n
 }
 
 function helloText(dossier: ConciergeDossier, lang: ReplyLang, now: Date) {
+  const obvious = pickObviousStay("bonjour", dossier.stays, now);
+  if (obvious) return describeStay(obvious, lang, now);
   if (dossier.stays.length > 1) return whichStayText(dossier.stays, lang);
   const stay = dossier.stays.length === 1 ? dossier.stays[0] : nextStay(dossier.stays);
   if (!stay) {
@@ -2299,6 +2372,7 @@ export function routerCanAnswerAlone(
     return true;
   }
   if (isSimpleThanks(message)) return true;
+  if (!openAddonQuestion(message, dossier, now) && dossierFactAnswer(message, dossier.stays, "fr", now)) return true;
   if (asksNextFlight(message) || asksNextHotel(message)) return true;
   if (when) return true;
   const text = fold(message);
@@ -2363,7 +2437,7 @@ export function planConciergeTurn(
         };
       }
     }
-    const stay = focusStay(message, dossier.stays);
+    const stay = focusStay(message, dossier.stays, now);
     const body = clientIsBenjamin(dossier)
       ? say(lang, {
           fr: "Je vérifie avec l’agence.",
@@ -2386,7 +2460,7 @@ export function planConciergeTurn(
   }
 
   if (asksCheckIn(message) && !classifyHandoff(message)) {
-    const stay = focusStay(message, dossier.stays);
+    const stay = focusStay(message, dossier.stays, now);
     const agency = sayTurn(conciergeFollowUp(handoffSentence(lang), lang), true);
     return {
       ...empty,
@@ -2398,7 +2472,7 @@ export function planConciergeTurn(
   }
 
   if (recallsRoomChange(message, pending)) {
-    const stay = focusStay(message, dossier.stays) || dossier.stays.find((row) => row.id === pending?.find((item) => item.bookingId)?.bookingId);
+    const stay = focusStay(message, dossier.stays, now) || dossier.stays.find((row) => row.id === pending?.find((item) => item.bookingId)?.bookingId);
     const body = say(lang, {
       fr: "Votre demande de changement de chambre est déjà chez l’agence.",
       en: "Your room-change request is already with the agency.",
@@ -2416,7 +2490,7 @@ export function planConciergeTurn(
 
   const refused = threadRefusal(message, lang);
   if (refused) {
-    const stay = focusStay(message, dossier.stays) || (dossier.stays.length === 1 ? dossier.stays[0] : null);
+    const stay = focusStay(message, dossier.stays, now) || (dossier.stays.length === 1 ? dossier.stays[0] : null);
     const packed = sayTurn(refused.text, true);
     return {
       ...empty,
@@ -2430,7 +2504,7 @@ export function planConciergeTurn(
   const handoff = classifyHandoff(message);
   if (handoff && AGENCY_HANDOFF.has(handoff)) {
     const serviceQuote = handoff === "quote" && isServiceQuote(message);
-    const stay = serviceQuote ? null : focusStay(message, dossier.stays);
+    const stay = serviceQuote ? null : focusStay(message, dossier.stays, now);
     const sentence =
       handoff === "payment"
         ? clientIsBenjamin(dossier)
@@ -2458,7 +2532,7 @@ export function planConciergeTurn(
     };
   }
 
-  const authStay = focusStay(message, dossier.stays);
+  const authStay = focusStay(message, dossier.stays, now);
   const auth = planAuthorizationReply(
     message,
     dossier.authorizations || [],
@@ -2481,13 +2555,14 @@ export function planConciergeTurn(
   let body = lang === "en" ? "I don’t have that information in your file." : MISSING_FACT;
   let answerHandoff: HandoffKind | null = null;
   let pinned: ConciergeStay | null = null;
-  const relative = isDiningRequest(message) ? null : answerRelative(message, dossier, lang, now);
+  const facts = openAddonQuestion(message, dossier, now) ? null : dossierFactAnswer(message, dossier.stays, lang, now);
+  const relative = facts || isDiningRequest(message) ? null : answerRelative(message, dossier, lang, now);
   const upcomingFlight = relative ? null : nextFlightAnswer(message, dossier, lang, now);
   const upcomingHotel = relative || upcomingFlight ? null : nextHotelAnswer(message, dossier, lang, now);
   const resendKind = asksPublishedResend(message);
   if (resendKind) {
     const stay =
-      focusStay(message, dossier.stays) ||
+      focusStay(message, dossier.stays, now) ||
       nextUpcomingFlight(dossier, now)?.stay ||
       nextUpcomingHotel(dossier, now)?.stay ||
       (dossier.stays.length === 1 ? dossier.stays[0] : null);
@@ -2519,6 +2594,10 @@ export function planConciergeTurn(
       });
       pinned = stay;
     }
+  } else if (facts) {
+    body = facts.body;
+    answerHandoff = facts.handoff;
+    pinned = focusStay(message, dossier.stays, now);
   } else if (isDiningRequest(message)) {
     body = say(lang, {
       fr: "Je transmets la demande de restaurant à l’agence. Rien n’est réservé.",

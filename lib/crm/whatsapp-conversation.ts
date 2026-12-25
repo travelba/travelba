@@ -70,10 +70,14 @@ export type ConciergeGenerator = (input: {
 function systemPrompt() {
   return `${conciergeSkillPrompt()}
 
-Français par défaut. Sinon la langue du client. Une ou deux phrases. Pas de conseil général, pas de formule de politesse.
+Français par défaut. Sinon la langue du client. Une ou deux phrases. Trois lignes, cinq si le client pose deux questions. Pas de formule de politesse.
 Tu ne signes pas. Tu ne salues pas. Tu ne bluffes pas.
 Paiement et plainte : Benjamin. Une information absente : proposer d’en parler à l’agence, jamais au prénom du client. Restaurant ou transfert absent du dossier : ouvrir_demande, sans réserver ni encaisser.
 Un service demandé (fast track, VIP, salon, assistance, accueil, bagage, siège, repas, transfert) qui n’est pas dans le dossier : le programme dit « Je regarde et je vous fais un retour. » et ouvre une question pour l’agence. Tu ne dis pas qu’il n’est pas réservé et tu ne parles pas d’un devis. S’il est dans le dossier, tu le confirmes avec le détail. « le retour » ne donne l’horaire que si la question porte sur l’heure. Le numéro de vol inclut le code compagnie (AF253).
+Le dossier est déjà dans le message. Tu réponds dès que le fait y est : terminal, porte, franchise bagages, chambre, pension, dates d’une location, horaires. Tu n’escalades que le point vraiment absent ou qui demande une action humaine.
+Plusieurs séjours : tu prends celui qui est en cours, ou celui qui part sous 48 h, ou celui que le message désigne. Tu ne demandes « lequel » que s’il reste une vraie ambiguïté.
+Deux questions dans le même message : tu réponds à tout ce qui est vérifiable, et tu ne transmets que le reste.
+Question pratique d’aéroport, partage de l’application, location de voiture : tu réponds avec nuance, sans garantir ce qui dépend du jour.
 Le dossier est déjà dans le message. Tu ne le relis pas avec un outil.
 Tu n’annules rien, tu ne rapproches aucun paiement, tu n’envoies rien à un tiers, tu ne crées aucun dossier.
 Un téléphone, un e-mail, une naissance, une préférence ou une demande sur le dossier de ce client est déjà enregistré par le programme. Tu ne dis pas que tu ne peux pas modifier le dossier. Tu ne confirmes que ce que le programme a écrit.
@@ -521,7 +525,7 @@ export async function generateConciergeReply(input: {
       abortSignal: AbortSignal.timeout(MODEL_TIMEOUT_MS),
       maxRetries: 0,
       temperature: 0.2,
-      maxOutputTokens: 120,
+      maxOutputTokens: 220,
       stopWhen: stepCountIs(1),
       tools: conciergeTools(input.message, input.dossier, opened, checks),
       providerOptions: {
@@ -676,7 +680,7 @@ export async function planConciergeConversation(input: {
   }
   const offDossier =
     replyUsesUnknownFact(output.text, input.dossier, history, input.knowledge || "") ||
-    replyMentionsForbiddenPlace(output.text, input.dossier) ||
+    replyMentionsForbiddenPlace(output.text, input.dossier, input.message) ||
     replyMissesAskedDay(input.message, output.text, input.dossier, now) ||
     replyCitesPastSegment(input.message, output.text, input.dossier, now) ||
     replyNamesWrongCity(input.message, output.text, input.dossier);
