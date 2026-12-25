@@ -212,8 +212,9 @@ test("la réservation RateHawk signe encore le net, le parcours client ignore la
     assert.equal(src.includes("RATEHAWK_AGENCY_MARKUP"), false, file);
   }
   const search = readFileSync(join(root, "components/admin/UnifiedHotelSearch.tsx"), "utf8");
+  const compare = readFileSync(join(root, "components/admin/UnifiedHotelRateCompare.tsx"), "utf8");
   const view = readFileSync(join(root, "lib/crm/hotel-providers/desk-view.ts"), "utf8");
-  assert.match(search, /ratehawkAgencyPriceNote/);
+  assert.match(compare, /ratehawkAgencyPriceNote/);
   assert.match(view, /Net RateHawk/);
   assert.match(view, /Commission \+10 %/);
   assert.match(search, /min-h-\[44px\]/);

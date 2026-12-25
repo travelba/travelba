@@ -272,8 +272,10 @@ test("l’écran agence n’ajoute ni prix de vente ni parcours client", () => {
   const filters = readFileSync(join(root, "components/admin/UnifiedHotelFilters.tsx"), "utf8");
   const map = readFileSync(join(root, "components/admin/UnifiedHotelMap.tsx"), "utf8");
   const photos = readFileSync(join(root, "lib/crm/hotel-providers/desk-photos.ts"), "utf8");
-  assert.match(search, /À partir de/);
-  assert.match(search, /net fournisseur/);
+  const compare = readFileSync(join(root, "components/admin/UnifiedHotelRateCompare.tsx"), "utf8");
+  const helpers = readFileSync(join(root, "lib/crm/hotel-providers/desk-rate-compare.ts"), "utf8");
+  assert.match(compare, /À partir de/);
+  assert.match(helpers, /net fournisseur/);
   assert.match(filters, /Réinitialiser les filtres/);
   assert.match(filters, /rounded-full border border-\[var\(--admin-navy\)\]/);
   assert.match(filters, /Annulation gratuite uniquement/);

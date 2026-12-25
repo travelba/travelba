@@ -14,6 +14,8 @@ export type RoomIdentity = {
   connecting: boolean;
   corner: boolean;
   capacity: number | null;
+  /** Nom d’hôtel distinctif (Loft, Garden…) absent du vocabulaire générique. */
+  named: string[];
 };
 
 export type GroupableRoomRate = ShownHotelRate & {
@@ -242,6 +244,18 @@ const STOP = new Set([
   "for",
 ]);
 
+/** Bruit RateHawk / mentions de lit, hors nom de catégorie. */
+const NAMED_IGNORE = new Set([
+  ...STOP,
+  "size",
+  "soumis",
+  "disponibilite",
+  "availability",
+  "subject",
+  "est",
+  "the",
+]);
+
 const RG_CLASS: Record<number, string> = {
   3: "room",
   4: "junior_suite",
@@ -420,6 +434,7 @@ function emptyIdentity(): RoomIdentity {
     connecting: false,
     corner: false,
     capacity: null,
+    named: [],
   };
 }
 
@@ -475,7 +490,9 @@ export function parseRoomIdentity(input: {
       continue;
     }
     if (EXTRA_TOKENS[token]) extras.push(EXTRA_TOKENS[token]!);
+    else if (!NAMED_IGNORE.has(token)) identity.named.push(token);
   }
+  identity.named = uniqueSorted(identity.named);
   if (kinds.includes("junior_suite")) identity.kind = "junior_suite";
   else if (kinds.includes("penthouse")) identity.kind = "penthouse";
   else if (kinds.find((kind) => kind !== "room")) identity.kind = kinds.find((kind) => kind !== "room")!;
@@ -517,6 +534,7 @@ function categoryKey(identity: RoomIdentity) {
     identity.club ? "club" : "",
     identity.connecting ? "connecting" : "",
     identity.corner ? "corner" : "",
+    identity.named.join("+"),
   ].join("|");
 }
 
@@ -542,6 +560,7 @@ function mergeIdentity(left: RoomIdentity, right: RoomIdentity): RoomIdentity {
     connecting: left.connecting || right.connecting,
     corner: left.corner || right.corner,
     capacity: left.capacity ?? right.capacity,
+    named: uniqueSorted([...left.named, ...right.named]),
   };
 }
 
@@ -575,7 +594,23 @@ export function frenchGroupedRoomName(identity: RoomIdentity, fallback: string) 
     if (EXTRA_FR[extra]) bits.push(EXTRA_FR[extra]!);
   }
   const title = bits.join(", ");
+  const foldedTitle = foldHotelLabel(title);
+  const missingNamed = identity.named.filter((token) => !foldedTitle.includes(token));
+  if (missingNamed.length) {
+    const kept = fallback.replace(/\s+/g, " ").trim();
+    if (kept) return kept;
+  }
   return title.trim() || fallback.trim() || "Chambre";
+}
+
+/** Nom de carte : le français unifié, sinon le vrai nom fournisseur s’il est plus lisible. */
+export function groupedRoomDisplayName(identity: RoomIdentity, rates: Array<{ roomName?: string | null }>) {
+  const names = rates.map((rate) => (rate.roomName || "").replace(/\s+/g, " ").trim()).filter(Boolean);
+  const fallback =
+    names.find((name) => identity.named.every((token) => foldHotelLabel(name).includes(token))) ||
+    names[0] ||
+    "Chambre";
+  return frenchGroupedRoomName(identity, fallback);
 }
 
 function pickImages(rates: GroupableRoomRate[]) {
@@ -667,10 +702,9 @@ export function groupEquivalentRooms<T extends GroupableRoomRate>(rates: T[]): G
     .filter((_, index) => !consumed.has(index))
     .map((cluster) => {
       const sorted = sortShownHotelRates(cluster.rates);
-      const fallback = sorted[0]?.roomName || "Chambre";
       return {
         key: roomIdentityKey(cluster.identity),
-        name: frenchGroupedRoomName(cluster.identity, fallback),
+        name: groupedRoomDisplayName(cluster.identity, sorted),
         rates: sorted,
         images: pickImages(sorted),
         amenities: pickAmenities(sorted),

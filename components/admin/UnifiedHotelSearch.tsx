@@ -8,6 +8,13 @@ import { LittleEmperorsBookingPanel } from "@/components/admin/LittleEmperorsBoo
 import { UnifiedHotelFilters } from "@/components/admin/UnifiedHotelFilters";
 import { UnifiedHotelMap } from "@/components/admin/UnifiedHotelMap";
 import { UnifiedHotelOmnibox } from "@/components/admin/UnifiedHotelOmnibox";
+import {
+  DeskCheapestBadge,
+  DeskRateCancelLine,
+  DeskRatePerkPills,
+  DeskRatePriceBlock,
+  DeskStartingPrice,
+} from "@/components/admin/UnifiedHotelRateCompare";
 import { partySummary, UnifiedHotelPartyPicker } from "@/components/admin/UnifiedHotelPartyPicker";
 import {
   compactStayDates,
@@ -31,11 +38,7 @@ import {
   type DeskFilters,
 } from "@/lib/crm/hotel-providers/desk-filters";
 import {
-  commissionText,
   formatComparedNet,
-  formatComparedNightly,
-  formatDeskCancellationLabel,
-  ratehawkAgencyPriceNote,
   formatDeskHotelAddress,
   providerLabel,
   providerStatusLabel,
@@ -778,7 +781,6 @@ function HotelRoomGroups({
       <RoomCriteriaFilters value={criteria} onChange={onCriteria} />
       {!groups.length ? <p className="text-sm text-muted">Aucun tarif pour ce filtre.</p> : null}
       {groups.map((group) => {
-        const perks = [...new Set(group.rates.flatMap((rate) => rate.perks || []))];
         const providerCount = groupedRoomProviderLabel(group.providers.length);
         const criteriaGroups = groupRatesByCriteria(group.rates);
         return (
@@ -795,7 +797,6 @@ function HotelRoomGroups({
                 <RoomRateDetails
                   description={group.description}
                   amenities={group.amenities}
-                  perks={perks}
                   capacity={group.capacity}
                 />
               </div>
@@ -815,28 +816,22 @@ function HotelRoomGroups({
                         <div className="min-w-0">
                           <div className="flex flex-wrap items-center gap-2">
                             <p className="text-sm font-semibold text-[var(--admin-navy)]">{providerLabel(rate.source)}</p>
-                            {isCheapestRateInGroup(criteriaGroup.rates, rate) ? (
-                              <span className="rounded-full border border-[var(--admin-gold)]/60 bg-[#f6f1e8] px-2 py-0.5 text-[11px] font-semibold text-[var(--admin-navy)]">
-                                Le moins cher
-                              </span>
-                            ) : null}
+                            {isCheapestRateInGroup(criteriaGroup.rates, rate) ? <DeskCheapestBadge /> : null}
                           </div>
                           {supplierRoomLabelDiffers(group.name, rate.roomName) ? (
                             <p className="text-xs text-muted">{rate.roomName}</p>
                           ) : null}
                           <p className="text-sm text-[var(--admin-navy)]">{rate.board.label}</p>
-                          <p className="text-sm text-muted">{formatDeskCancellationLabel(rate.cancellation.text, rate.cancellation)}</p>
+                          <DeskRatePerkPills perks={rate.perks} />
+                          <DeskRateCancelLine rate={rate} />
                         </div>
                         <div className="w-full sm:w-auto sm:text-right">
-                          <p className="font-display text-lg font-bold text-[var(--admin-navy)]">{formatComparedNet(rate)}</p>
-                          {formatComparedNightly(rate, nights) ? (
-                            <p className="text-xs text-muted">{formatComparedNightly(rate, nights)} / nuit</p>
-                          ) : null}
-                          {ratehawkAgencyPriceNote(rate) ? (
-                            <p className="text-sm font-medium text-[var(--admin-navy)]/80 md:text-xs md:font-normal md:text-muted">{ratehawkAgencyPriceNote(rate)}</p>
-                          ) : (
-                            <p className="text-sm font-medium text-[var(--admin-navy)]/80 md:text-xs md:font-normal md:text-muted">{commissionText(rate)}</p>
-                          )}
+                          <DeskRatePriceBlock
+                            rate={rate}
+                            cheapest={criteriaGroup.best}
+                            nights={nights}
+                            showDelta={!isCheapestRateInGroup(criteriaGroup.rates, rate) && criteriaGroup.rates.length >= 2}
+                          />
                           <div className="mt-3 w-full md:mt-2 md:w-auto">
                             <RateBooking rate={rate} hotel={hotel} stay={stay} index={`${criteriaGroup.key}-${index}`} />
                           </div>
@@ -949,12 +944,10 @@ function RateBooking({
 function RoomRateDetails({
   description,
   amenities,
-  perks,
   capacity,
 }: {
   description?: string | null;
   amenities: string[];
-  perks: string[];
   capacity?: number | null;
 }) {
   return (
@@ -962,7 +955,6 @@ function RoomRateDetails({
       {capacity ? <p>{capacity} personne{capacity > 1 ? "s" : ""}</p> : null}
       {description ? <p>{description}</p> : null}
       {amenities.length ? <p>{amenities.join(" · ")}</p> : null}
-      {perks.length ? <p className="text-[var(--admin-navy)]">{perks.join(" · ")}</p> : null}
     </div>
   );
 }
@@ -1226,24 +1218,7 @@ function SearchResults({
                       {breakfast ? <StatusChip tone="navy">Petit-déjeuner dispo</StatusChip> : null}
                     </div>
                   </div>
-                  {best ? (
-                    <div className="shrink-0 sm:text-right">
-                      <p className="text-xs uppercase tracking-wide text-muted">À partir de</p>
-                      <p className="font-display text-xl font-bold text-[var(--admin-navy)]">{formatComparedNet(best)}</p>
-                      {formatComparedNightly(best, nights) ? (
-                        <p className="text-xs text-muted">{formatComparedNightly(best, nights)} / nuit</p>
-                      ) : null}
-                      {ratehawkAgencyPriceNote(best) ? (
-                        <p className="text-sm font-medium text-[var(--admin-navy)]/80 md:text-xs md:font-normal md:text-muted">{ratehawkAgencyPriceNote(best)}</p>
-                      ) : (
-                        <p className="text-sm font-medium text-[var(--admin-navy)]/80 md:text-xs md:font-normal md:text-muted">net fournisseur · séjour</p>
-                      )}
-                      {best.source !== "ratehawk" && (best.commission || best.commissionLabel) ? (
-                        <p className="text-sm font-medium text-[var(--admin-navy)]/80 md:text-xs md:font-normal md:text-muted">{commissionText(best)}</p>
-                      ) : null}
-                      {refreshed[hotel.canonical.id] ? <p className="text-xs text-muted">Tarif actualisé</p> : null}
-                    </div>
-                  ) : null}
+                  {best ? <DeskStartingPrice rate={best} nights={nights} refreshed={refreshed[hotel.canonical.id]} /> : null}
                 </div>
               </div>
               <details
