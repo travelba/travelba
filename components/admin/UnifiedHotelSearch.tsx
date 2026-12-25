@@ -29,6 +29,7 @@ import { Field, fieldControlClass } from "@/components/crm/fields";
 import { Icon } from "@/components/crm/icons";
 import { StatusChip } from "@/components/crm/ui";
 import { parisTodayIso } from "@/lib/crm/dates";
+import { cleanDeskVisibleCopy, deskOccupancyLabel, deskStayGuestLabel } from "@/lib/crm/hotel-providers/desk-copy";
 import { detectDeskQuery, type DeskQueryIntent } from "@/lib/crm/hotel-providers/desk-suggest";
 import type { ExpediaDeskView } from "@/lib/crm/expedia/desk";
 import { RH_3DS_STORAGE, type ThreeDsChallenge } from "@/lib/crm/ratehawk/three-ds";
@@ -164,12 +165,21 @@ function nightsBetween(checkIn: string, checkOut: string) {
   return stayNights(checkIn, checkOut);
 }
 
-function staySummary(input: { count: number; place: string; checkIn: string; checkOut: string; adults: number }) {
+const HOTEL_RESULTS_PAGE = 20;
+
+function staySummary(input: {
+  count: number;
+  place: string;
+  checkIn: string;
+  checkOut: string;
+  adults: number;
+  children: number;
+}) {
   const nights = nightsBetween(input.checkIn, input.checkOut);
   const hotels = `${input.count} hôtel${input.count > 1 ? "s" : ""}`;
   const where = input.place ? ` à ${input.place}` : "";
   const nightLabel = nights ? ` · ${nights} nuit${nights > 1 ? "s" : ""}` : "";
-  const guests = ` · ${input.adults} adulte${input.adults > 1 ? "s" : ""}`;
+  const guests = ` · ${deskStayGuestLabel(input.adults, input.children)}`;
   return `${hotels}${where}${nightLabel}${guests}`;
 }
 
@@ -456,6 +466,7 @@ export function UnifiedHotelSearch() {
   const [payment, setPayment] = useState<"hotel" | "prepaid">("hotel");
   const [includePackage, setIncludePackage] = useState(false);
   const [busy, setBusy] = useState(false);
+  const [searchSeconds, setSearchSeconds] = useState(0);
   const [note, setNote] = useState("");
   const [dateNote, setDateNote] = useState("");
   const [datesOpen, setDatesOpen] = useState(false);
@@ -463,6 +474,16 @@ export function UnifiedHotelSearch() {
   const [result, setResult] = useState<SearchResponse | null>(null);
   const [lastStay, setLastStay] = useState<RoomsStayKey | null>(null);
   const party = partySummary(rooms);
+  const childrenCount = rooms.reduce((sum, room) => sum + room.ages.length, 0);
+
+  useEffect(() => {
+    if (!busy) return;
+    const started = Date.now();
+    const handle = window.setInterval(() => {
+      setSearchSeconds(Math.max(1, Math.round((Date.now() - started) / 1000)));
+    }, 1000);
+    return () => window.clearInterval(handle);
+  }, [busy]);
   const nightCount = checkIn && checkOut ? nightsBetween(checkIn, checkOut) : 0;
   const nightLabel = nightCount > 0 ? `${nightCount} nuit${nightCount > 1 ? "s" : ""}` : "";
   const barDates = compactStayDates(checkIn, checkOut);
@@ -508,6 +529,7 @@ export function UnifiedHotelSearch() {
       return;
     }
     setBusy(true);
+    setSearchSeconds(0);
     setNote("");
     setResult(null);
     try {
@@ -544,7 +566,7 @@ export function UnifiedHotelSearch() {
   const hotels = result?.hotels || [];
 
   return (
-    <div className="mt-6 min-w-0 max-w-full space-y-6 overflow-x-hidden">
+    <div className="mt-6 min-w-0 max-w-full space-y-6 overflow-x-clip">
       <form
         className="admin-hotel-search min-w-0 space-y-3 rounded-2xl border border-[var(--border)] bg-[#f4efe6] p-3 shadow-sm sm:p-4"
         onSubmit={(event) => {
@@ -588,7 +610,7 @@ export function UnifiedHotelSearch() {
             <Icon name="person" className="h-4 w-4 shrink-0 text-[var(--admin-gold-dark)]" strokeWidth={1.5} />
             <span className="min-w-0 flex-1 truncate lg:hidden">{party.guestLine}</span>
             <span className="hidden min-w-0 flex-1 text-left leading-tight lg:block">
-              <span className="block truncate">{party.adults > 1 ? `${party.adults} adultes` : "1 adulte"}</span>
+              <span className="block truncate">{deskOccupancyLabel(party.adults, party.children, rooms.length).replace(` · ${party.roomLabel}`, "")}</span>
               <span className="block truncate text-[11px] font-medium text-[var(--admin-gold-dark)]">{party.roomLabel}</span>
             </span>
             <Icon name="bed" className="h-4 w-4 shrink-0 text-[var(--admin-gold-dark)] lg:hidden" strokeWidth={1.5} />
@@ -652,7 +674,14 @@ export function UnifiedHotelSearch() {
             <p className="text-xs text-muted">Réservation agence : Affaires, Loisirs ou Prépayé. Les profils carte client ne sont pas proposés.</p>
           </div>
         </details>
-        {busy ? <BusyBar label="Recherche chez les fournisseurs" /> : null}
+        {busy ? (
+          <div className="space-y-1">
+            <BusyBar label="Recherche chez les fournisseurs" />
+            <p className="text-sm text-[var(--admin-navy)]">
+              Recherche en cours{searchSeconds ? ` · ${searchSeconds} s` : ""}. Cela peut prendre une trentaine de secondes.
+            </p>
+          </div>
+        ) : null}
         {note ? <p className="text-sm text-[var(--admin-navy)]">{note}</p> : null}
       </form>
 
@@ -665,7 +694,9 @@ export function UnifiedHotelSearch() {
           hotels={hotels}
           stay={lastStay}
           place={(intent || detectDeskQuery(query)).destination || query}
+          hotelName={(intent || detectDeskQuery(query)).hotel}
           adults={rooms.reduce((sum, room) => sum + room.adults, 0)}
+          childCount={childrenCount}
           onHotels={(update) =>
             setResult((current) => (current ? { ...current, hotels: update(current.hotels || []) } : current))
           }
@@ -913,8 +944,9 @@ function RoomGroupsSkeleton() {
 
 function HotelDescription({ text }: { text: string }) {
   const [open, setOpen] = useState(false);
-  const long = text.length > 280;
-  const shown = !long || open ? text : `${text.slice(0, 280).trim()}…`;
+  const cleaned = cleanDeskVisibleCopy(text) || text;
+  const long = cleaned.length > 280;
+  const shown = !long || open ? cleaned : `${cleaned.slice(0, 280).trim()}…`;
   return (
     <div className="mt-3 text-sm text-[var(--admin-navy)]">
       <p>{shown}</p>
@@ -1006,20 +1038,24 @@ function SearchResults({
   hotels,
   stay,
   place,
+  hotelName,
   adults,
+  childCount,
   onHotels,
 }: {
   result: SearchResponse;
   hotels: HotelRow[];
   stay: RoomsStayKey | null;
   place: string;
+  hotelName: string;
   adults: number;
+  childCount: number;
   onHotels: (update: (hotels: HotelRow[]) => HotelRow[]) => void;
 }) {
   const cache = useRef(new Map<string, RateRow[]>());
   const inflight = useRef(new Map<string, Promise<void>>());
   const [loads, setLoads] = useState<Record<string, RoomsLoad>>({});
-  const [filters, setFilters] = useState<DeskFilters>({ ...DEFAULT_DESK_FILTERS });
+  const [filters, setFilters] = useState<DeskFilters>({ ...DEFAULT_DESK_FILTERS, name: hotelName || "" });
   const [view, setView] = useState<"liste" | "carte">("liste");
   const [selectedMapId, setSelectedMapId] = useState<string | null>(null);
   const [openHotelId, setOpenHotelId] = useState<string | null>(null);
@@ -1029,6 +1065,7 @@ function SearchResults({
   const [selectedQuotes, setSelectedQuotes] = useState<HotelQuoteOption[]>([]);
   const [quoteCopied, setQuoteCopied] = useState(false);
   const [dossierQuotes, setDossierQuotes] = useState<HotelQuoteOption[] | null>(null);
+  const [visibleCount, setVisibleCount] = useState(HOTEL_RESULTS_PAGE);
   const selectedKeys = new Set(selectedQuotes.map((row) => row.key));
   const nights = stay ? nightsBetween(stay.checkIn, stay.checkOut) : 0;
 
@@ -1145,11 +1182,31 @@ function SearchResults({
     await task;
   }
   const filtered = applyDeskFilters(hotels, filters);
+  const shownHotels = filtered.slice(0, visibleCount);
+  const remainingHotels = Math.max(0, filtered.length - shownHotels.length);
   const mapHotels = hotelResultsMapRows(filtered, (hotel) => (hotel.bestRate ? formatComparedNet(hotel.bestRate) : "—"));
+
+  function revealHotel(id: string, openRooms = false) {
+    setSelectedMapId(id);
+    if (openRooms) setOpenHotelId(id);
+    const index = filtered.findIndex((row) => row.canonical.id === id);
+    if (index >= 0) setVisibleCount((count) => Math.max(count, index + 1));
+    if (window.matchMedia("(max-width: 1023px)").matches) setView("liste");
+    const hotel = hotels.find((row) => row.canonical.id === id);
+    if (hotel && openRooms) void loadHotelRooms(hotel);
+    window.requestAnimationFrame(() => {
+      window.requestAnimationFrame(() => {
+        const node = document.getElementById(`desk-hotel-${id}`);
+        node?.scrollIntoView({ behavior: "smooth", block: "start" });
+      });
+    });
+  }
   return (
     <div className="space-y-4">
       <div className="flex flex-wrap gap-2">
-        {(result.providers || []).map((row) => (
+        {(result.providers || [])
+          .filter((row) => !(row.provider === "expedia" && row.status === "desactive"))
+          .map((row) => (
           <StatusChip key={row.provider} tone={STATUS_TONE[row.status as keyof typeof STATUS_TONE] || "navy"}>
             {providerLabel(row.provider)} · {providerStatusLabel(row.status)}
             {row.rateCount ? ` · ${row.rateCount}` : ""}
@@ -1159,7 +1216,7 @@ function SearchResults({
       {(result.providers || []).some((row) => row.message) ? (
         <ul className="space-y-1 text-sm text-[var(--admin-navy)]">
           {(result.providers || [])
-            .filter((row) => row.message)
+            .filter((row) => row.message && !(row.provider === "expedia" && row.status === "desactive"))
             .map((row) => (
               <li key={row.provider}>
                 {providerLabel(row.provider)} : {row.message}
@@ -1182,6 +1239,7 @@ function SearchResults({
               checkIn: stay?.checkIn || "",
               checkOut: stay?.checkOut || "",
               adults,
+              children: childCount,
             })}
           </p>
           <div className="flex flex-wrap items-center gap-2">
@@ -1214,7 +1272,15 @@ function SearchResults({
       ) : null}
       {hotels.length ? (
         <div className={filtersOpen ? "block" : "hidden lg:block"}>
-          <HotelResultsFilters filters={filters} shown={filtered.length} total={hotels.length} onChange={setFilters} />
+          <HotelResultsFilters
+            filters={filters}
+            shown={filtered.length}
+            total={hotels.length}
+            onChange={(next) => {
+              setFilters(next);
+              setVisibleCount(HOTEL_RESULTS_PAGE);
+            }}
+          />
         </div>
       ) : null}
       {hotels.length && !filtered.length ? (
@@ -1232,10 +1298,10 @@ function SearchResults({
       />
       <AddHotelToDossierModal open={Boolean(dossierQuotes?.length)} options={dossierQuotes || []} onClose={() => setDossierQuotes(null)} />
       {hotels.length && filtered.length ? (
-        <div className="lg:grid lg:grid-cols-[minmax(0,1.15fr)_minmax(18rem,0.85fr)] lg:items-start lg:gap-4">
+        <div className={`lg:grid lg:grid-cols-[minmax(0,1.15fr)_minmax(18rem,0.85fr)] lg:items-start lg:gap-4 ${selectedQuotes.length ? "pb-[calc(12rem+env(safe-area-inset-bottom))] lg:pb-28" : ""}`}>
           <div className={view === "carte" ? "hidden lg:block" : ""}>
       <ul className="space-y-3">
-        {filtered.map((hotel) => {
+        {shownHotels.map((hotel) => {
           const best = hotel.bestRate;
           const address = hotelPlace(hotel);
           const shownRates = hotel.visibleRates;
@@ -1246,7 +1312,11 @@ function SearchResults({
             <li
               key={hotel.canonical.id}
               id={`desk-hotel-${hotel.canonical.id}`}
-              className="overflow-hidden rounded-2xl border border-[var(--border)] bg-white shadow-sm"
+              className={`overflow-hidden rounded-2xl border bg-white shadow-sm ${
+                selectedMapId === hotel.canonical.id
+                  ? "border-[var(--admin-gold)] ring-2 ring-[var(--admin-gold)]"
+                  : "border-[var(--border)]"
+              }`}
             >
               <div className="flex flex-col sm:flex-row">
                 <div className="relative aspect-[16/9] w-full shrink-0 overflow-hidden bg-[var(--admin-navy)] sm:aspect-auto sm:min-h-40 sm:w-56">
@@ -1323,22 +1393,28 @@ function SearchResults({
           );
         })}
       </ul>
+      {remainingHotels ? (
+        <button
+          type="button"
+          className="mt-3 inline-flex min-h-11 w-full items-center justify-center rounded-full border border-[var(--admin-navy)] px-4 text-sm font-semibold text-[var(--admin-navy)]"
+          onClick={() => setVisibleCount((count) => count + HOTEL_RESULTS_PAGE)}
+        >
+          Afficher plus · {shownHotels.length} sur {filtered.length}
+        </button>
+      ) : null}
           </div>
-          <div className={`lg:sticky lg:top-4 ${view === "liste" ? "hidden lg:block" : ""}`}>
+          <div className={`lg:sticky lg:top-4 lg:max-h-[calc(100vh-2rem)] lg:overflow-y-auto ${view === "liste" ? "hidden lg:block" : ""}`}>
             <HotelResultsMap
               hotels={mapHotels}
               selectedId={selectedMapId}
-              onSelect={(id) => setSelectedMapId(id || null)}
-              onOpen={(id) => {
-                setOpenHotelId(id);
-                setSelectedMapId(id);
-                if (window.matchMedia("(max-width: 1023px)").matches) setView("liste");
-                const hotel = hotels.find((row) => row.canonical.id === id);
-                if (hotel) void loadHotelRooms(hotel);
-                window.requestAnimationFrame(() => {
-                  document.getElementById(`desk-hotel-${id}`)?.scrollIntoView({ behavior: "smooth", block: "start" });
-                });
+              onSelect={(id) => {
+                if (!id) {
+                  setSelectedMapId(null);
+                  return;
+                }
+                revealHotel(id);
               }}
+              onOpen={(id) => revealHotel(id, true)}
             />
           </div>
         </div>

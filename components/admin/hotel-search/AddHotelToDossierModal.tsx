@@ -2,15 +2,16 @@
 
 import { useEffect, useId, useRef, useState } from "react";
 import { createPortal } from "react-dom";
-import { BookingPickDialog, type RevolutBookingChoice } from "@/components/admin/BookingPickDialog";
 import { BusyBar } from "@/components/crm/BusyBar";
 import { Icon } from "@/components/crm/icons";
-import {
-  customerPickLabel,
-  type PickableCustomer,
-} from "@/lib/crm/customer-search";
 import { hotelQuoteClientPrice, type HotelQuoteOption } from "@/lib/crm/hotel-providers/quote-formatter";
 import { useIsClient } from "@/lib/crm/use-is-client";
+
+type DossierChoice = {
+  id: string;
+  reference: string;
+  label: string;
+};
 
 export function AddHotelToDossierModal({
   open,
@@ -25,10 +26,8 @@ export function AddHotelToDossierModal({
   const mounted = useIsClient();
   const onCloseRef = useRef(onClose);
   const [query, setQuery] = useState("");
-  const [customers, setCustomers] = useState<PickableCustomer[]>([]);
-  const [customer, setCustomer] = useState<PickableCustomer | null>(null);
-  const [booking, setBooking] = useState<RevolutBookingChoice | null>(null);
-  const [pickBooking, setPickBooking] = useState(false);
+  const [dossiers, setDossiers] = useState<DossierChoice[]>([]);
+  const [booking, setBooking] = useState<DossierChoice | null>(null);
   const [loading, setLoading] = useState(false);
   const [busy, setBusy] = useState(false);
   const [note, setNote] = useState("");
@@ -38,12 +37,11 @@ export function AddHotelToDossierModal({
     setWasOpen(open);
     if (open) {
       setQuery("");
-      setCustomers([]);
-      setCustomer(null);
+      setDossiers([]);
       setBooking(null);
-      setPickBooking(false);
       setNote("");
       setDone("");
+      setLoading(false);
     }
   }
 
@@ -75,18 +73,18 @@ export function AddHotelToDossierModal({
     let cancelled = false;
     const handle = window.setTimeout(() => {
       setLoading(true);
-      fetch(`/api/admin/clients?pick=1&q=${encodeURIComponent(q)}`)
+      fetch(`/api/admin/hotels/recherche/dossier?q=${encodeURIComponent(q)}`)
         .then(async (response) => {
-          const json = (await response.json().catch(() => ({}))) as { customers?: PickableCustomer[] };
-          if (!cancelled) setCustomers(Array.isArray(json.customers) ? json.customers : []);
+          const json = (await response.json().catch(() => ({}))) as { dossiers?: DossierChoice[] };
+          if (!cancelled) setDossiers(Array.isArray(json.dossiers) ? json.dossiers : []);
         })
         .catch(() => {
-          if (!cancelled) setCustomers([]);
+          if (!cancelled) setDossiers([]);
         })
         .finally(() => {
           if (!cancelled) setLoading(false);
         });
-    }, 200);
+    }, 180);
     return () => {
       cancelled = true;
       window.clearTimeout(handle);
@@ -136,7 +134,9 @@ export function AddHotelToDossierModal({
             <p id={titleId} className="font-display text-lg font-bold text-[#0b192c]">
               Ajouter au dossier client
             </p>
-            <p className="mt-0.5 text-sm text-[#44474c]">Proposition non confirmée. Aucune réservation, aucun paiement.</p>
+            <p className="mt-0.5 text-sm text-[#44474c]">
+              Proposition non confirmée. Aucune réservation, aucun paiement. Dossiers archivés exclus.
+            </p>
           </div>
           <button
             type="button"
@@ -159,63 +159,39 @@ export function AddHotelToDossierModal({
             ))}
           </ul>
           <label className="block text-sm font-semibold text-[var(--admin-navy)]">
-            Client
+            Dossier ou client
             <input
               className="mt-1 w-full rounded-xl border border-[var(--border)] bg-[#f3f1ea] px-3 py-2 text-sm font-medium"
               value={query}
-              onChange={(event) => setQuery(event.target.value)}
-              placeholder="Nom du client"
+              onChange={(event) => {
+                setQuery(event.target.value);
+                setBooking(null);
+              }}
+              placeholder="Nom du client, référence ou destination"
               autoComplete="off"
             />
           </label>
-          {loading ? <p className="text-sm text-muted">Recherche des clients…</p> : null}
-          {query.trim().length >= 2 && customers.length ? (
+          {query.trim().length >= 2 && loading ? <BusyBar active label="Recherche des dossiers…" /> : null}
+          {query.trim().length >= 2 && !loading && !dossiers.length ? (
+            <p className="text-sm text-muted">Aucun dossier pour cette recherche.</p>
+          ) : null}
+          {query.trim().length >= 2 && dossiers.length ? (
             <ul className="space-y-1">
-              {customers.map((row) => (
+              {dossiers.map((row) => (
                 <li key={row.id}>
                   <button
                     type="button"
                     className={`flex w-full rounded-2xl px-3 py-2 text-left text-sm font-semibold ${
-                      customer?.id === row.id ? "bg-[#f3f1ea] ring-1 ring-[#c5a880]" : "hover:bg-[#f3f1ea]"
+                      booking?.id === row.id ? "bg-[#f3f1ea] ring-1 ring-[#c5a880]" : "hover:bg-[#f3f1ea]"
                     }`}
-                    onClick={() => {
-                      setCustomer(row);
-                      setBooking(null);
-                    }}
+                    onClick={() => setBooking(row)}
                   >
-                    {customerPickLabel(row)}
+                    {row.label}
                   </button>
                 </li>
               ))}
             </ul>
           ) : null}
-          {customer ? (
-            <button
-              type="button"
-              className="inline-flex min-h-11 items-center rounded-full border border-[var(--admin-navy)] px-3 text-xs font-semibold text-[var(--admin-navy)]"
-              onClick={() => setPickBooking(true)}
-            >
-              {booking ? booking.label : "Choisir le dossier"}
-            </button>
-          ) : (
-            <button
-              type="button"
-              className="inline-flex min-h-11 items-center rounded-full border border-[var(--admin-navy)] px-3 text-xs font-semibold text-[var(--admin-navy)]"
-              onClick={() => setPickBooking(true)}
-            >
-              Chercher un dossier
-            </button>
-          )}
-          <BookingPickDialog
-            open={pickBooking}
-            customerId={customer?.id || ""}
-            selectedId={booking?.id || ""}
-            onSelect={(row) => {
-              setBooking(row);
-              setPickBooking(false);
-            }}
-            onClose={() => setPickBooking(false)}
-          />
           {note ? <p className="text-sm text-[var(--admin-navy)]">{note}</p> : null}
           {done ? <p className="text-sm text-[var(--admin-navy)]">{done}</p> : null}
           {busy ? <BusyBar active label="Ajout au dossier…" /> : null}
