@@ -22,6 +22,7 @@ export type EngineFlight = {
   deCode: string;
   versCode: string;
   date: string | null;
+  arriveeDate: string | null;
   heureLocale: string;
   heureParis: string;
   arriveeLocale: string;
@@ -202,10 +203,21 @@ export function describeSegment(row: EngineFlight, now: Date) {
     : same
       ? ` à ${row.heureLocale}, heure locale et heure de Paris (Europe/Paris)`
       : ` à ${row.heureLocale} heure locale (${zone}), ${row.heureParis} heure de Paris (Europe/Paris)`;
-  const route = [row.de, row.vers].filter(Boolean).join(" vers ");
+  const route = [row.de, row.vers].filter(Boolean).join(" → ");
   const num = row.numero ? `${row.numero} ` : "";
   const place = route ? `${num}${route}` : num.trim() || "vol";
-  return `${place}, ${when}${heure}`.replace(/\s+/g, " ").trim();
+  const arrivee = row.arriveeLocale
+    ? row.arriveeDate && row.date && row.arriveeDate !== row.date
+      ? `, arrivée le ${frenchLongDate(row.arriveeDate)} à ${row.arriveeLocale}`
+      : `, arrivée ${row.arriveeLocale}`
+    : "";
+  return `${place}, ${when}${heure}${arrivee}`.replace(/\s+/g, " ").trim();
+}
+
+export function itinerarySentence(rows: EngineFlight[], now: Date) {
+  const upcoming = sortFlights(rows.filter((row) => row.etat === "a_venir"));
+  if (!upcoming.length) return "";
+  return upcoming.map((row) => describeSegment(row, now)).join("\n");
 }
 
 /** Le retour est daté avant l’aller. On le dit, on ne le réinterprète pas. */
@@ -374,6 +386,7 @@ function flightsOf(stay: ConciergeStay, checkins: EngineCheckin[], cards: boolea
       deCode: item.fromCode,
       versCode: item.toCode,
       date: item.date,
+      arriveeDate: item.endDate,
       heureLocale: item.clock,
       heureParis: clockInParis(item.date, item.clock, zone),
       arriveeLocale: item.arrival,

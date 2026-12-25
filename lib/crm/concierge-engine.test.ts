@@ -115,9 +115,10 @@ test("le filtre bloque une heure inventée, une commission et un prix net", () =
   assert.equal(net.blocked, true);
 });
 
-test("CONCIERGE_ENGINE reste l’ombre tant qu’il n’est pas coupé", () => {
-  assert.equal(conciergeEngineMode({}), "shadow");
-  assert.equal(conciergeEngineMode({ CONCIERGE_ENGINE: "live" }), "shadow");
+test("CONCIERGE_ENGINE est live par défaut, shadow observe, off coupe", () => {
+  assert.equal(conciergeEngineMode({}), "live");
+  assert.equal(conciergeEngineMode({ CONCIERGE_ENGINE: "live" }), "live");
+  assert.equal(conciergeEngineMode({ CONCIERGE_ENGINE: "shadow" }), "shadow");
   assert.equal(conciergeEngineMode({ CONCIERGE_ENGINE: "off" }), "off");
 });
 

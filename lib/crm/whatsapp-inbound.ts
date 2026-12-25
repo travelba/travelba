@@ -746,6 +746,7 @@ export async function receiveWhatsappWebhook(input: {
         now: input.now,
         pending,
         agent,
+        engineEnv: input.env,
       });
       const turn = phase.turn;
       tools = turn.tools?.length ? [...new Set([...(linkedBooking ? ["ajouter_piece"] : []), ...turn.tools])] : tools;
@@ -854,7 +855,17 @@ export async function receiveWhatsappWebhook(input: {
   }
   if (mediaUrl) mediaUrl = await liveConciergeImage(mediaUrl, input.fetchImpl);
   const planned = turnMessages;
-  let bubbles = (planned && reply === planned.join("\n\n") ? planned : [reply]).filter((line) => line.trim()).slice(0, 3);
+  let bubbles = (planned && reply === planned.join("\n\n") ? planned : [reply]).filter((line) => line.trim());
+  if (bubbles.length > 1) {
+    const joined = bubbles
+      .join("\n")
+      .replace(/(?:^|\n)[ \t]*le concierge(?:\s*-\s*travel ba)?\.?[ \t]*/gi, "\n")
+      .replace(/\n{3,}/g, "\n\n")
+      .trim();
+    bubbles = [withConciergeSignature(joined)];
+  } else if (bubbles.length === 1) {
+    bubbles = [withConciergeSignature(bubbles[0])];
+  }
   const declined = declinesAgencyOffer(answered, prior);
   if (declined) {
     handoff = null;
