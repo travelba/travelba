@@ -20,7 +20,7 @@ export function ConciergeProposalDesk({ id, draft }: { id: string; draft: string
       setNote(body?.error || "La décision n’a pas abouti.");
       return;
     }
-    setNote(body?.sent ? "Message envoyé." : "Décision enregistrée. Aucun message n’est parti.");
+    setNote(body?.sent ? "Envoi effectué." : "Décision enregistrée. Aucun message n’est parti.");
     router.refresh();
   }
 

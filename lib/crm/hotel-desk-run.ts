@@ -506,6 +506,17 @@ export async function syncHotelDeskThreads(admin: Admin, bookingId: string, prel
       }
     }
     replied = await mirrorThreadReplies(admin, bookingId, letters, notes);
+    const inbound = ((await loadHotelThread(admin, bookingId)) as CrmHotelThreadMessage[]).filter((row) => row.direction === "in");
+    const latest = inbound.sort((a, b) => a.received_at.localeCompare(b.received_at)).at(-1);
+    if (latest) {
+      const { followHotelReply } = await import("./concierge-agent-live");
+      await followHotelReply(admin as never, {
+        bookingId,
+        itemId: latest.booking_item_id,
+        body: latest.body || "",
+        messageId: latest.gmail_message_id,
+      }).catch(() => undefined);
+    }
   } catch {
     replied = 0;
   }

@@ -96,7 +96,7 @@ export async function POST(request: Request) {
     if (!ID.test(proposalId)) return jsonError("Proposition manquante", 400);
     const { data, error } = await admin
       .from("crm_concierge_proposals")
-      .select("id, draft_body, status, phone, customer_id, booking_id")
+      .select("id, draft_body, status, phone, customer_id, booking_id, kind, payload")
       .eq("id", proposalId)
       .maybeSingle();
     if (error || !data) return jsonError("La migration du Concierge n’est pas encore appliquée.", 503);
@@ -117,6 +117,34 @@ export async function POST(request: Request) {
       })
       .eq("id", proposalId);
     if (updateError) return jsonError("La proposition n’a pas été mise à jour.", 503);
+    const kind = String((data as { kind?: string }).kind || "");
+    if (kind === "hotel_mail" && (decision.status === "approved" || decision.status === "edited")) {
+      const payload = ((data as { payload?: Record<string, unknown> }).payload || {}) as Record<string, unknown>;
+      const bookingId = String(payload.bookingId || data.booking_id || "");
+      const itemId = String(payload.itemId || "");
+      const recipients = Array.isArray(payload.recipients) ? payload.recipients.map(String) : [];
+      const { sendApprovedHotelMail } = await import("@/lib/crm/concierge-agent-live");
+      const mailed = await sendApprovedHotelMail(admin, {
+        status: decision.status,
+        bookingId,
+        itemId,
+        subject: String(payload.subject || "Travel BA"),
+        body: String(decision.body || data.draft_body || ""),
+        recipients,
+        staffId: auth.staff.id,
+      });
+      if (mailed.sent && bookingId) {
+        await admin
+          .from("crm_concierge_cases")
+          .update({ status: "waiting_hotel", updated_at: new Date().toISOString() })
+          .eq("booking_id", bookingId)
+          .eq("status", "draft");
+      }
+      return NextResponse.json({ ok: true, sent: mailed.sent, status: decision.status, error: mailed.error });
+    }
+    if (kind === "commercial") {
+      return NextResponse.json({ ok: true, sent: false, status: decision.status });
+    }
     let sent = false;
     const phone = toE164(String(data.phone || ""), "FR");
     const outbound = decision.body;
