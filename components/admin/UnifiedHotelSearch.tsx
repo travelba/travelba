@@ -3,6 +3,9 @@
 import { useEffect, useRef, useState } from "react";
 import Link from "next/link";
 import { BookingPickDialog } from "@/components/admin/BookingPickDialog";
+import { AddHotelToDossierModal } from "@/components/admin/hotel-search/AddHotelToDossierModal";
+import { QuoteRateActions } from "@/components/admin/hotel-search/QuoteRateActions";
+import { QuoteSelectionBar } from "@/components/admin/hotel-search/QuoteSelectionBar";
 import { ExpediaRatePanel } from "@/components/admin/ExpediaRatePanel";
 import { LittleEmperorsBookingPanel } from "@/components/admin/LittleEmperorsBookingPanel";
 import { UnifiedHotelFilters } from "@/components/admin/UnifiedHotelFilters";
@@ -62,6 +65,13 @@ import {
   supplierRoomLabelDiffers,
   type RateCriteriaFilter,
 } from "@/lib/crm/hotel-providers/room-grouping";
+import {
+  formatHotelQuoteWhatsApp,
+  hotelQuoteOptionFromDesk,
+  MAX_HOTEL_QUOTE_OPTIONS,
+  toggleHotelQuoteSelection,
+  type HotelQuoteOption,
+} from "@/lib/crm/hotel-providers/quote-formatter";
 
 type RateRow = {
   source: string;
@@ -766,6 +776,10 @@ function HotelRoomGroups({
   nights,
   criteria,
   onCriteria,
+  selectedKeys,
+  selectionFull,
+  onToggleQuote,
+  onAddQuote,
 }: {
   rates: RateRow[];
   hotel: HotelRow;
@@ -773,6 +787,10 @@ function HotelRoomGroups({
   nights: number;
   criteria: RateCriteriaFilter;
   onCriteria: (next: RateCriteriaFilter) => void;
+  selectedKeys: Set<string>;
+  selectionFull: boolean;
+  onToggleQuote: (option: HotelQuoteOption) => void;
+  onAddQuote: (option: HotelQuoteOption) => void;
 }) {
   const visibleRooms = filterRatesByCriteria(rates, criteria);
   const groups = groupRatesByRoom(visibleRooms);
@@ -808,7 +826,21 @@ function HotelRoomGroups({
                     {criteriaGroupHeading(criteriaGroup, formatComparedNet(criteriaGroup.best))}
                   </p>
                   <ul className="space-y-2">
-                    {criteriaGroup.rates.map((rate, index) => (
+                    {criteriaGroup.rates.map((rate, index) => {
+                      const quote =
+                        stay &&
+                        hotelQuoteOptionFromDesk({
+                          hotelId: hotel.canonical.id,
+                          hotel: {
+                            name: hotel.canonical.name,
+                            city: hotel.canonical.city,
+                            stars: hotel.canonical.stars,
+                            providers: hotel.providers,
+                          },
+                          rate,
+                          stay,
+                        });
+                      return (
                       <li
                         key={`${rate.source}-${rate.providerHotelId}-${rate.roomName}-${rate.netCents}-${index}`}
                         className="flex flex-col gap-2 rounded-xl bg-[var(--admin-peach)]/40 p-3 sm:flex-row sm:items-center sm:justify-between"
@@ -835,9 +867,18 @@ function HotelRoomGroups({
                           <div className="mt-3 w-full md:mt-2 md:w-auto">
                             <RateBooking rate={rate} hotel={hotel} stay={stay} index={`${criteriaGroup.key}-${index}`} />
                           </div>
+                          {quote ? (
+                            <QuoteRateActions
+                              selected={selectedKeys.has(quote.key)}
+                              disabled={selectionFull}
+                              onToggle={() => onToggleQuote(quote)}
+                              onAdd={() => onAddQuote(quote)}
+                            />
+                          ) : null}
                         </div>
                       </li>
-                    ))}
+                      );
+                    })}
                   </ul>
                 </div>
               ))}
@@ -984,7 +1025,31 @@ function SearchResults({
   const [filtersOpen, setFiltersOpen] = useState(false);
   const [refreshed, setRefreshed] = useState<Record<string, boolean>>({});
   const [roomCriteria, setRoomCriteria] = useState<Record<string, RateCriteriaFilter>>({});
+  const [selectedQuotes, setSelectedQuotes] = useState<HotelQuoteOption[]>([]);
+  const [quoteCopied, setQuoteCopied] = useState(false);
+  const [dossierQuotes, setDossierQuotes] = useState<HotelQuoteOption[] | null>(null);
+  const selectedKeys = new Set(selectedQuotes.map((row) => row.key));
   const nights = stay ? nightsBetween(stay.checkIn, stay.checkOut) : 0;
+
+  function toggleQuote(option: HotelQuoteOption) {
+    setQuoteCopied(false);
+    setSelectedQuotes((current) => toggleHotelQuoteSelection(current, option));
+  }
+
+  function addQuote(option: HotelQuoteOption) {
+    setDossierQuotes([option]);
+  }
+
+  async function copyQuotes() {
+    const text = formatHotelQuoteWhatsApp(selectedQuotes);
+    if (!text) return;
+    try {
+      await navigator.clipboard.writeText(text);
+      setQuoteCopied(true);
+    } catch {
+      setQuoteCopied(false);
+    }
+  }
 
   useEffect(() => {
     if (!openHotelId || view !== "liste") return;
@@ -1178,6 +1243,17 @@ function SearchResults({
       {view === "liste" && hotels.length && !filtered.length ? (
         <p className="text-sm text-muted">Aucun hôtel ne correspond à ces filtres.</p>
       ) : null}
+      <QuoteSelectionBar
+        count={selectedQuotes.length}
+        copied={quoteCopied}
+        onCopy={() => void copyQuotes()}
+        onClear={() => {
+          setSelectedQuotes([]);
+          setQuoteCopied(false);
+        }}
+        onAdd={() => setDossierQuotes(selectedQuotes)}
+      />
+      <AddHotelToDossierModal open={Boolean(dossierQuotes?.length)} options={dossierQuotes || []} onClose={() => setDossierQuotes(null)} />
       {view === "liste" ? (
       <ul className="space-y-3">
         {filtered.map((hotel) => {
@@ -1257,6 +1333,10 @@ function SearchResults({
                     nights={nights}
                     criteria={roomCriteria[hotel.canonical.id] || "all"}
                     onCriteria={(next) => setRoomCriteria((current) => ({ ...current, [hotel.canonical.id]: next }))}
+                    selectedKeys={selectedKeys}
+                    selectionFull={selectedQuotes.length >= MAX_HOTEL_QUOTE_OPTIONS}
+                    onToggleQuote={toggleQuote}
+                    onAddQuote={addQuote}
                   />
                 )}
               </details>
