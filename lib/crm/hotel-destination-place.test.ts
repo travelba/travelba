@@ -1,11 +1,13 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import {
+  DESTINATION_NEARBY_CITY_KM,
   ratehawkQueryForDestination,
   ratesInDestination,
   resolveAgencyCountry,
   resolveAgencyDestination,
 } from "./hotel-providers/destination-place";
+import { distanceKm } from "./hotel-providers/matching";
 import { fillSearchCoords } from "./hotel-providers/unified-search";
 import {
   DESTINATION_EXTRA_HOTEL_CAP,
@@ -14,6 +16,7 @@ import {
   LE_CITY_HOTEL_CAP,
   LE_CITY_RATE_CAP,
   LE_CITY_SHORT_RESULT,
+  leCatalogFallbackIds,
 } from "./hotel-providers/search-bounds";
 import { pickCompletion } from "./ratehawk/search";
 
@@ -145,6 +148,97 @@ test("un pays donne un point et une requête RateHawk, une ville reste une ville
   assert.deepEqual(
     kept.map((row) => row.providerHotelId),
     ["rome"]
+  );
+});
+
+const deauville = { lat: 49.3594, lng: 0.0749 };
+
+test("Deauville garde Trouville-sur-Mer et Canapville, écarte Honfleur et Cabourg", () => {
+  assert.equal(DESTINATION_NEARBY_CITY_KM, 8);
+  const trouville = { lat: 49.3672, lng: 0.0811 };
+  const canapville = { lat: 49.3265, lng: 0.1418 };
+  const honfleur = { lat: 49.4187, lng: 0.2329 };
+  const cabourg = { lat: 49.2875, lng: -0.1147 };
+  assert.ok((distanceKm(deauville, trouville) || 99) <= 1.2);
+  assert.ok((distanceKm(deauville, canapville) || 99) <= 6.3);
+  assert.ok((distanceKm(deauville, honfleur) || 0) > 8);
+  assert.ok((distanceKm(deauville, cabourg) || 0) > 8);
+  const kept = ratesInDestination(
+    [
+      { hotel: { city: "Deauville", country: "FR", coords: deauville }, providerHotelId: "10559" },
+      { hotel: { city: "Deauville", country: "FR", coords: { lat: 49.358, lng: 0.076 } }, providerHotelId: "7391" },
+      { hotel: { city: "Trouville Sur Mer", country: "FR", coords: trouville }, providerHotelId: "cures" },
+      { hotel: { city: "Canapville", country: "FR", coords: canapville }, providerHotelId: "manoirs" },
+      { hotel: { city: "Normandy", country: "FR", coords: { lat: 49.361, lng: 0.078 } }, providerHotelId: "region" },
+      { hotel: { city: "Honfleur", country: "FR", coords: honfleur }, providerHotelId: "honfleur" },
+      { hotel: { city: "Cabourg", country: "FR", coords: cabourg }, providerHotelId: "cabourg" },
+    ],
+    "Deauville",
+    "Deauville",
+    deauville
+  );
+  assert.deepEqual(
+    kept.map((row) => row.providerHotelId),
+    ["10559", "7391", "cures", "manoirs", "region"]
+  );
+});
+
+test("Courchevel écarte encore Méribel, Paris écarte Bagnolet sans toucher un hôtel de Paris", () => {
+  const courchevel = ratesInDestination(
+    [
+      { hotel: { city: "Courchevel", country: "FR", coords: { lat: 45.415, lng: 6.634 } }, providerHotelId: "lana" },
+      { hotel: { city: "Méribel-les-Allues", country: "FR", coords: { lat: 45.394, lng: 6.567 } }, providerHotelId: "kaila" },
+      { hotel: { city: "Meribel", country: "FR", coords: { lat: 45.395, lng: 6.574 } }, providerHotelId: "coucou" },
+      { hotel: { city: "La Tania", country: "FR", coords: { lat: 45.432, lng: 6.595 } }, providerHotelId: "tania" },
+    ],
+    "Courchevel",
+    "Courchevel",
+    { lat: 45.415, lng: 6.634 }
+  );
+  assert.deepEqual(
+    courchevel.map((row) => row.providerHotelId),
+    ["lana"]
+  );
+  const paris = ratesInDestination(
+    [
+      { hotel: { city: "Paris", country: "FR", coords: { lat: 48.869, lng: 2.313 } }, providerHotelId: "reserve" },
+      {
+        hotel: { city: "Paris", country: "FR", coords: { lat: 48.863, lng: 2.398 } },
+        providerHotelId: "novotel-paris-montreuil-vincennes",
+      },
+      { hotel: { city: "Bagnolet", country: "FR", coords: { lat: 48.867, lng: 2.418 } }, providerHotelId: "bagnolet" },
+      { hotel: { city: "Montreuil", country: "FR", coords: { lat: 48.861, lng: 2.443 } }, providerHotelId: "montreuil" },
+    ],
+    "Paris"
+  );
+  assert.deepEqual(
+    paris.map((row) => row.providerHotelId),
+    ["reserve", "novotel-paris-montreuil-vincennes"]
+  );
+});
+
+test("le repli catalogue Little Emperors retente un jumelé sans tarif et ne double pas un succès", () => {
+  const catalog = [10559, 7391, 8801, 8802];
+  assert.deepEqual(
+    leCatalogFallbackIds(catalog, {
+      cityRates: [{ providerHotelId: "8801" }],
+      pairedResult: { ok: false, rates: [] },
+    }),
+    [10559, 7391, 8802]
+  );
+  assert.deepEqual(
+    leCatalogFallbackIds(catalog, {
+      cityRates: [],
+      pairedResult: { ok: true, rates: [{ providerHotelId: "10559" }] },
+    }),
+    [7391, 8801, 8802]
+  );
+  assert.deepEqual(
+    leCatalogFallbackIds(catalog, {
+      cityRates: [{ providerHotelId: "8801" }],
+      pairedResult: { ok: true, rates: [{ providerHotelId: "10559" }, { providerHotelId: "7391" }] },
+    }),
+    [8802]
   );
 });
 
