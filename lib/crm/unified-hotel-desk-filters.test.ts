@@ -387,6 +387,9 @@ test("l’écran agence n’ajoute ni prix de vente ni parcours client", () => {
   assert.match(filters, /5★ uniquement/);
   assert.match(filters, /Commission décroissante/);
   assert.match(filters, /Filtrer les résultats/);
+  assert.match(filters, /Filtres avancés/);
+  assert.match(search, /Afficher plus/);
+  assert.match(search, /deskStayGuestLabel|1 enfant/);
   assert.equal(filters.includes("3★ et moins"), false);
   assert.match(map, /NEXT_PUBLIC_MAPBOX_TOKEN/);
   assert.match(map, /Google Maps/);

@@ -1,8 +1,10 @@
 "use client";
 
+import { useState } from "react";
 import { Field, fieldControlClass } from "@/components/crm/fields";
 import {
   DEFAULT_DESK_FILTERS,
+  deskAdvancedFilterCount,
   deskFilterCountLabel,
   deskFiltersAreDefault,
   type DeskFilters,
@@ -28,12 +30,15 @@ export function HotelResultsFilters({
   total: number;
   onChange: (next: DeskFilters) => void;
 }) {
+  const advancedCount = deskAdvancedFilterCount(filters);
+  const [advancedOpen, setAdvancedOpen] = useState(advancedCount > 0);
+
   function patch(partial: Partial<DeskFilters>) {
     onChange({ ...filters, ...partial });
   }
 
   return (
-    <div className="space-y-3 rounded-2xl border border-[var(--border)] bg-white p-4" data-hotel-results-filters="1">
+    <div className="space-y-3 rounded-2xl border border-[var(--border)] bg-white p-3 sm:p-4" data-hotel-results-filters="1">
       <div className="flex flex-wrap items-end justify-between gap-3">
         <p className="text-sm font-semibold text-[var(--admin-navy)]">{deskFilterCountLabel(shown, total)}</p>
         {deskFiltersAreDefault(filters) ? null : (
@@ -64,7 +69,7 @@ export function HotelResultsFilters({
           5★ uniquement
         </button>
       </div>
-      <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
+      <div className="grid gap-3 sm:grid-cols-[minmax(0,1.4fr)_minmax(10rem,0.8fr)]">
         <Field label="Nom de l’hôtel">
           <input
             className={fieldControlClass}
@@ -73,30 +78,6 @@ export function HotelResultsFilters({
             autoComplete="off"
             placeholder="Filtrer les résultats"
           />
-        </Field>
-        <Field label="Étoiles">
-          <select
-            className={fieldControlClass}
-            value={filters.stars}
-            onChange={(event) => patch({ stars: event.target.value as DeskStarFilter })}
-          >
-            <option value="all">4★ & 5★</option>
-            <option value="5">5★</option>
-            <option value="4">4★</option>
-          </select>
-        </Field>
-        <Field label="Fournisseur">
-          <select
-            className={fieldControlClass}
-            value={filters.provider}
-            onChange={(event) => patch({ provider: event.target.value as DeskProviderFilter })}
-          >
-            <option value="all">Tous</option>
-            <option value="compared">Comparés multi-fournisseurs</option>
-            <option value="ratehawk">RateHawk</option>
-            <option value="little_emperors">Little Emperors</option>
-            <option value="expedia">Expedia</option>
-          </select>
         </Field>
         <Field label="Tri">
           <select
@@ -111,43 +92,79 @@ export function HotelResultsFilters({
             <option value="rates_desc">Nombre de tarifs / fournisseurs</option>
           </select>
         </Field>
-        <Field label="Prix min. (€)">
-          <input
-            className={fieldControlClass}
-            inputMode="decimal"
-            value={filters.priceMin}
-            onChange={(event) => patch({ priceMin: event.target.value })}
-            placeholder="0"
-          />
-        </Field>
-        <Field label="Prix max. (€)">
-          <input
-            className={fieldControlClass}
-            inputMode="decimal"
-            value={filters.priceMax}
-            onChange={(event) => patch({ priceMax: event.target.value })}
-            placeholder="Sans plafond"
-          />
-        </Field>
       </div>
-      <div className="flex flex-wrap gap-3 text-sm text-[var(--admin-navy)]">
-        <label className="inline-flex min-h-11 items-center gap-2 rounded-full border border-[var(--admin-navy)] px-3">
-          <input
-            type="checkbox"
-            checked={filters.refundableOnly}
-            onChange={(event) => patch({ refundableOnly: event.target.checked })}
-          />
-          Annulation gratuite uniquement
-        </label>
-        <label className="inline-flex min-h-11 items-center gap-2 rounded-full border border-[var(--admin-navy)] px-3">
-          <input
-            type="checkbox"
-            checked={filters.breakfastOnly}
-            onChange={(event) => patch({ breakfastOnly: event.target.checked })}
-          />
-          Petit-déjeuner inclus
-        </label>
-      </div>
+      <details
+        className="rounded-xl border border-[var(--border)] px-3 py-2"
+        open={advancedOpen}
+        onToggle={(event) => setAdvancedOpen(event.currentTarget.open)}
+      >
+        <summary className="cursor-pointer text-sm font-semibold text-[var(--admin-navy)]">
+          Filtres avancés
+          {advancedCount ? ` · ${advancedCount}` : ""}
+        </summary>
+        <div className="mt-3 grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
+          <Field label="Étoiles">
+            <select
+              className={fieldControlClass}
+              value={filters.stars}
+              onChange={(event) => patch({ stars: event.target.value as DeskStarFilter })}
+            >
+              <option value="all">4★ & 5★</option>
+              <option value="5">5★</option>
+              <option value="4">4★</option>
+            </select>
+          </Field>
+          <Field label="Fournisseur">
+            <select
+              className={fieldControlClass}
+              value={filters.provider}
+              onChange={(event) => patch({ provider: event.target.value as DeskProviderFilter })}
+            >
+              <option value="all">Tous</option>
+              <option value="compared">Comparés multi-fournisseurs</option>
+              <option value="ratehawk">RateHawk</option>
+              <option value="little_emperors">Little Emperors</option>
+              <option value="expedia">Expedia</option>
+            </select>
+          </Field>
+          <Field label="Prix min. (€)">
+            <input
+              className={fieldControlClass}
+              inputMode="decimal"
+              value={filters.priceMin}
+              onChange={(event) => patch({ priceMin: event.target.value })}
+              placeholder="0"
+            />
+          </Field>
+          <Field label="Prix max. (€)">
+            <input
+              className={fieldControlClass}
+              inputMode="decimal"
+              value={filters.priceMax}
+              onChange={(event) => patch({ priceMax: event.target.value })}
+              placeholder="Sans plafond"
+            />
+          </Field>
+        </div>
+        <div className="mt-3 flex flex-wrap gap-3 text-sm text-[var(--admin-navy)]">
+          <label className="inline-flex min-h-11 items-center gap-2 rounded-full border border-[var(--admin-navy)] px-3">
+            <input
+              type="checkbox"
+              checked={filters.refundableOnly}
+              onChange={(event) => patch({ refundableOnly: event.target.checked })}
+            />
+            Annulation gratuite uniquement
+          </label>
+          <label className="inline-flex min-h-11 items-center gap-2 rounded-full border border-[var(--admin-navy)] px-3">
+            <input
+              type="checkbox"
+              checked={filters.breakfastOnly}
+              onChange={(event) => patch({ breakfastOnly: event.target.checked })}
+            />
+            Petit-déjeuner inclus
+          </label>
+        </div>
+      </details>
     </div>
   );
 }

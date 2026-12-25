@@ -1,4 +1,5 @@
 import { foldHotelLabel } from "@/lib/crm/hotel-catalog";
+import { translateLeBenefit } from "@/lib/crm/le-included";
 import { agencyComparedEurCents, type AgencyComparedRate } from "./ratehawk-agency-markup";
 import {
   commissionText,
@@ -147,10 +148,13 @@ export function formatDeskRateCancellation(rate: {
 
 function perkLabel(raw: string) {
   const line = raw.replace(/\s+/g, " ").trim();
-  const credit = line.match(/^([$£€])\s*(\d+(?:[.,]\d+)?)\s+food\s*(?:&|and)\s*beverage credit(?: per stay)?$/i);
+  const credit = line.match(/^([$£€])\s*(\d+(?:[.,]\d+)?)\s+food\s*(?:&|and)\s*beverage credit(?: per stay)?$/i)
+    || line.match(/^(\d+(?:[.,]\d+)?)\s*([$£€])\s+food\s*(?:&|and)\s*beverage credit(?: per stay)?$/i);
   if (credit) {
-    const amount = credit[2]!.replace(".", ",");
-    return `Crédit ${amount} ${credit[1]} restauration par séjour`;
+    const symbolFirst = /^[$£€]/.test(credit[1] || "");
+    const amount = (symbolFirst ? credit[2] : credit[1])!.replace(".", ",");
+    const currency = symbolFirst ? credit[1] : credit[2];
+    return `Crédit ${amount} ${currency} restauration par séjour`;
   }
   const hotelCredit =
     line.match(/^([$£€])\s*(\d+(?:[.,]\d+)?)\s+hotel credit(?: per stay)?$/i) ||
@@ -161,7 +165,17 @@ function perkLabel(raw: string) {
   if (/^daily breakfast for two guests$/i.test(line)) return "Petit-déjeuner quotidien pour deux personnes";
   if (/^complimentary breakfast$/i.test(line)) return "Petit-déjeuner offert";
   if (/^early check[-\s]?in\s*\/\s*late check[-\s]?out$/i.test(line)) return "Enregistrement anticipé et départ tardif";
-  return line;
+  const translated = translateLeBenefit(line);
+  return translated || line;
+}
+
+function perkDedupeKey(label: string) {
+  const folded = foldHotelLabel(label);
+  if (/\bcredit\b/.test(folded) || /restauration/.test(folded)) {
+    const amount = folded.match(/(\d+(?:[.,]\d+)?)/);
+    if (amount) return `credit:${amount[1]}`;
+  }
+  return folded;
 }
 
 /** Pastilles VIP fournies par le tarif. Rien n’est inventé, les mentions légales restent dehors. */
@@ -171,8 +185,8 @@ export function deskVipPerkBadges(perks: string[] | null | undefined) {
   for (const raw of perks || []) {
     const label = perkLabel(raw);
     if (!label) continue;
-    const folded = foldHotelLabel(label);
-    if (!folded || LEGAL_PERK.test(folded) || seen.has(folded)) continue;
+    const folded = perkDedupeKey(label);
+    if (!folded || LEGAL_PERK.test(foldHotelLabel(label)) || seen.has(folded)) continue;
     seen.add(folded);
     out.push(label);
   }

@@ -51,7 +51,7 @@ export function DeskRatePerkPills({ perks }: { perks?: string[] }) {
       {badges.map((badge) => (
         <li
           key={badge}
-          className="rounded-full border border-[var(--admin-gold)]/50 bg-[#f6f1e8] px-2 py-0.5 text-[11px] font-semibold text-[var(--admin-navy)]"
+          className="max-w-full whitespace-normal rounded-full border border-[var(--admin-gold)]/50 bg-[#f6f1e8] px-2 py-0.5 text-[11px] font-semibold leading-snug text-[var(--admin-navy)]"
         >
           {badge}
         </li>

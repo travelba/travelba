@@ -53,6 +53,17 @@ export type DeskFilterHotel = {
   rates: DeskFilterRate[];
 };
 
+export function deskAdvancedFilterCount(filters: DeskFilters) {
+  let count = 0;
+  if (filters.stars !== "all") count += 1;
+  if (filters.provider !== "all" && filters.provider !== "compared") count += 1;
+  if (filters.priceMin.trim()) count += 1;
+  if (filters.priceMax.trim()) count += 1;
+  if (filters.refundableOnly) count += 1;
+  if (filters.breakfastOnly) count += 1;
+  return count;
+}
+
 export function deskFiltersAreDefault(filters: DeskFilters) {
   return (
     !filters.name.trim() &&

@@ -1,6 +1,7 @@
-import { formatDateFr, formatDateTimeFr } from "@/lib/crm/dates";
+import { formatDateFr } from "@/lib/crm/dates";
 import { deskStarBadge, rateHasBreakfast } from "./desk-filters";
-import { formatComparedNet, formatDeskCancellationLabel } from "./desk-view";
+import { deskVipPerkBadges, formatDeskRateCancellation } from "./desk-rate-compare";
+import { formatComparedNet } from "./desk-view";
 import { agencyComparedCents, agencyComparedEurCents, type AgencyComparedRate } from "./ratehawk-agency-markup";
 
 /** Au plus trois options dans un devis collé au client. */
@@ -25,6 +26,7 @@ export type HotelQuoteRate = AgencyComparedRate & {
   board: { code?: string; label: string };
   cancellation: { text: string; refundable: boolean; freeUntil: string | null };
   currency: string;
+  perks?: string[];
 };
 
 export type HotelQuoteHotel = {
@@ -88,28 +90,22 @@ export function hotelQuoteClientAmount(rate: HotelQuoteRate) {
 export function hotelQuoteBreakfastLabel(rate: Pick<HotelQuoteRate, "board">) {
   const label = (rate.board.label || "").replace(/\s+/g, " ").trim();
   if (rateHasBreakfast(rate)) {
-    if (!label) return "Petit-déjeuner inclus";
+    if (!label || /petit[- ]?d[ée]jeuner/i.test(label) || /^bb$/i.test(label)) return "Petit-déjeuner inclus";
     if (/inclus/i.test(label)) return label;
-    return `${label} · petit-déjeuner inclus`;
+    return `${label} inclus`;
   }
   if (label) return /non inclus/i.test(label) ? label : `${label} · petit-déjeuner non inclus`;
   if ((rate.board.code || "").trim()) return "Petit-déjeuner non inclus";
   return "";
 }
 
-function parisCancellationDeadline(freeUntil: string | null | undefined) {
-  const raw = (freeUntil || "").trim();
-  if (!raw) return "";
-  if (raw.length === 10) return `${formatDateFr(raw)} (heure de Paris)`;
-  const stamped = formatDateTimeFr(raw);
-  return stamped ? `${stamped} (heure de Paris)` : "";
+/** Même libellé que l’écran agence : une seule date, une seule heure de Paris. */
+export function hotelQuoteCancellationLabel(rate: Pick<HotelQuoteRate, "cancellation" | "source">) {
+  return formatDeskRateCancellation(rate);
 }
 
-export function hotelQuoteCancellationLabel(rate: Pick<HotelQuoteRate, "cancellation">) {
-  const text = formatDeskCancellationLabel(rate.cancellation.text, rate.cancellation);
-  const deadline = parisCancellationDeadline(rate.cancellation.freeUntil);
-  if (deadline && !/heure de Paris/i.test(text)) return `${text} · ${deadline}`;
-  return text;
+export function hotelQuotePerkLabels(rate: Pick<HotelQuoteRate, "perks">) {
+  return deskVipPerkBadges(rate.perks).filter((label) => !hotelQuoteLeaksInternal(label));
 }
 
 export function hotelQuoteSelectionLabel(count: number) {
@@ -170,6 +166,7 @@ function optionBlock(option: HotelQuoteOption, index: number, total: number) {
   const nights = hotelQuoteNights(option.stay.checkIn, option.stay.checkOut);
   const stars = hotelQuoteStarsLabel(option.hotel);
   const breakfast = hotelQuoteBreakfastLabel(option.rate);
+  const perks = hotelQuotePerkLabels(option.rate);
   const lines = [
     total > 1 ? `Option ${index + 1}` : "",
     [option.hotel.name, stars].filter(Boolean).join(" · "),
@@ -178,6 +175,7 @@ function optionBlock(option: HotelQuoteOption, index: number, total: number) {
     hotelQuoteOccupancy(option.stay),
     option.rate.roomName ? `Chambre : ${option.rate.roomName}` : "",
     breakfast ? `Pension : ${breakfast}` : "",
+    perks.length ? `Avantages : ${perks.join(" · ")}` : "",
     `Annulation : ${hotelQuoteCancellationLabel(option.rate)}`,
     `Prix : ${hotelQuoteClientPrice(option.rate)}`,
   ];

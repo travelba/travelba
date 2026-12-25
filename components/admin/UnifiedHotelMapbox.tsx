@@ -3,6 +3,7 @@
 import { useEffect, useRef, useState } from "react";
 import mapboxgl from "mapbox-gl";
 import { hotelMapBounds } from "@/lib/crm/hotel-map";
+import { clusterDeskMapHotels, deskClusterLabel } from "@/lib/crm/hotel-providers/desk-map-cluster";
 import { fatalMapboxError, rewriteMapboxRequest } from "@/lib/crm/mapbox-proxy";
 import "mapbox-gl/dist/mapbox-gl.css";
 
@@ -41,6 +42,7 @@ export function UnifiedHotelMapbox({
   const mapRef = useRef<mapboxgl.Map | null>(null);
   const markersRef = useRef<Map<string, mapboxgl.Marker>>(new Map());
   const boundsKeyRef = useRef("");
+  const [viewTick, setViewTick] = useState(0);
   const hotelsRef = useRef(hotels);
   const onSelectRef = useRef(onSelect);
   const onFailRef = useRef(onFail);
@@ -111,13 +113,15 @@ export function UnifiedHotelMapbox({
       });
       created.on("click", (event: mapboxgl.MapMouseEvent) => {
         const target = event.originalEvent.target;
-        if (target instanceof Element && target.closest("[data-desk-map-pin]")) return;
+        if (target instanceof Element && (target.closest("[data-desk-map-pin]") || target.closest("[data-desk-map-cluster]"))) return;
         onSelectRef.current?.("");
       });
       created.getCanvas().addEventListener("webglcontextlost", () => fail("webgl"));
       created.on("load", () => {
         if (!cancelled) created.resize();
       });
+      created.on("zoomend", () => setViewTick((value) => value + 1));
+      created.on("moveend", () => setViewTick((value) => value + 1));
       setGeneration((value) => value + 1);
     };
 
@@ -144,7 +148,43 @@ export function UnifiedHotelMapbox({
     if (!map) return;
     const markers = markersRef.current;
     const live = new Set<string>();
-    for (const hotel of hotels) {
+    const clustered = clusterDeskMapHotels(hotels, (hotel) => {
+      const point = map.project([hotel.lng, hotel.lat]);
+      return { x: point.x, y: point.y };
+    });
+    const visibleHotels: DeskMapHotel[] = [];
+    for (const item of clustered) {
+      if (item.kind === "pin") visibleHotels.push(item.hotel);
+    }
+    for (const item of clustered) {
+      if (item.kind !== "cluster") continue;
+      live.add(item.id);
+      let marker = markers.get(item.id);
+      if (!marker) {
+        const element = document.createElement("button");
+        element.type = "button";
+        element.dataset.deskMapCluster = "1";
+        element.className =
+          "z-20 rounded-full bg-[var(--admin-navy)] px-2 py-1 text-[12px] font-semibold text-white shadow-sm hover:z-50 hover:shadow-md";
+        element.addEventListener("click", (event) => {
+          event.stopPropagation();
+          const ids = (element.dataset.hotelIds || "").split("|").filter(Boolean);
+          const members = hotelsRef.current.filter((hotel) => ids.includes(hotel.id));
+          if (!members.length || !mapRef.current) return;
+          const bounds = hotelMapBounds(members.map((hotel) => ({ lat: hotel.lat, lng: hotel.lng })));
+          if (!bounds) return;
+          mapRef.current.fitBounds([bounds.sw, bounds.ne], { padding: 48, maxZoom: 16, duration: 350 });
+        });
+        marker = new mapboxgl.Marker({ element, anchor: "bottom" }).setLngLat([item.lng, item.lat]).addTo(map);
+        markers.set(item.id, marker);
+      }
+      const element = marker.getElement();
+      element.dataset.hotelIds = item.hotels.map((hotel) => hotel.id).join("|");
+      element.textContent = String(item.hotels.length);
+      element.setAttribute("aria-label", deskClusterLabel(item.hotels.length));
+      marker.setLngLat([item.lng, item.lat]);
+    }
+    for (const hotel of visibleHotels) {
       live.add(hotel.id);
       let marker = markers.get(hotel.id);
       if (!marker) {
@@ -206,7 +246,7 @@ export function UnifiedHotelMapbox({
     };
     if (map.loaded()) fit();
     else map.once("load", fit);
-  }, [generation, hotels, selectedId]);
+  }, [generation, hotels, selectedId, viewTick]);
 
   return (
     <div

@@ -1,8 +1,9 @@
 "use client";
 
 import dynamic from "next/dynamic";
-import { useState } from "react";
+import { useMemo, useState } from "react";
 import { publicMapboxStyle, publicMapboxToken } from "@/lib/crm/hotel-map";
+import { clusterDeskMapHotels, deskClusterLabel } from "@/lib/crm/hotel-providers/desk-map-cluster";
 import type { DeskMapHotel } from "@/components/admin/UnifiedHotelMapbox";
 
 const UnifiedHotelMapbox = dynamic(
@@ -54,6 +55,10 @@ function OsmDeskMap({
   const x0 = Math.floor(origin.x) - 1;
   const y0 = Math.floor(origin.y) - 1;
   const tiles = [0, 1, 2].flatMap((row) => [0, 1, 2].map((col) => ({ x: x0 + col, y: y0 + row, col, row })));
+  const clustered = clusterDeskMapHotels(hotels, (hotel) => {
+    const point = project(hotel.lat, hotel.lng, zoom);
+    return { x: (point.x - x0) * 256, y: (point.y - y0) * 256 };
+  });
   return (
     <div className="relative h-80 overflow-hidden rounded-2xl border border-[var(--border)] bg-[#d9e2ea]" data-desk-map="osm">
       <div className="absolute inset-0 grid grid-cols-3 grid-rows-3">
@@ -70,11 +75,29 @@ function OsmDeskMap({
           />
         ))}
       </div>
-      {hotels.map((hotel) => {
-        const point = project(hotel.lat, hotel.lng, zoom);
+      {clustered.map((item) => {
+        const lat = item.kind === "pin" ? item.hotel.lat : item.lat;
+        const lng = item.kind === "pin" ? item.hotel.lng : item.lng;
+        const point = project(lat, lng, zoom);
         const left = ((point.x - x0) / 3) * 100;
         const top = ((point.y - y0) / 3) * 100;
         if (left < -5 || left > 105 || top < -5 || top > 105) return null;
+        if (item.kind === "cluster") {
+          return (
+            <button
+              key={item.id}
+              type="button"
+              data-desk-map-cluster="1"
+              aria-label={deskClusterLabel(item.hotels.length)}
+              onClick={() => onSelect?.(item.hotels[0]?.id || "")}
+              className="absolute z-20 -translate-x-1/2 -translate-y-full rounded-full bg-[var(--admin-navy)] px-2 py-0.5 text-[11px] font-semibold text-white shadow-sm"
+              style={{ left: `${left.toFixed(2)}%`, top: `${top.toFixed(2)}%` }}
+            >
+              {item.hotels.length}
+            </button>
+          );
+        }
+        const hotel = item.hotel;
         const selected = hotel.id === selectedId;
         return (
           <button
@@ -97,6 +120,40 @@ function OsmDeskMap({
   );
 }
 
+function HotelMapPreview({
+  hotel,
+  onOpen,
+}: {
+  hotel: DeskMapHotel;
+  onOpen?: (hotelId: string) => void;
+}) {
+  return (
+    <div className="rounded-2xl border border-[var(--border)] bg-white p-4 shadow-sm" data-desk-map-preview="1">
+      <p className="font-display text-base font-bold text-[var(--admin-navy)]">{hotel.name}</p>
+      {hotel.starLabel ? <p className="text-sm tracking-wide text-[var(--admin-gold)]">{hotel.starLabel}</p> : null}
+      <p className="text-sm text-[var(--admin-navy)]">{hotel.priceLabel} · à partir de</p>
+      {hotel.providerCount ? (
+        <p className="text-sm text-muted">
+          {hotel.providerCount} fournisseur{hotel.providerCount > 1 ? "s" : ""}
+        </p>
+      ) : null}
+      <div className="mt-2 flex flex-wrap gap-3 text-sm font-semibold">
+        <button type="button" className="text-[var(--admin-navy)] underline underline-offset-2" onClick={() => onOpen?.(hotel.id)}>
+          Voir les chambres
+        </button>
+        <a
+          href={googleMapsHref(hotel)}
+          target="_blank"
+          rel="noopener noreferrer"
+          className="text-[var(--admin-navy)] underline underline-offset-2"
+        >
+          Ouvrir dans Google Maps
+        </a>
+      </div>
+    </div>
+  );
+}
+
 export function UnifiedHotelMap({
   hotels,
   selectedId,
@@ -113,6 +170,7 @@ export function UnifiedHotelMap({
   const [failure, setFailure] = useState<string | null>(null);
   const useMapbox = Boolean(token) && !failure;
   const selected = hotels.find((hotel) => hotel.id === selectedId) ?? null;
+  const preview = useMemo(() => selected, [selected]);
 
   if (!hotels.length) {
     return <p className="text-sm text-muted">Aucun hôtel filtré n’a de coordonnées GPS.</p>;
@@ -131,33 +189,25 @@ export function UnifiedHotelMap({
             onSelect={onSelect}
             onFail={setFailure}
           />
+          {preview ? (
+            <div className="absolute inset-x-2 bottom-2 z-20 lg:hidden">
+              <HotelMapPreview hotel={preview} onOpen={onOpen} />
+            </div>
+          ) : null}
         </div>
       ) : (
-        <OsmDeskMap hotels={hotels} selectedId={selectedId} onSelect={onSelect} />
-      )}
-      {selected ? (
-        <div className="rounded-2xl border border-[var(--border)] bg-white p-4 shadow-sm">
-          <p className="font-display text-base font-bold text-[var(--admin-navy)]">{selected.name}</p>
-          {selected.starLabel ? <p className="text-sm tracking-wide text-[var(--admin-gold)]">{selected.starLabel}</p> : null}
-          <p className="text-sm text-[var(--admin-navy)]">{selected.priceLabel} · à partir de</p>
-          {selected.providerCount ? (
-            <p className="text-sm text-muted">
-              {selected.providerCount} fournisseur{selected.providerCount > 1 ? "s" : ""}
-            </p>
+        <div className="relative">
+          <OsmDeskMap hotels={hotels} selectedId={selectedId} onSelect={onSelect} />
+          {preview ? (
+            <div className="absolute inset-x-2 bottom-2 z-20 lg:hidden">
+              <HotelMapPreview hotel={preview} onOpen={onOpen} />
+            </div>
           ) : null}
-          <div className="mt-2 flex flex-wrap gap-3 text-sm font-semibold">
-            <button type="button" className="text-[var(--admin-navy)] underline underline-offset-2" onClick={() => onOpen?.(selected.id)}>
-              Voir les chambres
-            </button>
-            <a
-              href={googleMapsHref(selected)}
-              target="_blank"
-              rel="noopener noreferrer"
-              className="text-[var(--admin-navy)] underline underline-offset-2"
-            >
-              Ouvrir dans Google Maps
-            </a>
-          </div>
+        </div>
+      )}
+      {preview ? (
+        <div className="hidden lg:block">
+          <HotelMapPreview hotel={preview} onOpen={onOpen} />
         </div>
       ) : (
         <p className="text-sm text-muted">Cliquez un prix pour voir l’hôtel et ouvrir sa fiche.</p>

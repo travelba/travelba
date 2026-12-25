@@ -19,9 +19,11 @@ export function partySummary(rooms: SearchRoomDraft[]) {
       ? `${adults} adultes`
       : "1 adulte";
   const roomLabel = rooms.length > 1 ? `${rooms.length} chambres` : "1 chambre";
-  const guestLine = `${adults > 1 ? `${adults} adultes` : "1 adulte"} · ${
-    children > 1 ? `${children} enfants` : children === 1 ? "1 enfant" : "0 enfant"
-  }`;
+  const guestLine = children
+    ? `${adults > 1 ? `${adults} adultes` : "1 adulte"}, ${children > 1 ? `${children} enfants` : "1 enfant"}`
+    : adults > 1
+      ? `${adults} adultes`
+      : "1 adulte";
   return { adults, children, people, roomLabel, guestLine };
 }
 
