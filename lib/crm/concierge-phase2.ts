@@ -8,6 +8,7 @@ import { rankKnowledge, knowledgePrompt, type KnowledgeChunk } from "@/lib/crm/c
 import { qualityMarks, type QualityMark } from "@/lib/crm/concierge-quality";
 import type { SearchMode } from "@/lib/crm/concierge-search";
 import type { HotelDirectoryEntry } from "@/lib/crm/hotel-catalog";
+import { planConciergeAgent, type AgentAction, type AgentContext } from "@/lib/crm/concierge-agent";
 
 export type Phase2Result = {
   turn: ConciergeTurn;
@@ -16,6 +17,8 @@ export type Phase2Result = {
   followups: PlannedFollowup[];
   marks: QualityMark[];
   knowledge: string;
+  actions: AgentAction[];
+  hotelCase: boolean;
 };
 
 function foreignReference(message: string, dossier: ConciergeDossier) {
@@ -41,6 +44,7 @@ export async function planPhase2(input: {
   now?: Date;
   lastInbound?: Date | null;
   pending?: ConciergePending[];
+  agent?: AgentContext | null;
 }): Promise<Phase2Result> {
   const now = input.now || new Date();
   const lang: ReplyLang = messageLanguage(input.message);
@@ -53,8 +57,24 @@ export async function planPhase2(input: {
   let turn: ConciergeTurn;
   let brief: TripBrief | null = input.brief || null;
   let proposal: ProposalDraft | null = null;
+  let actions: AgentAction[] = [];
+  let hotelCase = false;
 
-  if (discovering && act !== "quote") {
+  const agent = discovering
+    ? null
+    : await planConciergeAgent({
+        message: input.message,
+        dossier: input.dossier,
+        now,
+        context: input.agent,
+      });
+
+  if (agent) {
+    turn = agent.turn;
+    proposal = agent.proposal;
+    actions = agent.actions;
+    hotelCase = agent.hotelCase;
+  } else if (discovering && act !== "quote") {
     const step = await advanceJourney({
       phone: input.phone,
       message: input.message,
@@ -101,14 +121,14 @@ export async function planPhase2(input: {
     }
   }
 
-  if (turn.handoff === "payment") {
+  if (!agent && turn.handoff === "payment") {
     proposal = paymentDraft({
       balance: input.balance ?? input.dossier.balances[0]?.balance ?? null,
       currency: input.currency || input.dossier.balances[0]?.currency || "EUR",
       phone: input.phone,
     });
   }
-  const help = turn.handoff || asksAddonService(input.message) ? null : inTripHelp(input.message);
+  const help = agent || turn.handoff || asksAddonService(input.message) ? null : inTripHelp(input.message);
   if (help === "delay" || help === "transfer" || help === "restaurant") {
     const kind = help === "restaurant" ? "restaurant" : help === "transfer" ? "transfer" : "help";
     if (!proposal) proposal = serviceDraft(kind, input.message);
@@ -144,5 +164,7 @@ export async function planPhase2(input: {
       at: now.toISOString(),
     }),
     knowledge: knowledgePrompt(snippets),
+    actions,
+    hotelCase,
   };
 }

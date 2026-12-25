@@ -40,10 +40,11 @@ export type QuoteLine = {
 };
 
 export type ProposalDraft = {
-  kind: "quote" | "payment" | "transfer" | "restaurant" | "help";
+  kind: "quote" | "payment" | "transfer" | "restaurant" | "help" | "hotel_mail" | "commercial" | "hotel_reply";
   draftBody: string;
   amounts: { currency: string; net: number | null; sell: number | null; lines: QuoteLine[] };
   simulated: boolean;
+  payload?: Record<string, unknown>;
 };
 
 export type PlannedFollowup = {
