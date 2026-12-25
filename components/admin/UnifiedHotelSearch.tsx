@@ -455,7 +455,7 @@ const STATUS_TONE = {
   delai: "amber",
 } as const;
 
-export function UnifiedHotelSearch() {
+export function UnifiedHotelSearch({ expediaEnabled = false }: { expediaEnabled?: boolean }) {
   const today = parisTodayIso();
   const [query, setQuery] = useState("");
   const [intent, setIntent] = useState<DeskQueryIntent | null>(null);
@@ -697,6 +697,7 @@ export function UnifiedHotelSearch() {
           hotelName={(intent || detectDeskQuery(query)).hotel}
           adults={rooms.reduce((sum, room) => sum + room.adults, 0)}
           childCount={childrenCount}
+          expediaEnabled={expediaEnabled}
           onHotels={(update) =>
             setResult((current) => (current ? { ...current, hotels: update(current.hotels || []) } : current))
           }
@@ -1041,6 +1042,7 @@ function SearchResults({
   hotelName,
   adults,
   childCount,
+  expediaEnabled = false,
   onHotels,
 }: {
   result: SearchResponse;
@@ -1050,6 +1052,7 @@ function SearchResults({
   hotelName: string;
   adults: number;
   childCount: number;
+  expediaEnabled?: boolean;
   onHotels: (update: (hotels: HotelRow[]) => HotelRow[]) => void;
 }) {
   const cache = useRef(new Map<string, RateRow[]>());
@@ -1181,7 +1184,9 @@ function SearchResults({
     inflight.current.set(key, task);
     await task;
   }
-  const filtered = applyDeskFilters(hotels, filters);
+  const activeFilters =
+    !expediaEnabled && filters.provider === "expedia" ? { ...filters, provider: "all" as const } : filters;
+  const filtered = applyDeskFilters(hotels, activeFilters);
   const shownHotels = filtered.slice(0, visibleCount);
   const remainingHotels = Math.max(0, filtered.length - shownHotels.length);
   const mapHotels = hotelResultsMapRows(filtered, (hotel) => (hotel.bestRate ? formatComparedNet(hotel.bestRate) : "—"));
@@ -1276,6 +1281,7 @@ function SearchResults({
             filters={filters}
             shown={filtered.length}
             total={hotels.length}
+            expediaEnabled={expediaEnabled}
             onChange={(next) => {
               setFilters(next);
               setVisibleCount(HOTEL_RESULTS_PAGE);

@@ -7,6 +7,7 @@ import {
   deskAdvancedFilterCount,
   deskFilterCountLabel,
   deskFiltersAreDefault,
+  deskProviderFilterOptions,
   type DeskFilters,
   type DeskProviderFilter,
   type DeskSort,
@@ -23,13 +24,18 @@ export function HotelResultsFilters({
   filters,
   shown,
   total,
+  expediaEnabled = false,
   onChange,
 }: {
   filters: DeskFilters;
   shown: number;
   total: number;
+  expediaEnabled?: boolean;
   onChange: (next: DeskFilters) => void;
 }) {
+  const providerOptions = deskProviderFilterOptions(expediaEnabled);
+  const providerValue =
+    filters.provider === "expedia" && !expediaEnabled ? "all" : filters.provider;
   const advancedCount = deskAdvancedFilterCount(filters);
   const [advancedOpen, setAdvancedOpen] = useState(advancedCount > 0);
 
@@ -117,14 +123,14 @@ export function HotelResultsFilters({
           <Field label="Fournisseur">
             <select
               className={fieldControlClass}
-              value={filters.provider}
+              value={providerValue}
               onChange={(event) => patch({ provider: event.target.value as DeskProviderFilter })}
             >
-              <option value="all">Tous</option>
-              <option value="compared">Comparés multi-fournisseurs</option>
-              <option value="ratehawk">RateHawk</option>
-              <option value="little_emperors">Little Emperors</option>
-              <option value="expedia">Expedia</option>
+              {providerOptions.map((option) => (
+                <option key={option.value} value={option.value}>
+                  {option.label}
+                </option>
+              ))}
             </select>
           </Field>
           <Field label="Prix min. (€)">

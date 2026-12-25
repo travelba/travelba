@@ -67,6 +67,39 @@ test("l’autocomplétion distingue hôtel, ville et pays, accents et alias comp
   assert.ok(mixed.some((row) => row.kind === "hotel"));
 });
 
+test("Paris place la grande destination avant les homonymes", () => {
+  const homonyms = [
+    { city: "Paris", countryCode: "CA", hotelCount: 1 },
+    { city: "Paris", countryCode: "US", hotelCount: 1 },
+    { city: "Paris", countryCode: "FR", hotelCount: 367 },
+  ];
+  const cities = suggestCities("Paris", homonyms);
+  assert.equal(cities[0]?.countryCode, "FR");
+  assert.match(cities[0]?.subtitle || "", /France/);
+  assert.match(cities[0]?.subtitle || "", /367/);
+  assert.ok(cities.some((row) => row.countryCode === "CA"));
+  assert.ok(cities.some((row) => row.countryCode === "US"));
+
+  const mixed = buildDeskSuggestions({ query: "Paris", cities: homonyms });
+  const cityRows = mixed.filter((row) => row.kind === "city");
+  assert.equal(cityRows[0]?.countryCode, "FR");
+  assert.ok(cityRows.some((row) => row.countryCode === "CA"));
+
+  const majors: { query: string; country: string; label: string }[] = [
+    { query: "Nice", country: "FR", label: "Nice" },
+    { query: "Rome", country: "IT", label: "Rome" },
+    { query: "London", country: "GB", label: "Londres" },
+    { query: "Milan", country: "IT", label: "Milan" },
+  ];
+  for (const row of majors) {
+    const rows = suggestCities(row.query, [
+      { city: row.label, countryCode: row.country, hotelCount: 80 },
+      { city: row.label, countryCode: "US", hotelCount: 1 },
+    ]);
+    assert.equal(rows[0]?.countryCode, row.country, row.query);
+  }
+});
+
 test("Entrée sans clic détecte un pays, une ville ou un hôtel", () => {
   const italy = detectDeskQuery("Italie");
   assert.equal(italy.kind, "country");

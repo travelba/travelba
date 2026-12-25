@@ -189,14 +189,53 @@ function knownCities(): DeskCityHit[] {
   return rows;
 }
 
+function cityHitKey(hit: DeskCityHit) {
+  return `${cityMatchKey(hit.city)}|${(hit.countryCode || "").toUpperCase()}`;
+}
+
+/** Fusionne les villes connues et le catalogue : le volume d’hôtels reste, même si la ville est déjà connue. */
+function mergedCityHits(extra: DeskCityHit[]): DeskCityHit[] {
+  const merged = new Map<string, DeskCityHit>();
+  for (const hit of [...knownCities(), ...extra]) {
+    if (!hit.city.trim()) continue;
+    const key = cityHitKey(hit);
+    const current = merged.get(key);
+    if (!current) {
+      merged.set(key, { city: hit.city, countryCode: hit.countryCode || null, hotelCount: hit.hotelCount });
+      continue;
+    }
+    merged.set(key, {
+      city: current.city || hit.city,
+      countryCode: current.countryCode || hit.countryCode || null,
+      hotelCount: Math.max(current.hotelCount || 0, hit.hotelCount || 0) || current.hotelCount || hit.hotelCount,
+    });
+  }
+  return [...merged.values()];
+}
+
+function cityVolumeScore(hotelCount?: number) {
+  if (!hotelCount || hotelCount < 1) return 0;
+  return Math.min(40, Math.round(Math.log10(hotelCount + 1) * 16));
+}
+
+function agencyCityBoost(query: string, hit: DeskCityHit) {
+  const place = resolveAgencyDestination(query);
+  if (!place) return 0;
+  if (cityMatchKey(hit.city) !== cityMatchKey(place.city) && foldHotelLabel(hit.city) !== foldHotelLabel(place.city)) {
+    return 0;
+  }
+  const country = (hit.countryCode || "").toUpperCase();
+  if (place.countryCode && country && country !== place.countryCode) return 0;
+  return 50;
+}
+
 /** Villes connues, alias FR/EN compris (Londres, Milano, Dubaï). */
 export function suggestCities(query: string, extra: DeskCityHit[] = [], limit = CITY_CAP): DeskSuggestion[] {
   const needle = foldHotelLabel(query);
   const key = cityMatchKey(query);
   if (needle.length < 2) return [];
   const scored: { score: number; row: DeskSuggestion }[] = [];
-  const seen = new Set<string>();
-  for (const hit of [...knownCities(), ...extra]) {
+  for (const hit of mergedCityHits(extra)) {
     const label = cityLabel(hit.city);
     const folded = foldHotelLabel(label);
     const match = cityMatchKey(hit.city);
@@ -206,13 +245,10 @@ export function suggestCities(query: string, extra: DeskCityHit[] = [], limit = 
       key && match === key ? 100 : 0
     );
     if (!score) continue;
-    const dedupe = `${match}|${(hit.countryCode || "").toUpperCase()}`;
-    if (seen.has(dedupe)) continue;
-    seen.add(dedupe);
     const country = countrySubtitle(hit.countryCode);
     const count = hit.hotelCount && hit.hotelCount > 0 ? ` · ${hit.hotelCount} hôtel${hit.hotelCount > 1 ? "s" : ""}` : "";
     scored.push({
-      score: score + Math.min(20, hit.hotelCount || 0),
+      score: score + cityVolumeScore(hit.hotelCount) + agencyCityBoost(query, hit),
       row: {
         kind: "city",
         label,
@@ -224,7 +260,12 @@ export function suggestCities(query: string, extra: DeskCityHit[] = [], limit = 
       },
     });
   }
-  scored.sort((a, b) => b.score - a.score || a.row.label.localeCompare(b.row.label, "fr"));
+  scored.sort(
+    (a, b) =>
+      b.score - a.score ||
+      (b.row.hotelCount || 0) - (a.row.hotelCount || 0) ||
+      a.row.label.localeCompare(b.row.label, "fr")
+  );
   return scored.slice(0, limit).map((item) => item.row);
 }
 
@@ -346,7 +387,10 @@ export function mergeDeskSuggestions(parts: {
     ? [...(parts.hotels || []), ...(parts.cities || []), ...(parts.countries || [])]
     : [...(parts.cities || []), ...(parts.countries || []), ...(parts.hotels || [])];
   for (const row of ordered) {
-    const key = `${row.kind}|${foldHotelLabel(row.label)}|${foldHotelLabel(row.city || row.countryCode || "")}`;
+    const key =
+      row.kind === "city"
+        ? `city|${foldHotelLabel(row.label)}|${(row.countryCode || "").toUpperCase()}`
+        : `${row.kind}|${foldHotelLabel(row.label)}|${foldHotelLabel(row.city || row.countryCode || "")}`;
     if (seen.has(key)) continue;
     seen.add(key);
     out.push(row);
