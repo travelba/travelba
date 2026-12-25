@@ -5,6 +5,7 @@ import test from "node:test";
 import { classifyAgencyRoute } from "./agency-routes";
 import {
   buildDeskSuggestions,
+  deskSuggestHotelAllowed,
   detectDeskQuery,
   suggestCities,
   suggestCountries,
@@ -112,6 +113,10 @@ test("la recherche par pays est acceptée et le parcours client ne lit pas les s
   const search = readFileSync(join(root, "components/admin/UnifiedHotelSearch.tsx"), "utf8");
   assert.match(search, /UnifiedHotelOmnibox/);
   assert.match(search, /\/api\/admin\/hotels\/recherche\/suggest|detectDeskQuery/);
+  assert.match(search, /setDatesOpen\(false\)/);
+  assert.equal(search.includes("onPicked={() => {\n              setDateNote(\"\");\n              setDatesOpen(true);"), false);
+  const omnibox = readFileSync(join(root, "components/admin/UnifiedHotelOmnibox.tsx"), "utf8");
+  assert.match(omnibox, /onMouseDown=\{\(event\) => event.preventDefault\(\)\}/);
   assert.equal(search.toLowerCase().includes("marge"), false);
   for (const file of [
     "app/api/client/hotels/search/route.ts",
@@ -124,4 +129,39 @@ test("la recherche par pays est acceptée et le parcours client ne lit pas les s
     assert.equal(src.includes("desk-suggest"), false, file);
     assert.equal(src.includes("recherche/suggest"), false, file);
   }
+});
+
+test("Acapulco privilégie la ville et écarte campings, appartements et homonymes hors ville", () => {
+  assert.equal(deskSuggestHotelAllowed({ name: "Camping Acapulco", stars: 5 }), false);
+  assert.equal(deskSuggestHotelAllowed({ name: "Auberge de jeunesse Acapulco", stars: 2 }), false);
+  assert.equal(deskSuggestHotelAllowed({ name: "Residence Acapulco", stars: 3 }), false);
+  assert.equal(deskSuggestHotelAllowed({ name: "Las Brisas Acapulco", stars: 5 }), true);
+  assert.equal(deskSuggestHotelAllowed({ name: "Auberge du Soleil", stars: 5 }), true);
+
+  const hotels = suggestHotels("Acapulco", [
+    { id: "camp", name: "Camping Acapulco", city: "Saint-Jean-de-Monts", countryCode: "FR", stars: 5, canonical: false },
+    { id: "girne", name: "Acapulco Resort Convention SPA Hotel", city: "Girne", countryCode: "CY", stars: 5, canonical: false },
+    { id: "apt", name: "Acapulco Apartment", city: "Fuengirola", countryCode: "ES", stars: 4, canonical: false },
+    { id: "brisas", name: "Las Brisas Acapulco", city: "Acapulco", countryCode: "MX", stars: 5, canonical: false },
+    { id: "banyan", name: "Banyan Tree Cabo Marqués", city: "Acapulco", countryCode: "MX", stars: 5, canonical: true },
+  ]);
+  assert.equal(hotels.some((row) => /camping|apartment/i.test(row.label)), false);
+  assert.equal(hotels[0]?.city, "Acapulco");
+
+  const mixed = buildDeskSuggestions({
+    query: "Acapulco",
+    cities: [{ city: "Acapulco", countryCode: "MX", hotelCount: 54 }],
+    hotels: [
+      { id: "camp", name: "Camping Acapulco", city: "Saint-Jean-de-Monts", countryCode: "FR", stars: 5 },
+      { id: "girne", name: "Acapulco Resort Convention SPA Hotel", city: "Girne", countryCode: "CY", stars: 5 },
+      { id: "brisas", name: "Las Brisas Acapulco", city: "Acapulco", countryCode: "MX", stars: 5 },
+      { id: "banyan", name: "Banyan Tree Cabo Marqués", city: "Acapulco", countryCode: "MX", stars: 5, canonical: true },
+    ],
+  });
+  assert.equal(mixed[0]?.kind, "city");
+  assert.equal(mixed[0]?.label, "Acapulco");
+  assert.match(mixed[0]?.subtitle || "", /Mexique/);
+  assert.equal(mixed.some((row) => /camping/i.test(row.label)), false);
+  assert.equal(mixed.some((row) => /convention spa|girne/i.test(`${row.label} ${row.subtitle}`)), false);
+  assert.ok(mixed.some((row) => row.kind === "hotel" && /brisas|banyan/i.test(row.label)));
 });

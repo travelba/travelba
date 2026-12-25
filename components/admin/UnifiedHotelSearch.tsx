@@ -8,8 +8,8 @@ import { QuoteRateActions } from "@/components/admin/hotel-search/QuoteRateActio
 import { QuoteSelectionBar } from "@/components/admin/hotel-search/QuoteSelectionBar";
 import { ExpediaRatePanel } from "@/components/admin/ExpediaRatePanel";
 import { LittleEmperorsBookingPanel } from "@/components/admin/LittleEmperorsBookingPanel";
-import { UnifiedHotelFilters } from "@/components/admin/UnifiedHotelFilters";
-import { UnifiedHotelMap } from "@/components/admin/UnifiedHotelMap";
+import { HotelResultsFilters } from "@/components/admin/hotel-search/HotelResultsFilters";
+import { HotelResultsMap } from "@/components/admin/hotel-search/HotelResultsMap";
 import { UnifiedHotelOmnibox } from "@/components/admin/UnifiedHotelOmnibox";
 import {
   DeskCheapestBadge,
@@ -40,6 +40,7 @@ import {
   rateHasBreakfast,
   type DeskFilters,
 } from "@/lib/crm/hotel-providers/desk-filters";
+import { hotelResultsMapRows } from "@/lib/crm/hotel-providers/desk-map-rows";
 import {
   formatComparedNet,
   formatDeskHotelAddress,
@@ -560,7 +561,7 @@ export function UnifiedHotelSearch() {
             onIntent={setIntent}
             onPicked={() => {
               setDateNote("");
-              setDatesOpen(true);
+              setDatesOpen(false);
             }}
           />
           <button
@@ -1052,7 +1053,7 @@ function SearchResults({
   }
 
   useEffect(() => {
-    if (!openHotelId || view !== "liste") return;
+    if (!openHotelId) return;
     const node = document.getElementById(`desk-hotel-${openHotelId}`)?.querySelector("details");
     if (node instanceof HTMLDetailsElement) node.open = true;
   }, [openHotelId, view]);
@@ -1144,15 +1145,7 @@ function SearchResults({
     await task;
   }
   const filtered = applyDeskFilters(hotels, filters);
-  const mapHotels = filtered
-    .filter((hotel) => hotel.canonical.latitude != null && hotel.canonical.longitude != null)
-    .map((hotel) => ({
-      id: hotel.canonical.id,
-      name: hotel.canonical.name,
-      lat: hotel.canonical.latitude as number,
-      lng: hotel.canonical.longitude as number,
-      priceLabel: hotel.bestRate ? formatComparedNet(hotel.bestRate) : "—",
-    }));
+  const mapHotels = hotelResultsMapRows(filtered, (hotel) => (hotel.bestRate ? formatComparedNet(hotel.bestRate) : "—"));
   return (
     <div className="space-y-4">
       <div className="flex flex-wrap gap-2">
@@ -1203,7 +1196,7 @@ function SearchResults({
             <button
               type="button"
               aria-pressed={view === "liste"}
-              className={`rounded-full px-3 py-1 text-xs font-semibold ${view === "liste" ? "bg-[var(--admin-navy)] text-white" : "border border-[var(--admin-navy)] text-[var(--admin-navy)]"}`}
+              className={`rounded-full px-3 py-1 text-xs font-semibold lg:hidden ${view === "liste" ? "bg-[var(--admin-navy)] text-white" : "border border-[var(--admin-navy)] text-[var(--admin-navy)]"}`}
               onClick={() => setView("liste")}
             >
               Liste
@@ -1211,7 +1204,7 @@ function SearchResults({
             <button
               type="button"
               aria-pressed={view === "carte"}
-              className={`rounded-full px-3 py-1 text-xs font-semibold ${view === "carte" ? "bg-[var(--admin-navy)] text-white" : "border border-[var(--admin-navy)] text-[var(--admin-navy)]"}`}
+              className={`rounded-full px-3 py-1 text-xs font-semibold lg:hidden ${view === "carte" ? "bg-[var(--admin-navy)] text-white" : "border border-[var(--admin-navy)] text-[var(--admin-navy)]"}`}
               onClick={() => setView("carte")}
             >
               Carte
@@ -1221,26 +1214,10 @@ function SearchResults({
       ) : null}
       {hotels.length ? (
         <div className={filtersOpen ? "block" : "hidden lg:block"}>
-          <UnifiedHotelFilters filters={filters} shown={filtered.length} total={hotels.length} onChange={setFilters} />
+          <HotelResultsFilters filters={filters} shown={filtered.length} total={hotels.length} onChange={setFilters} />
         </div>
       ) : null}
-      {view === "carte" && hotels.length ? (
-        <UnifiedHotelMap
-          hotels={mapHotels}
-          selectedId={selectedMapId}
-          onSelect={(id) => setSelectedMapId(id || null)}
-          onOpen={(id) => {
-            setOpenHotelId(id);
-            setView("liste");
-            const hotel = hotels.find((row) => row.canonical.id === id);
-            if (hotel) void loadHotelRooms(hotel);
-            window.requestAnimationFrame(() => {
-              document.getElementById(`desk-hotel-${id}`)?.scrollIntoView({ behavior: "smooth", block: "start" });
-            });
-          }}
-        />
-      ) : null}
-      {view === "liste" && hotels.length && !filtered.length ? (
+      {hotels.length && !filtered.length ? (
         <p className="text-sm text-muted">Aucun hôtel ne correspond à ces filtres.</p>
       ) : null}
       <QuoteSelectionBar
@@ -1254,7 +1231,9 @@ function SearchResults({
         onAdd={() => setDossierQuotes(selectedQuotes)}
       />
       <AddHotelToDossierModal open={Boolean(dossierQuotes?.length)} options={dossierQuotes || []} onClose={() => setDossierQuotes(null)} />
-      {view === "liste" ? (
+      {hotels.length && filtered.length ? (
+        <div className="lg:grid lg:grid-cols-[minmax(0,1.15fr)_minmax(18rem,0.85fr)] lg:items-start lg:gap-4">
+          <div className={view === "carte" ? "hidden lg:block" : ""}>
       <ul className="space-y-3">
         {filtered.map((hotel) => {
           const best = hotel.bestRate;
@@ -1344,6 +1323,25 @@ function SearchResults({
           );
         })}
       </ul>
+          </div>
+          <div className={`lg:sticky lg:top-4 ${view === "liste" ? "hidden lg:block" : ""}`}>
+            <HotelResultsMap
+              hotels={mapHotels}
+              selectedId={selectedMapId}
+              onSelect={(id) => setSelectedMapId(id || null)}
+              onOpen={(id) => {
+                setOpenHotelId(id);
+                setSelectedMapId(id);
+                if (window.matchMedia("(max-width: 1023px)").matches) setView("liste");
+                const hotel = hotels.find((row) => row.canonical.id === id);
+                if (hotel) void loadHotelRooms(hotel);
+                window.requestAnimationFrame(() => {
+                  document.getElementById(`desk-hotel-${id}`)?.scrollIntoView({ behavior: "smooth", block: "start" });
+                });
+              }}
+            />
+          </div>
+        </div>
       ) : null}
     </div>
   );

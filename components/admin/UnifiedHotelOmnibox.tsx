@@ -215,6 +215,7 @@ export function UnifiedHotelOmnibox({
                               index === active ? "bg-[var(--admin-peach)]" : "bg-white"
                             }`}
                             onMouseEnter={() => setActive(index)}
+                            onMouseDown={(event) => event.preventDefault()}
                             onClick={() => pick(hit)}
                           >
                             <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-[var(--admin-navy)] text-[var(--admin-gold)]">
