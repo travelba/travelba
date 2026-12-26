@@ -29,6 +29,13 @@ import { countryName } from "./countries";
 import { greetingGivenName } from "./identity";
 import { shownClientNote } from "./public-booking";
 import { flightBaggageView } from "./flight-baggage";
+import { hotelRoomLine } from "./hotel-gallery";
+import { flightGate } from "./flight-watch";
+import {
+  dossierFactAnswer,
+  isCourtesyThanks,
+  pickObviousStay,
+} from "./concierge-autonomy";
 import { formatDateFr, formatMoney } from "./money";
 import { siteConfig } from "../site";
 import {
@@ -69,8 +76,8 @@ export const MISSING_FORMALITY = "Je n’ai pas de formalité déposée dans vot
 export const VERIFY_SENTENCE = "Je vérifie avec Benjamin.";
 /** Paiement, plainte, doute : Benjamin reprend. Le reste reste à l’agence. */
 export const BENJAMIN_HANDOFF = "Je transmets à Benjamin.";
-export const CONCIERGE_REPLY_MAX_CHARS = 280;
-export const CONCIERGE_REPLY_MAX_LINES = 3;
+export const CONCIERGE_REPLY_MAX_CHARS = 900;
+export const CONCIERGE_REPLY_MAX_LINES = 8;
 
 export const HANDOFF_KINDS = [
   "change",
@@ -149,6 +156,18 @@ export type ConciergeItem = {
   timezone: string;
   /** Phrase des bagages inclus. Vide si rien n’est renseigné. */
   baggage: string;
+  /** Catégorie de chambre. Vide hors hôtel. */
+  room: string;
+  pnr: string;
+  seats: string;
+  gate: string;
+  /** Loueur ou prestataire connu du client. Jamais un grossiste. */
+  vendor: string;
+  reference: string;
+  /** Heure d’arrivée à l’hôtel, seulement si le dossier la donne. */
+  hotelCheckIn?: string;
+  /** Heure de départ de l’hôtel, seulement si le dossier la donne. */
+  hotelCheckOut?: string;
 };
 
 export type ConciergePending = {
@@ -257,8 +276,8 @@ type RawBooking = Pick<
 
 type RawItem = Pick<
   CrmBookingItem,
-  "id" | "booking_id" | "kind" | "title" | "start_at" | "end_at" | "amount" | "details" | "visible_to_client"
-> & { supplier?: string | null };
+  "id" | "booking_id" | "kind" | "title" | "start_at" | "end_at" |   "amount" | "details" | "visible_to_client"
+> & { supplier?: string | null; confirmation_ref?: string | null };
 
 type RawVisa = {
   booking_id: string;
@@ -424,9 +443,45 @@ function publishedCover(booking: RawBooking): ConciergeCover | null {
   return { kind: "catalog", photoId: photo };
 }
 
+/** VYVY8033 et LHLH769 : le code compagnie collé deux fois redevient VY8033, LH769. */
+export function undoubleFlightNumber(value: string) {
+  const raw = value.replace(/\s+/g, "").toUpperCase();
+  const doubled = /^([A-Z][A-Z0-9])\1(\d{1,4}[A-Z]?)$/.exec(raw);
+  return doubled ? `${doubled[1]}${doubled[2]}` : raw;
+}
+
+function hotelClock(value: string) {
+  const match = /^(\d{1,2})[:hH](\d{2})$/.exec(value.trim());
+  if (!match) return "";
+  return `${match[1].padStart(2, "0")}h${match[2]}`;
+}
+
+function itemDedupeKey(item: ConciergeItem) {
+  if (item.kind === "flight" || item.flightNumber) {
+    return `flight|${item.flightNumber}|${item.date || ""}|${item.fromCode}|${item.toCode}|${item.clock}`;
+  }
+  if (item.kind === "hotel") {
+    const name = fold(item.lines[0] || item.label).replace(/[^a-z0-9]+/g, "");
+    return `hotel|${name}|${item.date || ""}|${item.endDate || ""}`;
+  }
+  return "";
+}
+
+function dedupeStayItems(items: ConciergeItem[]) {
+  const seen = new Set<string>();
+  const kept: ConciergeItem[] = [];
+  for (const item of items) {
+    const key = itemDedupeKey(item);
+    if (key && seen.has(key)) continue;
+    if (key) seen.add(key);
+    kept.push(item);
+  }
+  return kept;
+}
+
 /** AF253, pas 253. Un numéro déjà préfixé (AF253, 7P123) n’est pas doublé. */
 function clientFlightNumber(card: CrmBookingItem) {
-  const raw = detailStr(card, "flight_number").replace(/\s+/g, "").toUpperCase();
+  const raw = undoubleFlightNumber(detailStr(card, "flight_number"));
   if (!raw) return "";
   if (/^[A-Z][A-Z0-9]\d/.test(raw) || /^[0-9][A-Z]\d/.test(raw)) return raw;
   const iata = inferAirlineIata({
@@ -455,26 +510,52 @@ function itemLines(item: RawItem, prices: boolean): ConciergeItem {
   const baggage = item.kind === "flight" ? flightBaggageView(card.details)?.resume || "" : "";
   const terminalRaw = detailStr(card, "terminal") || detailStr(card, "departure_terminal");
   const terminal = /^[A-Za-z0-9]{1,4}$/.test(terminalRaw) ? terminalRaw : "";
+  const room = item.kind === "hotel" ? hotelRoomLine(card) : "";
+  const pnr = scrubClientText(
+    (typeof item.confirmation_ref === "string" && item.confirmation_ref.trim()) || detailStr(card, "pnr") || "",
+    hidden
+  );
+  const seats = item.kind === "flight" ? flightSeats(card) : "";
+  const gate =
+    item.kind === "flight"
+      ? flightGate({ start_at: card.start_at, end_at: card.end_at, details: (card.details || {}) as Record<string, unknown> })
+      : "";
+  const vendorRaw = (item.supplier || detailStr(card, "supplier") || "").trim();
+  const vendor =
+    vendorRaw && !CLIENT_SECRET.test(vendorRaw) && fold(vendorRaw) !== fold(hotelDisplayName(card))
+      ? scrubClientText(vendorRaw, [])
+      : "";
+  const reference = pnr;
   if (item.kind === "hotel") {
     const name = hotelDisplayName(card);
     const city = hotelCityLine(card);
     lines.push(city ? `${name}, ${city}` : name);
+    if (room) lines.push(room);
     if (card.start_at) lines.push(hotelStayLabel(card));
     if (date) lines.push(`${weekday} ${frenchLongDate(date)}`);
   } else if (item.kind === "flight") {
     const when = [weekday, date ? frenchLongDate(date) : "", clock ? `à ${clock}` : ""].filter(Boolean).join(" ");
-    const head = [flightNumber, when, terminal ? `terminal ${terminal}` : ""].filter(Boolean).join(", ");
+    const head = [flightNumber, when, terminal ? `terminal ${terminal}` : "", gate ? `porte ${gate}` : ""]
+      .filter(Boolean)
+      .join(", ");
     if (head) lines.push(head);
     const live = flightLiveBrief(card);
     if (live) lines.push(live);
     else if (item.title?.trim()) lines.push(item.title.trim());
+    if (baggage) lines.push(baggage);
+    if (seats) lines.push(`sièges ${seats}`);
+    if (pnr) lines.push(`référence ${pnr}`);
   } else {
     const title = item.title?.trim();
     if (title) lines.push(title);
     const day = date ? `${weekday} ${frenchLongDate(date)}` : dateLabel(item.start_at);
-    if (day && clock && endClock && endClock !== clock) lines.push(`${day}, ${clock}–${endClock}`);
+    const endDay = segmentDate(item.end_at);
+    if (day && endDay && endDay !== date) lines.push(`${day} → ${frenchLongDate(endDay)}`);
+    else if (day && clock && endClock && endClock !== clock) lines.push(`${day}, ${clock}–${endClock}`);
     else if (day && clock) lines.push(`${day} à ${clock}`);
     else if (day) lines.push(day);
+    if (vendor) lines.push(vendor);
+    if (reference) lines.push(`référence ${reference}`);
   }
   const board = detailStr(card, "board");
   if (board) included.push(board);
@@ -505,7 +586,31 @@ function itemLines(item: RawItem, prices: boolean): ConciergeItem {
     endDate: segmentDate(item.end_at),
     timezone: itemTimezone(item.kind, fromCode, card),
     baggage,
+    room,
+    pnr,
+    seats,
+    gate,
+    vendor,
+    reference,
+    hotelCheckIn: item.kind === "hotel" ? hotelClock(detailStr(card, "check_in_time")) : "",
+    hotelCheckOut: item.kind === "hotel" ? hotelClock(detailStr(card, "check_out_time")) : "",
   };
+}
+
+function flightSeats(card: CrmBookingItem) {
+  const raw = card.details?.passengers;
+  if (!Array.isArray(raw)) {
+    const one = detailStr(card, "seat") || detailStr(card, "siege");
+    return one;
+  }
+  const seats = raw
+    .map((row) => {
+      if (!row || typeof row !== "object") return "";
+      const rec = row as Record<string, unknown>;
+      return String(rec.seat || rec.siege || rec.place || "").trim();
+    })
+    .filter(Boolean);
+  return [...new Set(seats)].join(", ");
 }
 
 function storedZone(value: unknown) {
@@ -611,7 +716,7 @@ export function buildConciergeDossier(input: {
       endDate: booking.end_date,
       items: rawItems,
     });
-    const items = (itemsByBooking.get(booking.id) || []).map((item) => itemLines(item, prices));
+    const items = dedupeStayItems((itemsByBooking.get(booking.id) || []).map((item) => itemLines(item, prices)));
     return {
       id: booking.id,
       reference: booking.reference,
@@ -873,24 +978,24 @@ export function stayCityTokens(stay: ConciergeStay) {
 
 /**
  * La ville écrite gagne sur la référence. Deauville ne se rattache pas au dossier de Nice.
- * Sans ville, la référence, puis l’unique séjour.
+ * Sans indice, le séjour en cours, puis celui qui part sous 48 h, puis l’unique séjour.
  */
-function focusStay(message: string, stays: ConciergeStay[]) {
+function focusStay(message: string, stays: ConciergeStay[], now: Date = new Date()) {
   if (!stays.length) return null;
   const text = fold(message);
   const byCity = stays.filter((stay) => stayCityTokens(stay).some((token) => hasWord(text, token)));
   if (byCity.length === 1) return byCity[0];
-  if (byCity.length > 1) return null;
+  if (byCity.length > 1) return pickObviousStay(message, byCity, now);
   const byRef = stays.find((stay) => text.includes(fold(stay.reference)));
   if (byRef) return byRef;
-  const hits = stays.filter((stay) => stayCityTokens(stay).some((token) => hasWord(text, token)));
-  if (hits.length === 1) return hits[0];
+  const obvious = pickObviousStay(message, stays, now);
+  if (obvious) return obvious;
   if (stays.length === 1) return stays[0];
   return null;
 }
 
-export function stayForRequest(message: string, stays: ConciergeStay[]) {
-  return focusStay(message, stays);
+export function stayForRequest(message: string, stays: ConciergeStay[], now: Date = new Date()) {
+  return focusStay(message, stays, now);
 }
 
 function nextStay(stays: ConciergeStay[]) {
@@ -987,16 +1092,7 @@ function topicOf(message: string) {
 
 /** Remerciement seul, sans nouvelle question. */
 export function isSimpleThanks(message: string) {
-  const text = fold(message)
-    .replace(/[!?.,;:]+/g, " ")
-    .replace(/\s+/g, " ")
-    .trim();
-  if (!text || text.length > 80) return false;
-  if (/\?/.test(message)) return false;
-  if (/\b(mais|cependant|pouvez|peux|quand|heure|vol|billet|hotel|reservation|annul|chang)\b/.test(text)) return false;
-  return /^(?:(?:top|super|parfait|ok|okay)\s+)?(?:merci(?:\s+(?:beaucoup|bien|infiniment|a vous|le concierge|concierge))?|thanks(?:\s+(?:a lot|so much))?|thank you(?:\s+(?:so much|very much))?)$/.test(
-    text
-  );
+  return isCourtesyThanks(message);
 }
 
 export function thanksReply(lang: ReplyLang) {
@@ -1116,7 +1212,7 @@ function cityIsStay(name: string, stays: ConciergeStay[]) {
   return stays.some((stay) => stayCities(stay).some((city) => fold(city) === key) || fold(stay.destination || "") === key);
 }
 
-/** Villes de départ, escales et aéroports : interdits dans le texte au client. */
+/** Codes et noms d’aéroport : hors du texte client, sauf si la question les demande. Les villes du trajet restent dicibles. */
 export function forbiddenClientPlaces(dossier: ConciergeDossier) {
   const found = new Set<string>();
   const add = (value: string) => {
@@ -1125,8 +1221,6 @@ export function forbiddenClientPlaces(dossier: ConciergeDossier) {
   };
   for (const stay of dossier.stays) {
     for (const item of stay.items) {
-      if (!cityIsStay(item.fromPlace, dossier.stays)) add(item.fromPlace);
-      if (item.toPlace && !cityIsStay(item.toPlace, dossier.stays)) add(item.toPlace);
       add(item.fromCode);
       add(item.toCode);
       add(airportSpokenName(item.fromCode));
@@ -1136,13 +1230,18 @@ export function forbiddenClientPlaces(dossier: ConciergeDossier) {
   return [...found];
 }
 
-export function replyMentionsForbiddenPlace(text: string, dossier: ConciergeDossier) {
+export function replyMentionsForbiddenPlace(text: string, dossier: ConciergeDossier, message = "") {
   const folded = fold(text);
+  const asked = fold(message);
   for (const place of forbiddenClientPlaces(dossier)) {
     const token = fold(place);
     if (token.length < 3) continue;
     const escaped = token.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
-    if (new RegExp(`(?:^|[^a-z0-9])${escaped}(?:[^a-z0-9]|$)`).test(folded)) return true;
+    const cited = new RegExp(`(?:^|[^a-z0-9])${escaped}(?:[^a-z0-9]|$)`);
+    if (!cited.test(folded)) continue;
+    if (asked && cited.test(asked)) continue;
+    if (/\b(terminal|porte|orly|aeroport|airport|embarqu)\b/.test(asked)) continue;
+    return true;
   }
   return false;
 }
@@ -1271,11 +1370,24 @@ export function conciergeBrief(dossier: ConciergeDossier, now: Date = new Date()
     );
     for (const item of stay.items) {
       const when = [item.weekday, item.date ? frenchLongDate(item.date) : "", item.clock].filter(Boolean).join(" ");
-      const hidden = [item.fromPlace, item.fromCode, airportSpokenName(item.fromCode), item.toPlace && !cityIsStay(item.toPlace, dossier.stays) ? item.toPlace : "", item.toCode]
+      const route = [item.fromPlace, item.toPlace].filter(Boolean).join(" → ");
+      const hidden = [item.fromCode, airportSpokenName(item.fromCode), item.toCode, airportSpokenName(item.toCode)]
         .filter(Boolean)
         .join(", ");
+      const facts = [
+        item.room ? `chambre ${item.room}` : "",
+        item.baggage ? `bagages ${item.baggage}` : "",
+        item.seats ? `sièges ${item.seats}` : "",
+        item.gate ? `porte ${item.gate}` : "",
+        item.pnr ? `référence ${item.pnr}` : "",
+        item.endDate && item.endDate !== item.date ? `jusqu’au ${item.endDate}` : "",
+        item.vendor ? item.vendor : "",
+        item.included.length ? item.included.join(", ") : "",
+      ]
+        .filter(Boolean)
+        .join(" · ");
       lines.push(
-        `- ${item.label}${item.flightNumber ? ` ${item.flightNumber}` : ""}${when ? `, ${when}` : ""}${item.lines[0] ? `. Au client : ${item.lines[0]}` : ""}${hidden ? `. Ne pas citer : ${hidden}` : ""}${item.terminal ? `. Terminal ${item.terminal}` : ""}`
+        `- ${item.label}${item.flightNumber ? ` ${item.flightNumber}` : ""}${route ? `, ${route}` : ""}${when ? `, ${when}` : ""}${item.arrival ? `, arrivée ${item.endDate && item.endDate !== item.date ? `${frenchLongDate(item.endDate)} ` : ""}${item.arrival}` : ""}${item.lines[0] ? `. Au client : ${item.lines[0]}` : ""}${facts ? `. ${facts}` : ""}${hidden ? `. Ne pas citer : ${hidden}` : ""}${item.terminal ? `. Terminal ${item.terminal}` : ""}`
       );
     }
     if (stay.practicalInfo) lines.push(`- Infos pratiques : ${stay.practicalInfo}`);
@@ -1320,33 +1432,88 @@ function spokenClock(clock: string, lang: ReplyLang) {
   return match[2] === "00" ? `${hour}h` : `${hour}h${match[2]}`;
 }
 
-function stayDestination(item: ConciergeItem, stay: ConciergeStay) {
-  return item.toPlace && cityIsStay(item.toPlace, [stay]) ? item.toPlace : "";
+function flightRoute(item: ConciergeItem) {
+  const from = item.fromPlace || "";
+  const to = item.toPlace || "";
+  if (from && to) return `${from} → ${to}`;
+  return from || to || "";
 }
 
-function flightSentence(item: ConciergeItem, stay: ConciergeStay, lang: ReplyLang, now: Date) {
-  const dest = stayDestination(item, stay);
-  const returning = Boolean(item.toPlace) && !cityIsStay(item.toPlace, [stay]);
+function arrivalPhrase(item: ConciergeItem, lang: ReplyLang, now: Date) {
+  if (!item.arrival || item.arrival === item.clock) return "";
+  const landed = spokenClock(item.arrival, lang);
+  const nextDay = Boolean(item.endDate && item.date && item.endDate !== item.date);
+  if (lang === "en") {
+    return nextDay ? ` and lands on ${clientWhen(item.endDate, lang, now)} at ${landed}` : ` and lands at ${landed}`;
+  }
+  if (lang === "he") return landed;
+  return nextDay ? ` et atterrit ${clientWhen(item.endDate, lang, now)} à ${landed}` : ` et atterrit à ${landed}`;
+}
+
+function flightSentence(item: ConciergeItem, _stay: ConciergeStay, lang: ReplyLang, now: Date) {
   const when = clientWhen(item.date, lang, now);
   const clock = item.clock ? spokenClock(item.clock, lang) : "";
   const past = Boolean(item.date && item.date < parisMoment(now).date);
   const number = item.flightNumber ? ` ${item.flightNumber}` : "";
-  const landed = !past && item.arrival && item.arrival !== item.clock ? spokenClock(item.arrival, lang) : "";
+  const route = flightRoute(item);
+  const land = past ? "" : arrivalPhrase(item, lang, now);
   if (lang === "en") {
     const verb = past ? "left" : "leaves";
-    const kind = returning ? "return flight" : "flight";
-    const toward = !returning && dest ? ` to ${dest}` : "";
-    const land = landed ? ` and lands at ${landed}` : "";
-    return `Your ${kind}${number}${toward} ${verb} on ${when}${clock ? ` at ${clock}` : ""}${land}.`;
+    const toward = route ? `, ${route},` : "";
+    return `Your flight${number}${toward} ${verb} on ${when}${clock ? ` at ${clock}` : ""}${land}.`.replace(/\s+/g, " ").trim();
   }
   if (lang === "he") {
-    return [returning ? "טיסת חזור" : "הטיסה", item.flightNumber, dest, when, clock, landed].filter(Boolean).join(" ");
+    return ["הטיסה", item.flightNumber, route, when, clock, item.arrival].filter(Boolean).join(" ");
   }
   const verb = past ? "a décollé" : "décolle";
-  const kind = returning ? "vol de retour" : "vol";
-  const toward = !returning && dest ? ` pour ${dest}` : "";
-  const land = landed ? ` et atterrit à ${landed}` : "";
-  return `Votre ${kind}${number}${toward} ${verb} ${when}${clock ? ` à ${clock}` : ""}${land}.`;
+  const toward = route ? `, ${route},` : "";
+  return `Votre vol${number}${toward} ${verb} ${when}${clock ? ` à ${clock}` : ""}${land}.`.replace(/\s+/g, " ").trim();
+}
+
+function upcomingFlights(dossier: ConciergeDossier, now: Date) {
+  return allFlights(dossier)
+    .filter((row) => row.item.date && !segmentIsPast(row.item, now))
+    .sort((a, b) => flightSortKey(a.item).localeCompare(flightSortKey(b.item)));
+}
+
+function itineraryText(
+  rows: { stay: ConciergeStay; item: ConciergeItem }[],
+  lang: ReplyLang,
+  now: Date,
+  intro?: string
+) {
+  const lines = rows.map((row) => flightSentence(row.item, row.stay, lang, now));
+  if (!lines.length) return "";
+  if (intro) return `${intro}\n${lines.join("\n")}`;
+  return lines.join("\n");
+}
+
+function continuationAfter(rows: { stay: ConciergeStay; item: ConciergeItem }[], dayRows: { stay: ConciergeStay; item: ConciergeItem }[]) {
+  const last = dayRows.at(-1);
+  if (!last?.item.date) return [];
+  const end = last.item.endDate || last.item.date;
+  return rows.filter((row) => {
+    if (!row.item.date || row.item.date <= last.item.date!) return false;
+    if (dayRows.some((day) => day.item === row.item)) return false;
+    const gap = (Date.parse(`${row.item.date}T00:00:00Z`) - Date.parse(`${end}T00:00:00Z`)) / 86_400_000;
+    return gap >= 0 && gap <= 1;
+  });
+}
+
+export function asksFlightPlaces(message: string) {
+  return /\b(destination|destinations|trajet|trajets|d ou|vers ou|arrivee|escales?)\b/.test(fold(message));
+}
+
+export function shortDisbelief(message: string) {
+  const text = fold(message)
+    .replace(/[!?.,;:]+/g, " ")
+    .replace(/\s+/g, " ")
+    .trim();
+  return /^(pas possible|impossible|n importe quoi|serieux|vous plaisantez)$/.test(text);
+}
+
+export function asksRewrite(message: string) {
+  return /tu aurais du dire|vous auriez du dire|il fallait dire|tu aurais du|vous auriez du/.test(fold(message));
 }
 
 /** Ajoute le terminal seulement si la question le demande, et seulement s’il est écrit. */
@@ -1594,7 +1761,13 @@ export function returnScheduleMisread(message: string, text: string, dossier: Co
   return /vol de retour|return flight/.test(folded) && /decoll|atterrit|\bleaves\b|\blands\b/.test(folded);
 }
 
-function missingSegment(lang: ReplyLang, date: string, kind: "flight" | "hotel" | "transfer" | "any", now: Date): RelativeAnswer {
+function missingSegment(
+  lang: ReplyLang,
+  date: string,
+  kind: "flight" | "hotel" | "transfer" | "any",
+  now: Date,
+  dossier?: ConciergeDossier
+): RelativeAnswer {
   const day = dayPhrase(date, lang, now);
   const detail = say(lang, {
     fr:
@@ -1602,15 +1775,26 @@ function missingSegment(lang: ReplyLang, date: string, kind: "flight" | "hotel" 
         ? `Je n’ai pas d’hôtel ce ${day} dans votre dossier.`
         : kind === "transfer"
           ? `Je n’ai pas de transfert ce ${day} dans votre dossier.`
-          : `Je n’ai pas de départ ce ${day} dans votre dossier.`,
+          : `Je n’ai pas de vol enregistré ce ${day} dans votre dossier.`,
     en:
       kind === "hotel"
         ? `I don’t have a hotel on ${day} in your file.`
         : kind === "transfer"
           ? `I don’t have a transfer on ${day} in your file.`
-          : `I don’t have a departure on ${day} in your file.`,
+          : `I don’t have a flight on ${day} in your file.`,
     he: `אין לי את זה בתיק ליום ${day}.`,
   });
+  if ((kind === "flight" || kind === "any") && dossier) {
+    const next = upcomingFlights(dossier, now);
+    if (next.length) {
+      const intro = say(lang, {
+        fr: `${detail} Votre prochain vol enregistré :`,
+        en: `${detail} Your next recorded flight:`,
+        he: detail,
+      });
+      return { body: itineraryText(next, lang, now, intro), handoff: null, stay: next[0].stay };
+    }
+  }
   return { body: confirmGap(lang, detail), handoff: "question", stay: null };
 }
 
@@ -1623,7 +1807,13 @@ function allFlights(dossier: ConciergeDossier) {
   const rows: { stay: ConciergeStay; item: ConciergeItem }[] = [];
   for (const stay of dossier.stays) {
     for (const item of stay.items) {
-      if (item.kind === "flight" || item.flightNumber) rows.push({ stay, item });
+      if (item.kind === "flight" || item.flightNumber) {
+        const key = `${stay.id}|${item.flightNumber}|${item.date || ""}|${item.fromCode}|${item.toCode}|${item.clock}`;
+        if (rows.some((row) => `${row.stay.id}|${row.item.flightNumber}|${row.item.date || ""}|${row.item.fromCode}|${row.item.toCode}|${row.item.clock}` === key)) {
+          continue;
+        }
+        rows.push({ stay, item });
+      }
     }
   }
   return rows.sort((a, b) => (a.item.date || "").localeCompare(b.item.date || ""));
@@ -1679,10 +1869,10 @@ function lastTripAnswer(dossier: ConciergeDossier, lang: ReplyLang, now: Date): 
 }
 
 function returnAnswer(dossier: ConciergeDossier, lang: ReplyLang, now: Date, message: string): RelativeAnswer {
-  const flights = allFlights(dossier);
+  const flights = upcomingFlights(dossier, now);
   const inbound = flights.filter((row) => row.item.toPlace && !cityIsStay(row.item.toPlace, dossier.stays));
-  const row = (inbound.length ? inbound : flights).at(-1);
-  if (!row) {
+  const rows = inbound.length ? inbound : flights.slice(-1);
+  if (!rows.length) {
     const detail = say(lang, {
       fr: "Je n’ai pas de vol de retour dans votre dossier.",
       en: "I don’t have a return flight in your file.",
@@ -1690,7 +1880,10 @@ function returnAnswer(dossier: ConciergeDossier, lang: ReplyLang, now: Date, mes
     });
     return { body: confirmGap(lang, detail), handoff: "question", stay: null };
   }
-  return { body: spokenFlight(row.item, row.stay, lang, now, message), handoff: null, stay: row.stay };
+  if (rows.length === 1) {
+    return { body: spokenFlight(rows[0].item, rows[0].stay, lang, now, message), handoff: null, stay: rows[0].stay };
+  }
+  return { body: itineraryText(rows, lang, now), handoff: null, stay: rows[0].stay };
 }
 
 function dayAnswer(message: string, dossier: ConciergeDossier, lang: ReplyLang, date: string, now: Date): RelativeAnswer {
@@ -1707,7 +1900,9 @@ function dayAnswer(message: string, dossier: ConciergeDossier, lang: ReplyLang, 
   else if (wantsTransfer) rows = rows.filter((row) => row.item.kind === "transfer" || row.item.kind === "chauffeur");
   else if (wantsVip) rows = rows.filter((row) => row.item.kind === "accueil_vip" || row.item.kind === "greeter");
   else if (wantsFlight) rows = rows.filter((row) => row.item.kind === "flight" || row.item.flightNumber);
-  if (!rows.length) return missingSegment(lang, date, wantsHotel || wantsTransfer || wantsVip || wantsFlight ? kind : "any", now);
+  if (!rows.length) {
+    return missingSegment(lang, date, wantsHotel || wantsTransfer || wantsVip || wantsFlight ? kind : "any", now, dossier);
+  }
   const primary = rows[0];
   const past = Boolean(primary.item.date && primary.item.date < parisMoment(now).date);
   const clash = rows.some((row) => transferClashes(row.stay, date));
@@ -1717,14 +1912,15 @@ function dayAnswer(message: string, dossier: ConciergeDossier, lang: ReplyLang, 
     return { body: transferSentence(primary.item, lang, now, dossier), handoff: null, stay: primary.stay };
   }
   if (wantsVip) return { body: welcomeSentence(primary.item, lang, now, dossier), handoff: null, stay: primary.stay };
-  const flight = rows.find((row) => row.item.kind === "flight" || row.item.flightNumber);
-  if (flight && (wantsFlight || rows.length === 1)) {
-    const line = spokenFlight(flight.item, flight.stay, lang, now, message);
-    if (clash && !past) return { body: `${line}\n${confirmTransfer(lang)}`, handoff: "question", stay: flight.stay };
-    return { body: line, handoff: null, stay: flight.stay };
+  const flights = rows.filter((row) => row.item.kind === "flight" || row.item.flightNumber);
+  if (flights.length && (wantsFlight || rows.length === flights.length || asksFlightPlaces(message))) {
+    const onward = continuationAfter(upcomingFlights(dossier, now), flights);
+    const listed = [...flights, ...onward];
+    const line = listed.length === 1 ? spokenFlight(listed[0].item, listed[0].stay, lang, now, message) : itineraryText(listed, lang, now);
+    if (clash && !past) return { body: `${line}\n${confirmTransfer(lang)}`, handoff: "question", stay: flights[0].stay };
+    return { body: line, handoff: null, stay: flights[0].stay };
   }
   const line = rows
-    .slice(0, 2)
     .map((row) => {
       if (row.item.kind === "hotel") return hotelSentence(row.item, lang, now);
       if (row.item.kind === "transfer" || row.item.kind === "chauffeur") {
@@ -1844,7 +2040,7 @@ export function replyOverCap(text: string) {
   const body = text
     .split("\n")
     .map((line) => line.trim())
-    .filter((line) => line && !/^le concierge\.?$/i.test(line))
+    .filter((line) => line && !/^le concierge(?:\s*-\s*travel ba)?\.?$/i.test(line))
     .join("\n")
     .trim();
   if (!body) return false;
@@ -1901,7 +2097,7 @@ export function replyNamesWrongCity(message: string, text: string, dossier: Conc
 }
 
 function scheduleText(message: string, dossier: ConciergeDossier, lang: ReplyLang, now: Date) {
-  const stay = focusStay(message, dossier.stays);
+  const stay = focusStay(message, dossier.stays, now);
   if (!stay && dossier.stays.length > 1 && !asksNextFlight(message) && !asksNextHotel(message)) {
     return whichStayText(dossier.stays, lang);
   }
@@ -2026,7 +2222,7 @@ function chauffeurText(message: string, dossier: ConciergeDossier, lang: ReplyLa
 }
 
 function stayText(message: string, dossier: ConciergeDossier, lang: ReplyLang, now: Date) {
-  const stay = focusStay(message, dossier.stays);
+  const stay = focusStay(message, dossier.stays, now);
   if (stay) return describeStay(stay, lang, now);
   if (!dossier.stays.length) {
     return lang === "en" ? "I don’t have a published stay on your account." : "Je n’ai pas de séjour publié sur votre compte.";
@@ -2036,6 +2232,8 @@ function stayText(message: string, dossier: ConciergeDossier, lang: ReplyLang, n
 }
 
 function helloText(dossier: ConciergeDossier, lang: ReplyLang, now: Date) {
+  const obvious = pickObviousStay("bonjour", dossier.stays, now);
+  if (obvious) return describeStay(obvious, lang, now);
   if (dossier.stays.length > 1) return whichStayText(dossier.stays, lang);
   const stay = dossier.stays.length === 1 ? dossier.stays[0] : nextStay(dossier.stays);
   if (!stay) {
@@ -2130,7 +2328,7 @@ export function replyClaimsAgencyHandoff(text: string) {
 export function dropUnrecordedHandoff(text: string) {
   if (!replyClaimsAgencyHandoff(text)) return text;
   const signed = /^le concierge\.?$/im.test(text);
-  return signed ? `${HANDOFF_NOT_RECORDED}\n\nLe Concierge` : HANDOFF_NOT_RECORDED;
+  return signed ? `${HANDOFF_NOT_RECORDED}\n\n${CONCIERGE_CHAT_SIGNATURE}` : HANDOFF_NOT_RECORDED;
 }
 
 function handoffSentence(lang: ReplyLang) {
@@ -2245,6 +2443,8 @@ function nextFlightAnswer(message: string, dossier: ConciergeDossier, lang: Repl
     return { body: confirmGap(lang, detail), handoff: "question", stay: null };
   }
   if (wantsClock(message) && !row.item.clock && !asksTerminal(message)) return { body: missingClock(lang), handoff: null, stay: row.stay };
+  const rest = upcomingFlights(dossier, now);
+  if (rest.length > 1) return { body: itineraryText(rest, lang, now), handoff: null, stay: row.stay };
   return { body: spokenFlight(row.item, row.stay, lang, now, message), handoff: null, stay: row.stay };
 }
 
@@ -2306,7 +2506,9 @@ export function routerCanAnswerAlone(
     return true;
   }
   if (isSimpleThanks(message)) return true;
+  if (!openAddonQuestion(message, dossier, now) && dossierFactAnswer(message, dossier.stays, "fr", now)) return true;
   if (asksNextFlight(message) || asksNextHotel(message)) return true;
+  if (asksRewrite(message) || asksFlightPlaces(message) || shortDisbelief(message)) return true;
   if (when) return true;
   const text = fold(message);
   if (/\b(vol|flight|hotel|chambre)\b/.test(text) && topic === "stay") return true;
@@ -2336,6 +2538,29 @@ export function planConciergeTurn(
     return { ...empty, handoff: null, bookingId: null, text, messages: [text] };
   }
 
+  if (asksRewrite(message) || asksFlightPlaces(message) || shortDisbelief(message)) {
+    const rows = upcomingFlights(dossier, now);
+    if (rows.length) {
+      const intro = say(lang, {
+        fr: asksRewrite(message)
+          ? "Votre prochain vol enregistré dans l’agence est :"
+          : shortDisbelief(message)
+            ? "Voici le trajet enregistré dans votre dossier :"
+            : "Voici les destinations de vos vols enregistrés :",
+        en: "Your recorded flights:",
+        he: "הטיסות בתיק:",
+      });
+      const packed = sayTurn(itineraryText(rows, lang, now, intro));
+      return {
+        ...empty,
+        handoff: null,
+        bookingId: rows[0].stay.id,
+        text: packed.text,
+        messages: packed.messages,
+      };
+    }
+  }
+
   if (contestsMessage(message)) {
     if (contestsOffTopic(message)) {
       const previous = previousClientText(history);
@@ -2356,7 +2581,7 @@ export function planConciergeTurn(
               he: "בקשת הצעת המחיר כבר אצל הסוכנות.",
             })
           : replay.text
-              .replace(/\n+Le Concierge\.?\s*$/i, "")
+              .replace(/\n+Le Concierge(?:\s*-\s*Travel BA)?\.?\s*$/i, "")
               .replace(/^(?:Bonjour|Hello|שלום)\b[^,\n]*,\s*/i, "")
               .trim();
         const packed = sayTurn(`${apology}\n${core}`, Boolean(replay.handoff) && !already);
@@ -2370,7 +2595,7 @@ export function planConciergeTurn(
         };
       }
     }
-    const stay = focusStay(message, dossier.stays);
+    const stay = focusStay(message, dossier.stays, now);
     const body = clientIsBenjamin(dossier)
       ? say(lang, {
           fr: "Je vérifie avec l’agence.",
@@ -2393,7 +2618,7 @@ export function planConciergeTurn(
   }
 
   if (asksCheckIn(message) && !classifyHandoff(message)) {
-    const stay = focusStay(message, dossier.stays);
+    const stay = focusStay(message, dossier.stays, now);
     const agency = sayTurn(conciergeFollowUp(handoffSentence(lang), lang), true);
     return {
       ...empty,
@@ -2405,7 +2630,7 @@ export function planConciergeTurn(
   }
 
   if (recallsRoomChange(message, pending)) {
-    const stay = focusStay(message, dossier.stays) || dossier.stays.find((row) => row.id === pending?.find((item) => item.bookingId)?.bookingId);
+    const stay = focusStay(message, dossier.stays, now) || dossier.stays.find((row) => row.id === pending?.find((item) => item.bookingId)?.bookingId);
     const body = say(lang, {
       fr: "Votre demande de changement de chambre est déjà chez l’agence.",
       en: "Your room-change request is already with the agency.",
@@ -2423,7 +2648,7 @@ export function planConciergeTurn(
 
   const refused = threadRefusal(message, lang);
   if (refused) {
-    const stay = focusStay(message, dossier.stays) || (dossier.stays.length === 1 ? dossier.stays[0] : null);
+    const stay = focusStay(message, dossier.stays, now) || (dossier.stays.length === 1 ? dossier.stays[0] : null);
     const packed = sayTurn(refused.text, true);
     return {
       ...empty,
@@ -2437,7 +2662,7 @@ export function planConciergeTurn(
   const handoff = classifyHandoff(message);
   if (handoff && AGENCY_HANDOFF.has(handoff)) {
     const serviceQuote = handoff === "quote" && isServiceQuote(message);
-    const stay = serviceQuote ? null : focusStay(message, dossier.stays);
+    const stay = serviceQuote ? null : focusStay(message, dossier.stays, now);
     const sentence =
       handoff === "payment"
         ? clientIsBenjamin(dossier)
@@ -2465,7 +2690,7 @@ export function planConciergeTurn(
     };
   }
 
-  const authStay = focusStay(message, dossier.stays);
+  const authStay = focusStay(message, dossier.stays, now);
   const auth = planAuthorizationReply(
     message,
     dossier.authorizations || [],
@@ -2488,13 +2713,14 @@ export function planConciergeTurn(
   let body = lang === "en" ? "I don’t have that information in your file." : MISSING_FACT;
   let answerHandoff: HandoffKind | null = null;
   let pinned: ConciergeStay | null = null;
-  const relative = isDiningRequest(message) ? null : answerRelative(message, dossier, lang, now);
+  const facts = openAddonQuestion(message, dossier, now) ? null : dossierFactAnswer(message, dossier.stays, lang, now);
+  const relative = facts || isDiningRequest(message) ? null : answerRelative(message, dossier, lang, now);
   const upcomingFlight = relative ? null : nextFlightAnswer(message, dossier, lang, now);
   const upcomingHotel = relative || upcomingFlight ? null : nextHotelAnswer(message, dossier, lang, now);
   const resendKind = asksPublishedResend(message);
   if (resendKind) {
     const stay =
-      focusStay(message, dossier.stays) ||
+      focusStay(message, dossier.stays, now) ||
       nextUpcomingFlight(dossier, now)?.stay ||
       nextUpcomingHotel(dossier, now)?.stay ||
       (dossier.stays.length === 1 ? dossier.stays[0] : null);
@@ -2526,6 +2752,10 @@ export function planConciergeTurn(
       });
       pinned = stay;
     }
+  } else if (facts) {
+    body = facts.body;
+    answerHandoff = facts.handoff;
+    pinned = focusStay(message, dossier.stays, now);
   } else if (isDiningRequest(message)) {
     body = say(lang, {
       fr: "Je transmets la demande de restaurant à l’agence. Rien n’est réservé.",
@@ -2562,7 +2792,22 @@ export function planConciergeTurn(
   else if (topic === "hello") body = helloText(dossier, lang, now);
   else if (topic === "thanks" || isSimpleThanks(message)) body = thanksReply(lang);
   else {
-    body = generalAdvice(message, lang) || offerAgency(lang);
+    const rows = upcomingFlights(dossier, now);
+    const lastOut = [...(history || [])].reverse().find((row) => row.direction === "outbound" && row.body);
+    if (rows.length && lastOut && /vol|flight|destination|dimanche|demain/i.test(`${message} ${lastOut.body}`)) {
+      body = itineraryText(
+        rows,
+        lang,
+        now,
+        say(lang, {
+          fr: "Voici ce qui est enregistré dans votre dossier :",
+          en: "Here is what is recorded in your file:",
+          he: "זה מה שרשום בתיק:",
+        })
+      );
+    } else {
+      body = generalAdvice(message, lang) || offerAgency(lang);
+    }
   }
 
   const complaint = isComplaint(message);
@@ -2595,6 +2840,29 @@ export function planConciergeTurn(
   }
 
   const stay = pinned || subjectStay(message, dossier, topic);
+  const lastOut = [...(history || [])].reverse().find((row) => row.direction === "outbound" && row.body);
+  const bare = (value: string) =>
+    value
+      .replace(/\n+Le Concierge(?:\s*-\s*Travel BA)?\.?\s*$/i, "")
+      .replace(/^(?:Bonjour|Hello|שלום)\b[^,\n]*,\s*/i, "")
+      .replace(/\s+/g, " ")
+      .trim()
+      .toLowerCase();
+  if (lastOut?.body && bare(lastOut.body) && bare(lastOut.body) === bare(body)) {
+    const rows = upcomingFlights(dossier, now);
+    if (rows.length) {
+      body = itineraryText(
+        rows,
+        lang,
+        now,
+        say(lang, {
+          fr: "Pour être précis, voici le trajet enregistré :",
+          en: "To be precise, here is the recorded itinerary:",
+          he: "המסלול הרשום:",
+        })
+      );
+    }
+  }
   const packed = sayTurn(body);
   return {
     ...empty,

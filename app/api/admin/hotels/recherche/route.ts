@@ -8,6 +8,8 @@ import {
   unifiedHotelSearchEnabled,
 } from "@/lib/crm/hotel-providers/unified-search";
 import { loadCanonicalMemory, persistSupplierLinks } from "@/lib/crm/hotel-providers/unified-search-store";
+import { prepareDeskHotelSearch } from "@/lib/crm/hotel-providers/destination-catalog-store";
+import { resolveAgencyCountry } from "@/lib/crm/hotel-providers/destination-place";
 
 export const runtime = "nodejs";
 /** Paris : l’appel sortant RateHawk part d’ici. */
@@ -26,16 +28,40 @@ export async function POST(request: Request) {
 
   const parsed = parseUnifiedHotelSearch(await request.json().catch(() => null));
   if (!parsed.ok) return jsonError(parsed.message, 400);
-  const filled = fillSearchCoords(parsed.query);
+  const prepared = await prepareDeskHotelSearch(parsed.query);
+  if (prepared.unresolved) {
+    return NextResponse.json({
+      enabled: true,
+      hotels: [],
+      providers: [],
+      proposedLinks: [],
+      confirmedLinks: [],
+      consignation: null,
+      devisesSeparees: false,
+      catalogue: { ok: true },
+      coords: null,
+      coordsSource: "absentes",
+      unresolved: true,
+      suggestion: null,
+      message: "Aucune destination trouvée.",
+    });
+  }
+  const filled = fillSearchCoords(prepared.query);
 
   let memory = emptyCanonicalMemory();
   let catalogue: { ok: true } | { ok: false; message: string } = { ok: true };
-  const cityScope = filled.query.city || (filled.query.hotelName ? "" : filled.query.destination || "");
+  const countryOnly = Boolean(
+    resolveAgencyCountry(filled.query.destination || "") && !(filled.query.city || "").trim() && !filled.query.hotelName
+  );
+  const cityScope = countryOnly
+    ? ""
+    : filled.query.city || (filled.query.hotelName ? "" : filled.query.destination || "");
   try {
     const loaded = await loadCanonicalMemory({
       city: cityScope,
       coords: filled.query.coords,
       hotelName: filled.query.hotelName,
+      countryCode: filled.query.countryCode,
     });
     memory = loaded;
     if (loaded.truncated) {

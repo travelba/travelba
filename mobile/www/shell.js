@@ -20,16 +20,16 @@
     var shown = list.filter(function (stay) { return stay && stay.upcoming !== false; }).slice(0, 4);
     if (!shown.length) shown = list.slice(0, 4);
     if (!shown.length) {
-      stays.innerHTML = '<div class="skel"></div>';
+      stays.innerHTML = "";
+      stays.removeAttribute("aria-busy");
       return;
     }
     stays.innerHTML = shown.map(function (stay) {
       var when = clip(stay.when, 80);
-      var title = clip(stay.title, 140) || "Séjour";
       var place = clip(stay.place, 140);
       return '<article class="card"><div class="body">' +
         (when ? '<p class="when"></p>' : "") +
-        '<h2></h2>' +
+        "<h2></h2>" +
         (place ? '<p class="place"></p>' : "") +
         "</div></article>";
     }).join("");
@@ -108,7 +108,7 @@
       Promise.resolve(cap.nativePromise("Portal", "consumeLaunchPath", {})).then(function (res) {
         return res && typeof res.path === "string" ? res.path : "";
       }).catch(function () { return ""; }),
-      new Promise(function (resolve) { setTimeout(function () { resolve(""); }, 300); }),
+      new Promise(function (resolve) { setTimeout(function () { resolve(""); }, 120); }),
     ]);
   }
 
@@ -144,10 +144,16 @@
     }).catch(function () {});
   }
 
+  function showOffline() {
+    document.body.classList.add("is-offline");
+    var view = document.getElementById("offline-view");
+    if (view) view.hidden = false;
+    readCache().then(paint);
+  }
+
   function boot() {
     hideSplash();
     askNotifications();
-    readCache().then(paint);
     var retry = document.getElementById("retry");
     if (retry) {
       retry.addEventListener("click", function () {
@@ -156,30 +162,33 @@
       });
     }
     if (mode !== "boot") {
-      var note = document.getElementById("offline");
-      if (note) note.hidden = false;
-      if (retry) retry.hidden = false;
+      showOffline();
       return;
     }
     if (!navigator.onLine) {
-      var offline = document.getElementById("offline");
-      if (offline) offline.hidden = false;
-      if (retry) retry.hidden = false;
+      showOffline();
       window.addEventListener("online", function () { location.replace(HOME); });
       return;
     }
+    var fallbackTimer = setTimeout(function () {
+      showOffline();
+    }, 6000);
     var launch = "";
     var app = plugin("App");
     var launchPromise = app && app.getLaunchUrl
       ? Promise.race([
           Promise.resolve(app.getLaunchUrl()).catch(function () { return null; }),
-          new Promise(function (resolve) { setTimeout(function () { resolve(null); }, 400); }),
+          new Promise(function (resolve) { setTimeout(function () { resolve(null); }, 120); }),
         ])
       : Promise.resolve(null);
     var pushPromise = new Promise(function (resolve) {
-      var timer = setTimeout(function () { resolve(""); }, 120);
+      var timer = setTimeout(function () { resolve(""); }, 80);
       var push = plugin("PushNotifications");
-      if (!push || !push.addListener) return;
+      if (!push || !push.addListener) {
+        clearTimeout(timer);
+        resolve("");
+        return;
+      }
       try {
         push.addListener("pushNotificationActionPerformed", function (action) {
           clearTimeout(timer);
@@ -195,6 +204,7 @@
       if (opened && opened.url) launch = opened.url;
       location.replace(targetFrom(launch, result[1] || result[2]));
     }).catch(function () {
+      clearTimeout(fallbackTimer);
       location.replace(HOME);
     });
   }

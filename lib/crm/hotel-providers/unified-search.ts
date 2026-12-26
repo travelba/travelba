@@ -6,9 +6,12 @@ import { attachAgencyBedHolds } from "@/lib/crm/expedia/agency-hold";
 import { expediaSearchEnabled, loadExpediaConfig } from "@/lib/crm/expedia/config";
 import type { AgencyExpediaProfileId, ExpediaDeskView } from "@/lib/crm/expedia/desk";
 import { searchPlace } from "@/lib/crm/expedia/places";
-import { ratehawkQueryForDestination, ratesInDestination, resolveAgencyDestination } from "./destination-place";
+import { rateFitsDestination, ratehawkQueryForDestination, ratesInDestination, resolveAgencyCountry, resolveAgencyDestination } from "./destination-place";
 import type { HotelRoomOccupancy } from "@/lib/crm/hotel-search";
 import { littleEmperorsConfigured } from "@/lib/crm/little-emperors";
+import { deskHotelIsLuxury } from "./desk-filters";
+import { deskLodgingAllowed } from "./desk-lodging";
+import { frenchRoomAmenities, littleEmperorsHotelDescription, preferDeskDescription } from "./desk-content";
 import { ratehawkSearchEnabled, ratehawkBookingEnabled, loadRatehawkConfig } from "@/lib/crm/ratehawk/config";
 import { completeQuery } from "@/lib/crm/ratehawk/search";
 import { resolveCanonical, type CanonicalMemory, type CanonicalRecord, type CatalogHotel, type SupplierLinkRecord } from "./canonical";
@@ -17,9 +20,28 @@ import { scopeCanonicalMemory } from "./destination-scope";
 import { searchExpediaCatalog } from "./expedia-search";
 import { littleEmperorsRatesEnabled, loadLeCityHotelIds, searchLittleEmperorsRates } from "./little-emperors-provider";
 import { catalogHotelDuplicate } from "./internal-duplicate";
-import { chooseMatch, cityMatchKey, matchHotels, type MatchPlace } from "./matching";
+import {
+  chooseMatch,
+  cityMatchKey,
+  distinctiveHotelKey,
+  matchHotels,
+  namesStrictlyEqual,
+  sameCity,
+  type MatchPlace,
+} from "./matching";
 import { hotelCountryCode } from "./country";
-import { expandRatehawkHidsWithInternalDuplicates, loadRatehawkCatalogFacts, lookupRatehawkHotelsByName } from "./ratehawk-catalog";
+import {
+  littleEmperorsImagesFromRates,
+  pickDeskHotelPhotos,
+  ratehawkImagesFromRates,
+} from "./desk-photos";
+import {
+  expandRatehawkHidsWithInternalDuplicates,
+  loadRatehawkCatalogFacts,
+  loadRatehawkCatalogImages,
+  lookupRatehawkHotelsByName,
+} from "./ratehawk-catalog";
+import { fetchRatehawkHotelInfos } from "./ratehawk-hotel-info";
 import { leAgencySearchReservation } from "@/lib/crm/little-emperors-agency";
 import { ratehawkReservationState, signRatehawkSearch } from "./ratehawk-reserve";
 import { searchRatehawkRates, type RatehawkAdapterQuery, type RatehawkListedFact } from "./ratehawk-search";
@@ -34,17 +56,20 @@ import {
   LE_CITY_HOTEL_CAP,
   LE_CITY_RATE_CAP,
   LE_CITY_SHORT_RESULT,
+  PRECISE_HOTEL_CAP,
   RATEHAWK_DESTINATION_TIMEOUT_SECONDS,
   RATEHAWK_EXTRA_TIMEOUT_SECONDS,
   canonicalStarsFromFacts,
   chunkNumbers,
   dedupeRateRows,
+  leCatalogFallbackIds,
   linkedNumericIds,
   littleEmperorsCityPreferIds,
   mergeBoundedRates,
 } from "./search-bounds";
 import { loadEcbBoard, parisDay } from "@/lib/crm/eur-fx";
-import { eurSortCents, ratesSortedApart, sortRatesByNet, type NetSortFx } from "./rates";
+import { eurSortCents, ratesSortedApart, type NetSortFx } from "./rates";
+import { agencyComparedCents, agencyComparedEurCents, sortRatesByAgencyCompare } from "./ratehawk-agency-markup";
 import {
   COMMISSION_NON_COMMUNIQUEE,
   type BoardPlan,
@@ -72,6 +97,7 @@ export type UnifiedHotelSearchInput = {
   rooms: HotelRoomOccupancy[];
   currency?: string;
   city?: string;
+  countryCode?: string;
   coords?: { lat: number; lng: number } | null;
   residency?: string;
   corporate?: boolean;
@@ -116,6 +142,18 @@ export type UnifiedRate = {
   commissionLabel: string | null;
   paymentMode: PaymentMode;
   rapidProfile: NormalizedRate["rapidProfile"];
+  /** Photos de la chambre, https seulement. */
+  roomImages?: string[];
+  roomDescription?: string | null;
+  roomAmenities?: string[];
+  perks?: string[];
+  rgExt?: Record<string, number> | null;
+  /** Taxes déjà dans le net. Null si le fournisseur ne les détaille pas. */
+  taxesIncludedCents?: number | null;
+  /** Taxes à régler sur place. Null si le fournisseur ne les détaille pas. */
+  taxesExcludedCents?: number | null;
+  /** Montant dû à l’hôtel. Null si le fournisseur ne le détaille pas. */
+  dueAtPropertyCents?: number | null;
   /** Détail Expedia pour l’agence. Null hors Expedia. */
   expedia?: ExpediaDeskView | null;
   /** Jeton de recherche RateHawk, quand la réservation est ouverte et le tarif est en euros. */
@@ -133,6 +171,23 @@ export type UnifiedHotel = {
   names?: string[];
   /** Fournisseurs qui ont au moins un tarif sur cette fiche. */
   providers: ProviderId[];
+  /** Identifiants fournisseurs de la fiche, y compris les doublons internes fusionnés. */
+  providerIds: Record<ProviderId, string[]>;
+  /**
+   * Vrai quand RateHawk a déjà rendu tous les tarifs (hotelpage).
+   * Une recherche ville ne garde qu’un aperçu : la fiche recharge alors les chambres.
+   */
+  ratehawkRoomsComplete: boolean;
+  /**
+   * Vrai quand Little Emperors a déjà rendu tous les tarifs de la fiche.
+   * Une recherche ville plafonne les tarifs : la fiche recharge alors le détail.
+   */
+  littleEmperorsRoomsComplete: boolean;
+  /** Première photo https. RateHawk `640x400`, sinon Little Emperors. */
+  imageUrl?: string | null;
+  images?: string[];
+  /** Description déjà lue, propre et lisible. */
+  description?: string | null;
   rates: UnifiedRate[];
   /**
    * confirme : fiche canonique, tarifs regroupés.
@@ -180,6 +235,12 @@ export type UnifiedSearchDeps = {
   ) => Promise<number[]>;
   /** Doublons internes RateHawk des hid déjà retenus par nom. Lecture seule. */
   expandRatehawkDuplicates?: (hids: number[]) => Promise<number[]>;
+  /** Photos catalogue RateHawk des fiches déjà regroupées. Lecture seule. */
+  loadRatehawkImages?: (hids: number[]) => Promise<Map<number, string[]>>;
+  /** Étoiles catalogue, pour écarter un RateHawk sans classement avant hotel/info. */
+  loadRatehawkStars?: (hids: number[]) => Promise<Map<number, number | null>>;
+  /** Repli `hotel/info`. Absent avec des fournisseurs de test : aucun appel live. */
+  loadRatehawkHotelInfo?: (hids: number[]) => Promise<Map<number, { stars: number | null; images: string[]; description: string }>>;
 };
 
 /** Hid RateHawk reliés aux fiches de la destination, quelle que soit la graphie. */
@@ -272,6 +333,8 @@ export function parseUnifiedHotelSearch(input: unknown): { ok: true; query: Unif
   if (coords === undefined) return { ok: false, message: "Les coordonnées sont illisibles." };
   const currency = typeof body.currency === "string" && /^[A-Za-z]{3}$/.test(body.currency.trim()) ? body.currency.trim().toUpperCase() : "EUR";
   const city = typeof body.city === "string" ? clip(body.city, 80) : "";
+  const rawCountry = typeof body.countryCode === "string" ? body.countryCode.trim().toUpperCase() : "";
+  const countryCode = /^[A-Z]{2}$/.test(rawCountry) ? rawCountry : resolveAgencyCountry(destination)?.countryCode || "";
   const expediaProfiles = Array.isArray(body.expediaProfiles)
     ? agencyProfileIds(body.expediaProfiles.filter((item): item is string => typeof item === "string"))
     : undefined;
@@ -285,6 +348,7 @@ export function parseUnifiedHotelSearch(input: unknown): { ok: true; query: Unif
       rooms,
       currency,
       city,
+      countryCode: countryCode || undefined,
       coords,
       expediaProfiles,
     },
@@ -300,6 +364,21 @@ export function fillSearchCoords(query: UnifiedHotelSearchInput): {
   source: "saisies" | "catalogue" | "absentes";
 } {
   if (query.coords) return { query, source: "saisies" };
+  const country = !((query.hotelName || "").trim())
+    ? resolveAgencyCountry(query.destination || query.city || "")
+    : null;
+  if (country) {
+    return {
+      query: {
+        ...query,
+        coords: country.coords,
+        city: "",
+        countryCode: country.countryCode,
+        destination: query.destination || country.name,
+      },
+      source: "catalogue",
+    };
+  }
   const agency = resolveAgencyDestination(query.destination || query.city || "", query.city || "");
   if (agency) {
     return {
@@ -392,12 +471,46 @@ function linkFor(
   };
 }
 
+function providerIdsOf(group: Group, links: CanonicalMemory["links"]): Record<ProviderId, string[]> {
+  const bag: Record<ProviderId, string[]> = { little_emperors: [], ratehawk: [], expedia: [] };
+  const seen = new Set<string>();
+  const add = (provider: ProviderId, id: string) => {
+    const value = id.trim();
+    const key = `${provider}|${value}`;
+    if (!value || seen.has(key)) return;
+    seen.add(key);
+    bag[provider].push(value);
+  };
+  for (const hotel of group.hotels) add(hotel.supplier, hotel.id);
+  if (UUID.test(group.canonical.id)) {
+    for (const link of links) {
+      if (link.canonicalId !== group.canonical.id || link.status === "rejected") continue;
+      add(link.provider, link.providerHotelId);
+    }
+  }
+  return bag;
+}
+
+/** Hotelpage : un à trois hid, sans plafond de ville. Au-delà, l’aperçu serp. */
+export function ratehawkSearchUsedHotelPage(query: Pick<UnifiedHotelSearchInput, "hids" | "restrictToIds">) {
+  const hids = [...new Set((query.hids || []).filter((id) => Number.isInteger(id) && id > 0))];
+  return Boolean(query.restrictToIds && hids.length >= 1 && hids.length <= PRECISE_HOTEL_CAP);
+}
+
+/** Détail Little Emperors d’hôtels nommés : pas de plafond ville. */
+export function littleEmperorsSearchUsedHotelDetail(
+  query: Pick<UnifiedHotelSearchInput, "leHotelIds" | "restrictToIds">
+) {
+  const ids = [...new Set((query.leHotelIds || []).filter((id) => Number.isInteger(id) && id > 0))];
+  return Boolean(query.restrictToIds && ids.length >= 1);
+}
+
 function hotelSortKey(hotel: UnifiedHotel) {
   const rate = hotel.rates[0];
   if (!rate) return { group: 2, currency: "EUR", cents: 0 };
-  const eur = rate.eurCents ?? (rate.currency === "EUR" ? rate.netCents : null);
+  const eur = agencyComparedEurCents(rate);
   if (eur != null) return { group: 0, currency: rate.currency, cents: eur };
-  return { group: 1, currency: rate.currency, cents: rate.netCents };
+  return { group: 1, currency: rate.currency, cents: agencyComparedCents(rate) };
 }
 
 function compareHotels(a: UnifiedHotel, b: UnifiedHotel) {
@@ -445,6 +558,14 @@ export function toUnifiedRate(
     paymentMode: rate.paymentMode,
     rapidProfile: rate.rapidProfile,
     expedia: rate.expedia ?? null,
+    roomImages: rate.room.images?.length ? rate.room.images : undefined,
+    roomDescription: rate.room.description ?? null,
+    roomAmenities: rate.room.amenities?.length ? frenchRoomAmenities(rate.room.amenities) : undefined,
+    perks: rate.perks?.length ? rate.perks : undefined,
+    rgExt: rate.room.rgExt ?? null,
+    taxesIncludedCents: rate.taxesIncludedCents,
+    taxesExcludedCents: rate.taxesExcludedCents,
+    dueAtPropertyCents: rate.dueAtPropertyCents,
     jeton: reservation?.jeton ?? null,
     reservable: reservation?.reservable ?? false,
     reservationMotif: reservation?.motif ?? null,
@@ -544,6 +665,107 @@ function mergeGroupPair(left: Group, right: Group): Group {
     hotels: [...left.hotels, ...right.hotels],
     locked: false,
   };
+}
+
+function hotelNameCityKey(hotel: CatalogHotel) {
+  return distinctiveHotelKey(hotel.name, hotel.city);
+}
+
+function countriesAgree(left?: string | null, right?: string | null) {
+  const a = countryOf(left);
+  const b = countryOf(right);
+  return !a || !b || a === b;
+}
+
+function uniqueNameCityKeys(groups: Map<string, Group>) {
+  const counts = new Map<string, Map<string, number>>();
+  for (const group of groups.values()) {
+    if (group.locked) continue;
+    for (const hotel of group.hotels) {
+      const key = hotelNameCityKey(hotel);
+      if (!key) continue;
+      const bySupplier = counts.get(key) || new Map<string, number>();
+      bySupplier.set(hotel.supplier, (bySupplier.get(hotel.supplier) || 0) + 1);
+      counts.set(key, bySupplier);
+    }
+  }
+  const unique = new Set<string>();
+  for (const [key, bySupplier] of counts) {
+    if ([...bySupplier.values()].every((count) => count === 1)) unique.add(key);
+  }
+  return unique;
+}
+
+function hotelsShareStrictNameCity(left: CatalogHotel, right: CatalogHotel, unique: Set<string>) {
+  if (left.supplier === right.supplier) return false;
+  if (!countriesAgree(left.countryCode, right.countryCode)) return false;
+  if (left.city && right.city && !sameCity(left.city, right.city)) return false;
+  const key = hotelNameCityKey(left);
+  if (!key || key !== hotelNameCityKey(right) || !unique.has(key)) return false;
+  if (!namesStrictlyEqual(placeOfHotel(left), placeOfHotel(right))) return false;
+  const match = matchHotels(placeOfHotel(left), placeOfHotel(right));
+  if (match.status === "none") return false;
+  if (match.status === "confirmed") return true;
+  return match.status === "proposed" && match.method === "name_city";
+}
+
+function groupNameKeys(group: Group) {
+  return [...new Set(group.hotels.map((hotel) => hotelNameCityKey(hotel)).filter(Boolean))];
+}
+
+function groupsShareStrictNameCity(left: Group, right: Group, unique: Set<string>) {
+  if (left.locked || right.locked) return false;
+  if (
+    storedCanonicalId(left.canonical.id) &&
+    storedCanonicalId(right.canonical.id) &&
+    left.canonical.id !== right.canonical.id
+  ) {
+    return false;
+  }
+  const leftKeys = groupNameKeys(left);
+  const rightKeys = groupNameKeys(right);
+  if (leftKeys.length !== 1 || rightKeys.length !== 1 || leftKeys[0] !== rightKeys[0]) return false;
+  for (const hotel of left.hotels) {
+    for (const other of right.hotels) {
+      if (hotelsShareStrictNameCity(locatedHotel(left, hotel), locatedHotel(right, other), unique)) return true;
+    }
+  }
+  return false;
+}
+
+/**
+ * Sans GPS, un nom strictement identique dans la même ville reste proposed.
+ * La recherche agence réunit alors les fournisseurs, seulement si ce nom est unique.
+ * Un lien proposed ou rejected déjà stocké reste séparé. Aucune écriture.
+ */
+function mergeUniqueNameCityGroups(groups: Map<string, Group>) {
+  const unique = uniqueNameCityKeys(groups);
+  let merged = true;
+  while (merged) {
+    merged = false;
+    const entries = [...groups.entries()];
+    outer: for (let i = 0; i < entries.length; i += 1) {
+      for (let j = i + 1; j < entries.length; j += 1) {
+        const left = entries[i];
+        const right = entries[j];
+        if (!left || !right) continue;
+        if (!groupsShareStrictNameCity(left[1], right[1], unique)) continue;
+        const next = mergeGroupPair(left[1], right[1]);
+        const keepKey = storedCanonicalId(left[1].canonical.id)
+          ? left[0]
+          : storedCanonicalId(right[1].canonical.id)
+            ? right[0]
+            : canonicalCompleteness(right[1].canonical) > canonicalCompleteness(left[1].canonical)
+              ? right[0]
+              : left[0];
+        const dropKey = keepKey === left[0] ? right[0] : left[0];
+        groups.set(keepKey, next);
+        groups.delete(dropKey);
+        merged = true;
+        break outer;
+      }
+    }
+  }
 }
 
 /** Fusion en mémoire des doublons internes. Aucune écriture de lien. */
@@ -654,7 +876,9 @@ export function groupRatesByCanonical(
     const address = canonical.address || (hotel.address ? hotel.address.slice(0, 240) : null);
     const latitude = canonical.latitude ?? hotel.latitude;
     const longitude = canonical.longitude ?? hotel.longitude;
-    const stars = canonical.stars ?? starsOf(hotel.stars);
+    const hotelStars = starsOf(hotel.stars);
+    const stars =
+      canonical.stars == null ? hotelStars : hotelStars == null ? canonical.stars : Math.max(canonical.stars, hotelStars);
     if (
       country === canonical.countryCode &&
       address === canonical.address &&
@@ -738,14 +962,31 @@ export function groupRatesByCanonical(
   }
 
   mergeInternalDuplicateGroups(groups);
+  mergeUniqueNameCityGroups(groups);
 
   const hotels: UnifiedHotel[] = [...groups.values()].map((group) => {
-    const sorted = sortRatesByNet(group.rates, fx);
+    const sorted = sortRatesByAgencyCompare(group.rates, fx);
     const names = [...new Set([group.canonical.name, ...group.hotels.map((hotel) => hotel.name)].filter(Boolean))];
+    const photos = pickDeskHotelPhotos({
+      ratehawkImages: ratehawkImagesFromRates(sorted),
+      littleEmperorsImages: littleEmperorsImagesFromRates(sorted),
+    });
     return {
       canonical: group.canonical,
       names,
       providers: PROVIDER_ORDER.filter((id) => sorted.some((rate) => rate.provider === id)),
+      providerIds: providerIdsOf(group, source.links),
+      ratehawkRoomsComplete: false,
+      littleEmperorsRoomsComplete: false,
+      imageUrl: photos.imageUrl,
+      images: photos.images,
+      description: preferDeskDescription(
+        littleEmperorsHotelDescription({
+          description: sorted.map((rate) => rate.hotelDescription).find((text) => Boolean(text && text.trim())) || "",
+          benefits: sorted.filter((rate) => rate.provider === "little_emperors").flatMap((rate) => rate.perks || []),
+        }) || null,
+        null
+      ),
       rates: sorted.map((rate) =>
         toUnifiedRate(rate, fx, reservationOf?.(rate), {
           status: group.lien === "confirme" ? "confirmed" : null,
@@ -899,11 +1140,10 @@ async function searchLittle(input: UnifiedHotelSearchInput): Promise<ProviderSea
   const cityHotels = cityResult.ok ? uniqueLeHotelCount(cityResult.rates) : 0;
   if (destination && cityHotels < LE_CITY_SHORT_RESULT) {
     try {
-      const seen = new Set([
-        ...(cityResult.ok ? cityResult.rates.map((rate) => Number(rate.providerHotelId)) : []),
-        ...paired,
-      ]);
-      const catalogIds = (await loadLeCityHotelIds(shared.city, LE_CITY_HOTEL_CAP)).filter((id) => !seen.has(id));
+      const catalogIds = leCatalogFallbackIds(await loadLeCityHotelIds(shared.city, LE_CITY_HOTEL_CAP), {
+        cityRates: cityResult.ok ? cityResult.rates : [],
+        pairedResult,
+      });
       if (catalogIds.length) {
         catalogResult = await searchLittleEmperorsRates({
           ...shared,
@@ -1033,7 +1273,7 @@ async function searchRatehawk(input: UnifiedHotelSearchInput): Promise<ProviderS
   if (input.restrictToIds && !hids.length) return { rates: [] };
   const destination = !input.restrictToIds && !hids.length;
   if (!destination) {
-    if (regionId == null && !hids.length && !coords) {
+    if (regionId == null && !hids.length && (!coords || input.countryCode)) {
       const text = placeText(input);
       if (!text) return { rates: [], error: "Recherche incomplète." };
       try {
@@ -1064,9 +1304,11 @@ async function searchRatehawk(input: UnifiedHotelSearchInput): Promise<ProviderS
     );
   }
 
+  const countryQuery = Boolean(resolveAgencyCountry(input.destination || "") && !(input.city || "").trim());
   const scopedMemory = scopeCanonicalMemory(input.memory ?? emptyCanonicalMemory(), {
-    city: input.city || input.destination || "",
-    coords,
+    city: countryQuery ? "" : input.city || input.destination || "",
+    coords: countryQuery ? null : coords,
+    countryCode: input.countryCode,
   });
   const memoryLinks = scopedMemory.links;
   const memoryCanonicals = scopedMemory.canonicals;
@@ -1084,7 +1326,7 @@ async function searchRatehawk(input: UnifiedHotelSearchInput): Promise<ProviderS
     }
   }
   const linked = linkedNumericIds(memoryLinks, "ratehawk", DESTINATION_LINKED_CAP, rankedCanonicals);
-  if (regionId == null && !coords) {
+  if (regionId == null && (!coords || input.countryCode)) {
     const text = placeText(input);
     if (!text && !linked.length) return { rates: [], error: "Recherche incomplète." };
     if (text) {
@@ -1192,7 +1434,7 @@ function defaultRunners(): UnifiedProviderRunner[] {
 /**
  * Interroge les fournisseurs activés en parallèle, puis regroupe par hôtel.
  * L’échec ou le délai de l’un laisse les autres s’afficher.
- * Aucune marge, aucun prix de vente.
+ * Le net fournisseur reste le montant API. L’écran agence compare RateHawk à × 1,10.
  */
 export async function searchUnifiedHotels(input: UnifiedHotelSearchInput, deps: UnifiedSearchDeps = {}): Promise<UnifiedSearchResult> {
   const enabled = deps.enabled ? deps.enabled() : unifiedHotelSearchEnabled();
@@ -1210,11 +1452,22 @@ export async function searchUnifiedHotels(input: UnifiedHotelSearchInput, deps: 
   }
 
   const loaded = deps.memory ?? emptyCanonicalMemory();
+  const country = input.countryCode || resolveAgencyCountry(input.destination || input.city || "")?.countryCode || "";
+  const countryQuery = Boolean(!input.hotelName && resolveAgencyCountry(input.destination || "") && !(input.city || "").trim());
   const memory = scopeCanonicalMemory(loaded, {
-    city: input.city || input.destination || "",
-    coords: input.coords,
+    city: countryQuery ? "" : input.city || input.destination || "",
+    coords: countryQuery ? null : input.coords,
+    countryCode: country || undefined,
   });
-  let named = applyHotelName(input, memory);
+  const scopedInput = country
+    ? {
+        ...input,
+        countryCode: country,
+        city: "",
+        destination: resolveAgencyCountry(input.destination || "")?.englishName || input.destination,
+      }
+    : input;
+  let named = applyHotelName(scopedInput, memory);
   const hotelName = (input.hotelName || "").trim();
   if (hotelName.length >= 2 && !named.restrictToIds) {
     try {
@@ -1260,11 +1513,80 @@ export async function searchUnifiedHotels(input: UnifiedHotelSearchInput, deps: 
       ratesRestrictedToIds(result.value.rates, query),
       query.destination || "",
       query.city || "",
-      query.coords
-    );
+      query.coords,
+      query.countryCode || country
+    ).filter((rate) => deskLodgingAllowed({ name: rate.hotel.name, stars: rate.hotel.stars }));
     byId.set(runner.id, statusOf(runner.id, { ...result.value, rates: kept }));
     if (!result.value.disabled) rates.push(...kept);
   });
+
+  if (!deps.providers) {
+    const rhIds = [...new Set(rates.filter((rate) => rate.provider === "ratehawk").map((rate) => Number(rate.providerHotelId)))].filter(
+      (hid) => Number.isInteger(hid) && hid > 0
+    );
+    if (rhIds.length) {
+      try {
+        const facts = await loadRatehawkCatalogFacts(rhIds);
+        for (let index = rates.length - 1; index >= 0; index -= 1) {
+          const rate = rates[index]!;
+          if (rate.provider !== "ratehawk") continue;
+          const fact = facts.get(Number(rate.providerHotelId));
+          if (!fact) continue;
+          if (fact.city) rate.hotel.city = fact.city;
+          if (fact.stars != null) rate.hotel.stars = fact.stars;
+          if (fact.latitude != null && fact.longitude != null) rate.hotel.coords = { lat: fact.latitude, lng: fact.longitude };
+          if (fact.countryCode) rate.hotel.country = fact.countryCode;
+          if (!deskLodgingAllowed({ name: fact.name || rate.hotel.name, stars: rate.hotel.stars, kind: fact.kind })) {
+            rates.splice(index, 1);
+          }
+        }
+      } catch {
+        /* Le catalogue illisible laisse le filtre sur le nom. */
+      }
+    }
+    const missingLe = [
+      ...new Set(
+        rates
+          .filter((rate) => rate.provider === "little_emperors" && (rate.hotel.coords?.lat == null || rate.hotel.coords?.lng == null))
+          .map((rate) => Number(rate.providerHotelId))
+      ),
+    ].filter((id) => Number.isInteger(id) && id > 0);
+    if (missingLe.length) {
+      try {
+        const { createServiceClient } = await import("@/lib/supabase/admin");
+        const db = createServiceClient();
+        const { data } = await db.from("crm_le_hotels").select("le_hotel_id, latitude, longitude, city").in("le_hotel_id", missingLe);
+        const byId = new Map(
+          (data || []).map((row) => [
+            Number(row.le_hotel_id),
+            {
+              lat: typeof row.latitude === "number" ? row.latitude : Number(row.latitude),
+              lng: typeof row.longitude === "number" ? row.longitude : Number(row.longitude),
+              city: typeof row.city === "string" ? row.city : "",
+            },
+          ])
+        );
+        for (const rate of rates) {
+          if (rate.provider !== "little_emperors") continue;
+          const point = byId.get(Number(rate.providerHotelId));
+          if (!point || !Number.isFinite(point.lat) || !Number.isFinite(point.lng)) continue;
+          rate.hotel.coords = { lat: point.lat, lng: point.lng };
+          if (point.city) rate.hotel.city = point.city;
+        }
+      } catch {
+        /* Sans GPS catalogue, le nom et la ville restent. */
+      }
+    }
+    const relocated = ratesInDestination(
+      rates,
+      query.destination || "",
+      query.city || "",
+      query.coords,
+      query.countryCode || country
+    );
+    rates.length = 0;
+    rates.push(...relocated);
+  }
 
   const fx = await fxBoardFor(rates);
   function reservationOf(rate: NormalizedRate) {
@@ -1290,7 +1612,45 @@ export async function searchUnifiedHotels(input: UnifiedHotelSearchInput, deps: 
     }
   }
   const grouped = groupRatesByCanonical(rates, memory, fx, reservationOf);
-  const hotels = presentUnifiedHotels(grouped.hotels, query, memory.canonicals, memory.links);
+  const hotelPage = ratehawkSearchUsedHotelPage(query);
+  const leDetail = littleEmperorsSearchUsedHotelDetail(query);
+  const presented = presentUnifiedHotels(grouped.hotels, query, memory.canonicals, memory.links).map((hotel) => ({
+    ...hotel,
+    ratehawkRoomsComplete: !hotel.providers.includes("ratehawk") || hotelPage,
+    littleEmperorsRoomsComplete: !hotel.providers.includes("little_emperors") || leDetail,
+  }));
+  const enriched = await enrichUnifiedHotelPhotos(presented, deps);
+  const luxury = enriched.filter(deskHotelIsLuxury);
+  const frozenPlace = query.hotelName
+    ? null
+    : resolveAgencyDestination(query.destination || query.city || "", query.city || "");
+  const place =
+    frozenPlace ||
+    (!query.hotelName && query.coords
+      ? {
+          city: query.city || query.destination || "",
+          countryCode: query.countryCode || "",
+          coords: query.coords,
+          ratehawkQuery: query.city || query.destination || "",
+        }
+      : null);
+  const hotels = place
+    ? luxury.filter((hotel) =>
+        rateFitsDestination(
+          {
+            hotel: {
+              city: hotel.canonical.city,
+              country: hotel.canonical.countryCode || undefined,
+              coords:
+                hotel.canonical.latitude != null && hotel.canonical.longitude != null
+                  ? { lat: hotel.canonical.latitude, lng: hotel.canonical.longitude }
+                  : null,
+            },
+          },
+          place
+        )
+      )
+    : luxury;
   const remembered = grouped.confirmedLinks.filter(supplierLinkCanBeStored);
   let consignation: string | null = null;
   if (remembered.length && deps.persist) {
@@ -1311,6 +1671,119 @@ export async function searchUnifiedHotels(input: UnifiedHotelSearchInput, deps: 
     consignation,
     devisesSeparees: ratesSortedApart(rates, fx),
   };
+}
+
+function ratehawkHidsOf(hotel: UnifiedHotel) {
+  return [...new Set((hotel.providerIds.ratehawk || []).map((id) => Number(id)).filter((id) => Number.isInteger(id) && id > 0))];
+}
+
+/**
+ * Photos catalogue RateHawk, en un lot, seulement pour les fiches renvoyées.
+ * Sans photo RateHawk, la vignette Little Emperors déjà lue reste.
+ */
+export async function enrichUnifiedHotelPhotos(
+  hotels: UnifiedHotel[],
+  deps: Pick<UnifiedSearchDeps, "loadRatehawkImages" | "loadRatehawkStars" | "loadRatehawkHotelInfo" | "providers"> = {}
+): Promise<UnifiedHotel[]> {
+  const hids = [...new Set(hotels.flatMap((hotel) => ratehawkHidsOf(hotel)))];
+  if (!hids.length) return hotels;
+  const load =
+    deps.loadRatehawkImages ?? (deps.providers ? async () => new Map<number, string[]>() : loadRatehawkCatalogImages);
+  let catalog = new Map<number, string[]>();
+  try {
+    catalog = await load(hids);
+  } catch {
+    catalog = new Map();
+  }
+  let stars = new Map<number, number | null>();
+  const loadStars =
+    deps.loadRatehawkStars ??
+    (deps.providers
+      ? async () => new Map<number, number | null>()
+      : async (ids: number[]) => {
+          const facts = await loadRatehawkCatalogFacts(ids);
+          return new Map([...facts].map(([hid, fact]) => [hid, fact.stars ?? null]));
+        });
+  try {
+    stars = await loadStars(hids);
+  } catch {
+    stars = new Map();
+  }
+  const pictured = hotels.map((hotel) => {
+    const fromCatalog: string[] = [];
+    let catalogStars: number | null = hotel.canonical.stars ?? null;
+    for (const hid of ratehawkHidsOf(hotel)) {
+      for (const url of catalog.get(hid) || []) {
+        if (!fromCatalog.includes(url)) fromCatalog.push(url);
+      }
+      const hidStars = stars.get(hid);
+      if (hidStars != null && (catalogStars == null || hidStars > catalogStars)) catalogStars = hidStars;
+    }
+    const photos = pickDeskHotelPhotos({
+      ratehawkImages: fromCatalog.length ? fromCatalog : hotel.images,
+      littleEmperorsImages: hotel.images,
+    });
+    const next = {
+      ...hotel,
+      canonical:
+        catalogStars != null && (hotel.canonical.stars == null || catalogStars > hotel.canonical.stars)
+          ? { ...hotel.canonical, stars: catalogStars }
+          : hotel.canonical,
+    };
+    if (!fromCatalog.length) {
+      return {
+        ...next,
+        imageUrl: next.imageUrl ?? photos.imageUrl,
+        images: next.images?.length ? next.images : photos.images,
+      };
+    }
+    return { ...next, imageUrl: photos.imageUrl, images: photos.images };
+  });
+
+  const missing = pictured
+    .filter((hotel) => ratehawkHidsOf(hotel).length && (!hotel.imageUrl || hotel.canonical.stars == null))
+    .flatMap((hotel) => ratehawkHidsOf(hotel));
+  const loadInfo =
+    deps.loadRatehawkHotelInfo ??
+    (deps.providers
+      ? null
+      : async (ids: number[]) => {
+          const found = await fetchRatehawkHotelInfos(ids);
+          return new Map(
+            [...found].map(([hid, info]) => [hid, { stars: info.stars, images: info.images, description: info.description }])
+          );
+        });
+  if (!loadInfo || !missing.length) return pictured;
+  let infos = new Map<number, { stars: number | null; images: string[]; description: string }>();
+  try {
+    infos = await loadInfo(missing);
+  } catch {
+    infos = new Map();
+  }
+  if (!infos.size) return pictured;
+  return pictured.map((hotel) => {
+    let images = hotel.images || [];
+    let starCount = hotel.canonical.stars ?? null;
+    let description = hotel.description || null;
+    for (const hid of ratehawkHidsOf(hotel)) {
+      const info = infos.get(hid);
+      if (!info) continue;
+      if (!images.length && info.images.length) images = info.images;
+      if (starCount == null && info.stars != null) starCount = info.stars;
+      if (info.description) description = preferDeskDescription(description, info.description);
+    }
+    const photos = pickDeskHotelPhotos({
+      ratehawkImages: images,
+      littleEmperorsImages: hotel.images,
+    });
+    return {
+      ...hotel,
+      canonical: starCount != null && hotel.canonical.stars == null ? { ...hotel.canonical, stars: starCount } : hotel.canonical,
+      imageUrl: hotel.imageUrl || photos.imageUrl,
+      images: hotel.images?.length ? hotel.images : photos.images,
+      description,
+    };
+  });
 }
 
 async function fxBoardFor(rates: NormalizedRate[]): Promise<NetSortFx | null> {

@@ -34,7 +34,7 @@ import {
   updateBookingExpense,
   updateClient,
 } from "@/lib/crm/mcp-write";
-import { deciderRapprochementHotel, rechercheHotelsUnifiee } from "@/lib/crm/hotel-providers/desk-mcp";
+import { chambresHotelUnifiee, deciderRapprochementHotel, rechercheHotelsUnifiee } from "@/lib/crm/hotel-providers/desk-mcp";
 import { notifyBoardingPass } from "@/lib/crm/mcp-boarding-pass";
 import { envoyerBilletWhatsapp } from "@/lib/crm/mcp-ticket-whatsapp";
 import { addTravelPiece, notifyTravelPiece, requalifyPiece } from "@/lib/crm/mcp-piece";
@@ -188,7 +188,7 @@ import { attachPostedCredit, payerKindFromInput } from "@/lib/crm/attach-credit"
 import { redactPaymentUrlsInText } from "@/lib/crm/payment-url";
 
 /** Plafond = nombre d’outils. Le relever dans le même changement qu’un outil nouveau. */
-export const MCP_TOOL_CAP = 198;
+export const MCP_TOOL_CAP = 200;
 
 async function attachCreditFromRegistry(args: Record<string, unknown>) {
   const id = [args.id, args.mouvement_id].find((value) => typeof value === "string" && value.trim());
@@ -1512,7 +1512,7 @@ export const MCP_TOOLS: ToolDef[] = [
     write: true,
     openWorld: true,
     description:
-      "Envoie au client du dossier la carte d’embarquement déjà déposée. document_id : PDF de type carte d’embarquement. Le fichier part en en-tête Document du modèle carte_embarquement. Un PDF de plusieurs pages (une page par passager ; un bébé reste sur la page de l’adulte) part en un message par passager, avec le prénom, le vol, le trajet, l’horaire et le siège lus sur la page. Rien n’est inventé. Si un .pkpass du même passager est déjà déposé, le lien Apple Wallet de ce passager part ensuite, quand le modèle message libre est approuvé. Si la lecture échoue : prenom, vol, trajet, date_heure, siege, ou passagers (mêmes champs, nom facultatif). Un passager déjà prévenu ne repart pas. Sans modèle approuvé par Meta, rien ne part et la réponse décrit le modèle à soumettre. Le numéro de pièce n’est pas renvoyé. Sans confirmer, aperçu seulement : rien ne part.",
+      "Envoie au client du dossier la carte d’embarquement déjà déposée. document_id : PDF de type carte d’embarquement. Le fichier part en en-tête Document du modèle carte_embarquement. Un PDF de plusieurs pages (une page par passager ; un bébé reste sur la page de l’adulte) part en un message par passager, avec le prénom, le vol, le trajet, l’horaire et le siège lus sur la page. Rien n’est inventé. Si un .pkpass du même passager est déjà déposé, le lien Apple Wallet de ce passager part ensuite, quand le modèle message libre est approuvé. Si la lecture échoue : prenom, vol, trajet, date_heure, siege, ou passagers (mêmes champs, nom facultatif). Un passager déjà prévenu ne repart pas, même si un autre PDF du même vol et du même siège est déposé ensuite, sauf forcer true. Sans PDF lisible, rien ne part. Sans modèle approuvé par Meta, rien ne part et la réponse décrit le modèle à soumettre. Le numéro de pièce n’est pas renvoyé. Sans confirmer, aperçu seulement : rien ne part.",
     input: {
       document_id: z.string().trim().max(80).describe("Identifiant de la carte d’embarquement déjà sur le dossier"),
       prenom: z.string().trim().max(80).optional().describe("Prénom, si la lecture du PDF a échoué"),
@@ -1535,6 +1535,7 @@ export const MCP_TOOLS: ToolDef[] = [
         .max(9)
         .optional()
         .describe("Un passager par page, si la lecture du PDF a échoué. Rien n’est inventé."),
+      forcer: z.boolean().optional().describe("true pour renvoyer une carte déjà partie pour ce passager et ce vol"),
       confirmer: confirmOpt,
     },
     run: (args) =>
@@ -4061,6 +4062,91 @@ export const MCP_TOOLS: ToolDef[] = [
       confirmer: z.boolean().optional().describe("true pour consigner un lien. Sans true : recherche seule"),
     },
     run: (args) => rechercheHotelsUnifiee(args, args.confirmer === true),
+  },
+  {
+    name: "chambres_hotel_unifiee",
+    write: false,
+    description:
+      "Toutes les chambres d’une fiche déjà trouvée : RateHawk et Little Emperors, identifiants de la fiche, dates, occupation. Tarifs au format de la recherche, prix net, commission, tri par prix fournisseur. Aucun prix de vente, aucune réservation. Coupé si UNIFIED_HOTEL_SEARCH_ENABLED est fermé. Expedia Rapid n’est pas appelé.",
+    input: {
+      ratehawkHids: z.array(z.union([z.number().int().positive(), z.string().trim().max(20)])).max(40).optional().describe("Identifiants RateHawk de la fiche, doublons compris"),
+      providerIds: z
+        .object({
+          ratehawk: z.array(z.union([z.number().int().positive(), z.string().trim().max(20)])).max(40).optional(),
+          little_emperors: z.array(z.string().trim().max(40)).max(20).optional(),
+          expedia: z.array(z.string().trim().max(40)).max(20).optional(),
+        })
+        .optional(),
+      checkIn: z.string().trim().max(10).describe("Arrivée, aaaa-mm-jj"),
+      checkOut: z.string().trim().max(10).describe("Départ, aaaa-mm-jj"),
+      rooms: z
+        .array(
+          z.object({
+            adults: z.number().int().min(1).max(8),
+            children: z.array(z.object({ age: z.number().int().min(0).max(17) })).max(6).optional(),
+          })
+        )
+        .min(1)
+        .max(8)
+        .optional(),
+      adults: z.number().int().min(1).max(8).optional(),
+      childrenAges: z.array(z.number().int().min(0).max(17)).max(6).optional(),
+      currency: z.string().trim().max(3).optional(),
+    },
+    run: (args) => chambresHotelUnifiee(args),
+  },
+  {
+    name: "ajouter_tarif_recherche_hotel",
+    write: true,
+    description:
+      "Pose un tarif de la recherche hôtels agence sur un dossier existant, comme le bouton Ajouter au dossier client. Carte hôtel cachée, sans prix de vente, sans fournisseur. Le prix proposé est celui affiché au client. Aucune réservation fournisseur, aucun paiement, aucun message. Sans confirmer, aperçu. confirmer true écrit.",
+    input: {
+      dossier_id: z.string().trim().max(80).optional().describe("Identifiant du dossier"),
+      reference: z.string().trim().max(80).optional().describe("Référence TB-…"),
+      options: z
+        .array(
+          z.object({
+            hotel: z.object({
+              name: z.string().trim().max(160),
+              city: z.string().trim().max(80).optional(),
+              stars: z.number().optional(),
+            }),
+            rate: z.object({
+              source: z.string().trim().max(40),
+              roomName: z.string().trim().max(160).optional(),
+              netCents: z.number(),
+              currency: z.string().trim().max(3).optional(),
+              eurCents: z.number().nullable().optional(),
+              board: z.object({ code: z.string().optional(), label: z.string().optional() }).optional(),
+              cancellation: z
+                .object({
+                  text: z.string().optional(),
+                  refundable: z.boolean().optional(),
+                  freeUntil: z.string().nullable().optional(),
+                })
+                .optional(),
+            }),
+            stay: z.object({
+              checkIn: z.string().trim().max(10),
+              checkOut: z.string().trim().max(10),
+              rooms: z.array(
+                z.object({
+                  adults: z.number().int().min(1).max(8),
+                  children: z.array(z.object({ age: z.number().int().min(0).max(17) })).optional(),
+                })
+              ),
+            }),
+          })
+        )
+        .min(1)
+        .max(3),
+      confirmer: confirmOpt,
+    },
+    run: async (args) => {
+      const { createServiceClient } = await import("@/lib/supabase/admin");
+      const { attachHotelQuotesFromMcp } = await import("@/lib/crm/hotel-providers/quote-dossier-run");
+      return attachHotelQuotesFromMcp(createServiceClient(), args);
+    },
   },
   {
     name: "decider_rapprochement_hotel",

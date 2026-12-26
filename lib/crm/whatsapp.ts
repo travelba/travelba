@@ -37,9 +37,8 @@ function stripConciergeSignature(body: string) {
 
 export function withConciergeSignature(body: string) {
   const trimmed = stripConciergeSignature(body);
-  const signature = /le concierge\s*-\s*travel ba/i.test(body) ? CONCIERGE_CHAT_SIGNATURE : CONCIERGE_SIGNATURE;
-  if (!trimmed) return signature;
-  return `${trimmed}\n\n${signature}`;
+  if (!trimmed) return CONCIERGE_CHAT_SIGNATURE;
+  return `${trimmed}\n\n${CONCIERGE_CHAT_SIGNATURE}`;
 }
 
 export function whatsappAddress(phone: string | null | undefined) {

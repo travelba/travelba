@@ -41,8 +41,8 @@ test("le simulateur note les réponses des scénarios du moteur", async () => {
   assert.match(await bySlug("visa-cancun"), /Mayakoba/);
   assert.match(await bySlug("visa-cancun"), /Mexique/);
   assert.match(await bySlug("check-in-agence"), /à faire/i);
-  assert.match(await bySlug("check-in-agence"), /sans engagement/i);
-  assert.doesNotMatch(await bySlug("check-in-agence"), /compagnie|effectuera|qui fait l’enregistrement/i);
+  assert.match(await bySlug("check-in-agence"), /Travel BA/i);
+  assert.doesNotMatch(await bySlug("check-in-agence"), /compagnie|effectuera|heure de Paris/i);
   const room = await bySlug("chambre-tot-mexique");
   assert.match(room, /Mayakoba/);
   assert.match(await bySlug("cest-une-question"), /question/i);
@@ -58,14 +58,16 @@ test("l’heure de Paris suit le fuseau du vol", () => {
   assert.equal(clockInParis("2026-12-12", "17h00", "America/Cancun"), "23h00");
 });
 
-test("la fenêtre d’enregistrement du concierge est l’heure de Paris du fuseau de départ", () => {
+test("la fenêtre d’enregistrement du concierge est l’heure locale du départ", () => {
   const now = new Date("2027-01-01T00:00:00.000Z");
-  const tlv = checkinWindowPhrase({ date: "2027-01-28", heureLocale: "16h50", fuseau: "Asia/Jerusalem" }, now);
-  assert.match(tlv, /27 janvier 2027 à 15h50 \(Europe\/Paris\)/);
-  const cdg = checkinWindowPhrase({ date: "2027-01-31", heureLocale: "19h15", fuseau: "Europe/Paris" }, now);
-  assert.match(cdg, /30 janvier 2027 à 19h15 \(Europe\/Paris\)/);
-  const dst = checkinWindowPhrase({ date: "2027-03-28", heureLocale: "10h00", fuseau: "Europe/Paris" }, now);
-  assert.match(dst, /27 mars 2027 à 09h00 \(Europe\/Paris\)/);
+  const tlv = checkinWindowPhrase({ date: "2027-01-28", heureLocale: "16h50", fuseau: "Asia/Jerusalem", de: "Tel Aviv" }, now);
+  assert.match(tlv, /27 janvier 2027 à 16h50/);
+  assert.match(tlv, /heure locale \(Tel Aviv\)/);
+  assert.doesNotMatch(tlv, /heure de Paris/);
+  const cdg = checkinWindowPhrase({ date: "2027-01-31", heureLocale: "19h15", fuseau: "Europe/Paris", de: "Paris" }, now);
+  assert.match(cdg, /30 janvier 2027 à 19h15/);
+  const dst = checkinWindowPhrase({ date: "2027-03-28", heureLocale: "10h00", fuseau: "Europe/Paris", de: "Paris" }, now);
+  assert.match(dst, /27 mars 2027 à 09h00/);
 });
 
 test("la requête web ne porte ni le nom ni la référence", () => {
@@ -115,9 +117,10 @@ test("le filtre bloque une heure inventée, une commission et un prix net", () =
   assert.equal(net.blocked, true);
 });
 
-test("CONCIERGE_ENGINE reste l’ombre tant qu’il n’est pas coupé", () => {
-  assert.equal(conciergeEngineMode({}), "shadow");
-  assert.equal(conciergeEngineMode({ CONCIERGE_ENGINE: "live" }), "shadow");
+test("CONCIERGE_ENGINE est live par défaut, shadow observe, off coupe", () => {
+  assert.equal(conciergeEngineMode({}), "live");
+  assert.equal(conciergeEngineMode({ CONCIERGE_ENGINE: "live" }), "live");
+  assert.equal(conciergeEngineMode({ CONCIERGE_ENGINE: "shadow" }), "shadow");
   assert.equal(conciergeEngineMode({ CONCIERGE_ENGINE: "off" }), "off");
 });
 

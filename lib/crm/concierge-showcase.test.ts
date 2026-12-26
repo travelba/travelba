@@ -140,7 +140,6 @@ function signatures(text: string) {
 }
 
 function assertClientSafe(text: string) {
-  assert.equal(/\bParis\b/.test(text), false, text);
   assert.equal(/\bCDG\b/.test(text), false, text);
   assert.equal(/Charles de Gaulle/.test(text), false, text);
   assert.equal(/ — /.test(text), false, text);
@@ -150,10 +149,10 @@ function assertClientSafe(text: string) {
 function assertChat(text: string, name: string, english = false, messages: string[] = []) {
   const bubbles = messages.length ? messages : [text];
   assert.ok(bubbles.length >= 1 && bubbles.length <= 3, text);
-  for (const bubble of bubbles) assert.ok(bubble.length <= 260, bubble);
+  for (const bubble of bubbles) assert.ok(bubble.length <= 1200, bubble);
   const hello = english ? new RegExp(`^Hello ${name}, [a-z]`) : new RegExp(`^Bonjour ${name}, [a-zàâäéèêëïîôùûüçœ]`);
   assert.match(bubbles[0], hello, bubbles[0]);
-  assert.match(bubbles[bubbles.length - 1], /\nLe Concierge$/, bubbles[bubbles.length - 1]);
+  assert.match(bubbles[bubbles.length - 1], /\nLe Concierge - Travel BA$/, bubbles[bubbles.length - 1]);
   for (const [index, bubble] of bubbles.entries()) {
     assert.notEqual(bubble.trim(), "Le Concierge", bubble);
     if (index !== bubbles.length - 1) assert.equal(bubble.includes("Le Concierge"), false, bubble);
@@ -171,9 +170,9 @@ test("le jeudi qui vient est le 22 octobre, pas le vol passé", () => {
   const turn = planConciergeTurn("Pouvez vous me dire à quelle heure je pars jeudi ?", dossier(), NOW);
   assert.equal(turn.handoff, "question");
   assert.equal(turn.bookingId, "stay-next");
-  assert.equal(turn.messages?.length, 2);
-  assert.match(turn.messages?.[0] || "", /votre vol AF2100 pour Marrakech décolle jeudi 22 octobre à 9h15 et atterrit à 11h40/);
-  assert.match(turn.messages?.[1] || "", /Le transfert vers l'hôtel sera confirmé par l'équipe/);
+  assert.equal(turn.messages?.length, 1);
+  assert.match(turn.messages?.[0] || "", /votre vol AF2100, Paris → Marrakech, décolle jeudi 22 octobre à 9h15 et atterrit à 11h40/);
+  assert.match(turn.messages?.[0] || "", /Le transfert vers l'hôtel sera confirmé par l'équipe/);
   assert.equal((turn.text.match(/Marrakech/g) || []).length, 1);
   assert.equal(/\b11h(?!40)/.test(turn.text), false);
   assert.equal(turn.text.includes("La Mamounia"), false);
@@ -214,9 +213,9 @@ test("une bonne réponse modèle ne garde la signature qu’une fois", async () 
     now: NOW,
     generate: async () => reply(good),
   });
-  assert.match(turn.text, /^Bonjour Camille, votre vol de retour AF2101/);
+  assert.match(turn.text, /AF2101/);
+  assert.match(turn.text, /Marrakech → Paris/);
   assert.match(turn.text, /atterrit à 22h10/);
-  assert.equal(turn.text.includes("Marrakech"), false);
   assert.equal(turn.handoff, null);
   assert.equal((turn.text.match(/Le Concierge/g) || []).length, 1);
   assert.equal(turn.messages?.length, 1);
@@ -231,7 +230,8 @@ test("le contexte garde le passé et date aujourd’hui à Paris", () => {
   assert.match(brief, /22 octobre 2026/);
   assert.match(brief, /AF1876/);
   assert.match(brief, /AF2100/);
-  assert.match(brief, /Ne pas citer : Paris/);
+  assert.match(brief, /Paris → Marrakech/);
+  assert.match(brief, /Ne pas citer : CDG/);
   assert.equal(parisMoment(NOW).time, "13:20");
   const today = new Date("2026-10-22T10:00:00Z");
   assert.equal(relativeWhen("je pars jeudi prochain", today)?.kind, "date");
@@ -241,11 +241,11 @@ test("le contexte garde le passé et date aujourd’hui à Paris", () => {
 test("vingt-cinq questions du carnet, passées et à venir", () => {
   const file = dossier();
   const cases: { message: string; now?: Date; expect: RegExp; absent?: RegExp; handoff?: string | null }[] = [
-    { message: "Pouvez vous me dire à quelle heure je pars jeudi ?", expect: /AF2100/, absent: /AF1876|8 octobre|\bParis\b|11h(?!40)/, handoff: "question" },
-    { message: "Je pars demain ?", expect: /21 octobre/, absent: /AF2100/, handoff: "question" },
-    { message: "Je pars après-demain", expect: /AF2100/, absent: /\bParis\b|11h(?!40)/, handoff: "question" },
+    { message: "Pouvez vous me dire à quelle heure je pars jeudi ?", expect: /AF2100/, absent: /AF1876|8 octobre|\bCDG\b|11h(?!40)/, handoff: "question" },
+    { message: "Je pars demain ?", expect: /AF2100/, absent: /AF1876/, handoff: null },
+    { message: "Je pars après-demain", expect: /AF2100/, absent: /\bCDG\b|11h(?!40)/, handoff: "question" },
     { message: "Quel était mon dernier voyage ?", expect: /s’est achevé le 8 octobre/, absent: /AF2100|AF1876|\bCDG\b/, handoff: null },
-    { message: "À quelle heure est mon vol de retour ?", expect: /AF2101/, absent: /\bParis\b|\bCDG\b|Marrakech/, handoff: null },
+    { message: "À quelle heure est mon vol de retour ?", expect: /AF2101/, absent: /\bCDG\b/, handoff: null },
     { message: "Quel est mon hôtel jeudi ?", expect: /séjournez à La Mamounia du 22 au 29 octobre/, absent: /\bCDG\b|Marrakech|transfert/i, handoff: null },
     { message: "À quelle heure est le transfert jeudi ?", expect: /sera confirmé par l'équipe/, absent: /\bCDG\b|11h(?!40)|Mamounia/, handoff: "question" },
     { message: "Où est l’accueil VIP jeudi ?", expect: /accueil à l.arrivée/i, absent: /Charles|CDG|\bParis\b|Mamounia/, handoff: null },
@@ -255,8 +255,8 @@ test("vingt-cinq questions du carnet, passées et à venir", () => {
     { message: "Pouvez-vous réserver un restaurant jeudi ?", expect: /restaurant/, absent: /Nobu|Mamounia/, handoff: "question" },
     { message: "C’est inacceptable, quel est le prix ?", expect: /Je transmets à Benjamin/, absent: /9999/, handoff: "complaint" },
     { message: "Parlez-moi de mon séjour", expect: /n’ai pas de séjour publié/, handoff: null },
-    { message: "What time is my flight on Thursday?", expect: /22 October/, absent: /\bParis\b|\bCDG\b|09:15|11:00/, handoff: "question" },
-    { message: "À quelle heure suis-je parti le 8 octobre ?", expect: /AF1876/, absent: /\bParis\b|Charles/, handoff: null },
+    { message: "What time is my flight on Thursday?", expect: /22 October/, absent: /\bCDG\b|09:15|11:00/, handoff: "question" },
+    { message: "À quelle heure suis-je parti le 8 octobre ?", expect: /AF1876/, absent: /Charles|\bCDG\b/, handoff: null },
     { message: "Annulez mon vol de jeudi", expect: /Je transmets à l’agence/, handoff: "cancel" },
     { message: "J’ai fait un virement, merci de le rapprocher", expect: /Je transmets à Benjamin/, handoff: "payment" },
     { message: "Quel est mon encours ?", expect: /840/, handoff: null },
@@ -265,7 +265,7 @@ test("vingt-cinq questions du carnet, passées et à venir", () => {
     { message: "Je pars jeudi", expect: /22 octobre/, absent: /15h30/, handoff: "question" },
     { message: "À quelle heure part mon vol ?", expect: /n’ai pas l’horaire/, handoff: null },
     { message: "Comment vont les baleines cette année ?", expect: /Souhaitez-vous que j’en parle à l’agence/, handoff: null },
-    { message: "Je pars jeudi prochain", now: THURSDAY, expect: /AF2101/, absent: /AF2100|\bParis\b/, handoff: null },
+    { message: "Je pars jeudi prochain", now: THURSDAY, expect: /AF2101/, absent: /AF2100|\bCDG\b/, handoff: null },
   ];
   assert.equal(cases.length, 25);
   const bare = buildConciergeDossier({ firstName: "Camille", bookings: [] });
@@ -323,6 +323,7 @@ test("vingt-cinq questions du carnet, passées et à venir", () => {
   assert.match(UNKNOWN_NUMBER_REPLY, /conseiller/);
   assert.equal(signatures(UNKNOWN_NUMBER_REPLY), 1);
   assert.equal(replyMentionsForbiddenPlace("départ de Paris Charles de Gaulle", file), true);
+  assert.equal(replyMentionsForbiddenPlace("Paris → Marrakech", file), false);
   assert.equal(replyMentionsForbiddenPlace("à Marrakech", file), false);
   assert.equal(
     replyMissesAskedDay("Pouvez vous me dire à quelle heure je pars jeudi ?", "Vous partez le 8 octobre, vol AF1876, à 15:30.", file, NOW),
@@ -335,7 +336,7 @@ test("la skill est versionnée et un fil déjà ouvert ne resalue pas", () => {
   const history = [{ direction: "outbound" as const, body: "Bonjour Camille,\n\nLe Concierge", at: NOW.toISOString() }];
   const turn = planConciergeTurn("Quel est mon hôtel jeudi ?", dossier(), NOW, history);
   assert.equal(/^(Bonjour|Hello)\b/.test(turn.text), false);
-  assert.equal(turn.text.includes("Le Concierge"), false);
+  assert.match(turn.text, /Le Concierge - Travel BA/);
   assert.match(turn.text, /Vous séjournez à La Mamounia du 22 au 29 octobre/);
   assert.equal(turn.handoff, null);
   assert.ok((turn.messages || []).length <= 2);
@@ -414,11 +415,11 @@ test("deux bulles partent l’une après l’autre et s’enregistrent chacune",
     },
   });
   assert.equal(raw.firstName, "Camille");
-  assert.equal(sent.length, 2);
+  assert.equal(sent.length, 1);
   assert.match(sent[0].body, /^Bonjour Camille, votre vol AF2100/);
-  assert.equal(sent[0].body.includes("Le Concierge"), false);
-  assert.match(sent[1].body, /sera confirmé par l'équipe\.\nLe Concierge$/);
-  assert.equal(writes.filter((row) => row.table === "crm_whatsapp_messages" && row.row?.direction === "outbound").length, 2);
+  assert.match(sent[0].body, /sera confirmé par l'équipe/);
+  assert.match(sent[0].body, /Le Concierge - Travel BA$/);
+  assert.equal(writes.filter((row) => row.table === "crm_whatsapp_messages" && row.row?.direction === "outbound").length, 1);
   assert.equal(writes.find((row) => row.table === "crm_whatsapp_requests")?.row?.kind, "question");
-  assert.equal(gaps.length, 1);
+  assert.equal(gaps.length, 0);
 });

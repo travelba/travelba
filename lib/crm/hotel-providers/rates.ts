@@ -94,6 +94,8 @@ export type ShownRateLike = {
   cancellation_policies?: CancellationPolicy[];
   needs_card?: boolean;
   room_images?: string[];
+  room_amenities?: string[];
+  rg_ext?: Record<string, number> | null;
 };
 
 export type RatePlace = {
@@ -204,7 +206,12 @@ export function rateFromShownRate(rate: ShownRateLike, place: RatePlace): Normal
       address: place.address ?? null,
       coords: place.coords ?? null,
     },
-    room: { label: rate.room_name || "Chambre", images: place.images },
+    room: {
+      label: rate.room_name || "Chambre",
+      images: rate.room_images?.length ? rate.room_images : place.images,
+      amenities: rate.room_amenities,
+      rgExt: rate.rg_ext ?? null,
+    },
     price: {
       totalInclusiveCents: net,
       totalInclusive: rate.net_amount || rate.amount,

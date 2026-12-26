@@ -64,7 +64,7 @@ export async function POST(request: Request) {
         params,
         authToken: token,
         accountSid: process.env.TWILIO_ACCOUNT_SID,
-        burstWaitMs: 1200,
+        burstWaitMs: 4500,
         agencyFrom: process.env.TWILIO_WHATSAPP_FROM,
         typingFetch: fetch,
         allow: (phone) =>
@@ -82,12 +82,13 @@ export async function POST(request: Request) {
         },
         openAccess: (customer) => issueConciergeMagicLink(admin, customer.email),
         converse: generateConciergeReply,
+        env: process.env,
         observe:
-          conciergeEngineMode() === "off"
-            ? undefined
-            : async (event) => {
+          conciergeEngineMode() === "shadow"
+            ? async (event) => {
                 await recordConciergeShadow(admin as unknown as ShadowAdmin, (id) => store.loadDossier(id), event);
-              },
+              }
+            : undefined,
         send: (message) =>
           sendWhatsappSession({ to: message.to, body: message.body, mediaUrl: message.mediaUrl }),
         autoreply: conciergeAutoreplyEnabled(),

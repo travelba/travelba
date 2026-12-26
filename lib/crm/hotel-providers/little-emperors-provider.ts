@@ -333,6 +333,7 @@ export function ratesFromLeAvailability(
     const country = hotelCountryCode(text(info?.country_code) || text(info?.country)) || countryFromLocation(location);
     const gallery = imageList(info?.images);
     const hotelBenefits = stringList(info?.benefits);
+    const hotelDescription = text(info?.description) || null;
     const sessionId = text(hotel.session_id) || null;
     const footnotes = benefitLines(stringList(info?.benefits_footnotes));
     let canonicalId: string | null = null;
@@ -361,6 +362,7 @@ export function ratesFromLeAvailability(
       if (!room) continue;
       const roomName = text(room.name);
       const roomImages = imageList(room.images);
+      const roomDescription = text(room.description) || null;
       const roomRates = Array.isArray(room.rates) ? room.rates : [];
       for (const rateRow of roomRates) {
         const rate = record(rateRow);
@@ -373,6 +375,8 @@ export function ratesFromLeAvailability(
           hotelId,
           canonicalId,
           roomName,
+          roomDescription: roomDescription || text(rate.description) || null,
+          hotelDescription,
           images: roomImages.length ? roomImages : gallery,
           coords,
           stars,
@@ -402,6 +406,8 @@ export function ratesFromLeAvailability(
           hotelId,
           canonicalId,
           roomName: "",
+          roomDescription: text(lowest.description) || null,
+          hotelDescription,
           images: gallery,
           coords,
           stars,
@@ -456,6 +462,8 @@ function rateFromRow(input: {
   hotelId: number | null;
   canonicalId: string | null;
   roomName: string;
+  roomDescription?: string | null;
+  hotelDescription?: string | null;
   images: string[];
   coords: { lat: number; lng: number } | null;
   stars: number | null;
@@ -518,7 +526,8 @@ function rateFromRow(input: {
       address: input.address,
       country: input.country || undefined,
     },
-    room: { label: roomName, images: input.images },
+    room: { label: roomName, images: input.images, description: input.roomDescription ?? null },
+    hotelDescription: input.hotelDescription ?? null,
     price: {
       totalInclusiveCents: netCents,
       totalInclusive: String(price.amount),

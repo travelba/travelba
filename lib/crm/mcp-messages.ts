@@ -373,12 +373,12 @@ async function liveInboxReply(request: InboxRequest, admin: SupabaseClient, staf
     author_staff_id: staffId,
   }).select("id").maybeSingle();
   noteWhatsappBotMessage((journal.data as { id?: string } | null)?.id);
-  const { humanPauseUntil } = await import("@/lib/crm/whatsapp-takeover");
+  const { replyPauseUntil } = await import("@/lib/crm/whatsapp-takeover");
   await admin.from("crm_whatsapp_threads").upsert({
     phone: request.phone,
     customer_id: request.clientId || null,
     paused_at: now.toISOString(),
-    paused_until: humanPauseUntil(now).toISOString(),
+    paused_until: replyPauseUntil(now).toISOString(),
     paused_by: staffId,
     updated_at: now.toISOString(),
   });
@@ -429,6 +429,21 @@ async function liveProposalApply(request: ProposalRequest) {
     })
     .eq("id", request.id);
   if (error) throw new McpWriteError("La proposition n’a pas été mise à jour.");
+  if (row.kind === "hotel_mail" && (decision.status === "approved" || decision.status === "edited")) {
+    const payload = row.payload || {};
+    const { sendApprovedHotelMail } = await import("@/lib/crm/concierge-agent-live");
+    const mailed = await sendApprovedHotelMail(admin, {
+      status: decision.status,
+      bookingId: String(payload.bookingId || row.booking_id || ""),
+      itemId: String(payload.itemId || ""),
+      subject: String(payload.subject || "Travel BA"),
+      body: String(decision.body || row.draft_body || ""),
+      recipients: Array.isArray(payload.recipients) ? payload.recipients.map(String) : [],
+      staffId: currentMcpAccess().staff?.id || null,
+    });
+    return { envoye: mailed.sent, statut: decision.status, courrier: mailed.sent };
+  }
+  if (row.kind === "commercial") return { envoye: false, statut: decision.status };
   if (decision.send && decision.body) {
     const phone = toE164(String(row.phone || ""), "FR");
     const { sessionAddress, sendWhatsappSession } = await import("@/lib/crm/whatsapp-session");
@@ -571,9 +586,16 @@ async function loadBooking(dossierId: string, reference: string) {
 
 async function loadProposal(id: string) {
   const { createServiceClient } = await import("@/lib/supabase/admin");
-  const { data, error } = await createServiceClient().from("crm_concierge_proposals").select("id, draft_body, status, phone, customer_id, booking_id").eq("id", id).maybeSingle();
+  const { data, error } = await createServiceClient().from("crm_concierge_proposals").select("id, draft_body, status, phone, customer_id, booking_id, kind, payload").eq("id", id).maybeSingle();
   if (error || !data) throw new McpWriteError("Proposition introuvable.");
-  return data as { draft_body: string | null; phone: string | null; customer_id: string | null; booking_id: string | null };
+  return data as {
+    draft_body: string | null;
+    phone: string | null;
+    customer_id: string | null;
+    booking_id: string | null;
+    kind?: string | null;
+    payload?: Record<string, unknown> | null;
+  };
 }
 
 async function loadFollowup(id: string) {

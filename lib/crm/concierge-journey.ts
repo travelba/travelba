@@ -15,6 +15,7 @@ import {
 import { priceAccommodation } from "@/lib/crm/concierge-pricing";
 import { searchSuppliers, type SearchMode, type StayHit } from "@/lib/crm/concierge-search";
 import type { HotelDirectoryEntry } from "@/lib/crm/hotel-catalog";
+import { extractPlaces, parseNaturalDates } from "@/lib/crm/concierge-travel-ask";
 
 export type BriefStage = "destination" | "dates" | "travellers" | "budget" | "wishes" | "ready";
 
@@ -27,6 +28,8 @@ export type TripBrief = {
   budget: string | null;
   wishes: string | null;
   stage: BriefStage;
+  origin?: string | null;
+  flightPick?: import("./concierge-flight-pick").FlightPickState | null;
 };
 
 export type QuoteLine = {
@@ -40,10 +43,11 @@ export type QuoteLine = {
 };
 
 export type ProposalDraft = {
-  kind: "quote" | "payment" | "transfer" | "restaurant" | "help";
+  kind: "quote" | "payment" | "transfer" | "restaurant" | "help" | "hotel_mail" | "commercial" | "hotel_reply";
   draftBody: string;
   amounts: { currency: string; net: number | null; sell: number | null; lines: QuoteLine[] };
   simulated: boolean;
+  payload?: Record<string, unknown>;
 };
 
 export type PlannedFollowup = {
@@ -109,6 +113,8 @@ export function emptyBrief(phone: string): TripBrief {
 }
 
 export function parseTripDates(message: string, now = new Date()) {
+  const natural = parseNaturalDates(message, now);
+  if (natural?.start && natural.end && !natural.monthOnly) return { start: natural.start, end: natural.end };
   const text = fold(message);
   const range = text.match(
     /\b(?:du\s+)?(\d{1,2})\s+(?:au\s+)?(\d{1,2})\s+(janvier|fevrier|mars|avril|mai|juin|juillet|aout|septembre|octobre|novembre|decembre|january|february|march|april|may|june|july|august|september|october|november|december)(?:\s+(\d{4}))?/
@@ -131,6 +137,8 @@ export function parseTravellers(message: string) {
 }
 
 export function parseDestination(message: string) {
+  const places = extractPlaces(message);
+  if (places.length) return places[places.length - 1];
   const text = message.replace(/\s+/g, " ").trim();
   const marked = text.match(/\b(?:à|to|in)\s+([A-Za-zÀ-ÿ][A-Za-zÀ-ÿ' -]{1,40})/i);
   const source = (marked?.[1] || text).trim();
@@ -201,7 +209,7 @@ export function absorbBrief(brief: TripBrief, message: string, now = new Date())
   if (travellers) next.travellers = travellers;
   const budget = parseBudget(message);
   if (budget && next.stage === "budget") next.budget = budget;
-  if (!next.destination && next.stage === "destination" && !/\b(devis|quote|nouveau sejour|new trip)\b/.test(fold(message))) {
+  if (!next.destination && !/\b(devis|quote|nouveau sejour|new trip)\b/.test(fold(message))) {
     const destination = parseDestination(message);
     if (destination) next.destination = destination;
   }

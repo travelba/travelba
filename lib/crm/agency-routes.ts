@@ -369,6 +369,26 @@ export function classifyAgencyRoute(method: string, rawPath: string): AgencyRout
     });
   }
 
+  if (path === "/api/admin/hotels/recherche/suggest") {
+    return classify({
+      permission: "edit_dossiers",
+      action: "view",
+      entity: "setting",
+      journal: false,
+      summary: "Suggestions de la recherche hôtels.",
+    });
+  }
+
+  if (path === "/api/admin/hotels/recherche/rooms") {
+    return classify({
+      permission: "edit_dossiers",
+      action: "view",
+      entity: "setting",
+      journal: true,
+      summary: "Chambres d’une fiche hôtel.",
+    });
+  }
+
   if (path === "/api/admin/hotels/recherche/prepare") {
     return classify({
       permission: "edit_dossiers",
@@ -396,6 +416,16 @@ export function classifyAgencyRoute(method: string, rawPath: string): AgencyRout
       entity: "dossier",
       journal: true,
       summary: "Retour 3D Secure RateHawk.",
+    });
+  }
+
+  if (path === "/api/admin/hotels/recherche/dossier") {
+    return classify({
+      permission: "edit_dossiers",
+      action: "create",
+      entity: "dossier",
+      journal: true,
+      summary: "Proposition d’hôtel posée sur le dossier.",
     });
   }
 

@@ -68,7 +68,7 @@ function rate(input: {
     name: input.name,
     city: input.city || "Paris",
     address: input.address,
-    stars: input.stars,
+    stars: input.stars ?? 5,
     coords: input.lat == null || input.lng == null ? null : { lat: input.lat, lng: input.lng },
   });
   assert.ok(built);
@@ -979,8 +979,9 @@ test("W Barcelona ne garde que cet hôtel, sans voisin ni fiche vide", async () 
   );
   assert.deepEqual(
     result.hotels[0]?.rates.map((row) => row.netCents),
-    [39000, 42000]
+    [42000, 39000]
   );
+  assert.equal(result.hotels[0]?.rates[1]?.source, "ratehawk");
 });
 
 test("un lien RateHawk proposed reste séparé, un rejected aussi, un confirmed regroupe", () => {

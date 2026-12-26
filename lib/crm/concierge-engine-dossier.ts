@@ -22,6 +22,7 @@ export type EngineFlight = {
   deCode: string;
   versCode: string;
   date: string | null;
+  arriveeDate: string | null;
   heureLocale: string;
   heureParis: string;
   arriveeLocale: string;
@@ -196,16 +197,26 @@ export function describeSegment(row: EngineFlight, now: Date) {
   const word = parisDayWord(row.date, now);
   const when = word ? `le ${absolute} (${word})` : `le ${absolute}`;
   const zone = row.fuseau || "Europe/Paris";
-  const same = zone === "Europe/Paris" || !row.heureLocale || !row.heureParis || row.heureParis === row.heureLocale;
   const heure = !row.heureLocale
     ? ""
-    : same
-      ? ` à ${row.heureLocale}, heure locale et heure de Paris (Europe/Paris)`
-      : ` à ${row.heureLocale} heure locale (${zone}), ${row.heureParis} heure de Paris (Europe/Paris)`;
-  const route = [row.de, row.vers].filter(Boolean).join(" vers ");
+    : zone === "Europe/Paris"
+      ? ` à ${row.heureLocale}, heure locale (Europe/Paris)`
+      : ` à ${row.heureLocale}, heure locale (${row.de || "aéroport de départ"})`;
+  const route = [row.de, row.vers].filter(Boolean).join(" → ");
   const num = row.numero ? `${row.numero} ` : "";
   const place = route ? `${num}${route}` : num.trim() || "vol";
-  return `${place}, ${when}${heure}`.replace(/\s+/g, " ").trim();
+  const arrivee = row.arriveeLocale
+    ? row.arriveeDate && row.date && row.arriveeDate !== row.date
+      ? `, arrivée le ${frenchLongDate(row.arriveeDate)} à ${row.arriveeLocale}`
+      : `, arrivée ${row.arriveeLocale}`
+    : "";
+  return `${place}, ${when}${heure}${arrivee}`.replace(/\s+/g, " ").trim();
+}
+
+export function itinerarySentence(rows: EngineFlight[], now: Date) {
+  const upcoming = sortFlights(rows.filter((row) => row.etat === "a_venir"));
+  if (!upcoming.length) return "";
+  return upcoming.map((row) => describeSegment(row, now)).join("\n");
 }
 
 /** Le retour est daté avant l’aller. On le dit, on ne le réinterprète pas. */
@@ -234,18 +245,20 @@ export function pastFlightsSentence(rows: EngineFlight[], now: Date) {
 export function terminalSentence(rows: EngineFlight[], now: Date) {
   const next = nextSegment(rows);
   if (!next) return "Tous les vols sont déjà passés. Je ne donne pas le terminal d’un segment passé.";
+  const airport = next.de || next.deCode || "l’aéroport de départ";
   if (!next.terminal) {
-    return `Je n’ai pas le terminal du prochain vol${next.numero ? ` ${next.numero}` : ""} dans votre dossier.`;
+    return `Pour le vol${next.numero ? ` ${next.numero}` : ""} au départ de ${airport}, le terminal n’est pas encore indiqué dans votre dossier. La porte s’affichera à l’aéroport.`;
   }
   const absolute = next.date ? frenchLongDate(next.date) : "date inconnue";
   const word = parisDayWord(next.date, now);
   const when = word ? `le ${absolute} (${word})` : `le ${absolute}`;
-  return `Le terminal du prochain vol${next.numero ? ` ${next.numero}` : ""}, ${when}, est ${next.terminal}.`;
+  return `Pour le vol${next.numero ? ` ${next.numero}` : ""} au départ de ${airport}, ${when}, le terminal est ${next.terminal}. La porte s’affichera à l’aéroport.`;
 }
 
-function parisStamp(instant: Date) {
+function zoneStamp(instant: Date, timeZone: string) {
+  const zone = timeZone || "Europe/Paris";
   const parts = new Intl.DateTimeFormat("en-GB", {
-    timeZone: "Europe/Paris",
+    timeZone: zone,
     hourCycle: "h23",
     year: "numeric",
     month: "2-digit",
@@ -260,14 +273,15 @@ function parisStamp(instant: Date) {
   return `${frenchLongDate(iso)} à ${hour}h${get("minute")}`;
 }
 
-export function checkinWindowPhrase(row: Pick<EngineFlight, "date" | "heureLocale" | "fuseau">, now: Date) {
+export function checkinWindowPhrase(row: Pick<EngineFlight, "date" | "heureLocale" | "fuseau" | "de">, now: Date) {
   const instant = wallInstant(row.date, row.heureLocale, row.fuseau);
   if (!instant) return "";
   const opens = new Date(instant.getTime() - 24 * 60 * 60 * 1000);
-  const label = parisStamp(opens);
+  const label = zoneStamp(opens, row.fuseau || "Europe/Paris");
   if (!label) return "";
   const state = opens.getTime() <= now.getTime() ? "elle est ouverte" : "elle n’est pas encore ouverte";
-  return `Fenêtre, règle générale, 24 h avant : ${label} (Europe/Paris), ${state}.`;
+  const place = row.de || "l’aéroport de départ";
+  return `Fenêtre, règle générale, 24 h avant : ${label}, heure locale (${place}), ${state}.`;
 }
 
 function lowerFirst(value: string) {
@@ -275,27 +289,28 @@ function lowerFirst(value: string) {
   return value.charAt(0).toLocaleLowerCase("fr") + value.slice(1);
 }
 
-/** Phrase client : seulement ce que le dossier dit. Sans engagement si rien n’est prévu. */
+function cardsForFlight(stay: ConciergeStay, flightNumber: string) {
+  const compact = flightNumber.replace(/\s+/g, "").toUpperCase();
+  if (!compact) return false;
+  return stay.documents.some((label) => /embarquement|boarding/i.test(label) && label.replace(/\s+/g, "").toUpperCase().includes(compact));
+}
+
+/** Phrase client : enregistrement Travel BA, cartes de ce vol seulement, heure locale. */
 export function checkinClientLine(row: EngineFlight, now: Date) {
   const vol = row.numero || "Le vol";
-  const cards = row.cartes ? "Les cartes d’embarquement sont déposées." : "";
+  const cards = row.cartes
+    ? "Les cartes d’embarquement de ce vol sont déposées."
+    : "Les cartes d’embarquement de ce vol ne sont pas encore déposées.";
   const window = checkinWindowPhrase(row, now);
   const label = row.enregistrement || "Non renseigné";
-  if (label === "Non renseigné") {
-    return `${vol} : l’enregistrement n’est pas renseigné. ${cards}Je peux transmettre la demande à l’agence, sans engagement.`
-      .replace(/\s+/g, " ")
-      .trim();
-  }
+  const service =
+    "L’équipe Travel BA s’occupe de l’enregistrement en ligne dès l’ouverture, puis les cartes arrivent sur WhatsApp et dans l’espace client.";
   if (/fait|reçues|envoyées/i.test(label)) {
     return `${vol} : ${lowerFirst(label)}. ${cards}`.replace(/\s+/g, " ").trim();
   }
-  const who =
-    row.acteur === "agence"
-      ? "L’agence s’occupe de l’enregistrement."
-      : row.acteur === "bot"
-        ? "L’enregistrement en ligne est prévu."
-        : "Je peux transmettre la demande à l’agence, sans engagement.";
-  return `${vol} : ${lowerFirst(label)}. ${window} ${cards}${who}`.replace(/\s+/g, " ").trim();
+  return `${vol} : ${lowerFirst(label === "Non renseigné" ? "à faire" : label)}. ${window} ${service} ${cards}`
+    .replace(/\s+/g, " ")
+    .trim();
 }
 
 export function checkinReply(rows: EngineFlight[], now: Date) {
@@ -357,14 +372,17 @@ function checkinLabel(status: string) {
   return "Non renseigné";
 }
 
-function boarding(stay: ConciergeStay) {
-  return stay.documents.some((label) => /embarquement|boarding/i.test(label));
-}
-
-function flightsOf(stay: ConciergeStay, checkins: EngineCheckin[], cards: boolean, now: Date): EngineFlight[] {
-  const rows = stay.items.filter((item) => item.kind === "flight" || item.flightNumber);
+function flightsOf(stay: ConciergeStay, checkins: EngineCheckin[], now: Date): EngineFlight[] {
+  const seen = new Set<string>();
+  const rows = stay.items.filter((item) => item.kind === "flight" || item.flightNumber).filter((item) => {
+    const key = `${item.flightNumber}|${item.date || ""}|${item.fromCode}|${item.toCode}|${item.clock}`;
+    if (seen.has(key)) return false;
+    seen.add(key);
+    return true;
+  });
   const mapped: EngineFlight[] = rows.map((item) => {
-    const check = checkins.find((row) => row.flightNumber && row.flightNumber === item.flightNumber);
+    const compact = (item.flightNumber || "").replace(/\s+/g, "");
+    const check = checkins.find((row) => row.flightNumber && row.flightNumber.replace(/\s+/g, "") === compact);
     const zone = item.timezone || "Europe/Paris";
     return {
       sens: "autre" as const,
@@ -374,12 +392,13 @@ function flightsOf(stay: ConciergeStay, checkins: EngineCheckin[], cards: boolea
       deCode: item.fromCode,
       versCode: item.toCode,
       date: item.date,
+      arriveeDate: item.endDate,
       heureLocale: item.clock,
       heureParis: clockInParis(item.date, item.clock, zone),
       arriveeLocale: item.arrival,
       terminal: item.terminal,
       enregistrement: checkinLabel(check?.status || "a_faire"),
-      cartes: cards,
+      cartes: cardsForFlight(stay, item.flightNumber),
       fuseau: zone,
       etat: segmentEtat(item.date, item.clock, zone, now),
       acteur: check?.actor === "agence" || check?.actor === "bot" ? check.actor : "",
@@ -429,7 +448,6 @@ export function normalizeDossier(input: {
   const travelers = input.travelers || [];
   const checkins = input.checkins || [];
   const stays = orderStays(input.dossier.stays, input.now).map((stay) => {
-    const cards = boarding(stay);
     const hotel = stay.items.find((item) => item.kind === "hotel");
     return {
       id: stay.id,
@@ -442,7 +460,7 @@ export function normalizeDossier(input: {
       hotel: hotel ? hotelName(hotel) : null,
       passagers: passengerNames(stay.id, travelers),
       alias: aliasFor(input.message, stay),
-      vols: flightsOf(stay, checkins, cards, input.now),
+      vols: flightsOf(stay, checkins, input.now),
     } satisfies EngineStayView;
   });
   const balance = input.dossier.balances[0] || null;

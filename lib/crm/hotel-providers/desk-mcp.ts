@@ -8,6 +8,8 @@ import {
   searchUnifiedHotels,
   unifiedHotelSearchEnabled,
 } from "./unified-search";
+import { loadUnifiedHotelRooms, parseUnifiedHotelRooms } from "./unified-rooms";
+import { prepareDeskHotelSearch } from "./destination-catalog-store";
 import { loadCanonicalMemory, persistSupplierLinks } from "./unified-search-store";
 import { decideProposedLink, getProposedReview } from "./review-store";
 
@@ -18,7 +20,25 @@ export async function rechercheHotelsUnifiee(input: unknown, persist: boolean) {
   if (!unifiedHotelSearchEnabled()) return { ouvert: false, message: CLOSED };
   const parsed = parseUnifiedHotelSearch(input);
   if (!parsed.ok) throw new McpWriteError(parsed.message);
-  const filled = fillSearchCoords(parsed.query);
+  const prepared = await prepareDeskHotelSearch(parsed.query);
+  if (prepared.unresolved) {
+    return {
+      ouvert: true,
+      hotels: [],
+      providers: [],
+      proposedLinks: [],
+      confirmedLinks: [],
+      consignation: null,
+      devisesSeparees: false,
+      catalogue: { ok: true },
+      coords: null,
+      coordsSource: "absentes",
+      unresolved: true,
+      message: "Aucune destination trouvée.",
+      consigne: persist,
+    };
+  }
+  const filled = fillSearchCoords(prepared.query);
   let memory = emptyCanonicalMemory();
   let catalogue: { ok: true } | { ok: false; message: string } = { ok: true };
   try {
@@ -48,6 +68,16 @@ export async function rechercheHotelsUnifiee(input: unknown, persist: boolean) {
     coordsSource: filled.source,
     consigne: persist,
   };
+}
+
+/** Toutes les chambres d’une fiche déjà trouvée. Aucune réservation. */
+export async function chambresHotelUnifiee(input: unknown) {
+  if (!unifiedHotelSearchEnabled()) return { ouvert: false, message: CLOSED };
+  const parsed = parseUnifiedHotelRooms(input);
+  if (!parsed.ok) throw new McpWriteError(parsed.message);
+  const result = await loadUnifiedHotelRooms(parsed.query);
+  if (!result.ok) throw new McpWriteError(result.message);
+  return { ouvert: true, ...result };
 }
 
 /** Aperçu, puis confirmation ou rejet d’un lien proposed. */

@@ -7,6 +7,8 @@ import { classifyAgencyRoute } from "./agency-routes";
 import {
   commissionText,
   distanceLabel,
+  formatDeskCancellationLabel,
+  formatDeskHotelAddress,
   formatNet,
   parseReviewDecision,
   reviewBadge,
@@ -114,6 +116,56 @@ test("l’écran montre le net, la commission, le badge, et la distance", () => 
   assert.equal(parseReviewDecision("autre"), null);
 });
 
+test("l’adresse d’une carte hôtel ne répète ni la ville ni le pays", () => {
+  assert.equal(
+    formatDeskHotelAddress({
+      address: "15 Rue de la Grande Chaumiere, 75006 Paris, France, 75006, Paris, France, Paris, Paris, France",
+      city: "Paris",
+      countryCode: "FR",
+    }),
+    "15 Rue de la Grande Chaumiere, 75006 Paris, France"
+  );
+  assert.equal(
+    formatDeskHotelAddress({
+      address: "15 Rue de la Grande Chaumiere",
+      city: "Paris",
+      countryCode: "FR",
+    }),
+    "15 Rue de la Grande Chaumiere, Paris, France"
+  );
+  assert.equal(
+    formatDeskHotelAddress({
+      address: "15 Rue de la Grande Chaumière, 75006, Paris, France",
+      city: "paris",
+      countryCode: "France",
+    }),
+    "15 Rue de la Grande Chaumière, 75006, Paris, France"
+  );
+  assert.equal(formatDeskHotelAddress({ address: "  ", city: "", countryCode: null }), "");
+});
+
+test("le libellé d’annulation formate l’ISO RateHawk et laisse Little Emperors", () => {
+  assert.equal(
+    formatDeskCancellationLabel("Annulation gratuite jusqu’au 2027-01-05T00:00:00."),
+    "Annulation gratuite jusqu’au 5 janvier 2027"
+  );
+  assert.equal(
+    formatDeskCancellationLabel("Annulation gratuite jusqu’au 2027-01-05T23:59:00."),
+    "Annulation gratuite jusqu’au 5 janvier 2027 à 23h59"
+  );
+  assert.equal(
+    formatDeskCancellationLabel("Annulation gratuite jusqu’au 2027-06-01."),
+    "Annulation gratuite jusqu’au 1 juin 2027"
+  );
+  assert.equal(
+    formatDeskCancellationLabel("Annulation gratuite jusqu’au 5 janvier 2027 à 23:59"),
+    "Annulation gratuite jusqu’au 5 janvier 2027 à 23:59"
+  );
+  assert.equal(formatDeskCancellationLabel("Non remboursable."), "Non remboursable.");
+  assert.equal(formatDeskCancellationLabel("", { refundable: true }), "Remboursable");
+  assert.equal(formatDeskCancellationLabel(null, { refundable: false }), "Non remboursable");
+});
+
 test("les pages agence sont coupées par défaut et le parcours client ne les lit pas", () => {
   for (const file of ["app/admin/hotels/recherche/page.tsx", "app/admin/reglages/liens-hotels/page.tsx"]) {
     const src = readFileSync(join(root, file), "utf8");
@@ -128,7 +180,32 @@ test("les pages agence sont coupées par défaut et le parcours client ne les li
   assert.equal(review.includes("Réserver"), false);
   assert.equal(review.toLowerCase().includes("marge"), false);
   assert.equal(review.includes("prix de vente"), false);
-  assert.match(search, /Meilleur prix net/);
+  const compare = readFileSync(join(root, "components/admin/UnifiedHotelRateCompare.tsx"), "utf8");
+  const helpers = readFileSync(join(root, "lib/crm/hotel-providers/desk-rate-compare.ts"), "utf8");
+  assert.match(search, /À partir de|DeskStartingPrice/);
+  assert.match(compare, /À partir de/);
+  assert.match(helpers, /net fournisseur/);
+  assert.match(search, /min-h-\[44px\]/);
+  assert.match(search, /md:w-auto/);
+  const page = readFileSync(join(root, "app/admin/hotels/recherche/page.tsx"), "utf8");
+  assert.match(page, /safe-area-inset-bottom/);
+  assert.match(page, /lg:pb-0/);
+  const omnibox = readFileSync(join(root, "components/admin/UnifiedHotelOmnibox.tsx"), "utf8");
+  assert.match(omnibox, /Ville, nom d’hôtel ou pays/);
+  assert.match(search, /UnifiedHotelStayCalendar/);
+  assert.match(search, /UnifiedHotelPartyPicker/);
+  assert.equal(search.includes("DateFrInput"), false);
+  assert.equal(search.includes('type="date"'), false);
+  const calendar = readFileSync(join(root, "components/admin/UnifiedHotelStayCalendar.tsx"), "utf8");
+  assert.match(calendar, /Confirmer les dates/);
+  assert.match(calendar, /Lu/);
+  const party = readFileSync(join(root, "components/admin/UnifiedHotelPartyPicker.tsx"), "utf8");
+  assert.match(party, /Confirmer les voyageurs/);
+  assert.match(party, /Nombre de chambres/);
+  assert.match(party, /Adultes par chambre/);
+  assert.match(search, /formatDeskHotelAddress/);
+  assert.match(search, /DeskRateCancelLine/);
+  assert.match(helpers, /formatDeskRateCancellation/);
   assert.equal(search.includes("Lien à vérifier"), false);
   assert.match(review, /Confirmer/);
   assert.match(review, /Rejeter/);
@@ -156,8 +233,10 @@ test("les pages agence sont coupées par défaut et le parcours client ne les li
   assert.match(search, /Cryptogramme/);
   assert.match(search, /n’est pas enregistré/);
   const recherche = classifyAgencyRoute("POST", "/api/admin/hotels/recherche");
+  const rooms = classifyAgencyRoute("POST", "/api/admin/hotels/recherche/rooms");
   const decision = classifyAgencyRoute("POST", "/api/admin/hotels/rapprochements");
   assert.equal(recherche?.permission, "edit_dossiers");
   assert.equal(recherche?.journal, true);
+  assert.equal(rooms?.summary, "Chambres d’une fiche hôtel.");
   assert.equal(decision?.summary, "Rapprochement d’hôtel confirmé ou rejeté.");
 });

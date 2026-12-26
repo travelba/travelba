@@ -29,7 +29,7 @@ export function AccountPage({
           "nav-fade": "account-nav-fade",
           default: "none",
         }}
-        exit="account-skel-out"
+        exit="none"
         default="none"
       >
         <div>{children}</div>

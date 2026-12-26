@@ -8,6 +8,11 @@ export const TAKEOVER_IDLE_MS = 5 * 60 * 1000;
 /** Durée du verrou après un message écrit par l’équipe. `WHATSAPP_HUMAN_PAUSE_HOURS` la remplace (1 à 72). */
 export const DEFAULT_HUMAN_PAUSE_HOURS = 12;
 
+/** Réponse ponctuelle de l’agence : le Concierge reprend ensuite, sans « Reprendre la main ». */
+export const REPLY_PAUSE_MS = 20 * 60 * 1000;
+
+export type ThreadHold = "open" | "hold" | "reply";
+
 export function humanPauseHours(env: Record<string, string | undefined> = process.env) {
   const raw = Number(env.WHATSAPP_HUMAN_PAUSE_HOURS);
   if (!Number.isFinite(raw)) return DEFAULT_HUMAN_PAUSE_HOURS;
@@ -19,6 +24,27 @@ export function humanPauseHours(env: Record<string, string | undefined> = proces
 /** Fin du verrou humain. Le bouton « Rendre au Concierge » lève la pause avant. */
 export function humanPauseUntil(now: Date, env: Record<string, string | undefined> = process.env) {
   return new Date(now.getTime() + humanPauseHours(env) * 60 * 60 * 1000);
+}
+
+/** Fin de la pause courte après une réponse ponctuelle. */
+export function replyPauseUntil(now: Date) {
+  return new Date(now.getTime() + REPLY_PAUSE_MS);
+}
+
+/**
+ * « Reprendre la main » pose un verrou long. Une réponse ponctuelle pose environ 20 minutes.
+ * Sans `paused_at`, un verrou encore ouvert est traité comme une prise de main.
+ */
+export function threadHoldKind(
+  pausedAt: string | null | undefined,
+  pausedUntil: string | null | undefined,
+  now: Date
+): ThreadHold {
+  if (!threadIsPaused(pausedUntil, now)) return "open";
+  if (!pausedAt || !pausedUntil) return "hold";
+  const span = new Date(pausedUntil).getTime() - new Date(pausedAt).getTime();
+  if (!Number.isFinite(span) || span > 2 * 60 * 60 * 1000) return "hold";
+  return "reply";
 }
 
 /** Ligne système du fil admin. Rien n’est envoyé au client. */

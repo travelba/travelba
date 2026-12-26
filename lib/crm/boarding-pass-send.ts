@@ -20,6 +20,8 @@ import {
   type CheckinSituation,
 } from "./boarding-pass-whatsapp";
 import { boardingPassSignedPath } from "./boarding-pass-link";
+import { boardingPassAlreadyDelivered } from "./boarding-pass-dedupe";
+import { downloadCrmFile } from "./files";
 import { greetingGivenName } from "./identity";
 import { findWalletDocumentId } from "./pkpass";
 import { piecesActives } from "./dossier-piece";
@@ -90,6 +92,10 @@ async function journal(input: {
   body: string;
   twilioSid: string;
   documentId?: string;
+  mediaPath?: string | null;
+  flight?: string;
+  firstName?: string;
+  seat?: string;
 }) {
   const admin = createServiceClient();
   const activity = await admin.from("crm_customer_activity").insert({
@@ -121,7 +127,17 @@ async function journal(input: {
     body: input.body,
     twilio_sid: input.twilioSid,
     status: "sent",
-    ...(input.documentId ? { payload: { document_id: input.documentId } } : {}),
+    media_path: input.mediaPath || null,
+    ...(input.documentId
+      ? {
+          payload: {
+            document_id: input.documentId,
+            flight: input.flight || null,
+            prenom: input.firstName || null,
+            siege: input.seat || null,
+          },
+        }
+      : {}),
   }).select("id").maybeSingle();
   if (message.error) console.error("[carte-embarquement] message", message.error.code ?? "?");
   else noteWhatsappBotMessage((message.data as { id?: string } | null)?.id);
@@ -172,6 +188,7 @@ export async function sendBoardingPassWhatsapp(
     template: "carte_embarquement" | "cartes_embarquement";
     greetingName: string;
     contentSid: string;
+    storagePath: string;
   }[] = [];
   const sentCards: { documentId: string; flight: string }[] = [];
   for (const card of cards) {
@@ -204,14 +221,60 @@ export async function sendBoardingPassWhatsapp(
     if (!doc || !isBoardingPassFile(doc) || !doc.storage_path) {
       return { ok: false, error: "La pièce n’est pas une carte d’embarquement PDF de ce dossier.", sent: 0 };
     }
-    prepared.push({ fields, documentId, filename, preview, template, greetingName, contentSid });
+    try {
+      const file = await downloadCrmFile(doc.storage_path);
+      if (!file.bytes.length) {
+        return { ok: false, error: "Le PDF de la carte d’embarquement est introuvable. Rien n’a été envoyé.", sent: 0 };
+      }
+    } catch {
+      return { ok: false, error: "Le PDF de la carte d’embarquement est introuvable. Rien n’a été envoyé.", sent: 0 };
+    }
+    prepared.push({
+      fields,
+      documentId,
+      filename,
+      preview,
+      template,
+      greetingName,
+      contentSid,
+      storagePath: doc.storage_path,
+    });
   }
+
+  const { data: priorRows } = await createServiceClient()
+    .from("crm_whatsapp_messages")
+    .select("status, twilio_sid, template_key, body, phone, created_at, dedupe_key, payload")
+    .eq("booking_id", input.bookingId);
+  const history = (priorRows || []) as {
+    status?: string | null;
+    twilio_sid?: string | null;
+    template_key?: string | null;
+    body?: string | null;
+    phone?: string | null;
+    created_at?: string | null;
+    dedupe_key?: string | null;
+    payload?: { document_id?: string; flight?: string; prenom?: string; siege?: string } | null;
+  }[];
 
   let sent = 0;
   for (const row of prepared) {
+    if (
+      boardingPassAlreadyDelivered({
+        rows: history,
+        documentId: row.documentId,
+        flight: row.fields.flight,
+        firstName: row.fields.firstName,
+        seat: row.fields.seat,
+        phone: customer.phone,
+      })
+    ) {
+      continue;
+    }
     const mediaPath = boardingPassSignedPath(row.documentId, row.filename);
     const variables = mediaPath ? boardingPassContentVariables(mediaPath, row.fields, row.greetingName) : null;
-    if (!variables) return { ok: false, error: "L’adresse du PDF n’a pas pu être signée.", sent };
+    if (!variables || !variables["1"] || !String(variables["1"]).toLowerCase().endsWith(".pdf")) {
+      return { ok: false, error: "Le PDF de la carte d’embarquement n’a pas pu être joint. Rien n’a été envoyé.", sent };
+    }
     const result = await sendGuardedContentTemplate({
       admin: supabase,
       phone: customer.phone,
@@ -260,6 +323,10 @@ export async function sendBoardingPassWhatsapp(
       body: row.preview,
       twilioSid: result.sid,
       documentId: row.documentId,
+      mediaPath: row.storagePath,
+      flight: row.fields.flight,
+      firstName: row.fields.firstName,
+      seat: row.fields.seat,
     });
     sent += 1;
     sentCards.push({ documentId: row.documentId, flight: row.fields.flight });
@@ -280,6 +347,9 @@ export async function sendBoardingPassWhatsapp(
     if (walletId) {
       await deliverWalletNotice({ phone: customer.phone, firstName: row.fields.firstName, documentId: walletId });
     }
+  }
+  if (!sent && prepared.length) {
+    return { ok: false, error: "Cette carte d’embarquement a déjà été envoyée.", sent: 0 };
   }
   if (sentCards.length) {
     await syncCheckinSent(supabase, input.bookingId, "agence", {

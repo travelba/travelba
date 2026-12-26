@@ -64,14 +64,14 @@ export async function verifyGoogleStaffLogin(user: User): Promise<GoogleStaffDec
 }
 
 /** Ferme la session et efface un compte Auth que Google vient de créer sans invitation. */
-export async function rejectGoogleStaffLogin(user: User, reason: GoogleRejectReason) {
+export async function rejectGoogleStaffLogin(user: User, reason: GoogleRejectReason, path = "/admin/auth/callback") {
   await recordAgencyJournal({
     staffId: null,
     action: "login_failed",
     entityType: "session",
     summary: `Connexion Google refusée (${reason}).`,
     diff: { email: user.email ? user.email.replace(/^(.).*(@.*)$/, "$1•••$2") : null },
-    path: "/auth/callback",
+    path,
   });
   if (!isFreshAuthUser(user) || !isGoogleUser(user)) return;
   try {

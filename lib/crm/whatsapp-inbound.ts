@@ -16,6 +16,7 @@ import {
   dropUnrecordedHandoff,
   HANDOFF_LABELS,
   isConciergeStop,
+  isSimpleThanks,
   leadReply,
   messageLanguage,
   panRefusedReply,
@@ -34,7 +35,8 @@ import { knowledgeSeed, type KnowledgeChunk } from "./concierge-knowledge";
 import type { PlannedFollowup, ProposalDraft, TripBrief } from "./concierge-journey";
 import type { QualityMark } from "./concierge-quality";
 import { sessionAddress } from "./whatsapp-session";
-import { humanPauseUntil, threadIsPaused } from "./whatsapp-takeover";
+import { conciergeMaySpeakDuringReplyPause } from "./concierge-autonomy";
+import { humanPauseUntil, replyPauseUntil, threadHoldKind } from "./whatsapp-takeover";
 import {
   inboundAudio,
   normalizeAudioType,
@@ -61,6 +63,9 @@ import { customersMatchingShareHint, performClientSpace, shareNameList, sharePer
 import { replyClaimsEmptyPromise, type AuthorizationCheckIntent } from "./concierge-authorization";
 import { pieceStayTarget } from "./whatsapp-piece-link";
 import { companionSafeText } from "./travel-whatsapp-audience";
+import type { AgentAction, AgentContext } from "./concierge-agent";
+import { heldStaysFromRaw } from "./concierge-travel-ask";
+import { packFlightWishes, unpackFlightWishes } from "./concierge-flight-pick";
 
 export type WhatsappMessageInsert = {
   customer_id: string | null;
@@ -142,10 +147,21 @@ export type WhatsappStore = {
   companionByPhone?(e164: string): Promise<WhatsappCompanion | null>;
   /** Faux si un humain a repris le fil et que la pause tient encore. */
   threadOpen?(phone: string): Promise<boolean>;
-  pauseThread?(phone: string, customerId: string | null): Promise<void>;
+  /** hold : Reprendre la main. reply : réponse ponctuelle. Absent : threadOpen suffit. */
+  threadHold?(phone: string): Promise<"open" | "hold" | "reply">;
+  pauseThread?(phone: string, customerId: string | null, kind?: "hold" | "reply"): Promise<void>;
   loadBrief?(phone: string): Promise<TripBrief | null>;
   saveBrief?(brief: TripBrief, customerId: string | null): Promise<void>;
   insertProposal?(row: ProposalDraft & { phone: string; customerId: string | null; bookingId: string | null }): Promise<void>;
+  loadAgentContext?(customerId: string, bookingIds: string[]): Promise<AgentContext>;
+  runAgentActions?(input: { customerId: string; phone: string; actions: AgentAction[] }): Promise<void>;
+  openHotelCase?(input: {
+    customerId: string;
+    phone: string;
+    bookingId: string | null;
+    clientAsk: string;
+    proposal: ProposalDraft;
+  }): Promise<void>;
   insertQuality?(marks: QualityMark[]): Promise<void>;
   /** Savoir publié. Tableau vide si la migration n’est pas là : l’appelant reprend le dépôt. */
   loadKnowledge?(): Promise<KnowledgeChunk[]>;
@@ -468,7 +484,7 @@ export async function receiveWhatsappWebhook(input: {
       media_path: voice?.path || null,
       transcript: voice?.transcript || null,
     });
-    if (clientPhone) await input.store.pauseThread?.(clientPhone, holder?.id || null);
+    if (clientPhone) await input.store.pauseThread?.(clientPhone, holder?.id || null, "reply");
     return done(200);
   }
 
@@ -592,7 +608,16 @@ export async function receiveWhatsappWebhook(input: {
     if (gate === "stop") return done(200);
   }
 
-  if (customer && (await input.store.threadOpen?.(e164)) === false) {
+  const hold = input.store.threadHold
+    ? await input.store.threadHold(e164)
+    : (await input.store.threadOpen?.(e164)) === false
+      ? "hold"
+      : "open";
+  if (customer && hold === "hold") {
+    await emitShadow(journal);
+    return done(200);
+  }
+  if (customer && hold === "reply" && !conciergeMaySpeakDuringReplyPause(journal)) {
     await emitShadow(journal);
     return done(200);
   }
@@ -621,6 +646,13 @@ export async function receiveWhatsappWebhook(input: {
   }
   if (voice?.failed) said = withoutUnheardVoice(said);
   const voiceUnheard = Boolean(voice?.failed) && !said.trim();
+  if (customer && isSimpleThanks(said) && input.store.conversationHistory) {
+    const history = await input.store.conversationHistory(customer.id, e164);
+    const lastOut = [...history].reverse().find((row) => row.direction === "outbound" && row.body.trim());
+    const at = lastOut?.created_at ? new Date(lastOut.created_at).getTime() : 0;
+    const nowMs = (input.now ?? new Date()).getTime();
+    if (at && nowMs - at < 3 * 60 * 1000) return done(200);
+  }
 
   let bookingId: string | null = linkedBooking;
   let handoff: HandoffKind | null = null;
@@ -697,6 +729,12 @@ export async function receiveWhatsappWebhook(input: {
       const brief = (await input.store.loadBrief?.(e164)) || null;
       const storedKnowledge = await input.store.loadKnowledge?.();
       const pending = (await input.store.openRequests?.(customer.id)) || [];
+      const agent = input.store.loadAgentContext
+        ? await input.store.loadAgentContext(
+            customer.id,
+            dossier.stays.map((stay) => stay.id)
+          )
+        : null;
       const phase = await planPhase2({
         phone: e164,
         message: content || said,
@@ -709,6 +747,9 @@ export async function receiveWhatsappWebhook(input: {
         currency: dossier.balances[0]?.currency || "EUR",
         now: input.now,
         pending,
+        agent,
+        engineEnv: input.env,
+        heldStays: heldStaysFromRaw(raw),
       });
       const turn = phase.turn;
       tools = turn.tools?.length ? [...new Set([...(linkedBooking ? ["ajouter_piece"] : []), ...turn.tools])] : tools;
@@ -739,6 +780,22 @@ export async function receiveWhatsappWebhook(input: {
             customerId: customer.id,
             bookingId,
           });
+        }
+        if (phase.hotelCase && phase.proposal) {
+          await input.store.openHotelCase?.({
+            customerId: customer.id,
+            phone: e164,
+            bookingId,
+            clientAsk: content || said,
+            proposal: phase.proposal,
+          });
+        }
+        if (phase.actions?.length) {
+          try {
+            await input.store.runAgentActions?.({ customerId: customer.id, phone: e164, actions: phase.actions });
+          } catch (err) {
+            console.error("[whatsapp-concierge] agent", err instanceof Error ? err.name : "error");
+          }
         }
         if (phase.marks.length) await input.store.insertQuality?.(phase.marks.map((mark) => ({ ...mark, phone: e164 })));
         if (phase.followups.length) await input.store.saveFollowups?.(e164, customer.id, phase.followups);
@@ -801,7 +858,17 @@ export async function receiveWhatsappWebhook(input: {
   }
   if (mediaUrl) mediaUrl = await liveConciergeImage(mediaUrl, input.fetchImpl);
   const planned = turnMessages;
-  let bubbles = (planned && reply === planned.join("\n\n") ? planned : [reply]).filter((line) => line.trim()).slice(0, 3);
+  let bubbles = (planned && reply === planned.join("\n\n") ? planned : [reply]).filter((line) => line.trim());
+  if (bubbles.length > 1) {
+    const joined = bubbles
+      .join("\n")
+      .replace(/(?:^|\n)[ \t]*le concierge(?:\s*-\s*travel ba)?\.?[ \t]*/gi, "\n")
+      .replace(/\n{3,}/g, "\n\n")
+      .trim();
+    bubbles = [withConciergeSignature(joined)];
+  } else if (bubbles.length === 1) {
+    bubbles = [withConciergeSignature(bubbles[0])];
+  }
   const declined = declinesAgencyOffer(answered, prior);
   if (declined) {
     handoff = null;
@@ -1342,7 +1409,7 @@ export function createWhatsappSupabaseStore(admin: SupabaseClient): WhatsappStor
         ids.length
           ? admin
               .from("crm_booking_items")
-              .select("id, booking_id, kind, title, supplier, start_at, end_at, amount, details, visible_to_client")
+              .select("id, booking_id, kind, title, supplier, start_at, end_at, amount, details, visible_to_client, confirmation_ref")
               .in("booking_id", ids)
           : Promise.resolve({ data: [], error: null }),
         ids.length
@@ -1540,7 +1607,7 @@ export function createWhatsappSupabaseStore(admin: SupabaseClient): WhatsappStor
       if (error && error.code !== "42703" && error.code !== "PGRST204") throw error;
     },
     async recentThread(customerId, phone) {
-      const since = new Date(Date.now() - 60_000).toISOString();
+      const since = new Date(Date.now() - 90_000).toISOString();
       let query = admin
         .from("crm_whatsapp_messages")
         .select("direction, body, twilio_sid, created_at")
@@ -1589,21 +1656,29 @@ export function createWhatsappSupabaseStore(admin: SupabaseClient): WhatsappStor
       };
     },
     async threadOpen(phone) {
+      const hold = await this.threadHold?.(phone);
+      return hold === "open" || hold === "reply";
+    },
+    async threadHold(phone) {
       const { data, error } = await admin
         .from("crm_whatsapp_threads")
-        .select("paused_until")
+        .select("paused_at, paused_until")
         .eq("phone", phone)
         .maybeSingle();
-      if (error || !data?.paused_until) return true;
-      return !threadIsPaused(data.paused_until, new Date());
+      if (error || !data?.paused_until) return "open";
+      return threadHoldKind(
+        typeof data.paused_at === "string" ? data.paused_at : null,
+        data.paused_until,
+        new Date()
+      );
     },
-    async pauseThread(phone, customerId) {
+    async pauseThread(phone, customerId, kind = "reply") {
       const now = new Date();
       const { error } = await admin.from("crm_whatsapp_threads").upsert({
         phone,
         customer_id: customerId,
         paused_at: now.toISOString(),
-        paused_until: humanPauseUntil(now).toISOString(),
+        paused_until: (kind === "hold" ? humanPauseUntil(now) : replyPauseUntil(now)).toISOString(),
         updated_at: now.toISOString(),
       });
       if (error) console.error("[whatsapp-concierge] pause", error.code || "error");
@@ -1615,6 +1690,7 @@ export function createWhatsappSupabaseStore(admin: SupabaseClient): WhatsappStor
         .eq("phone", phone)
         .maybeSingle();
       if (error || !data) return null;
+      const packed = unpackFlightWishes(data.wishes);
       return {
         phone,
         destination: data.destination,
@@ -1622,8 +1698,10 @@ export function createWhatsappSupabaseStore(admin: SupabaseClient): WhatsappStor
         end: data.end_on,
         travellers: data.travellers,
         budget: data.budget,
-        wishes: data.wishes,
+        wishes: packed.wishes,
         stage: data.stage,
+        origin: packed.origin,
+        flightPick: packed.flightPick,
       };
     },
     async saveBrief(brief, customerId) {
@@ -1635,14 +1713,14 @@ export function createWhatsappSupabaseStore(admin: SupabaseClient): WhatsappStor
         end_on: brief.end,
         travellers: brief.travellers,
         budget: brief.budget,
-        wishes: brief.wishes,
+        wishes: packFlightWishes(brief),
         stage: brief.stage,
         updated_at: new Date().toISOString(),
       });
       if (error) console.error("[whatsapp-concierge] brief", error.code || "error");
     },
     async insertProposal(row) {
-      const { error } = await admin.from("crm_concierge_proposals").insert({
+      const payload = {
         phone: row.phone,
         customer_id: row.customerId,
         booking_id: row.bookingId,
@@ -1651,8 +1729,44 @@ export function createWhatsappSupabaseStore(admin: SupabaseClient): WhatsappStor
         draft_body: row.draftBody,
         amounts: row.amounts,
         simulated: row.simulated,
-      });
+        payload: row.payload || {},
+      };
+      let { error } = await admin.from("crm_concierge_proposals").insert(payload);
+      if (error && /payload|kind|check/i.test(error.message || "")) {
+        const retry = await admin.from("crm_concierge_proposals").insert({
+          phone: row.phone,
+          customer_id: row.customerId,
+          booking_id: row.bookingId,
+          kind: row.kind === "hotel_mail" || row.kind === "commercial" || row.kind === "hotel_reply" ? "help" : row.kind,
+          status: "pending",
+          draft_body: row.draftBody,
+          amounts: row.amounts,
+          simulated: row.simulated,
+        });
+        error = retry.error;
+      }
       if (error) console.error("[whatsapp-concierge] proposition", error.code || "error");
+    },
+    async loadAgentContext(customerId, bookingIds) {
+      const { loadConciergeAgentContext } = await import("./concierge-agent-live");
+      return loadConciergeAgentContext(admin, { customerId, bookingIds });
+    },
+    async runAgentActions(row) {
+      const { executeConciergeAgentActions } = await import("./concierge-agent-live");
+      await executeConciergeAgentActions(admin, row);
+    },
+    async openHotelCase(row) {
+      const payload = row.proposal.payload || {};
+      const { error } = await admin.from("crm_concierge_cases").insert({
+        customer_id: row.customerId,
+        booking_id: row.bookingId,
+        booking_item_id: typeof payload.itemId === "string" ? payload.itemId : null,
+        phone: row.phone,
+        kind: "hotel",
+        status: "draft",
+        client_ask: row.clientAsk.slice(0, 500),
+      });
+      if (error) console.error("[whatsapp-concierge] dossier hotel", error.code || "error");
     },
     async insertQuality(marks) {
       if (!marks.length) return;

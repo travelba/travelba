@@ -5,27 +5,30 @@ import { gateAgencyApi } from "./lib/crm/agency-gate";
 import { IN_APP_STAY_COOKIE, IN_APP_STAY_MAX_AGE, IN_APP_STAY_PARAM, inAppHandoffDecision, inAppHandoffHtml } from "./lib/crm/in-app-browser";
 import { catalogueCrawlerDecision } from "./lib/crm/public-catalogue";
 import { isNativeAppUserAgent, isNativeBlockedPath, nativeStaffGoogleCallbackTarget } from "./lib/crm/native-portal";
+import { isAuthCallbackPath, isStaffGoogleCallbackPath, STAFF_GOOGLE_CALLBACK_PATH } from "./lib/crm/staff-google-callback";
 import { updateSession } from "./lib/supabase/middleware";
 
 const intlMiddleware = createMiddleware(routing);
 
 /**
- * If Auth Site URL allowlist rejects /auth/callback, Supabase falls back to
+ * If Auth Site URL allowlist rejects the callback, Supabase falls back to
  * Site URL (often http://localhost:3000 or https://travelba.fr) with ?code=.
- * Forward that PKCE code to our callback handler.
+ * Forward that PKCE code to the client handler, or to /admin/auth/callback
+ * when staff=google.
  */
 function forwardAuthCode(request: NextRequest) {
   const code = request.nextUrl.searchParams.get("code");
   const tokenHash = request.nextUrl.searchParams.get("token_hash");
   const path = request.nextUrl.pathname;
   if (!code && !tokenHash) return null;
-  if (path.startsWith("/auth/callback")) return null;
+  if (isAuthCallbackPath(path)) return null;
 
   const url = request.nextUrl.clone();
-  url.pathname = "/auth/callback";
+  const staffGoogle = url.searchParams.get("staff") === "google";
+  url.pathname = staffGoogle ? STAFF_GOOGLE_CALLBACK_PATH : "/auth/callback";
   // Keep code / token_hash + any next param; drop locale prefix noise
   if (!url.searchParams.get("next")) {
-    url.searchParams.set("next", "/mon-compte");
+    url.searchParams.set("next", staffGoogle ? "/admin" : "/mon-compte");
   }
   return NextResponse.redirect(url);
 }
@@ -88,10 +91,11 @@ async function route(request: NextRequest) {
     return NextResponse.redirect(request.nextUrl, 303);
   }
   // Avant updateSession : ce retour Google ne doit ni relire ni rafraîchir la session client.
-  if (path === "/auth/callback") {
+  if (path === "/auth/callback" || isStaffGoogleCallbackPath(path)) {
     const nativeStaff = nativeStaffGoogleCallbackTarget(
       request.nextUrl.searchParams.get("staff"),
       request.headers.get("user-agent"),
+      path,
     );
     if (nativeStaff) {
       const url = request.nextUrl.clone();

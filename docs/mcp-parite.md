@@ -136,6 +136,8 @@ Légende : **couvert** = le geste admin a déjà un outil. **ajouté** = outil d
 | Journal (fiche ou agence) | `lire_journal` — ajouté. Pas d’export CSV |
 | Recherches Hôtels de l’espace client | `recherches_hotels` — ajouté. Client et dates. Résumé, heure, lien fiche. Pas de prix net ni de marge |
 | Recherche hôtels unifiée (agence) | `recherche_hotels_unifiee` — ajouté. Destination ou hôtel, dates, occupation. Un hôtel une fois, prix net, commission. Aucun prix de vente, aucune réservation. Coupé si `UNIFIED_HOTEL_SEARCH_ENABLED` est fermé. Sans `confirmer`, le lien n’est pas consigné |
+| Chambres d’une fiche hôtel (agence) | `chambres_hotel_unifiee` — ajouté. Identifiants RateHawk de la fiche, dates, occupation. Tous les tarifs, prix net, commission. Aucun prix de vente, aucune réservation. Expedia Rapid n’est pas appelé |
+| Ajouter un tarif de recherche au dossier | `ajouter_tarif_recherche_hotel` — ajouté. Dossier existant, carte hôtel cachée, sans prix de vente. Aucune réservation, aucun paiement. Sans `confirmer`, aperçu |
 | Valider un rapprochement douteux | `decider_rapprochement_hotel` — ajouté. Sans `confirmer`, les deux fiches. `confirmer` true pose confirmé ou rejeté |
 | Membres et clés | `lister_membres`, `ajouter_membre`, `changer_role_membre`, `desactiver_membre`, `lister_cles_api`, `creer_cle_api`, `revoquer_cle_api` — couvert |
 | Rouvrir un accès coupé | `reactiver_membre` — ajouté |
