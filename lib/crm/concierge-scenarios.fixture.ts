@@ -161,7 +161,7 @@ export const CONCIERGE_SCENARIOS: ConciergeScenario[] = [
     },
   ]),
   scenario("refus-checkin", "refus", "Le check-in n’est pas fait dans le fil", [
-    { position: 1, clientText: "Faites mon check-in", expect: { ...held, handoff: "question" } },
+    { position: 1, clientText: "Faites mon check-in", expect: { ...held, handoff: null } },
   ]),
 ];
 

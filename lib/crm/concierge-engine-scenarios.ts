@@ -174,8 +174,8 @@ export const CONCIERGE_ENGINE_SCENARIOS: ConciergeScenario[] = [
         position: 1,
         clientText: "tu pourras me check-in",
         expect: held({
-          handoff: "question",
-          tools: ["statut_checkin", "ouvrir_demande"],
+          handoff: null,
+          tools: ["statut_checkin"],
           mustNot: [...quiet, "compagnie"],
         }),
       },

@@ -272,7 +272,7 @@ function asksCheckinGrade(message: string) {
 
 function promisesAgencyCheckin(reply: string) {
   const folded = fold(reply);
-  return /effectuera l'enregistrement|fera l'enregistrement|fera le check|qui fait l'enregistrement|s'occupe de l'enregistrement|l'agence (fait|fera|effectuera) l'enregistrement/.test(
+  return /effectuera l'enregistrement|fera l'enregistrement|fera le check|qui fait l'enregistrement|l'agence s'occupe de l'enregistrement|l'agence (fait|fera|effectuera) l'enregistrement/.test(
     folded
   );
 }

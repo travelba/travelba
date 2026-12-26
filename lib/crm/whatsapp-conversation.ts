@@ -3,6 +3,8 @@ import { generateText, stepCountIs, tool } from "ai";
 import { z } from "zod";
 import { aiGatewayConfigured, openaiApiKey } from "./ingest-types";
 import { looksLikePan } from "./pan";
+import { answerStayQuestion } from "./concierge-trip-facts";
+import { withConciergeSignature } from "./whatsapp";
 import {
   agencyHandoffSentence,
   asksCheckIn,
@@ -651,6 +653,11 @@ export async function planConciergeConversation(input: {
   }
   if (confirmsAgencyOffer(input.message, history)) {
     return questionTurn(keyword, replyLanguage(input.message, history), input.dossier, now, history);
+  }
+  const fact = answerStayQuestion(input.message, input.dossier, now);
+  if (fact) {
+    const text = withConciergeSignature(fact);
+    return { ...keyword, handoff: null, text, messages: [text] };
   }
   if (routerCanAnswerAlone(input.message, keyword, input.dossier, now, pending)) return keyword;
   if (!input.generate) return keyword;

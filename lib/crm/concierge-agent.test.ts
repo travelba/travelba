@@ -226,6 +226,7 @@ test("pilier 2 : renvoi billet et carte, refus passeport, accès, partage, vol",
   assert.equal(classifyAgentAction("J’ai perdu mon lien d’accès à l’espace"), "resend_access");
   assert.equal(classifyAgentAction("Pouvez-vous partager le séjour avec ma femme ?"), "share_stay");
   assert.equal(classifyAgentAction("Quel est le statut du vol, terminal et porte ?"), "flight_status");
+  assert.equal(classifyAgentAction("Cnest quel terminal ?"), null);
 
   const docs = pickResendDocuments(
     "ticket",
@@ -312,7 +313,7 @@ test("pilier 2 : statut vol API ok, timeout, erreur, non configurée", async () 
     gate: "A22",
     live: "timeout",
   });
-  assert.match(timeout, /n’a pas répondu/);
+  assert.doesNotMatch(timeout, /n’a pas répondu|suivi en direct/);
   assert.match(timeout, /terminal est 1/);
   assert.match(timeout, /écrans/);
 
@@ -345,7 +346,8 @@ test("pilier 2 : statut vol API ok, timeout, erreur, non configurée", async () 
       },
     },
   });
-  assert.match(failed!.turn.text, /n’a pas répondu|écrans/);
+  assert.match(failed!.turn.text, /écrans/);
+  assert.doesNotMatch(failed!.turn.text, /n’a pas répondu|suivi en direct/);
 });
 
 test("pilier 3 : brouillon hôtel sans envoi, faits au client, validation obligatoire", async () => {

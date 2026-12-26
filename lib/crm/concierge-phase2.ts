@@ -12,6 +12,8 @@ import { planConciergeAgent, type AgentAction, type AgentContext } from "@/lib/c
 import { conciergeEngineCanSpeak, runConciergeEngine, type EngineGenerate } from "@/lib/crm/concierge-engine";
 import { conciergeOpening, packBubbles } from "@/lib/concierge/bubbles";
 import { leakInText } from "@/lib/crm/concierge-guard";
+import { answerStayQuestion } from "@/lib/crm/concierge-trip-facts";
+import { withConciergeSignature } from "@/lib/crm/whatsapp";
 
 export type Phase2Result = {
   turn: ConciergeTurn;
@@ -137,17 +139,38 @@ export async function planPhase2(input: {
         };
       }
     }
-    turn = engineTurn
-      ? engineTurn
-      : await planConciergeConversation({
-          message: input.message,
-          dossier: input.dossier,
-          history,
-          generate: input.generate,
-          knowledge: facts,
-          now,
-          pending: input.pending,
-        });
+    const fact = engineTurn ? null : answerStayQuestion(input.message, input.dossier, now);
+    if (engineTurn) {
+      turn = engineTurn;
+    } else if (fact) {
+      const packed = packBubbles({
+        text: fact,
+        opening: conciergeOpening(history, now),
+        firstName: input.dossier.firstName,
+        lang,
+      });
+      const text = packed.join("\n\n") || withConciergeSignature(fact);
+      turn = {
+        handoff: null,
+        bookingId: input.dossier.stays.length === 1 ? input.dossier.stays[0].id : null,
+        text,
+        messages: packed.length ? packed : [text],
+        cover: null,
+        optOut: false,
+        access: false,
+        tools: ["faits_dossier"],
+      };
+    } else {
+      turn = await planConciergeConversation({
+        message: input.message,
+        dossier: input.dossier,
+        history,
+        generate: input.generate,
+        knowledge: facts,
+        now,
+        pending: input.pending,
+      });
+    }
     if (turn.handoff === "quote" && !isServiceQuote(input.message) && !contestsOffTopic(input.message)) {
       const step = await advanceJourney({
         phone: input.phone,
