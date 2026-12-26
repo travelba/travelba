@@ -65,6 +65,7 @@ import { pieceStayTarget } from "./whatsapp-piece-link";
 import { companionSafeText } from "./travel-whatsapp-audience";
 import type { AgentAction, AgentContext } from "./concierge-agent";
 import { heldStaysFromRaw } from "./concierge-travel-ask";
+import { packFlightWishes, unpackFlightWishes } from "./concierge-flight-pick";
 
 export type WhatsappMessageInsert = {
   customer_id: string | null;
@@ -1669,6 +1670,7 @@ export function createWhatsappSupabaseStore(admin: SupabaseClient): WhatsappStor
         .eq("phone", phone)
         .maybeSingle();
       if (error || !data) return null;
+      const packed = unpackFlightWishes(data.wishes);
       return {
         phone,
         destination: data.destination,
@@ -1676,8 +1678,10 @@ export function createWhatsappSupabaseStore(admin: SupabaseClient): WhatsappStor
         end: data.end_on,
         travellers: data.travellers,
         budget: data.budget,
-        wishes: data.wishes,
+        wishes: packed.wishes,
         stage: data.stage,
+        origin: packed.origin,
+        flightPick: packed.flightPick,
       };
     },
     async saveBrief(brief, customerId) {
@@ -1689,7 +1693,7 @@ export function createWhatsappSupabaseStore(admin: SupabaseClient): WhatsappStor
         end_on: brief.end,
         travellers: brief.travellers,
         budget: brief.budget,
-        wishes: brief.wishes,
+        wishes: packFlightWishes(brief),
         stage: brief.stage,
         updated_at: new Date().toISOString(),
       });

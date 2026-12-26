@@ -129,7 +129,7 @@ test("sans dossier Montpellier, le fil ne boucle plus et les dates passent", asy
   assert.match(replies[4], /Montpellier/);
   assert.match(replies[4], /28 mars 2027/);
   assert.match(replies[4], /30 mars 2027/);
-  assert.match(replies[4], /Rien n’est réservé/);
+  assert.match(replies[4], /équipe vérifie les meilleures disponibilités|Rien n’est réservé/);
   assert.equal(turns[4].proposal?.kind, "commercial");
   assert.equal(turns[4].proposal?.payload?.paiement, false);
   assert.equal(turns[4].brief?.start, "2027-03-28");

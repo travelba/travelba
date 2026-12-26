@@ -5,6 +5,23 @@ import { withConciergeSignature } from "./whatsapp";
 import type { ConciergeDossier, ConciergeStay, ConciergeTurn, ReplyLang } from "./whatsapp-concierge";
 import { messageLanguage } from "./whatsapp-concierge";
 import type { ConciergeHistoryTurn } from "./whatsapp-conversation";
+import {
+  cabinFromMessage,
+  searchConciergeFlights,
+  type FlightSearchFn,
+} from "./concierge-flight-search";
+import {
+  asksOtherFlights,
+  chosenTripText,
+  fallbackFlightText,
+  flightCommercialProposal,
+  matchFlightChoice,
+  outboundOfferText,
+  preferFromMessage,
+  returnOfferText,
+  unpackFlightWishes,
+  type FlightPickState,
+} from "./concierge-flight-pick";
 
 export type HeldStay = {
   id: string;
@@ -574,7 +591,305 @@ function avoidRepeat(reply: string, previous: string, fallback: string) {
   return reply;
 }
 
-export function planTravelAsk(input: {
+function passengerHint(message: string, brief: TripBrief) {
+  if (brief.travellers && brief.travellers > 0) return brief.travellers;
+  const text = fold(message);
+  if (/\b(epouse|épouse|femme|mari|conjoint)\b/.test(text)) return 2;
+  const numbered = text.match(/(\d{1,2})\s*(voyageurs|personnes|adultes|passagers)/);
+  if (numbered) return Math.max(1, Number(numbered[1]));
+  return 1;
+}
+
+async function shopFlights(input: {
+  brief: TripBrief;
+  message: string;
+  origin: string;
+  destination: string;
+  start: string;
+  end: string | null;
+  bookingId: string | null;
+  lang: ReplyLang;
+  previous: string;
+  searchFlights?: FlightSearchFn;
+  flightEnv?: Record<string, string | undefined>;
+}): Promise<{ turn: ConciergeTurn; brief: TripBrief; proposal: ProposalDraft | null }> {
+  const lang = input.lang === "en" ? "en" : "fr";
+  const roundTrip = Boolean(input.end && input.end !== input.start);
+  const passengers = passengerHint(input.message, input.brief);
+  const cabin = cabinFromMessage(input.message);
+  const stored = input.brief.flightPick;
+  const datesChanged =
+    Boolean(stored) && (stored!.outboundDate !== input.start || (stored!.returnDate || null) !== (roundTrip ? input.end : null));
+  const routeChanged =
+    Boolean(stored) && (fold(stored!.origin) !== fold(input.origin) || fold(stored!.destination) !== fold(input.destination));
+  let pick: FlightPickState =
+    stored && !datesChanged && !routeChanged
+      ? { ...stored }
+      : {
+          step: "outbound",
+          roundTrip,
+          origin: input.origin,
+          destination: input.destination,
+          outboundDate: input.start,
+          returnDate: roundTrip ? input.end : null,
+          outbound: [],
+          inbound: [],
+          chosenOutbound: null,
+          chosenReturn: null,
+          passengers,
+          cabin,
+          fallback: false,
+        };
+
+  const search = (query: Parameters<typeof searchConciergeFlights>[0]) =>
+    searchConciergeFlights(query, { search: input.searchFlights, env: input.flightEnv });
+
+  const finish = (text: string, proposal: ProposalDraft | null, next: FlightPickState) => {
+    const brief: TripBrief = {
+      ...input.brief,
+      origin: input.origin,
+      destination: input.destination,
+      start: input.start,
+      end: input.end,
+      travellers: passengers,
+      flightPick: next,
+      stage: next.step === "done" || next.fallback ? "ready" : "ready",
+    };
+    return { turn: signedTurn(avoidRepeat(text, input.previous, text), input.bookingId, "quote"), brief, proposal };
+  };
+
+  const fallback = () => {
+    pick = { ...pick, fallback: true, step: "done" };
+    return finish(
+      fallbackFlightText({
+        origin: input.origin,
+        destination: input.destination,
+        start: input.start,
+        end: roundTrip ? input.end : null,
+        lang,
+      }),
+      flightCommercialProposal({
+        origin: input.origin,
+        destination: input.destination,
+        start: input.start,
+        end: roundTrip ? input.end : null,
+        outbound: pick.chosenOutbound,
+        inbound: pick.chosenReturn,
+        passengers,
+        bookingId: input.bookingId,
+        fallback: true,
+      }),
+      pick
+    );
+  };
+
+  if (pick.step === "done" && pick.chosenOutbound && (!roundTrip || pick.chosenReturn) && !asksOtherFlights(input.message) && !parseNaturalDates(input.message)) {
+    return finish(
+      chosenTripText({
+        origin: input.origin,
+        destination: input.destination,
+        outboundDate: input.start,
+        returnDate: pick.returnDate,
+        outbound: pick.chosenOutbound,
+        inbound: pick.chosenReturn,
+        lang,
+      }),
+      null,
+      pick
+    );
+  }
+
+  if (pick.step === "outbound" && pick.outbound.length && !asksOtherFlights(input.message)) {
+    const choice = matchFlightChoice(input.message, pick.outbound);
+    if (choice === "ambiguous") {
+      return finish(
+        lang === "en"
+          ? "Several outbound flights match. Please reply with the option number."
+          : "Plusieurs vols aller correspondent. Indiquez le numéro de l’option.",
+        null,
+        pick
+      );
+    }
+    if (choice) {
+      pick = { ...pick, chosenOutbound: choice };
+      if (!roundTrip) {
+        pick = { ...pick, step: "done" };
+        return finish(
+          chosenTripText({
+            origin: input.origin,
+            destination: input.destination,
+            outboundDate: input.start,
+            returnDate: null,
+            outbound: choice,
+            inbound: null,
+            lang,
+          }),
+          flightCommercialProposal({
+            origin: input.origin,
+            destination: input.destination,
+            start: input.start,
+            end: null,
+            outbound: choice,
+            inbound: null,
+            passengers,
+            bookingId: input.bookingId,
+            fallback: false,
+          }),
+          pick
+        );
+      }
+      const found = await search({
+        origin: input.destination,
+        destination: input.origin,
+        date: input.end || input.start,
+        adults: passengers,
+        cabin,
+      });
+      if (!found.ok || !found.flights.length) return fallback();
+      pick = { ...pick, inbound: found.flights, step: "return" };
+      return finish(
+        returnOfferText({
+          origin: input.origin,
+          destination: input.destination,
+          date: input.end || input.start,
+          chosen: choice,
+          flights: found.flights,
+          lang,
+        }),
+        null,
+        pick
+      );
+    }
+    if (!parseNaturalDates(input.message) && !asksOtherFlights(input.message)) {
+      return finish(
+        outboundOfferText({
+          origin: input.origin,
+          destination: input.destination,
+          date: input.start,
+          flights: pick.outbound,
+          lang,
+        }),
+        null,
+        pick
+      );
+    }
+  }
+
+  if (pick.step === "return" && pick.inbound.length && pick.chosenOutbound && !asksOtherFlights(input.message)) {
+    const choice = matchFlightChoice(input.message, pick.inbound);
+    if (choice === "ambiguous") {
+      return finish(
+        lang === "en"
+          ? "Several return flights match. Please reply with the option number."
+          : "Plusieurs vols retour correspondent. Indiquez le numéro de l’option.",
+        null,
+        pick
+      );
+    }
+    if (choice && pick.chosenOutbound) {
+      const outbound = pick.chosenOutbound;
+      pick = { ...pick, chosenReturn: choice, step: "done" };
+      return finish(
+        chosenTripText({
+          origin: input.origin,
+          destination: input.destination,
+          outboundDate: input.start,
+          returnDate: pick.returnDate,
+          outbound,
+          inbound: choice,
+          lang,
+        }),
+        flightCommercialProposal({
+          origin: input.origin,
+          destination: input.destination,
+          start: input.start,
+          end: pick.returnDate,
+          outbound,
+          inbound: choice,
+          passengers,
+          bookingId: input.bookingId,
+          fallback: false,
+        }),
+        pick
+      );
+    }
+    if (!parseNaturalDates(input.message) && !asksOtherFlights(input.message) && pick.chosenOutbound) {
+      return finish(
+        returnOfferText({
+          origin: input.origin,
+          destination: input.destination,
+          date: input.end || input.start,
+          chosen: pick.chosenOutbound,
+          flights: pick.inbound,
+          lang,
+        }),
+        null,
+        pick
+      );
+    }
+  }
+
+  const prefer = preferFromMessage(input.message) || (asksOtherFlights(input.message) ? "evening" : null);
+  if (pick.step === "return" && pick.chosenOutbound) {
+    const found = await search({
+      origin: input.destination,
+      destination: input.origin,
+      date: input.end || input.start,
+      adults: passengers,
+      cabin,
+      prefer,
+      excludeIds: asksOtherFlights(input.message) ? pick.inbound.map((row) => row.id) : [],
+    });
+    if (!found.ok || !found.flights.length) return fallback();
+    pick = { ...pick, inbound: found.flights, step: "return" };
+    if (!pick.chosenOutbound) return fallback();
+    return finish(
+      returnOfferText({
+        origin: input.origin,
+        destination: input.destination,
+        date: input.end || input.start,
+        chosen: pick.chosenOutbound,
+        flights: found.flights,
+        lang,
+      }),
+      null,
+      pick
+    );
+  }
+
+  const found = await search({
+    origin: input.origin,
+    destination: input.destination,
+    date: input.start,
+    adults: passengers,
+    cabin,
+    prefer,
+    excludeIds: asksOtherFlights(input.message) ? pick.outbound.map((row) => row.id) : [],
+  });
+  if (!found.ok || !found.flights.length) return fallback();
+  pick = {
+    ...pick,
+    outbound: found.flights,
+    inbound: [],
+    chosenOutbound: null,
+    chosenReturn: null,
+    step: "outbound",
+    fallback: false,
+  };
+  return finish(
+    outboundOfferText({
+      origin: input.origin,
+      destination: input.destination,
+      date: input.start,
+      flights: found.flights,
+      lang,
+    }),
+    null,
+    pick
+  );
+}
+
+export async function planTravelAsk(input: {
   phone: string;
   message: string;
   dossier: ConciergeDossier;
@@ -582,18 +897,32 @@ export function planTravelAsk(input: {
   brief?: TripBrief | null;
   heldStays?: HeldStay[];
   now?: Date;
-}): { turn: ConciergeTurn; brief: TripBrief; proposal: ProposalDraft | null } | null {
+  searchFlights?: FlightSearchFn;
+  flightEnv?: Record<string, string | undefined>;
+}): Promise<{ turn: ConciergeTurn; brief: TripBrief; proposal: ProposalDraft | null } | null> {
   const history = input.history || [];
   const now = input.now || new Date();
-  const briefOpen = Boolean(input.brief && input.brief.stage !== "ready");
+  const unpacked = unpackFlightWishes(input.brief?.wishes);
+  const briefIn: TripBrief | null = input.brief
+    ? {
+        ...input.brief,
+        origin: input.brief.origin || unpacked.origin,
+        flightPick: input.brief.flightPick || unpacked.flightPick,
+        wishes: unpacked.flightPick ? unpacked.wishes : input.brief.wishes,
+      }
+    : null;
+  const picking = Boolean(briefIn?.flightPick && briefIn.flightPick.step !== "done");
+  const briefOpen = Boolean(briefIn && briefIn.stage !== "ready");
   const relevant =
+    picking ||
     asksNewTravelService(input.message) ||
     asksReservationLookup(input.message) ||
-    ((briefOpen || Boolean(input.brief)) &&
+    ((briefOpen || Boolean(briefIn)) &&
       !asksExistingFlightFact(input.message) &&
       (Boolean(parseNaturalDates(input.message, now)) ||
         asksReservationLookup(input.message) ||
         extractPlaces(input.message).length > 0 ||
+        asksOtherFlights(input.message) ||
         /\b(depart|retour|dates?|reservation|vol|hotel|train|voiture)\b/.test(fold(input.message))));
   if (!relevant) return null;
   if (asksExistingFlightFact(input.message)) return null;
@@ -601,7 +930,7 @@ export function planTravelAsk(input: {
   const lang: ReplyLang = messageLanguage(input.message);
   const corpus = conversationCorpus(input.message, history);
   const brief: TripBrief = {
-    ...(input.brief || {
+    ...(briefIn || {
       phone: input.phone,
       destination: null,
       start: null,
@@ -619,8 +948,13 @@ export function planTravelAsk(input: {
     storedDest && storedDest.split(/\s+/).length <= 3 && !/\b(je|pars|reservation|dates)\b/i.test(storedDest)
       ? storedDest
       : null;
-  const destination = routeNow.destination || keptDest || routeAll.destination;
-  const origin = routeNow.origin || routeAll.origin;
+  const pickingNow = Boolean(brief.flightPick && brief.flightPick.step !== "done");
+  const destination = pickingNow
+    ? brief.flightPick?.destination || keptDest || routeAll.destination
+    : routeNow.destination || keptDest || routeAll.destination;
+  const origin = pickingNow
+    ? brief.flightPick?.origin || brief.origin || routeAll.origin
+    : routeNow.origin || brief.origin || brief.flightPick?.origin || routeAll.origin;
   const placesNow = routeNow.places;
 
   let dates: TravelDates | null = brief.start
@@ -644,6 +978,7 @@ export function planTravelAsk(input: {
   }
 
   brief.destination = destination;
+  brief.origin = origin;
   brief.start = dates?.start || null;
   brief.end = dates?.end || null;
   brief.wishes = dates?.monthOnly ? "month" : dates?.start && dates.end && !dates.monthOnly ? null : brief.wishes;
@@ -749,7 +1084,42 @@ export function planTravelAsk(input: {
   }
 
   const start = dates.start;
-  const end = dates.end || dates.start;
+  const end = dates.end;
+  if (kind === "flight" && origin && destination && fold(origin) !== fold(destination) && !lookup) {
+    return shopFlights({
+      brief,
+      message: input.message,
+      origin,
+      destination,
+      start,
+      end,
+      bookingId: matched?.stay.id || null,
+      lang,
+      previous,
+      searchFlights: input.searchFlights,
+      flightEnv: input.flightEnv,
+    });
+  }
+  if (kind === "flight" && destination && !origin && !lookup) {
+    const when =
+      dates?.start && dates.end && dates.end !== dates.start
+        ? lang === "en"
+          ? `, ${spokenDay(dates.start)} to ${spokenDay(dates.end)}`
+          : `, du ${spokenDay(dates.start)} au ${spokenDay(dates.end)}`
+        : dates?.start
+          ? `, ${spokenDay(dates.start)}`
+          : "";
+    const text = avoidRepeat(
+      lang === "en"
+        ? `${destination}${when}. Which city are you departing from?`
+        : `${destination}${when}. De quelle ville partez-vous ?`,
+      previous,
+      lang === "en" ? "I still need the departure city." : "Il me manque encore la ville de départ."
+    );
+    brief.stage = "dates";
+    return { turn: signedTurn(text, null, "quote"), brief, proposal: null };
+  }
+  const tripEnd = end || start;
   const route = origin && destination && fold(origin) !== fold(destination) ? `${origin} → ${destination}` : destination;
   const stayBit = matched
     ? lang === "en"
@@ -762,11 +1132,11 @@ export function planTravelAsk(input: {
       : "";
   const text =
     lang === "en"
-      ? `${route}, ${spokenDay(start)} to ${spokenDay(end)}. I am passing this request to the agency. Nothing is booked.${stayBit}`
-      : `${route}, du ${spokenDay(start)} au ${spokenDay(end)}. Je transmets cette demande à l’agence. Rien n’est réservé.${stayBit}`;
+      ? `${route}, ${spokenDay(start)} to ${spokenDay(tripEnd)}. I am passing this request to the agency. Nothing is booked.${stayBit}`
+      : `${route}, du ${spokenDay(start)} au ${spokenDay(tripEnd)}. Je transmets cette demande à l’agence. Rien n’est réservé.${stayBit}`;
   brief.stage = "ready";
   brief.start = start;
-  brief.end = end;
+  brief.end = tripEnd;
   return {
     turn: signedTurn(text, matched?.stay.id || null, "quote"),
     brief,
@@ -775,7 +1145,7 @@ export function planTravelAsk(input: {
       origin,
       destination,
       start,
-      end,
+      end: tripEnd,
       bookingId: matched?.stay.id || null,
       message: corpus.slice(0, 280),
     }),

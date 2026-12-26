@@ -28,6 +28,8 @@ export type TripBrief = {
   budget: string | null;
   wishes: string | null;
   stage: BriefStage;
+  origin?: string | null;
+  flightPick?: import("./concierge-flight-pick").FlightPickState | null;
 };
 
 export type QuoteLine = {
