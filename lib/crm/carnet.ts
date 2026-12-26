@@ -15,6 +15,7 @@ import { stayDestinationLine } from "./stay-phrase";
 import { accueilVipTimelineDays, placeAccueilVipBesideFlights, withLiveAccueilVip } from "./accueil-vip";
 import { statedTicketCount } from "./item-match";
 import { coversSharedFlight, dedupeSharedTickets } from "./ticket-share";
+import { detailAlias } from "./card-fields";
 
 export function detailStr(item: CrmBookingItem, key: string) {
   const value = item.details?.[key];
@@ -313,8 +314,8 @@ function dayMonthFr(iso: string) {
 }
 
 export function carDetailPlace(item: Pick<CrmBookingItem, "details">) {
-  const pickup = detailStr(item as CrmBookingItem, "pickup");
-  const dropoff = detailStr(item as CrmBookingItem, "dropoff");
+  const pickup = detailAlias(item.details, ["pickup", "prise_en_charge", "lieu_prise", "lieu_prise_en_charge"]);
+  const dropoff = detailAlias(item.details, ["dropoff", "restitution", "lieu_restitution", "lieu_retour"]);
   if (pickup && dropoff && foldPlace(pickup) === foldPlace(dropoff)) return pickup;
   return [pickup, dropoff].filter(Boolean).join(" → ");
 }
@@ -334,8 +335,8 @@ export function carClosedFace(item: CrmBookingItem, day: string | null | undefin
   const label = visibleServiceCopy(BOOKING_ITEM_LABELS.car);
   const startClock = itemClock(item.start_at);
   const endClock = itemClock(item.end_at);
-  const pickup = detailStr(item, "pickup");
-  const dropoff = detailStr(item, "dropoff");
+  const pickup = detailAlias(item.details, ["pickup", "prise_en_charge", "lieu_prise", "lieu_prise_en_charge"]);
+  const dropoff = detailAlias(item.details, ["dropoff", "restitution", "lieu_restitution", "lieu_retour"]);
   const samePlace = Boolean(pickup && dropoff && foldPlace(pickup) === foldPlace(dropoff));
   const subtitle =
     role === "during"

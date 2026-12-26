@@ -79,6 +79,7 @@ describe("lecture de l’itinéraire", () => {
               vehicle: "PEUGEOT 3008 AUTOMATICO ou similaire",
               pickup: "Palma de Majorque (PMI)",
               dropoff: "Palma de Majorque (PMI)",
+              pickup_note: "Comptoir de l’agence et voiture dans le terminal",
             },
           }),
           item({
@@ -118,6 +119,8 @@ describe("lecture de l’itinéraire", () => {
     assert.equal(html.split("Petit déjeuner inclus").length - 1 >= 2, true);
     assert.equal(html.includes("09h30 → 09h30"), false);
     assert.equal(html.includes("Expedia"), false);
+    assert.match(html, /Comptoir de l’agence et voiture dans le terminal/);
+    assert.match(html, /Restitution : Palma de Majorque \(PMI\)/);
     const back = html.slice(html.lastIndexOf("dimanche 27 décembre"));
     const carAt = back.indexOf("restitution 09h30");
     const flightAt = back.indexOf("Palma → Paris");

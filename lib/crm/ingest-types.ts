@@ -8,6 +8,7 @@ import { parseMoney } from "./money";
 import { shownClientNote } from "./public-booking";
 import { stayCurrency } from "./stay-currency";
 import { normalizeHotelBreakfastDetails } from "./hotel-breakfast";
+import { normalizeCardDetails } from "./card-fields";
 import { INGEST_ITEM_KINDS, type BookingStatus } from "./types";
 import type { PickableCustomer } from "./customer-search";
 
@@ -547,9 +548,23 @@ export function normalizeHotelExtractItem(
     hotelName || (title && title.toLowerCase() !== city.toLowerCase() ? title : "");
   if (name) {
     if (!hotelName) details.hotel_name = name;
-    return { ...item, title: name, details: normalizeHotelBreakfastDetails(details) };
+    return {
+      ...item,
+      title: name,
+      details: normalizeCardDetails("hotel", normalizeHotelBreakfastDetails(details), {
+        confirmation_ref: item.confirmation_ref,
+        supplier: item.supplier,
+      }),
+    };
   }
-  return { ...item, title: title || city || "Hôtel", details: normalizeHotelBreakfastDetails(details) };
+  return {
+    ...item,
+    title: title || city || "Hôtel",
+    details: normalizeCardDetails("hotel", normalizeHotelBreakfastDetails(details), {
+      confirmation_ref: item.confirmation_ref,
+      supplier: item.supplier,
+    }),
+  };
 }
 
 function keepDocumentPrice(
@@ -575,15 +590,21 @@ function keepDocumentPrice(
 export function sanitizeExtractedPrices(extract: BookingExtract): BookingExtract {
   const fallbackTotal = asPositiveMoney(extract.total_amount);
   const rawItems = extract.items || [];
-  const items = rawItems.map((item, index) =>
-    normalizeHotelExtractItem(
-      keepDocumentPrice(
-        item,
-        extract.currency,
-        rawItems.length === 1 && index === 0 ? fallbackTotal : null
-      )
-    )
-  );
+  const items = rawItems.map((item, index) => {
+    const priced = keepDocumentPrice(
+      item,
+      extract.currency,
+      rawItems.length === 1 && index === 0 ? fallbackTotal : null
+    );
+    const hotel = normalizeHotelExtractItem(priced);
+    return {
+      ...hotel,
+      details: normalizeCardDetails(hotel.kind, (hotel.details || {}) as Record<string, unknown>, {
+        confirmation_ref: hotel.confirmation_ref,
+        supplier: hotel.supplier,
+      }),
+    };
+  });
   const merged = collapseSharedTicketPrice(mergeExtractItems(items));
   const priced: BookingExtract = {
     ...extract,
