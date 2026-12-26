@@ -36,7 +36,7 @@ export type FlightLookup = (input: { ident: string; date: string | null }) => Pr
 
 export function classifyAgentAction(message: string): AgentActionKind | null {
   const text = foldGuard(message);
-  if (/passeport|passport|\bcni\b|carte d'identit|facture|iban|rib/.test(text) && /renvoy|envoy|send/.test(text)) {
+  if (/passeport|passport|\bcni\b|carte d'identit|facture fournisseur|iban|rib/.test(text) && /renvoy|envoy|send/.test(text)) {
     return "resend_ticket";
   }
   if (/carte d'embarquement|boarding pass/.test(text) && /renvoy|envoy|send|recevoir|avoir/.test(text)) return "resend_boarding";
@@ -58,7 +58,9 @@ export function classifyAgentAction(message: string): AgentActionKind | null {
 }
 
 export function sensitiveResendAsked(message: string) {
-  return /passeport|passport|\bcni\b|carte d'identit|facture|iban|rib|prix net|commission/.test(foldGuard(message));
+  const text = foldGuard(message);
+  if (/passeport|passport|\bcni\b|carte d'identit|iban|rib|prix net|commission|facture fournisseur/.test(text)) return true;
+  return false;
 }
 
 export function pickResendDocuments(kind: "ticket" | "boarding", documents: AgentDocument[], bookingId: string | null) {

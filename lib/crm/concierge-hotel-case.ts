@@ -108,10 +108,10 @@ export function hotelClientAck(facts: string, kind: "hotel" | "transfer", lang: 
   const head = facts ? `${facts} ` : "";
   if (lang === "en") {
     const who = kind === "transfer" ? "the provider" : "the hotel";
-    return `${head}I am contacting ${who} immediately.`.replace(/\s+/g, " ").trim();
+    return `${head}I can prepare this request for ${who}. Nothing is sent until the agency confirms.`.replace(/\s+/g, " ").trim();
   }
-  const who = kind === "transfer" ? "du prestataire" : "de l’hôtel";
-  return `${head}Je me rapproche immédiatement ${who}.`.replace(/\s+/g, " ").trim();
+  const who = kind === "transfer" ? "le prestataire" : "l’hôtel";
+  return `${head}Je peux préparer cette demande auprès de ${who}. Rien n’est envoyé sans la validation de l’agence.`.replace(/\s+/g, " ").trim();
 }
 
 export function hotelMailMaySend(status: string) {

@@ -142,7 +142,8 @@ test("inbound : enquête PDF, brouillon hôtel, aucun e-mail, audit", async () =
 
   sent.length = 0;
   await inbound("Ils m’ont donné une chambre plus petite que prévu", "SM-HOTEL");
-  assert.match(sent.join("\n"), /rapproche immédiatement/);
+  assert.match(sent.join("\n"), /préparer cette demande auprès de l’hôtel/);
+  assert.match(sent.join("\n"), /Rien n’est envoyé/);
   assert.equal(writes.some((row) => row.table === "crm_concierge_proposals" && row.row?.kind === "hotel_mail"), true);
   assert.equal(writes.some((row) => row.table === "crm_concierge_cases"), true);
   assert.equal(writes.some((row) => row.table === "hotel_mail_sent"), false);

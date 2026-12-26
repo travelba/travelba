@@ -163,6 +163,10 @@ export type ConciergeItem = {
   /** Loueur ou prestataire connu du client. Jamais un grossiste. */
   vendor: string;
   reference: string;
+  /** Heure d’arrivée à l’hôtel, seulement si le dossier la donne. */
+  hotelCheckIn?: string;
+  /** Heure de départ de l’hôtel, seulement si le dossier la donne. */
+  hotelCheckOut?: string;
 };
 
 export type ConciergePending = {
@@ -436,9 +440,45 @@ function publishedCover(booking: RawBooking): ConciergeCover | null {
   return { kind: "catalog", photoId: photo };
 }
 
+/** VYVY8033 et LHLH769 : le code compagnie collé deux fois redevient VY8033, LH769. */
+export function undoubleFlightNumber(value: string) {
+  const raw = value.replace(/\s+/g, "").toUpperCase();
+  const doubled = /^([A-Z][A-Z0-9])\1(\d{1,4}[A-Z]?)$/.exec(raw);
+  return doubled ? `${doubled[1]}${doubled[2]}` : raw;
+}
+
+function hotelClock(value: string) {
+  const match = /^(\d{1,2})[:hH](\d{2})$/.exec(value.trim());
+  if (!match) return "";
+  return `${match[1].padStart(2, "0")}h${match[2]}`;
+}
+
+function itemDedupeKey(item: ConciergeItem) {
+  if (item.kind === "flight" || item.flightNumber) {
+    return `flight|${item.flightNumber}|${item.date || ""}|${item.fromCode}|${item.toCode}|${item.clock}`;
+  }
+  if (item.kind === "hotel") {
+    const name = fold(item.lines[0] || item.label).replace(/[^a-z0-9]+/g, "");
+    return `hotel|${name}|${item.date || ""}|${item.endDate || ""}`;
+  }
+  return "";
+}
+
+function dedupeStayItems(items: ConciergeItem[]) {
+  const seen = new Set<string>();
+  const kept: ConciergeItem[] = [];
+  for (const item of items) {
+    const key = itemDedupeKey(item);
+    if (key && seen.has(key)) continue;
+    if (key) seen.add(key);
+    kept.push(item);
+  }
+  return kept;
+}
+
 /** AF253, pas 253. Un numéro déjà préfixé (AF253, 7P123) n’est pas doublé. */
 function clientFlightNumber(card: CrmBookingItem) {
-  const raw = detailStr(card, "flight_number").replace(/\s+/g, "").toUpperCase();
+  const raw = undoubleFlightNumber(detailStr(card, "flight_number"));
   if (!raw) return "";
   if (/^[A-Z][A-Z0-9]\d/.test(raw) || /^[0-9][A-Z]\d/.test(raw)) return raw;
   const iata = inferAirlineIata({
@@ -547,6 +587,8 @@ function itemLines(item: RawItem, prices: boolean): ConciergeItem {
     gate,
     vendor,
     reference,
+    hotelCheckIn: item.kind === "hotel" ? hotelClock(detailStr(card, "check_in_time")) : "",
+    hotelCheckOut: item.kind === "hotel" ? hotelClock(detailStr(card, "check_out_time")) : "",
   };
 }
 
@@ -669,7 +711,7 @@ export function buildConciergeDossier(input: {
       endDate: booking.end_date,
       items: rawItems,
     });
-    const items = (itemsByBooking.get(booking.id) || []).map((item) => itemLines(item, prices));
+    const items = dedupeStayItems((itemsByBooking.get(booking.id) || []).map((item) => itemLines(item, prices)));
     return {
       id: booking.id,
       reference: booking.reference,
@@ -1758,7 +1800,13 @@ function allFlights(dossier: ConciergeDossier) {
   const rows: { stay: ConciergeStay; item: ConciergeItem }[] = [];
   for (const stay of dossier.stays) {
     for (const item of stay.items) {
-      if (item.kind === "flight" || item.flightNumber) rows.push({ stay, item });
+      if (item.kind === "flight" || item.flightNumber) {
+        const key = `${stay.id}|${item.flightNumber}|${item.date || ""}|${item.fromCode}|${item.toCode}|${item.clock}`;
+        if (rows.some((row) => `${row.stay.id}|${row.item.flightNumber}|${row.item.date || ""}|${row.item.fromCode}|${row.item.toCode}|${row.item.clock}` === key)) {
+          continue;
+        }
+        rows.push({ stay, item });
+      }
     }
   }
   return rows.sort((a, b) => (a.item.date || "").localeCompare(b.item.date || ""));
