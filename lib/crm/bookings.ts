@@ -92,6 +92,7 @@ const BOOKING_META_KEYS = [
   "currency",
   "notes_client",
   "notes_internal",
+  "practical_info",
   "customer_id",
   "billing_customer_id",
   "billing_company_id",
@@ -155,6 +156,11 @@ export function bookingMetaPatch(body: Record<string, unknown>) {
     }
     if (key === "notes_client") {
       patch[key] = shownClientNote(body[key]);
+      continue;
+    }
+    if (key === "practical_info") {
+      const value = String(body[key] ?? "").trim();
+      patch[key] = value && !/^(null|undefined)$/i.test(value) ? value.slice(0, 4000) : null;
       continue;
     }
     if (key === "start_date" || key === "end_date") {

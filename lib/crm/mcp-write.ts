@@ -191,6 +191,7 @@ export function prepareBookingUpdate(input: Record<string, unknown>) {
   const target = prepareCarnetTarget(input);
   const body: Record<string, unknown> = {};
   if ("notes_client" in input) body.notes_client = text(input.notes_client, "Notes client", 5000);
+  if ("infos_pratiques" in input) body.practical_info = text(input.infos_pratiques, "Infos pratiques", 4000);
   if ("notes_internes" in input) body.notes_internal = text(input.notes_internes, "Notes internes", 5000);
   if ("date_depart" in input) {
     const raw = text(input.date_depart ?? "", "Date de départ", 40);

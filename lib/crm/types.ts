@@ -323,6 +323,8 @@ export type CrmBooking = {
   cover_credit: string | null;
   notes_client: string | null;
   notes_internal: string | null;
+  /** Infos pratiques sur place, visibles au client. Absent avant la migration. */
+  practical_info?: string | null;
   visible_to_client: boolean;
   /** False : le carnet est ouvert, les prix du séjour restent masqués. */
   prices_visible?: boolean;

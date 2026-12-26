@@ -20,6 +20,7 @@ export const PUBLIC_BOOKING_KEYS = [
   "cover_image_path",
   "cover_credit",
   "notes_client",
+  "practical_info",
   "prices_visible",
   "visible_to_client",
   "offer_chauffeur",
@@ -48,7 +49,10 @@ export function toPublicBooking(booking: CrmBooking): PublicBooking {
   const out: Partial<Record<PublicBookingKey, unknown>> = {};
   for (const key of PUBLIC_BOOKING_KEYS) {
     if (!(key in booking)) continue;
-    out[key] = key === "notes_client" ? shownClientNote(booking[key]) : booking[key];
+    out[key] =
+      key === "notes_client" || key === "practical_info"
+        ? shownClientNote(booking[key])
+        : booking[key];
   }
   return out as PublicBooking;
 }
