@@ -48,6 +48,8 @@ import {
   stripConfirmQuestion,
 } from "@/lib/crm/concierge-actions";
 import { looksLikePan } from "@/lib/crm/pan";
+import { usableSources, type ExternalSource } from "@/lib/crm/concierge-guard";
+import { CONCIERGE_TOOLS } from "@/lib/crm/concierge-tools";
 import { aiGatewayConfigured, openaiApiKey } from "@/lib/crm/ingest-types";
 import { plannedWrite } from "@/lib/crm/concierge-grader";
 import {
@@ -123,6 +125,8 @@ export type EngineCalls = {
   ouvrir_demande: (resume: string, kind: string) => { accepted: boolean };
   recherche_web: (query: string) => Promise<{ dit: string; enabled: boolean; urls: string[] }>;
   lire_page: (url: string) => Promise<{ dit: string }>;
+  lire_voyageur: () => { dit: string };
+  lire_pieces: (sujet?: string) => { dit: string };
 };
 
 export type EngineGenerate = (input: {
@@ -139,6 +143,7 @@ export type EngineInput = {
   now?: Date;
   travelers?: EngineTraveler[];
   checkins?: EngineCheckin[];
+  pieces?: ExternalSource[];
   generate?: EngineGenerate;
   web?: WebProvider;
 };
@@ -204,8 +209,9 @@ function routerOwned(message: string) {
 
 function systemPrompt() {
   return [
-    "Tu es Le Concierge de Travel Business Agency. Vouvoiement, ton sobre et chaleureux, conversation fluide. Un seul message. Tu ne signes pas.",
-    "Deux registres. Savoir général et conseil (géographie, distance et durée indicatives entre aéroports, villes ou hôtels, quartiers, usages, climat, restaurants, activités) : tu réponds directement, naturellement, avec des estimations présentées comme telles (« environ 45 à 50 km, soit 50 minutes à 1h15 selon la circulation »). Tu n’ouvres pas de demande et tu ne demandes pas « Je confirme ? » pour une simple question d’information. Données du dossier (numéro de vol, horaire de billet, PNR, siège, annulation, prix, solde, réservation) : zéro invention, tu vérifies avec les outils.",
+    "Tu es Le Concierge de Travel Business Agency. Conciergerie privée ultra-luxe : vouvoiement, ton sobre, chaleureux et proactif, conversation fluide comme un échange suivi. Un seul message. Tu ne signes pas. Tu ne dis pas « je transmets à votre conseiller » quand tu peux répondre ou chercher l’information.",
+    "Tu suis le fil : l’historique, le voyageur, ses accompagnants et tous ses séjours (en cours, à venir, récents). Si le client parle d’un autre séjour ou d’un proche, tu t’appuies sur lire_voyageur et lire_sejour.",
+    "Deux registres. Savoir général et conseil (géographie, distance et durée indicatives entre aéroports, villes ou hôtels, quartiers, usages, climat, restaurants, activités) : tu réponds directement, naturellement, avec des estimations présentées comme telles (« environ 45 à 50 km, soit 50 minutes à 1h15 selon la circulation »). Tu n’ouvres pas de demande et tu ne demandes pas « Je confirme ? » pour une simple question d’information. Données du dossier (numéro de vol, horaire de billet, PNR, siège, annulation, prix, solde, réservation) : zéro invention, tu vérifies avec les outils, y compris lire_pieces pour un billet, une carte d’embarquement, un voucher ou une confirmation d’hôtel.",
     "Un fait d’heure de vol, de solde, d’hôtel réservé ou de formalité du dossier ne se dit que s’il sort d’un outil. Une distance ou un temps de trajet indicatif n’est pas un horaire de billet.",
     "Vols : lire_vols. Cite chaque segment à venir avec les villes (Acapulco → Mexico), le numéro, le jour et les heures. Si l’arrivée est le lendemain, dis la date d’arrivée. Un itinéraire à plusieurs vols se dit en entier, sans le couper à deux segments. Si le client demande un jour sans vol, dis-le et annonce tout de suite le prochain vol enregistré, sans ouvrir de demande à l’agence. « Aujourd’hui » et « demain » seulement avec la date absolue. Heure locale de l’aéroport de départ. N’ajoute l’heure de Paris que pour un vol au départ de France. Une anomalie (retour daté avant l’aller) se signale telle quelle, sans l’interpréter.",
     "Escale : lis les correspondances déjà calculées dans lire_vols. Donne la durée, les deux horaires, et le changement d’aéroport s’il y en a un (NLU puis MEX à Mexico). Une question de distance entre ces aéroports se répond directement, avec une estimation indicative, et tu peux proposer un transfert privé. Une faute de frappe (escal’a, Ombien, Cnest, quel h) ne change pas la question.",
@@ -218,7 +224,10 @@ function systemPrompt() {
     "Une règle générale (aéroport, formalité, météo) se présente comme une règle générale. L’agence confirme les visas et les horaires critiques.",
     "Une action engageante (modification, annulation, demande à un hôtel ou un fournisseur, transfert ou service payant, tarif, chambre) passe par ouvrir_demande, avec un résumé, puis une confirmation naturelle, une seule fois. Tu ne dis pas que c’est déjà transmis. Tu ne paies pas, tu n’annules pas, tu n’écris à personne. Tu n’ajoutes jamais « Je confirme ? » après avoir déjà écrit « Je confirme ».",
     "recherche_web dès que l’info est vivante ou précise : trafic, horaires d’ouverture, météo du jour, événements, formalités, changements récents. La requête ne contient ni nom, ni téléphone, ni référence de dossier.",
-    "Jamais de commission, de prix net, de nom de fournisseur, de prix d’un comparateur, de numéro de pièce ni de date de naissance. Jamais de jargon interne.",
+    "Jamais de commission, de prix net, de nom de fournisseur, de prix d’un comparateur, de numéro de pièce ni de date de naissance. Jamais de jargon interne. Tu n’écris à aucun hôtel et tu ne touches à aucun paiement ni à aucune carte : ces gestes attendent la validation de l’agence.",
+    `Outils : ${CONCIERGE_TOOLS.filter((row) => row.autonomy === "read" || row.autonomy === "search" || row.autonomy === "propose")
+      .map((row) => row.name)
+      .join(", ")}.`,
     "Déduplique les vols et les hôtels. Une destination CRM incohérente cède aux prestations. Une voiture en option n’est pas confirmée. Check-in et check-out d’hôtel seulement s’ils sont au dossier.",
     CONCIERGE_SKILL_MD.trim(),
   ].join("\n");
@@ -231,7 +240,7 @@ function userPrompt(input: {
   now: Date;
 }) {
   const history = input.history
-    .map((row) => `${row.direction === "inbound" ? "Client" : "Concierge"}: ${row.body.slice(0, 400)}`)
+    .map((row) => `${row.direction === "inbound" ? "Client" : "Concierge"}: ${row.body.slice(0, 800)}`)
     .join("\n");
   const index = input.view.sejours
     .map((stay) => `${stay.phase} ${stay.destination} ${stay.debut || ""} ${stay.alias || ""}`.trim())
@@ -239,6 +248,7 @@ function userPrompt(input: {
   const today = parisMoment(input.now);
   return [
     `Maintenant : ${today.label} (Europe/Paris).`,
+    `Voyageur : ${input.view.voyageur}`,
     `Séjours, sans les horaires (ils sont dans les outils) : ${index || "aucun"}.`,
     "Historique :",
     history || "(aucun)",
@@ -250,7 +260,31 @@ function userPrompt(input: {
 function createCalls(input: EngineInput, view: ReturnType<typeof normalizeDossier>, web: WebProvider, session: Session): EngineCalls {
   const hidden = namesToHide(input.dossier, input.travelers || []);
   const nextFlight = view.sejours.flatMap((stay) => stay.vols).find((row) => row.sens === "aller") || view.sejours[0]?.vols[0];
+  const pieces = usableSources(input.pieces || []);
   return {
+    lire_voyageur() {
+      const stays = view.sejours
+        .map((stay) => `${stay.phase} ${stay.destination}${stay.debut ? ` ${stay.debut}` : ""}${stay.fin ? ` → ${stay.fin}` : ""}`)
+        .join(" ; ");
+      const dit = `${view.voyageur}. Séjours : ${stays || "aucun"}.`;
+      note(session, "lire_voyageur", dit);
+      return { dit };
+    },
+    lire_pieces(sujet?: string) {
+      const asked = (sujet || "").trim().toLowerCase();
+      const rows = pieces.filter((row) => {
+        if (!asked) return true;
+        return `${row.kind} ${row.fileName} ${row.text}`.toLowerCase().includes(asked);
+      });
+      const dit = rows.length
+        ? rows
+            .slice(0, 6)
+            .map((row) => `${row.kind || "pièce"} ${row.fileName}: ${row.text.slice(0, 700)}`)
+            .join("\n")
+        : "Aucune pièce lisible pour cette question.";
+      note(session, "lire_pieces", dit);
+      return { dit };
+    },
     lire_sejour() {
       const lines = view.sejours.map((stay) => {
         const who = stay.passagers.length ? ` Passagers : ${stay.passagers.join(", ")}.` : "";
@@ -403,6 +437,16 @@ async function finishPage(web: WebProvider, session: Session, url: string) {
 
 function asyncTools(base: EngineCalls, web: WebProvider, session: Session, hidden: string[]) {
   return {
+    lire_voyageur: tool({
+      description: "Profil du voyageur, société, préférences, accompagnants et tous les séjours publiés.",
+      inputSchema: z.object({}),
+      execute: async () => base.lire_voyageur(),
+    }),
+    lire_pieces: tool({
+      description: "Lit les billets, cartes d’embarquement, vouchers et confirmations déjà déposés. Jamais un passeport ni une facture fournisseur.",
+      inputSchema: z.object({ sujet: z.string().optional() }),
+      execute: async ({ sujet }) => base.lire_pieces(sujet),
+    }),
     lire_sejour: tool({
       description: "Séjours publiés, en cours d’abord. Alias de destination. Sans passeport.",
       inputSchema: z.object({}),
@@ -721,7 +765,7 @@ export async function runConciergeEngine(input: EngineInput): Promise<EngineResu
     dossier: input.dossier,
     message: input.message,
     now,
-    travelers: input.travelers,
+    travelers: input.travelers || input.dossier.travelers,
     checkins: input.checkins,
   });
   const web = defaultEngineWebProvider(input.web);

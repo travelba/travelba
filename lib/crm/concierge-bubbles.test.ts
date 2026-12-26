@@ -7,8 +7,8 @@ import { buildConciergeDossier, planConciergeTurn } from "./whatsapp-concierge";
 import { conciergeSkillVersion } from "../concierge/skill-prompt";
 import { CONCIERGE_EXAMPLES_MD, CONCIERGE_SKILL_MD, CONCIERGE_SKILL_VERSION } from "../concierge/skill/text";
 
-test("la skill du concierge est en version 1 et montre vingt échanges", () => {
-  assert.equal(conciergeSkillVersion(), "1");
+test("la skill du concierge est en version 2 et montre vingt échanges", () => {
+  assert.equal(conciergeSkillVersion(), "2");
   const skill = readFileSync(join(process.cwd(), "lib/concierge/skill/SKILL.md"), "utf8");
   const examples = readFileSync(join(process.cwd(), "lib/concierge/skill/examples.md"), "utf8");
   assert.equal(CONCIERGE_SKILL_MD, skill);

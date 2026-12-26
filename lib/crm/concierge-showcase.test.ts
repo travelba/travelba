@@ -332,7 +332,7 @@ test("vingt-cinq questions du carnet, passées et à venir", () => {
 });
 
 test("la skill est versionnée et un fil déjà ouvert ne resalue pas", () => {
-  assert.equal(conciergeSkillVersion(), "1");
+  assert.equal(conciergeSkillVersion(), "2");
   const history = [{ direction: "outbound" as const, body: "Bonjour Camille,\n\nLe Concierge", at: NOW.toISOString() }];
   const turn = planConciergeTurn("Quel est mon hôtel jeudi ?", dossier(), NOW, history);
   assert.equal(/^(Bonjour|Hello)\b/.test(turn.text), false);

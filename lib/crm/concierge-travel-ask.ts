@@ -453,7 +453,7 @@ function asksNewBookingVerb(message: string) {
   );
 }
 
-function asksExistingFlightFact(message: string) {
+export function asksExistingFlightFact(message: string) {
   const text = fold(message);
   if (asksNewBookingVerb(message) || asksReservationLookup(message)) return false;
   if (/\b(quel|quelle|quels|quelles|quand|heure|comment)\b/.test(text)) return true;
@@ -917,7 +917,7 @@ export async function planTravelAsk(input: {
     picking ||
     asksNewTravelService(input.message) ||
     asksReservationLookup(input.message) ||
-    ((briefOpen || Boolean(briefIn)) &&
+    (briefOpen &&
       !asksExistingFlightFact(input.message) &&
       (Boolean(parseNaturalDates(input.message, now)) ||
         asksReservationLookup(input.message) ||

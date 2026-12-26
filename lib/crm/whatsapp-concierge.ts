@@ -222,6 +222,18 @@ export type ConciergeBalance = {
   balance: number;
 };
 
+export type ConciergeCompanion = {
+  firstName: string;
+  lastName: string;
+  relationship: string | null;
+};
+
+export type ConciergeTraveler = {
+  bookingId: string;
+  firstName: string | null;
+  lastName: string | null;
+};
+
 /** Uniquement ce qui est déjà publié. Les brouillons n’y entrent pas. */
 export type ConciergeDossier = {
   firstName: string;
@@ -235,6 +247,12 @@ export type ConciergeDossier = {
   balances: ConciergeBalance[];
   /** Dernier contrôle ESTA ou ETA Royaume-Uni. Sans numéro de passeport ni de dossier. */
   authorizations?: ConciergeAuthorization[];
+  /** Raison sociale connue, sans SIRET ni IBAN. */
+  company?: string | null;
+  /** Accompagnants de la fiche, sans téléphone ni pièce. */
+  companions?: ConciergeCompanion[];
+  /** Voyageurs des séjours publiés. */
+  travelers?: ConciergeTraveler[];
 };
 
 export type ConciergeTurn = {
@@ -666,6 +684,8 @@ export function buildConciergeDossier(input: {
   balances?: RawBalance[] | null;
   authorizations?: ConciergeAuthorization[] | null;
   travelers?: { id: string; bookingId: string; firstName: string | null; lastName: string | null }[] | null;
+  company?: string | null;
+  companions?: { firstName?: string | null; lastName?: string | null; relationship?: string | null }[] | null;
 }): ConciergeDossier {
   const visible = (input.bookings || []).filter((booking) => booking.visible_to_client);
   const visibleIds = new Set(visible.map((booking) => booking.id));
@@ -768,6 +788,21 @@ export function buildConciergeDossier(input: {
     authorizations: (input.authorizations || []).filter(
       (row) => visibleIds.has(row.bookingId) && !row.traveler.match(/\d{6,}/)
     ),
+    company: scrubClientText(input.company || "") || null,
+    companions: (input.companions || [])
+      .map((row) => ({
+        firstName: (row.firstName || "").trim(),
+        lastName: (row.lastName || "").trim(),
+        relationship: (row.relationship || "").trim() || null,
+      }))
+      .filter((row) => row.firstName || row.lastName),
+    travelers: (input.travelers || [])
+      .filter((row) => visibleIds.has(row.bookingId))
+      .map((row) => ({
+        bookingId: row.bookingId,
+        firstName: row.firstName,
+        lastName: row.lastName,
+      })),
   };
 }
 
@@ -1321,6 +1356,14 @@ export function conciergeBrief(dossier: ConciergeDossier, now: Date = new Date()
     "Ne jamais citer un taux d’agence, un prix d’achat, un nom de grossiste, un numéro de pièce ni une zone de lecture.",
   ];
   if (dossier.firstName) lines.push(`Client : ${dossier.firstName}.`);
+  if (dossier.company) lines.push(`Société : ${dossier.company}.`);
+  if (dossier.companions?.length) {
+    lines.push(
+      `Accompagnants : ${dossier.companions
+        .map((row) => `${[row.firstName, row.lastName].filter(Boolean).join(" ")}${row.relationship ? ` (${row.relationship})` : ""}`)
+        .join(", ")}.`
+    );
+  }
   const langue = dossier.language === "en" ? "anglais" : dossier.language === "he" ? "hébreu" : "français";
   lines.push(`Langue de la fiche : ${langue}. Répondre dans la langue du message.`);
   const prefs = [

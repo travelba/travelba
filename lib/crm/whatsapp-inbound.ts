@@ -66,6 +66,7 @@ import { companionSafeText } from "./travel-whatsapp-audience";
 import type { AgentAction, AgentContext } from "./concierge-agent";
 import { heldStaysFromRaw } from "./concierge-travel-ask";
 import { packFlightWishes, unpackFlightWishes } from "./concierge-flight-pick";
+import { BRIEF_IDLE_MS } from "./concierge-brief";
 
 export type WhatsappMessageInsert = {
   customer_id: string | null;
@@ -724,7 +725,7 @@ export async function receiveWhatsappWebhook(input: {
       const history = input.store.conversationHistory ? await input.store.conversationHistory(customer.id, e164) : [];
       prior = history
         .filter((row) => row.twilio_sid !== sid && !row.body.startsWith("Conversation rendue au Concierge"))
-        .slice(-16)
+        .slice(-32)
         .map((row) => ({ direction: row.direction, body: row.body, at: row.created_at }));
       const brief = (await input.store.loadBrief?.(e164)) || null;
       const storedKnowledge = await input.store.loadKnowledge?.();
@@ -750,6 +751,11 @@ export async function receiveWhatsappWebhook(input: {
         agent,
         engineEnv: input.env,
         heldStays: heldStaysFromRaw(raw),
+        travelers: (raw.travelers || []).map((row) => ({
+          bookingId: row.bookingId,
+          firstName: row.firstName,
+          lastName: row.lastName,
+        })),
       });
       const turn = phase.turn;
       tools = turn.tools?.length ? [...new Set([...(linkedBooking ? ["ajouter_piece"] : []), ...turn.tools])] : tools;
@@ -1385,7 +1391,7 @@ export function createWhatsappSupabaseStore(admin: SupabaseClient): WhatsappStor
     async loadDossier(customerId) {
       const { data: holder, error: holderError } = await admin
         .from("crm_customers")
-        .select("id, company_role, billing_parent_id, first_name, last_name, usage_name, language, flying_blue, loyalty")
+        .select("id, company_role, billing_parent_id, first_name, last_name, usage_name, language, flying_blue, loyalty, company_name")
         .eq("id", customerId)
         .maybeSingle();
       if (holderError) throw holderError;
@@ -1412,7 +1418,7 @@ export function createWhatsappSupabaseStore(admin: SupabaseClient): WhatsappStor
         }
       }
       const ids = (bookings || []).map((booking) => booking.id);
-      const [items, docs, visas, txs, balances, papers, travelers, estaChecks, ukChecks] = await Promise.all([
+      const [items, docs, visas, txs, balances, papers, travelers, estaChecks, ukChecks, companions, companies] = await Promise.all([
         ids.length
           ? admin
               .from("crm_booking_items")
@@ -1459,6 +1465,13 @@ export function createWhatsappSupabaseStore(admin: SupabaseClient): WhatsappStor
               .select("booking_id, traveler_id, status, valid_until, checked_at")
               .in("booking_id", ids)
           : Promise.resolve({ data: [], error: null }),
+        admin.from("crm_travel_companions").select("first_name, last_name, relationship").eq("customer_id", customerId),
+        admin
+          .from("crm_billing_companies")
+          .select("company_name, sort_order")
+          .eq("customer_id", customerId)
+          .order("sort_order", { ascending: true })
+          .limit(3),
       ]);
       for (const result of [items, docs, visas, txs, balances, papers, travelers]) {
         if (result.error) throw result.error;
@@ -1505,6 +1518,19 @@ export function createWhatsappSupabaseStore(admin: SupabaseClient): WhatsappStor
         authorizations,
         preferences: filledLoyaltyLabels(loyaltyFromCustomer(holder || {})),
         language: holder && "language" in holder ? String(holder.language || "") : null,
+        company:
+          (companies.error ? "" : String((companies.data || [])[0]?.company_name || "")) ||
+          (holder && "company_name" in holder ? String(holder.company_name || "") : "") ||
+          null,
+        companions: companions.error
+          ? []
+          : ((companions.data || []) as { first_name?: string | null; last_name?: string | null; relationship?: string | null }[]).map(
+              (row) => ({
+                firstName: row.first_name || "",
+                lastName: row.last_name || "",
+                relationship: row.relationship || null,
+              })
+            ),
       };
     },
     async insertMessage(row) {
@@ -1607,13 +1633,13 @@ export function createWhatsappSupabaseStore(admin: SupabaseClient): WhatsappStor
       return (data || []) as WhatsappThreadRow[];
     },
     async conversationHistory(customerId, phone) {
-      const since = new Date(Date.now() - 24 * 60 * 60 * 1000).toISOString();
+      const since = new Date(Date.now() - 14 * 24 * 60 * 60 * 1000).toISOString();
       let query = admin
         .from("crm_whatsapp_messages")
         .select("direction, body, twilio_sid, created_at")
         .gte("created_at", since)
         .order("created_at", { ascending: false })
-        .limit(17);
+        .limit(40);
       query = phone ? query.eq("phone", phone) : query.eq("customer_id", customerId);
       const { data, error } = await query;
       if (error) throw error;
@@ -1673,10 +1699,12 @@ export function createWhatsappSupabaseStore(admin: SupabaseClient): WhatsappStor
     async loadBrief(phone) {
       const { data, error } = await admin
         .from("crm_concierge_briefs")
-        .select("phone, destination, start_on, end_on, travellers, budget, wishes, stage")
+        .select("phone, destination, start_on, end_on, travellers, budget, wishes, stage, updated_at")
         .eq("phone", phone)
         .maybeSingle();
       if (error || !data) return null;
+      const updatedAt = typeof data.updated_at === "string" ? data.updated_at : null;
+      if (updatedAt && Date.now() - Date.parse(updatedAt) > BRIEF_IDLE_MS) return null;
       const packed = unpackFlightWishes(data.wishes);
       return {
         phone,
@@ -1689,6 +1717,7 @@ export function createWhatsappSupabaseStore(admin: SupabaseClient): WhatsappStor
         stage: data.stage,
         origin: packed.origin,
         flightPick: packed.flightPick,
+        updatedAt,
       };
     },
     async saveBrief(brief, customerId) {
