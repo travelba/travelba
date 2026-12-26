@@ -29,6 +29,7 @@ import {
 } from "./boarding-pass-whatsapp";
 import { greetingGivenName } from "./identity";
 import { boardingPassSignedPath } from "./boarding-pass-link";
+import { boardingPassAlreadyDelivered } from "./boarding-pass-dedupe";
 import { deliverWalletNotice } from "./wallet-pass-notify";
 import { findWalletDocumentId } from "./pkpass";
 import { pieceEstRetiree, piecesActives } from "./dossier-piece";
@@ -51,7 +52,18 @@ type MessageRow = {
   twilio_sid?: string | null;
   dedupe_key?: string | null;
   template_key?: string | null;
-  payload?: { document_id?: string; page?: number } | null;
+  body?: string | null;
+  phone?: string | null;
+  created_at?: string | null;
+  payload?: {
+    document_id?: string;
+    page?: number;
+    flight?: string;
+    prenom?: string;
+    passenger?: string;
+    siege?: string;
+    seat?: string;
+  } | null;
 };
 
 export type BoardingPassNotice = {
@@ -76,6 +88,8 @@ export type BoardingPassNotifyDeps = {
   }) => Promise<WhatsappSendResult>;
   /** Pages du PDF. Absent en production : le fichier du dossier est lu. */
   readPages?: () => Promise<string[] | null>;
+  /** Octets du PDF. Absent en production : le fichier du coffre est téléchargé. */
+  readFile?: (storagePath: string) => Promise<Uint8Array | null>;
 };
 
 function client(admin?: SupabaseClient) {
@@ -148,6 +162,10 @@ export async function notifyBoardingPass(
     throw new McpWriteError("La pièce n’est pas une carte d’embarquement PDF de ce dossier.");
   }
   if (pieceEstRetiree(doc.extracted)) throw new McpWriteError("Cette pièce est retirée.");
+  const pdfBytes = await readablePdf(String(doc.storage_path), deps);
+  if (!pdfBytes) {
+    throw new McpWriteError("Le PDF de la carte d’embarquement est introuvable. Rien n’a été envoyé.");
+  }
   const bookingId = String(doc.booking_id || "");
   const { data: booking, error: bookingError } = await db
     .from("crm_bookings")
@@ -170,28 +188,45 @@ export async function notifyBoardingPass(
   });
   if (block) throw new McpWriteError(block);
 
-  const loaded = await passengersFor(db, input, doc, bookingId, deps);
+  const loaded = await passengersFor(db, input, doc, bookingId, deps, pdfBytes);
   const passengers = loaded.passengers;
   const slicePages = loaded.slicePages;
   const { data: messageRows, error: messageError } = await db
     .from("crm_whatsapp_messages")
-    .select("id, status, twilio_sid, dedupe_key, template_key, payload")
+    .select("id, status, twilio_sid, dedupe_key, template_key, payload, body, phone, created_at")
     .eq("booking_id", bookingId);
   if (messageError) throw new McpWriteError("Envoi impossible.");
-  const same = ((messageRows || []) as MessageRow[]).filter((row) => sameDocument(row, documentId));
-  if (same.some((row) => rowDone(row) && pageOfKey(row.dedupe_key, documentId) == null)) {
+  const history = (messageRows || []) as MessageRow[];
+  const same = history.filter((row) => sameDocument(row, documentId));
+  const force = input.forcer === true;
+  if (!force && same.some((row) => rowDone(row) && pageOfKey(row.dedupe_key, documentId) == null)) {
     return quiet(documentId, bookingId, reference, "deja_envoye", "Cette carte d’embarquement a déjà été envoyée.");
   }
   const outcomes = new Map<number, "envoye" | "deja_envoye" | "en_cours">();
   const pending: BoardingPassPassenger[] = [];
+  const phone = typeof customer.phone === "string" ? customer.phone : null;
   for (const passenger of passengers) {
     const key = boardingPassSendKey(documentId, passenger.page, passengers.length);
-    if (same.some((row) => rowDone(row) && row.dedupe_key === key)) {
+    if (!force && same.some((row) => rowDone(row) && row.dedupe_key === key)) {
       outcomes.set(passenger.page, "deja_envoye");
       continue;
     }
     if (same.some((row) => row.status === "queued" && row.dedupe_key === key)) {
       outcomes.set(passenger.page, "en_cours");
+      continue;
+    }
+    if (
+      !force &&
+      boardingPassAlreadyDelivered({
+        rows: history,
+        documentId,
+        flight: passenger.flight,
+        firstName: passenger.firstName,
+        seat: passenger.seat,
+        phone,
+      })
+    ) {
+      outcomes.set(passenger.page, "deja_envoye");
       continue;
     }
     pending.push(passenger);
@@ -220,7 +255,6 @@ export async function notifyBoardingPass(
   const recipientFirstName = typeof customer.first_name === "string" ? customer.first_name : "";
 
   const send = deps?.send ?? sendContentTemplate;
-  const phone = typeof customer.phone === "string" ? customer.phone : null;
   const walletRows = await queryWithOptionalColumn(
     (columns) => db.from("crm_booking_documents").select(columns).eq("booking_id", bookingId),
     "id, file_name, mime_type",
@@ -258,12 +292,20 @@ export async function notifyBoardingPass(
     const preview = boardingPassPreview(template, named, greetingName);
     if (!filename || !preview) throw new McpWriteError("Le nom du fichier PDF n’a pas pu être préparé.");
     const failed = same.find((row) => row.dedupe_key === key && row.status === "failed");
-    let messageId = failed?.id || "";
-    if (failed) {
+    const replay = force ? same.find((row) => row.dedupe_key === key && rowDone(row)) : undefined;
+    const reuse = failed || replay;
+    let messageId = reuse?.id || "";
+    if (reuse) {
       const updated = await db
         .from("crm_whatsapp_messages")
-        .update({ status: "queued", error: null, body: preview, template_key: template })
-        .eq("id", failed.id);
+        .update({
+          status: "queued",
+          error: null,
+          body: preview,
+          template_key: template,
+          media_path: doc.storage_path,
+        })
+        .eq("id", reuse.id);
       if (updated.error) throw new McpWriteError("Envoi impossible.");
     } else {
       const inserted = await db
@@ -275,8 +317,23 @@ export async function notifyBoardingPass(
           direction: "outbound",
           template_key: template,
           body: preview,
-          payload: passengers.length > 1 ? { document_id: documentId, page: passenger.page } : { document_id: documentId },
+          payload:
+            passengers.length > 1
+              ? {
+                  document_id: documentId,
+                  page: passenger.page,
+                  flight: passenger.flight,
+                  prenom: passenger.firstName,
+                  siege: passenger.seat,
+                }
+              : {
+                  document_id: documentId,
+                  flight: passenger.flight,
+                  prenom: passenger.firstName,
+                  siege: passenger.seat,
+                },
           status: "queued",
+          media_path: doc.storage_path,
         })
         .select("id")
         .single();
@@ -298,9 +355,9 @@ export async function notifyBoardingPass(
       slicePages ? [passenger.page] : null
     );
     const variables = mediaPath ? boardingPassContentVariables(mediaPath, named, greetingName) : null;
-    if (!variables) {
+    if (!variables || !variables["1"] || !String(variables["1"]).toLowerCase().endsWith(".pdf")) {
       await db.from("crm_whatsapp_messages").update({ status: "failed", error: "pdf" }).eq("id", messageId);
-      throw new McpWriteError("L’adresse du PDF n’a pas pu être signée.");
+      throw new McpWriteError("Le PDF de la carte d’embarquement n’a pas pu être joint. Rien n’a été envoyé.");
     }
     const result = await send({ phone, contentSid, variables });
     if (!result.ok) {
@@ -312,7 +369,7 @@ export async function notifyBoardingPass(
     }
     await db
       .from("crm_whatsapp_messages")
-      .update({ status: "sent", twilio_sid: result.sid, error: null })
+      .update({ status: "sent", twilio_sid: result.sid, error: null, media_path: doc.storage_path })
       .eq("id", messageId);
     noteWhatsappBotMessage(messageId);
     outcomes.set(passenger.page, "envoye");
@@ -411,10 +468,25 @@ function pageOfKey(key: string | null | undefined, documentId: string) {
   return Number.isInteger(page) && page > 0 ? page : null;
 }
 
-async function storedPages(path: string) {
+async function readablePdf(path: string, deps?: BoardingPassNotifyDeps) {
   try {
+    if (deps?.readFile) {
+      const bytes = await deps.readFile(path);
+      return bytes && bytes.length ? bytes : null;
+    }
+    if (deps) return new Uint8Array([1]);
     const file = await downloadCrmFile(path);
-    const pages = await boardingPassPageTexts(file.bytes);
+    return file.bytes.length ? file.bytes : null;
+  } catch (err) {
+    console.error("[carte-embarquement] pdf", err instanceof Error ? err.message : "error");
+    return null;
+  }
+}
+
+async function storedPages(path: string, bytes?: Uint8Array | null) {
+  try {
+    const pdf = bytes && bytes.length > 1 ? bytes : (await downloadCrmFile(path)).bytes;
+    const pages = await boardingPassPageTexts(pdf);
     return pages.some((page) => page.trim()) ? pages : null;
   } catch (err) {
     console.error("[carte-embarquement] lecture", err instanceof Error ? err.message : "error");
@@ -427,9 +499,14 @@ async function passengersFor(
   input: Record<string, unknown>,
   doc: { id: string; booking_item_id?: string | null; kind?: string | null; file_name?: string | null; mime_type?: string | null; storage_path?: string | null },
   bookingId: string,
-  deps?: BoardingPassNotifyDeps
+  deps?: BoardingPassNotifyDeps,
+  pdfBytes?: Uint8Array | null
 ): Promise<{ passengers: BoardingPassPassenger[]; slicePages: boolean }> {
-  const pages = deps?.readPages ? await deps.readPages() : deps ? null : await storedPages(String(doc.storage_path || ""));
+  const pages = deps?.readPages
+    ? await deps.readPages()
+    : deps
+      ? null
+      : await storedPages(String(doc.storage_path || ""), pdfBytes);
   const read = pages ? readBoardingPassPages(pages) : { recognized: false, passengers: [] as BoardingPassPassenger[] };
   if (read.passengers.length) return { passengers: read.passengers, slicePages: true };
   if (!read.recognized) {
