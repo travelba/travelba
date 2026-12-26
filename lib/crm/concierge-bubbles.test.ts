@@ -14,6 +14,11 @@ test("la skill du concierge est en version 1 et montre vingt échanges", () => {
   assert.equal(CONCIERGE_SKILL_MD, skill);
   assert.equal(CONCIERGE_EXAMPLES_MD, examples);
   assert.equal(CONCIERGE_SKILL_VERSION, skill.match(/^version:\s*(\S+)/m)?.[1] || "");
+  assert.match(skill, /## Séjour en cours/);
+  assert.match(skill, /NLU puis MEX/);
+  assert.match(skill, /hotel_mail/);
+  assert.match(skill, /heure locale de l’aéroport de départ/);
+  assert.match(skill, /escal’a/);
   const clients = examples.match(/^Client :/gm) || [];
   assert.ok(clients.length >= 20, String(clients.length));
 });

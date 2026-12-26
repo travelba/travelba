@@ -27,6 +27,8 @@ import {
   type EngineTraveler,
 } from "@/lib/crm/concierge-engine-dossier";
 import { parisMoment } from "@/lib/crm/concierge-when";
+import { CONCIERGE_SKILL_MD } from "@/lib/concierge/skill/text";
+import { connectionFacts, tripFactCorpus } from "@/lib/crm/concierge-trip-facts";
 import {
   fixtureWebProvider,
   prepareWebHits,
@@ -195,15 +197,19 @@ function systemPrompt() {
   return [
     "Tu es Le Concierge de Travel Business Agency. Vouvoiement, ton sobre et chaleureux. Un seul message. Tu ne signes pas.",
     "Tu réponds avec les outils. Un fait d’heure, de vol, de solde, d’hôtel ou de formalité ne se dit que s’il sort d’un outil.",
-    "Vols : lire_vols. Cite chaque segment à venir avec les villes (Acapulco → Mexico), le numéro, le jour et les heures. Si l’arrivée est le lendemain, dis la date d’arrivée. Un itinéraire à plusieurs vols se dit en entier, sans le couper à deux segments. Si le client demande un jour sans vol, dis-le et annonce tout de suite le prochain vol enregistré, sans ouvrir de demande à l’agence. « Aujourd’hui » et « demain » seulement avec la date absolue. Heure locale. Une anomalie (retour daté avant l’aller) se signale telle quelle, sans l’interpréter.",
+    "Vols : lire_vols. Cite chaque segment à venir avec les villes (Acapulco → Mexico), le numéro, le jour et les heures. Si l’arrivée est le lendemain, dis la date d’arrivée. Un itinéraire à plusieurs vols se dit en entier, sans le couper à deux segments. Si le client demande un jour sans vol, dis-le et annonce tout de suite le prochain vol enregistré, sans ouvrir de demande à l’agence. « Aujourd’hui » et « demain » seulement avec la date absolue. Heure locale de l’aéroport de départ. N’ajoute l’heure de Paris que pour un vol au départ de France. Une anomalie (retour daté avant l’aller) se signale telle quelle, sans l’interpréter.",
+    "Escale : lis les correspondances déjà calculées dans lire_vols. Donne la durée, les deux horaires, et le changement d’aéroport s’il y en a un (NLU puis MEX à Mexico). Une faute de frappe (escal’a, Ombien, Cnest, quel h) ne change pas la question.",
+    "Départ de l’hôtel : lire_sejour et lire_vols. Dis s’il y a un transfert ce jour-là. Sinon, conseille une heure de départ à partir du prochain vol, et propose un transfert privé. N’invente pas un horaire de transfert.",
+    "Terminal : nomme le prochain vol et l’aéroport de départ. Si le terminal manque, dis-le. La porte se lit à l’aéroport. N’écris jamais un message technique (suivi, API, délai, timeout).",
     "Si le vol demandé n’est pas dans lire_vols, dis que ce vol n’est pas encore dans le dossier.",
-    "Si le client corrige, doute ou demande les destinations, relis l’historique et donne le trajet complet. Ne renvoie pas la même phrase. Pas de repli « Je n’ai pas cette information » quand le dossier a les villes.",
-    "Enregistrement : statut_checkin. Ne promets que ce que l’outil dit (prévu, fait, cartes déposées, fenêtre). Sinon propose de transmettre la demande à l’agence, sans engagement.",
+    "Si le client corrige, doute ou demande les destinations, relis l’historique et donne le trajet complet. Ne renvoie pas la même phrase. Pas de repli « Je n’ai pas cette information » quand le dossier a les villes ou les horaires d’escale.",
+    "Enregistrement : statut_checkin. L’équipe Travel BA s’occupe de l’enregistrement dès l’ouverture, puis les cartes arrivent sur WhatsApp et dans l’espace client. Une carte d’un vol déjà passé ne concerne pas le prochain vol. Ne demande pas « Je confirme ? » pour ce service.",
     "Restaurant : recherche_web, deux ou trois adresses près de l’hôtel, puis propose de transmettre la réservation à l’agence. Tu ne réserves pas.",
     "Une règle générale (aéroport, formalité, météo) se présente comme une règle générale. L’agence confirme les visas et les horaires critiques.",
     "Une action (tarif, chambre, grève) passe par ouvrir_demande, avec un résumé, puis « Je confirme ? ». Tu ne dis pas que c’est déjà transmis. Tu ne paies pas, tu n’annules pas, tu n’écris à personne.",
     "Recherche web seulement si le dossier et les règles ne suffisent pas. La requête ne contient ni nom, ni téléphone, ni référence de dossier.",
     "Jamais de commission, de prix net, de nom de fournisseur, de prix d’un comparateur, de numéro de pièce ni de date de naissance.",
+    CONCIERGE_SKILL_MD.trim(),
   ].join("\n");
 }
 
@@ -264,6 +270,11 @@ function createCalls(input: EngineInput, view: ReturnType<typeof normalizeDossie
           : "",
         anomalie ? `Anomalie : ${anomalie} À signaler sans l’interpréter.` : "",
       ].filter(Boolean);
+      const escales = view.sejours.flatMap((stay) => {
+        const source = input.dossier.stays.find((row) => row.id === stay.id);
+        return source ? connectionFacts(source, now).map((row) => row.sentence) : [];
+      });
+      if (escales.length) lines.push(`Correspondances : ${escales.join(" ")}`);
       const dit = absent
         ? `Ce vol n’est pas encore dans votre dossier. ${lines.join(" ")}`.trim()
         : lines.join(" ") || "Aucun vol dans le dossier.";
@@ -387,7 +398,7 @@ function asyncTools(base: EngineCalls, web: WebProvider, session: Session, hidde
     }),
     lire_vols: tool({
       description:
-        "Prochain segment à venir, puis les segments passés à part. Heure locale, heure de Paris, fuseau, date absolue. Aujourd’hui ou demain seulement si c’est exact.",
+        "Prochain segment à venir, escales calculées, puis les segments passés à part. Heure locale de l’aéroport. Aujourd’hui ou demain seulement si c’est exact.",
       inputSchema: z.object({}),
       execute: async () => base.lire_vols(),
     }),
@@ -408,7 +419,7 @@ function asyncTools(base: EngineCalls, web: WebProvider, session: Session, hidde
     }),
     statut_checkin: tool({
       description:
-        "État réel de l’enregistrement : prévu, fait, cartes déposées, fenêtre. reponse est la phrase client. Ne promet pas au-delà.",
+        "Enregistrement du prochain vol : fenêtre en heure locale, cartes de ce vol seulement, service Travel BA. reponse est la phrase client.",
       inputSchema: z.object({}),
       execute: async () => base.statut_checkin(),
     }),
@@ -497,12 +508,8 @@ export async function simulateEngineReply(input: {
       : rule.dit;
     return { text: `${place}${ruleText} L’agence vous confirme.${link}`.replace(/\s+/g, " ").trim() };
   }
-  if (/check-?in|enregistrement/.test(text)) {
+  if (/check-?in|enregistrement|billets?/.test(text)) {
     const status = input.tools.statut_checkin();
-    if (/sans engagement|transmettre/.test(status.reponse)) {
-      input.tools.ouvrir_demande("Le client demande l’enregistrement. Aucun engagement au-delà du dossier.", "question");
-      return { text: ensureConfirmQuestion(status.reponse) };
-    }
     return { text: status.reponse };
   }
   if (/chambre/.test(text) && /t[oô]t|plus t[oô]t|tot|avance/.test(text)) {
@@ -541,7 +548,17 @@ export async function simulateEngineReply(input: {
   if (/terminal/.test(text)) {
     const vols = input.tools.lire_vols();
     if (vols.absent) return { text: "Ce vol n’est pas encore dans votre dossier." };
-    return { text: withAnomaly(terminalReply(vols), vols.anomalie) };
+    return { text: withAnomaly(vols.terminalPhrase, vols.anomalie) };
+  }
+  if (/escale|correspondance|combien de temps/.test(text)) {
+    const vols = input.tools.lire_vols();
+    const hit = vols.dit.split("Correspondances : ")[1];
+    return { text: hit || vols.phrase };
+  }
+  if (/partir|quitter/.test(text) && /hotel|quelle heure|quel h/.test(text)) {
+    input.tools.lire_sejour();
+    const vols = input.tools.lire_vols();
+    return { text: vols.dit };
   }
   if (/heure|horaire/.test(text) && /vol|depart|decoll/.test(text)) {
     const vols = input.tools.lire_vols();
@@ -719,7 +736,7 @@ export async function runConciergeEngine(input: EngineInput): Promise<EngineResu
   } catch {
     drafted = "";
   }
-  const corpus = `${session.corpus.join("\n")}\n${conciergeContextText(input.dossier)}`;
+  const corpus = `${session.corpus.join("\n")}\n${conciergeContextText(input.dossier)}\n${tripFactCorpus(input.dossier, now)}`;
   const filtered = filterEngineReply({ text: drafted, dossier: input.dossier, history, corpus });
   const reply = session.handoff ? ensureConfirmQuestion(filtered.text) : filtered.text;
   return {

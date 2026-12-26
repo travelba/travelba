@@ -48,10 +48,10 @@ export function classifyAgentAction(message: string): AgentActionKind | null {
   if (asksShareAccess(message) || (/\bpartag/.test(text) && /\b(sejour|voyage|carnet|conjoint|femme|epouse|mari)\b/.test(text))) {
     return "share_stay";
   }
-  if (
-    asksTerminalFact(message) ||
-    /\b(statut|status|retard|delay|porte|gate|terminal)\b/.test(text) && /\b(vol|flight)\b/.test(text)
-  ) {
+  if (/\b(statut|status|retard|delay)\b/.test(text) && /\b(vol|flight|porte|gate|terminal)\b/.test(text)) {
+    return "flight_status";
+  }
+  if (asksTerminalFact(message) && /\b(statut|status|retard|delay|suivi)\b/.test(text)) {
     return "flight_status";
   }
   return null;
@@ -141,10 +141,6 @@ export function flightStatusFallback(input: {
       : input.gate
         ? ` La porte indiquée au dossier est ${input.gate}.`
         : "";
-  if (input.live === "timeout" || input.live === "error") {
-    const lead = lang === "en" ? "Live tracking did not answer." : "Le suivi en direct n’a pas répondu.";
-    return `${lead}${terminal}${gate} ${screens}`.replace(/\s+/g, " ").trim();
-  }
   const lead =
     lang === "en"
       ? `Here is what the file shows for flight${flight}.`
@@ -157,8 +153,12 @@ export function stayForAction(message: string, dossier: ConciergeDossier, now: D
 }
 
 export function flightForAction(message: string, stay: ConciergeDossier["stays"][number] | null, dossier: ConciergeDossier) {
-  const flights = (stay?.items || dossier.stays.flatMap((row) => row.items)).filter((item) => item.kind === "flight");
+  const flights = (stay?.items || dossier.stays.flatMap((row) => row.items))
+    .filter((item) => item.kind === "flight")
+    .slice()
+    .sort((a, b) => `${a.date || ""}T${a.clock || ""}`.localeCompare(`${b.date || ""}T${b.clock || ""}`));
   if (!flights.length) return null;
   if (/\b(retour|return)\b/.test(foldGuard(message)) && flights.length > 1) return flights[flights.length - 1];
-  return flights[0];
+  const today = new Date().toISOString().slice(0, 10);
+  return flights.find((item) => item.date && item.date >= today) || flights[flights.length - 1];
 }
