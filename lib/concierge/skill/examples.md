@@ -255,6 +255,14 @@ Concierge :
 Vous aviez réservé : Chambre Deluxe double.
 Votre location se termine demain.
 
+## Vol aller puis retour
+Client : Paris Montpellier départ dimanche 28 mars retour mardi
+Concierge :
+Paris → Montpellier, dimanche 28 mars 2027.
+1. Air France AF7488 · ORY → MPL · 8h30 → 9h50 · direct
+2. Air France AF7688 · ORY → MPL · 18h10 → 19h30 · direct
+Quelle option aller vous convient, ou préférez-vous un autre créneau ?
+
 ## Partage
 Client : Comment partager le voyage à ma femme ?
 Concierge :

@@ -4,6 +4,7 @@ import { asksAddonService, contestsOffTopic, isServiceQuote, messageLanguage } f
 import { planConciergeConversation, type ConciergeGenerator, type ConciergeHistoryTurn } from "@/lib/crm/whatsapp-conversation";
 import { inTripHelp, planFollowups, type PlannedFollowup, type ProposalDraft, type TripBrief } from "@/lib/crm/concierge-journey";
 import { planTravelAsk, type HeldStay } from "@/lib/crm/concierge-travel-ask";
+import type { FlightSearchFn } from "@/lib/crm/concierge-flight-search";
 import { factsFromDossier } from "@/lib/crm/concierge-touchpoints";
 import { paymentDraft, serviceDraft } from "@/lib/crm/concierge-proposals";
 import { rankKnowledge, knowledgePrompt, type KnowledgeChunk } from "@/lib/crm/concierge-knowledge";
@@ -55,6 +56,8 @@ export async function planPhase2(input: {
   engineGenerate?: EngineGenerate;
   engineEnv?: Record<string, string | undefined>;
   heldStays?: HeldStay[];
+  searchFlights?: FlightSearchFn;
+  flightEnv?: Record<string, string | undefined>;
 }): Promise<Phase2Result> {
   const now = input.now || new Date();
   const lang: ReplyLang = messageLanguage(input.message);
@@ -74,9 +77,9 @@ export async function planPhase2(input: {
     context: input.agent,
   });
   const travel =
-    agent || isServiceQuote(input.message) || asksAddonService(input.message)
+    agent || asksAddonService(input.message)
       ? null
-      : planTravelAsk({
+      : await planTravelAsk({
           phone: input.phone,
           message: input.message,
           dossier: input.dossier,
@@ -84,6 +87,8 @@ export async function planPhase2(input: {
           brief: input.brief,
           heldStays: input.heldStays,
           now,
+          searchFlights: input.searchFlights,
+          flightEnv: input.flightEnv || input.engineEnv,
         });
 
   if (agent) {
@@ -165,7 +170,7 @@ export async function planPhase2(input: {
       });
     }
     if (turn.handoff === "quote" && !isServiceQuote(input.message) && !contestsOffTopic(input.message)) {
-      const late = planTravelAsk({
+      const late = await planTravelAsk({
         phone: input.phone,
         message: input.message,
         dossier: input.dossier,
@@ -173,6 +178,8 @@ export async function planPhase2(input: {
         brief: input.brief,
         heldStays: input.heldStays,
         now,
+        searchFlights: input.searchFlights,
+        flightEnv: input.flightEnv || input.engineEnv,
       });
       if (late) {
         brief = late.brief;
