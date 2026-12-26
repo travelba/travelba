@@ -103,6 +103,23 @@ describe("whatsapp bot webhook", () => {
     assert.equal(outbound.conversation.concierge_active, false);
   });
 
+  test("une carte d’embarquement envoyée porte l’URL du PDF", () => {
+    const outbound = buildWhatsappBotPayload({
+      row: {
+        id: payload.message.id,
+        direction: "outbound",
+        body: "Votre carte d’embarquement pour le vol TO 4711 est jointe à ce message.",
+        status: "sent",
+        template_key: "carte_embarquement",
+        media_path: "bookings/carte.pdf",
+        phone: "+33600000000",
+      },
+      mediaUrl: "https://travelba.fr/api/files?path=bookings%2Fcarte.pdf",
+    });
+    assert.equal(outbound.message.media_url, "https://travelba.fr/api/files?path=bookings%2Fcarte.pdf");
+    assert.equal(outbound.event, "whatsapp.message.sent");
+  });
+
   test("l’expéditeur suit le journal WhatsApp", () => {
     assert.equal(whatsappBotSenderKind({ direction: "inbound" }), "client");
     assert.equal(whatsappBotSenderKind({ direction: "outbound", template_key: "chat" }), "concierge");

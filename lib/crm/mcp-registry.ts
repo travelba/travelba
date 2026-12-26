@@ -1511,7 +1511,7 @@ export const MCP_TOOLS: ToolDef[] = [
     write: true,
     openWorld: true,
     description:
-      "Envoie au client du dossier la carte d’embarquement déjà déposée. document_id : PDF de type carte d’embarquement. Le fichier part en en-tête Document du modèle carte_embarquement. Un PDF de plusieurs pages (une page par passager ; un bébé reste sur la page de l’adulte) part en un message par passager, avec le prénom, le vol, le trajet, l’horaire et le siège lus sur la page. Rien n’est inventé. Si un .pkpass du même passager est déjà déposé, le lien Apple Wallet de ce passager part ensuite, quand le modèle message libre est approuvé. Si la lecture échoue : prenom, vol, trajet, date_heure, siege, ou passagers (mêmes champs, nom facultatif). Un passager déjà prévenu ne repart pas. Sans modèle approuvé par Meta, rien ne part et la réponse décrit le modèle à soumettre. Le numéro de pièce n’est pas renvoyé. Sans confirmer, aperçu seulement : rien ne part.",
+      "Envoie au client du dossier la carte d’embarquement déjà déposée. document_id : PDF de type carte d’embarquement. Le fichier part en en-tête Document du modèle carte_embarquement. Un PDF de plusieurs pages (une page par passager ; un bébé reste sur la page de l’adulte) part en un message par passager, avec le prénom, le vol, le trajet, l’horaire et le siège lus sur la page. Rien n’est inventé. Si un .pkpass du même passager est déjà déposé, le lien Apple Wallet de ce passager part ensuite, quand le modèle message libre est approuvé. Si la lecture échoue : prenom, vol, trajet, date_heure, siege, ou passagers (mêmes champs, nom facultatif). Un passager déjà prévenu ne repart pas, même si un autre PDF du même vol et du même siège est déposé ensuite, sauf forcer true. Sans PDF lisible, rien ne part. Sans modèle approuvé par Meta, rien ne part et la réponse décrit le modèle à soumettre. Le numéro de pièce n’est pas renvoyé. Sans confirmer, aperçu seulement : rien ne part.",
     input: {
       document_id: z.string().trim().max(80).describe("Identifiant de la carte d’embarquement déjà sur le dossier"),
       prenom: z.string().trim().max(80).optional().describe("Prénom, si la lecture du PDF a échoué"),
@@ -1534,6 +1534,7 @@ export const MCP_TOOLS: ToolDef[] = [
         .max(9)
         .optional()
         .describe("Un passager par page, si la lecture du PDF a échoué. Rien n’est inventé."),
+      forcer: z.boolean().optional().describe("true pour renvoyer une carte déjà partie pour ce passager et ce vol"),
       confirmer: confirmOpt,
     },
     run: (args) =>
