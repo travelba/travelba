@@ -1,7 +1,9 @@
 import type { ConciergeDossier, ConciergePending, ConciergeTurn, ReplyLang } from "@/lib/crm/whatsapp-concierge";
-import { asksAddonService, classifyHandoff, contestsOffTopic, isServiceQuote, messageLanguage } from "@/lib/crm/whatsapp-concierge";
+import { asksAddonService, contestsOffTopic, isServiceQuote, messageLanguage } from "@/lib/crm/whatsapp-concierge";
+
 import { planConciergeConversation, type ConciergeGenerator, type ConciergeHistoryTurn } from "@/lib/crm/whatsapp-conversation";
-import { advanceJourney, inTripHelp, planFollowups, type PlannedFollowup, type ProposalDraft, type TripBrief } from "@/lib/crm/concierge-journey";
+import { inTripHelp, planFollowups, type PlannedFollowup, type ProposalDraft, type TripBrief } from "@/lib/crm/concierge-journey";
+import { planTravelAsk, type HeldStay } from "@/lib/crm/concierge-travel-ask";
 import { factsFromDossier } from "@/lib/crm/concierge-touchpoints";
 import { paymentDraft, serviceDraft } from "@/lib/crm/concierge-proposals";
 import { rankKnowledge, knowledgePrompt, type KnowledgeChunk } from "@/lib/crm/concierge-knowledge";
@@ -52,13 +54,11 @@ export async function planPhase2(input: {
   agent?: AgentContext | null;
   engineGenerate?: EngineGenerate;
   engineEnv?: Record<string, string | undefined>;
+  heldStays?: HeldStay[];
 }): Promise<Phase2Result> {
   const now = input.now || new Date();
   const lang: ReplyLang = messageLanguage(input.message);
   const history = input.history || [];
-  const act = classifyHandoff(input.message);
-  const briefOpen = Boolean(input.brief && input.brief.stage !== "ready");
-  const discovering = input.message.trim().length > 0 && (act === "quote" || (briefOpen && !act));
   const snippets = rankKnowledge(input.knowledge || [], input.message, 3);
   const facts = knowledgePrompt(snippets.filter((item) => !item.toneOnly));
   let turn: ConciergeTurn;
@@ -67,41 +67,34 @@ export async function planPhase2(input: {
   let actions: AgentAction[] = [];
   let hotelCase = false;
 
-  const agent = discovering
-    ? null
-    : await planConciergeAgent({
-        message: input.message,
-        dossier: input.dossier,
-        now,
-        context: input.agent,
-      });
+  const agent = await planConciergeAgent({
+    message: input.message,
+    dossier: input.dossier,
+    now,
+    context: input.agent,
+  });
+  const travel =
+    agent || isServiceQuote(input.message) || asksAddonService(input.message)
+      ? null
+      : planTravelAsk({
+          phone: input.phone,
+          message: input.message,
+          dossier: input.dossier,
+          history,
+          brief: input.brief,
+          heldStays: input.heldStays,
+          now,
+        });
 
   if (agent) {
     turn = agent.turn;
     proposal = agent.proposal;
     actions = agent.actions;
     hotelCase = agent.hotelCase;
-  } else if (discovering && act !== "quote") {
-    const step = await advanceJourney({
-      phone: input.phone,
-      message: input.message,
-      brief: input.brief,
-      lang,
-      mode: input.mode,
-      catalog: input.catalog,
-      now,
-    });
-    brief = step.brief;
-    proposal = step.proposal;
-    turn = {
-      handoff: "quote",
-      bookingId: null,
-      text: step.reply,
-      messages: [step.reply],
-      cover: null,
-      optOut: false,
-      access: false,
-    };
+  } else if (travel) {
+    brief = travel.brief;
+    proposal = travel.proposal;
+    turn = travel.turn;
   } else {
     const live = Boolean(input.engineGenerate) || conciergeEngineCanSpeak(input.engineEnv);
     let engineTurn: ConciergeTurn | null = null;
@@ -172,18 +165,20 @@ export async function planPhase2(input: {
       });
     }
     if (turn.handoff === "quote" && !isServiceQuote(input.message) && !contestsOffTopic(input.message)) {
-      const step = await advanceJourney({
+      const late = planTravelAsk({
         phone: input.phone,
         message: input.message,
+        dossier: input.dossier,
+        history,
         brief: input.brief,
-        lang,
-        mode: input.mode,
-        catalog: input.catalog,
+        heldStays: input.heldStays,
         now,
       });
-      brief = step.brief;
-      proposal = step.proposal;
-      turn = { ...turn, text: step.reply, messages: [step.reply], cover: null };
+      if (late) {
+        brief = late.brief;
+        proposal = late.proposal;
+        turn = late.turn;
+      }
     }
   }
 

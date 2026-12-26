@@ -64,6 +64,7 @@ import { replyClaimsEmptyPromise, type AuthorizationCheckIntent } from "./concie
 import { pieceStayTarget } from "./whatsapp-piece-link";
 import { companionSafeText } from "./travel-whatsapp-audience";
 import type { AgentAction, AgentContext } from "./concierge-agent";
+import { heldStaysFromRaw } from "./concierge-travel-ask";
 
 export type WhatsappMessageInsert = {
   customer_id: string | null;
@@ -747,6 +748,7 @@ export async function receiveWhatsappWebhook(input: {
         pending,
         agent,
         engineEnv: input.env,
+        heldStays: heldStaysFromRaw(raw),
       });
       const turn = phase.turn;
       tools = turn.tools?.length ? [...new Set([...(linkedBooking ? ["ajouter_piece"] : []), ...turn.tools])] : tools;
