@@ -4,7 +4,7 @@
  * `human` attend la validation de l’agence. L’Étape 3 pourra y brancher
  * la recherche de vols, d’hôtels et de voitures sans changer ce contrat.
  */
-export type ConciergeToolAutonomy = "read" | "search" | "propose" | "human";
+export type ConciergeToolAutonomy = "read" | "search" | "write" | "propose" | "human";
 
 export type ConciergeToolSpec = {
   name: string;
@@ -14,6 +14,9 @@ export type ConciergeToolSpec = {
 
 export const CONCIERGE_TOOLS: ConciergeToolSpec[] = [
   { name: "lire_voyageur", autonomy: "read", description: "Profil, société, préférences, accompagnants et séjours." },
+  { name: "lire_memoire", autonomy: "read", description: "Mémoire permanente du voyageur, sans expiration." },
+  { name: "chercher_historique_whatsapp", autonomy: "search", description: "Recherche dans tout l’historique WhatsApp du client, sans limite de date." },
+  { name: "memoriser_preference", autonomy: "write", description: "Enregistre une préférence durable, sans donnée sensible." },
   { name: "lire_sejour", autonomy: "read", description: "Séjours publiés, en cours d’abord." },
   { name: "lire_vols", autonomy: "read", description: "Vols du dossier, escales et segments passés." },
   { name: "lire_pieces", autonomy: "read", description: "Billets, vouchers et confirmations déjà lus, sans pièce sensible." },

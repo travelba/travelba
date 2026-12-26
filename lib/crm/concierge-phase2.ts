@@ -15,6 +15,7 @@ import { planConciergeAgent, type AgentAction, type AgentContext } from "@/lib/c
 import { conciergeEngineCanSpeak, runConciergeEngine, type EngineGenerate } from "@/lib/crm/concierge-engine";
 import { activeConciergeBrief } from "@/lib/crm/concierge-brief";
 import type { EngineCheckin, EngineTraveler } from "@/lib/crm/concierge-engine-dossier";
+import type { ConciergeMemoryFact, HistoryHit } from "@/lib/crm/concierge-memory";
 import { resolveWebProvider, webProviderLogName, type WebProvider } from "@/lib/crm/concierge-engine-web";
 import { conciergeOpening, packBubbles } from "@/lib/concierge/bubbles";
 import { leakInText } from "@/lib/crm/concierge-guard";
@@ -65,6 +66,14 @@ export async function planPhase2(input: {
   flightEnv?: Record<string, string | undefined>;
   travelers?: EngineTraveler[];
   checkins?: EngineCheckin[];
+  memory?: ConciergeMemoryFact[];
+  searchHistory?: (input: {
+    query?: string;
+    destination?: string;
+    depuis?: string;
+    jusqua?: string;
+  }) => Promise<HistoryHit[]>;
+  saveMemory?: (row: { kind: string; fact: string; source?: string }) => Promise<{ saved: boolean }>;
 }): Promise<Phase2Result> {
   const now = input.now || new Date();
   const lang: ReplyLang = messageLanguage(input.message);
@@ -141,6 +150,9 @@ export async function planPhase2(input: {
         travelers: input.travelers,
         checkins: input.checkins,
         pieces: input.agent?.sources,
+        memory: input.memory,
+        searchHistory: input.searchHistory,
+        saveMemory: input.saveMemory,
       });
       webProvider = webProviderLogName(engine.webProvider);
       const usable =

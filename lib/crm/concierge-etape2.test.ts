@@ -4,6 +4,10 @@ import { activeConciergeBrief, BRIEF_IDLE_MS } from "./concierge-brief";
 import { filterEngineReply, runConciergeEngine } from "./concierge-engine";
 import { planPhase2 } from "./concierge-phase2";
 import { CONCIERGE_TOOLS, conciergeToolNeedsHuman, conciergeToolsByAutonomy } from "./concierge-tools";
+import { conversationHistoryWindow } from "./concierge-history";
+import { memoryFactBlocked, searchHistoryRows } from "./concierge-memory";
+import { createWhatsappSupabaseStore } from "./whatsapp-inbound";
+import { readFileSync } from "node:fs";
 import { fixtureWebProvider } from "./concierge-engine-web";
 import { replyUsesUnknownFact } from "./whatsapp-conversation";
 import { buildConciergeDossier } from "./whatsapp-concierge";
@@ -280,4 +284,151 @@ test("les garde-fous restent : vol, PNR, prix, paiement, Pliant, e-mail hôtel",
   assert.equal(conciergeToolNeedsHuman("paiement_pliant"), true);
   assert.equal(conciergeToolsByAutonomy("search").some((row) => row.name === "recherche_vols"), true);
   assert.equal(CONCIERGE_TOOLS.some((row) => row.name === "lire_pieces" && row.autonomy === "read"), true);
+});
+
+test("les 40 derniers messages se chargent sans coupure d’âge", async () => {
+  assert.equal(conversationHistoryWindow().since, null);
+  assert.equal(conversationHistoryWindow().limit, 40);
+  const inbound = readFileSync("lib/crm/whatsapp-inbound.ts", "utf8");
+  assert.equal(inbound.includes("14 * 24 * 60 * 60 * 1000"), false);
+
+  const old = "2026-10-01T09:00:00.000Z";
+  const calls: string[] = [];
+  const admin = {
+    from(table: string) {
+      calls.push(table);
+      const api = {
+        select() {
+          return api;
+        },
+        order() {
+          return api;
+        },
+        limit() {
+          return api;
+        },
+        eq() {
+          return api;
+        },
+        gte() {
+          calls.push("gte");
+          return api;
+        },
+        then(resolve: (value: { data: unknown[]; error: null }) => void) {
+          resolve({
+            data: [{ direction: "inbound", body: "On revient sur le séjour de septembre.", twilio_sid: "SMold", created_at: old }],
+            error: null,
+          });
+        },
+      };
+      return api;
+    },
+  };
+  const rows = await createWhatsappSupabaseStore(admin as never).conversationHistory!("cust-1", "+33600000000");
+  assert.equal(calls.includes("gte"), false);
+  assert.equal(rows[0]?.created_at, old);
+  assert.match(rows[0]?.body || "", /septembre/);
+
+  const engine = await runConciergeEngine({
+    message: "Tu te souviens de ce qu’on s’était dit ?",
+    dossier: dossier(),
+    history: [{ direction: "inbound", body: "On revient sur le séjour de septembre.", at: old }],
+    now: NOW,
+    generate: async ({ prompt }) => {
+      assert.match(prompt, /septembre/);
+      return { text: "Oui, vous m’aviez écrit au sujet du séjour de septembre." };
+    },
+    web: fixtureWebProvider(),
+  });
+  assert.match(engine.reply, /septembre/);
+});
+
+test("la recherche d’historique retrouve un ancien message hors des 40 derniers", async () => {
+  const archive = [
+    { direction: "inbound" as const, body: "L’an dernier à Marrakech, chambre jardin.", at: "2025-11-02T10:00:00.000Z" },
+    { direction: "outbound" as const, body: "Je note la chambre jardin.", at: "2025-11-02T10:01:00.000Z" },
+  ];
+  const hits = searchHistoryRows(archive, { query: "Marrakech", destination: "Marrakech" });
+  assert.equal(hits.length, 1);
+  assert.match(hits[0]?.body || "", /chambre jardin/);
+
+  const engine = await runConciergeEngine({
+    message: "Qu’est-ce qu’on avait dit pour Marrakech ?",
+    dossier: dossier(),
+    history: [{ direction: "inbound", body: "Bonjour", at: NOW.toISOString() }],
+    now: NOW,
+    searchHistory: async () => archive,
+    generate: async ({ tools }) => {
+      const found = await tools.chercher_historique_whatsapp({ query: "Marrakech", destination: "Marrakech" });
+      return { text: found.dit.includes("chambre jardin") ? "À Marrakech, vous aviez demandé une chambre jardin." : found.dit };
+    },
+    web: fixtureWebProvider(),
+  });
+  assert.match(engine.reply, /chambre jardin/);
+  assert.ok(engine.tools.includes("chercher_historique_whatsapp"));
+  assert.equal(CONCIERGE_TOOLS.some((row) => row.name === "chercher_historique_whatsapp" && row.autonomy === "search"), true);
+});
+
+test("la mémoire permanente se lit, s’enrichit, et refuse les données sensibles", async () => {
+  const saved: { kind: string; fact: string }[] = [];
+  const memory = [
+    {
+      kind: "habitude" as const,
+      fact: "Préfère toujours les vols directs",
+      source: "whatsapp" as const,
+      updatedAt: "2026-01-04T10:00:00.000Z",
+    },
+  ];
+  assert.equal(memoryFactBlocked("Ma femme ne mange pas de gluten"), false);
+  assert.equal(memoryFactBlocked("Carte 4111111111111111"), true);
+  assert.equal(memoryFactBlocked("Passeport 12AB34567"), true);
+  assert.equal(memoryFactBlocked("Le prix net est confidentiel"), true);
+
+  const engine = await runConciergeEngine({
+    message: "Ma femme ne mange pas de gluten, et on adore le Cheval Blanc.",
+    dossier: dossier(),
+    now: NOW,
+    memory,
+    saveMemory: async (row) => {
+      saved.push({ kind: row.kind, fact: row.fact });
+      return { saved: true };
+    },
+    generate: async ({ prompt, tools }) => {
+      assert.match(prompt, /vols directs/);
+      const known = tools.lire_memoire();
+      assert.match(known.dit, /vols directs/);
+      const gluten = await tools.memoriser_preference("Ma femme ne mange pas de gluten", "allergie");
+      const hotel = await tools.memoriser_preference("On adore le Cheval Blanc", "hotel");
+      const card = await tools.memoriser_preference("Carte 4111111111111111", "note");
+      assert.equal(gluten.saved, true);
+      assert.equal(hotel.saved, true);
+      assert.equal(card.saved, false);
+      return { text: "C’est noté : pas de gluten, et le Cheval Blanc reste une adresse que vous aimez." };
+    },
+    web: fixtureWebProvider(),
+  });
+  assert.equal(engine.blocked, false);
+  assert.match(engine.reply, /gluten/);
+  assert.equal(saved.some((row) => row.fact.includes("gluten")), true);
+  assert.equal(saved.some((row) => row.fact.includes("Cheval Blanc")), true);
+  assert.equal(saved.some((row) => /4111/.test(row.fact)), false);
+  assert.equal(CONCIERGE_TOOLS.some((row) => row.name === "memoriser_preference" && row.autonomy === "write"), true);
+
+  const stale = activeConciergeBrief({
+    brief: {
+      phone: "+33600000000",
+      destination: "Montpellier",
+      start: null,
+      end: null,
+      travellers: null,
+      budget: null,
+      wishes: null,
+      stage: "dates",
+      updatedAt: new Date(NOW.getTime() - BRIEF_IDLE_MS - 60_000).toISOString(),
+    },
+    message: "Quel est mon prochain vol ?",
+    dossier: dossier(),
+    now: NOW,
+  });
+  assert.equal(stale, null);
 });
