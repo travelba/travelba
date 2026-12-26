@@ -13,6 +13,7 @@ import type { SearchMode } from "@/lib/crm/concierge-search";
 import type { HotelDirectoryEntry } from "@/lib/crm/hotel-catalog";
 import { planConciergeAgent, type AgentAction, type AgentContext } from "@/lib/crm/concierge-agent";
 import { conciergeEngineCanSpeak, runConciergeEngine, type EngineGenerate } from "@/lib/crm/concierge-engine";
+import { resolveWebProvider, webProviderLogName, type WebProvider } from "@/lib/crm/concierge-engine-web";
 import { conciergeOpening, packBubbles } from "@/lib/concierge/bubbles";
 import { leakInText } from "@/lib/crm/concierge-guard";
 import { answerStayQuestion } from "@/lib/crm/concierge-trip-facts";
@@ -27,6 +28,7 @@ export type Phase2Result = {
   knowledge: string;
   actions: AgentAction[];
   hotelCase: boolean;
+  webProvider: string;
 };
 
 function foreignReference(message: string, dossier: ConciergeDossier) {
@@ -55,6 +57,7 @@ export async function planPhase2(input: {
   agent?: AgentContext | null;
   engineGenerate?: EngineGenerate;
   engineEnv?: Record<string, string | undefined>;
+  web?: WebProvider;
   heldStays?: HeldStay[];
   searchFlights?: FlightSearchFn;
   flightEnv?: Record<string, string | undefined>;
@@ -69,6 +72,7 @@ export async function planPhase2(input: {
   let proposal: ProposalDraft | null = null;
   let actions: AgentAction[] = [];
   let hotelCase = false;
+  let webProvider = "none";
 
   const agent = await planConciergeAgent({
     message: input.message,
@@ -110,7 +114,9 @@ export async function planPhase2(input: {
         history,
         now,
         generate: input.engineGenerate,
+        web: input.web || resolveWebProvider(input.engineEnv || process.env),
       });
+      webProvider = webProviderLogName(engine.webProvider);
       const usable =
         Boolean(engine.reply.trim()) &&
         !engine.blocked &&
@@ -234,5 +240,6 @@ export async function planPhase2(input: {
     knowledge: knowledgePrompt(snippets),
     actions,
     hotelCase,
+    webProvider,
   };
 }

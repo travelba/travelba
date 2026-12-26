@@ -3,7 +3,7 @@ import { redactIngestText } from "./ingest-redact";
 import { redactEmailReadText } from "./mcp-email";
 
 const B2B =
-  /\b(expedia(?:\s+taap)?|taap|ratehawk|rate hawk|little emperors|myler|myler\.bookings|myler\.reservations|amadeus|hotelbeds|booking\.com)\b/gi;
+  /\b(expedia(?:\s+taap)?|taap|ratehawk|rate hawk|little emperors|myler|myler\.bookings|myler\.reservations|amadeus|hotelbeds|booking\.com|perplexity|tavily)\b/gi;
 
 const NET =
   /\b(prix net|co[uû]t net|net price|commission|marge|markup|prix d['’]achat)\b[^.\n]*/gi;

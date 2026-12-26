@@ -212,13 +212,34 @@ function clientWantsAgency(message: string) {
   return /parlez-en|transmettez|demandez a l'agence|ask the agency|tell the agency|passez (cela|ca) a l'agence/.test(text);
 }
 
-function clockTokens(text: string) {
+function clockTokens(text: string, options?: { skipDurations?: boolean }) {
   const found = new Set<string>();
   const re = /(?<![\d])([01]?\d|2[0-3])\s*(?:heures?|[h:])\s*([0-5]\d)(?!\d)/gi;
   for (const match of text.matchAll(re)) {
+    if (options?.skipDurations && isDurationClock(text, match.index ?? 0, match[0].length)) continue;
     found.add(`${match[1].padStart(2, "0")}:${match[2]}`);
   }
   return found;
+}
+
+function isDurationClock(text: string, index: number, length: number) {
+  const window = text.slice(Math.max(0, index - 48), index + length + 48);
+  return /environ|trajet|route|circulation|dur[ée]e|minutes?|\bkm\b|kilom|indicatif|selon|correspondance|escale|aéroport|aeroport/i.test(
+    window
+  );
+}
+
+function unknownFlightOrPnr(text: string, corpus: string) {
+  const known = corpus.toUpperCase().replace(/\s+/g, "");
+  for (const match of text.toUpperCase().matchAll(/\b(?!TB)(?:([A-Z]{2}|[A-Z]\d|\d[A-Z])(\d{2,4})|([A-Z]{2})\s(\d{3,4}))\b/g)) {
+    const token = `${match[1] || match[3] || ""}${match[2] || match[4] || ""}`;
+    if (/^\dH\d{2}$/.test(token)) continue;
+    if (token && !known.includes(token)) return true;
+  }
+  for (const match of text.toUpperCase().matchAll(/\b(?=[A-Z0-9]*\d)[A-Z0-9]{6}\b/g)) {
+    if (!known.includes(match[0])) return true;
+  }
+  return false;
 }
 
 const AMOUNT = "((?:\\d{1,3}(?:[ \\u00a0]\\d{3})+|\\d+)(?:[,.]\\d{1,2})?)";
@@ -315,9 +336,10 @@ export function replyUsesUnknownFact(
     "T"
   );
   const clocks = clockTokens(corpus);
-  for (const clock of clockTokens(text)) {
+  for (const clock of clockTokens(text, { skipDurations: true })) {
     if (!clocks.has(clock)) return true;
   }
+  if (unknownFlightOrPnr(text, corpus)) return true;
   const amounts = allowedAmounts(dossier, corpus);
   for (const amount of moneyTokens(text)) {
     if (![...amounts].some((known) => sameAmount(known, amount))) return true;

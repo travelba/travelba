@@ -130,14 +130,50 @@ function cancelProposed(actions: ConciergeAction[]) {
   return actions.map((row) => (row.status === "proposed" ? { ...row, status: "cancelled" as const } : row));
 }
 
+const INFO_ASK =
+  /\b(distance|combien de (?:km|kilom[eè]tres?)|temps de trajet|combien de temps|m[eé]t[eé]o|climat|quartier|g[eé]ograph|o[uù] se trouve|c['’]est quoi|entre les deux a[eé]roports?)\b/i;
+const ENGAGING_ASK =
+  /\b(annul|modif|chang(?:er|ement)|r[eé]serv|command|tarif|prix|devis|payer|paiement|chambre|surclass|transfert|chauffeur|restaurant|spa)\b/i;
+
+/** Question d’information : distance, météo, géographie, conseil. Pas une action à confirmer. */
+export function isInformationalAsk(message: string) {
+  const text = message.replace(/\s+/g, " ").trim();
+  if (!text) return false;
+  if (ENGAGING_ASK.test(text) && !/\bdistance\b|\bentre les deux a[eé]roports?\b/i.test(text)) return false;
+  return INFO_ASK.test(text);
+}
+
+function tidyConfirmSpacing(text: string) {
+  return text
+    .replace(/\s+/g, " ")
+    .replace(/\s+\./g, ".")
+    .replace(/\.{2,}/g, ".")
+    .replace(/\s+\?/g, " ?")
+    .trim();
+}
+
+function collapseConfirmStutter(text: string) {
+  let body = tidyConfirmSpacing(text);
+  body = body.replace(/(?:\s*Je confirme(?:\s+la demande)?\s*[.!]*)+\s*Je confirme\s*\?/gi, " Je confirme ?");
+  body = body.replace(/Je confirme\s*\?\s*Je confirme\s*\?/gi, "Je confirme ?");
+  return tidyConfirmSpacing(body);
+}
+
+export function stripConfirmQuestion(text: string, options?: { keepIfPresent?: boolean }) {
+  const body = collapseConfirmStutter(text);
+  if (options?.keepIfPresent) return body;
+  return tidyConfirmSpacing(body.replace(/\s*Je confirme(?:\s+la demande)?\s*[.?!]*/gi, " ").replace(/\s+/g, " "));
+}
+
 export function ensureConfirmQuestion(text: string) {
   let body = text.replace(/\s+/g, " ").trim();
   body = body.replace(/je transmets\s+(?:cela\s+|ça\s+|ca\s+)?à l['’]agence[^.?!]*/gi, "Rien n’est envoyé");
-  body = body.replace(/\s+/g, " ").replace(/\s+\./g, ".").trim();
+  body = collapseConfirmStutter(body);
   if (!body) body = "Rien n’est envoyé.";
   if (/je confirme\s*\?/i.test(body)) return clipConfirm(body);
+  body = body.replace(/\s*Je confirme(?:\s+la demande)?\s*[.!]*$/i, "").trim();
   const next = `${body.replace(/[.?!]+$/, "")}. Je confirme ?`;
-  return clipConfirm(next.replace(/\s+/g, " ").trim());
+  return clipConfirm(collapseConfirmStutter(next));
 }
 
 function clipConfirm(value: string) {
