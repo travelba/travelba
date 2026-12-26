@@ -373,7 +373,13 @@ function checkinLabel(status: string) {
 }
 
 function flightsOf(stay: ConciergeStay, checkins: EngineCheckin[], now: Date): EngineFlight[] {
-  const rows = stay.items.filter((item) => item.kind === "flight" || item.flightNumber);
+  const seen = new Set<string>();
+  const rows = stay.items.filter((item) => item.kind === "flight" || item.flightNumber).filter((item) => {
+    const key = `${item.flightNumber}|${item.date || ""}|${item.fromCode}|${item.toCode}|${item.clock}`;
+    if (seen.has(key)) return false;
+    seen.add(key);
+    return true;
+  });
   const mapped: EngineFlight[] = rows.map((item) => {
     const compact = (item.flightNumber || "").replace(/\s+/g, "");
     const check = checkins.find((row) => row.flightNumber && row.flightNumber.replace(/\s+/g, "") === compact);

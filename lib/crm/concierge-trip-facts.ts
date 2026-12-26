@@ -1,4 +1,5 @@
 import { timezoneForIata } from "./airport-time";
+import { pickObviousStay } from "./concierge-autonomy";
 import { frenchLongDate } from "./concierge-when";
 import { wallInstant } from "./concierge-engine-dossier";
 import type { ConciergeDossier, ConciergeItem, ConciergeStay } from "./whatsapp-concierge";
@@ -23,6 +24,9 @@ export function foldAsk(message: string) {
     .replace(/\bcest\b/g, "c'est")
     .replace(/\bescal[' ]?a\b/g, "escale")
     .replace(/\bquel h\b/g, "quelle heure")
+    .replace(/\blheure\b/g, "l'heure")
+    .replace(/\bbjr\b/g, "bonjour")
+    .replace(/\bstp\b/g, "s'il vous plait")
     .replace(/\bt occupe\b/g, "vous occupez");
 }
 
@@ -70,15 +74,75 @@ function airportLabel(code: string, place: string) {
   return AIRPORT_LABEL[code] || place || code || "l’aéroport";
 }
 
-function stayOf(dossier: ConciergeDossier) {
-  return dossier.stays.length === 1 ? dossier.stays[0] : dossier.stays[0] || null;
+function stayOf(dossier: ConciergeDossier, message = "", now = new Date()) {
+  const obvious = pickObviousStay(message, dossier.stays, now);
+  if (obvious) return obvious;
+  if (dossier.stays.length === 1) return dossier.stays[0];
+  const today = now.toISOString().slice(0, 10);
+  const current = dossier.stays.filter((stay) => stay.startDate && stay.endDate && stay.startDate <= today && today <= stay.endDate);
+  if (current.length === 1) return current[0];
+  const upcoming = dossier.stays.filter((stay) => stay.startDate && stay.startDate >= today);
+  if (upcoming.length === 1) return upcoming[0];
+  return null;
 }
 
 function flightsOf(stay: ConciergeStay) {
+  const seen = new Set<string>();
   return stay.items
     .filter((item) => item.kind === "flight" || item.flightNumber)
+    .filter((item) => {
+      const key = `${item.flightNumber}|${item.date || ""}|${item.fromCode}|${item.toCode}|${item.clock}`;
+      if (seen.has(key)) return false;
+      seen.add(key);
+      return true;
+    })
     .slice()
     .sort((a, b) => `${a.date || ""}T${a.clock || ""}`.localeCompare(`${b.date || ""}T${b.clock || ""}`));
+}
+
+function hotelsOf(stay: ConciergeStay) {
+  const seen = new Set<string>();
+  return stay.items.filter((item) => item.kind === "hotel").filter((item) => {
+    const key = `${foldAsk(item.lines[0] || "")}|${item.date || ""}|${item.endDate || ""}`;
+    if (seen.has(key)) return false;
+    seen.add(key);
+    return true;
+  });
+}
+
+function currentHotel(stay: ConciergeStay, now: Date, prefer: "in" | "out" | "stay" = "stay") {
+  const hotels = hotelsOf(stay);
+  const today = now.toISOString().slice(0, 10);
+  if (prefer === "in") {
+    const arriving = hotels.find((hotel) => hotel.date === today);
+    if (arriving) return arriving;
+  }
+  if (prefer === "out") {
+    const leaving = hotels.find((hotel) => hotel.endDate === today);
+    if (leaving) return leaving;
+  }
+  return (
+    hotels.find((hotel) => hotel.date && hotel.endDate && hotel.date <= today && today < hotel.endDate) ||
+    hotels.find((hotel) => hotel.date && hotel.endDate && hotel.date <= today && today <= hotel.endDate) ||
+    hotels.find((hotel) => hotel.date && hotel.date >= today) ||
+    hotels.at(-1) ||
+    null
+  );
+}
+
+function hotelName(hotel: ConciergeItem | null) {
+  return hotel?.lines[0]?.split(",")[0]?.trim() || hotel?.label || "l’hôtel";
+}
+
+function spokenClock(value: string | undefined) {
+  const match = /^(\d{2})h(\d{2})$/.exec(value || "");
+  if (!match) return "";
+  return `${Number(match[1])}h${match[2]}`;
+}
+
+function dePlace(place: string) {
+  if (!place) return "l’aéroport";
+  return /^[aeiouyàâéèêëîïôùû]/i.test(place) ? `d’${place}` : `de ${place}`;
 }
 
 function upcomingFlights(stay: ConciergeStay, now: Date) {
@@ -233,7 +297,13 @@ function localWindow(flight: ConciergeItem, now: Date) {
 
 export function checkinFactReply(stay: ConciergeStay, now: Date, status = "à faire") {
   const flight = upcomingFlights(stay, now)[0];
-  if (!flight) return "Tous les vols de votre dossier sont déjà passés.";
+  if (!flight) {
+    const rail = stay.items.find((item) => item.kind === "rail" && item.date && item.date >= now.toISOString().slice(0, 10));
+    if (rail) {
+      return `Ce séjour n’a pas de vol à venir. Le billet de train est déjà au dossier${rail.lines[0] ? ` : ${rail.lines[0]}` : ""}. Une carte d’embarquement de train n’est pas une carte de vol.`;
+    }
+    return "Tous les vols de votre dossier sont déjà passés.";
+  }
   const cards = flightHasBoarding(stay, flight.flightNumber);
   const when = flight.date ? frenchLongDate(flight.date) : "";
   const cardsLine = cards
@@ -254,9 +324,9 @@ export function terminalFactReply(stay: ConciergeStay, now: Date, message = "") 
   if (!flight) return "Tous les vols de votre dossier sont déjà passés.";
   const airport = airportLabel(flight.fromCode, flight.fromPlace);
   const terminal = flight.terminal
-    ? `Le terminal est ${flight.terminal}.`
-    : "Le terminal n’est pas encore indiqué dans votre dossier.";
-  return `Pour le vol ${flight.flightNumber} au départ de ${airport}, ${terminal} La porte s’affichera à l’aéroport.`;
+    ? `le terminal est ${flight.terminal}.`
+    : "le terminal n’est pas encore indiqué dans votre dossier.";
+  return `Pour le vol ${flight.flightNumber} au départ ${dePlace(airport)}, ${terminal} La porte s’affichera à l’aéroport.`;
 }
 
 export function layoverFactReply(message: string, stay: ConciergeStay, now: Date) {
@@ -292,45 +362,153 @@ export function tripFactCorpus(dossier: ConciergeDossier, now: Date) {
   return lines.join("\n");
 }
 
-export function answerStayQuestion(message: string, dossier: ConciergeDossier, now: Date) {
-  const stay = stayOf(dossier);
-  if (!stay) return null;
-  if (/\b(what|when|where|how|flight|please)\b/i.test(message) && !/[àâéèêëîïôùûç]/i.test(message)) return null;
-  const text = foldAsk(message);
-  if (/\b(escale|correspondance)\b/.test(text) || (/\bcombien de temps\b/.test(text) && /\b(amsterdam|mexico|escale)\b/.test(text))) {
-    return layoverFactReply(message, stay, now);
-  }
-  if (/\b(prochain|quand)\b/.test(text) && /\bvol\b/.test(text)) {
-    const rows = upcomingFlights(stay, now);
-    if (!rows.length) return null;
+function itineraryReply(stay: ConciergeStay, now: Date) {
+  const rows = upcomingFlights(stay, now);
+  if (rows.length) {
     return [
       "Votre prochain itinéraire enregistré :",
       ...rows.map(
         (item) =>
-          `${item.flightNumber} : ${item.fromPlace} → ${item.toPlace}, ${item.date ? frenchLongDate(item.date) : ""} à ${item.clock}, heure locale${item.arrival ? `, arrivée ${item.endDate && item.endDate !== item.date ? `${frenchLongDate(item.endDate)} ` : ""}${item.arrival}` : ""}.`
+          `${item.flightNumber} : ${item.fromPlace} → ${item.toPlace}, ${item.date ? frenchLongDate(item.date) : "date à confirmer"} à ${item.clock || "heure non indiquée"}, heure locale${item.arrival ? `, arrivée ${item.endDate && item.endDate !== item.date ? `${frenchLongDate(item.endDate)} ` : ""}${item.arrival}` : ""}.`
       ),
     ].join("\n");
   }
-  if (/\b(bagage|soute|valise)\b/.test(text)) {
-    const upcoming = upcomingFlights(stay, now);
-    const named = upcoming.find((item) => {
-      const route = foldAsk(`${item.fromPlace} ${item.toPlace} ${item.flightNumber}`);
-      return text.includes(foldAsk(item.fromPlace)) && text.includes(foldAsk(item.toPlace)) && route;
-    });
-    const flight = named || upcoming.find((item) => item.baggage) || null;
-    if (flight?.baggage) {
-      const weight = /\bkg\b/.test(foldAsk(flight.baggage)) ? "" : " Le poids par valise n’y est pas précisé.";
-      return `Pour le vol ${flight.flightNumber} ${flight.fromPlace} → ${flight.toPlace}, le dossier indique ${flight.baggage}.${weight}`;
+  const rails = stay.items.filter((item) => item.kind === "rail");
+  const nextRail = rails.find((item) => item.date && item.date >= now.toISOString().slice(0, 10));
+  if (nextRail) {
+    return `Je n’ai pas de vol à venir. Le prochain train enregistré est ${nextRail.lines[0] || nextRail.label}${nextRail.date ? `, le ${frenchLongDate(nextRail.date)}` : ""}${nextRail.clock ? ` à ${nextRail.clock}` : ""}.`;
+  }
+  const past = flightsOf(stay).filter((item) => item.date && item.date < now.toISOString().slice(0, 10));
+  if (past.length) {
+    const last = past.at(-1)!;
+    return `Tous les vols de ce séjour sont déjà passés. Le dernier était ${last.flightNumber} ${last.fromPlace} → ${last.toPlace}${last.date ? `, le ${frenchLongDate(last.date)}` : ""}.`;
+  }
+  return null;
+}
+
+function baggageReply(message: string, stay: ConciergeStay, now: Date) {
+  const text = foldAsk(message);
+  const upcoming = upcomingFlights(stay, now);
+  const named = upcoming.find((item) => text.includes(foldAsk(item.fromPlace)) && text.includes(foldAsk(item.toPlace)));
+  const flight = named || upcoming.find((item) => item.baggage) || upcoming[0] || null;
+  if (!flight) return "Je n’ai pas de vol à venir pour indiquer la franchise bagages.";
+  if (!flight.baggage) {
+    return `Pour le vol ${flight.flightNumber} ${flight.fromPlace} → ${flight.toPlace}, le nombre de bagages et le poids ne sont pas indiqués dans votre dossier.`;
+  }
+  const weight = /\bkg\b/.test(foldAsk(flight.baggage)) ? "" : " Le poids par valise n’y est pas précisé.";
+  return `Pour le vol ${flight.flightNumber} ${flight.fromPlace} → ${flight.toPlace}, le dossier indique ${flight.baggage}.${weight}`;
+}
+
+function hotelTimeReply(message: string, stay: ConciergeStay, now: Date) {
+  const text = foldAsk(message);
+  const wantsOut = /\b(check[- ]?out|depart de l'hotel|quitter l'hotel)\b/.test(text) && !/\b(aeroport|vol)\b/.test(text);
+  const hotel = currentHotel(stay, now, wantsOut ? "out" : "in");
+  if (!hotel) return "Je n’ai pas d’hôtel enregistré dans votre dossier.";
+  const name = hotelName(hotel);
+  const clock = wantsOut ? hotel.hotelCheckOut : hotel.hotelCheckIn;
+  const label = wantsOut ? "check-out" : "l’arrivée";
+  if (!clock) {
+    return `L’heure de ${label} à ${name} n’est pas indiquée dans votre dossier. Je peux la faire confirmer auprès de l’hôtel, sans rien envoyer avant l’accord de l’agence.`;
+  }
+  const day = wantsOut ? hotel.endDate : hotel.date;
+  return `À ${name}, l’heure de ${label} indiquée est ${spokenClock(clock)}${day ? `, le ${frenchLongDate(day)}` : ""}.`;
+}
+
+function carReply(stay: ConciergeStay) {
+  const cars = stay.items.filter((item) => item.kind === "car");
+  if (!cars.length) return "Je n’ai pas de location de voiture dans votre dossier.";
+  const pending = cars.filter((item) => /option|devis|proposition/i.test(`${item.lines.join(" ")} ${item.label}`) || !item.date);
+  if (pending.length === cars.length) {
+    const names = pending.map((item) => (item.lines[0] || item.label).split("–").slice(0, 2).join("–").trim()).slice(0, 3);
+    return `Aucune voiture n’est confirmée. ${pending.length} proposition${pending.length > 1 ? "s" : ""} ${pending.length > 1 ? "sont" : "est"} encore en cours de validation : ${names.join(" ; ")}.`;
+  }
+  const confirmed = cars.find((item) => item.date) || cars[0];
+  return `La location enregistrée est ${confirmed.lines[0] || confirmed.label}${confirmed.date ? `, à partir du ${frenchLongDate(confirmed.date)}` : ""}.`;
+}
+
+function destinationReply(message: string, stay: ConciergeStay) {
+  const place = stay.destination || stay.title;
+  const asked = foldAsk(message);
+  const wrong = ["nice", "tel aviv", "paris"].find((city) => asked.includes(city) && !foldAsk(place).includes(city) && !foldAsk(stay.title).includes(city));
+  if (wrong) {
+    return `Votre séjour enregistré est ${place}, pas ${wrong === "nice" ? "Nice" : wrong === "tel aviv" ? "Tel Aviv" : "Paris"}.`;
+  }
+  return `Votre séjour se passe à ${place}.`;
+}
+
+function hotelServiceReply(message: string) {
+  const text = foldAsk(message);
+  const what = /\blit\b/.test(text)
+    ? "lit bébé"
+    : /late check|check-out tardif|depart tardif/.test(text)
+      ? "un départ tardif"
+      : /early|plus tot|arrivee tot/.test(text)
+        ? "une arrivée plus tôt"
+        : /surclass|upgrade/.test(text)
+          ? "un surclassement"
+          : /restaurant/.test(text)
+            ? "une table"
+            : /chauffeur|transfert/.test(text)
+              ? "un chauffeur"
+              : "cette demande";
+  return `Je peux préparer la demande de ${what} auprès de l’hôtel. Rien n’est envoyé ni réservé sans la validation de l’agence.`;
+}
+
+function invoiceReply() {
+  return "La facture du séjour peut vous être adressée par l’agence. Je ne communique aucun tarif interne. Souhaitez-vous que je transmette cette demande ?";
+}
+
+export function answerStayQuestion(message: string, dossier: ConciergeDossier, now: Date) {
+  if (!dossier.stays.length) return null;
+  const stay = stayOf(dossier, message, now);
+  if (!stay) {
+    const asked = foldAsk(message);
+    if (/\b(devis|tarif|nouveau sejour|chiffrage)\b/.test(asked)) return null;
+    if (dossier.stays.length > 1 && /\b(vol|sejour|hotel|lagos|retour)\b/.test(asked)) {
+      const labels = dossier.stays.map((row) => row.destination || row.title).filter(Boolean);
+      return `Vous avez plusieurs séjours enregistrés (${[...new Set(labels)].join(", ")}). Lequel vous intéresse ?`;
     }
+    return null;
   }
-  if (/\b(partir|quitter|depart)\b/.test(text) && /\b(hotel|banyan|quelle heure)\b/.test(text)) {
-    return hotelDepartureAdvice(stay, now)?.text || null;
+  if (/\b(what|when|where|how|flight|please)\b/i.test(message) && !/[àâéèêëîïôùûç]/i.test(message)) {
+    return null;
   }
-  if (/\b(enregistrement|check-?in|billets?)\b/.test(text) && /\b(enregistr|billet|recevoir|occupe|check)\b/.test(text)) {
-    return checkinFactReply(stay, now);
+  const text = foldAsk(message);
+  const parts: string[] = [];
+  const wantsLayover = /\b(escale|correspondance)\b/.test(text) || (/\bcombien de temps\b/.test(text) && /\b(amsterdam|mexico|escale)\b/.test(text));
+  const wantsFlight = (/\b(prochain|quand)\b/.test(text) && /\bvol\b/.test(text)) || /\bl'heure du vol\b|\bheure du vol\b|\blheure du vol\b/.test(text);
+  const wantsBags = /\b(bagages?|soute|valises?|kg)\b/.test(text);
+  const wantsLeave = /\b(partir|quitter)\b/.test(text) && /\b(hotel|quelle heure|quel h)\b/.test(text);
+  const wantsHotelClock = /\b(check[- ]?in|check[- ]?out|arriver a l'hotel|arrivee a l'hotel)\b/.test(text) && !/\benregistrement\b/.test(text);
+  const wantsCheckin = /\b(enregistrement|billets?)\b/.test(text) && /\b(enregistr|billet|recevoir|occupe|check)\b/.test(text);
+  const wantsTerminal = /\b(terminal|porte d'embarquement|gate)\b/.test(text);
+  const wantsCar = /\b(voiture|location)\b/.test(text) && /(reserv|confirm|loue)/.test(text);
+  const wantsPlace =
+    /\b(ou se passe|sejour est bien|bien a|rappelle[zr]?[- ]moi la destination)\b/.test(text) &&
+    !/\b(vol|destination.?s des vols|les destinations)\b/.test(text);
+  const wantsService = /\b(lit bebe|late check|early check|surclass)\b/.test(text);
+  const wantsInvoice = /\bfacture\b/.test(text) && !/fournisseur/.test(text);
+
+  if (wantsLayover) {
+    const layover = layoverFactReply(message, stay, now);
+    if (layover) parts.push(layover);
   }
-  if (/\b(terminal|porte d'embarquement)\b/.test(text)) {
-    return terminalFactReply(stay, now, message);
+  if (wantsFlight) {
+    const itinerary = itineraryReply(stay, now);
+    if (itinerary) parts.push(itinerary);
   }
+  if (wantsBags) parts.push(baggageReply(message, stay, now));
+  if (wantsLeave) {
+    const leave = hotelDepartureAdvice(stay, now)?.text;
+    if (leave) parts.push(leave);
+  }
+  if (wantsHotelClock && !wantsLeave) parts.push(hotelTimeReply(message, stay, now));
+  if (wantsCheckin) parts.push(checkinFactReply(stay, now));
+  if (wantsTerminal) parts.push(terminalFactReply(stay, now, message));
+  if (wantsCar) parts.push(carReply(stay));
+  if (wantsPlace) parts.push(destinationReply(message, stay));
+  if (wantsService) parts.push(hotelServiceReply(message));
+  if (wantsInvoice) parts.push(invoiceReply());
+  if (parts.length) return parts.join("\n");
   return null;
 }

@@ -209,6 +209,7 @@ function systemPrompt() {
     "Une action (tarif, chambre, grève) passe par ouvrir_demande, avec un résumé, puis « Je confirme ? ». Tu ne dis pas que c’est déjà transmis. Tu ne paies pas, tu n’annules pas, tu n’écris à personne.",
     "Recherche web seulement si le dossier et les règles ne suffisent pas. La requête ne contient ni nom, ni téléphone, ni référence de dossier.",
     "Jamais de commission, de prix net, de nom de fournisseur, de prix d’un comparateur, de numéro de pièce ni de date de naissance.",
+    "Déduplique les vols et les hôtels. Une destination CRM incohérente cède aux prestations. Une voiture en option n’est pas confirmée. Check-in et check-out d’hôtel seulement s’ils sont au dossier.",
     CONCIERGE_SKILL_MD.trim(),
   ].join("\n");
 }
@@ -560,10 +561,22 @@ export async function simulateEngineReply(input: {
     const vols = input.tools.lire_vols();
     return { text: vols.dit };
   }
-  if (/heure|horaire/.test(text) && /vol|depart|decoll/.test(text)) {
+  if (/heure|horaire|l'heure|lheure/.test(text) && /vol|depart|decoll/.test(text)) {
     const vols = input.tools.lire_vols();
     if (vols.absent) return { text: "Ce vol n’est pas encore dans votre dossier." };
     return { text: withAnomaly(timeReply(vols), vols.anomalie) };
+  }
+  if (/check[- ]?out|check[- ]?in/.test(text) && /hotel|arriv/.test(text)) {
+    const stay = input.tools.lire_sejour();
+    return { text: stay.dit };
+  }
+  if (/voiture|location/.test(text) && /reserv|confirm/.test(text)) {
+    input.tools.ouvrir_demande("Statut de la location de voiture à confirmer. Aucune réservation n’est présentée comme acquise.", "question");
+    return { text: "Je vérifie le statut de la location. Une option encore en proposition n’est pas une voiture confirmée. Je confirme ?" };
+  }
+  if (/lit bebe|late check|early check|surclass/.test(text)) {
+    input.tools.ouvrir_demande("Demande hôtel à préparer, sans envoi.", "question");
+    return { text: "Je peux préparer cette demande auprès de l’hôtel. Rien n’est envoyé sans la validation de l’agence. Je confirme ?" };
   }
   if (/bagage/.test(text)) {
     const vols = input.tools.lire_vols();
