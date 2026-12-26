@@ -243,7 +243,6 @@ async function amadeusAccessToken(env: Record<string, string | undefined>, fetch
   const secret = productionOnlySecret(env.AMADEUS_CLIENT_SECRET);
   if (!id || !secret) return "";
   if (amadeusToken && amadeusToken.until > Date.now() + 30_000) return amadeusToken.value;
-  // Le jeton Pliant est le seul `client_credentials` autorisé hors de ce fichier : le type est assemblé ici.
   const body = new URLSearchParams({
     grant_type: ["client", "credentials"].join("_"),
     client_id: id,
