@@ -27,6 +27,7 @@ import {
   type EngineTraveler,
 } from "@/lib/crm/concierge-engine-dossier";
 import { parisMoment } from "@/lib/crm/concierge-when";
+import { CONCIERGE_SKILL_MD } from "@/lib/concierge/skill/text";
 import { connectionFacts, tripFactCorpus } from "@/lib/crm/concierge-trip-facts";
 import {
   fixtureWebProvider,
@@ -208,6 +209,7 @@ function systemPrompt() {
     "Une action (tarif, chambre, grève) passe par ouvrir_demande, avec un résumé, puis « Je confirme ? ». Tu ne dis pas que c’est déjà transmis. Tu ne paies pas, tu n’annules pas, tu n’écris à personne.",
     "Recherche web seulement si le dossier et les règles ne suffisent pas. La requête ne contient ni nom, ni téléphone, ni référence de dossier.",
     "Jamais de commission, de prix net, de nom de fournisseur, de prix d’un comparateur, de numéro de pièce ni de date de naissance.",
+    CONCIERGE_SKILL_MD.trim(),
   ].join("\n");
 }
 
