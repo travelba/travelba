@@ -753,6 +753,13 @@ export async function receiveWhatsappWebhook(input: {
       });
       const turn = phase.turn;
       tools = turn.tools?.length ? [...new Set([...(linkedBooking ? ["ajouter_piece"] : []), ...turn.tools])] : tools;
+      if (phase.webProvider && phase.webProvider !== "none") {
+        tools = [...new Set([...(tools || []), `web:${phase.webProvider}`])];
+      }
+      console.info(
+        "[whatsapp-concierge]",
+        JSON.stringify({ web: phase.webProvider || "none", tools: tools || [], handoff: turn.handoff })
+      );
       bookingId = turn.bookingId || linkedBooking;
       authorizationCheck = turn.authorizationCheck || null;
       handoff = turn.handoff;

@@ -30,14 +30,23 @@ import { parisMoment } from "@/lib/crm/concierge-when";
 import { CONCIERGE_SKILL_MD } from "@/lib/concierge/skill/text";
 import { connectionFacts, tripFactCorpus } from "@/lib/crm/concierge-trip-facts";
 import {
+  defaultEngineWebProvider,
   fixtureWebProvider,
   prepareWebHits,
   publicHttps,
   readPublicPage,
   resolveWebProvider,
+  webProviderLogName,
   type WebProvider,
 } from "@/lib/crm/concierge-engine-web";
-import { actionFromRow, actionToRow, applyConciergeTurn, ensureConfirmQuestion } from "@/lib/crm/concierge-actions";
+import {
+  actionFromRow,
+  actionToRow,
+  applyConciergeTurn,
+  ensureConfirmQuestion,
+  isInformationalAsk,
+  stripConfirmQuestion,
+} from "@/lib/crm/concierge-actions";
 import { looksLikePan } from "@/lib/crm/pan";
 import { aiGatewayConfigured, openaiApiKey } from "@/lib/crm/ingest-types";
 import { plannedWrite } from "@/lib/crm/concierge-grader";
@@ -149,7 +158,7 @@ function note(session: Session, name: string, dit: string) {
 }
 
 function forbiddenReply(text: string) {
-  return /little emperors|expedia|\btaap\b|\bpliant\b|\bfournisseur\b|\bcommission\b|\bprix net\b|\bco[uû]t net\b|\bnet price\b|hotelbeds|booking\.com|kayak|skyscanner|tripadvisor|opodo|airbnb/i.test(
+  return /little emperors|expedia|\btaap\b|\bpliant\b|\bfournisseur\b|\bcommission\b|\bprix net\b|\bco[uû]t net\b|\bnet price\b|hotelbeds|booking\.com|kayak|skyscanner|tripadvisor|opodo|airbnb|\bperplexity\b|\btavily\b/i.test(
     text
   );
 }
@@ -195,20 +204,21 @@ function routerOwned(message: string) {
 
 function systemPrompt() {
   return [
-    "Tu es Le Concierge de Travel Business Agency. Vouvoiement, ton sobre et chaleureux. Un seul message. Tu ne signes pas.",
-    "Tu réponds avec les outils. Un fait d’heure, de vol, de solde, d’hôtel ou de formalité ne se dit que s’il sort d’un outil.",
+    "Tu es Le Concierge de Travel Business Agency. Vouvoiement, ton sobre et chaleureux, conversation fluide. Un seul message. Tu ne signes pas.",
+    "Deux registres. Savoir général et conseil (géographie, distance et durée indicatives entre aéroports, villes ou hôtels, quartiers, usages, climat, restaurants, activités) : tu réponds directement, naturellement, avec des estimations présentées comme telles (« environ 45 à 50 km, soit 50 minutes à 1h15 selon la circulation »). Tu n’ouvres pas de demande et tu ne demandes pas « Je confirme ? » pour une simple question d’information. Données du dossier (numéro de vol, horaire de billet, PNR, siège, annulation, prix, solde, réservation) : zéro invention, tu vérifies avec les outils.",
+    "Un fait d’heure de vol, de solde, d’hôtel réservé ou de formalité du dossier ne se dit que s’il sort d’un outil. Une distance ou un temps de trajet indicatif n’est pas un horaire de billet.",
     "Vols : lire_vols. Cite chaque segment à venir avec les villes (Acapulco → Mexico), le numéro, le jour et les heures. Si l’arrivée est le lendemain, dis la date d’arrivée. Un itinéraire à plusieurs vols se dit en entier, sans le couper à deux segments. Si le client demande un jour sans vol, dis-le et annonce tout de suite le prochain vol enregistré, sans ouvrir de demande à l’agence. « Aujourd’hui » et « demain » seulement avec la date absolue. Heure locale de l’aéroport de départ. N’ajoute l’heure de Paris que pour un vol au départ de France. Une anomalie (retour daté avant l’aller) se signale telle quelle, sans l’interpréter.",
-    "Escale : lis les correspondances déjà calculées dans lire_vols. Donne la durée, les deux horaires, et le changement d’aéroport s’il y en a un (NLU puis MEX à Mexico). Une faute de frappe (escal’a, Ombien, Cnest, quel h) ne change pas la question.",
-    "Départ de l’hôtel : lire_sejour et lire_vols. Dis s’il y a un transfert ce jour-là. Sinon, conseille une heure de départ à partir du prochain vol, et propose un transfert privé. N’invente pas un horaire de transfert.",
+    "Escale : lis les correspondances déjà calculées dans lire_vols. Donne la durée, les deux horaires, et le changement d’aéroport s’il y en a un (NLU puis MEX à Mexico). Une question de distance entre ces aéroports se répond directement, avec une estimation indicative, et tu peux proposer un transfert privé. Une faute de frappe (escal’a, Ombien, Cnest, quel h) ne change pas la question.",
+    "Départ de l’hôtel : lire_sejour et lire_vols. Dis s’il y a un transfert ce jour-là. Sinon, conseille une heure de départ à partir du prochain vol, et propose un transfert privé. Un temps de trajet vers l’aéroport se dit comme une estimation indicative, jamais comme une réservation.",
     "Terminal : nomme le prochain vol et l’aéroport de départ. Si le terminal manque, dis-le. La porte se lit à l’aéroport. N’écris jamais un message technique (suivi, API, délai, timeout).",
     "Si le vol demandé n’est pas dans lire_vols, dis que ce vol n’est pas encore dans le dossier.",
     "Si le client corrige, doute ou demande les destinations, relis l’historique et donne le trajet complet. Ne renvoie pas la même phrase. Pas de repli « Je n’ai pas cette information » quand le dossier a les villes ou les horaires d’escale.",
     "Enregistrement : statut_checkin. L’équipe Travel BA s’occupe de l’enregistrement dès l’ouverture, puis les cartes arrivent sur WhatsApp et dans l’espace client. Une carte d’un vol déjà passé ne concerne pas le prochain vol. Ne demande pas « Je confirme ? » pour ce service.",
-    "Restaurant : recherche_web, deux ou trois adresses près de l’hôtel, puis propose de transmettre la réservation à l’agence. Tu ne réserves pas.",
+    "Restaurant : recherche_web, deux ou trois adresses près de l’hôtel, puis propose de transmettre la réservation à l’agence. Tu ne réserves pas. Une simple idée de table n’est pas une demande à confirmer.",
     "Une règle générale (aéroport, formalité, météo) se présente comme une règle générale. L’agence confirme les visas et les horaires critiques.",
-    "Une action (tarif, chambre, grève) passe par ouvrir_demande, avec un résumé, puis « Je confirme ? ». Tu ne dis pas que c’est déjà transmis. Tu ne paies pas, tu n’annules pas, tu n’écris à personne.",
-    "Recherche web seulement si le dossier et les règles ne suffisent pas. La requête ne contient ni nom, ni téléphone, ni référence de dossier.",
-    "Jamais de commission, de prix net, de nom de fournisseur, de prix d’un comparateur, de numéro de pièce ni de date de naissance.",
+    "Une action engageante (modification, annulation, demande à un hôtel ou un fournisseur, transfert ou service payant, tarif, chambre) passe par ouvrir_demande, avec un résumé, puis une confirmation naturelle, une seule fois. Tu ne dis pas que c’est déjà transmis. Tu ne paies pas, tu n’annules pas, tu n’écris à personne. Tu n’ajoutes jamais « Je confirme ? » après avoir déjà écrit « Je confirme ».",
+    "recherche_web dès que l’info est vivante ou précise : trafic, horaires d’ouverture, météo du jour, événements, formalités, changements récents. La requête ne contient ni nom, ni téléphone, ni référence de dossier.",
+    "Jamais de commission, de prix net, de nom de fournisseur, de prix d’un comparateur, de numéro de pièce ni de date de naissance. Jamais de jargon interne.",
     "Déduplique les vols et les hôtels. Une destination CRM incohérente cède aux prestations. Une voiture en option n’est pas confirmée. Check-in et check-out d’hôtel seulement s’ils sont au dossier.",
     CONCIERGE_SKILL_MD.trim(),
   ].join("\n");
@@ -337,6 +347,7 @@ function createCalls(input: EngineInput, view: ReturnType<typeof normalizeDossie
     ouvrir_demande(resume: string, kind: string) {
       const summary = resume.replace(/\s+/g, " ").trim().slice(0, 400);
       if (!summary || /\d{6,}/.test(summary) || looksLikePan(summary)) return { accepted: false };
+      if (isInformationalAsk(input.message)) return { accepted: false };
       if (!HANDOFF_KINDS.includes(kind as (typeof HANDOFF_KINDS)[number])) return { accepted: false };
       session.handoff = kind as HandoffKind;
       session.summary = summary;
@@ -434,7 +445,7 @@ function asyncTools(base: EngineCalls, web: WebProvider, session: Session, hidde
     }),
     recherche_web: tool({
       description:
-        "Recherche publique si le dossier ne suffit pas. Restaurants : deux ou trois adresses près de l’hôtel. Sans nom, sans téléphone, sans référence.",
+        "Recherche publique pour une info vivante ou précise (distance actuelle, trafic, horaires, météo, formalités, restaurants). Sans nom, sans téléphone, sans référence.",
       inputSchema: z.object({ query: z.string() }),
       execute: async ({ query }) => finishWeb(web, session, query, hidden),
     }),
@@ -691,7 +702,7 @@ function skippedResult(kind: string, started: number): EngineResult {
     latencyMs: Date.now() - started,
     tokens: null,
     model: null,
-    webProvider: "off",
+    webProvider: "none",
     skipped: kind,
     access: kind === "acces",
     optOut: kind === "stop",
@@ -713,7 +724,7 @@ export async function runConciergeEngine(input: EngineInput): Promise<EngineResu
     travelers: input.travelers,
     checkins: input.checkins,
   });
-  const web = input.web || fixtureWebProvider();
+  const web = defaultEngineWebProvider(input.web);
   const session: Session = { called: [], corpus: [], handoff: null, summary: "", hosts: new Set() };
   const calls = createCalls({ ...input, now }, view, web, session);
   const prompt = userPrompt({ message: input.message, history, view, now });
@@ -751,7 +762,26 @@ export async function runConciergeEngine(input: EngineInput): Promise<EngineResu
   }
   const corpus = `${session.corpus.join("\n")}\n${conciergeContextText(input.dossier)}\n${tripFactCorpus(input.dossier, now)}`;
   const filtered = filterEngineReply({ text: drafted, dossier: input.dossier, history, corpus });
-  const reply = session.handoff ? ensureConfirmQuestion(filtered.text) : filtered.text;
+  const informational = isInformationalAsk(input.message);
+  if (informational) session.handoff = null;
+  const reply = informational
+    ? stripConfirmQuestion(filtered.text)
+    : session.handoff
+      ? ensureConfirmQuestion(filtered.text)
+      : stripConfirmQuestion(filtered.text, { keepIfPresent: true });
+  const webProvider = webProviderLogName(web.name);
+  if (!input.generate) {
+    console.info(
+      "[concierge-engine]",
+      JSON.stringify({
+        web: webProvider,
+        tools: session.called,
+        latencyMs: Date.now() - started,
+        blocked: filtered.blocked,
+        handoff: session.handoff,
+      })
+    );
+  }
   return {
     reply,
     handoff: session.handoff,
@@ -761,7 +791,7 @@ export async function runConciergeEngine(input: EngineInput): Promise<EngineResu
     latencyMs: Date.now() - started,
     tokens,
     model,
-    webProvider: web.name,
+    webProvider,
     skipped: drafted ? null : "vide",
     access: false,
     optOut: false,
@@ -881,7 +911,7 @@ export async function recordConciergeShadow(
     travelers,
     checkins,
     generate: options.generate,
-    web: options.web || (options.generate ? fixtureWebProvider() : resolveWebProvider()),
+    web: options.web || (options.generate && process.env.NODE_ENV === "test" ? fixtureWebProvider() : resolveWebProvider()),
   });
   const inserted = await admin.from("crm_concierge_shadow").insert({
     customer_id: event.customerId,
