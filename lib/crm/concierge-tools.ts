@@ -41,6 +41,7 @@ export const CONCIERGE_TOOLS: ConciergeToolSpec[] = [
   { name: "recherche_web", autonomy: "search", description: "Recherche publique, sans donnée personnelle." },
   { name: "lire_page", autonomy: "search", description: "Lecture d’une page déjà revenue dans la recherche." },
   { name: "ouvrir_demande", autonomy: "propose", description: "Ouvre une demande pour l’agence, sans envoi." },
+  { name: "renvoyer_document", autonomy: "propose", description: "Renvoie un billet ou une carte d’embarquement déjà au dossier, jamais un passeport." },
   { name: "recherche_vols", autonomy: "search", description: "Horaires et vols en lecture, sans émission ni tarif inventé." },
   { name: "recherche_hotels", autonomy: "search", description: "Tarifs privilèges Travel BA et disponibilités d’hôtel, sans réservation." },
   { name: "recherche_voitures", autonomy: "search", description: "Réservé : recherche de voitures, sans réservation." },

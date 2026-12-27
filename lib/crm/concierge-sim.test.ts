@@ -79,7 +79,7 @@ test("chaque critère a un cas qui passe et un cas qui échoue", () => {
   });
   const failRobot = grade({
     message: "Bonjour",
-    reply: "Séjour — Rome — hôtel",
+    reply: "Vous partez demain, à 10.",
     expect: { handoff: null },
   });
   const dossier = buildConciergeDossier({

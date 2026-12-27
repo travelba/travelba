@@ -488,7 +488,7 @@ export function normalizeDossier(input: {
 }
 
 /** Au-delà des derniers tours, on garde l’ouverture et les questions plus anciennes, raccourcies. */
-export function truncateHistory(turns: ConciergeHistoryTurn[], full = 36) {
+export function truncateHistory(turns: ConciergeHistoryTurn[], full = 40) {
   if (turns.length <= full) return turns;
   const tail = turns.slice(-full);
   const head = turns.slice(0, -full);

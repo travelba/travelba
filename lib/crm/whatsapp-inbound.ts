@@ -737,7 +737,7 @@ export async function receiveWhatsappWebhook(input: {
       const history = input.store.conversationHistory ? await input.store.conversationHistory(customer.id, e164) : [];
       prior = history
         .filter((row) => row.twilio_sid !== sid && !row.body.startsWith("Conversation rendue au Concierge"))
-        .slice(-32)
+        .slice(-CONVERSATION_HISTORY_LIMIT)
         .map((row) => ({ direction: row.direction, body: row.body, at: row.created_at }));
       const brief = (await input.store.loadBrief?.(e164)) || null;
       const storedKnowledge = await input.store.loadKnowledge?.();

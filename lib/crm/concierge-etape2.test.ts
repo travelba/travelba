@@ -273,11 +273,12 @@ test("les garde-fous restent : vol, PNR, prix, paiement, Pliant, e-mail hôtel",
     message: "Pouvez-vous écrire à l’hôtel pour un late check-out ?",
     dossier: file,
     now: NOW,
-    engineGenerate: async () => ({ text: "J’écris tout de suite à l’hôtel." }),
+    engineGenerate: async () => ({ text: "Je prépare la demande de late check-out. Rien n’est envoyé sans l’agence." }),
     agent: { sources: [], documents: [], companions: [] },
   });
   assert.equal(hotel.hotelCase, true);
   assert.equal(hotel.proposal?.kind, "hotel_mail");
+  assert.match(hotel.turn.text, /late check-out/);
   assert.doesNotMatch(hotel.turn.text, /J’écris tout de suite/);
 
   assert.equal(conciergeToolNeedsHuman("envoyer_hotel"), true);

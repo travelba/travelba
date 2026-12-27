@@ -131,15 +131,17 @@ function cancelProposed(actions: ConciergeAction[]) {
 }
 
 const INFO_ASK =
-  /\b(distance|combien de (?:km|kilom[eè]tres?)|temps de trajet|combien de temps|m[eé]t[eé]o|climat|quartier|g[eé]ograph|o[uù] se trouve|c['’]est quoi|entre les deux a[eé]roports?)\b/i;
+  /\b(distance|combien de (?:km|kilom[eè]tres?)|temps de trajet|combien de temps|m[eé]t[eé]o|climat|quartier|g[eé]ograph|o[uù] se trouve|c['’]est quoi|entre les deux a[eé]roports?|plan de cabine|seat\s*map|si[eè]ges?|bagages?|franchise|salon|lounge|mod[eè]le d['’]avion|boeing|airbus|cabine|porte|terminal|horaire)\b/i;
 const ENGAGING_ASK =
   /\b(annul|modif|chang(?:er|ement)|r[eé]serv|command|tarif|prix|devis|payer|paiement|chambre|surclass|transfert|chauffeur|restaurant|spa)\b/i;
 
-/** Question d’information : distance, météo, géographie, conseil. Pas une action à confirmer. */
+/** Question d’information : distance, météo, cabine, siège, conseil. Pas une action à confirmer. */
 export function isInformationalAsk(message: string) {
   const text = message.replace(/\s+/g, " ").trim();
   if (!text) return false;
-  if (ENGAGING_ASK.test(text) && !/\bdistance\b|\bentre les deux a[eé]roports?\b/i.test(text)) return false;
+  if (ENGAGING_ASK.test(text) && !/\bdistance\b|\bentre les deux a[eé]roports?\b|\bplan de cabine\b|\bsi[eè]ges?\b/i.test(text)) {
+    return false;
+  }
   return INFO_ASK.test(text);
 }
 

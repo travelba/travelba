@@ -329,15 +329,18 @@ export function replyUsesUnknownFact(
   text: string,
   dossier: ConciergeDossier,
   history: ConciergeHistoryTurn[],
-  extra = ""
+  extra = "",
+  options?: { allowPublicUrls?: boolean; ignoreClocks?: boolean }
 ) {
   const corpus = `${conciergeContextText(dossier)}\n${history.map((row) => row.body).join("\n")}\n${extra}`.replace(
     /T00:00(?::00)?/g,
     "T"
   );
-  const clocks = clockTokens(corpus);
-  for (const clock of clockTokens(text, { skipDurations: true })) {
-    if (!clocks.has(clock)) return true;
+  if (!options?.ignoreClocks) {
+    const clocks = clockTokens(corpus);
+    for (const clock of clockTokens(text, { skipDurations: true })) {
+      if (!clocks.has(clock)) return true;
+    }
   }
   if (unknownFlightOrPnr(text, corpus)) return true;
   const amounts = allowedAmounts(dossier, corpus);
@@ -350,7 +353,15 @@ export function replyUsesUnknownFact(
   }
   if (unknownReference(text, dossier, corpus)) return true;
   for (const match of text.matchAll(/https?:\/\/[^\s)]+/gi)) {
-    if (!allowedUrl(match[0], dossier, corpus)) return true;
+    if (allowedUrl(match[0], dossier, corpus)) continue;
+    if (
+      options?.allowPublicUrls &&
+      /^https:\/\//i.test(match[0]) &&
+      !/supabase\.co|X-Amz-|signature=|token=/i.test(match[0])
+    ) {
+      continue;
+    }
+    return true;
   }
   if (replyContainsPan(text)) return true;
   return false;
@@ -733,9 +744,8 @@ function modelHandoffAllowed(message: string, kind: NonNullable<ConciergeModelRe
   return false;
 }
 
-/** Fiche « libellé — valeur » ou vol en virgules. On reprend alors la phrase du routeur. */
+/** Fiche « libellé — valeur » ou vol en virgules. Un tiret de phrase n’est pas robotique. */
 export function soundsRobotic(text: string) {
-  if (/ — /.test(text)) return true;
   if (/vous partez .+, à \d/i.test(text)) return true;
   if (/,\s*vol [A-Z0-9]+,/i.test(text)) return true;
   if (/you leave .+, at \d/i.test(text)) return true;
