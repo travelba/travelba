@@ -5,6 +5,7 @@ import { planConciergeConversation, type ConciergeGenerator, type ConciergeHisto
 import { inTripHelp, planFollowups, type PlannedFollowup, type ProposalDraft, type TripBrief } from "@/lib/crm/concierge-journey";
 import { planTravelAsk, type HeldStay } from "@/lib/crm/concierge-travel-ask";
 import type { FlightSearchFn } from "@/lib/crm/concierge-flight-search";
+import type { HotelStaySearchFn } from "@/lib/crm/concierge-hotel-search";
 import { factsFromDossier } from "@/lib/crm/concierge-touchpoints";
 import { paymentDraft, serviceDraft } from "@/lib/crm/concierge-proposals";
 import { rankKnowledge, knowledgePrompt, type KnowledgeChunk } from "@/lib/crm/concierge-knowledge";
@@ -64,6 +65,8 @@ export async function planPhase2(input: {
   heldStays?: HeldStay[];
   searchFlights?: FlightSearchFn;
   flightEnv?: Record<string, string | undefined>;
+  searchHotels?: HotelStaySearchFn;
+  hotelEnv?: Record<string, string | undefined>;
   travelers?: EngineTraveler[];
   checkins?: EngineCheckin[];
   memory?: ConciergeMemoryFact[];
@@ -126,6 +129,8 @@ export async function planPhase2(input: {
           now,
           searchFlights: input.searchFlights,
           flightEnv: input.flightEnv || input.engineEnv,
+          searchHotels: input.searchHotels,
+          hotelEnv: input.hotelEnv || input.engineEnv,
         });
 
   if (agent && agentHolds) {
@@ -153,6 +158,10 @@ export async function planPhase2(input: {
         memory: input.memory,
         searchHistory: input.searchHistory,
         saveMemory: input.saveMemory,
+        searchFlights: input.searchFlights,
+        flightEnv: input.flightEnv || input.engineEnv,
+        searchHotels: input.searchHotels,
+        hotelEnv: input.hotelEnv || input.engineEnv,
       });
       webProvider = webProviderLogName(engine.webProvider);
       const usable =
@@ -230,6 +239,8 @@ export async function planPhase2(input: {
         now,
         searchFlights: input.searchFlights,
         flightEnv: input.flightEnv || input.engineEnv,
+        searchHotels: input.searchHotels,
+        hotelEnv: input.hotelEnv || input.engineEnv,
       });
       if (late) {
         brief = late.brief;
