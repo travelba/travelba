@@ -311,6 +311,18 @@ _Inclus avec Travel BA :_ petit-déjeuner quotidien pour deux personnes.
 
 Faites glisser les cartes, puis touchez « Choisir cette chambre ».
 
+## Réservation d’hôtel
+Client : Prends-moi la Chambre Classique le 28 mars
+Concierge :
+*Hôtel Richer de Belleval* — Montpellier
+Chambre Classique
+Du 28 au 29 mars 2027
+420 €
+Inclus avec Travel BA : petit-déjeuner quotidien pour deux personnes.
+Annulation gratuite jusqu’au 26 mars 2027.
+
+Souhaitez-vous régler cette réservation par l’agence sur votre compte ou par carte bancaire (CB) ?
+
 ## Partage
 Client : Comment partager le voyage à ma femme ?
 Concierge :

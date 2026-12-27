@@ -32,6 +32,7 @@ export type TripBrief = {
   flightPick?: import("./concierge-flight-pick").FlightPickState | null;
   hotelPick?: import("./concierge-hotel-search").HotelStayOption[] | null;
   hotelChosen?: import("./concierge-hotel-search").HotelStayOption | null;
+  hotelBook?: import("./concierge-hotel-book").HotelBookPending | null;
   /** Horodatage du dernier enregistrement. Absent des briefs de test. */
   updatedAt?: string | null;
 };

@@ -1197,6 +1197,7 @@ export async function planTravelAsk(input: {
         flightPick: input.brief.flightPick || unpacked.flightPick,
         hotelPick: input.brief.hotelPick || unpacked.hotelPick,
         hotelChosen: input.brief.hotelChosen || unpacked.hotelChosen,
+        hotelBook: input.brief.hotelBook || unpacked.hotelBook,
         wishes: unpacked.flightPick || unpacked.hotelPick ? unpacked.wishes : input.brief.wishes,
       }
     : null;

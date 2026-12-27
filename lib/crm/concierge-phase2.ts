@@ -35,6 +35,13 @@ import {
   isPassiveHotelFormatReply,
   planHotelCatalog,
 } from "@/lib/crm/concierge-hotel-carousel";
+import {
+  hotelBookEligible,
+  planHotelBookTurn,
+  type HotelBookAccess,
+  type HotelBookPending,
+} from "@/lib/crm/concierge-hotel-book";
+import type { HotelBookRunResult } from "@/lib/crm/concierge-hotel-book-run";
 
 export type Phase2Result = {
   turn: ConciergeTurn;
@@ -125,6 +132,7 @@ function attachHotelCatalog(input: {
   const hotels = input.brief?.hotelPick || [];
   const presenting =
     hotels.length >= 2 &&
+    !(input.turn.tools || []).includes("reserver_hotel") &&
     (asksHotelPhotos(input.message) ||
       asksHotelCatalogRedo(input.message) ||
       /\*1\.\s/.test(input.turn.text) ||
@@ -161,6 +169,90 @@ function attachHotelCatalog(input: {
     mediaUrls: [],
     photoCaptions: [],
   };
+}
+
+async function applyHotelBook(input: {
+  message: string;
+  brief: TripBrief | null;
+  access: HotelBookAccess | null | undefined;
+  now: Date;
+  stayId: string | null;
+  bookHotel?: (input: { pending: HotelBookPending; pay: "agency" | "card" }) => Promise<HotelBookRunResult>;
+  lang: "fr" | "en";
+  firstName: string;
+  history: ConciergeHistoryTurn[];
+}): Promise<{ turn: ConciergeTurn; brief: TripBrief | null } | null> {
+  const hotels = input.brief?.hotelPick || [];
+  const plan = planHotelBookTurn({
+    message: input.message,
+    hotels,
+    chosen: input.brief?.hotelChosen,
+    pending: input.brief?.hotelBook,
+    checkIn: input.brief?.start || "",
+    checkOut: input.brief?.end || "",
+    access: input.access,
+    now: input.now,
+  });
+  if (plan.kind === "pass") return null;
+  const baseBrief = (patch: Partial<TripBrief>): TripBrief => ({
+    phone: input.brief?.phone || "",
+    destination: input.brief?.destination || null,
+    start: input.brief?.start || null,
+    end: input.brief?.end || null,
+    travellers: input.brief?.travellers || null,
+    budget: input.brief?.budget || null,
+    wishes: input.brief?.wishes || null,
+    stage: "ready",
+    origin: input.brief?.origin,
+    flightPick: input.brief?.flightPick,
+    hotelPick: input.brief?.hotelPick,
+    hotelChosen: input.brief?.hotelChosen,
+    hotelBook: input.brief?.hotelBook,
+    ...patch,
+  });
+  const signed = (text: string, handoff: ConciergeTurn["handoff"] = null): ConciergeTurn => {
+    const packed = packBubbles({
+      text,
+      opening: conciergeOpening(input.history, input.now),
+      firstName: input.firstName,
+      lang: input.lang,
+    });
+    const body = packed.length ? packed : [withConciergeSignature(text)];
+    return {
+      handoff,
+      bookingId: input.stayId,
+      text: body.join("\n\n"),
+      messages: body,
+      cover: null,
+      mediaUrls: [],
+      optOut: false,
+      access: false,
+      tools: ["reserver_hotel"],
+    };
+  };
+  if (plan.kind === "refuse-card" || plan.kind === "need-room" || plan.kind === "ask-pay") {
+    return { turn: signed(plan.reply), brief: input.brief };
+  }
+  if (plan.kind === "handoff") {
+    return { turn: signed(plan.reply, "question"), brief: input.brief };
+  }
+  if (plan.kind === "recap") {
+    return {
+      turn: signed(plan.reply),
+      brief: baseBrief({ hotelChosen: plan.chosen, hotelBook: plan.pending }),
+    };
+  }
+  if (plan.kind === "execute") {
+    if (!hotelBookEligible(input.access) || !input.bookHotel) {
+      return { turn: signed("Je transmets à l’équipe Travel BA.", "question"), brief: input.brief };
+    }
+    const done = await input.bookHotel({ pending: plan.pending, pay: plan.pay });
+    return {
+      turn: signed(done.reply, done.ok ? null : "question"),
+      brief: baseBrief({ hotelBook: done.booked || plan.pay === "card" ? null : plan.pending }),
+    };
+  }
+  return null;
 }
 
 function foreignReference(message: string, dossier: ConciergeDossier) {
@@ -205,6 +297,9 @@ export async function planPhase2(input: {
     jusqua?: string;
   }) => Promise<HistoryHit[]>;
   saveMemory?: (row: { kind: string; fact: string; source?: string }) => Promise<{ saved: boolean }>;
+  hotelAccess?: HotelBookAccess | null;
+  customerId?: string | null;
+  bookHotel?: (input: { pending: HotelBookPending; pay: "agency" | "card" }) => Promise<HotelBookRunResult>;
 }): Promise<Phase2Result> {
   const now = input.now || new Date();
   const lang: ReplyLang = messageLanguage(input.message);
@@ -229,6 +324,37 @@ export async function planPhase2(input: {
   const stayId =
     stayForAction(input.message, input.dossier, now)?.id || orderStays(input.dossier.stays, now)[0]?.id || null;
 
+  const booked = await applyHotelBook({
+    message: input.message,
+    brief: briefIn,
+    access: input.hotelAccess,
+    now,
+    stayId,
+    bookHotel: input.bookHotel,
+    lang: lang === "en" ? "en" : "fr",
+    firstName: input.dossier.firstName,
+    history,
+  });
+  if (booked) {
+    return {
+      turn: booked.turn,
+      brief: booked.brief,
+      proposal: null,
+      followups: [],
+      marks: qualityMarks({
+        phone: input.phone,
+        message: input.message,
+        handoff: booked.turn.handoff,
+        foreignReference: foreignReference(input.message, input.dossier),
+        at: now.toISOString(),
+      }),
+      knowledge: knowledgePrompt(snippets),
+      actions: [],
+      hotelCase: false,
+      webProvider: "none",
+    };
+  }
+
   if (live) {
     const engine = await runConciergeEngine({
       message: input.message,
@@ -249,6 +375,7 @@ export async function planPhase2(input: {
       searchHotels: input.searchHotels,
       hotelEnv: input.hotelEnv || input.engineEnv,
       hotelPick: briefIn?.hotelPick,
+      hotelAccess: input.hotelAccess,
     });
     webProvider = webProviderLogName(engine.webProvider);
     actions = engine.actions || [];
@@ -302,7 +429,23 @@ export async function planPhase2(input: {
             flightPick: briefIn?.flightPick,
             hotelPick: engine.hotels,
             hotelChosen: briefIn?.hotelChosen || null,
+            hotelBook: briefIn?.hotelBook || null,
           };
+          const afterSearch = await applyHotelBook({
+            message: input.message,
+            brief,
+            access: input.hotelAccess,
+            now,
+            stayId,
+            bookHotel: input.bookHotel,
+            lang: lang === "en" ? "en" : "fr",
+            firstName: input.dossier.firstName,
+            history,
+          });
+          if (afterSearch) {
+            turn = afterSearch.turn;
+            brief = afterSearch.brief;
+          }
         } else if (briefIn) {
           brief = briefIn;
         }
