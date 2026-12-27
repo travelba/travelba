@@ -226,6 +226,7 @@ async function applyHotelBook(input: {
     bookedRoom: booked.room,
     bookedWhen: booked.when,
     quoted: input.quoted,
+    history: input.history,
   });
   if (plan.kind === "pass") return null;
   const baseBrief = (patch: Partial<TripBrief>): TripBrief => ({
@@ -423,6 +424,29 @@ export async function planPhase2(input: {
       hotelPick: briefIn?.hotelPick,
       hotelAccess: input.hotelAccess,
       quoted: input.quoted,
+      hotelStay:
+        briefIn?.start && briefIn?.end
+          ? { checkIn: briefIn.start, checkOut: briefIn.end, rooms: 1, adults: briefIn.travellers || 2 }
+          : null,
+      hotelBook: briefIn?.hotelBook || null,
+      hotelChosen: briefIn?.hotelChosen || null,
+      bookHotel: input.bookHotel,
+      bookedRoom: bookedHotelNote(
+        input.dossier,
+        briefIn?.hotelPick?.[0]?.hotelName || briefIn?.hotelChosen?.hotelName || "",
+        briefIn?.hotelPick?.[0]?.city || briefIn?.destination || "",
+        briefIn?.start || "",
+        briefIn?.end || "",
+        lang === "en" ? "en" : "fr"
+      ).room,
+      bookedWhen: bookedHotelNote(
+        input.dossier,
+        briefIn?.hotelPick?.[0]?.hotelName || briefIn?.hotelChosen?.hotelName || "",
+        briefIn?.hotelPick?.[0]?.city || briefIn?.destination || "",
+        briefIn?.start || "",
+        briefIn?.end || "",
+        lang === "en" ? "en" : "fr"
+      ).when,
     });
     webProvider = webProviderLogName(engine.webProvider);
     actions = engine.actions || [];
@@ -497,6 +521,28 @@ export async function planPhase2(input: {
           }
         } else if (briefIn) {
           brief = briefIn;
+        }
+        if (engine.hotelBook) {
+          brief = {
+            phone: input.phone,
+            destination: brief?.destination || briefIn?.destination || engine.hotelBook.city || engine.hotelBook.hotelName,
+            start: engine.hotelBook.checkIn || brief?.start || briefIn?.start || null,
+            end: engine.hotelBook.checkOut || brief?.end || briefIn?.end || null,
+            travellers: brief?.travellers || briefIn?.travellers || 2,
+            budget: brief?.budget || briefIn?.budget || null,
+            wishes: brief?.wishes || briefIn?.wishes || null,
+            stage: "ready",
+            origin: brief?.origin || briefIn?.origin,
+            flightPick: brief?.flightPick || briefIn?.flightPick,
+            hotelPick: brief?.hotelPick || briefIn?.hotelPick || engine.hotels,
+            hotelChosen: brief?.hotelChosen || briefIn?.hotelChosen || null,
+            hotelBook: engine.hotelBooked ? null : engine.hotelBook,
+          };
+        } else if (engine.hotelBooked && brief) {
+          brief = { ...brief, hotelBook: null };
+        }
+        if (engine.hotelBooked) {
+          turn = { ...turn, handoff: null };
         }
       } else {
         const fact = answerStayQuestion(input.message, input.dossier, now);

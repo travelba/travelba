@@ -15,6 +15,7 @@ import {
   uniqueHotelCategories,
   type HotelStayOption,
 } from "./concierge-hotel-search";
+import { asksHotelRoomChoice, matchHotelRoomChoice } from "./concierge-hotel-carousel";
 
 export const HOTEL_BOOK_WINDOW_MS = 15 * 60 * 1000;
 
@@ -82,7 +83,39 @@ export function asksHotelBook(message: string) {
   if (/\b(reserv\w*|book)\b/.test(text) && /\b(chambre|suite|superieure|classique|deluxe|hotel)\b/.test(text)) return true;
   if (/\b(prends[- ]moi|prend[- ]moi|je prends|je prend|prenez)\b/.test(text)) return true;
   if (/\b(la|le|l)\s*[1-4]\b/.test(text) && /\b(reserv|prend|choisi)\b/.test(text)) return true;
+  if (asksHotelRoomChoice(message)) return true;
+  if (/\b(celle ci|celle la|je retiens)\b/.test(text)) return true;
   return false;
+}
+
+export function lastOutboundAskedHotelPay(history: { direction: string; body: string }[] | null | undefined) {
+  for (let i = (history || []).length - 1; i >= 0; i -= 1) {
+    const row = history?.[i];
+    if (row?.direction !== "outbound") continue;
+    return /par l['’]agence sur votre compte|carte bancaire \(CB\)|r[ée]gler cette r[ée]servation/i.test(row.body || "");
+  }
+  return false;
+}
+
+export function hotelFromHistory(
+  history: { direction: string; body: string }[] | null | undefined,
+  hotels: HotelStayOption[]
+) {
+  const rows = history || [];
+  for (let i = rows.length - 1; i >= 0; i -= 1) {
+    const row = rows[i];
+    if (row?.direction !== "inbound") continue;
+    const hit = matchHotelRoom(row.body || "", hotels) || matchHotelRoomChoice(row.body || "", hotels);
+    if (hit) return hit;
+  }
+  for (let i = rows.length - 1; i >= 0; i -= 1) {
+    const row = rows[i];
+    if (row?.direction !== "outbound") continue;
+    if (!/par l['’]agence sur votre compte|carte bancaire \(CB\)|r[ée]gler cette r[ée]servation/i.test(row.body || "")) continue;
+    const hit = matchHotelRoom(row.body || "", hotels) || matchHotelRoomChoice(row.body || "", hotels);
+    if (hit) return hit;
+  }
+  return null;
 }
 
 export function parseHotelPayChoice(message: string): PayMethod | "both" | null {
@@ -202,7 +235,7 @@ export function matchHotelRoom(message: string, hotels: HotelStayOption[]): Hote
     return null;
   }
   if (list.length === 1 && asksHotelBook(message)) return list[0] || null;
-  return null;
+  return matchHotelRoomChoice(message, list);
 }
 
 function money(amount: number, currency: string) {
@@ -323,6 +356,7 @@ export function planHotelBookTurn(input: {
   bookedRoom?: string;
   bookedWhen?: string;
   quoted?: string | null;
+  history?: { direction: string; body: string }[];
 }): HotelBookPlan {
   if (looksLikePan(input.message)) {
     return {
@@ -331,7 +365,15 @@ export function planHotelBookTurn(input: {
     };
   }
 
-  const pendingOpen = pendingStillOpen(input.pending, input.now) ? input.pending : null;
+  const recovered =
+    input.chosen ||
+    hotelFromHistory(input.history, input.hotels) ||
+    matchHotelRoom(input.message, input.hotels) ||
+    null;
+  let pendingOpen = pendingStillOpen(input.pending, input.now) ? input.pending : null;
+  if (!pendingOpen && lastOutboundAskedHotelPay(input.history) && parseHotelPayChoice(input.message) && recovered && input.checkIn && input.checkOut) {
+    pendingOpen = pendingFromOption(recovered, { checkIn: input.checkIn, checkOut: input.checkOut }, input.now);
+  }
   if (pendingOpen) {
     const pay = parseHotelPayChoice(input.message);
     const methods = offeredHotelPays({ api: true, currency: pendingOpen.currency });
