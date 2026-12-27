@@ -44,7 +44,11 @@ import {
   planHotelCatalog,
 } from "@/lib/crm/concierge-hotel-carousel";
 import {
+  asksHotelBookFollowup,
   hotelBookEligible,
+  hotelNameFromHistory,
+  parseHotelPayChoice,
+  pendingStillOpen,
   planHotelBookTurn,
   type HotelBookAccess,
   type HotelBookPending,
@@ -203,9 +207,42 @@ async function applyHotelBook(input: {
   history: ConciergeHistoryTurn[];
   dossier: ConciergeDossier;
   quoted?: string | null;
+  searchHotels?: HotelStaySearchFn;
 }): Promise<{ turn: ConciergeTurn; brief: TripBrief | null } | null> {
-  const hotels = input.brief?.hotelPick || [];
   if (asksBookedHotelFact(input.message)) return null;
+  let hotels = input.brief?.hotelPick || [];
+  const followup = asksHotelBookFollowup(input.message);
+  const payNow = parseHotelPayChoice(input.message);
+  const pendingExpired = Boolean(input.brief?.hotelBook && !pendingStillOpen(input.brief.hotelBook, input.now));
+  const shouldRefresh = Boolean(
+    input.searchHotels &&
+      input.brief?.start &&
+      input.brief?.end &&
+      (followup || payNow || pendingExpired || input.brief?.hotelBook?.awaitingPriceConfirm)
+  );
+  if (shouldRefresh && input.searchHotels && input.brief?.start && input.brief.end) {
+    const destination =
+      hotels[0]?.hotelName ||
+      input.brief.hotelChosen?.hotelName ||
+      input.brief.hotelBook?.hotelName ||
+      hotelNameFromHistory(input.history) ||
+      input.brief.destination ||
+      "";
+    if (destination) {
+      try {
+        const found = await input.searchHotels({
+          destination,
+          city: hotels[0]?.city || input.brief.hotelBook?.city || input.brief.destination || undefined,
+          checkIn: input.brief.start,
+          checkOut: input.brief.end,
+          rooms: [{ adults: input.brief.travellers || 2, children: [] }],
+        });
+        if (found.ok && found.hotels.length) hotels = found.hotels;
+      } catch {
+        /* le catalogue déjà coté reste le repli */
+      }
+    }
+  }
   const booked = bookedHotelNote(
     input.dossier,
     hotels[0]?.hotelName || input.brief?.hotelChosen?.hotelName || "",
@@ -240,7 +277,7 @@ async function applyHotelBook(input: {
     stage: "ready",
     origin: input.brief?.origin,
     flightPick: input.brief?.flightPick,
-    hotelPick: input.brief?.hotelPick,
+    hotelPick: hotels.length ? hotels : input.brief?.hotelPick,
     hotelChosen: input.brief?.hotelChosen,
     hotelBook: input.brief?.hotelBook,
     ...patch,
@@ -266,7 +303,16 @@ async function applyHotelBook(input: {
     };
   };
   if (plan.kind === "refuse-card" || plan.kind === "need-room" || plan.kind === "ask-pay") {
-    return { turn: signed(plan.reply), brief: input.brief };
+    return {
+      turn: signed(plan.reply),
+      brief: plan.kind === "ask-pay" ? baseBrief({ hotelBook: plan.pending, hotelPick: hotels.length ? hotels : input.brief?.hotelPick }) : input.brief,
+    };
+  }
+  if (plan.kind === "price-changed") {
+    return {
+      turn: signed(plan.reply),
+      brief: baseBrief({ hotelBook: plan.pending, hotelPick: hotels.length ? hotels : input.brief?.hotelPick }),
+    };
   }
   if (plan.kind === "handoff") {
     return { turn: signed(plan.reply, "question"), brief: input.brief };
@@ -282,6 +328,12 @@ async function applyHotelBook(input: {
       return { turn: signed("Je transmets à l’équipe Travel BA.", "question"), brief: input.brief };
     }
     const done = await input.bookHotel({ pending: plan.pending, pay: plan.pay });
+    if (done.priceChanged && done.pending) {
+      return {
+        turn: signed(done.reply),
+        brief: baseBrief({ hotelBook: done.pending, hotelPick: hotels.length ? hotels : input.brief?.hotelPick }),
+      };
+    }
     return {
       turn: signed(done.reply, done.ok ? null : "question"),
       brief: baseBrief({ hotelBook: done.booked || plan.pay === "card" ? null : plan.pending }),
@@ -372,6 +424,7 @@ export async function planPhase2(input: {
     history,
     dossier: input.dossier,
     quoted: input.quoted,
+    searchHotels: input.searchHotels,
   });
   if (booked) {
     return {
@@ -514,6 +567,7 @@ export async function planPhase2(input: {
             history,
             dossier: input.dossier,
             quoted: input.quoted,
+            searchHotels: input.searchHotels,
           });
           if (afterSearch) {
             turn = afterSearch.turn;
@@ -679,6 +733,33 @@ export async function planPhase2(input: {
           turn = late.turn;
         }
       }
+    }
+  }
+
+  if (
+    hotelBookEligible(input.hotelAccess) &&
+    !(turn.tools || []).includes("reserver_hotel") &&
+    (asksHotelBookFollowup(input.message) ||
+      parseHotelPayChoice(input.message) ||
+      Boolean(brief?.hotelBook?.awaitingPriceConfirm))
+  ) {
+    const lateBook = await applyHotelBook({
+      message: input.message,
+      brief: brief || briefIn,
+      access: input.hotelAccess,
+      now,
+      stayId,
+      bookHotel: input.bookHotel,
+      lang: lang === "en" ? "en" : "fr",
+      firstName: input.dossier.firstName,
+      history,
+      dossier: input.dossier,
+      quoted: input.quoted,
+      searchHotels: input.searchHotels,
+    });
+    if (lateBook) {
+      turn = lateBook.turn;
+      brief = lateBook.brief;
     }
   }
 
