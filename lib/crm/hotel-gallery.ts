@@ -563,6 +563,12 @@ export async function publicHotelGallery(hotelId: number, fetchImpl?: typeof fet
   return orderedGalleryUrls(payload);
 }
 
+/** Fiche catalogue publique, y compris `child_rooms`. Null si l’hôtel est absent. */
+export async function publicHotelCatalog(hotelId: number, fetchImpl?: typeof fetch) {
+  if (!Number.isInteger(hotelId) || hotelId <= 0) return null;
+  return loadLeHotelPayload(hotelId, fetchImpl);
+}
+
 async function loadLeHotelPayload(hotelId: number, fetchImpl?: typeof fetch) {
   const cached = galleryCache.get(hotelId);
   if (cached && Date.now() - cached.at < GALLERY_TTL_MS) return cached.payload;
