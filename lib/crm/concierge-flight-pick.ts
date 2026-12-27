@@ -41,30 +41,44 @@ function spokenDay(isoDate: string) {
 }
 
 export function packFlightWishes(brief: TripBrief) {
-  if (!brief.flightPick) return brief.wishes;
-  return `${PACK}${JSON.stringify({ origin: brief.origin || brief.flightPick.origin, flightPick: brief.flightPick, month: brief.wishes === "month" })}`;
+  if (!brief.flightPick && !brief.hotelPick?.length && !brief.hotelChosen) return brief.wishes;
+  return `${PACK}${JSON.stringify({
+    origin: brief.origin || brief.flightPick?.origin || null,
+    flightPick: brief.flightPick || null,
+    hotelPick: brief.hotelPick || null,
+    hotelChosen: brief.hotelChosen || null,
+    month: brief.wishes === "month",
+  })}`;
 }
 
 export function unpackFlightWishes(wishes: string | null | undefined): {
   wishes: string | null;
   origin: string | null;
   flightPick: FlightPickState | null;
+  hotelPick: TripBrief["hotelPick"];
+  hotelChosen: TripBrief["hotelChosen"];
 } {
   const raw = (wishes || "").trim();
-  if (!raw.startsWith(PACK)) return { wishes: wishes || null, origin: null, flightPick: null };
+  if (!raw.startsWith(PACK)) {
+    return { wishes: wishes || null, origin: null, flightPick: null, hotelPick: null, hotelChosen: null };
+  }
   try {
     const parsed = JSON.parse(raw.slice(PACK.length)) as {
       origin?: string;
       flightPick?: FlightPickState;
+      hotelPick?: TripBrief["hotelPick"];
+      hotelChosen?: TripBrief["hotelChosen"];
       month?: boolean;
     };
     return {
       wishes: parsed.month ? "month" : null,
       origin: parsed.origin || parsed.flightPick?.origin || null,
       flightPick: parsed.flightPick || null,
+      hotelPick: parsed.hotelPick || null,
+      hotelChosen: parsed.hotelChosen || null,
     };
   } catch {
-    return { wishes: wishes || null, origin: null, flightPick: null };
+    return { wishes: wishes || null, origin: null, flightPick: null, hotelPick: null, hotelChosen: null };
   }
 }
 
@@ -73,6 +87,10 @@ export function asksOtherFlights(message: string) {
   return /\b(autre[s]? (horaire|vol|creneau|option)|plus tot|plus tard|un autre creneau|d'autres horaires|autres horaires)\b/.test(
     text
   );
+}
+
+export function asksDirectFlights(message: string) {
+  return /\b(directs?|sans escale|non[- ]?stop)\b/.test(fold(message));
 }
 
 export function preferFromMessage(message: string): FlightSearchQuery["prefer"] {

@@ -263,6 +263,21 @@ Paris → Montpellier, dimanche 28 mars 2027.
 2. Air France AF7688 · ORY → MPL · 18h10 → 19h30 · direct
 Quelle option aller vous convient, ou préférez-vous un autre créneau ?
 
+## Horaires demandés
+Client : Quels sont les vols Paris–Miami demain ?
+Concierge :
+Paris → Miami, lundi 28 décembre 2026.
+1. Air France AF90 · CDG → MIA · 10h20 → 14h35 · direct
+2. Air France AF92 · CDG → MIA · 16h45 → 21h05 · direct
+Le tarif n’est pas encore chiffré. L’équipe peut le confirmer. Quelle option aller vous convient ?
+
+## Tarif hôtel
+Client : Quel tarif pour le Bristol à Paris du 12 au 15 janvier, 2 adultes ?
+Concierge :
+Tarifs privilèges Travel BA à Paris, du 12 janvier 2027 au 15 janvier 2027.
+1. Le Bristol, Paris · Deluxe · 1 240 € / nuit · 3 720 € le séjour · Petit-déjeuner quotidien pour deux personnes, Crédit hôtel
+Quelle option dois-je retenir pour l’agence ? Rien n’est réservé.
+
 ## Partage
 Client : Comment partager le voyage à ma femme ?
 Concierge :

@@ -176,6 +176,7 @@ test("hôtel, voiture et train en français naturel ne reposent pas la même que
   assert.match(hotel[0].turn.text, /Nice/);
   assert.match(hotel[0].turn.text, /12 mars 2027/);
   assert.match(hotel[0].turn.text, /15 mars 2027/);
+  assert.match(hotel[0].turn.text, /disponibilité|Travel BA|agence/i);
   assert.equal(/Quelles dates vous conviendraient/.test(hotel[0].turn.text), false);
 
   const car = await converse(["Je voudrais une voiture à Lyon départ 28 mars retour le 30"], [telAviv]);

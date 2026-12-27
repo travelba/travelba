@@ -33,6 +33,7 @@ export type FlightSearchQuery = {
   cabin?: FlightCabin;
   prefer?: "morning" | "afternoon" | "evening" | null;
   excludeIds?: string[];
+  directOnly?: boolean;
 };
 
 export type FlightSearchResult = {
@@ -86,6 +87,56 @@ const CITY_AIRPORTS: Record<string, string[]> = {
   "new york": ["JFK", "EWR"],
   montreal: ["YUL"],
   montréal: ["YUL"],
+  miami: ["MIA"],
+  "miami beach": ["MIA"],
+  jfk: ["JFK"],
+  cdg: ["CDG"],
+  orly: ["ORY"],
+  mia: ["MIA"],
+  boston: ["BOS"],
+  chicago: ["ORD"],
+  "los angeles": ["LAX"],
+  "san francisco": ["SFO"],
+  washington: ["IAD", "DCA"],
+  toronto: ["YYZ"],
+  singapour: ["SIN"],
+  singapore: ["SIN"],
+  bangkok: ["BKK"],
+  "hong kong": ["HKG"],
+  tokyo: ["HND", "NRT"],
+  pekin: ["PEK"],
+  "le caire": ["CAI"],
+  cairo: ["CAI"],
+  athenes: ["ATH"],
+  athènes: ["ATH"],
+  istanbul: ["IST"],
+  francfort: ["FRA"],
+  munich: ["MUC"],
+  zurich: ["ZRH"],
+  vienne: ["VIE"],
+  prague: ["PRG"],
+  copenhague: ["CPH"],
+  stockholm: ["ARN"],
+  oslo: ["OSL"],
+  helsinki: ["HEL"],
+  dublin: ["DUB"],
+  edimbourg: ["EDI"],
+  malaga: ["AGP"],
+  palma: ["PMI"],
+  ibiza: ["IBZ"],
+  cancun: ["CUN"],
+  "mexico": ["MEX"],
+  "sao paulo": ["GRU"],
+  "rio de janeiro": ["GIG"],
+  "buenos aires": ["EZE"],
+  johannesburg: ["JNB"],
+  "le cap": ["CPT"],
+  "cap town": ["CPT"],
+  maldives: ["MLE"],
+  male: ["MLE"],
+  seychelles: ["SEZ"],
+  maurice: ["MRU"],
+  "ile maurice": ["MRU"],
 };
 
 const AIRLINE_LABEL: Record<string, string> = {
@@ -437,11 +488,13 @@ export async function searchConciergeFlights(
   try {
     const amadeus = await searchAmadeus(query, env, fetchImpl);
     if (amadeus && amadeus.length) {
-      return { ok: true, flights: rankFlightOptions(amadeus, query.prefer, query.excludeIds), source: "amadeus" };
+      const pool = query.directOnly ? amadeus.filter((row) => row.stops === 0) : amadeus;
+      return { ok: true, flights: rankFlightOptions(pool, query.prefer, query.excludeIds), source: "amadeus" };
     }
     const aero = await searchAero(query, env, fetchImpl);
     if (aero && aero.length) {
-      return { ok: true, flights: rankFlightOptions(aero, query.prefer, query.excludeIds), source: "aeroapi" };
+      const pool = query.directOnly ? aero.filter((row) => row.stops === 0) : aero;
+      return { ok: true, flights: rankFlightOptions(pool, query.prefer, query.excludeIds), source: "aeroapi" };
     }
     if (amadeus || aero) return { ok: true, flights: [], source: amadeus ? "amadeus" : "aeroapi" };
     return { ok: false, flights: [], source: "none" };
