@@ -30,6 +30,8 @@ export type TripBrief = {
   stage: BriefStage;
   origin?: string | null;
   flightPick?: import("./concierge-flight-pick").FlightPickState | null;
+  hotelPick?: import("./concierge-hotel-search").HotelStayOption[] | null;
+  hotelChosen?: import("./concierge-hotel-search").HotelStayOption | null;
   /** Horodatage du dernier enregistrement. Absent des briefs de test. */
   updatedAt?: string | null;
 };

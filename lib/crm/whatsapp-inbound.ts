@@ -1784,6 +1784,8 @@ export function createWhatsappSupabaseStore(admin: SupabaseClient): WhatsappStor
         stage: data.stage,
         origin: packed.origin,
         flightPick: packed.flightPick,
+        hotelPick: packed.hotelPick,
+        hotelChosen: packed.hotelChosen,
         updatedAt,
       };
     },

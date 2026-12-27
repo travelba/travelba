@@ -225,6 +225,96 @@ test("un lien public et un conseil de cabine ne sont pas écrasés après le LLM
   assert.match(kept.text, /klm\.com/);
 });
 
+test("en live, vols et hôtels passent par les outils du LLM, sans barrage commercial", async () => {
+  const seen: string[] = [];
+  const flights = await planPhase2({
+    phone: PHONE,
+    message: "Quels sont les vols Paris–Miami demain ?",
+    dossier: dossier(),
+    now: NOW,
+    searchFlights: async () => ({
+      ok: true,
+      source: "inject",
+      flights: [
+        {
+          id: "AF90",
+          airline: "Air France",
+          airlineIata: "AF",
+          flightNumber: "AF90",
+          from: "CDG",
+          to: "MIA",
+          departLocal: "2026-12-28T10:20",
+          arriveLocal: "2026-12-28T14:35",
+          departDate: "2026-12-28",
+          arriveDate: "2026-12-28",
+          stops: 0,
+          stopAirports: [],
+          cabin: "economy",
+          fare: null,
+          currency: "EUR",
+          offerRef: "AF90",
+        },
+      ],
+    }),
+    engineGenerate: async ({ tools }) => {
+      seen.push("llm");
+      const found = await tools.recherche_vols({
+        origine: "Paris",
+        destination: "Miami",
+        date: "2026-12-28",
+      });
+      return { text: found.dit };
+    },
+    web: fixtureWebProvider(),
+  });
+  assert.deepEqual(seen, ["llm"]);
+  assert.equal(flights.turn.tools?.includes("recherche_vols"), true);
+  assert.equal(flights.turn.tools?.includes("demande_voyage"), false);
+  assert.match(flights.turn.text, /AF90/);
+  assert.doesNotMatch(flights.turn.text, /Je transmets cette demande à l’agence/);
+
+  const hotels = await planPhase2({
+    phone: PHONE,
+    message: "Quel tarif pour le Bristol à Paris du 12 au 15 janvier, 2 adultes ?",
+    dossier: dossier(),
+    now: NOW,
+    searchHotels: async () => ({
+      ok: true,
+      source: "inject",
+      hotels: [
+        {
+          id: "bristol",
+          hotelName: "Le Bristol",
+          city: "Paris",
+          roomLabel: "Deluxe",
+          currency: "EUR",
+          total: 3720,
+          perNight: 1240,
+          nights: 3,
+          benefits: ["Petit-déjeuner quotidien pour deux personnes", "Crédit hôtel de 100 €"],
+          cancellation: "Gratuite jusqu’au 10 janvier 2027",
+          freeCancellation: true,
+        },
+      ],
+    }),
+    engineGenerate: async ({ tools }) => {
+      const found = await tools.recherche_hotels({
+        hotel: "Bristol",
+        ville: "Paris",
+        arrivee: "2027-01-12",
+        depart: "2027-01-15",
+        adultes: 2,
+      });
+      return { text: found.dit };
+    },
+    web: fixtureWebProvider(),
+  });
+  assert.equal(hotels.turn.tools?.includes("recherche_hotels"), true);
+  assert.match(hotels.turn.text, /Le Bristol/);
+  assert.match(hotels.turn.text, /tarifs privilèges Travel BA/i);
+  assert.equal(/little emperors|expedia|ratehawk|marge|commission/i.test(hotels.turn.text), false);
+});
+
 test("le moteur live refuse d’ouvrir une demande pour un plan de cabine", async () => {
   const engine = await runConciergeEngine({
     message: MSG2,
