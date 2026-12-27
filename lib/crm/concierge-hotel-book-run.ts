@@ -11,6 +11,7 @@ import { foldHotelLabel } from "@/lib/crm/hotel-catalog";
 import { issueConciergeHotelLink } from "@/lib/crm/whatsapp-access";
 import {
   hotelBookCardLinkCopy,
+  hotelBookCategoryChangedCopy,
   hotelBookConfirmCopy,
   hotelBookErrorCopy,
   hotelBookHandoffCopy,
@@ -19,8 +20,7 @@ import {
   offeredHotelPays,
   type HotelBookPending,
 } from "@/lib/crm/concierge-hotel-book";
-import { stayDatesLabel } from "@/lib/crm/concierge-hotel-search";
-import { formatMoney } from "@/lib/crm/money";
+import { catalogMoney, displayRoomLabel, sameHotelRoomCategory, stayDatesLabel } from "@/lib/crm/concierge-hotel-search";
 
 type Admin = ReturnType<typeof createServiceClient>;
 
@@ -56,6 +56,7 @@ function guestName(customer: HotelBookCustomer) {
 }
 
 function sameRoom(offerRoom: string | null | undefined, wanted: string) {
+  if (sameHotelRoomCategory(offerRoom || "", wanted)) return true;
   const a = foldHotelLabel(offerRoom || "");
   const b = foldHotelLabel(wanted);
   if (!a || !b) return false;
@@ -162,9 +163,9 @@ export async function runConciergeHotelBook(input: {
       confirmation: already.state?.confirmation || null,
       reply: hotelBookConfirmCopy({
         hotelName: input.pending.hotelName,
-        room: already.state?.room || input.pending.roomLabel,
+        room: displayRoomLabel(already.state?.room || input.pending.roomLabel),
         dates: stayDatesLabel(input.pending.checkIn, input.pending.checkOut, "fr"),
-        amount: formatMoney(input.pending.total, input.pending.currency).replace(/\s/g, " "),
+        amount: catalogMoney(input.pending.total, input.pending.currency),
         confirmation: already.state?.confirmation || null,
         reference: already.state?.reference || null,
         payMethod: input.pay,
@@ -196,8 +197,44 @@ export async function runConciergeHotelBook(input: {
     };
   }
   const offerId = chosen.offerId;
+  const chosenRoom = chosen.hotel.roomLabel || input.pending.roomLabel;
+  const sameCategory = sameHotelRoomCategory(input.pending.roomLabel, chosenRoom);
+  if (!input.pending.awaitingPriceConfirm && !sameCategory) {
+    const pending: HotelBookPending = {
+      ...input.pending,
+      roomLabel: chosenRoom,
+      total: chosen.total,
+      currency: chosen.currency || input.pending.currency,
+      quotedTotal: chosen.total,
+      payChosen: input.pay,
+      awaitingPriceConfirm: false,
+      awaitingPay: true,
+    };
+    return {
+      ok: false,
+      booked: false,
+      confirmation: null,
+      pending,
+      reply: hotelBookCategoryChangedCopy({
+        previousRoom: input.pending.roomLabel,
+        hotel: {
+          hotelName: chosen.hotel.hotelName || input.pending.hotelName,
+          city: chosen.hotel.city || input.pending.city,
+          roomLabel: chosenRoom,
+          total: chosen.total,
+          currency: chosen.currency || input.pending.currency,
+          benefits: chosen.hotel.benefits || input.pending.benefits,
+          cancellation: chosen.hotel.cancellation || input.pending.cancellation,
+        },
+        checkIn: input.pending.checkIn,
+        checkOut: input.pending.checkOut,
+        methods: offeredHotelPays({ api: true, currency: pending.currency }),
+      }),
+    };
+  }
   if (
     !input.pending.awaitingPriceConfirm &&
+    sameCategory &&
     Math.round(chosen.total) !== Math.round(input.pending.total)
   ) {
     const pending: HotelBookPending = {
@@ -275,9 +312,9 @@ export async function runConciergeHotelBook(input: {
       confirmation: opened.view.confirmation,
       reply: hotelBookConfirmCopy({
         hotelName: opened.view.hotelName || input.pending.hotelName,
-        room: opened.view.room || input.pending.roomLabel,
-        dates: opened.view.dates || stayDatesLabel(input.pending.checkIn, input.pending.checkOut, "fr"),
-        amount: opened.view.amount || formatMoney(input.pending.total, input.pending.currency).replace(/\s/g, " "),
+        room: displayRoomLabel(opened.view.room || input.pending.roomLabel),
+        dates: stayDatesLabel(input.pending.checkIn, input.pending.checkOut, "fr"),
+        amount: catalogMoney(input.pending.total, input.pending.currency),
         confirmation: opened.view.confirmation,
         reference: opened.view.dossier,
         payMethod: "agency",
