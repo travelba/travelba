@@ -80,7 +80,7 @@ test("la requête web ne porte ni le nom ni la référence", () => {
 });
 
 test("le fil long garde l’ouverture et le dernier message", () => {
-  const turns = Array.from({ length: 40 }, (_, index) => ({
+  const turns = Array.from({ length: 56 }, (_, index) => ({
     direction: "inbound" as const,
     body: index === 0 ? "On part au Mexique" : `message ${index}`,
     at: null,
@@ -88,7 +88,7 @@ test("le fil long garde l’ouverture et le dernier message", () => {
   const cut = truncateHistory(turns);
   assert.ok(cut.length < turns.length);
   assert.equal(cut[0]?.body, "On part au Mexique");
-  assert.equal(cut.at(-1)?.body, "message 39");
+  assert.equal(cut.at(-1)?.body, "message 55");
 });
 
 test("les comparateurs et les prix sortent de la recherche", () => {

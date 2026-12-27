@@ -66,6 +66,9 @@ import { companionSafeText } from "./travel-whatsapp-audience";
 import type { AgentAction, AgentContext } from "./concierge-agent";
 import { heldStaysFromRaw } from "./concierge-travel-ask";
 import { packFlightWishes, unpackFlightWishes } from "./concierge-flight-pick";
+import { BRIEF_IDLE_MS } from "./concierge-brief";
+import { CONVERSATION_HISTORY_LIMIT } from "./concierge-history";
+import { cleanMemoryFact, memoryFactBlocked, memoryKind, type ConciergeMemoryFact } from "./concierge-memory";
 
 export type WhatsappMessageInsert = {
   customer_id: string | null;
@@ -140,8 +143,18 @@ export type WhatsappStore = {
   /** Même envoi que le bouton Vérifier l’ESTA ou l’ETA. */
   requestAuthorizationCheck?(input: AuthorizationCheckIntent): Promise<{ ok: boolean }>;
   recentThread?(customerId: string, phone?: string | null): Promise<WhatsappThreadRow[]>;
-  /** Derniers messages des 24 h, pour la mémoire du Concierge. Distinct de la rafale. */
+  /** Les 40 derniers messages, sans limite d’âge. Distinct de la rafale. */
   conversationHistory?(customerId: string, phone?: string | null): Promise<WhatsappThreadRow[]>;
+  searchWhatsappHistory?(
+    customerId: string,
+    phone: string | null,
+    input: { query?: string; destination?: string; depuis?: string; jusqua?: string }
+  ): Promise<{ direction: "inbound" | "outbound"; body: string; at: string | null }[]>;
+  loadMemory?(customerId: string): Promise<ConciergeMemoryFact[]>;
+  saveMemory?(
+    customerId: string,
+    row: { kind: string; fact: string; source?: string }
+  ): Promise<{ saved: boolean }>;
   tagMessage?(id: string, bookingId: string): Promise<void>;
   /** Accompagnateur dont le téléphone n’est pas celui de la fiche. Séjours liés seulement. */
   companionByPhone?(e164: string): Promise<WhatsappCompanion | null>;
@@ -724,7 +737,7 @@ export async function receiveWhatsappWebhook(input: {
       const history = input.store.conversationHistory ? await input.store.conversationHistory(customer.id, e164) : [];
       prior = history
         .filter((row) => row.twilio_sid !== sid && !row.body.startsWith("Conversation rendue au Concierge"))
-        .slice(-16)
+        .slice(-32)
         .map((row) => ({ direction: row.direction, body: row.body, at: row.created_at }));
       const brief = (await input.store.loadBrief?.(e164)) || null;
       const storedKnowledge = await input.store.loadKnowledge?.();
@@ -735,6 +748,7 @@ export async function receiveWhatsappWebhook(input: {
             dossier.stays.map((stay) => stay.id)
           )
         : null;
+      const memory = input.store.loadMemory ? await input.store.loadMemory(customer.id) : [];
       const phase = await planPhase2({
         phone: e164,
         message: content || said,
@@ -750,6 +764,16 @@ export async function receiveWhatsappWebhook(input: {
         agent,
         engineEnv: input.env,
         heldStays: heldStaysFromRaw(raw),
+        travelers: (raw.travelers || []).map((row) => ({
+          bookingId: row.bookingId,
+          firstName: row.firstName,
+          lastName: row.lastName,
+        })),
+        memory,
+        searchHistory: input.store.searchWhatsappHistory
+          ? (query) => input.store.searchWhatsappHistory!(customer.id, e164, query)
+          : undefined,
+        saveMemory: input.store.saveMemory ? (row) => input.store.saveMemory!(customer.id, row) : undefined,
       });
       const turn = phase.turn;
       tools = turn.tools?.length ? [...new Set([...(linkedBooking ? ["ajouter_piece"] : []), ...turn.tools])] : tools;
@@ -1385,7 +1409,7 @@ export function createWhatsappSupabaseStore(admin: SupabaseClient): WhatsappStor
     async loadDossier(customerId) {
       const { data: holder, error: holderError } = await admin
         .from("crm_customers")
-        .select("id, company_role, billing_parent_id, first_name, last_name, usage_name, language, flying_blue, loyalty")
+        .select("id, company_role, billing_parent_id, first_name, last_name, usage_name, language, flying_blue, loyalty, company_name")
         .eq("id", customerId)
         .maybeSingle();
       if (holderError) throw holderError;
@@ -1412,7 +1436,7 @@ export function createWhatsappSupabaseStore(admin: SupabaseClient): WhatsappStor
         }
       }
       const ids = (bookings || []).map((booking) => booking.id);
-      const [items, docs, visas, txs, balances, papers, travelers, estaChecks, ukChecks] = await Promise.all([
+      const [items, docs, visas, txs, balances, papers, travelers, estaChecks, ukChecks, companions, companies] = await Promise.all([
         ids.length
           ? admin
               .from("crm_booking_items")
@@ -1459,6 +1483,13 @@ export function createWhatsappSupabaseStore(admin: SupabaseClient): WhatsappStor
               .select("booking_id, traveler_id, status, valid_until, checked_at")
               .in("booking_id", ids)
           : Promise.resolve({ data: [], error: null }),
+        admin.from("crm_travel_companions").select("first_name, last_name, relationship").eq("customer_id", customerId),
+        admin
+          .from("crm_billing_companies")
+          .select("company_name, sort_order")
+          .eq("customer_id", customerId)
+          .order("sort_order", { ascending: true })
+          .limit(3),
       ]);
       for (const result of [items, docs, visas, txs, balances, papers, travelers]) {
         if (result.error) throw result.error;
@@ -1505,6 +1536,19 @@ export function createWhatsappSupabaseStore(admin: SupabaseClient): WhatsappStor
         authorizations,
         preferences: filledLoyaltyLabels(loyaltyFromCustomer(holder || {})),
         language: holder && "language" in holder ? String(holder.language || "") : null,
+        company:
+          (companies.error ? "" : String((companies.data || [])[0]?.company_name || "")) ||
+          (holder && "company_name" in holder ? String(holder.company_name || "") : "") ||
+          null,
+        companions: companions.error
+          ? []
+          : ((companions.data || []) as { first_name?: string | null; last_name?: string | null; relationship?: string | null }[]).map(
+              (row) => ({
+                firstName: row.first_name || "",
+                lastName: row.last_name || "",
+                relationship: row.relationship || null,
+              })
+            ),
       };
     },
     async insertMessage(row) {
@@ -1607,17 +1651,66 @@ export function createWhatsappSupabaseStore(admin: SupabaseClient): WhatsappStor
       return (data || []) as WhatsappThreadRow[];
     },
     async conversationHistory(customerId, phone) {
-      const since = new Date(Date.now() - 24 * 60 * 60 * 1000).toISOString();
       let query = admin
         .from("crm_whatsapp_messages")
         .select("direction, body, twilio_sid, created_at")
-        .gte("created_at", since)
         .order("created_at", { ascending: false })
-        .limit(17);
+        .limit(CONVERSATION_HISTORY_LIMIT);
       query = phone ? query.eq("phone", phone) : query.eq("customer_id", customerId);
       const { data, error } = await query;
       if (error) throw error;
       return ((data || []) as WhatsappThreadRow[]).reverse();
+    },
+    async searchWhatsappHistory(customerId, phone, input) {
+      let query = admin.from("crm_whatsapp_messages").select("direction, body, created_at");
+      query = phone ? query.eq("phone", phone) : query.eq("customer_id", customerId);
+      const needle = (input.query || input.destination || "").replace(/[%_,]/g, " ").trim();
+      if (needle.length >= 2) query = query.ilike("body", `%${needle}%`);
+      if (input.depuis) query = query.gte("created_at", input.depuis);
+      if (input.jusqua) query = query.lte("created_at", `${input.jusqua}T23:59:59.999Z`);
+      query = query.order("created_at", { ascending: false }).limit(80);
+      const { data, error } = await query;
+      if (error) throw error;
+      return ((data || []) as { direction?: string; body?: string; created_at?: string }[]).flatMap((row) => {
+        if (row.direction !== "inbound" && row.direction !== "outbound") return [];
+        return [{ direction: row.direction, body: String(row.body || ""), at: row.created_at || null }];
+      });
+    },
+    async loadMemory(customerId) {
+      const { data, error } = await admin
+        .from("crm_concierge_memory")
+        .select("kind, fact, source, updated_at")
+        .eq("customer_id", customerId)
+        .order("updated_at", { ascending: false })
+        .limit(40);
+      if (error) return [];
+      return ((data || []) as { kind?: string; fact?: string; source?: string; updated_at?: string }[]).flatMap((row) => {
+        if (!row.fact) return [];
+        return [
+          {
+            kind: memoryKind(row.kind),
+            fact: row.fact,
+            source: row.source === "fiche" || row.source === "agence" ? row.source : "whatsapp",
+            updatedAt: row.updated_at || null,
+          },
+        ];
+      });
+    },
+    async saveMemory(customerId, row) {
+      if (memoryFactBlocked(row.fact)) return { saved: false };
+      const fact = cleanMemoryFact(row.fact);
+      const { error } = await admin.from("crm_concierge_memory").upsert(
+        {
+          customer_id: customerId,
+          kind: memoryKind(row.kind),
+          fact,
+          source: row.source === "fiche" || row.source === "agence" ? row.source : "whatsapp",
+          updated_at: new Date().toISOString(),
+        },
+        { onConflict: "customer_id,kind,fact" }
+      );
+      if (error) return { saved: false };
+      return { saved: true };
     },
     async tagMessage(id, bookingId) {
       const { error } = await admin.from("crm_whatsapp_messages").update({ booking_id: bookingId }).eq("id", id);
@@ -1673,10 +1766,12 @@ export function createWhatsappSupabaseStore(admin: SupabaseClient): WhatsappStor
     async loadBrief(phone) {
       const { data, error } = await admin
         .from("crm_concierge_briefs")
-        .select("phone, destination, start_on, end_on, travellers, budget, wishes, stage")
+        .select("phone, destination, start_on, end_on, travellers, budget, wishes, stage, updated_at")
         .eq("phone", phone)
         .maybeSingle();
       if (error || !data) return null;
+      const updatedAt = typeof data.updated_at === "string" ? data.updated_at : null;
+      if (updatedAt && Date.now() - Date.parse(updatedAt) > BRIEF_IDLE_MS) return null;
       const packed = unpackFlightWishes(data.wishes);
       return {
         phone,
@@ -1689,6 +1784,7 @@ export function createWhatsappSupabaseStore(admin: SupabaseClient): WhatsappStor
         stage: data.stage,
         origin: packed.origin,
         flightPick: packed.flightPick,
+        updatedAt,
       };
     },
     async saveBrief(brief, customerId) {

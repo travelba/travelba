@@ -464,21 +464,37 @@ export function normalizeDossier(input: {
     } satisfies EngineStayView;
   });
   const balance = input.dossier.balances[0] || null;
+  const companions = (input.dossier.companions || [])
+    .map((row) => `${[row.firstName, row.lastName].filter(Boolean).join(" ")}${row.relationship ? ` (${row.relationship})` : ""}`.trim())
+    .filter(Boolean);
+  const party = (input.dossier.travelers || travelers)
+    .map((row) => [row.firstName, row.lastName].filter(Boolean).join(" ").trim())
+    .filter(Boolean);
+  const voyageur = [
+    input.dossier.firstName || "Client",
+    input.dossier.company ? `société ${input.dossier.company}` : "",
+    input.dossier.preferences.length ? `préférences ${input.dossier.preferences.join(", ")}` : "",
+    companions.length ? `accompagnants ${companions.join(", ")}` : "",
+    party.length ? `voyageurs ${[...new Set(party)].join(", ")}` : "",
+  ]
+    .filter(Boolean)
+    .join(" · ");
   return {
     prenom: input.dossier.firstName,
     sejours: stays,
     solde: balance ? { devise: balance.currency, montant: balance.balance } : null,
+    voyageur,
   };
 }
 
 /** Au-delà des derniers tours, on garde l’ouverture et les questions plus anciennes, raccourcies. */
-export function truncateHistory(turns: ConciergeHistoryTurn[], full = 24) {
+export function truncateHistory(turns: ConciergeHistoryTurn[], full = 36) {
   if (turns.length <= full) return turns;
   const tail = turns.slice(-full);
   const head = turns.slice(0, -full);
   const inbound = head.filter((row) => row.direction === "inbound" && row.body.trim());
   const opener = inbound.slice(0, 2);
-  const recent = inbound.slice(-8);
+  const recent = inbound.slice(-12);
   const picked = [...opener];
   for (const row of recent) {
     if (!picked.includes(row)) picked.push(row);

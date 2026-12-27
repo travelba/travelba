@@ -13,6 +13,9 @@ import type { SearchMode } from "@/lib/crm/concierge-search";
 import type { HotelDirectoryEntry } from "@/lib/crm/hotel-catalog";
 import { planConciergeAgent, type AgentAction, type AgentContext } from "@/lib/crm/concierge-agent";
 import { conciergeEngineCanSpeak, runConciergeEngine, type EngineGenerate } from "@/lib/crm/concierge-engine";
+import { activeConciergeBrief } from "@/lib/crm/concierge-brief";
+import type { EngineCheckin, EngineTraveler } from "@/lib/crm/concierge-engine-dossier";
+import type { ConciergeMemoryFact, HistoryHit } from "@/lib/crm/concierge-memory";
 import { resolveWebProvider, webProviderLogName, type WebProvider } from "@/lib/crm/concierge-engine-web";
 import { conciergeOpening, packBubbles } from "@/lib/concierge/bubbles";
 import { leakInText } from "@/lib/crm/concierge-guard";
@@ -61,41 +64,71 @@ export async function planPhase2(input: {
   heldStays?: HeldStay[];
   searchFlights?: FlightSearchFn;
   flightEnv?: Record<string, string | undefined>;
+  travelers?: EngineTraveler[];
+  checkins?: EngineCheckin[];
+  memory?: ConciergeMemoryFact[];
+  searchHistory?: (input: {
+    query?: string;
+    destination?: string;
+    depuis?: string;
+    jusqua?: string;
+  }) => Promise<HistoryHit[]>;
+  saveMemory?: (row: { kind: string; fact: string; source?: string }) => Promise<{ saved: boolean }>;
 }): Promise<Phase2Result> {
   const now = input.now || new Date();
   const lang: ReplyLang = messageLanguage(input.message);
   const history = input.history || [];
+  const briefIn = activeConciergeBrief({
+    brief: input.brief,
+    message: input.message,
+    dossier: input.dossier,
+    now,
+  });
   const snippets = rankKnowledge(input.knowledge || [], input.message, 3);
   const facts = knowledgePrompt(snippets.filter((item) => !item.toneOnly));
   let turn: ConciergeTurn;
-  let brief: TripBrief | null = input.brief || null;
+  let brief: TripBrief | null = briefIn;
   let proposal: ProposalDraft | null = null;
   let actions: AgentAction[] = [];
   let hotelCase = false;
   let webProvider = "none";
 
+  const live = Boolean(input.engineGenerate) || conciergeEngineCanSpeak(input.engineEnv);
   const agent = await planConciergeAgent({
     message: input.message,
     dossier: input.dossier,
     now,
     context: input.agent,
   });
+  const agentHolds =
+    Boolean(agent) &&
+    (!live ||
+      Boolean(
+        agent?.hotelCase ||
+          agent?.proposal ||
+          agent?.actions.some((row) => row.kind !== "audit") ||
+          agent?.turn.tools?.some((tool) =>
+            ["refus_piece", "renvoyer_billet", "renvoyer_carte", "partager_sejour", "brouillon_hotel", "demande_commerciale", "statut_vol"].includes(
+              tool
+            )
+          )
+      ));
   const travel =
-    agent || asksAddonService(input.message)
+    agentHolds || asksAddonService(input.message)
       ? null
       : await planTravelAsk({
           phone: input.phone,
           message: input.message,
           dossier: input.dossier,
           history,
-          brief: input.brief,
+          brief: briefIn,
           heldStays: input.heldStays,
           now,
           searchFlights: input.searchFlights,
           flightEnv: input.flightEnv || input.engineEnv,
         });
 
-  if (agent) {
+  if (agent && agentHolds) {
     turn = agent.turn;
     proposal = agent.proposal;
     actions = agent.actions;
@@ -105,7 +138,6 @@ export async function planPhase2(input: {
     proposal = travel.proposal;
     turn = travel.turn;
   } else {
-    const live = Boolean(input.engineGenerate) || conciergeEngineCanSpeak(input.engineEnv);
     let engineTurn: ConciergeTurn | null = null;
     if (live) {
       const engine = await runConciergeEngine({
@@ -115,6 +147,12 @@ export async function planPhase2(input: {
         now,
         generate: input.engineGenerate,
         web: input.web || resolveWebProvider(input.engineEnv || process.env),
+        travelers: input.travelers,
+        checkins: input.checkins,
+        pieces: input.agent?.sources,
+        memory: input.memory,
+        searchHistory: input.searchHistory,
+        saveMemory: input.saveMemory,
       });
       webProvider = webProviderLogName(engine.webProvider);
       const usable =
@@ -143,9 +181,15 @@ export async function planPhase2(input: {
         };
       }
     }
-    const fact = engineTurn ? null : answerStayQuestion(input.message, input.dossier, now);
+    const investigated = live && !engineTurn && agent && !agentHolds ? agent : null;
+    const fact = engineTurn || investigated ? null : answerStayQuestion(input.message, input.dossier, now);
     if (engineTurn) {
       turn = engineTurn;
+    } else if (investigated) {
+      turn = investigated.turn;
+      proposal = investigated.proposal;
+      actions = investigated.actions;
+      hotelCase = investigated.hotelCase;
     } else if (fact) {
       const packed = packBubbles({
         text: fact,
@@ -181,7 +225,7 @@ export async function planPhase2(input: {
         message: input.message,
         dossier: input.dossier,
         history,
-        brief: input.brief,
+        brief: briefIn,
         heldStays: input.heldStays,
         now,
         searchFlights: input.searchFlights,
@@ -195,14 +239,14 @@ export async function planPhase2(input: {
     }
   }
 
-  if (!agent && turn.handoff === "payment") {
+  if (!agentHolds && turn.handoff === "payment") {
     proposal = paymentDraft({
       balance: input.balance ?? input.dossier.balances[0]?.balance ?? null,
       currency: input.currency || input.dossier.balances[0]?.currency || "EUR",
       phone: input.phone,
     });
   }
-  const help = agent || turn.handoff || asksAddonService(input.message) ? null : inTripHelp(input.message);
+  const help = agentHolds || turn.handoff || asksAddonService(input.message) || live ? null : inTripHelp(input.message);
   if (help === "delay" || help === "transfer" || help === "restaurant") {
     const kind = help === "restaurant" ? "restaurant" : help === "transfer" ? "transfer" : "help";
     if (!proposal) proposal = serviceDraft(kind, input.message);
