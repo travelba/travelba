@@ -11,7 +11,10 @@ import {
   catalogMoney,
   displayRoomLabel,
   hotelConditionsCopy,
+  hotelOfferForBookedCategory,
+  sameHotelRoomCategory,
   stayDatesLabel,
+  stayDatesSpoken,
   uniqueHotelCategories,
   type HotelStayOption,
 } from "./concierge-hotel-search";
@@ -118,7 +121,73 @@ export function asksHotelBook(message: string) {
   if (/\b(la|le|l)\s*[1-4]\b/.test(text) && /\b(reserv|prend|choisi)\b/.test(text)) return true;
   if (asksHotelRoomChoice(message)) return true;
   if (/\b(celle ci|celle la|je retiens)\b/.test(text)) return true;
+  if (asksSameBookedCategory(message)) return true;
   return false;
+}
+
+/** « la même », « prend la même », « même catégorie », « identique à ma réservation ». */
+export function asksSameBookedCategory(message: string) {
+  const text = fold(message)
+    .replace(/[-–—?!.,;:]/g, " ")
+    .replace(/\s+/g, " ")
+    .trim();
+  if (!text) return false;
+  if (/\b(quelle|quel)\s+(est\s+)?(la\s+|ma\s+)?chambre\b/.test(text) || /\bc est quelle chambre\b/.test(text)) {
+    return false;
+  }
+  if (/\bmeme categorie\b/.test(text)) return true;
+  if (/\bidentique a (ma |la |cette )?reservation\b/.test(text)) return true;
+  if (/\bla meme\b/.test(text) && /\b(categorie|chambre|reservation|deja faite|deja reservee?)\b/.test(text)) {
+    return true;
+  }
+  if (/\b(prend[s]?|prenez|je prends|je prend)\b/.test(text) && /\bla meme\b/.test(text)) return true;
+  if (/^(ok |oui )?(donc )?(la meme|prend[s]? la meme|prenez la meme)$/.test(text)) return true;
+  return false;
+}
+
+export function bookedRoomFromHistory(history: { direction: string; body: string }[] | null | undefined) {
+  const rows = history || [];
+  for (let i = rows.length - 1; i >= 0; i -= 1) {
+    const row = rows[i];
+    if (row?.direction !== "outbound") continue;
+    const body = row.body || "";
+    const hit =
+      body.match(/vous avez une ([A-Za-zÀ-ÿŒœ'’ \-]+?)(?:\.|$)/i) ||
+      body.match(/vous avez la ([A-Za-zÀ-ÿŒœ'’ \-]+?)(?:\.|$)/i) ||
+      body.match(/you have a ([A-Za-z' \-]+?)(?:\.|$)/i);
+    const room = (hit?.[1] || "").replace(/\s+/g, " ").trim();
+    if (room.length >= 4) return room;
+  }
+  return "";
+}
+
+function hotelOptionLine(hotel: HotelStayOption) {
+  const title = displayRoomLabel(hotel.roomLabel || hotel.hotelName);
+  const area = (hotel.roomArea || "").replace(/\s+/g, " ").trim().replace(/m2/gi, "m²");
+  const named = area && !title.includes(area) ? `${title} (${area})` : title;
+  return `*${named} à ${catalogMoney(hotel.total, hotel.currency)}*`;
+}
+
+export function hotelSameCategoryUnavailableCopy(input: {
+  bookedRoom: string;
+  checkIn: string;
+  checkOut: string;
+  hotels: HotelStayOption[];
+}) {
+  const room = displayRoomLabel(input.bookedRoom);
+  const when =
+    input.checkIn && input.checkOut ? stayDatesSpoken(input.checkIn, input.checkOut, "fr") : "";
+  const options = uniqueHotelCategories(input.hotels);
+  const first = options[0];
+  const lines = [
+    `La ${room} n’est malheureusement plus disponible${when ? ` pour la nuit ${when}` : ""}.`,
+    "Voici les catégories disponibles :",
+    ...options.map((hotel) => hotelOptionLine(hotel)),
+  ];
+  if (first) {
+    lines.push(`Souhaitez-vous retenir la ${displayRoomLabel(first.roomLabel || first.hotelName)} ?`);
+  }
+  return lines.join("\n");
 }
 
 export function lastHotelPayRecap(history: { direction: string; body: string }[] | null | undefined) {
@@ -275,7 +344,134 @@ export function isHotelDemonstrative(message: string) {
     .trim();
   if (!core) return false;
   if (/^(je (la |le )?prends|je prend|je la prends|je le prends)$/.test(core)) return true;
-  return /^(je (la |le )?prends |je prend |ok pour |pour )?(celle|celui)( ci| la)?$/.test(core);
+  return /^(je (la |le )?prends |je prend |prend[s]? |prenez |ok pour |pour )?(celle|celui)( ci| la)?$/.test(core);
+}
+
+export function lastOutboundHotelBody(history: { direction: string; body: string }[] | null | undefined) {
+  const rows = history || [];
+  for (let i = rows.length - 1; i >= 0; i -= 1) {
+    const row = rows[i];
+    if (row?.direction !== "outbound") continue;
+    return (row.body || "").replace(/\nLe Concierge - Travel BA\s*$/i, "").trim();
+  }
+  return "";
+}
+
+function hotelRoomMentioned(text: string, hotel: HotelStayOption) {
+  const folded = fold(text);
+  const label = fold(displayRoomLabel(hotel.roomLabel || hotel.hotelName));
+  if (label.length >= 4 && folded.includes(label)) return true;
+  const raw = fold(hotel.roomLabel || "");
+  return Boolean(raw.length >= 4 && folded.includes(raw));
+}
+
+function hotelRoomDeclaredUnavailable(text: string, hotel: HotelStayOption) {
+  const sentences = (text || "").split(/(?<=[.!?])\s+|\n+/);
+  return sentences.some((sentence) => {
+    if (!hotelRoomMentioned(sentence, hotel)) return false;
+    return /\b(pas disponible|plus disponible|indisponible|n est toutefois plus disponible)\b/.test(fold(sentence));
+  });
+}
+
+/** Dernière proposition : une seule catégorie disponible, hors celle déclarée indisponible. */
+export function uniqueHotelRoomFromLastOutbound(
+  history: { direction: string; body: string }[] | null | undefined,
+  hotels: HotelStayOption[]
+) {
+  const body = lastOutboundHotelBody(history);
+  const list = uniqueHotelCategories(hotels);
+  if (!body || !list.length) return null;
+  if (/^\*\d+\.\s/.test(body.trim())) return null;
+  const mentioned = list.filter((hotel) => hotelRoomMentioned(body, hotel));
+  const available = mentioned.filter((hotel) => !hotelRoomDeclaredUnavailable(body, hotel));
+  if (available.length === 1) return available[0] || null;
+  const proposed = body.match(
+    /(?:premi[eè]re cat[ée]gorie disponible est la|souhaitez-vous retenir la|je vous propose la)\s+([A-Za-zÀ-ÿŒœ'’ \-]+?)(?:\s+à|\s+\(|[.?]|$)/i
+  );
+  const named = (proposed?.[1] || "").replace(/\s+/g, " ").trim();
+  if (!named) return null;
+  const hits = list.filter((hotel) => sameHotelRoomCategory(named, hotel.roomLabel || hotel.hotelName));
+  return hits.length === 1 ? hits[0] || null : null;
+}
+
+function uniqueHotelRoomFromBody(body: string, hotels: HotelStayOption[]) {
+  return uniqueHotelRoomFromLastOutbound([{ direction: "outbound", body }], hotels);
+}
+
+/** Catégorie encore en discussion : dernier message utile, en sautant la question générique. */
+export function hotelRoomInDiscussion(
+  history: { direction: string; body: string }[] | null | undefined,
+  hotels: HotelStayOption[]
+) {
+  const rows = history || [];
+  for (let i = rows.length - 1; i >= 0; i -= 1) {
+    const row = rows[i];
+    if (row?.direction !== "outbound") continue;
+    const body = (row.body || "").replace(/\nLe Concierge - Travel BA\s*$/i, "").trim();
+    if (!body) continue;
+    if (/quelle catégorie parmi les options proposées/i.test(body) && !/première catégorie disponible|souhaitez-vous retenir la/i.test(body)) {
+      continue;
+    }
+    if (/^\*\d+\.\s/.test(body.trim())) continue;
+    const unique = uniqueHotelRoomFromBody(body, hotels);
+    if (unique) return unique;
+    if (uniqueHotelCategories(hotels).filter((hotel) => hotelRoomMentioned(body, hotel)).length > 1) return null;
+  }
+  return null;
+}
+
+export function asksHotelFrustration(message: string) {
+  const text = fold(message);
+  if (!text) return false;
+  return /\b(tu comprends rien|tu comprends pas|vous comprenez rien|vous ne comprenez (rien|pas)|je comprends (rien|pas)|n importe quoi|tu te trompes|vous vous trompez)\b/.test(
+    text
+  );
+}
+
+export function hotelBookRepairCopy(input: {
+  hotels: HotelStayOption[];
+  history?: { direction: string; body: string }[];
+  pending?: HotelBookPending | null;
+  chosen?: HotelStayOption | null;
+  checkIn: string;
+  checkOut: string;
+  bookedRoom?: string;
+  bookedWhen?: string;
+}) {
+  const pendingRoom =
+    input.pending?.roomLabel
+      ? uniqueHotelCategories(input.hotels).find((hotel) =>
+          sameHotelRoomCategory(input.pending?.roomLabel || "", hotel.roomLabel || hotel.hotelName)
+        ) || null
+      : null;
+  const discussed =
+    pendingRoom ||
+    hotelRoomInDiscussion(input.history, input.hotels) ||
+    input.chosen ||
+    null;
+  const lines = ["Pardon, je reprends."];
+  if (discussed && input.checkIn && input.checkOut) {
+    lines.push(
+      hotelBookRecap({
+        hotel: discussed,
+        checkIn: input.checkIn,
+        checkOut: input.checkOut,
+        methods: offeredHotelPays({ api: true, currency: discussed.currency }),
+        bookedRoom: input.bookedRoom,
+        bookedWhen: input.bookedWhen,
+      })
+    );
+    return lines.join("\n");
+  }
+  if (discussed) {
+    lines.push(`Nous parlions de la ${displayRoomLabel(discussed.roomLabel || discussed.hotelName)}.`);
+  }
+  lines.push(
+    uniqueHotelCategories(input.hotels).length
+      ? HOTEL_NEED_ROOM
+      : "Souhaitez-vous que je vous repropose les catégories disponibles ?"
+  );
+  return lines.join("\n");
 }
 
 export function matchQuotedHotelRoom(quoted: string, hotels: HotelStayOption[]): HotelStayOption | null {
@@ -496,6 +692,42 @@ export function planHotelBookTurn(input: {
     return recapPlan(quotedHotel, input, methods);
   }
 
+  if (asksHotelFrustration(input.message) && (input.hotels.length || input.pending || input.chosen)) {
+    const discussed = hotelRoomInDiscussion(input.history, input.hotels);
+    const pendingRoom = input.pending?.awaitingPay ? input.pending : null;
+    if ((pendingRoom || discussed) && input.checkIn && input.checkOut && hotelBookEligible(input.access)) {
+      const hotel =
+        discussed ||
+        uniqueHotelCategories(input.hotels).find((row) =>
+          sameHotelRoomCategory(pendingRoom?.roomLabel || "", row.roomLabel || row.hotelName)
+        ) ||
+        input.chosen ||
+        null;
+      if (hotel) {
+        const methods = offeredHotelPays({ api: true, currency: hotel.currency });
+        if (methods.length) {
+          const recap = recapPlan(hotel, input, methods);
+          if (recap.kind === "recap") {
+            return { ...recap, reply: `Pardon, je reprends.\n${recap.reply}` };
+          }
+        }
+      }
+    }
+    return {
+      kind: "need-room",
+      reply: hotelBookRepairCopy({
+        hotels: input.hotels,
+        history: input.history,
+        pending: input.pending,
+        chosen: input.chosen,
+        checkIn: input.checkIn,
+        checkOut: input.checkOut,
+        bookedRoom: input.bookedRoom,
+        bookedWhen: input.bookedWhen,
+      }),
+    };
+  }
+
   const recovered =
     hotelFromHistory(input.history, input.hotels) ||
     input.chosen ||
@@ -614,8 +846,15 @@ export function planHotelBookTurn(input: {
     }
   }
 
-  const choosing = asksHotelBook(input.message) || Boolean(demonstrative && quotedHotel);
+  const sameCategory = asksSameBookedCategory(input.message);
+  const choosing = asksHotelBook(input.message) || Boolean(demonstrative && quotedHotel) || sameCategory;
   const numberedPick = input.hotels.length > 0 && /^(la |l'|option )?[1-4]\.?$/i.test(input.message.trim());
+  const lastOffer = !quotedHotel ? uniqueHotelRoomFromLastOutbound(input.history, input.hotels) : null;
+  if (demonstrative && !quotedHotel && lastOffer && input.checkIn && input.checkOut && hotelBookEligible(input.access)) {
+    const methods = offeredHotelPays({ api: true, currency: lastOffer.currency });
+    if (!methods.length) return { kind: "handoff", reply: hotelBookHandoffCopy("agency") };
+    return recapPlan(lastOffer, input, methods);
+  }
   if (demonstrative && !quotedHotel && uniqueHotelCategories(input.hotels).length > 1) {
     return { kind: "need-room", reply: HOTEL_NEED_ROOM };
   }
@@ -624,6 +863,27 @@ export function planHotelBookTurn(input: {
   if (!hotelBookEligible(input.access)) {
     if (choosing && input.hotels.length) return { kind: "handoff", reply: hotelBookHandoffCopy("access") };
     return { kind: "pass" };
+  }
+
+  if (sameCategory && input.hotels.length) {
+    const bookedRoom = (input.bookedRoom || "").trim() || bookedRoomFromHistory(input.history);
+    if (bookedRoom) {
+      const matched = hotelOfferForBookedCategory(bookedRoom, input.hotels);
+      if (matched && input.checkIn && input.checkOut) {
+        const methods = offeredHotelPays({ api: true, currency: matched.currency });
+        if (!methods.length) return { kind: "handoff", reply: hotelBookHandoffCopy("agency") };
+        return recapPlan(matched, input, methods);
+      }
+      return {
+        kind: "need-room",
+        reply: hotelSameCategoryUnavailableCopy({
+          bookedRoom,
+          checkIn: input.checkIn,
+          checkOut: input.checkOut,
+          hotels: input.hotels,
+        }),
+      };
+    }
   }
 
   const hotel =

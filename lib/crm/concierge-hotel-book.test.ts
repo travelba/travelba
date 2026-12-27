@@ -5,6 +5,7 @@ import { buildConciergeDossier } from "./whatsapp-concierge";
 import {
   asksHotelBook,
   asksHotelBookFollowup,
+  asksSameBookedCategory,
   hotelBookErrorCopy,
   hotelBookIdempotencyKey,
   hotelBookRecap,
@@ -1135,4 +1136,312 @@ test("la re-cotation refuse de réserver si le tarif live a changé", async () =
   assert.match(result.reply, /Le tarif a changé/);
   assert.match(result.reply, /320 €/);
   assert.equal(result.pending?.awaitingPriceConfirm, true);
+});
+
+const EXTRA_NIGHT_ROOMS: HotelStayOption[] = [
+  {
+    ...ROOM,
+    id: "superior",
+    roomLabel: "Chambre Supérieure",
+    total: 380,
+    perNight: 380,
+    roomArea: "39 m²",
+    photos: ["https://cdn.example/superieure.jpg"],
+  },
+  {
+    ...ROOM,
+    id: "executive",
+    roomLabel: "Chambre Exécutive",
+    total: 435,
+    perNight: 435,
+    roomArea: "65 m²",
+    photos: ["https://cdn.example/executive.jpg"],
+  },
+  {
+    ...ROOM,
+    id: "junior",
+    roomLabel: "Suite Junior",
+    total: 645,
+    perNight: 645,
+    roomArea: "52 m²",
+    photos: ["https://cdn.example/junior.jpg"],
+  },
+];
+
+function extraNightDossier() {
+  return buildConciergeDossier({
+    firstName: "Benjamin",
+    bookings: [
+      {
+        id: "stay-mpl-28",
+        reference: "TB-2026-0390",
+        title: "Montpellier",
+        destination: "Montpellier",
+        start_date: "2027-03-28",
+        end_date: "2027-03-29",
+        currency: "EUR",
+        total_amount: 305,
+        visible_to_client: true,
+        prices_visible: true,
+        cover_image_path: null,
+      },
+      {
+        id: "stay-mpl-29",
+        reference: "TB-2026-0110",
+        title: "Montpellier",
+        destination: "Montpellier",
+        start_date: "2027-03-29",
+        end_date: "2027-03-30",
+        currency: "EUR",
+        total_amount: 305,
+        visible_to_client: true,
+        prices_visible: true,
+        cover_image_path: null,
+      },
+    ],
+    items: [
+      {
+        id: "hotel-mpl-28",
+        booking_id: "stay-mpl-28",
+        kind: "hotel",
+        title: "Hôtel Richer de Belleval",
+        start_at: "2027-03-28T00:00:00+00:00",
+        end_at: "2027-03-29T00:00:00+00:00",
+        amount: 305,
+        visible_to_client: true,
+        details: {
+          city: "Montpellier",
+          room: "Chambre Classique",
+          hotel_name: "Hôtel Richer de Belleval",
+        },
+      },
+      {
+        id: "hotel-mpl-29",
+        booking_id: "stay-mpl-29",
+        kind: "hotel",
+        title: "Hôtel Richer de Belleval",
+        start_at: "2027-03-29T00:00:00+00:00",
+        end_at: "2027-03-30T00:00:00+00:00",
+        amount: 305,
+        visible_to_client: true,
+        details: {
+          city: "Montpellier",
+          room: "Chambre Classique",
+          hotel_name: "Hôtel Richer de Belleval",
+        },
+      },
+    ],
+  });
+}
+
+test("« la même catégorie » est reconnue sans nommer la chambre", () => {
+  assert.equal(asksSameBookedCategory("Prend moi la même catégorie que la réservation déjà faite"), true);
+  assert.equal(asksSameBookedCategory("Ok donc prend la même"), true);
+  assert.equal(asksSameBookedCategory("prends la même"), true);
+  assert.equal(asksSameBookedCategory("identique à ma réservation"), true);
+  assert.equal(asksHotelBook("Ok donc prend la même"), true);
+  assert.equal(asksSameBookedCategory("Regarde ma réservation du 29 mars"), false);
+});
+
+test("« la même catégorie » indisponible explique sans question générique", () => {
+  const plan = planHotelBookTurn({
+    message: "Prend moi la même catégorie que la réservation déjà faite",
+    hotels: EXTRA_NIGHT_ROOMS,
+    checkIn: "2027-03-27",
+    checkOut: "2027-03-28",
+    access: ACCESS,
+    now: NOW,
+    bookedRoom: "Chambre Classique",
+    bookedWhen: "du 28 au 29 mars 2027",
+  });
+  assert.equal(plan.kind, "need-room");
+  if (plan.kind !== "need-room") return;
+  assert.match(plan.reply, /Chambre Classique n’est malheureusement plus disponible pour la nuit du 27 au 28 mars 2027/);
+  assert.match(plan.reply, /\*Chambre Supérieure \(39 m²\) à 380 €\*/);
+  assert.match(plan.reply, /\*Chambre Exécutive \(65 m²\) à 435 €\*/);
+  assert.match(plan.reply, /\*Suite Junior \(52 m²\) à 645 €\*/);
+  assert.match(plan.reply, /Souhaitez-vous retenir la Chambre Supérieure \?/);
+  assert.equal(/Quelle catégorie parmi les options proposées/.test(plan.reply), false);
+});
+
+test("« Ok donc prend la même » indisponible ne relance pas le catalogue", async () => {
+  let searches = 0;
+  const phase = await planPhase2({
+    phone: "+33601020304",
+    message: "Ok donc prend la même",
+    dossier: extraNightDossier(),
+    history: [
+      {
+        direction: "outbound",
+        body: "Pour la nuit déjà réservée du 28 au 29 mars 2027, vous avez une Chambre Classique.",
+        at: NOW.toISOString(),
+      },
+    ],
+    brief: {
+      phone: "+33601020304",
+      destination: "Montpellier",
+      start: "2027-03-27",
+      end: "2027-03-28",
+      travellers: 2,
+      budget: null,
+      wishes: null,
+      stage: "ready",
+      hotelPick: EXTRA_NIGHT_ROOMS,
+    },
+    now: NOW,
+    engineEnv: { CONCIERGE_ENGINE: "live" },
+    engineGenerate: async () => {
+      throw new Error("la même catégorie indisponible ne doit pas relancer le moteur");
+    },
+    searchHotels: async () => {
+      searches += 1;
+      return { ok: true, hotels: EXTRA_NIGHT_ROOMS, source: "inject" };
+    },
+    hotelAccess: ACCESS,
+  });
+  assert.equal(searches, 0);
+  assert.equal(phase.turn.hotelCatalog ?? null, null);
+  assert.equal((phase.turn.mediaUrls || []).length, 0);
+  assert.match(phase.turn.text, /Chambre Classique n’est malheureusement plus disponible/);
+  assert.match(phase.turn.text, /Chambre Supérieure \(39 m²\) à 380 €/);
+  assert.equal(/Quelle catégorie parmi les options proposées/.test(phase.turn.text), false);
+  assert.equal(/\*1\. /.test(phase.turn.text), false);
+  assert.equal(signatureCount(phase.turn.text), 1);
+  assert.match(phase.turn.text, /\nLe Concierge - Travel BA$/);
+});
+
+test("« Ok donc prend la même » disponible récapitule et demande le règlement", async () => {
+  const phase = await planPhase2({
+    phone: "+33601020304",
+    message: "Ok donc prend la même",
+    dossier: extraNightDossier(),
+    brief: {
+      phone: "+33601020304",
+      destination: "Montpellier",
+      start: "2027-03-28",
+      end: "2027-03-29",
+      travellers: 2,
+      budget: null,
+      wishes: null,
+      stage: "ready",
+      hotelPick: LIVE_ROOMS,
+    },
+    now: NOW,
+    engineEnv: { CONCIERGE_ENGINE: "live" },
+    engineGenerate: async () => {
+      throw new Error("la même catégorie disponible doit récapituler sans le moteur");
+    },
+    hotelAccess: ACCESS,
+  });
+  assert.equal(phase.turn.hotelCatalog ?? null, null);
+  assert.equal((phase.turn.mediaUrls || []).length, 0);
+  assert.match(phase.turn.text, /Chambre Classique/);
+  assert.match(phase.turn.text, /305 €/);
+  assert.match(phase.turn.text, /par l’agence sur votre compte ou par carte bancaire \(CB\)/);
+  assert.equal(phase.brief?.hotelBook?.awaitingPay, true);
+  assert.match(phase.brief?.hotelBook?.roomLabel || "", /Classique/i);
+  assert.equal(signatureCount(phase.turn.text), 1);
+});
+
+const LAST_SUPERIOR_OFFER =
+  "La Chambre Classique n’est pas disponible pour la nuit du 27 au 28 mars 2027. La première catégorie disponible est la Chambre Supérieure à 380 €.\n\nLe Concierge - Travel BA";
+
+test("« Ok prend celle la » retient l’unique catégorie proposée, pas le catalogue plus haut", () => {
+  assert.equal(isHotelDemonstrative("Ok prend celle la"), true);
+  const plan = planHotelBookTurn({
+    message: "Ok prend celle la",
+    hotels: EXTRA_NIGHT_ROOMS,
+    checkIn: "2027-03-27",
+    checkOut: "2027-03-28",
+    access: ACCESS,
+    now: NOW,
+    bookedRoom: "Chambre Classique",
+    bookedWhen: "du 28 au 29 mars 2027",
+    history: [{ direction: "outbound", body: LAST_SUPERIOR_OFFER }],
+  });
+  assert.equal(plan.kind, "recap");
+  if (plan.kind !== "recap") return;
+  assert.match(plan.reply, /Chambre Supérieure/);
+  assert.match(plan.reply, /380 €/);
+  assert.match(plan.reply, /par l’agence sur votre compte ou par carte bancaire \(CB\)/);
+  assert.equal(/Quelle catégorie parmi les options proposées/.test(plan.reply), false);
+  assert.equal(/Chambre Exécutive|Suite Junior/.test(plan.reply), false);
+});
+
+test("« Ok prend celle la » après la proposition unique passe au récapitulatif sans catalogue", async () => {
+  const phase = await planPhase2({
+    phone: "+33601020304",
+    message: "Ok prend celle la",
+    dossier: extraNightDossier(),
+    history: [{ direction: "outbound", body: LAST_SUPERIOR_OFFER, at: NOW.toISOString() }],
+    brief: {
+      phone: "+33601020304",
+      destination: "Montpellier",
+      start: "2027-03-27",
+      end: "2027-03-28",
+      travellers: 2,
+      budget: null,
+      wishes: null,
+      stage: "ready",
+      hotelPick: EXTRA_NIGHT_ROOMS,
+    },
+    now: NOW,
+    engineEnv: { CONCIERGE_ENGINE: "live" },
+    engineGenerate: async () => {
+      throw new Error("celle la après une seule catégorie ne doit pas relancer le moteur");
+    },
+    hotelAccess: ACCESS,
+  });
+  assert.equal(phase.turn.hotelCatalog ?? null, null);
+  assert.equal((phase.turn.mediaUrls || []).length, 0);
+  assert.match(phase.turn.text, /Chambre Supérieure/);
+  assert.match(phase.turn.text, /380 €/);
+  assert.match(phase.turn.text, /par l’agence sur votre compte ou par carte bancaire \(CB\)/);
+  assert.equal(/Quelle catégorie parmi les options proposées/.test(phase.turn.text), false);
+  assert.equal(phase.brief?.hotelBook?.awaitingPay, true);
+  assert.match(phase.brief?.hotelBook?.roomLabel || "", /Supérieure|Superieure/i);
+  assert.equal(signatureCount(phase.turn.text), 1);
+});
+
+test("« Tu comprends rien » ne renvoie jamais le garde-fou de règlement", async () => {
+  const phase = await planPhase2({
+    phone: "+33601020304",
+    message: "Tu comprends rien",
+    dossier: extraNightDossier(),
+    history: [
+      { direction: "outbound", body: LAST_SUPERIOR_OFFER, at: NOW.toISOString() },
+      { direction: "inbound", body: "Ok prend celle la", at: NOW.toISOString() },
+      {
+        direction: "outbound",
+        body: "Quelle catégorie parmi les options proposées souhaitez-vous retenir ?\n\nLe Concierge - Travel BA",
+        at: NOW.toISOString(),
+      },
+    ],
+    brief: {
+      phone: "+33601020304",
+      destination: "Montpellier",
+      start: "2027-03-27",
+      end: "2027-03-28",
+      travellers: 2,
+      budget: null,
+      wishes: null,
+      stage: "ready",
+      hotelPick: EXTRA_NIGHT_ROOMS,
+    },
+    now: NOW,
+    engineEnv: { CONCIERGE_ENGINE: "live" },
+    engineGenerate: async ({ tools }) => {
+      await tools.reserver_hotel({});
+      return { text: "Le règlement doit être confirmé avant toute réservation. Aucune chambre n’est réservée." };
+    },
+    hotelAccess: ACCESS,
+  });
+  assert.equal(/Le règlement doit être confirmé avant toute réservation/.test(phase.turn.text), false);
+  assert.equal(/Aucune chambre n’est réservée/.test(phase.turn.text), false);
+  assert.match(phase.turn.text, /Pardon, je reprends/);
+  assert.match(phase.turn.text, /Chambre Supérieure/);
+  assert.match(phase.turn.text, /380 €/);
+  assert.match(phase.turn.text, /par l’agence sur votre compte ou par carte bancaire \(CB\)/);
+  assert.equal(signatureCount(phase.turn.text), 1);
+  assert.match(phase.turn.text, /\nLe Concierge - Travel BA$/);
 });

@@ -67,6 +67,7 @@ import {
   type HotelStaySearchFn,
 } from "@/lib/crm/concierge-hotel-search";
 import {
+  asksHotelBook,
   lastOutboundAskedHotelPay,
   parseHotelPayChoice,
   planHotelBookTurn,
@@ -755,10 +756,23 @@ function createCalls(input: EngineInput, view: ReturnType<typeof normalizeDossie
         note(session, "reserver_hotel", done.reply);
         return { dit: done.reply, reserved: done.booked };
       }
+      if (plan.kind === "pass") {
+        const dit = "";
+        note(session, "reserver_hotel", "aucune réservation à confirmer sur ce message");
+        return { dit, reserved: false };
+      }
       const dit =
-        plan.kind === "ask-pay" || plan.kind === "handoff" || plan.kind === "need-room" || plan.kind === "refuse-card"
+        plan.kind === "ask-pay" ||
+        plan.kind === "handoff" ||
+        plan.kind === "need-room" ||
+        plan.kind === "refuse-card" ||
+        plan.kind === "price-changed"
           ? plan.reply
-          : "Le règlement doit être confirmé avant toute réservation. Aucune chambre n’est réservée.";
+          : "";
+      if (!dit) {
+        note(session, "reserver_hotel", "aucune réservation à confirmer sur ce message");
+        return { dit: "", reserved: false };
+      }
       if (plan.kind === "ask-pay") session.hotelBook = plan.pending;
       session.hotelBookReply = dit;
       note(session, "reserver_hotel", dit);
@@ -1334,6 +1348,11 @@ export async function runConciergeEngine(input: EngineInput): Promise<EngineResu
     reply = "C’est noté. L’agence reprend cette demande. Rien n’est réservé.";
   }
   if (session.hotelBooked && session.hotelBookReply) reply = session.hotelBookReply;
+  if (/Le règlement doit être confirmé avant toute réservation/i.test(reply) && !asksHotelBook(input.message) && !parseHotelPayChoice(input.message)) {
+    reply = session.hotelBookReply && !/Le règlement doit être confirmé avant toute réservation/i.test(session.hotelBookReply)
+      ? session.hotelBookReply
+      : stripConfirmQuestion(draftedClean, { keepIfPresent: true }) || "Pardon, je reprends. Quelle catégorie souhaitez-vous retenir ?";
+  }
   reply = formatWhatsappText(stripConciergeSignature(reply));
   const webProvider = webProviderLogName(web.name);
   if (!input.generate) {

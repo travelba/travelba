@@ -5,6 +5,7 @@ import { clientBenefits, mergeOffers, priceStayOffer, type HotelOffer, type Hote
 import { formatMoney } from "./money";
 import { loadLittleEmperorsOffers } from "./little-emperors-search";
 import { uniquePhotoUrls } from "./concierge-whatsapp-format";
+import { foldHotelLabel } from "./hotel-catalog";
 
 export type HotelStayOption = {
   id: string;
@@ -81,6 +82,49 @@ function shortRoomDescription(input: {
     return `${facts}. ${prose}`.slice(0, 420);
   }
   return (prose || facts).slice(0, 420);
+}
+
+function foldRoomCategory(label: string) {
+  return foldHotelLabel(label)
+    .replace(/\be+classique\b/g, "classique")
+    .replace(/\bclassic(?:al)?\b/g, "classique")
+    .replace(/\bsuperior\b/g, "superieure")
+    .replace(/\bexecutif\b/g, "executive")
+    .replace(/\bjunior suite\b/g, "suite junior")
+    .replace(/\broom\b/g, "chambre")
+    .replace(/\s+/g, " ")
+    .trim();
+}
+
+function roomCategoryKey(label: string) {
+  return foldRoomCategory(label)
+    .replace(/\b(chambre|suite|room)\b/g, " ")
+    .replace(/\s+/g, " ")
+    .trim();
+}
+
+/** Même catégorie malgré la casse, les accents, Room / Chambre. */
+export function sameHotelRoomCategory(left: string, right: string) {
+  const a = foldRoomCategory(left);
+  const b = foldRoomCategory(right);
+  if (!a || !b) return false;
+  if (a === b) return true;
+  const ak = roomCategoryKey(left);
+  const bk = roomCategoryKey(right);
+  if (ak && bk && ak === bk) return true;
+  if (ak.length >= 5 && bk.length >= 5 && (a.includes(b) || b.includes(a))) return true;
+  return false;
+}
+
+export function hotelOfferForBookedCategory(bookedRoom: string, hotels: HotelStayOption[]) {
+  const booked = (bookedRoom || "").trim();
+  if (!booked) return null;
+  const hits = uniqueHotelCategories(hotels).filter((hotel) =>
+    sameHotelRoomCategory(booked, hotel.roomLabel || hotel.hotelName)
+  );
+  if (!hits.length) return null;
+  const folded = foldRoomCategory(booked);
+  return hits.find((hotel) => foldRoomCategory(hotel.roomLabel || "") === folded) || hits[0] || null;
 }
 
 export function uniqueHotelCategories(hotels: HotelStayOption[]) {
@@ -316,6 +360,31 @@ function spokenBookedWhen(value: string | undefined, lang: "fr" | "en") {
   return raw.replace(/\b\d{4}-\d{2}-\d{2}\b/g, (day) => (isValidIsoDate(day) ? frenchLongDate(day) : day));
 }
 
+/** Rappel de la catégorie déjà réservée, avec l’indisponibilité si elle manque aux offres live. */
+export function hotelBookedCategoryRappel(input: {
+  bookedRoom?: string;
+  bookedWhen?: string;
+  checkIn: string;
+  checkOut: string;
+  hotels: HotelStayOption[];
+  lang: "fr" | "en";
+}) {
+  const booked = (input.bookedRoom || "").trim();
+  if (!booked) return "";
+  const bookedWhen = spokenBookedWhen(input.bookedWhen, input.lang);
+  const label = displayRoomLabel(booked);
+  const available = Boolean(hotelOfferForBookedCategory(booked, input.hotels));
+  const extraWhen = stayDatesSpoken(input.checkIn, input.checkOut, input.lang);
+  if (input.lang === "en") {
+    const lead = `For the night already booked${bookedWhen ? ` (${bookedWhen})` : ""}, you have a ${label}.`;
+    if (available || !input.hotels.length) return lead;
+    return `${lead} This category is no longer available for the night ${extraWhen.replace(/^du /, "of ")}; here are the available categories:`;
+  }
+  const lead = `Pour la nuit déjà réservée${bookedWhen ? ` ${bookedWhen}` : ""}, vous avez une ${label}.`;
+  if (available || !input.hotels.length) return lead;
+  return `${lead} Cette catégorie n’est toutefois plus disponible pour la nuit ${extraWhen} ; voici les catégories disponibles :`;
+}
+
 /** `_Conditions :_` porte « Annulation gratuite… », jamais « Gratuite jusqu’au… ». */
 export function hotelConditionsCopy(value: string, lang: "fr" | "en") {
   const raw = (value || "").replace(/\s+/g, " ").trim();
@@ -420,14 +489,16 @@ export function hotelOfferText(input: {
       : `_Conditions :_ ${cancel}`
     : "";
   const booked = (input.bookedRoom || "").trim();
-  const bookedWhen = spokenBookedWhen(input.bookedWhen, input.lang);
-  const rappel = booked
-    ? input.lang === "en"
-      ? `For the night already booked${bookedWhen ? ` (${bookedWhen})` : ""}, you have a ${displayRoomLabel(booked)}.`
-      : `Pour la nuit déjà réservée${bookedWhen ? ` ${bookedWhen}` : ""}, vous avez une ${displayRoomLabel(booked)}.`
-    : "";
+  const rappel = hotelBookedCategoryRappel({
+    bookedRoom: booked,
+    bookedWhen: input.bookedWhen,
+    checkIn: input.checkIn,
+    checkOut: input.checkOut,
+    hotels: input.hotels,
+    lang: input.lang,
+  });
   const question = hotelCatalogChoiceQuestion({ lang: input.lang, bookedRoom: booked });
-  return [blocks.join("\n\n"), "", inclus, conditions, rappel, "", question]
+  return [blocks.join("\n\n"), "", inclus, conditions, rappel ? "" : "", rappel, "", question]
     .filter((line, index, all) => line || all[index - 1] !== "")
     .join("\n")
     .replace(/\n{3,}/g, "\n\n")
@@ -468,14 +539,15 @@ export function hotelCatalogIntro(input: {
       ? `_Conditions:_ ${cancel}`
       : `_Conditions :_ ${cancel}`
     : "";
-  const booked = (input.bookedRoom || "").trim();
-  const bookedWhen = spokenBookedWhen(input.bookedWhen, input.lang);
-  const rappel = booked
-    ? input.lang === "en"
-      ? `For the night already booked${bookedWhen ? ` (${bookedWhen})` : ""}, you have a ${displayRoomLabel(booked)}.`
-      : `Pour la nuit déjà réservée${bookedWhen ? ` ${bookedWhen}` : ""}, vous avez une ${displayRoomLabel(booked)}.`
-    : "";
-  return [header, when, "", inclus, conditions, rappel]
+  const rappel = hotelBookedCategoryRappel({
+    bookedRoom: input.bookedRoom,
+    bookedWhen: input.bookedWhen,
+    checkIn: input.checkIn,
+    checkOut: input.checkOut,
+    hotels: input.hotels,
+    lang: input.lang,
+  });
+  return [header, when, "", inclus, conditions, rappel ? "" : "", rappel]
     .filter((line, index, all) => line || all[index - 1] !== "")
     .join("\n")
     .replace(/\n{3,}/g, "\n\n")

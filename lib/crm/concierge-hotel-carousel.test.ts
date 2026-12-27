@@ -165,6 +165,85 @@ test("les dates restent en français et les conditions portent Annulation gratui
   assert.equal(/\d{4}-\d{2}-\d{2}/.test(intro), false);
   assert.match(intro, /_Conditions :_ Annulation gratuite/);
   assert.equal(/_Conditions :_ Gratuite jusqu/.test(intro), false);
+  assert.match(intro, /_Conditions :_ Annulation gratuite[^\n]*\n\nPour la nuit déjà réservée/);
+  assert.equal(/n’est toutefois plus disponible/.test(intro), false);
+});
+
+const EXTRA_NIGHT_WITHOUT_CLASSIC: typeof ROOMS = [
+  {
+    id: "superior",
+    hotelName: "Hôtel Richer de Belleval",
+    city: "Montpellier",
+    roomLabel: "Chambre Supérieure",
+    currency: "EUR",
+    total: 380,
+    perNight: 380,
+    nights: 1,
+    benefits: ["Petit-déjeuner quotidien pour deux personnes"],
+    cancellation: "Annulation gratuite jusqu’au 26 mars 2027",
+    freeCancellation: true,
+    roomArea: "39 m²",
+    photos: ["https://cdn.example/superieure.jpg"],
+  },
+  {
+    id: "executive",
+    hotelName: "Hôtel Richer de Belleval",
+    city: "Montpellier",
+    roomLabel: "Chambre Exécutive",
+    currency: "EUR",
+    total: 435,
+    perNight: 435,
+    nights: 1,
+    benefits: ["Petit-déjeuner quotidien pour deux personnes"],
+    cancellation: "Annulation gratuite jusqu’au 26 mars 2027",
+    freeCancellation: true,
+    roomArea: "65 m²",
+    photos: ["https://cdn.example/executive.jpg"],
+  },
+  {
+    id: "junior",
+    hotelName: "Hôtel Richer de Belleval",
+    city: "Montpellier",
+    roomLabel: "Suite Junior",
+    currency: "EUR",
+    total: 645,
+    perNight: 645,
+    nights: 1,
+    benefits: ["Petit-déjeuner quotidien pour deux personnes"],
+    cancellation: "Annulation gratuite jusqu’au 26 mars 2027",
+    freeCancellation: true,
+    roomArea: "52 m²",
+    photos: ["https://cdn.example/junior.jpg"],
+  },
+];
+
+test("l’intro de nuit supplémentaire dit si la catégorie déjà réservée est indisponible", () => {
+  const unavailable = hotelCatalogIntro({
+    destination: "Montpellier",
+    checkIn: "2027-03-27",
+    checkOut: "2027-03-28",
+    hotels: EXTRA_NIGHT_WITHOUT_CLASSIC,
+    lang: "fr",
+    bookedRoom: "Chambre Classique",
+    bookedWhen: "du 28 au 29 mars 2027",
+  });
+  assert.match(unavailable, /_Conditions :_ Annulation gratuite[^\n]*\n\nPour la nuit déjà réservée/);
+  assert.match(
+    unavailable,
+    /Pour la nuit déjà réservée du 28 au 29 mars 2027, vous avez une Chambre Classique\. Cette catégorie n’est toutefois plus disponible pour la nuit du 27 au 28 mars 2027 ; voici les catégories disponibles :/
+  );
+  const available = hotelCatalogIntro({
+    destination: "Montpellier",
+    checkIn: "2027-03-28",
+    checkOut: "2027-03-29",
+    hotels: ROOMS,
+    lang: "fr",
+    bookedRoom: "chambre classique",
+    bookedWhen: "du 29 au 30 mars 2027",
+  });
+  assert.match(available, /_Conditions :_ Annulation gratuite[^\n]*\n\nPour la nuit déjà réservée/);
+  assert.match(available, /Pour la nuit déjà réservée du 29 au 30 mars 2027, vous avez une Chambre Classique\./);
+  assert.equal(/n’est toutefois plus disponible/.test(available), false);
 });
 
 function multiStayDossier() {

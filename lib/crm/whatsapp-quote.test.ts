@@ -175,6 +175,8 @@ test("un démonstratif cité retient la chambre de la bulle, pas une mention plu
   assert.equal(isHotelDemonstrative("Ok pour celle là"), true);
   assert.equal(isHotelDemonstrative("Celle-ci svp"), true);
   assert.equal(isHotelDemonstrative("Je la prends"), true);
+  assert.equal(isHotelDemonstrative("Ok prend celle la"), true);
+  assert.equal(isHotelDemonstrative("prends celle-là"), true);
   assert.equal(matchQuotedHotelRoom(BUBBLES[2] || "", CATALOG)?.roomLabel, "Chambre Exécutive");
   assert.equal(matchQuotedHotelRoom(BUBBLES[0] || "", CATALOG)?.total, 305);
   const quoted = planHotelBookTurn({
