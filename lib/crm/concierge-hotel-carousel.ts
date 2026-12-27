@@ -15,12 +15,14 @@ import { asksHotelPhotos, publicHotelPhoto } from "./concierge-whatsapp-format";
 import { twilioAcceptedSend, twilioFromNumber, twilioStatusCallbackUrl } from "./whatsapp";
 import { productionOnlySecret } from "./preview-secrets";
 
-export const HOTEL_CAROUSEL_BUTTON = "Choisir cette chambre";
-export const HOTEL_CAROUSEL_BUTTON_EN = "Choose this room";
+export const HOTEL_CAROUSEL_BUTTON = "Choisir";
+export const HOTEL_CAROUSEL_BUTTON_EN = "Choose";
 const TITLE_BODY_MAX = 160;
-const BUTTON_MAX = 25;
+const BUTTON_MAX = 20;
 const BODY_MAX = 1024;
+const ID_MAX = 200;
 const CONTENT_URL = "https://content.twilio.com/v1/Content";
+const CARD_FALLBACK_BODY = "Catégorie proposée pour ces dates.";
 
 export type HotelCarouselCard = {
   title: string;
@@ -46,6 +48,7 @@ export type HotelCarouselPayload = {
   friendly_name: string;
   language: string;
   types: {
+    "twilio/text": { body: string };
     "twilio/carousel": {
       body: string;
       cards: {
@@ -94,9 +97,20 @@ export function hotelCarouselTitle(hotel: HotelStayOption) {
 }
 
 export function hotelCarouselCardBody(hotel: HotelStayOption, title: string) {
-  const detail = roomDetail(hotel) || "Catégorie proposée pour ces dates.";
+  const detail = roomDetail(hotel) || CARD_FALLBACK_BODY;
   const room = Math.max(8, TITLE_BODY_MAX - title.length);
-  return clipHotelWords(detail, room);
+  return clipHotelWords(detail, room) || CARD_FALLBACK_BODY;
+}
+
+export function hotelCarouselJournal(plan: HotelCatalogPlan) {
+  const lines = [
+    plan.intro,
+    "",
+    ...plan.cards.map((card, index) => `${index + 1}. ${card.title}`),
+    "",
+    `Bouton : ${plan.lang === "en" ? HOTEL_CAROUSEL_BUTTON_EN : HOTEL_CAROUSEL_BUTTON}`,
+  ];
+  return lines.join("\n").trim();
 }
 
 function uniqueSlugs(hotels: HotelStayOption[]) {
@@ -171,47 +185,78 @@ export function planHotelCatalog(input: {
 
 /** WhatsApp refuse les sauts de ligne consécutifs dans certains champs du carrousel. */
 export function carouselSafeText(value: string) {
-  return value.replace(/\n{2,}/g, "\n").trim();
+  return value
+    .replace(/\p{Extended_Pictographic}/gu, "")
+    .replace(/\n{2,}/g, "\n")
+    .replace(/[ \t]+\n/g, "\n")
+    .trim();
 }
 
 export function hotelCarouselContentCreateBody(plan: HotelCatalogPlan): HotelCarouselPayload {
   const button = clipHotelWords(plan.lang === "en" ? HOTEL_CAROUSEL_BUTTON_EN : HOTEL_CAROUSEL_BUTTON, BUTTON_MAX);
-  const body =
+  const rawBody =
     plan.intro.length <= BODY_MAX ? carouselSafeText(plan.intro) : carouselSafeText(clipHotelWords(plan.intro, BODY_MAX));
+  const body = rawBody || carouselSafeText(plan.cards[0]?.title || "Voici les catégories.");
+  const journal = hotelCarouselJournal(plan);
   return {
     friendly_name: `hotel_chambres_${Date.now()}`,
     language: plan.lang,
     types: {
+      "twilio/text": { body: journal.slice(0, BODY_MAX) },
       "twilio/carousel": {
         body,
-        cards: plan.cards.map((card) => ({
-          title: carouselSafeText(card.title),
-          body: carouselSafeText(card.body),
-          media: card.media,
-          actions: [{ type: "QUICK_REPLY" as const, title: button, id: `choisir_${card.slug}` }],
-        })),
+        cards: plan.cards.map((card) => {
+          const title = clipHotelWords(carouselSafeText(card.title), TITLE_BODY_MAX - 8);
+          const room = Math.max(8, TITLE_BODY_MAX - title.length);
+          return {
+            title,
+            body: clipHotelWords(carouselSafeText(card.body) || CARD_FALLBACK_BODY, room) || CARD_FALLBACK_BODY,
+            media: card.media,
+            actions: [
+              {
+                type: "QUICK_REPLY" as const,
+                title: button,
+                id: `choisir_${card.slug}`.slice(0, ID_MAX),
+              },
+            ],
+          };
+        }),
       },
     },
   };
 }
 
-/** Le carrousel Meta n’est tenté que si `CONCIERGE_WHATSAPP_CAROUSEL=1`. */
+/** Le carrousel part par défaut. `CONCIERGE_WHATSAPP_CAROUSEL=0` le coupe. */
 export function conciergeWhatsappCarouselEnabled(env: Record<string, string | undefined> = process.env) {
-  return (env.CONCIERGE_WHATSAPP_CAROUSEL || "").trim() === "1";
+  const raw = (env.CONCIERGE_WHATSAPP_CAROUSEL || "").trim().toLowerCase();
+  if (raw === "0" || raw === "false" || raw === "off" || raw === "no") return false;
+  return true;
 }
 
 export function hotelCarouselPayloadIssues(payload: HotelCarouselPayload) {
   const issues: string[] = [];
-  const cards = payload.types["twilio/carousel"].cards;
+  if (!payload.types["twilio/text"]?.body?.trim()) issues.push("text-fallback");
+  const carousel = payload.types["twilio/carousel"];
+  if (!carousel.body.trim() || carousel.body.length > BODY_MAX) issues.push("body");
+  if (carousel.body.includes("\n\n")) issues.push("body-breaks");
+  const cards = carousel.cards;
   if (cards.length < 2 || cards.length > 10) issues.push("cards");
   const titles = cards.map((card) => card.actions.map((action) => `${action.type}:${action.title}`).join("|"));
   if (new Set(titles).size !== 1) issues.push("actions");
   const rooms = new Set<string>();
+  const ids = new Set<string>();
   for (const card of cards) {
+    if (!card.title.trim() || !card.body.trim()) issues.push("card-text");
     if ((card.title + card.body).length > TITLE_BODY_MAX) issues.push("title-body");
+    if (card.title.includes("\n\n") || card.body.includes("\n\n")) issues.push("card-breaks");
+    if (/\p{Extended_Pictographic}/u.test(`${card.title}${card.body}${carousel.body}`)) issues.push("emoji");
     if (!publicHotelPhoto(card.media)) issues.push("media");
     if (card.actions.length !== 1 || card.actions[0]?.type !== "QUICK_REPLY") issues.push("button");
     if ((card.actions[0]?.title || "").length > BUTTON_MAX) issues.push("button-title");
+    const id = card.actions[0]?.id || "";
+    if (!id || id.length > ID_MAX) issues.push("button-id");
+    if (ids.has(id)) issues.push("button-id");
+    ids.add(id);
     const key = foldHotelLabel(card.title.split("—")[0] || card.title);
     if (rooms.has(key)) issues.push("doublon");
     rooms.add(key);
@@ -237,7 +282,14 @@ function roomChoiceTokens(label: string) {
 export function asksHotelRoomChoice(message: string) {
   const text = foldCatalogAsk(message);
   if (asksBookedHotelFact(message) || asksHotelCatalogFormat(message)) return false;
-  if (/\bchoisir_/.test(text) || /^choisir cette chambre$/.test(text.trim()) || /^choose this room$/.test(text.trim())) {
+  if (
+    /\bchoisir_/.test(text) ||
+    /\bhotel:room:/.test(text) ||
+    /^choisir$/.test(text.trim()) ||
+    /^choose$/.test(text.trim()) ||
+    /^choisir cette chambre$/.test(text.trim()) ||
+    /^choose this room$/.test(text.trim())
+  ) {
     return true;
   }
   if (/\b(je choisis|je prends|je retiens|celle[- ]ci|celle[- ]la)\b/.test(text)) return true;
@@ -279,7 +331,11 @@ export function parseHotelChoice(input: {
 }) {
   const payload = (input.buttonPayload || "").trim();
   const text = `${input.buttonText || ""} ${input.body || ""}`.trim();
-  const slug = payload.startsWith("choisir_") ? payload.slice("choisir_".length) : "";
+  const slug = payload.startsWith("choisir_")
+    ? payload.slice("choisir_".length)
+    : payload.startsWith("hotel:room:")
+      ? payload.slice("hotel:room:".length)
+      : "";
   const hotels = uniqueHotelCategories(input.hotels || []);
   const bySlug = slug ? hotels.find((hotel) => hotelRoomSlug(hotel) === slug) : null;
   if (bySlug) {
@@ -292,7 +348,12 @@ export function parseHotelChoice(input: {
     const label = slug.replace(/-/g, " ").trim();
     return { hotel: null, message: label ? `Je choisis ${label}.` : text };
   }
-  if (/^choisir cette chambre$/i.test(text) || /^choose this room$/i.test(text)) {
+  if (
+    /^choisir$/i.test(text) ||
+    /^choose$/i.test(text) ||
+    /^choisir cette chambre$/i.test(text) ||
+    /^choose this room$/i.test(text)
+  ) {
     return { hotel: null, message: text };
   }
   if (asksHotelRoomChoice(text)) {
@@ -455,6 +516,6 @@ export async function sendHotelCarousel(input: {
     ok: true,
     sid: accepted.sid,
     mediaUrl: input.plan.cards[0]?.media || "",
-    body: payload.types["twilio/carousel"].body,
+    body: hotelCarouselJournal(input.plan),
   };
 }

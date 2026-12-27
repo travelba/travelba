@@ -13,9 +13,18 @@ import { formatWhatsappText, lastOutboundAskedConfirm } from "./concierge-whatsa
 import {
   conciergeWhatsappCarouselEnabled,
   parseHotelChoice,
+  planHotelCatalog,
   sendHotelCarousel,
   type HotelCarouselCard,
 } from "./concierge-hotel-carousel";
+import {
+  conciergeInteractiveEnabled,
+  hotelRoomInteractive,
+  interactiveInboundText,
+  readWhatsappInteractive,
+  resolveConciergeInteractive,
+  sendConciergeInteractive,
+} from "./concierge-whatsapp-interactive";
 import {
   accessLinkReply,
   agencyHandoffSentence,
@@ -128,6 +137,15 @@ export type WhatsappThreadRow = {
 
 export type WhatsappStore = {
   findBySid(sid: string): Promise<boolean>;
+  /** Accusé Twilio : le message sortant déjà journalisé, pour le repli carrousel. */
+  findOutboundMessage?(sid: string): Promise<{
+    template_key: string | null;
+    phone: string | null;
+    customer_id: string | null;
+    booking_id: string | null;
+    status: string | null;
+    body: string;
+  } | null>;
   /** Message cité (swipe-to-reply), même fil. */
   findQuotedMessage?(sid: string, phone: string): Promise<{ body: string } | null>;
   customersByPhone(e164: string): Promise<WhatsappCustomer[]>;
@@ -379,7 +397,7 @@ export function matchStaffByPhone(rows: { id: string; phone: string | null }[], 
 }
 
 function inboundBody(params: Record<string, string>) {
-  const text = (params.Body || params.ButtonText || "").trim();
+  const text = interactiveInboundText(readWhatsappInteractive(params));
   if (text) return text;
   const media = Number(params.NumMedia || "0");
   if (Number.isFinite(media) && media > 0) return "Document reçu sur WhatsApp.";
@@ -433,6 +451,85 @@ export function whatsappPieceInsert(input: { customerId: string; path: string; c
     file_name: `piece-whatsapp.${input.ext}`,
     mime_type: input.contentType,
   };
+}
+
+async function replayHotelCatalogFallback(input: {
+  outbound: {
+    phone: string | null;
+    customer_id: string | null;
+    booking_id: string | null;
+  };
+  send: (message: { to: string; body: string; mediaUrl?: string | null }) => Promise<{
+    ok: boolean;
+    sid?: string;
+    detail?: string;
+  }>;
+  store: WhatsappStore;
+  fetchImpl?: typeof fetch;
+  bubbleDelayMs: number;
+}) {
+  const e164 = (input.outbound.phone || "").trim();
+  if (!e164) return;
+  const brief = (await input.store.loadBrief?.(e164)) || null;
+  const hotels = brief?.hotelPick || [];
+  const plan = planHotelCatalog({
+    hotels,
+    destination: brief?.destination || hotels[0]?.city || hotels[0]?.hotelName || "",
+    checkIn: brief?.start || "",
+    checkOut: brief?.end || "",
+    adults: brief?.travellers || 2,
+  });
+  if (!plan) return;
+  const to = sessionAddress(e164);
+  if (!to) return;
+  const introSent = await input.send({ to, body: plan.fallback.intro, mediaUrl: null });
+  await input.store.insertMessage({
+    customer_id: input.outbound.customer_id,
+    booking_id: input.outbound.booking_id,
+    direction: "outbound",
+    template_key: "chat",
+    body: plan.fallback.intro,
+    twilio_sid: introSent.ok ? introSent.sid || null : null,
+    status: introSent.ok ? "sent" : "failed",
+    error: introSent.ok ? null : introSent.detail || "rejected",
+    phone: e164,
+    tools: null,
+    media_url: null,
+  });
+  for (const bubble of plan.fallback.bubbles) {
+    if (input.bubbleDelayMs > 0) await new Promise((resolve) => setTimeout(resolve, input.bubbleDelayMs));
+    const live = (await liveWhatsappImage(bubble.mediaUrl, input.fetchImpl)) || bubble.mediaUrl;
+    const photoSent = await input.send({ to, body: bubble.body, mediaUrl: live });
+    await input.store.insertMessage({
+      customer_id: input.outbound.customer_id,
+      booking_id: input.outbound.booking_id,
+      direction: "outbound",
+      template_key: "chat",
+      body: bubble.body,
+      twilio_sid: photoSent.ok ? photoSent.sid || null : null,
+      status: photoSent.ok ? "sent" : "failed",
+      error: photoSent.ok ? null : photoSent.detail || "rejected",
+      phone: e164,
+      tools: null,
+      media_url: photoSent.ok ? live : null,
+    });
+  }
+  if (input.bubbleDelayMs > 0) await new Promise((resolve) => setTimeout(resolve, input.bubbleDelayMs));
+  const closing = withConciergeSignature(plan.closing);
+  const closingSent = await input.send({ to, body: closing, mediaUrl: null });
+  await input.store.insertMessage({
+    customer_id: input.outbound.customer_id,
+    booking_id: input.outbound.booking_id,
+    direction: "outbound",
+    template_key: "chat",
+    body: closing,
+    twilio_sid: closingSent.ok ? closingSent.sid || null : null,
+    status: closingSent.ok ? "sent" : "failed",
+    error: closingSent.ok ? null : closingSent.detail || "rejected",
+    phone: e164,
+    tools: null,
+    media_url: null,
+  });
 }
 
 export async function receiveWhatsappWebhook(input: {
@@ -501,7 +598,21 @@ export async function receiveWhatsappWebhook(input: {
     const sid = (params.MessageSid || "").trim();
     const state = (params.MessageStatus || "").trim();
     const failure = whatsappCallbackFailure(state, params.ErrorCode, params.ErrorMessage, params.ChannelStatusMessage);
+    const outbound = sid && input.store.findOutboundMessage ? await input.store.findOutboundMessage(sid) : null;
     if (sid && state) await input.store.updateStatus?.(sid, state, failure);
+    if (failure && outbound?.template_key === "hotel_carousel" && outbound.status !== "failed") {
+      try {
+        await replayHotelCatalogFallback({
+          outbound,
+          send: input.send,
+          store: input.store,
+          fetchImpl: input.fetchImpl,
+          bubbleDelayMs: input.bubbleDelayMs ?? 0,
+        });
+      } catch (err) {
+        console.error("[whatsapp-concierge] repli carrousel", err instanceof Error ? err.name : "error");
+      }
+    }
     return { status: 200 };
   }
 
@@ -525,7 +636,7 @@ export async function receiveWhatsappWebhook(input: {
 
   const e164 = phoneFromWhatsapp(params.From);
   const to = e164 ? sessionAddress(e164) : null;
-  const caption = (params.Body || "").trim();
+  const caption = interactiveInboundText(readWhatsappInteractive(params));
   if (!to || !e164) return done(200);
 
   const agency = phoneFromWhatsapp(input.agencyFrom);
@@ -745,6 +856,7 @@ export async function receiveWhatsappWebhook(input: {
   let mediaUrls: string[] = [];
   let photoCaptions: string[] = [];
   let hotelCatalog: import("./concierge-hotel-carousel").HotelCatalogPlan | null = null;
+  let interactive: import("./concierge-whatsapp-interactive").ConciergeInteractive | null = null;
   const lang = messageLanguage(clientText);
   const allowed = input.allow ? await input.allow(e164) : true;
   const canWrite = Boolean((input.store.loadParty && input.store.commitClientWrite) || input.store.performSpace);
@@ -821,13 +933,22 @@ export async function receiveWhatsappWebhook(input: {
           quoted = quotedBodyFromHistory(repliedSid, history);
         }
       }
+      const fields = readWhatsappInteractive(params);
+      const resolved = resolveConciergeInteractive({
+        fields,
+        hotels: brief?.hotelPick,
+        flightPick: brief?.flightPick,
+      });
+      if (resolved?.message) said = resolved.message;
       const chosen = parseHotelChoice({
-        body: params.Body,
+        body: said || params.Body,
         buttonText: params.ButtonText,
-        buttonPayload: params.ButtonPayload,
+        buttonPayload: fields.listId || fields.buttonPayload,
         hotels: brief?.hotelPick,
       });
-      if (chosen?.message && (params.ButtonPayload || "").startsWith("choisir_")) said = chosen.message;
+      if (chosen?.message && /^(choisir_|hotel:room:)/.test(fields.listId || fields.buttonPayload || "")) {
+        said = chosen.message;
+      }
       const storedKnowledge = await input.store.loadKnowledge?.();
       const pending = (await input.store.openRequests?.(customer.id)) || [];
       const agent = input.store.loadAgentContext
@@ -918,6 +1039,7 @@ export async function receiveWhatsappWebhook(input: {
         mediaUrls = (turn.mediaUrls || []).filter(Boolean).slice(0, 4);
         photoCaptions = turn.photoCaptions || [];
         hotelCatalog = turn.hotelCatalog || null;
+        interactive = turn.interactive || null;
         if (hadPiece) reply = prefixSigned(reply, pieceSavedLine(replyLang));
         if (phase.brief) await input.store.saveBrief?.(phase.brief, customer.id);
         if (phase.proposal) {
@@ -1107,7 +1229,7 @@ export async function receiveWhatsappWebhook(input: {
           customer_id: customer?.id || null,
           booking_id: bookingId,
           direction: "outbound",
-          template_key: "chat",
+          template_key: "hotel_carousel",
           body: carousel.body,
           twilio_sid: carousel.sid,
           status: "sent",
@@ -1170,6 +1292,36 @@ export async function receiveWhatsappWebhook(input: {
       });
     }
     if (delayMs > 0) await new Promise((resolve) => setTimeout(resolve, delayMs));
+    const choice = hotelRoomInteractive({
+      body: hotelCatalog.closing,
+      hotels: hotelCatalog.hotels,
+      lang: hotelCatalog.lang,
+    });
+    if (choice && conciergeInteractiveEnabled(input.env)) {
+      const picked = await sendConciergeInteractive({
+        to,
+        plan: choice,
+        lang: hotelCatalog.lang,
+        fetchImpl: input.fetchImpl,
+      });
+      if (picked.ok) {
+        await input.store.insertMessage({
+          customer_id: customer?.id || null,
+          booking_id: bookingId,
+          direction: "outbound",
+          template_key: "chat",
+          body: picked.body,
+          twilio_sid: picked.sid,
+          status: "sent",
+          error: null,
+          phone: e164,
+          tools: null,
+          media_url: null,
+        });
+        await emitShadow(answered || journal);
+        return done(200);
+      }
+    }
     const closing = withConciergeSignature(hotelCatalog.closing);
     const closingSent = await input.send({ to, body: closing, mediaUrl: null });
     await input.store.insertMessage({
@@ -1187,6 +1339,30 @@ export async function receiveWhatsappWebhook(input: {
     });
     await emitShadow(answered || journal);
     return done(200);
+  }
+  if (interactive && conciergeInteractiveEnabled(input.env) && bubbles.length) {
+    const sentInteractive = await sendConciergeInteractive({
+      to,
+      plan: interactive,
+      fetchImpl: input.fetchImpl,
+    });
+    if (sentInteractive.ok) {
+      await input.store.insertMessage({
+        customer_id: customer?.id || null,
+        booking_id: bookingId,
+        direction: "outbound",
+        template_key: "chat",
+        body: sentInteractive.body,
+        twilio_sid: sentInteractive.sid,
+        status: "sent",
+        error: null,
+        phone: e164,
+        tools,
+        media_url: null,
+      });
+      await emitShadow(answered || journal);
+      return done(200);
+    }
   }
   for (let index = 0; index < bubbles.length; index += 1) {
     if (index > 0 && delayMs > 0) await new Promise((resolve) => setTimeout(resolve, delayMs));
@@ -1661,6 +1837,24 @@ export function createWhatsappSupabaseStore(admin: SupabaseClient): WhatsappStor
         .maybeSingle();
       if (error) throw error;
       return Boolean(data);
+    },
+    async findOutboundMessage(sid) {
+      const { data, error } = await admin
+        .from("crm_whatsapp_messages")
+        .select("template_key, phone, customer_id, booking_id, status, body")
+        .eq("twilio_sid", sid)
+        .eq("direction", "outbound")
+        .maybeSingle();
+      if (error) throw error;
+      if (!data) return null;
+      return {
+        template_key: typeof data.template_key === "string" ? data.template_key : null,
+        phone: typeof data.phone === "string" ? data.phone : null,
+        customer_id: typeof data.customer_id === "string" ? data.customer_id : null,
+        booking_id: typeof data.booking_id === "string" ? data.booking_id : null,
+        status: typeof data.status === "string" ? data.status : null,
+        body: typeof data.body === "string" ? data.body : "",
+      };
     },
     async findQuotedMessage(sid, phone) {
       const needle = sid.trim();

@@ -25,6 +25,7 @@ import {
   unpackFlightWishes,
   type FlightPickState,
 } from "./concierge-flight-pick";
+import { flightChoiceInteractive } from "./concierge-whatsapp-interactive";
 import {
   chosenHotelText,
   fallbackHotelText,
@@ -742,7 +743,18 @@ async function shopFlights(input: {
       flightPick: next,
       stage: next.step === "done" || next.fallback ? "ready" : "ready",
     };
-    return { turn: signedTurn(avoidRepeat(text, input.previous, text), input.bookingId, "quote"), brief, proposal };
+    const spoken = avoidRepeat(text, input.previous, text);
+    const turn = signedTurn(spoken, input.bookingId, "quote");
+    const choosing = next.step === "outbound" ? next.outbound : next.step === "return" ? next.inbound : [];
+    if (choosing.length) {
+      turn.interactive = flightChoiceInteractive({
+        body: spoken,
+        flights: choosing,
+        leg: next.step === "return" ? "retour" : "aller",
+        lang,
+      });
+    }
+    return { turn, brief, proposal };
   };
 
   const fallback = () => {

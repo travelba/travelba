@@ -117,6 +117,7 @@ export function isHotelPriceConfirm(message: string) {
     .replace(/[-–—?!.,;:]/g, " ")
     .replace(/\s+/g, " ")
     .trim();
+  if ((message || "").trim() === "hotel:price:confirm") return true;
   return /^(oui|ok|d accord|dac|je confirme|confirme|c est bon|vas y|go|oui confirme)$/.test(text);
 }
 
@@ -294,6 +295,9 @@ export function hotelFromHistory(
 }
 
 export function parseHotelPayChoice(message: string): PayMethod | "both" | null {
+  const raw = (message || "").trim();
+  if (raw === "hotel:pay:agency") return "agency";
+  if (raw === "hotel:pay:card") return "card";
   const text = fold(message);
   if (!text) return null;
   const agency = /\b(compte agence|sur mon compte|par l agence|par lagence|l agence|agence|factur\w*|sur le compte)\b/.test(
