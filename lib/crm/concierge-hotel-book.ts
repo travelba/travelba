@@ -36,6 +36,9 @@ export type HotelBookPending = {
   cancellation: string;
   askedAt: string;
   awaitingPay: boolean;
+  quotedTotal?: number;
+  payChosen?: PayMethod | null;
+  awaitingPriceConfirm?: boolean;
 };
 
 export type HotelBookPlan =
@@ -47,6 +50,7 @@ export type HotelBookPlan =
       chosen: HotelStayOption;
     }
   | { kind: "ask-pay"; reply: string; pending: HotelBookPending }
+  | { kind: "price-changed"; reply: string; pending: HotelBookPending }
   | { kind: "execute"; pay: PayMethod; pending: HotelBookPending }
   | { kind: "handoff"; reply: string }
   | { kind: "refuse-card"; reply: string }
@@ -70,6 +74,34 @@ export function hotelSpaceOpen(customer: HotelBookAccess | null | undefined) {
   return hotelBookingEnabled(customer);
 }
 
+const HOTEL_PAY_ASK =
+  /souhaitez-vous r[ée]gler cette r[ée]servation|confirmez-vous ce nouveau tarif|carte bancaire \(CB\)/i;
+const HOTEL_BOOKED = /votre r[ée]servation est confirm[ée]e/i;
+
+export function asksHotelBookFollowup(message: string) {
+  const text = fold(message)
+    .replace(/[-–—?!.,;:]/g, " ")
+    .replace(/\s+/g, " ")
+    .trim();
+  if (!text) return false;
+  if (/\b(table|restaurant|vol|avion|taxi|transfert|voiture|train)\b/.test(text)) return false;
+  if (/\b(quelle|quel)\s+(est\s+)?(la\s+|ma\s+)?chambre\b/.test(text) || /\bc est quelle chambre\b/.test(text)) {
+    return false;
+  }
+  if (/\b(tu peux|peux tu|pouvez vous|vous pouvez|tu pourrais|pourriez vous)\b.{0,28}\breserv/.test(text)) return true;
+  if (/\b(tu confirmes|vous confirmez|confirme[sz]?)\b.{0,28}\breserv/.test(text)) return true;
+  if (/^(go\s+)?(reserv(e|er|ez)?|book)(\s+(la|le|moi|cette chambre|la chambre))?$/.test(text)) return true;
+  return false;
+}
+
+export function isHotelPriceConfirm(message: string) {
+  const text = fold(message)
+    .replace(/[-–—?!.,;:]/g, " ")
+    .replace(/\s+/g, " ")
+    .trim();
+  return /^(oui|ok|d accord|dac|je confirme|confirme|c est bon|vas y|go|oui confirme)$/.test(text);
+}
+
 export function asksHotelBook(message: string) {
   const text = fold(message);
   if (!text) return false;
@@ -79,6 +111,7 @@ export function asksHotelBook(message: string) {
   if (/\b(quel tarif|quels tarifs|disponib|combien|tarif pour)\b/.test(text) && !/\b(reserv|prend|prends|choisis)\b/.test(text)) {
     return false;
   }
+  if (asksHotelBookFollowup(message)) return true;
   if (/\b(je choisis|choisir cette chambre|choose this room)\b/.test(text)) return true;
   if (/\b(reserv\w*|book)\b/.test(text) && /\b(chambre|suite|superieure|classique|deluxe|hotel)\b/.test(text)) return true;
   if (/\b(prends[- ]moi|prend[- ]moi|je prends|je prend|prenez)\b/.test(text)) return true;
@@ -88,29 +121,92 @@ export function asksHotelBook(message: string) {
   return false;
 }
 
-export function lastOutboundAskedHotelPay(history: { direction: string; body: string }[] | null | undefined) {
-  for (let i = (history || []).length - 1; i >= 0; i -= 1) {
-    const row = history?.[i];
+export function lastHotelPayRecap(history: { direction: string; body: string }[] | null | undefined) {
+  const rows = history || [];
+  for (let i = rows.length - 1; i >= 0; i -= 1) {
+    const row = rows[i];
     if (row?.direction !== "outbound") continue;
-    return /par l['’]agence sur votre compte|carte bancaire \(CB\)|r[ée]gler cette r[ée]servation/i.test(row.body || "");
+    if (HOTEL_BOOKED.test(row.body || "")) return null;
+    if (HOTEL_PAY_ASK.test(row.body || "") && /\*[^*]+\*/.test(row.body || "")) return row.body || "";
   }
-  return false;
+  return null;
+}
+
+export function lastOutboundAskedHotelPay(history: { direction: string; body: string }[] | null | undefined) {
+  return Boolean(lastHotelPayRecap(history));
+}
+
+export function hotelPayFromHistory(history: { direction: string; body: string }[] | null | undefined): PayMethod | null {
+  const rows = history || [];
+  let recapAt = -1;
+  for (let i = rows.length - 1; i >= 0; i -= 1) {
+    const row = rows[i];
+    if (row?.direction !== "outbound") continue;
+    if (HOTEL_BOOKED.test(row.body || "")) return null;
+    if (HOTEL_PAY_ASK.test(row.body || "") && /\*[^*]+\*/.test(row.body || "")) {
+      recapAt = i;
+      break;
+    }
+  }
+  if (recapAt < 0) return null;
+  for (let i = recapAt + 1; i < rows.length; i += 1) {
+    const row = rows[i];
+    if (row?.direction !== "inbound") continue;
+    const pay = parseHotelPayChoice(row.body || "");
+    if (pay === "agency" || pay === "card") return pay;
+  }
+  return null;
+}
+
+export function quotedHotelTotalFromHistory(history: { direction: string; body: string }[] | null | undefined) {
+  const recap = lastHotelPayRecap(history);
+  if (!recap) return null;
+  const prices = recap
+    .split(/\n/)
+    .flatMap((line) => [...line.matchAll(/(\d[\d ]{0,6})\s*(?:€|EUR)/gi)])
+    .map((row) => Number(String(row[1] || "").replace(/\s/g, "")))
+    .filter((amount) => Number.isFinite(amount) && amount > 0);
+  return prices.length ? prices[prices.length - 1] || null : null;
+}
+
+export function hotelNameFromHistory(history: { direction: string; body: string }[] | null | undefined) {
+  const recap = lastHotelPayRecap(history) || "";
+  const starred = recap.match(/\*([^*]+)\*/);
+  if (starred?.[1]) return starred[1].split("—")[0]?.trim() || starred[1].trim();
+  return "";
+}
+
+export function matchHotelRoomFromRecap(quoted: string, hotels: HotelStayOption[]): HotelStayOption | null {
+  const list = uniqueHotelCategories(hotels);
+  if (!list.length || !(quoted || "").trim()) return null;
+  const text = fold(quoted).replace(/\be+classique\b/g, "classique");
+  const hits = list.filter((hotel) => {
+    const room = fold(hotel.roomLabel || "");
+    return Boolean(room && room.length >= 4 && text.includes(room));
+  });
+  if (hits.length === 1) return hits[0] || null;
+  if (hits.length > 1) {
+    hits.sort((a, b) => fold(b.roomLabel || "").length - fold(a.roomLabel || "").length);
+    const best = hits[0];
+    const second = hits[1];
+    if (best && second && fold(best.roomLabel || "").length > fold(second.roomLabel || "").length) return best;
+  }
+  const prices = [...text.matchAll(/(\d[\d\s]{0,6})\s*(?:€|eur)\b/g)]
+    .map((row) => Number(String(row[1] || "").replace(/\s/g, "")))
+    .filter((amount) => Number.isFinite(amount) && amount > 0);
+  if (!prices.length) return hits[0] || null;
+  const byPrice = list.filter((hotel) => prices.includes(Math.round(hotel.total)));
+  return byPrice.length === 1 ? byPrice[0] || null : hits[0] || null;
 }
 
 export function hotelFromHistory(
   history: { direction: string; body: string }[] | null | undefined,
   hotels: HotelStayOption[]
 ) {
-  const rows = history || [];
-  for (let i = rows.length - 1; i >= 0; i -= 1) {
-    const row = rows[i];
-    if (row?.direction !== "outbound") continue;
-    if (!/par l['’]agence sur votre compte|carte bancaire \(CB\)|r[ée]gler cette r[ée]servation/i.test(row.body || "")) continue;
-    const recap = (row.body || "").replace(/Pour la nuit déjà réservée[\s\S]*?(?=\n|$)/gi, "");
-    const hit = matchQuotedHotelRoom(recap, hotels) || matchHotelRoom(recap, hotels);
-    if (hit) return hit;
-  }
-  return null;
+  const recapRaw = lastHotelPayRecap(history);
+  if (!recapRaw) return null;
+  const recap = recapRaw.replace(/Pour la nuit déjà réservée[\s\S]*?(?=\n|$)/gi, "");
+  return matchHotelRoomFromRecap(recap, hotels) || matchQuotedHotelRoom(recap, hotels) || matchHotelRoom(recap, hotels);
 }
 
 export function parseHotelPayChoice(message: string): PayMethod | "both" | null {
@@ -253,6 +349,7 @@ export function hotelBookRecap(input: {
   methods: PayMethod[];
   bookedRoom?: string;
   bookedWhen?: string;
+  askPay?: boolean;
 }) {
   const room = displayRoomLabel(input.hotel.roomLabel || input.hotel.hotelName);
   const dates = stayDatesLabel(input.checkIn, input.checkOut, "fr");
@@ -275,7 +372,7 @@ export function hotelBookRecap(input: {
   }
   if (privileges.length) lines.push(`Inclus avec Travel BA : ${privileges.join(", ")}.`);
   if (conditions) lines.push(conditions);
-  lines.push("", hotelBookPayQuestion(input.methods));
+  if (input.askPay !== false) lines.push("", hotelBookPayQuestion(input.methods));
   return lines.join("\n");
 }
 
@@ -312,6 +409,37 @@ export function hotelBookConfirmCopy(input: {
   ];
   if (input.confirmation) lines.push(`Confirmation ${input.confirmation}.`);
   return lines.filter(Boolean).join("\n");
+}
+
+export function hotelBookPriceChangedCopy(input: {
+  hotel: Pick<HotelStayOption, "hotelName" | "city" | "roomLabel" | "total" | "currency" | "benefits" | "cancellation">;
+  checkIn: string;
+  checkOut: string;
+  previousTotal: number;
+  methods: PayMethod[];
+  payChosen?: PayMethod | null;
+  bookedRoom?: string;
+  bookedWhen?: string;
+}) {
+  const recap = hotelBookRecap({
+    hotel: input.hotel,
+    checkIn: input.checkIn,
+    checkOut: input.checkOut,
+    methods: input.methods,
+    bookedRoom: input.bookedRoom,
+    bookedWhen: input.bookedWhen,
+    askPay: !input.payChosen,
+  });
+  const previous = money(input.previousTotal, input.hotel.currency);
+  const next = money(input.hotel.total, input.hotel.currency);
+  const lead = `Le tarif a changé : ${next} au lieu de ${previous}.`;
+  if (input.payChosen === "agency") {
+    return `${lead}\n${recap}\n\nConfirmez-vous ce nouveau tarif pour réserver sur votre compte agence ?`;
+  }
+  if (input.payChosen === "card") {
+    return `${lead}\n${recap}\n\nConfirmez-vous ce nouveau tarif pour régler par carte bancaire ?`;
+  }
+  return `${lead}\n${recap}`;
 }
 
 export function hotelBookErrorCopy(message: string) {
@@ -373,25 +501,107 @@ export function planHotelBookTurn(input: {
     input.chosen ||
     matchHotelRoom(input.message, input.hotels) ||
     null;
-  let pendingOpen = pendingStillOpen(input.pending, input.now) ? input.pending : null;
-  if (!pendingOpen && lastOutboundAskedHotelPay(input.history) && parseHotelPayChoice(input.message) && recovered && input.checkIn && input.checkOut) {
-    pendingOpen = pendingFromOption(recovered, { checkIn: input.checkIn, checkOut: input.checkOut }, input.now);
+  const followup = asksHotelBookFollowup(input.message);
+  const payNow = parseHotelPayChoice(input.message);
+  const payHist = hotelPayFromHistory(input.history);
+  const priceConfirm = isHotelPriceConfirm(input.message);
+  const pendingHot = pendingStillOpen(input.pending, input.now);
+  const resume =
+    pendingHot ||
+    Boolean(payNow) ||
+    followup ||
+    Boolean(input.pending?.awaitingPriceConfirm && priceConfirm);
+  let pendingOpen = pendingHot ? input.pending : null;
+  if (!pendingOpen && resume && recovered && input.checkIn && input.checkOut) {
+    pendingOpen = {
+      ...(input.pending?.awaitingPay
+        ? input.pending
+        : pendingFromOption(recovered, { checkIn: input.checkIn, checkOut: input.checkOut }, input.now)),
+      quotedTotal:
+        input.pending?.quotedTotal ??
+        quotedHotelTotalFromHistory(input.history) ??
+        input.pending?.total ??
+        input.chosen?.total ??
+        recovered.total,
+      payChosen: input.pending?.payChosen || payHist,
+    };
   }
-  if (pendingOpen) {
-    const pay = parseHotelPayChoice(input.message);
-    const methods = offeredHotelPays({ api: true, currency: pendingOpen.currency });
-    if (pay === "both" || (pay && !methods.includes(pay))) {
-      return { kind: "ask-pay", reply: hotelBookPayQuestion(methods), pending: pendingOpen };
+  if (!pendingOpen && resume && input.pending?.awaitingPay && input.checkIn && input.checkOut) {
+    pendingOpen = {
+      ...input.pending,
+      quotedTotal: input.pending.quotedTotal ?? input.pending.total,
+      payChosen: input.pending.payChosen || payHist,
+    };
+  }
+  if (pendingOpen && resume) {
+    const liveHotel =
+      matchHotelRoom(pendingOpen.roomLabel, input.hotels) ||
+      recovered ||
+      input.hotels.find((row) => fold(row.roomLabel || row.hotelName) === fold(pendingOpen.roomLabel)) ||
+      null;
+    const livePending = liveHotel
+      ? {
+          ...pendingFromOption(liveHotel, { checkIn: input.checkIn, checkOut: input.checkOut }, input.now),
+          quotedTotal: pendingOpen.quotedTotal ?? pendingOpen.total,
+          payChosen: pendingOpen.payChosen || payHist,
+          awaitingPriceConfirm: pendingOpen.awaitingPriceConfirm,
+        }
+      : pendingOpen;
+    const methods = offeredHotelPays({ api: true, currency: livePending.currency });
+    const quotedTotal = livePending.quotedTotal ?? pendingOpen.total;
+    const priceChanged =
+      Boolean(liveHotel) &&
+      quotedTotal != null &&
+      Math.round(liveHotel?.total || 0) !== Math.round(quotedTotal) &&
+      !pendingOpen.awaitingPriceConfirm;
+    const pay =
+      payNow === "agency" || payNow === "card"
+        ? payNow
+        : pendingOpen.awaitingPriceConfirm && priceConfirm
+          ? pendingOpen.payChosen || payHist
+          : followup
+            ? pendingOpen.payChosen || payHist
+            : null;
+    if (
+      payNow === "both" ||
+      (payNow === "agency" && !methods.includes("agency")) ||
+      (payNow === "card" && !methods.includes("card"))
+    ) {
+      return { kind: "ask-pay", reply: hotelBookPayQuestion(methods), pending: livePending };
+    }
+    if (priceChanged && liveHotel && (pay || followup || pendingHot)) {
+      return {
+        kind: "price-changed",
+        reply: hotelBookPriceChangedCopy({
+          hotel: liveHotel,
+          checkIn: input.checkIn,
+          checkOut: input.checkOut,
+          previousTotal: quotedTotal,
+          methods,
+          payChosen: pay === "agency" || pay === "card" ? pay : livePending.payChosen,
+          bookedRoom: input.bookedRoom,
+          bookedWhen: input.bookedWhen,
+        }),
+        pending: {
+          ...livePending,
+          total: liveHotel.total,
+          quotedTotal,
+          payChosen: pay === "agency" || pay === "card" ? pay : livePending.payChosen,
+          awaitingPriceConfirm: true,
+          awaitingPay: true,
+        },
+      };
     }
     if (pay === "agency" || pay === "card") {
       if (!hotelBookEligible(input.access)) {
         return { kind: "handoff", reply: hotelBookHandoffCopy("access") };
       }
-      return { kind: "execute", pay, pending: pendingOpen };
+      return { kind: "execute", pay, pending: { ...livePending, total: liveHotel?.total ?? livePending.total, awaitingPriceConfirm: false } };
     }
-    if (asksHotelBook(input.message) || matchHotelRoom(input.message, input.hotels)) {
+    if (followup || asksHotelBook(input.message) || matchHotelRoom(input.message, input.hotels)) {
       const hotel =
         matchHotelRoom(input.message, input.hotels) ||
+        liveHotel ||
         input.hotels.find((row) => (row.roomLabel || row.hotelName) === pendingOpen.roomLabel) ||
         input.chosen ||
         null;
@@ -399,7 +609,9 @@ export function planHotelBookTurn(input: {
         return recapPlan(hotel, input, methods);
       }
     }
-    return { kind: "ask-pay", reply: hotelBookPayQuestion(methods), pending: pendingOpen };
+    if (pendingHot || followup || payNow) {
+      return { kind: "ask-pay", reply: hotelBookPayQuestion(methods), pending: livePending };
+    }
   }
 
   const choosing = asksHotelBook(input.message) || Boolean(demonstrative && quotedHotel);

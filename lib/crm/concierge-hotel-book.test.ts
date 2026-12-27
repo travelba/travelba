@@ -4,6 +4,7 @@ import { planPhase2 } from "./concierge-phase2";
 import { buildConciergeDossier } from "./whatsapp-concierge";
 import {
   asksHotelBook,
+  asksHotelBookFollowup,
   hotelBookErrorCopy,
   hotelBookIdempotencyKey,
   hotelBookRecap,
@@ -858,4 +859,280 @@ test("une erreur de réservation reste une seule réponse, sans double signature
   assert.equal(signatureCount(failed.turn.text), 1);
   assert.equal(/Le Concierge - Travel BA\.\s*Rien n’est réservé/.test(failed.turn.text), false);
   assert.match(failed.turn.text, /\nLe Concierge - Travel BA$/);
+});
+
+const RECAP_305 =
+  "*Hôtel Richer de Belleval* — Chambre Classique\nDu 28 au 29 mars 2027 · 1 chambre, 2 adultes · 305 €\n\nSouhaitez-vous régler cette réservation par l’agence sur votre compte ou par carte bancaire (CB) ?\n\nLe Concierge - Travel BA";
+const FAIL_AGENCE =
+  "Le règlement par l’agence sur votre compte est bien demandé. L’équipe Travel BA finalise la réservation et vous adressera la confirmation.\n\nLe Concierge - Travel BA. Rien n’est réservé. Souhaitez-vous que je transmette cette demande à l’agence ?\n\nLe Concierge - Travel BA";
+const LATER = new Date(NOW.getTime() + 9 * 60 * 60 * 1000 + 27 * 60 * 1000);
+
+function stayBrief() {
+  return {
+    phone: "+33601020304",
+    destination: "Montpellier",
+    start: "2027-03-28",
+    end: "2027-03-29",
+    travellers: 2,
+    budget: null,
+    wishes: null,
+    stage: "ready" as const,
+    hotelPick: LIVE_ROOMS,
+    hotelChosen: null,
+    hotelBook: null,
+  };
+}
+
+test("les relances de réservation sont reconnues sans nommer la chambre", () => {
+  assert.equal(asksHotelBookFollowup("Tu peux me réserver ?"), true);
+  assert.equal(asksHotelBookFollowup("Tu peux réserver ?"), true);
+  assert.equal(asksHotelBookFollowup("Réserve-la"), true);
+  assert.equal(asksHotelBookFollowup("Réserve"), true);
+  assert.equal(asksHotelBookFollowup("Go réserve"), true);
+  assert.equal(asksHotelBookFollowup("Tu confirmes la réservation ?"), true);
+  assert.equal(asksHotelBook("Tu peux me réserver ?"), true);
+  assert.equal(asksHotelBookFollowup("Tu peux me réserver une table ?"), false);
+});
+
+test("Tu peux me réserver ? 9 h après Agence recote et réserve au même tarif", async () => {
+  let searches = 0;
+  let opened: { payMethod?: string; hotel?: string; room?: string; total?: number } = {};
+  const searchHotels: HotelStaySearchFn = async () => {
+    searches += 1;
+    return { ok: true, hotels: LIVE_ROOMS, source: "inject" };
+  };
+  const booked = await planPhase2({
+    phone: "+33601020304",
+    message: "Tu peux me réserver ?",
+    dossier: benjaminDossier(),
+    history: [
+      { direction: "inbound", body: "Celle ci", at: NOW.toISOString() },
+      { direction: "outbound", body: RECAP_305, at: NOW.toISOString() },
+      { direction: "inbound", body: "Agence", at: NOW.toISOString() },
+      { direction: "outbound", body: FAIL_AGENCE, at: NOW.toISOString() },
+    ],
+    brief: stayBrief(),
+    now: LATER,
+    engineEnv: { CONCIERGE_ENGINE: "live" },
+    engineGenerate: async () => {
+      throw new Error("la relance doit réserver sans le moteur");
+    },
+    searchHotels,
+    hotelAccess: ACCESS,
+    bookHotel: async ({ pending, pay }) => {
+      opened = {
+        payMethod: pay,
+        hotel: pending.hotelName,
+        room: pending.roomLabel,
+        total: pending.total,
+      };
+      return {
+        ok: true,
+        booked: true,
+        confirmation: "MPL-305",
+        reply: "Votre réservation est confirmée.\nConfirmation MPL-305.",
+      };
+    },
+  });
+  assert.equal(searches, 1);
+  assert.equal(opened.payMethod, "agency");
+  assert.match(opened.hotel || "", /Richer de Belleval/);
+  assert.match(opened.room || "", /Classique/i);
+  assert.equal(opened.total, 305);
+  assert.match(booked.turn.text, /confirmée/);
+  assert.match(booked.turn.text, /MPL-305/);
+  assert.equal((booked.turn.tools || []).includes("reserver_hotel"), true);
+  assert.equal(/Je ne peux pas encore finaliser|Rien n’est encore réservé/i.test(booked.turn.text), false);
+});
+
+test("Tu peux me réserver ? après un tarif changé demande validation avant de réserver", async () => {
+  let bookedCount = 0;
+  const dearer = LIVE_ROOMS.map((room) =>
+    /classique/i.test(room.roomLabel || "") ? { ...room, total: 320, perNight: 320 } : room
+  );
+  const asked = await planPhase2({
+    phone: "+33601020304",
+    message: "Tu peux me réserver ?",
+    dossier: benjaminDossier(),
+    history: [
+      { direction: "outbound", body: RECAP_305, at: NOW.toISOString() },
+      { direction: "inbound", body: "Agence", at: NOW.toISOString() },
+      { direction: "outbound", body: FAIL_AGENCE, at: NOW.toISOString() },
+    ],
+    brief: stayBrief(),
+    now: LATER,
+    engineEnv: { CONCIERGE_ENGINE: "live" },
+    engineGenerate: async () => {
+      throw new Error("un tarif changé ne doit pas passer par le moteur");
+    },
+    searchHotels: async () => ({ ok: true, hotels: dearer, source: "inject" }),
+    hotelAccess: ACCESS,
+    bookHotel: async () => {
+      bookedCount += 1;
+      return { ok: true, booked: true, confirmation: "NO", reply: "ne doit pas réserver" };
+    },
+  });
+  assert.equal(bookedCount, 0);
+  assert.match(asked.turn.text, /Le tarif a changé/);
+  assert.match(asked.turn.text, /320 €/);
+  assert.match(asked.turn.text, /305 €/);
+  assert.match(asked.turn.text, /Confirmez-vous ce nouveau tarif/);
+  assert.equal(asked.brief?.hotelBook?.awaitingPriceConfirm, true);
+  assert.equal(asked.brief?.hotelBook?.total, 320);
+  assert.equal(asked.brief?.hotelBook?.payChosen, "agency");
+
+  let confirmedPay = "";
+  const confirmed = await planPhase2({
+    phone: "+33601020304",
+    message: "oui",
+    dossier: benjaminDossier(),
+    history: [
+      { direction: "outbound", body: RECAP_305, at: NOW.toISOString() },
+      { direction: "inbound", body: "Agence", at: NOW.toISOString() },
+      { direction: "outbound", body: FAIL_AGENCE, at: NOW.toISOString() },
+      { direction: "inbound", body: "Tu peux me réserver ?", at: LATER.toISOString() },
+      { direction: "outbound", body: asked.turn.text, at: LATER.toISOString() },
+    ],
+    brief: asked.brief,
+    now: new Date(LATER.getTime() + 60_000),
+    engineEnv: { CONCIERGE_ENGINE: "off" },
+    searchHotels: async () => ({ ok: true, hotels: dearer, source: "inject" }),
+    hotelAccess: ACCESS,
+    bookHotel: async ({ pending, pay }) => {
+      confirmedPay = pay;
+      assert.equal(pending.total, 320);
+      return {
+        ok: true,
+        booked: true,
+        confirmation: "MPL-320",
+        reply: "Votre réservation est confirmée.\nConfirmation MPL-320.",
+      };
+    },
+  });
+  assert.equal(confirmedPay, "agency");
+  assert.match(confirmed.turn.text, /MPL-320/);
+});
+
+test("Tu peux me réserver ? après le récapitulatif sans règlement redemande agence ou CB", async () => {
+  let bookedCount = 0;
+  const asked = await planPhase2({
+    phone: "+33601020304",
+    message: "Tu peux me réserver ?",
+    dossier: benjaminDossier(),
+    history: [
+      { direction: "inbound", body: "Celle ci", at: NOW.toISOString() },
+      { direction: "outbound", body: RECAP_305, at: NOW.toISOString() },
+    ],
+    brief: stayBrief(),
+    now: LATER,
+    engineEnv: { CONCIERGE_ENGINE: "live" },
+    engineGenerate: async () => {
+      throw new Error("sans règlement, la relance récapitule sans le moteur");
+    },
+    searchHotels: async () => ({ ok: true, hotels: LIVE_ROOMS, source: "inject" }),
+    hotelAccess: ACCESS,
+    bookHotel: async () => {
+      bookedCount += 1;
+      return { ok: true, booked: true, confirmation: "NO", reply: "ne doit pas réserver" };
+    },
+  });
+  assert.equal(bookedCount, 0);
+  assert.match(asked.turn.text, /Chambre Classique/);
+  assert.match(asked.turn.text, /305 €/);
+  assert.match(asked.turn.text, /par l’agence sur votre compte ou par carte bancaire \(CB\)/);
+  assert.equal(asked.brief?.hotelBook?.awaitingPay, true);
+});
+
+test("un ancien échec dans le fil ne bloque pas reserver_hotel", async () => {
+  const plan = planHotelBookTurn({
+    message: "Tu peux me réserver ?",
+    hotels: LIVE_ROOMS,
+    checkIn: "2027-03-28",
+    checkOut: "2027-03-29",
+    access: ACCESS,
+    now: LATER,
+    history: [
+      { direction: "outbound", body: RECAP_305 },
+      { direction: "inbound", body: "Agence" },
+      { direction: "outbound", body: FAIL_AGENCE },
+    ],
+  });
+  assert.equal(plan.kind, "execute");
+  if (plan.kind === "execute") assert.equal(plan.pay, "agency");
+});
+
+test("la re-cotation refuse de réserver si le tarif live a changé", async () => {
+  let opens = 0;
+  const result = await runConciergeHotelBook({
+    customer: {
+      id: "07b9dde3-de59-4b1a-88b7-03a6e23e98a6",
+      first_name: "Benjamin",
+      last_name: "Boukris",
+      email: "benjamin@example.com",
+      ...ACCESS,
+    },
+    pending: {
+      hotelName: ROOM.hotelName,
+      city: ROOM.city,
+      roomLabel: "Chambre Classique",
+      checkIn: "2027-03-28",
+      checkOut: "2027-03-29",
+      total: 305,
+      currency: "EUR",
+      benefits: ROOM.benefits,
+      cancellation: ROOM.cancellation,
+      askedAt: NOW.toISOString(),
+      awaitingPay: true,
+    },
+    pay: "agency",
+    deps: {
+      admin: {
+        from() {
+          const api = {
+            select() {
+              return api;
+            },
+            eq() {
+              return api;
+            },
+            gte() {
+              return api;
+            },
+            order() {
+              return api;
+            },
+            limit() {
+              return Promise.resolve({ data: [], error: null });
+            },
+          };
+          return api;
+        },
+      } as never,
+      nowMs: LATER.getTime(),
+      loadOffers: async () => [
+        {
+          account: "little_emperors" as const,
+          hotelName: ROOM.hotelName,
+          city: ROOM.city,
+          roomLabel: "Chambre Classique",
+          proposed: 320,
+          currency: "EUR",
+          benefits: ROOM.benefits,
+          freeCancellation: true,
+          cancellation: ROOM.cancellation,
+        },
+      ],
+      saveOffer: async () => "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb",
+      openStay: async () => {
+        opens += 1;
+        return { ok: false as const, message: "ne doit pas ouvrir" };
+      },
+    },
+  });
+  assert.equal(opens, 0);
+  assert.equal(result.booked, false);
+  assert.equal(result.priceChanged, true);
+  assert.match(result.reply, /Le tarif a changé/);
+  assert.match(result.reply, /320 €/);
+  assert.equal(result.pending?.awaitingPriceConfirm, true);
 });

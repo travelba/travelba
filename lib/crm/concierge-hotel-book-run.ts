@@ -15,6 +15,8 @@ import {
   hotelBookErrorCopy,
   hotelBookHandoffCopy,
   hotelBookIdempotencyKey,
+  hotelBookPriceChangedCopy,
+  offeredHotelPays,
   type HotelBookPending,
 } from "@/lib/crm/concierge-hotel-book";
 import { stayDatesLabel } from "@/lib/crm/concierge-hotel-search";
@@ -35,6 +37,8 @@ export type HotelBookRunResult = {
   reply: string;
   booked: boolean;
   confirmation: string | null;
+  priceChanged?: boolean;
+  pending?: HotelBookPending;
 };
 
 type BookDeps = {
@@ -91,7 +95,8 @@ async function persistChosenOffer(input: {
     target: null,
   };
   const offerId = await save(input.customerId, query, nightsBetween(input.pending.checkIn, input.pending.checkOut), match);
-  return offerId;
+  if (!offerId) return null;
+  return { offerId, total: Math.round(match.sellCents / 100), currency: match.currency, hotel: match };
 }
 
 async function recentStay(admin: Admin, customerId: string, pending: HotelBookPending, nowMs: number) {
@@ -162,18 +167,56 @@ export async function runConciergeHotelBook(input: {
   }
 
   const rooms = input.rooms?.length ? input.rooms : [{ adults: 2, children: [] }];
-  let offerId: string | null = null;
+  let chosen: Awaited<ReturnType<typeof persistChosenOffer>> = null;
   try {
-    offerId = await persistChosenOffer({ customerId: input.customer.id, pending: input.pending, rooms, deps });
+    chosen = await persistChosenOffer({ customerId: input.customer.id, pending: input.pending, rooms, deps });
   } catch {
-    offerId = null;
+    chosen = null;
   }
-  if (!offerId) {
+  if (!chosen) {
     return {
       ok: false,
       booked: false,
       confirmation: null,
       reply: hotelBookErrorCopy("Cette offre n’est plus disponible."),
+    };
+  }
+  const offerId = chosen.offerId;
+  if (
+    !input.pending.awaitingPriceConfirm &&
+    Math.round(chosen.total) !== Math.round(input.pending.total)
+  ) {
+    const pending: HotelBookPending = {
+      ...input.pending,
+      total: chosen.total,
+      currency: chosen.currency || input.pending.currency,
+      quotedTotal: input.pending.quotedTotal ?? input.pending.total,
+      payChosen: input.pay,
+      awaitingPriceConfirm: true,
+      awaitingPay: true,
+    };
+    return {
+      ok: false,
+      booked: false,
+      confirmation: null,
+      priceChanged: true,
+      pending,
+      reply: hotelBookPriceChangedCopy({
+        hotel: {
+          hotelName: chosen.hotel.hotelName || input.pending.hotelName,
+          city: chosen.hotel.city || input.pending.city,
+          roomLabel: chosen.hotel.roomLabel || input.pending.roomLabel,
+          total: chosen.total,
+          currency: chosen.currency || input.pending.currency,
+          benefits: chosen.hotel.benefits || input.pending.benefits,
+          cancellation: chosen.hotel.cancellation || input.pending.cancellation,
+        },
+        checkIn: input.pending.checkIn,
+        checkOut: input.pending.checkOut,
+        previousTotal: input.pending.total,
+        methods: offeredHotelPays({ api: true, currency: pending.currency }),
+        payChosen: input.pay,
+      }),
     };
   }
 

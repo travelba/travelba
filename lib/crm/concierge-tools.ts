@@ -44,7 +44,7 @@ export const CONCIERGE_TOOLS: ConciergeToolSpec[] = [
   { name: "renvoyer_document", autonomy: "propose", description: "Renvoie un billet ou une carte d’embarquement déjà au dossier, jamais un passeport." },
   { name: "recherche_vols", autonomy: "search", description: "Horaires et vols en lecture, sans émission ni tarif inventé." },
   { name: "recherche_hotels", autonomy: "search", description: "Tarifs privilèges Travel BA, descriptions et photos de chambres, sans réservation." },
-  { name: "reserver_hotel", autonomy: "propose", description: "Récapitule la chambre choisie et demande le règlement. Ne réserve qu’après le choix compte agence ou carte." },
+  { name: "reserver_hotel", autonomy: "propose", description: "Récapitule la chambre choisie, demande le règlement, puis réserve après le choix compte agence ou carte. Une relance reprend la chambre déjà proposée." },
   { name: "envoyer_photos_hotel", autonomy: "search", description: "Photos d’hôtel ou de chambre déjà trouvées, sans envoi autonome hors WhatsApp." },
   { name: "recherche_voitures", autonomy: "search", description: "Réservé : recherche de voitures, sans réservation." },
   { name: "envoyer_hotel", autonomy: "human", description: "E-mail à un hôtel : validation humaine obligatoire." },
