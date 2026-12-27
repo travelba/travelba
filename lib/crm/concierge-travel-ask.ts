@@ -522,8 +522,19 @@ export function asksFlightShopping(message: string) {
 export function asksHotelShopping(message: string) {
   const text = fold(message);
   if (/\b(mon hotel|mon hôtel|quel est mon hotel|quel est mon hôtel)\b/.test(text)) return false;
+  if (
+    /\b(quelle|quel)\s+(est\s+)?(la\s+|ma\s+)?chambre\b/.test(text) ||
+    /\bc'?est quelle chambre\b/.test(text) ||
+    (/\b(check[- ]?in|check[- ]?out)\b/.test(text) && /\b(heure|quand|quelle)\b/.test(text) && !/\b(late|early)\b/.test(text)) ||
+    (/\breservation\b/.test(text) && /\b(quelle|chambre|check)\b/.test(text) && !/\b(tarif|prix|disponib|photo)\b/.test(text))
+  ) {
+    return false;
+  }
+  if (/\b(prend[s]?[- ]moi|je prends|je choisis|celle[- ]ci)\b/.test(text) && /\b(chambre|suite|classique)\b/.test(text)) {
+    return false;
+  }
   const hotelish = /\b(hotel|hôtel|hotels|hôtels|chambre|palace|bristol|ritz)\b/.test(text);
-  const priced = /\b(tarif|tarifs|prix|disponib|combien|nuit|nuits|chambre|check[- ]?in|sejour|séjour)\b/.test(text);
+  const priced = /\b(tarif|tarifs|prix|disponib|combien|nuit|nuits|proposition|sejour|séjour)\b/.test(text);
   return hotelish && (priced || Boolean(parseNaturalDates(message)));
 }
 

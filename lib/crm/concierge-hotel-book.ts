@@ -6,9 +6,10 @@
 import { foldHotelLabel } from "./hotel-catalog";
 import { hotelBookingEnabled, hotelLeApiBooking, type HotelAccessCustomer } from "./hotel-access";
 import { offeredPayMethods, type PayMethod } from "./hotel-journey";
-import { formatMoney } from "./money";
 import { looksLikePan } from "./pan";
 import {
+  catalogMoney,
+  displayRoomLabel,
   hotelConditionsCopy,
   stayDatesLabel,
   uniqueHotelCategories,
@@ -71,6 +72,9 @@ export function hotelSpaceOpen(customer: HotelBookAccess | null | undefined) {
 export function asksHotelBook(message: string) {
   const text = fold(message);
   if (!text) return false;
+  if (/\b(quelle|quel)\s+(est\s+)?(la\s+|ma\s+)?chambre\b/.test(text) || /\bc est quelle chambre\b/.test(text)) {
+    return false;
+  }
   if (/\b(quel tarif|quels tarifs|disponib|combien|tarif pour)\b/.test(text) && !/\b(reserv|prend|prends|choisis)\b/.test(text)) {
     return false;
   }
@@ -138,7 +142,7 @@ export function pendingStillOpen(pending: HotelBookPending | null | undefined, n
 export function matchHotelRoom(message: string, hotels: HotelStayOption[]): HotelStayOption | null {
   const list = uniqueHotelCategories(hotels);
   if (!list.length) return null;
-  const text = fold(message);
+  const text = fold(message).replace(/\be+classique\b/g, "classique");
   const numbered = text.match(/\b(?:la |l |option |le |numero |n°\s*)?([1-4])\b/);
   if (numbered) {
     const picked = list[Number(numbered[1]) - 1];
@@ -168,7 +172,7 @@ export function matchHotelRoom(message: string, hotels: HotelStayOption[]): Hote
 }
 
 function money(amount: number, currency: string) {
-  return formatMoney(amount, currency).replace(/\s/g, " ");
+  return catalogMoney(amount, currency);
 }
 
 export function hotelBookPayQuestion(methods: PayMethod[]) {
@@ -185,17 +189,28 @@ export function hotelBookRecap(input: {
   checkIn: string;
   checkOut: string;
   methods: PayMethod[];
+  bookedRoom?: string;
+  bookedWhen?: string;
 }) {
-  const room = input.hotel.roomLabel || input.hotel.hotelName;
+  const room = displayRoomLabel(input.hotel.roomLabel || input.hotel.hotelName);
   const dates = stayDatesLabel(input.checkIn, input.checkOut, "fr");
   const privileges = input.hotel.benefits.filter(Boolean);
   const conditions = hotelConditionsCopy(input.hotel.cancellation, "fr");
+  const bookedRoom = displayRoomLabel(input.bookedRoom || "");
+  const bookedWhen = (input.bookedWhen || "").replace(/\s+/g, " ").trim();
   const lines = [
     `*${input.hotel.hotelName}*${input.hotel.city ? ` — ${input.hotel.city}` : ""}`,
     room,
     dates,
     money(input.hotel.total, input.hotel.currency),
   ];
+  if (bookedRoom) {
+    lines.push(
+      bookedWhen
+        ? `Pour la nuit déjà réservée ${bookedWhen}, vous avez une ${bookedRoom}.`
+        : `La nuit déjà réservée est une ${bookedRoom}.`
+    );
+  }
   if (privileges.length) lines.push(`Inclus avec Travel BA : ${privileges.join(", ")}.`);
   if (conditions) lines.push(conditions);
   lines.push("", hotelBookPayQuestion(input.methods));
@@ -268,6 +283,8 @@ export function planHotelBookTurn(input: {
   checkOut: string;
   access: HotelBookAccess | null | undefined;
   now: Date;
+  bookedRoom?: string;
+  bookedWhen?: string;
 }): HotelBookPlan {
   if (looksLikePan(input.message)) {
     return {
@@ -326,13 +343,20 @@ export function planHotelBookTurn(input: {
 
 function recapPlan(
   hotel: HotelStayOption,
-  input: { checkIn: string; checkOut: string; now: Date },
+  input: { checkIn: string; checkOut: string; now: Date; bookedRoom?: string; bookedWhen?: string },
   methods: PayMethod[]
 ): HotelBookPlan {
   const pending = pendingFromOption(hotel, { checkIn: input.checkIn, checkOut: input.checkOut }, input.now);
   return {
     kind: "recap",
-    reply: hotelBookRecap({ hotel, checkIn: input.checkIn, checkOut: input.checkOut, methods }),
+    reply: hotelBookRecap({
+      hotel,
+      checkIn: input.checkIn,
+      checkOut: input.checkOut,
+      methods,
+      bookedRoom: input.bookedRoom,
+      bookedWhen: input.bookedWhen,
+    }),
     pending,
     chosen: hotel,
   };

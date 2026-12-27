@@ -77,7 +77,8 @@ test("le choix d’une chambre demande le règlement, sans réserver", () => {
   if (plan.kind !== "recap") return;
   assert.match(plan.reply, /Hôtel Richer de Belleval/);
   assert.match(plan.reply, /Chambre Classique/);
-  assert.match(plan.reply, /420/);
+  assert.match(plan.reply, /420 €/);
+  assert.equal(plan.reply.includes("420,00"), false);
   assert.match(plan.reply, /Petit-déjeuner/);
   assert.match(plan.reply, /Annulation/);
   assert.match(plan.reply, /par l’agence sur votre compte ou par carte bancaire \(CB\)/);
@@ -160,6 +161,24 @@ test("le compte agence et la carte sont reconnus, un numéro de carte est refus�
     assert.match(pan.reply, /Aucun numéro de carte/);
     assert.equal(pan.reply.includes("4242"), false);
   }
+});
+
+test("la faute eclassique retient la Chambre Classique, sans catalogue", () => {
+  const plan = planHotelBookTurn({
+    message: "Prend moi chambre eclassique le 28 mars ausssi refait une réservation",
+    hotels: [ROOM, SUPERIOR],
+    checkIn: "2027-03-28",
+    checkOut: "2027-03-29",
+    access: ACCESS,
+    now: NOW,
+    bookedRoom: "Chambre Classique",
+    bookedWhen: "du 29 au 30 mars 2027",
+  });
+  assert.equal(plan.kind, "recap");
+  if (plan.kind !== "recap") return;
+  assert.match(plan.reply, /Chambre Classique/);
+  assert.match(plan.reply, /Pour la nuit déjà réservée du 29 au 30 mars 2027, vous avez une Chambre Classique/);
+  assert.match(plan.reply, /par l’agence sur votre compte ou par carte bancaire \(CB\)/);
 });
 
 test("sans accès autonome, la demande part à l’équipe", () => {

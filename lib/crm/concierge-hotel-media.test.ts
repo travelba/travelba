@@ -99,9 +99,9 @@ test("l’API Little Emperors expose descriptions et photos de chambres", () => 
   assert.match(text, /\*1\. Chambre Deluxe Vue Mer/);
   assert.match(text, /\n\n/);
   assert.equal(text.includes(" ·  · "), false);
-  assert.match(text, /_Inclus avec Travel BA :_/);
+  assert.match(text, /_Inclus avec Travel BA :_\n• /);
   assert.match(text, /Petit-déjeuner|petit-déjeuner/i);
-  assert.match(text, /disponibilité sur l’une de ces catégories/);
+  assert.match(text, /Quelle catégorie souhaitez-vous retenir/);
   assert.equal(/cloudfront\.net|\.jpg/i.test(text), false);
 });
 
