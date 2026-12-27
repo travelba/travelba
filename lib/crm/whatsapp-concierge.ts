@@ -276,6 +276,8 @@ export type ConciergeTurn = {
   mediaUrls?: string[];
   /** Légende de chaque photo, même ordre que mediaUrls. */
   photoCaptions?: string[];
+  /** Proposition de chambres : carrousel WhatsApp, sinon une bulle par catégorie. */
+  hotelCatalog?: import("./concierge-hotel-carousel").HotelCatalogPlan | null;
   optOut: boolean;
   access: boolean;
   tools?: string[];

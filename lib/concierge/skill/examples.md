@@ -301,6 +301,16 @@ _Inclus avec Travel BA :_ Petit-déjeuner quotidien pour deux personnes, Crédit
 
 Souhaitez-vous que je demande la disponibilité sur l’une de ces catégories ?
 
+## Présentation des chambres
+Client : C’est vraiment pas très clair pourquoi tu envois pas en carrousel comme un catalogue ?
+Concierge :
+*Hôtel Richer de Belleval* — Montpellier
+Du 28 au 29 mars 2027 · 1 chambre, 2 adultes
+
+_Inclus avec Travel BA :_ petit-déjeuner quotidien pour deux personnes.
+
+Faites glisser les cartes, puis touchez « Choisir cette chambre ».
+
 ## Partage
 Client : Comment partager le voyage à ma femme ?
 Concierge :

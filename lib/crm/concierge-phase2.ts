@@ -30,6 +30,11 @@ import {
   lastOutboundAskedConfirm,
 } from "@/lib/crm/concierge-whatsapp-format";
 import { hotelPhotoCaptions, hotelPhotosFromOptions } from "@/lib/crm/concierge-hotel-search";
+import {
+  asksHotelCatalogRedo,
+  isPassiveHotelFormatReply,
+  planHotelCatalog,
+} from "@/lib/crm/concierge-hotel-carousel";
 
 export type Phase2Result = {
   turn: ConciergeTurn;
@@ -42,6 +47,63 @@ export type Phase2Result = {
   hotelCase: boolean;
   webProvider: string;
 };
+
+function bookedHotelNote(dossier: ConciergeDossier, hotelName: string) {
+  const needle = hotelName.toLocaleLowerCase("fr");
+  for (const stay of dossier.stays) {
+    for (const item of stay.items) {
+      if (item.kind !== "hotel" || !item.room) continue;
+      const label = `${item.label} ${item.lines.join(" ")}`.toLocaleLowerCase("fr");
+      if (needle && !label.includes(needle.split(" ")[0] || needle) && !needle.includes((item.label || "").toLocaleLowerCase("fr").slice(0, 12))) {
+        continue;
+      }
+      const when = item.date && item.endDate ? `du ${item.date} au ${item.endDate}` : "";
+      return { room: item.room, when };
+    }
+  }
+  return { room: "", when: "" };
+}
+
+function attachHotelCatalog(input: {
+  turn: ConciergeTurn;
+  brief: TripBrief | null;
+  dossier: ConciergeDossier;
+  message: string;
+  lang: "fr" | "en";
+}): ConciergeTurn {
+  const hotels = input.brief?.hotelPick || [];
+  const presenting =
+    hotels.length >= 2 &&
+    (asksHotelPhotos(input.message) ||
+      asksHotelCatalogRedo(input.message) ||
+      /\*1\.\s/.test(input.turn.text) ||
+      /recherche_hotels/.test((input.turn.tools || []).join(" ")) ||
+      hotels.some((hotel) => input.turn.text.includes(hotel.hotelName)));
+  if (!presenting) return input.turn;
+  const booked = bookedHotelNote(input.dossier, hotels[0]?.hotelName || "");
+  const catalog = planHotelCatalog({
+    hotels,
+    destination: input.brief?.destination || hotels[0]?.city || hotels[0]?.hotelName || "",
+    checkIn: input.brief?.start || "",
+    checkOut: input.brief?.end || "",
+    lang: input.lang,
+    adults: input.brief?.travellers || 2,
+    bookedRoom: booked.room,
+    bookedWhen: booked.when,
+  });
+  if (!catalog) return input.turn;
+  const intro = withConciergeSignature(catalog.intro);
+  const passive = asksHotelCatalogRedo(input.message) || isPassiveHotelFormatReply(input.turn.text);
+  return {
+    ...input.turn,
+    hotelCatalog: catalog,
+    text: passive ? intro : input.turn.text,
+    messages: passive ? [intro] : input.turn.messages,
+    cover: null,
+    mediaUrls: [],
+    photoCaptions: [],
+  };
+}
 
 function foreignReference(message: string, dossier: ConciergeDossier) {
   const known = new Set(dossier.stays.map((stay) => stay.reference.toUpperCase()));
@@ -172,9 +234,9 @@ export async function planPhase2(input: {
           brief = {
             phone: input.phone,
             destination: briefIn?.destination || engine.hotels[0]?.city || engine.hotels[0]?.hotelName || null,
-            start: briefIn?.start || null,
-            end: briefIn?.end || null,
-            travellers: briefIn?.travellers ?? 2,
+            start: engine.hotelStay?.checkIn || briefIn?.start || null,
+            end: engine.hotelStay?.checkOut || briefIn?.end || null,
+            travellers: engine.hotelStay?.adults || briefIn?.travellers || 2,
             budget: briefIn?.budget || null,
             wishes: briefIn?.wishes || null,
             stage: "ready",
@@ -337,6 +399,14 @@ export async function planPhase2(input: {
       turn = { ...turn, handoff: help === "transfer" ? "chauffeur" : "question" };
     }
   }
+
+  turn = attachHotelCatalog({
+    turn,
+    brief,
+    dossier: input.dossier,
+    message: input.message,
+    lang: lang === "en" ? "en" : "fr",
+  });
 
   const touch = factsFromDossier(input.dossier, now);
   const followups = planFollowups({

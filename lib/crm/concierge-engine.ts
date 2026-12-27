@@ -126,6 +126,7 @@ export type EngineResult = {
   summary: string;
   hotels: HotelStayOption[];
   mediaUrls: string[];
+  hotelStay: { checkIn: string; checkOut: string; rooms: number; adults: number } | null;
 };
 
 export type EngineCalls = {
@@ -225,6 +226,7 @@ type Session = {
   actions: AgentAction[];
   hotels: HotelStayOption[];
   mediaUrls: string[];
+  hotelStay: { checkIn: string; checkOut: string; rooms: number; adults: number } | null;
 };
 
 function note(session: Session, name: string, dit: string) {
@@ -303,7 +305,7 @@ function systemPrompt() {
     "Un fait d’heure de vol, de solde, d’hôtel réservé ou de formalité du dossier ne se dit que s’il sort d’un outil. Une distance ou un temps de trajet indicatif n’est pas un horaire de billet.",
     "Vols : lire_vols. Cite chaque segment à venir avec les villes (Acapulco → Mexico), le numéro, le jour et les heures. Si l’arrivée est le lendemain, dis la date d’arrivée. Un itinéraire à plusieurs vols se dit en entier, sans le couper à deux segments. Si le client demande un jour sans vol, dis-le et annonce tout de suite le prochain vol enregistré, sans ouvrir de demande à l’agence. « Aujourd’hui » et « demain » seulement avec la date absolue. Heure locale de l’aéroport de départ. N’ajoute l’heure de Paris que pour un vol au départ de France. Une anomalie (retour daté avant l’aller) se signale telle quelle, sans l’interpréter.",
     "Horaires et options de vols qui ne sont pas encore au dossier : recherche_vols, dès que le départ, la destination et la date sont connus. Une demande « j’ai besoin d’un vol aller et retour » se rattache tout de suite au voyage en cours : destination et dates du séjour discuté, ville de départ habituelle du profil (Paris si elle est connue). Tu proposes directement les vols aller, sans demander le trajet, les dates et les voyageurs. Aller-retour : l’aller d’abord, le retour ensuite. Sans filtre, les options panachent matin, après-midi et soir. Si le client demande des vols plus tardifs (« après », « l’après-midi », « le soir »), tu rappelles recherche_vols avec heure_depart_min, ou moment_journee. Tu cites seulement les compagnies, numéros et horaires renvoyés. Tu présentes les vols avec le gabarit maison, lignes blanches entre les blocs, sans backtick autour du numéro : titre *Vols directs Ville départ → Ville arrivée*, jour, puis *Matin* / *Après-midi* / *Soir* quand plusieurs créneaux existent, une ligne « • 07h30 → 08h55 · Compagnie NUMERO (CODE) » par vol. Question courte : « Quel horaire préférez-vous pour l’aller ? Je vous propose ensuite le retour du … ». Si le tarif manque, tu donnes les vols et tu proposes que l’équipe chiffre. Tu n’inventes aucun numéro, aucun horaire, aucun prix. Tu n’émets rien. Jamais « les horaires ne remontent pas », « salon partenaire », ni une comparaison négative.",
-    "Tarif ou disponibilité d’hôtel : recherche_hotels, par nom d’hôtel ou ville, avec les dates. Si le nombre de personnes ou de chambres n’est pas dit, appelle tout de suite pour 1 chambre et 2 adultes, donne les tarifs et les privilèges Travel BA, puis propose d’ajuster. Tu présentes l’hôtel avec le gabarit maison, lignes blanches entre les blocs : *Nom de l’hôtel* — Ville, Du JJ au JJ mois AAAA · 1 chambre, 2 adultes, puis *1. Catégorie (surface si connue) — Prix €* et la ligne Literie · Vue · description réelle, sans rien inventer. Ensuite _Inclus avec Travel BA :_ seulement les privilèges renvoyés, _Conditions :_ seulement l’annulation connue, puis « Souhaitez-vous que je demande la disponibilité sur l’une de ces catégories ? ». Si le client demande des photos, envoyer_photos_hotel : elles partent en médias WhatsApp, chacune légendée avec la catégorie et l’hôtel. Tu ne colles aucune URL d’image (cloudfront.net, .jpg, .png, .webp) dans le texte. Si rien n’est disponible, tu le dis sobrement et tu proposes que le conseiller vérifie d’autres disponibilités. Tu n’inventes aucun prix. Tu ne réserves pas. Une question sur la chambre déjà réservée se lit dans lire_sejour : catégorie, pension, petit-déjeuner, dates, nombre de chambres, référence et prix client s’il est là. Nuit en plus avant ou après un hôtel déjà au dossier : rappelle la catégorie déjà réservée et appelle tout de suite recherche_hotels pour cette nuit, sans attendre que le client redemande le tarif.",
+    "Tarif ou disponibilité d’hôtel : recherche_hotels, par nom d’hôtel ou ville, avec les dates. Si le nombre de personnes ou de chambres n’est pas dit, appelle tout de suite pour 1 chambre et 2 adultes, donne les tarifs et les privilèges Travel BA, puis propose d’ajuster. Tu présentes l’hôtel avec le gabarit maison, lignes blanches entre les blocs : *Nom de l’hôtel* — Ville, Du JJ au JJ mois AAAA · 1 chambre, 2 adultes, puis *1. Catégorie (surface si connue) — Prix €* et la ligne Literie · Vue · description réelle, sans rien inventer. Ensuite _Inclus avec Travel BA :_ seulement les privilèges renvoyés, _Conditions :_ seulement l’annulation connue, puis « Souhaitez-vous que je demande la disponibilité sur l’une de ces catégories ? ». Le programme envoie ensuite le carrousel ou une carte par chambre : tu ne colles aucune URL d’image (cloudfront.net, .jpg, .png, .webp) dans le texte, et tu n’envoies pas de photo détachée. Si le client dit que ce n’est pas clair, demande un carrousel ou un catalogue, tu ne commentes pas le format : tu rappelles recherche_hotels ou tu t’appuies sur les catégories déjà trouvées, et le programme renvoie la proposition. Si rien n’est disponible, tu le dis sobrement et tu proposes que le conseiller vérifie d’autres disponibilités. Tu n’inventes aucun prix. Tu ne réserves pas. Une question sur la chambre déjà réservée se lit dans lire_sejour : catégorie, pension, petit-déjeuner, dates, nombre de chambres, référence et prix client s’il est là. Nuit en plus avant ou après un hôtel déjà au dossier : rappelle la catégorie déjà réservée et appelle tout de suite recherche_hotels pour cette nuit, sans attendre que le client redemande le tarif.",
     "Escale : lis les correspondances déjà calculées dans lire_vols. Donne la durée, les deux horaires, et le changement d’aéroport s’il y en a un, avec les noms complets (aéroport Felipe Ángeles NLU arrivée 12h15, puis aéroport international de Mexico MEX terminal 1 départ 21h50). Rassure sur la marge. S’il n’y a pas de transfert au dossier, propose d’organiser un chauffeur privé et demande l’heure de prise en charge. Une question de distance se répond directement, avec une estimation indicative. Une faute de frappe (escal’a, Ombien, Cnest, quel h) ne change pas la question.",
     "Départ de l’hôtel : lire_sejour et lire_vols. Dis s’il y a un transfert ce jour-là. Sinon, conseille une heure de départ à partir du prochain vol, et propose un transfert privé. Un temps de trajet vers l’aéroport se dit comme une estimation indicative, jamais comme une réservation.",
     "Terminal : nomme le prochain vol et l’aéroport de départ. Si le terminal manque, dis-le. La porte se lit à l’aéroport. N’écris jamais un message technique (suivi, API, délai, timeout).",
@@ -635,6 +637,12 @@ function createCalls(input: EngineInput, view: ReturnType<typeof normalizeDossie
         { search: input.searchHotels, env: input.hotelEnv || process.env }
       );
       session.hotels = found.hotels;
+      session.hotelStay = {
+        checkIn: query.arrivee,
+        checkOut: query.depart,
+        rooms: rooms.length,
+        adults: rooms[0]?.adults || 2,
+      };
       const photos = hotelPhotosFromOptions(found.hotels, 4);
       session.mediaUrls = photos;
       const dit = found.hotels.length
@@ -1104,6 +1112,7 @@ function skippedResult(kind: string, started: number): EngineResult {
     bookingId: null,
     hotels: [],
     mediaUrls: [],
+    hotelStay: null,
   };
 }
 
@@ -1131,6 +1140,7 @@ export async function runConciergeEngine(input: EngineInput): Promise<EngineResu
     actions: [],
     hotels: input.hotelPick || [],
     mediaUrls: hotelPhotosFromOptions(input.hotelPick || [], 4),
+    hotelStay: null,
   };
   const calls = createCalls({ ...input, now }, view, web, session);
   const inferredFlight = inferFlightAsk({
@@ -1232,6 +1242,7 @@ export async function runConciergeEngine(input: EngineInput): Promise<EngineResu
     summary: session.summary,
     hotels: session.hotels,
     mediaUrls: asksHotelPhotos(input.message) || session.called.includes("envoyer_photos_hotel") ? session.mediaUrls.slice(0, 4) : [],
+    hotelStay: session.hotelStay,
   };
 }
 

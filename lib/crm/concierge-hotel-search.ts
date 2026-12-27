@@ -1,5 +1,6 @@
 import { addIsoDays, isValidIsoDate } from "./dates";
 import { frenchLongDate } from "./concierge-when";
+import { frenchClientProse, frenchHotelProse } from "./hotel-fr";
 import { clientBenefits, mergeOffers, priceStayOffer, type HotelOffer, type HotelRoomOccupancy, type PricedStay } from "./hotel-search";
 import { formatMoney } from "./money";
 import { loadLittleEmperorsOffers } from "./little-emperors-search";
@@ -74,11 +75,22 @@ function shortRoomDescription(input: {
   const facts = [input.roomArea, input.roomBed, input.roomOutlook, ...(input.roomAmenities || []).slice(0, 4)]
     .filter(Boolean)
     .join(", ");
-  const prose = (input.description || "").replace(/\s+/g, " ").trim();
+  const raw = (input.description || "").replace(/\s+/g, " ").trim();
+  const prose = frenchClientProse(raw) || frenchHotelProse(raw) || raw;
   if (facts && prose && !prose.toLowerCase().includes(facts.toLowerCase())) {
     return `${facts}. ${prose}`.slice(0, 420);
   }
   return (prose || facts).slice(0, 420);
+}
+
+export function uniqueHotelCategories(hotels: HotelStayOption[]) {
+  const seen = new Map<string, HotelStayOption>();
+  for (const hotel of hotels) {
+    const key = `${hotel.hotelName}||${(hotel.roomLabel || hotel.hotelName).toLocaleLowerCase("fr")}`;
+    const current = seen.get(key);
+    if (!current || hotel.total < current.total) seen.set(key, hotel);
+  }
+  return [...seen.values()].sort((a, b) => a.total - b.total);
 }
 
 export function hotelPhotoCaption(
@@ -161,11 +173,11 @@ export function hotelOptionsFromOffers(offers: HotelOffer[], checkIn: string, ch
   }
   const hotels: HotelStayOption[] = [];
   for (const stay of state.values()) {
-    const rooms = (roomsByHotel.get(stay.hotelKey) || []).sort((a, b) => a.total - b.total);
+    const rooms = uniqueHotelCategories(roomsByHotel.get(stay.hotelKey) || []);
     hotels.push(...rooms.slice(0, 4));
     if (hotels.length >= 6) break;
   }
-  return hotels.slice(0, 6);
+  return uniqueHotelCategories(hotels).slice(0, 6);
 }
 
 export async function searchConciergeHotels(
@@ -224,13 +236,21 @@ function stayDatesLabel(checkIn: string, checkOut: string, lang: "fr" | "en") {
   return `Du ${start} au ${end}`;
 }
 
-function roomDetail(hotel: HotelStayOption) {
+export function roomDetail(hotel: HotelStayOption) {
   const prose = (hotel.description || "").replace(/\s+/g, " ").trim();
   const parts = [hotel.roomBed, hotel.roomOutlook, ...(hotel.roomAmenities || []).slice(0, 3), prose]
     .map((item) => (item || "").replace(/\s+/g, " ").trim())
     .filter(Boolean)
     .filter((item, pos, all) => all.findIndex((other) => other.toLowerCase() === item.toLowerCase()) === pos);
   return parts.join(" · ").slice(0, 280);
+}
+
+export function hotelCategoryPhoto(hotel: HotelStayOption) {
+  return uniquePhotoUrls([...(hotel.photos || []), ...(hotel.hotelPhotos || [])], 1)[0] || "";
+}
+
+export function hotelCategoriesWithPhoto(hotels: HotelStayOption[]) {
+  return uniqueHotelCategories(hotels).filter((hotel) => Boolean(hotelCategoryPhoto(hotel)));
 }
 
 export function formatHotelOption(hotel: HotelStayOption, index: number) {
@@ -251,6 +271,8 @@ export function hotelOfferText(input: {
   rooms?: number;
   adults?: number;
   defaultOccupancy?: boolean;
+  bookedRoom?: string;
+  bookedWhen?: string;
 }) {
   const occupancy = occupancyLabel(input.rooms || 1, input.adults || 2, input.lang);
   const groups = new Map<string, HotelStayOption[]>();
@@ -284,15 +306,78 @@ export function hotelOfferText(input: {
       ? `_Conditions:_ ${cancel}`
       : `_Conditions :_ ${cancel}`
     : "";
+  const booked = (input.bookedRoom || "").trim();
+  const rappel = booked
+    ? input.lang === "en"
+      ? `For the night already booked${input.bookedWhen ? ` (${input.bookedWhen})` : ""}, you have a ${booked}.`
+      : `Pour la nuit déjà réservée${input.bookedWhen ? ` ${input.bookedWhen}` : ""}, vous avez une ${booked}.`
+    : "";
   const question =
     input.lang === "en"
       ? "Would you like me to check availability on one of these categories?"
       : "Souhaitez-vous que je demande la disponibilité sur l’une de ces catégories ?";
-  return [blocks.join("\n\n"), "", inclus, conditions, "", question]
+  return [blocks.join("\n\n"), "", inclus, conditions, rappel, "", question]
     .filter((line, index, all) => line || all[index - 1] !== "")
     .join("\n")
     .replace(/\n{3,}/g, "\n\n")
     .trim();
+}
+
+/** Introduction seule : l’hôtel, les dates, les privilèges, sans photo ni liste de cartes. */
+export function hotelCatalogIntro(input: {
+  destination: string;
+  checkIn: string;
+  checkOut: string;
+  hotels: HotelStayOption[];
+  lang: "fr" | "en";
+  rooms?: number;
+  adults?: number;
+  bookedRoom?: string;
+  bookedWhen?: string;
+}) {
+  const occupancy = occupancyLabel(input.rooms || 1, input.adults || 2, input.lang);
+  const hotel = uniqueHotelCategories(input.hotels)[0];
+  const hotelName = hotel?.hotelName || input.destination;
+  const city = hotel?.city || "";
+  const header = city ? `*${hotelName}* — ${city}` : `*${hotelName}*`;
+  const when = `${stayDatesLabel(input.checkIn, input.checkOut, input.lang)} · ${occupancy}`;
+  const benefits = [...new Set(input.hotels.flatMap((row) => row.benefits).filter(Boolean))];
+  const cancel =
+    input.hotels.map((row) => row.cancellation).find(Boolean) ||
+    (input.hotels.some((row) => row.freeCancellation)
+      ? input.lang === "en"
+        ? "Free cancellation"
+        : "Annulation gratuite"
+      : "");
+  const inclus = benefits.length
+    ? input.lang === "en"
+      ? `_Included with Travel BA:_ ${benefits.join(", ")}.`
+      : `_Inclus avec Travel BA :_ ${benefits.join(", ")}.`
+    : "";
+  const conditions = cancel
+    ? input.lang === "en"
+      ? `_Conditions:_ ${cancel}`
+      : `_Conditions :_ ${cancel}`
+    : "";
+  const booked = (input.bookedRoom || "").trim();
+  const rappel = booked
+    ? input.lang === "en"
+      ? `For the night already booked${input.bookedWhen ? ` (${input.bookedWhen})` : ""}, you have a ${booked}.`
+      : `Pour la nuit déjà réservée${input.bookedWhen ? ` ${input.bookedWhen}` : ""}, vous avez une ${booked}.`
+    : "";
+  const question =
+    input.lang === "en"
+      ? "Swipe the cards, then tap Choose this room."
+      : "Faites glisser les cartes, puis touchez « Choisir cette chambre ».";
+  return [header, when, "", inclus, conditions, rappel, "", question]
+    .filter((line, index, all) => line || all[index - 1] !== "")
+    .join("\n")
+    .replace(/\n{3,}/g, "\n\n")
+    .trim();
+}
+
+export function hotelCatalogBubble(hotel: HotelStayOption, index: number) {
+  return formatHotelOption(hotel, index);
 }
 
 export function fallbackHotelText(input: { destination: string; checkIn?: string; checkOut?: string; lang: "fr" | "en" }) {
