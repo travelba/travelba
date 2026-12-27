@@ -504,25 +504,35 @@ export function chosenHotelText(input: {
   lang: "fr" | "en";
   checkIn?: string;
   checkOut?: string;
+  bookedRoom?: string;
+  bookedWhen?: string;
 }) {
   const room = displayRoomLabel(input.hotel.roomLabel || input.hotel.hotelName);
   const price = catalogMoney(input.hotel.total, input.hotel.currency);
   const when =
     input.checkIn && input.checkOut ? stayDatesSpoken(input.checkIn, input.checkOut, input.lang) : "";
   const conditions = hotelConditionsCopy(input.hotel.cancellation || "", input.lang);
+  const booked = displayRoomLabel(input.bookedRoom || "");
+  const bookedWhen = spokenBookedWhen(input.bookedWhen, input.lang);
   if (input.lang === "en") {
     return [
       `I note the ${room} at ${input.hotel.hotelName}${when ? `, ${when}` : ""}, at ${price}.`,
+      booked
+        ? `For the night already booked${bookedWhen ? ` (${bookedWhen})` : ""}, you have a ${booked}.`
+        : "",
       conditions ? `Conditions: ${conditions}.` : "",
-      "The Travel BA team will finalise the reservation and come back once it is issued. Nothing is booked yet.",
+      "I am passing the reservation request to the Travel BA team. Nothing is booked yet, and no payment is taken.",
     ]
       .filter(Boolean)
       .join("\n");
   }
   return [
     `Je retiens la ${room} à ${input.hotel.hotelName}${when ? `, ${when}` : ""}, au tarif de ${price}.`,
+    booked
+      ? `Pour la nuit déjà réservée${bookedWhen ? ` ${bookedWhen}` : ""}, vous avez une ${booked}.`
+      : "",
     conditions ? `Conditions : ${conditions}.` : "",
-    "L’équipe Travel BA finalise la réservation et revient vers vous dès l’émission. Rien n’est encore réservé.",
+    "Je transmets la demande de réservation à l’équipe Travel BA. Rien n’est encore réservé, aucun paiement n’est pris.",
   ]
     .filter(Boolean)
     .join("\n");

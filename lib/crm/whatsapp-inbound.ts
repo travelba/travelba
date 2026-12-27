@@ -811,7 +811,7 @@ export async function receiveWhatsappWebhook(input: {
         buttonPayload: params.ButtonPayload,
         hotels: brief?.hotelPick,
       });
-      if (chosen?.message) said = chosen.message;
+      if (chosen?.message && (params.ButtonPayload || "").startsWith("choisir_")) said = chosen.message;
       const storedKnowledge = await input.store.loadKnowledge?.();
       const pending = (await input.store.openRequests?.(customer.id)) || [];
       const agent = input.store.loadAgentContext

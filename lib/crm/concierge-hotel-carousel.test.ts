@@ -709,13 +709,132 @@ test("choisir la chambre classique ne renvoie pas le catalogue", async () => {
   });
   assert.equal(phase.turn.hotelCatalog, null);
   assert.equal((phase.turn.mediaUrls || []).length, 0);
+  assert.equal((phase.turn.messages || []).length, 1);
   assert.match(phase.turn.text, /Je retiens la Chambre Classique/);
   assert.match(phase.turn.text, /du 28 au 29 mars 2027/);
   assert.match(phase.turn.text, /305 €/);
+  assert.match(phase.turn.text, /Pour la nuit déjà réservée du 29 au 30 mars 2027, vous avez une Chambre Classique/);
   assert.match(phase.turn.text, /Annulation gratuite/);
-  assert.match(phase.turn.text, /finalise la réservation/);
+  assert.match(phase.turn.text, /équipe Travel BA/);
   assert.match(phase.turn.text, /Rien n’est encore réservé/);
-  assert.equal(/déjà réservé(?!e)/.test(phase.turn.text), false);
+  assert.match(phase.turn.text, /Le Concierge - Travel BA/);
+  assert.equal((phase.turn.text.match(/Le Concierge - Travel BA/g) || []).length, 1);
+  assert.equal(/Souhaitez-vous que je demande la disponibilité|\*1\. |Chambre Supérieure/.test(phase.turn.text), false);
+  assert.equal(phase.proposal?.kind, "commercial");
+  assert.equal(phase.proposal?.payload?.reservation, false);
+  assert.equal(phase.proposal?.payload?.paiement, false);
+  assert.equal(phase.turn.handoff, "quote");
+});
+
+test("le webhook rejoue le choix eclassique sans renvoyer le catalogue", async () => {
+  const sent: { body: string; mediaUrl?: string | null }[] = [];
+  const proposals: { kind?: string; payload?: { reservation?: boolean; paiement?: boolean } }[] = [];
+  const store: WhatsappStore = {
+    async findBySid() {
+      return false;
+    },
+    async customersByPhone() {
+      return [{ id: "cust-choice", first_name: "Benjamin", email: "client@example.test" }];
+    },
+    async loadDossier() {
+      const built = multiStayDossier();
+      return {
+        firstName: "Benjamin",
+        bookings: [
+          {
+            id: "stay-mpl",
+            reference: "TB-2026-0110",
+            title: "Montpellier",
+            destination: "Montpellier",
+            start_date: "2027-03-29",
+            end_date: "2027-03-30",
+            currency: "EUR",
+            total_amount: 305,
+            visible_to_client: true,
+            prices_visible: true,
+            cover_image_path: null,
+          },
+        ],
+        items: [
+          {
+            id: "hotel-mpl",
+            booking_id: "stay-mpl",
+            kind: "hotel",
+            title: "Hôtel Richer de Belleval",
+            start_at: "2027-03-29T00:00:00+00:00",
+            end_at: "2027-03-30T00:00:00+00:00",
+            amount: 305,
+            visible_to_client: true,
+            details: {
+              city: "Montpellier",
+              room: "Chambre Classique",
+              hotel_name: "Hôtel Richer de Belleval",
+            },
+          },
+        ],
+      };
+      void built;
+    },
+    async loadBrief() {
+      return {
+        phone: "+33600000000",
+        destination: "Montpellier",
+        start: "2027-03-28",
+        end: "2027-03-29",
+        travellers: 2,
+        budget: null,
+        wishes: null,
+        stage: "ready",
+        hotelPick: LIVE_ROOMS,
+      };
+    },
+    async insertMessage() {
+      return { id: "m-choice" };
+    },
+    async insertRequest() {},
+    async insertProposal(row) {
+      proposals.push(row);
+    },
+  };
+  const params = {
+    MessageSid: "SM-choice",
+    From: "whatsapp:+33600000000",
+    To: "whatsapp:+33756841315",
+    Body: "Prend moi chambre eclassique le 28 mars ausssi refait une réservation",
+  };
+  await receiveWhatsappWebhook({
+    url: "https://travelba.fr/api/webhooks/twilio/whatsapp",
+    signature: twilioRequestSignature("twilio-test-token", "https://travelba.fr/api/webhooks/twilio/whatsapp", params),
+    params,
+    authToken: "twilio-test-token",
+    now: NOW,
+    bubbleDelayMs: 0,
+    burstWaitMs: 0,
+    autoreply: true,
+    env: { CONCIERGE_ENGINE: "live" },
+    searchHotels: async () => {
+      throw new Error("recherche_hotels ne doit pas repartir sur un choix de chambre");
+    },
+    engineGenerate: async () => {
+      throw new Error("le choix de chambre ne doit pas relancer le moteur catalogue");
+    },
+    store,
+    send: async (message) => {
+      sent.push({ body: message.body, mediaUrl: message.mediaUrl });
+      return { ok: true, sid: `SMchoice${sent.length}` };
+    },
+  });
+  assert.equal(sent.length, 1);
+  assert.equal(sent[0]?.mediaUrl ?? null, null);
+  assert.match(sent[0]?.body || "", /Chambre Classique/);
+  assert.match(sent[0]?.body || "", /du 28 au 29 mars 2027/);
+  assert.match(sent[0]?.body || "", /305 €/);
+  assert.match(sent[0]?.body || "", /nuit déjà réservée du 29 au 30 mars 2027/);
+  assert.match(sent[0]?.body || "", /équipe Travel BA/);
+  assert.match(sent[0]?.body || "", /Le Concierge - Travel BA/);
+  assert.equal(/Souhaitez-vous que je demande la disponibilité/.test(sent[0]?.body || ""), false);
+  assert.equal(proposals[0]?.payload?.reservation, false);
+  assert.equal(proposals[0]?.payload?.paiement, false);
 });
 
 test("une mise en forme des avantages ne renvoie pas les photos", async () => {

@@ -225,7 +225,7 @@ test("choix d’hôtel : l’équipe finalise, rien n’est réservé", async ()
     { searchHotels }
   );
   clean(turns[1].turn.text);
-  assert.match(turns[1].turn.text, /finalise la réservation/);
+  assert.match(turns[1].turn.text, /équipe Travel BA|finalise/);
   assert.match(turns[1].turn.text, /Rien n’est encore réservé/);
   assert.equal(turns[1].proposal?.payload?.reservation, false);
   assert.equal(turns[1].proposal?.payload?.paiement, false);
