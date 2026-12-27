@@ -42,12 +42,13 @@ function spokenDay(isoDate: string) {
 }
 
 export function packFlightWishes(brief: TripBrief) {
-  if (!brief.flightPick && !brief.hotelPick?.length && !brief.hotelChosen) return brief.wishes;
+  if (!brief.flightPick && !brief.hotelPick?.length && !brief.hotelChosen && !brief.hotelBook) return brief.wishes;
   return `${PACK}${JSON.stringify({
     origin: brief.origin || brief.flightPick?.origin || null,
     flightPick: brief.flightPick || null,
     hotelPick: brief.hotelPick || null,
     hotelChosen: brief.hotelChosen || null,
+    hotelBook: brief.hotelBook || null,
     month: brief.wishes === "month",
   })}`;
 }
@@ -58,10 +59,11 @@ export function unpackFlightWishes(wishes: string | null | undefined): {
   flightPick: FlightPickState | null;
   hotelPick: TripBrief["hotelPick"];
   hotelChosen: TripBrief["hotelChosen"];
+  hotelBook: TripBrief["hotelBook"];
 } {
   const raw = (wishes || "").trim();
   if (!raw.startsWith(PACK)) {
-    return { wishes: wishes || null, origin: null, flightPick: null, hotelPick: null, hotelChosen: null };
+    return { wishes: wishes || null, origin: null, flightPick: null, hotelPick: null, hotelChosen: null, hotelBook: null };
   }
   try {
     const parsed = JSON.parse(raw.slice(PACK.length)) as {
@@ -69,6 +71,7 @@ export function unpackFlightWishes(wishes: string | null | undefined): {
       flightPick?: FlightPickState;
       hotelPick?: TripBrief["hotelPick"];
       hotelChosen?: TripBrief["hotelChosen"];
+      hotelBook?: TripBrief["hotelBook"];
       month?: boolean;
     };
     return {
@@ -77,9 +80,10 @@ export function unpackFlightWishes(wishes: string | null | undefined): {
       flightPick: parsed.flightPick || null,
       hotelPick: parsed.hotelPick || null,
       hotelChosen: parsed.hotelChosen || null,
+      hotelBook: parsed.hotelBook || null,
     };
   } catch {
-    return { wishes: wishes || null, origin: null, flightPick: null, hotelPick: null, hotelChosen: null };
+    return { wishes: wishes || null, origin: null, flightPick: null, hotelPick: null, hotelChosen: null, hotelBook: null };
   }
 }
 

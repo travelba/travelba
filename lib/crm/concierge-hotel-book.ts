@@ -1,0 +1,339 @@
+/**
+ * Réservation d’hôtel par le Concierge : même règles que l’espace client.
+ * Le récapitulatif précède toujours le règlement. Rien n’est réservé sur une cotation.
+ */
+
+import { foldHotelLabel } from "./hotel-catalog";
+import { hotelBookingEnabled, hotelLeApiBooking, type HotelAccessCustomer } from "./hotel-access";
+import { offeredPayMethods, type PayMethod } from "./hotel-journey";
+import { formatMoney } from "./money";
+import { looksLikePan } from "./pan";
+import {
+  hotelConditionsCopy,
+  stayDatesLabel,
+  uniqueHotelCategories,
+  type HotelStayOption,
+} from "./concierge-hotel-search";
+
+export const HOTEL_BOOK_WINDOW_MS = 15 * 60 * 1000;
+
+export const HOTEL_PAY_QUESTION =
+  "Souhaitez-vous régler cette réservation par l’agence sur votre compte ou par carte bancaire (CB) ?";
+
+export type HotelBookAccess = HotelAccessCustomer;
+
+export type HotelBookPending = {
+  hotelName: string;
+  city: string;
+  roomLabel: string;
+  checkIn: string;
+  checkOut: string;
+  total: number;
+  currency: string;
+  benefits: string[];
+  cancellation: string;
+  askedAt: string;
+  awaitingPay: boolean;
+};
+
+export type HotelBookPlan =
+  | { kind: "pass" }
+  | {
+      kind: "recap";
+      reply: string;
+      pending: HotelBookPending;
+      chosen: HotelStayOption;
+    }
+  | { kind: "ask-pay"; reply: string; pending: HotelBookPending }
+  | { kind: "execute"; pay: PayMethod; pending: HotelBookPending }
+  | { kind: "handoff"; reply: string }
+  | { kind: "refuse-card"; reply: string }
+  | { kind: "need-room"; reply: string };
+
+function fold(value: string) {
+  return value
+    .normalize("NFD")
+    .replace(/\p{M}/gu, "")
+    .toLowerCase()
+    .replace(/[’']/g, " ")
+    .replace(/\s+/g, " ")
+    .trim();
+}
+
+export function hotelBookEligible(customer: HotelBookAccess | null | undefined) {
+  return hotelLeApiBooking(customer);
+}
+
+export function hotelSpaceOpen(customer: HotelBookAccess | null | undefined) {
+  return hotelBookingEnabled(customer);
+}
+
+export function asksHotelBook(message: string) {
+  const text = fold(message);
+  if (!text) return false;
+  if (/\b(quel tarif|quels tarifs|disponib|combien|tarif pour)\b/.test(text) && !/\b(reserv|prend|prends|choisis)\b/.test(text)) {
+    return false;
+  }
+  if (/\b(je choisis|choisir cette chambre|choose this room)\b/.test(text)) return true;
+  if (/\b(reserv\w*|book)\b/.test(text) && /\b(chambre|suite|superieure|classique|deluxe|hotel)\b/.test(text)) return true;
+  if (/\b(prends[- ]moi|prend[- ]moi|je prends|je prend|prenez)\b/.test(text)) return true;
+  if (/\b(la|le|l)\s*[1-4]\b/.test(text) && /\b(reserv|prend|choisi)\b/.test(text)) return true;
+  return false;
+}
+
+export function parseHotelPayChoice(message: string): PayMethod | "both" | null {
+  const text = fold(message);
+  if (!text) return null;
+  const agency = /\b(compte agence|sur mon compte|par l agence|par lagence|l agence|agence|factur\w*|sur le compte)\b/.test(
+    text
+  );
+  const card = /\b(carte bancaire|\bcb\b|par carte|ma carte|la carte)\b/.test(text);
+  if (agency && card) return "both";
+  if (agency) return "agency";
+  if (card) return "card";
+  return null;
+}
+
+export function hotelBookIdempotencyKey(input: {
+  customerId: string;
+  hotelName: string;
+  roomLabel: string;
+  checkIn: string;
+  checkOut: string;
+  nowMs?: number;
+}) {
+  const window = Math.floor((input.nowMs ?? Date.now()) / HOTEL_BOOK_WINDOW_MS);
+  const hotel = foldHotelLabel(input.hotelName).replace(/\s+/g, "-");
+  const room = foldHotelLabel(input.roomLabel).replace(/\s+/g, "-");
+  return `concierge-hotel:${input.customerId}:${hotel}:${room}:${input.checkIn}:${input.checkOut}:${window}`;
+}
+
+export function pendingFromOption(
+  hotel: HotelStayOption,
+  stay: { checkIn: string; checkOut: string },
+  now: Date
+): HotelBookPending {
+  return {
+    hotelName: hotel.hotelName,
+    city: hotel.city,
+    roomLabel: hotel.roomLabel || hotel.hotelName,
+    checkIn: stay.checkIn,
+    checkOut: stay.checkOut,
+    total: hotel.total,
+    currency: hotel.currency,
+    benefits: hotel.benefits.slice(0, 8),
+    cancellation: hotel.cancellation,
+    askedAt: now.toISOString(),
+    awaitingPay: true,
+  };
+}
+
+export function pendingStillOpen(pending: HotelBookPending | null | undefined, now: Date) {
+  if (!pending?.awaitingPay) return false;
+  const asked = Date.parse(pending.askedAt);
+  if (!Number.isFinite(asked)) return false;
+  return now.getTime() - asked <= HOTEL_BOOK_WINDOW_MS;
+}
+
+export function matchHotelRoom(message: string, hotels: HotelStayOption[]): HotelStayOption | null {
+  const list = uniqueHotelCategories(hotels);
+  if (!list.length) return null;
+  const text = fold(message);
+  const numbered = text.match(/\b(?:la |l |option |le |numero |n°\s*)?([1-4])\b/);
+  if (numbered) {
+    const picked = list[Number(numbered[1]) - 1];
+    if (picked) return picked;
+  }
+  const hits = list.filter((hotel) => {
+    const room = fold(hotel.roomLabel || "");
+    const name = fold(hotel.hotelName);
+    if (room && room.length >= 4 && text.includes(room)) return true;
+    const tokens = room.split(" ").filter((word) => word.length >= 5 && !/^(chambre|suite|room|deluxe)$/.test(word));
+    if (tokens.length && tokens.every((word) => text.includes(word))) return true;
+    if (/\bsuperieure\b/.test(room) && /\bsuperieure\b/.test(text)) return true;
+    if (/\bclassique\b/.test(room) && /\bclassique\b/.test(text)) return true;
+    if (name && text.includes(name) && list.length === 1) return true;
+    return false;
+  });
+  if (hits.length === 1) return hits[0] || null;
+  if (hits.length > 1) {
+    hits.sort((a, b) => fold(b.roomLabel || "").length - fold(a.roomLabel || "").length);
+    const best = hits[0];
+    const second = hits[1];
+    if (best && second && fold(best.roomLabel || "").length > fold(second.roomLabel || "").length) return best;
+    return null;
+  }
+  if (list.length === 1 && asksHotelBook(message)) return list[0] || null;
+  return null;
+}
+
+function money(amount: number, currency: string) {
+  return formatMoney(amount, currency).replace(/\s/g, " ");
+}
+
+export function hotelBookPayQuestion(methods: PayMethod[]) {
+  const agency = methods.includes("agency");
+  const card = methods.includes("card");
+  if (agency && card) return HOTEL_PAY_QUESTION;
+  if (agency) return "Souhaitez-vous régler cette réservation par l’agence sur votre compte ?";
+  if (card) return "Souhaitez-vous régler cette réservation par carte bancaire (CB) ?";
+  return "Je transmets cette demande à l’équipe Travel BA.";
+}
+
+export function hotelBookRecap(input: {
+  hotel: Pick<HotelStayOption, "hotelName" | "city" | "roomLabel" | "total" | "currency" | "benefits" | "cancellation">;
+  checkIn: string;
+  checkOut: string;
+  methods: PayMethod[];
+}) {
+  const room = input.hotel.roomLabel || input.hotel.hotelName;
+  const dates = stayDatesLabel(input.checkIn, input.checkOut, "fr");
+  const privileges = input.hotel.benefits.filter(Boolean);
+  const conditions = hotelConditionsCopy(input.hotel.cancellation, "fr");
+  const lines = [
+    `*${input.hotel.hotelName}*${input.hotel.city ? ` — ${input.hotel.city}` : ""}`,
+    room,
+    dates,
+    money(input.hotel.total, input.hotel.currency),
+  ];
+  if (privileges.length) lines.push(`Inclus avec Travel BA : ${privileges.join(", ")}.`);
+  if (conditions) lines.push(conditions);
+  lines.push("", hotelBookPayQuestion(input.methods));
+  return lines.join("\n");
+}
+
+export function hotelBookHandoffCopy(reason: "access" | "agency" | "guest") {
+  if (reason === "guest") {
+    return "Il me faut le prénom et le nom du voyageur pour finaliser. Je transmets à l’équipe Travel BA.";
+  }
+  if (reason === "agency") {
+    return "Ce tarif se règle autrement. Je transmets à l’équipe Travel BA.";
+  }
+  return "La réservation d’hôtels en autonomie n’est pas ouverte sur votre compte. Je transmets à l’équipe Travel BA.";
+}
+
+export function hotelBookCardLinkCopy(url: string | null) {
+  const lead =
+    "Pour régler par carte bancaire, ouvrez ce lien sécurisé. Aucun numéro de carte n’est demandé dans cet échange.";
+  if (url?.startsWith("https://")) return `${lead}\n${url}`;
+  return "Pour régler par carte bancaire, ouvrez votre espace Travel BA, rubrique Hôtels. Aucun numéro de carte n’est demandé dans cet échange.";
+}
+
+export function hotelBookConfirmCopy(input: {
+  hotelName: string;
+  room: string;
+  dates: string;
+  amount: string;
+  confirmation: string | null;
+}) {
+  const lines = [
+    "Votre réservation est confirmée.",
+    `*${input.hotelName}*`,
+    input.room,
+    input.dates,
+    input.amount,
+  ];
+  if (input.confirmation) lines.push(`Confirmation ${input.confirmation}.`);
+  return lines.filter(Boolean).join("\n");
+}
+
+export function hotelBookErrorCopy(message: string) {
+  const raw = (message || "").replace(/\s+/g, " ").trim();
+  const clean = raw
+    .replace(/little emperors|myler|expedia|ratehawk|fournisseur|grossiste|\bapi\b/gi, "")
+    .replace(/\s+/g, " ")
+    .trim();
+  if (/expir/i.test(raw) || /plus disponible/i.test(raw) || /n’est plus disponible/i.test(raw)) {
+    return "Ce tarif n’est plus disponible. Je peux relancer la recherche, ou l’équipe Travel BA peut prendre le relais.";
+  }
+  if (/prix|tarif/i.test(raw) && /chang/i.test(raw)) {
+    return "Le tarif a changé. Je peux relancer la recherche, ou l’équipe Travel BA peut prendre le relais.";
+  }
+  if (!clean || /little emperors|myler|expedia|ratehawk/i.test(raw)) {
+    return "La réservation n’a pas abouti. Je peux relancer la recherche, ou l’équipe Travel BA peut prendre le relais.";
+  }
+  return `${clean} Je peux relancer la recherche, ou l’équipe Travel BA peut prendre le relais.`;
+}
+
+export function offeredHotelPays(input: { api: boolean; currency: string }) {
+  return offeredPayMethods(input);
+}
+
+export function planHotelBookTurn(input: {
+  message: string;
+  hotels: HotelStayOption[];
+  chosen?: HotelStayOption | null;
+  pending?: HotelBookPending | null;
+  checkIn: string;
+  checkOut: string;
+  access: HotelBookAccess | null | undefined;
+  now: Date;
+}): HotelBookPlan {
+  if (looksLikePan(input.message)) {
+    return {
+      kind: "refuse-card",
+      reply: "Aucun numéro de carte n’est demandé dans cet échange. Le règlement par carte se fait sur le lien sécurisé.",
+    };
+  }
+
+  const pendingOpen = pendingStillOpen(input.pending, input.now) ? input.pending : null;
+  if (pendingOpen) {
+    const pay = parseHotelPayChoice(input.message);
+    const methods = offeredHotelPays({ api: true, currency: pendingOpen.currency });
+    if (pay === "both" || (pay && !methods.includes(pay))) {
+      return { kind: "ask-pay", reply: hotelBookPayQuestion(methods), pending: pendingOpen };
+    }
+    if (pay === "agency" || pay === "card") {
+      if (!hotelBookEligible(input.access)) {
+        return { kind: "handoff", reply: hotelBookHandoffCopy("access") };
+      }
+      return { kind: "execute", pay, pending: pendingOpen };
+    }
+    if (asksHotelBook(input.message) || matchHotelRoom(input.message, input.hotels)) {
+      const hotel =
+        matchHotelRoom(input.message, input.hotels) ||
+        input.hotels.find((row) => (row.roomLabel || row.hotelName) === pendingOpen.roomLabel) ||
+        input.chosen ||
+        null;
+      if (hotel && input.checkIn && input.checkOut) {
+        return recapPlan(hotel, input, methods);
+      }
+    }
+    return { kind: "ask-pay", reply: hotelBookPayQuestion(methods), pending: pendingOpen };
+  }
+
+  const choosing = asksHotelBook(input.message);
+  const numberedPick = input.hotels.length > 0 && /^(la |l'|option )?[1-4]\.?$/i.test(input.message.trim());
+  if (!choosing && !numberedPick) return { kind: "pass" };
+
+  if (!hotelBookEligible(input.access)) {
+    if (choosing && input.hotels.length) return { kind: "handoff", reply: hotelBookHandoffCopy("access") };
+    return { kind: "pass" };
+  }
+
+  const hotel = matchHotelRoom(input.message, input.hotels) || (numberedPick ? null : input.chosen) || null;
+  if (!hotel) {
+    if (input.hotels.length) {
+      return { kind: "need-room", reply: "Quelle catégorie souhaitez-vous réserver ?" };
+    }
+    return { kind: "pass" };
+  }
+  if (!input.checkIn || !input.checkOut) return { kind: "pass" };
+  const methods = offeredHotelPays({ api: true, currency: hotel.currency });
+  if (!methods.length) return { kind: "handoff", reply: hotelBookHandoffCopy("agency") };
+  return recapPlan(hotel, input, methods);
+}
+
+function recapPlan(
+  hotel: HotelStayOption,
+  input: { checkIn: string; checkOut: string; now: Date },
+  methods: PayMethod[]
+): HotelBookPlan {
+  const pending = pendingFromOption(hotel, { checkIn: input.checkIn, checkOut: input.checkOut }, input.now);
+  return {
+    kind: "recap",
+    reply: hotelBookRecap({ hotel, checkIn: input.checkIn, checkOut: input.checkOut, methods }),
+    pending,
+    chosen: hotel,
+  };
+}

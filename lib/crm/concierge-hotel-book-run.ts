@@ -1,0 +1,230 @@
+import "server-only";
+
+import { createServiceClient } from "@/lib/supabase/admin";
+import { hotelLeApiBooking, type HotelAccessCustomer } from "@/lib/crm/hotel-access";
+import { nightsBetween, priceStayOffer, type HotelRoomOccupancy, type HotelSearchQuery } from "@/lib/crm/hotel-search";
+import { loadLittleEmperorsOffers } from "@/lib/crm/little-emperors-search";
+import { saveHotelOffer } from "@/lib/crm/hotel-search-store";
+import { openDirectStay, prepareDirectPayment } from "@/lib/crm/hotel-direct-run";
+import { lePrimaryGuest } from "@/lib/crm/le-self-book";
+import { foldHotelLabel } from "@/lib/crm/hotel-catalog";
+import { issueConciergeHotelLink } from "@/lib/crm/whatsapp-access";
+import {
+  hotelBookCardLinkCopy,
+  hotelBookConfirmCopy,
+  hotelBookErrorCopy,
+  hotelBookHandoffCopy,
+  hotelBookIdempotencyKey,
+  type HotelBookPending,
+} from "@/lib/crm/concierge-hotel-book";
+import { stayDatesLabel } from "@/lib/crm/concierge-hotel-search";
+import { formatMoney } from "@/lib/crm/money";
+
+type Admin = ReturnType<typeof createServiceClient>;
+
+export type HotelBookCustomer = HotelAccessCustomer & {
+  id: string;
+  first_name?: string | null;
+  last_name?: string | null;
+  email?: string | null;
+  stripe_customer_id?: string | null;
+};
+
+export type HotelBookRunResult = {
+  ok: boolean;
+  reply: string;
+  booked: boolean;
+  confirmation: string | null;
+};
+
+type BookDeps = {
+  admin?: Admin;
+  loadOffers?: typeof loadLittleEmperorsOffers;
+  saveOffer?: typeof saveHotelOffer;
+  openStay?: typeof openDirectStay;
+  preparePay?: typeof prepareDirectPayment;
+  issueLink?: (admin: Admin, email: string | null | undefined) => Promise<string | null>;
+  nowMs?: number;
+};
+
+function guestName(customer: HotelBookCustomer) {
+  return `${customer.first_name || ""} ${customer.last_name || ""}`.replace(/\s+/g, " ").trim();
+}
+
+function sameRoom(offerRoom: string | null | undefined, wanted: string) {
+  const a = foldHotelLabel(offerRoom || "");
+  const b = foldHotelLabel(wanted);
+  if (!a || !b) return false;
+  return a === b || a.includes(b) || b.includes(a);
+}
+
+async function persistChosenOffer(input: {
+  customerId: string;
+  pending: HotelBookPending;
+  rooms: HotelRoomOccupancy[];
+  deps: BookDeps;
+}) {
+  const load = input.deps.loadOffers || loadLittleEmperorsOffers;
+  const save = input.deps.saveOffer || saveHotelOffer;
+  const offers = await load({
+    destination: input.pending.hotelName,
+    city: input.pending.city || input.pending.hotelName,
+    checkIn: input.pending.checkIn,
+    checkOut: input.pending.checkOut,
+    rooms: input.rooms,
+  });
+  const priced = offers
+    .map((offer) => priceStayOffer(offer))
+    .filter((row): row is NonNullable<typeof row> => Boolean(row));
+  const hotelHits = priced.filter((row) => foldHotelLabel(row.hotelName) === foldHotelLabel(input.pending.hotelName) || foldHotelLabel(row.hotelName).includes(foldHotelLabel(input.pending.hotelName)));
+  const pool = hotelHits.length ? hotelHits : priced;
+  const match =
+    pool.find((row) => sameRoom(row.roomLabel, input.pending.roomLabel)) ||
+    pool.find((row) => Math.round(row.sellCents / 100) === Math.round(input.pending.total));
+  if (!match) return null;
+  const query: HotelSearchQuery = {
+    destination: input.pending.hotelName,
+    city: input.pending.city || input.pending.hotelName,
+    checkIn: input.pending.checkIn,
+    checkOut: input.pending.checkOut,
+    rooms: input.rooms,
+    target: null,
+  };
+  const offerId = await save(input.customerId, query, nightsBetween(input.pending.checkIn, input.pending.checkOut), match);
+  return offerId;
+}
+
+async function recentStay(admin: Admin, customerId: string, pending: HotelBookPending, nowMs: number) {
+  const since = new Date(nowMs - 15 * 60 * 1000).toISOString();
+  const { data } = await admin
+    .from("crm_hotel_direct_stays")
+    .select("id, phase, state, created_at, offer_id")
+    .eq("customer_id", customerId)
+    .gte("created_at", since)
+    .order("created_at", { ascending: false })
+    .limit(8);
+  const rows = (data || []) as { id: string; phase: string; state: { hotelName?: string; confirmation?: string | null; guests?: string[] }; created_at: string }[];
+  return (
+    rows.find((row) => {
+      const name = foldHotelLabel(row.state?.hotelName || "");
+      return name && name === foldHotelLabel(pending.hotelName) && (row.phase === "confirmed" || row.phase === "placing" || row.phase === "confirming");
+    }) || null
+  );
+}
+
+export async function runConciergeHotelBook(input: {
+  customer: HotelBookCustomer;
+  pending: HotelBookPending;
+  pay: "agency" | "card";
+  rooms?: HotelRoomOccupancy[];
+  deps?: BookDeps;
+}): Promise<HotelBookRunResult> {
+  const deps = input.deps || {};
+  if (!hotelLeApiBooking(input.customer)) {
+    return { ok: false, reply: hotelBookHandoffCopy("access"), booked: false, confirmation: null };
+  }
+  const guest = guestName(input.customer);
+  if (!lePrimaryGuest(guest)) {
+    return { ok: false, reply: hotelBookHandoffCopy("guest"), booked: false, confirmation: null };
+  }
+  const admin = deps.admin || createServiceClient();
+  const nowMs = deps.nowMs ?? Date.now();
+  hotelBookIdempotencyKey({
+    customerId: input.customer.id,
+    hotelName: input.pending.hotelName,
+    roomLabel: input.pending.roomLabel,
+    checkIn: input.pending.checkIn,
+    checkOut: input.pending.checkOut,
+    nowMs,
+  });
+  const already = await recentStay(admin, input.customer.id, input.pending, nowMs);
+  if (already?.phase === "confirmed") {
+    return {
+      ok: true,
+      booked: true,
+      confirmation: already.state?.confirmation || null,
+      reply: hotelBookConfirmCopy({
+        hotelName: input.pending.hotelName,
+        room: input.pending.roomLabel,
+        dates: stayDatesLabel(input.pending.checkIn, input.pending.checkOut, "fr"),
+        amount: formatMoney(input.pending.total, input.pending.currency).replace(/\s/g, " "),
+        confirmation: already.state?.confirmation || null,
+      }),
+    };
+  }
+  if (already?.phase === "placing") {
+    return {
+      ok: false,
+      booked: false,
+      confirmation: null,
+      reply: "Une réservation est déjà en cours. Réessayez dans un instant.",
+    };
+  }
+
+  const rooms = input.rooms?.length ? input.rooms : [{ adults: 2, children: [] }];
+  let offerId: string | null = null;
+  try {
+    offerId = await persistChosenOffer({ customerId: input.customer.id, pending: input.pending, rooms, deps });
+  } catch {
+    offerId = null;
+  }
+  if (!offerId) {
+    return {
+      ok: false,
+      booked: false,
+      confirmation: null,
+      reply: hotelBookErrorCopy("Cette offre n’est plus disponible."),
+    };
+  }
+
+  if (input.pay === "card") {
+    const prepare = deps.preparePay || prepareDirectPayment;
+    try {
+      await prepare({
+        customer: {
+          ...input.customer,
+          email: input.customer.email || "",
+          first_name: input.customer.first_name || null,
+          last_name: input.customer.last_name || null,
+          stripe_customer_id: input.customer.stripe_customer_id || null,
+        },
+        offerId,
+      });
+    } catch {
+      /* le lien de l’espace reste le parcours carte */
+    }
+    const issue = deps.issueLink || ((db, email) => issueConciergeHotelLink(db, email));
+    const url = await issue(admin, input.customer.email).catch(() => null);
+    return { ok: true, booked: false, confirmation: null, reply: hotelBookCardLinkCopy(url) };
+  }
+
+  const open = deps.openStay || openDirectStay;
+  try {
+    const opened = await open({
+      customer: input.customer,
+      offerId,
+      guests: [guest],
+      payMethod: "agency",
+    });
+    if (!opened.ok) {
+      return { ok: false, booked: false, confirmation: null, reply: hotelBookErrorCopy(opened.message) };
+    }
+    if ("widgetUrl" in opened) {
+      return { ok: false, booked: false, confirmation: null, reply: hotelBookErrorCopy("La réservation n’a pas abouti.") };
+    }
+    return {
+      ok: true,
+      booked: true,
+      confirmation: opened.view.confirmation,
+      reply: hotelBookConfirmCopy({
+        hotelName: opened.view.hotelName || input.pending.hotelName,
+        room: opened.view.room || input.pending.roomLabel,
+        dates: opened.view.dates || stayDatesLabel(input.pending.checkIn, input.pending.checkOut, "fr"),
+        amount: opened.view.amount || formatMoney(input.pending.total, input.pending.currency).replace(/\s/g, " "),
+        confirmation: opened.view.confirmation,
+      }),
+    };
+  } catch {
+    return { ok: false, booked: false, confirmation: null, reply: hotelBookErrorCopy("La réservation n’a pas abouti.") };
+  }
+}

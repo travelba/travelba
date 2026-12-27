@@ -73,6 +73,7 @@ import { companionSafeText } from "./travel-whatsapp-audience";
 import type { AgentAction, AgentContext } from "./concierge-agent";
 import { heldStaysFromRaw } from "./concierge-travel-ask";
 import { packFlightWishes, unpackFlightWishes } from "./concierge-flight-pick";
+import { runConciergeHotelBook } from "./concierge-hotel-book-run";
 import { BRIEF_IDLE_MS } from "./concierge-brief";
 import { CONVERSATION_HISTORY_LIMIT } from "./concierge-history";
 import { cleanMemoryFact, memoryFactBlocked, memoryKind, type ConciergeMemoryFact } from "./concierge-memory";
@@ -127,7 +128,22 @@ export type WhatsappThreadRow = {
 export type WhatsappStore = {
   findBySid(sid: string): Promise<boolean>;
   customersByPhone(e164: string): Promise<WhatsappCustomer[]>;
-  loadDossier(customerId: string): Promise<Parameters<typeof buildConciergeDossier>[0]>;
+  loadDossier(customerId: string): Promise<
+    Parameters<typeof buildConciergeDossier>[0] & {
+      hotelAccess?: {
+        hotel_booking_enabled: boolean;
+        hotel_demo: boolean;
+        hotel_direct_live: boolean;
+        hotel_le_api_booking: boolean;
+      } | null;
+      hotelGuest?: {
+        first_name: string | null;
+        last_name: string | null;
+        email: string | null;
+        stripe_customer_id: string | null;
+      } | null;
+    }
+  >;
   insertMessage(
     row: WhatsappMessageInsert
   ): Promise<{ id: string } | { duplicate: true }>;
@@ -833,6 +849,27 @@ export async function receiveWhatsappWebhook(input: {
           ? (query) => input.store.searchWhatsappHistory!(customer.id, e164, query)
           : undefined,
         saveMemory: input.store.saveMemory ? (row) => input.store.saveMemory!(customer.id, row) : undefined,
+        hotelAccess: companion ? null : raw.hotelAccess || null,
+        customerId: customer.id,
+        bookHotel:
+          companion || !raw.hotelAccess
+            ? undefined
+            : ({ pending, pay }) =>
+                runConciergeHotelBook({
+                  customer: {
+                    id: customer.id,
+                    first_name: raw.hotelGuest?.first_name || customer.first_name,
+                    last_name: raw.hotelGuest?.last_name || null,
+                    email: raw.hotelGuest?.email || customer.email || null,
+                    stripe_customer_id: raw.hotelGuest?.stripe_customer_id || null,
+                    hotel_booking_enabled: raw.hotelAccess?.hotel_booking_enabled,
+                    hotel_demo: raw.hotelAccess?.hotel_demo,
+                    hotel_direct_live: raw.hotelAccess?.hotel_direct_live,
+                    hotel_le_api_booking: raw.hotelAccess?.hotel_le_api_booking,
+                  },
+                  pending,
+                  pay,
+                }),
       });
       const turn = phase.turn;
       tools = turn.tools?.length ? [...new Set([...(linkedBooking ? ["ajouter_piece"] : []), ...turn.tools])] : tools;
@@ -1592,7 +1629,7 @@ export function createWhatsappSupabaseStore(admin: SupabaseClient): WhatsappStor
     async loadDossier(customerId) {
       const { data: holder, error: holderError } = await admin
         .from("crm_customers")
-        .select("id, company_role, billing_parent_id, first_name, last_name, usage_name, language, flying_blue, loyalty, company_name, city")
+        .select("id, company_role, billing_parent_id, first_name, last_name, usage_name, language, flying_blue, loyalty, company_name, city, email, stripe_customer_id, hotel_booking_enabled, hotel_demo, hotel_direct_live, hotel_le_api_booking")
         .eq("id", customerId)
         .maybeSingle();
       if (holderError) throw holderError;
@@ -1720,6 +1757,22 @@ export function createWhatsappSupabaseStore(admin: SupabaseClient): WhatsappStor
         preferences: filledLoyaltyLabels(loyaltyFromCustomer(holder || {})),
         language: holder && "language" in holder ? String(holder.language || "") : null,
         homeCity: holder && "city" in holder ? String(holder.city || "") : null,
+        hotelAccess: holder
+          ? {
+              hotel_booking_enabled: holder.hotel_booking_enabled === true,
+              hotel_demo: holder.hotel_demo === true,
+              hotel_direct_live: holder.hotel_direct_live === true,
+              hotel_le_api_booking: holder.hotel_le_api_booking === true,
+            }
+          : null,
+        hotelGuest: holder
+          ? {
+              first_name: holder.first_name || null,
+              last_name: holder.last_name || null,
+              email: "email" in holder ? String(holder.email || "") || null : null,
+              stripe_customer_id: "stripe_customer_id" in holder ? String(holder.stripe_customer_id || "") || null : null,
+            }
+          : null,
         company:
           (companies.error ? "" : String((companies.data || [])[0]?.company_name || "")) ||
           (holder && "company_name" in holder ? String(holder.company_name || "") : "") ||
@@ -1975,6 +2028,7 @@ export function createWhatsappSupabaseStore(admin: SupabaseClient): WhatsappStor
         flightPick: packed.flightPick,
         hotelPick: packed.hotelPick,
         hotelChosen: packed.hotelChosen,
+        hotelBook: packed.hotelBook,
         updatedAt,
       };
     },

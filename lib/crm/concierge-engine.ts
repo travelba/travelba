@@ -64,6 +64,7 @@ import {
   type HotelStayOption,
   type HotelStaySearchFn,
 } from "@/lib/crm/concierge-hotel-search";
+import { planHotelBookTurn } from "@/lib/crm/concierge-hotel-book";
 import {
   asksHotelPhotos,
   formatWhatsappText,
@@ -182,6 +183,7 @@ export type EngineCalls = {
     ages_enfants?: number[];
   }) => Promise<{ dit: string; ok: boolean; hotels: HotelStayOption[]; photos: string[] }>;
   envoyer_photos_hotel: () => { dit: string; photos: string[] };
+  reserver_hotel: (input: { chambre?: string; paiement?: string }) => { dit: string; reserved: boolean };
 };
 
 export type EngineGenerate = (input: {
@@ -215,6 +217,7 @@ export type EngineInput = {
   searchHotels?: HotelStaySearchFn;
   hotelEnv?: Record<string, string | undefined>;
   hotelPick?: HotelStayOption[] | null;
+  hotelAccess?: import("@/lib/crm/concierge-hotel-book").HotelBookAccess | null;
 };
 
 type Session = {
@@ -305,7 +308,7 @@ function systemPrompt() {
     "Un fait d’heure de vol, de solde, d’hôtel réservé ou de formalité du dossier ne se dit que s’il sort d’un outil. Une distance ou un temps de trajet indicatif n’est pas un horaire de billet.",
     "Vols : lire_vols. Cite chaque segment à venir avec les villes (Acapulco → Mexico), le numéro, le jour et les heures. Si l’arrivée est le lendemain, dis la date d’arrivée. Un itinéraire à plusieurs vols se dit en entier, sans le couper à deux segments. Si le client demande un jour sans vol, dis-le et annonce tout de suite le prochain vol enregistré, sans ouvrir de demande à l’agence. « Aujourd’hui » et « demain » seulement avec la date absolue. Heure locale de l’aéroport de départ. N’ajoute l’heure de Paris que pour un vol au départ de France. Une anomalie (retour daté avant l’aller) se signale telle quelle, sans l’interpréter.",
     "Horaires et options de vols qui ne sont pas encore au dossier : recherche_vols, dès que le départ, la destination et la date sont connus. Une demande « j’ai besoin d’un vol aller et retour » se rattache tout de suite au voyage en cours : destination et dates du séjour discuté, ville de départ habituelle du profil (Paris si elle est connue). Tu proposes directement les vols aller, sans demander le trajet, les dates et les voyageurs. Aller-retour : l’aller d’abord, le retour ensuite. Sans filtre, les options panachent matin, après-midi et soir. Si le client demande des vols plus tardifs (« après », « l’après-midi », « le soir »), tu rappelles recherche_vols avec heure_depart_min, ou moment_journee. Tu cites seulement les compagnies, numéros et horaires renvoyés. Tu présentes les vols avec le gabarit maison, lignes blanches entre les blocs, sans backtick autour du numéro : titre *Vols directs Ville départ → Ville arrivée*, jour, puis *Matin* / *Après-midi* / *Soir* quand plusieurs créneaux existent, une ligne « • 07h30 → 08h55 · Compagnie NUMERO (CODE) » par vol. Question courte : « Quel horaire préférez-vous pour l’aller ? Je vous propose ensuite le retour du … ». Si le tarif manque, tu donnes les vols et tu proposes que l’équipe chiffre. Tu n’inventes aucun numéro, aucun horaire, aucun prix. Tu n’émets rien. Jamais « les horaires ne remontent pas », « salon partenaire », ni une comparaison négative.",
-    "Tarif ou disponibilité d’hôtel : recherche_hotels, par nom d’hôtel ou ville, avec les dates. Si le nombre de personnes ou de chambres n’est pas dit, appelle tout de suite pour 1 chambre et 2 adultes, donne les tarifs et les privilèges Travel BA, puis propose d’ajuster. Tu présentes l’hôtel avec le gabarit maison, lignes blanches entre les blocs : *Nom de l’hôtel* — Ville, Du JJ au JJ mois AAAA · 1 chambre, 2 adultes, puis *1. Catégorie (surface si connue) — Prix €* et la ligne Literie · Vue · description réelle, sans rien inventer. Ensuite _Inclus avec Travel BA :_ seulement les privilèges renvoyés, _Conditions :_ seulement l’annulation connue, puis « Souhaitez-vous que je demande la disponibilité sur l’une de ces catégories ? ». Le programme envoie ensuite le carrousel ou une carte par chambre : tu ne colles aucune URL d’image (cloudfront.net, .jpg, .png, .webp) dans le texte, et tu n’envoies pas de photo détachée. Si le client dit que ce n’est pas clair, demande un carrousel ou un catalogue, tu ne commentes pas le format : tu rappelles recherche_hotels ou tu t’appuies sur les catégories déjà trouvées, et le programme renvoie la proposition. Si rien n’est disponible, tu le dis sobrement et tu proposes que le conseiller vérifie d’autres disponibilités. Tu n’inventes aucun prix. Tu ne réserves pas. Une question sur la chambre déjà réservée se lit dans lire_sejour : catégorie, pension, petit-déjeuner, dates, nombre de chambres, référence et prix client s’il est là. Nuit en plus avant ou après un hôtel déjà au dossier : rappelle la catégorie déjà réservée et appelle tout de suite recherche_hotels pour cette nuit, sans attendre que le client redemande le tarif.",
+    "Tarif ou disponibilité d’hôtel : recherche_hotels, par nom d’hôtel ou ville, avec les dates. Si le nombre de personnes ou de chambres n’est pas dit, appelle tout de suite pour 1 chambre et 2 adultes, donne les tarifs et les privilèges Travel BA, puis propose d’ajuster. Tu présentes l’hôtel avec le gabarit maison, lignes blanches entre les blocs : *Nom de l’hôtel* — Ville, Du JJ au JJ mois AAAA · 1 chambre, 2 adultes, puis *1. Catégorie (surface si connue) — Prix €* et la ligne Literie · Vue · description réelle, sans rien inventer. Ensuite _Inclus avec Travel BA :_ seulement les privilèges renvoyés, _Conditions :_ seulement l’annulation connue, puis « Souhaitez-vous que je demande la disponibilité sur l’une de ces catégories ? ». Le programme envoie ensuite le carrousel ou une carte par chambre : tu ne colles aucune URL d’image (cloudfront.net, .jpg, .png, .webp) dans le texte, et tu n’envoies pas de photo détachée. Si le client dit que ce n’est pas clair, demande un carrousel ou un catalogue, tu ne commentes pas le format : tu rappelles recherche_hotels ou tu t’appuies sur les catégories déjà trouvées, et le programme renvoie la proposition. Si rien n’est disponible, tu le dis sobrement et tu proposes que le conseiller vérifie d’autres disponibilités. Tu n’inventes aucun prix. Quand le client choisit une chambre et demande de réserver, tu appelles reserver_hotel : tu récapitules hôtel, catégorie, dates, tarif, privilèges et conditions, puis tu demandes le règlement par l’agence sur son compte ou par carte bancaire. Tu ne réserves pas à cette étape, et tu ne renvoies pas le catalogue. La réservation ne part qu’après le choix explicite du règlement. Tu ne demandes jamais un numéro de carte. Une question sur la chambre déjà réservée se lit dans lire_sejour : catégorie, pension, petit-déjeuner, dates, nombre de chambres, référence et prix client s’il est là. Nuit en plus avant ou après un hôtel déjà au dossier : rappelle la catégorie déjà réservée et appelle tout de suite recherche_hotels pour cette nuit, sans attendre que le client redemande le tarif.",
     "Escale : lis les correspondances déjà calculées dans lire_vols. Donne la durée, les deux horaires, et le changement d’aéroport s’il y en a un, avec les noms complets (aéroport Felipe Ángeles NLU arrivée 12h15, puis aéroport international de Mexico MEX terminal 1 départ 21h50). Rassure sur la marge. S’il n’y a pas de transfert au dossier, propose d’organiser un chauffeur privé et demande l’heure de prise en charge. Une question de distance se répond directement, avec une estimation indicative. Une faute de frappe (escal’a, Ombien, Cnest, quel h) ne change pas la question.",
     "Départ de l’hôtel : lire_sejour et lire_vols. Dis s’il y a un transfert ce jour-là. Sinon, conseille une heure de départ à partir du prochain vol, et propose un transfert privé. Un temps de trajet vers l’aéroport se dit comme une estimation indicative, jamais comme une réservation.",
     "Terminal : nomme le prochain vol et l’aéroport de départ. Si le terminal manque, dis-le. La porte se lit à l’aéroport. N’écris jamais un message technique (suivi, API, délai, timeout).",
@@ -317,7 +320,7 @@ function systemPrompt() {
     "Une action engageante (modification, annulation, demande à un hôtel, transfert ou service payant, tarif, chambre) passe par ouvrir_demande, avec un résumé, puis une confirmation naturelle, une seule fois. Tu ne dis pas « Je confirme votre demande » tant que rien n’est transmis. Tu n’ajoutes jamais « Je confirme ? ». Tu ne paies pas, tu n’annules pas, tu n’écris à personne. Un « ok », « oui », « ok merci », « parfait » ou « d’accord » après cette question est un accord : tu ouvres la demande et tu accuses réception, sans dire que c’est réservé.",
     "recherche_web dès que l’info est vivante ou précise : trafic, horaires d’ouverture, météo du jour, événements, formalités, plan de cabine, modèle d’appareil, changements récents. La requête ne contient ni nom, ni téléphone, ni référence de dossier. Un lien public utile peut être cité. Si le client écrit en français, privilégie l’URL officielle en français (/fr/). Jamais « nos partenaires », « galerie privée », « fournisseur » ni jargon interne.",
     "Renvoi d’un billet ou d’une carte d’embarquement déjà au dossier : renvoyer_document. Jamais un passeport, un IBAN ou une facture fournisseur. Une nouvelle réservation, un devis ou un e-mail à un hôtel : ouvrir_demande seulement si le client le demande vraiment. Tu n’ouvres pas de demande pour une question d’information.",
-    "Jamais de commission, de prix net, de nom de fournisseur, de prix d’un comparateur, de numéro de pièce ni de date de naissance. Jamais de jargon interne, ni « nos partenaires ». Tu ne nommes jamais un conseiller par son prénom : tu dis « votre conseiller Travel BA » ou « l’équipe Travel BA ». Une confirmation d’hôtel masquée se lit avec lire_pieces, en interne seulement : tu n’en cites pas le nom de fichier et tu ne la renvoies pas. Tu n’écris à aucun hôtel et tu ne touches à aucun paiement ni à aucune carte : ces gestes attendent la validation de l’agence. Aucune réservation autonome.",
+    "Jamais de commission, de prix net, de nom de fournisseur, de prix d’un comparateur, de numéro de pièce ni de date de naissance. Jamais de jargon interne, ni « nos partenaires ». Tu ne nommes jamais un conseiller par son prénom : tu dis « votre conseiller Travel BA » ou « l’équipe Travel BA ». Une confirmation d’hôtel masquée se lit avec lire_pieces, en interne seulement : tu n’en cites pas le nom de fichier et tu ne la renvoies pas. Tu n’écris à aucun hôtel. Une réservation d’hôtel autonome ne part qu’après le récapitulatif et le choix explicite du règlement, jamais sur une simple cotation. Tu ne demandes jamais un numéro de carte.",
     `Outils : ${CONCIERGE_TOOLS.filter((row) => row.autonomy === "read" || row.autonomy === "search" || row.autonomy === "write" || row.autonomy === "propose")
       .map((row) => row.name)
       .join(", ")}.`,
@@ -672,6 +675,24 @@ function createCalls(input: EngineInput, view: ReturnType<typeof normalizeDossie
       note(session, "envoyer_photos_hotel", dit);
       return { dit, photos };
     },
+    reserver_hotel(query) {
+      const hotels = session.hotels.length ? session.hotels : input.hotelPick || [];
+      const stay = session.hotelStay;
+      const plan = planHotelBookTurn({
+        message: [query.chambre, query.paiement, "réserver"].filter(Boolean).join(" "),
+        hotels,
+        checkIn: stay?.checkIn || "",
+        checkOut: stay?.checkOut || "",
+        access: input.hotelAccess,
+        now: input.now || new Date(),
+      });
+      const dit =
+        plan.kind === "recap" || plan.kind === "ask-pay" || plan.kind === "handoff" || plan.kind === "need-room" || plan.kind === "refuse-card"
+          ? plan.reply
+          : "Le règlement doit être confirmé avant toute réservation. Aucune chambre n’est réservée.";
+      note(session, "reserver_hotel", dit);
+      return { dit, reserved: false };
+    },
   };
 }
 
@@ -848,6 +869,15 @@ function asyncTools(base: EngineCalls, web: WebProvider, session: Session, hidde
         "Prépare 1 à 4 photos d’hôtel ou de chambre déjà trouvées, envoyées ensuite en médias WhatsApp. À utiliser quand le client demande des photos. N’invente aucune URL et ne les recopie pas dans le texte.",
       inputSchema: z.object({}),
       execute: async () => base.envoyer_photos_hotel(),
+    }),
+    reserver_hotel: tool({
+      description:
+        "Récapitule la chambre choisie et demande le règlement par l’agence ou par carte. Ne réserve pas. N’envoie pas le catalogue. Ne demande jamais un numéro de carte.",
+      inputSchema: z.object({
+        chambre: z.string().optional(),
+        paiement: z.string().optional(),
+      }),
+      execute: async (query) => base.reserver_hotel(query),
     }),
   };
 }
