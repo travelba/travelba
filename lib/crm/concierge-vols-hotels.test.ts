@@ -139,14 +139,14 @@ test("recherche d’horaires et vols : aller puis retour, sans tarif inventé", 
   assert.match(turns[0].turn.text, /Paris → Miami/);
   assert.match(turns[0].turn.text, /AF90/);
   assert.match(turns[0].turn.text, /10h20/);
-  assert.match(turns[0].turn.text, /option aller/);
+  assert.match(turns[0].turn.text, /horaire préférez-vous pour l’aller/);
   assert.equal(/€/.test(turns[0].turn.text), false);
   assert.equal(turns[0].proposal, null);
   assert.equal(turns[0].brief?.flightPick?.step, "outbound");
 
   assert.match(turns[1].turn.text, /Aller retenu/);
   assert.match(turns[1].turn.text, /AF91/);
-  assert.match(turns[1].turn.text, /option retour/);
+  assert.match(turns[1].turn.text, /horaire préférez-vous pour le retour/);
   assert.equal(turns[1].brief?.flightPick?.chosenOutbound?.flightNumber, "AF90");
 });
 
@@ -189,13 +189,16 @@ test("prix hôtel : tarifs et avantages Travel BA, sans nom de fournisseur", asy
     searchHotels,
   });
   clean(turns[0].turn.text);
-  assert.match(turns[0].turn.text, /Tarifs privilèges Travel BA/);
-  assert.match(turns[0].turn.text, /Le Bristol/);
-  assert.match(turns[0].turn.text, /1 240/);
+  assert.match(turns[0].turn.text, /\*Le Bristol\* — Paris/);
+  assert.match(turns[0].turn.text, /1 chambre, 2 adultes/);
+  assert.match(turns[0].turn.text, /\*1\. /);
+  assert.match(turns[0].turn.text, /1 240|3 720/);
+  assert.match(turns[0].turn.text, /_Inclus avec Travel BA :_/);
   assert.match(turns[0].turn.text, /Petit-déjeuner/);
   assert.match(turns[0].turn.text, /Crédit hôtel/);
   assert.match(turns[0].turn.text, /Surclassement/);
-  assert.match(turns[0].turn.text, /Rien n’est réservé/);
+  assert.match(turns[0].turn.text, /disponibilité sur l’une de ces catégories/);
+  assert.match(turns[0].turn.text, /\n\n/);
   assert.equal(turns[0].proposal, null);
 });
 
@@ -251,7 +254,7 @@ test("les outils moteur lisent vols et hôtels, sans geste humain", async () => 
     },
   });
   assert.match(engine.reply, /AF90/);
-  assert.match(engine.corpus, /Tarif non disponible/);
+  assert.match(engine.corpus, /\*Vols directs Paris → Miami\*/);
   assert.equal(engine.tools.includes("recherche_vols"), true);
   clean(`${engine.reply}\nLe Concierge - Travel BA`);
 

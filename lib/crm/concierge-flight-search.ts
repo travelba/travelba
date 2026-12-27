@@ -1,5 +1,6 @@
 import { addIsoDays } from "./dates";
-import { timezoneForIata } from "./airport-time";
+import { localCivilStamp, timezoneForIata } from "./airport-time";
+import { airportSpokenName } from "./concierge-when";
 import { inferAirportIata } from "./ingest-parse";
 import { productionOnlySecret } from "./preview-secrets";
 import { AEROAPI_ORIGIN } from "./flight-watch";
@@ -25,6 +26,8 @@ export type FlightOption = {
   offerRef: string | null;
 };
 
+export type FlightDayMoment = "matin" | "apres_midi" | "soir";
+
 export type FlightSearchQuery = {
   origin: string;
   destination: string;
@@ -34,6 +37,10 @@ export type FlightSearchQuery = {
   prefer?: "morning" | "afternoon" | "evening" | null;
   excludeIds?: string[];
   directOnly?: boolean;
+  /** Heure locale HH:MM, inclusive. */
+  departMin?: string | null;
+  departMax?: string | null;
+  moment?: FlightDayMoment | null;
 };
 
 export type FlightSearchResult = {
@@ -46,6 +53,7 @@ export type FlightSearchFn = (query: FlightSearchQuery) => Promise<FlightSearchR
 
 const CITY_AIRPORTS: Record<string, string[]> = {
   paris: ["ORY", "CDG"],
+  par: ["ORY", "CDG"],
   montpellier: ["MPL"],
   nice: ["NCE"],
   lyon: ["LYS"],
@@ -180,8 +188,35 @@ export function airportsForCity(city: string): string[] {
     if (fold(inferred.city) === "paris") return ["ORY", "CDG"];
     return [inferred.iata];
   }
-  if (/^[A-Za-z]{3}$/.test(city.trim())) return [city.trim().toUpperCase()];
+  if (/^[A-Za-z]{3}$/.test(city.trim())) {
+    const code = city.trim().toUpperCase();
+    if (code === "PAR") return ["ORY", "CDG"];
+    return [code];
+  }
   return [];
+}
+
+const AIRPORT_CLIENT: Record<string, string> = {
+  MEX: "aéroport international de Mexico",
+  NLU: "aéroport Felipe Ángeles",
+  CDG: "aéroport Paris Charles de Gaulle",
+  ORY: "aéroport Paris-Orly",
+  MPL: "aéroport Montpellier Méditerranée",
+  CUN: "aéroport de Cancún",
+  ACA: "aéroport d’Acapulco",
+  MIA: "aéroport de Miami",
+  JFK: "aéroport Kennedy",
+  NCE: "aéroport Nice Côte d’Azur",
+  LYS: "aéroport Lyon Saint-Exupéry",
+  MRS: "aéroport Marseille Provence",
+};
+
+/** Nom complet pour le client. Jamais le seul code IATA. */
+export function airportClientName(code: string) {
+  const iata = code.trim().toUpperCase();
+  if (AIRPORT_CLIENT[iata]) return AIRPORT_CLIENT[iata];
+  const spoken = airportSpokenName(iata);
+  return spoken ? `aéroport ${spoken}` : iata;
 }
 
 export function airlineLabel(iata: string, fallback = "") {
@@ -235,43 +270,111 @@ function optionId(flight: Pick<FlightOption, "flightNumber" | "from" | "to" | "d
   return `${flight.flightNumber}|${flight.from}|${flight.to}|${flight.departLocal}`;
 }
 
-export function rankFlightOptions(flights: FlightOption[], prefer?: FlightSearchQuery["prefer"], excludeIds: string[] = []) {
-  const skip = new Set(excludeIds);
+export function parseDepartClock(value: string | null | undefined) {
+  const match = (value || "").trim().match(/^(\d{1,2}):(\d{2})$/);
+  if (!match) return null;
+  const hour = Number(match[1]);
+  const minute = Number(match[2]);
+  if (hour > 23 || minute > 59) return null;
+  return hour * 60 + minute;
+}
+
+export function momentFromPrefer(prefer?: FlightSearchQuery["prefer"]): FlightDayMoment | null {
+  if (prefer === "morning") return "matin";
+  if (prefer === "afternoon") return "apres_midi";
+  if (prefer === "evening") return "soir";
+  return null;
+}
+
+export function preferFromMoment(moment?: FlightDayMoment | null): FlightSearchQuery["prefer"] {
+  if (moment === "matin") return "morning";
+  if (moment === "apres_midi") return "afternoon";
+  if (moment === "soir") return "evening";
+  return null;
+}
+
+function dayMoment(flight: FlightOption): FlightDayMoment {
+  const minutes = clockMinutes(flight.departLocal);
+  if (minutes < 12 * 60) return "matin";
+  if (minutes < 18 * 60) return "apres_midi";
+  return "soir";
+}
+
+export function dedupeFlightOptions(flights: FlightOption[]) {
   const unique = new Map<string, FlightOption>();
   for (const flight of flights) {
-    if (skip.has(flight.id)) continue;
-    if (!unique.has(flight.id)) unique.set(flight.id, flight);
+    const key = `${flight.flightNumber}|${flight.from}|${flight.to}|${flight.departLocal}`;
+    if (!unique.has(key) && !unique.has(flight.id)) unique.set(key, flight);
   }
-  const rows = [...unique.values()];
+  return [...unique.values()];
+}
+
+function inMoment(flight: FlightOption, moment: FlightDayMoment) {
+  return dayMoment(flight) === moment;
+}
+
+function sortFlightPool(rows: FlightOption[], prefer?: FlightSearchQuery["prefer"]) {
   const band = (flight: FlightOption) => {
     const minutes = clockMinutes(flight.departLocal);
     if (prefer === "morning") return minutes < 12 * 60 ? 0 : 1;
     if (prefer === "afternoon") return minutes >= 12 * 60 && minutes < 18 * 60 ? 0 : 1;
-    if (prefer === "evening") return minutes >= 17 * 60 ? 0 : 1;
+    if (prefer === "evening") return minutes >= 18 * 60 ? 0 : 1;
     return 0;
   };
-  rows.sort((a, b) => {
+  return [...rows].sort((a, b) => {
     if (a.stops !== b.stops) return a.stops - b.stops;
     if (band(a) !== band(b)) return band(a) - band(b);
     return clockMinutes(a.departLocal) - clockMinutes(b.departLocal);
   });
+}
+
+function mixDayMoments(rows: FlightOption[]) {
+  const buckets: Record<FlightDayMoment, FlightOption[]> = { matin: [], apres_midi: [], soir: [] };
+  for (const flight of rows) buckets[dayMoment(flight)].push(flight);
   const picked: FlightOption[] = [];
-  const usedHours = new Set<number>();
+  for (const moment of ["matin", "apres_midi", "soir"] as const) {
+    picked.push(...buckets[moment].slice(0, 2));
+  }
   for (const flight of rows) {
-    const hour = Math.floor(clockMinutes(flight.departLocal) / 60);
-    if (picked.length >= 2 && usedHours.has(hour) && picked.length < 4) continue;
+    if (picked.length >= 6) break;
+    if (picked.some((row) => row.id === flight.id)) continue;
     picked.push(flight);
-    usedHours.add(hour);
-    if (picked.length >= 4) break;
   }
-  if (picked.length < 2) {
-    for (const flight of rows) {
-      if (picked.some((row) => row.id === flight.id)) continue;
-      picked.push(flight);
-      if (picked.length >= 4) break;
-    }
+  return picked
+    .sort((a, b) => {
+      if (a.stops !== b.stops) return a.stops - b.stops;
+      return clockMinutes(a.departLocal) - clockMinutes(b.departLocal);
+    })
+    .slice(0, 6);
+}
+
+export function selectFlightOptions(flights: FlightOption[], query: Partial<FlightSearchQuery> = {}) {
+  const skip = new Set(query.excludeIds || []);
+  const min = parseDepartClock(query.departMin);
+  const max = parseDepartClock(query.departMax);
+  const moment = query.moment || momentFromPrefer(query.prefer);
+  const timed = dedupeFlightOptions(flights).filter((flight) => {
+    const minutes = clockMinutes(flight.departLocal);
+    if (min != null && minutes < min) return false;
+    if (max != null && minutes > max) return false;
+    if (query.moment && moment && !inMoment(flight, query.moment)) return false;
+    return true;
+  });
+  const kept = timed.filter((flight) => !skip.has(flight.id));
+  const pool = kept.length ? kept : timed;
+  const ranked = sortFlightPool(pool, query.prefer);
+  if (query.moment) return ranked.filter((flight) => inMoment(flight, query.moment!)).slice(0, 4);
+  if (query.prefer || min != null || max != null) {
+    const focused = query.prefer ? momentFromPrefer(query.prefer) : null;
+    const band = focused ? ranked.filter((flight) => inMoment(flight, focused)) : ranked;
+    const source = band.length >= 2 ? band : ranked;
+    return source.slice(0, 4);
   }
-  return picked.slice(0, 4);
+  return mixDayMoments(ranked);
+}
+
+export function rankFlightOptions(flights: FlightOption[], prefer?: FlightSearchQuery["prefer"], excludeIds: string[] = []) {
+  return selectFlightOptions(flights, { prefer, excludeIds });
 }
 
 function liveSearchBlocked(env: Record<string, string | undefined>) {
@@ -387,7 +490,7 @@ async function searchAmadeus(query: FlightSearchQuery, env: Record<string, strin
       url.searchParams.set("adults", String(Math.max(1, query.adults || 1)));
       url.searchParams.set("travelClass", amadeusCabin(cabin));
       url.searchParams.set("currencyCode", "EUR");
-      url.searchParams.set("max", "8");
+      url.searchParams.set("max", "40");
       const response = await fetchImpl(url, {
         headers: { Authorization: `Bearer ${token}`, Accept: "application/json" },
         signal: AbortSignal.timeout(12_000),
@@ -446,28 +549,79 @@ export function parseAeroSchedules(payload: unknown, cabin: FlightCabin): Flight
   return out;
 }
 
+/** Fenêtre UTC qui couvre la journée civile de l’aéroport de départ. */
+export function aeroLocalDayWindow(date: string, originIata: string) {
+  const zone = timezoneForIata(originIata) || "Europe/Paris";
+  const startStamp = localCivilStamp(`${date}T00:00:00`, zone);
+  const endStamp = localCivilStamp(`${addIsoDays(date, 1)}T00:00:00`, zone);
+  const start = startStamp ? new Date(startStamp) : new Date(`${date}T00:00:00Z`);
+  const end = endStamp ? new Date(endStamp) : new Date(`${addIsoDays(date, 1)}T00:00:00Z`);
+  const iso = (value: Date) => value.toISOString().replace(/\.\d{3}Z$/, "Z");
+  return { start: iso(start), end: iso(end) };
+}
+
+export function aeroNextPageUrl(next: string | null | undefined) {
+  const raw = (next || "").trim();
+  if (!raw) return "";
+  if (/^https?:\/\//i.test(raw)) return raw;
+  if (raw.startsWith("/aeroapi/")) return `https://aeroapi.flightaware.com${raw}`;
+  if (raw.startsWith("/")) return `${AEROAPI_ORIGIN}${raw}`;
+  return `${AEROAPI_ORIGIN}/${raw.replace(/^\//, "")}`;
+}
+
+const AERO_PAGE_CAP = 8;
+
+export async function fetchAeroDaySchedules(input: {
+  date: string;
+  origin: string;
+  destination: string;
+  cabin: FlightCabin;
+  key: string;
+  fetchImpl: typeof fetch;
+}) {
+  const window = aeroLocalDayWindow(input.date, input.origin);
+  const first = new URL(`${AEROAPI_ORIGIN}/schedules/${encodeURIComponent(window.start)}/${encodeURIComponent(window.end)}`);
+  first.searchParams.set("origin", input.origin);
+  first.searchParams.set("destination", input.destination);
+  first.searchParams.set("include_codeshares", "false");
+  first.searchParams.set("max_pages", "1");
+  const flights: FlightOption[] = [];
+  let url = first.toString();
+  for (let page = 0; page < AERO_PAGE_CAP && url; page += 1) {
+    const response = await input.fetchImpl(url, {
+      headers: { "x-apikey": input.key, Accept: "application/json" },
+      signal: AbortSignal.timeout(12_000),
+    });
+    if (!response.ok) break;
+    const payload = await response.json().catch(() => null);
+    flights.push(...parseAeroSchedules(payload, input.cabin));
+    const next =
+      payload && typeof payload === "object" ? String((payload as { links?: { next?: string } }).links?.next || "") : "";
+    url = aeroNextPageUrl(next);
+  }
+  return flights.filter((flight) => flight.departDate === input.date);
+}
+
 async function searchAero(query: FlightSearchQuery, env: Record<string, string | undefined>, fetchImpl: typeof fetch) {
   const key = productionOnlySecret(env.AEROAPI_KEY);
   if (!key) return null;
   const origins = airportsForCity(query.origin);
   const destinations = airportsForCity(query.destination);
   if (!origins.length || !destinations.length) return [];
-  const end = addIsoDays(query.date, 1);
   const cabin = query.cabin || "economy";
   const flights: FlightOption[] = [];
   for (const origin of origins) {
     for (const destination of destinations) {
-      const url = new URL(`${AEROAPI_ORIGIN}/schedules/${query.date}/${end}`);
-      url.searchParams.set("origin", origin);
-      url.searchParams.set("destination", destination);
-      url.searchParams.set("include_codeshares", "false");
-      url.searchParams.set("max_pages", "1");
-      const response = await fetchImpl(url, {
-        headers: { "x-apikey": key, Accept: "application/json" },
-        signal: AbortSignal.timeout(12_000),
-      });
-      if (!response.ok) continue;
-      flights.push(...parseAeroSchedules(await response.json().catch(() => null), cabin));
+      flights.push(
+        ...(await fetchAeroDaySchedules({
+          date: query.date,
+          origin,
+          destination,
+          cabin,
+          key,
+          fetchImpl,
+        }))
+      );
     }
   }
   return flights;
@@ -481,7 +635,11 @@ export async function searchConciergeFlights(
     search?: FlightSearchFn;
   } = {}
 ): Promise<FlightSearchResult> {
-  if (input.search) return input.search(query);
+  if (input.search) {
+    const injected = await input.search(query);
+    const pool = query.directOnly ? injected.flights.filter((row) => row.stops === 0) : injected.flights;
+    return { ...injected, flights: selectFlightOptions(pool, query) };
+  }
   const env = input.env || process.env;
   if (liveSearchBlocked(env)) return { ok: false, flights: [], source: "none" };
   const fetchImpl = input.fetchImpl || fetch;
@@ -489,12 +647,12 @@ export async function searchConciergeFlights(
     const amadeus = await searchAmadeus(query, env, fetchImpl);
     if (amadeus && amadeus.length) {
       const pool = query.directOnly ? amadeus.filter((row) => row.stops === 0) : amadeus;
-      return { ok: true, flights: rankFlightOptions(pool, query.prefer, query.excludeIds), source: "amadeus" };
+      return { ok: true, flights: selectFlightOptions(pool, query), source: "amadeus" };
     }
     const aero = await searchAero(query, env, fetchImpl);
     if (aero && aero.length) {
       const pool = query.directOnly ? aero.filter((row) => row.stops === 0) : aero;
-      return { ok: true, flights: rankFlightOptions(pool, query.prefer, query.excludeIds), source: "aeroapi" };
+      return { ok: true, flights: selectFlightOptions(pool, query), source: "aeroapi" };
     }
     if (amadeus || aero) return { ok: true, flights: [], source: amadeus ? "amadeus" : "aeroapi" };
     return { ok: false, flights: [], source: "none" };
@@ -510,5 +668,5 @@ export function formatFlightOption(flight: FlightOption, index: number) {
       ? ` · ${flight.fare} ${flight.currency === "EUR" ? "€" : flight.currency}`
       : "";
   const nextDay = flight.arriveDate && flight.departDate && flight.arriveDate !== flight.departDate ? " (lendemain)" : "";
-  return `${index}. ${flight.airline} ${flight.flightNumber} · ${flight.from} → ${flight.to} · ${spokenClock(flight.departLocal)} → ${spokenClock(flight.arriveLocal)}${nextDay} · ${hop}${fare}`;
+  return `${index}. ${flight.airline} ${flight.flightNumber} · ${airportClientName(flight.from)} → ${airportClientName(flight.to)} · ${spokenClock(flight.departLocal)} → ${spokenClock(flight.arriveLocal)}${nextDay} · ${hop}${fare}`;
 }

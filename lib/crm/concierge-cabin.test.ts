@@ -311,7 +311,8 @@ test("en live, vols et hôtels passent par les outils du LLM, sans barrage comme
   });
   assert.equal(hotels.turn.tools?.includes("recherche_hotels"), true);
   assert.match(hotels.turn.text, /Le Bristol/);
-  assert.match(hotels.turn.text, /tarifs privilèges Travel BA/i);
+  assert.match(hotels.turn.text, /\*Le Bristol\* — Paris/);
+  assert.match(hotels.turn.text, /_Inclus avec Travel BA :_/);
   assert.equal(/little emperors|expedia|ratehawk|marge|commission/i.test(hotels.turn.text), false);
 });
 

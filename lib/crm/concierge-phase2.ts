@@ -29,7 +29,7 @@ import {
   isShortAck,
   lastOutboundAskedConfirm,
 } from "@/lib/crm/concierge-whatsapp-format";
-import { hotelPhotosFromOptions } from "@/lib/crm/concierge-hotel-search";
+import { hotelPhotoCaptions, hotelPhotosFromOptions } from "@/lib/crm/concierge-hotel-search";
 
 export type Phase2Result = {
   turn: ConciergeTurn;
@@ -155,13 +155,15 @@ export async function planPhase2(input: {
         const photos = asksHotelPhotos(input.message)
           ? (engine.mediaUrls.length ? engine.mediaUrls : hotelPhotosFromOptions(engine.hotels.length ? engine.hotels : briefIn?.hotelPick || [], 4))
           : engine.mediaUrls;
+        const signed = packed.length ? packed : [withConciergeSignature(engine.reply)];
         turn = {
           handoff: engine.handoff,
           bookingId: engine.bookingId || stayId,
-          text: packed.join("\n\n"),
-          messages: packed,
+          text: signed.join("\n\n"),
+          messages: signed,
           cover: photos[0] || null,
           mediaUrls: photos.slice(0, 4),
+          photoCaptions: hotelPhotoCaptions(photos.slice(0, 4), engine.hotels.length ? engine.hotels : briefIn?.hotelPick || [], lang === "en" ? "en" : "fr"),
           optOut: false,
           access: false,
           tools: engine.tools,

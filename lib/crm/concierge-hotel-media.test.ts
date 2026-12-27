@@ -78,6 +78,7 @@ test("l’API Little Emperors expose descriptions et photos de chambres", () => 
   assert.match(deluxe?.roomArea || "", /38/);
   assert.match(deluxe?.roomBed || "", /king/i);
   assert.match(deluxe?.roomOutlook || "", /mer|sea/i);
+  assert.match(deluxe?.description || "", /lumineuse|vue mer/i);
   assert.equal(deluxe?.photos?.[0], "https://cdn.example/deluxe-sea.jpg");
   assert.equal(deluxe?.hotelPhotos?.includes("https://cdn.example/normandy-facade.jpg"), true);
   const photos = hotelPhotosFromOptions(hotels, 4);
@@ -93,12 +94,15 @@ test("l’API Little Emperors expose descriptions et photos de chambres", () => 
     adults: 2,
     defaultOccupancy: true,
   });
-  assert.match(text, /Hôtel Barrière Le Normandy/);
-  assert.match(text, /1 chambre, 2 adultes/);
-  assert.match(text, /Chambre Deluxe Vue Mer/);
-  assert.match(text, /\n/);
+  assert.match(text, /\*Hôtel Barrière Le Normandy\* — Deauville/);
+  assert.match(text, /Du 18 au 19 janvier 2027 · 1 chambre, 2 adultes/);
+  assert.match(text, /\*1\. Chambre Deluxe Vue Mer/);
+  assert.match(text, /\n\n/);
   assert.equal(text.includes(" ·  · "), false);
+  assert.match(text, /_Inclus avec Travel BA :_/);
   assert.match(text, /Petit-déjeuner|petit-déjeuner/i);
+  assert.match(text, /disponibilité sur l’une de ces catégories/);
+  assert.equal(/cloudfront\.net|\.jpg/i.test(text), false);
 });
 
 test("le gras Markdown devient le gras WhatsApp et les retours à la ligne restent", () => {
@@ -207,7 +211,8 @@ test("un tarif d’hôtel sans occupation cherche 1 chambre et 2 adultes", async
   assert.deepEqual(seen, { adults: 2, rooms: 1 });
   assert.match(engine.reply, /1 chambre, 2 adultes/);
   assert.match(engine.reply, /Hôtel Barrière Le Normandy/);
-  assert.match(engine.corpus, /deluxe-sea\.jpg/);
+  assert.match(engine.corpus, /\*Hôtel Barrière Le Normandy\*|Chambre Deluxe Vue Mer/);
+  assert.equal(/https:\/\/cdn\.example\/deluxe-sea\.jpg/.test(engine.reply), false);
 
   const photos = await planPhase2({
     phone: PHONE,

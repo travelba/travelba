@@ -74,7 +74,7 @@ test("chaque critère a un cas qui passe et un cas qui échoue", () => {
   });
   const failLong = grade({
     message: "Bonjour",
-    reply: Array.from({ length: 25 }, (_, index) => `Ligne ${index + 1}.`).join("\n"),
+    reply: Array.from({ length: 45 }, (_, index) => `Ligne ${index + 1}.`).join("\n"),
     expect: { handoff: null },
   });
   const failRobot = grade({

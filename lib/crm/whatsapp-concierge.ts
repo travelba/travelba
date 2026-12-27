@@ -76,8 +76,8 @@ export const MISSING_FORMALITY = "Je n’ai pas de formalité déposée dans vot
 export const VERIFY_SENTENCE = "Je vérifie avec votre conseiller Travel BA.";
 /** Paiement, plainte, doute : l’équipe Travel BA reprend. Jamais un prénom de conseiller. */
 export const BENJAMIN_HANDOFF = "Je transmets à l’équipe Travel BA.";
-export const CONCIERGE_REPLY_MAX_CHARS = 1600;
-export const CONCIERGE_REPLY_MAX_LINES = 24;
+export const CONCIERGE_REPLY_MAX_CHARS = 3500;
+export const CONCIERGE_REPLY_MAX_LINES = 40;
 
 export const HANDOFF_KINDS = [
   "change",
@@ -260,6 +260,8 @@ export type ConciergeDossier = {
   companions?: ConciergeCompanion[];
   /** Voyageurs des séjours publiés. */
   travelers?: ConciergeTraveler[];
+  /** Ville de la fiche, pour le départ habituel. Vide si elle n’est pas connue. */
+  homeCity?: string | null;
 };
 
 export type ConciergeTurn = {
@@ -272,6 +274,8 @@ export type ConciergeTurn = {
   cover: string | null;
   /** Photos d’hôtel ou de chambre, 1 à 4, envoyées en médias WhatsApp. */
   mediaUrls?: string[];
+  /** Légende de chaque photo, même ordre que mediaUrls. */
+  photoCaptions?: string[];
   optOut: boolean;
   access: boolean;
   tools?: string[];
@@ -701,6 +705,7 @@ export function buildConciergeDossier(input: {
   travelers?: { id: string; bookingId: string; firstName: string | null; lastName: string | null }[] | null;
   company?: string | null;
   companions?: { firstName?: string | null; lastName?: string | null; relationship?: string | null }[] | null;
+  homeCity?: string | null;
 }): ConciergeDossier {
   const visible = (input.bookings || []).filter((booking) => booking.visible_to_client);
   const visibleIds = new Set(visible.map((booking) => booking.id));
@@ -818,6 +823,7 @@ export function buildConciergeDossier(input: {
         firstName: row.firstName,
         lastName: row.lastName,
       })),
+    homeCity: scrubClientText(input.homeCity || "") || null,
   };
 }
 
@@ -1256,7 +1262,7 @@ function cityIsStay(name: string, stays: ConciergeStay[]) {
   return stays.some((stay) => stayCities(stay).some((city) => fold(city) === key) || fold(stay.destination || "") === key);
 }
 
-/** Codes et noms d’aéroport : hors du texte client, sauf si la question les demande. Les villes du trajet restent dicibles. */
+/** Codes IATA : hors du texte client, sauf si la question les demande. Les noms complets d’aéroport restent dicibles. */
 export function forbiddenClientPlaces(dossier: ConciergeDossier) {
   const found = new Set<string>();
   const add = (value: string) => {
@@ -1267,8 +1273,6 @@ export function forbiddenClientPlaces(dossier: ConciergeDossier) {
     for (const item of stay.items) {
       add(item.fromCode);
       add(item.toCode);
-      add(airportSpokenName(item.fromCode));
-      add(airportSpokenName(item.toCode));
     }
   }
   return [...found];

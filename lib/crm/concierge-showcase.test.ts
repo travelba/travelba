@@ -322,7 +322,8 @@ test("vingt-cinq questions du carnet, passées et à venir", () => {
   }
   assert.match(UNKNOWN_NUMBER_REPLY, /conseiller/);
   assert.equal(signatures(UNKNOWN_NUMBER_REPLY), 1);
-  assert.equal(replyMentionsForbiddenPlace("départ de Paris Charles de Gaulle", file), true);
+  assert.equal(replyMentionsForbiddenPlace("départ de CDG", file), true);
+  assert.equal(replyMentionsForbiddenPlace("départ de Paris Charles de Gaulle", file), false);
   assert.equal(replyMentionsForbiddenPlace("Paris → Marrakech", file), false);
   assert.equal(replyMentionsForbiddenPlace("à Marrakech", file), false);
   assert.equal(

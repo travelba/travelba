@@ -229,6 +229,8 @@ function pushOffer(
     roomArea?: string;
     roomBed?: string;
     roomOutlook?: string;
+    roomDescription?: string;
+    roomAmenities?: string[];
     sessionId?: string | null;
     rateIndex?: string | null;
     cancellationDeadline?: string | null;
@@ -265,6 +267,8 @@ function pushOffer(
     roomArea: input.roomArea || "",
     roomBed: input.roomBed || "",
     roomOutlook: input.roomOutlook || "",
+    roomDescription: input.roomDescription || "",
+    roomAmenities: input.roomAmenities || [],
     sessionId: input.sessionId || null,
     rateIndex: input.rateIndex || null,
     cancellationDeadline: input.cancellationDeadline || null,
@@ -306,9 +310,16 @@ export function offersFromLeAvailability(payload: unknown, cityHint = ""): Hotel
       const room = record(roomRow);
       if (!room) continue;
       const roomName = text(room.name) || null;
+      const roomDescription = text(room.description) || text(room.long_description) || text(room.room_description);
+      const roomAmenities = [
+        ...stringList(room.amenities),
+        ...stringList(room.features),
+        ...stringList(room.highlights),
+        ...stringList(room.facilities),
+      ];
       const spec = roomFacts({
         name: roomName || "",
-        description: text(room.description),
+        description: roomDescription,
         size: sizeOf(room),
         bed: field(room, ["bed_type", "bedding", "bedroom", "bed"]),
         view: field(room, ["view", "view_from_room", "room_view"]),
@@ -349,6 +360,8 @@ export function offersFromLeAvailability(payload: unknown, cityHint = ""): Hotel
           roomArea: spec.area,
           roomBed: spec.bed,
           roomOutlook: spec.outlook,
+          roomDescription,
+          roomAmenities,
         });
         emitted = true;
       }

@@ -84,6 +84,7 @@ export type WhatsappMessageInsert = {
   tools?: string[] | null;
   author_staff_id?: string | null;
   media_path?: string | null;
+  media_url?: string | null;
   /** Texte entendu. Null si la transcription a échoué. */
   transcript?: string | null;
 };
@@ -281,6 +282,39 @@ export async function downloadTwilioMedia(input: {
   const bytes = new Uint8Array(await response.arrayBuffer());
   if (!bytes.byteLength || bytes.byteLength > 8_000_000) return null;
   return { bytes, contentType };
+}
+
+const phoneTurns = new Map<string, Promise<void>>();
+
+/** Un fil répond à un message à la fois. Le suivant relit l’historique avant de générer. */
+export async function acquirePhoneTurn(phone: string) {
+  const previous = phoneTurns.get(phone) || Promise.resolve();
+  let release = () => {};
+  const current = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  phoneTurns.set(
+    phone,
+    previous.then(() => current)
+  );
+  await previous;
+  return () => {
+    release();
+    if (phoneTurns.get(phone) === current) phoneTurns.delete(phone);
+  };
+}
+
+export function replyRepeatsPrevious(reply: string, previous: string) {
+  const clean = (value: string) =>
+    value
+      .replace(/\n+Le Concierge(?:\s*-\s*Travel BA)?\.?\s*$/i, "")
+      .replace(/\s+/g, " ")
+      .trim()
+      .toLowerCase();
+  const next = clean(reply);
+  const last = clean(previous);
+  if (!next || !last) return false;
+  return next === last;
 }
 
 /** Le dernier message du paquet répond, avec le texte des précédents. */
@@ -651,6 +685,8 @@ export async function receiveWhatsappWebhook(input: {
   }
 
   let said = journal;
+  const releaseTurn = customer ? await acquirePhoneTurn(e164) : () => {};
+  try {
   if (customer && input.store.recentThread) {
     const wait = input.burstWaitMs || 0;
     if (wait > 0) await new Promise((resolve) => setTimeout(resolve, wait));
@@ -680,6 +716,7 @@ export async function receiveWhatsappWebhook(input: {
   let turnMessages: string[] | null = null;
   let mediaUrl: string | null = null;
   let mediaUrls: string[] = [];
+  let photoCaptions: string[] = [];
   const lang = messageLanguage(clientText);
   const allowed = input.allow ? await input.allow(e164) : true;
   const canWrite = Boolean((input.store.loadParty && input.store.commitClientWrite) || input.store.performSpace);
@@ -806,6 +843,7 @@ export async function receiveWhatsappWebhook(input: {
       } else if (!turn.access) {
         mediaUrl = turn.cover;
         mediaUrls = (turn.mediaUrls || []).filter(Boolean).slice(0, 4);
+        photoCaptions = turn.photoCaptions || [];
         if (hadPiece) reply = prefixSigned(reply, pieceSavedLine(replyLang));
         if (phase.brief) await input.store.saveBrief?.(phase.brief, customer.id);
         if (phase.proposal) {
@@ -910,6 +948,8 @@ export async function receiveWhatsappWebhook(input: {
     bubbles = [withConciergeSignature(joined)];
   } else if (bubbles.length === 1) {
     bubbles = [withConciergeSignature(formatWhatsappText(bubbles[0]))];
+  } else if (reply.trim()) {
+    bubbles = [withConciergeSignature(formatWhatsappText(reply))];
   }
   const declined = declinesAgencyOffer(answered, prior);
   if (declined) {
@@ -924,6 +964,11 @@ export async function receiveWhatsappWebhook(input: {
       ];
     }
   }
+  const previousAnswer = [...prior].reverse().find((row) => row.direction === "outbound")?.body || "";
+  if (previousAnswer && bubbles.length === 1 && replyRepeatsPrevious(bubbles[0], previousAnswer)) {
+    bubbles = [];
+  }
+  bubbles = bubbles.map((line) => formatWhatsappText(line)).filter((line) => line.trim());
   if (!declined && bubbles.some((line) => replyClaimsAgencyHandoff(line)) && !handoff) handoff = "question";
   if (!declined && bubbles.some((line) => replyClaimsEmptyPromise(line)) && !(tools && tools.length) && !handoff) {
     handoff = "question";
@@ -965,14 +1010,12 @@ export async function receiveWhatsappWebhook(input: {
   const delayMs = input.bubbleDelayMs ?? CONCIERGE_BUBBLE_DELAY_MS;
   for (let index = 0; index < bubbles.length; index += 1) {
     if (index > 0 && delayMs > 0) await new Promise((resolve) => setTimeout(resolve, delayMs));
-    let sent = await input.send({
+    const attached = index === 0 ? mediaUrl : null;
+    const sent = await input.send({
       to,
       body: bubbles[index],
-      mediaUrl: index === 0 ? mediaUrl : null,
+      mediaUrl: attached,
     });
-    if (index === 0 && !sent.ok && mediaUrl) {
-      sent = await input.send({ to, body: bubbles[index], mediaUrl: null });
-    }
     await input.store.insertMessage({
       customer_id: customer?.id || null,
       booking_id: bookingId,
@@ -984,29 +1027,38 @@ export async function receiveWhatsappWebhook(input: {
       error: sent.ok ? null : sent.detail || "rejected",
       phone: e164,
       tools: index === 0 ? tools : null,
+      media_url: sent.ok ? attached : null,
     });
   }
   const extraPhotos = livePhotos.filter((url) => url !== mediaUrl).slice(0, 3);
   for (const url of extraPhotos) {
     if (delayMs > 0) await new Promise((resolve) => setTimeout(resolve, delayMs));
-    const caption = lang === "en" ? "Photo of the hotel." : "Photo de l’hôtel.";
-    let photoSent = await input.send({ to, body: caption, mediaUrl: url });
-    if (!photoSent.ok) photoSent = await input.send({ to, body: caption, mediaUrl: null });
+    const captionIndex = mediaUrls.indexOf(url);
+    const caption =
+      photoCaptions[captionIndex] ||
+      photoCaptions[extraPhotos.indexOf(url) + (mediaUrl ? 1 : 0)] ||
+      (lang === "en" ? "Hotel photo." : "Photo de l’hôtel.");
+    const photoSent = await input.send({ to, body: caption, mediaUrl: url });
+    if (!photoSent.ok) continue;
     await input.store.insertMessage({
       customer_id: customer?.id || null,
       booking_id: bookingId,
       direction: "outbound",
       template_key: "chat",
       body: caption,
-      twilio_sid: photoSent.ok ? photoSent.sid || null : null,
-      status: photoSent.ok ? "sent" : "failed",
-      error: photoSent.ok ? null : photoSent.detail || "rejected",
+      twilio_sid: photoSent.sid || null,
+      status: "sent",
+      error: null,
       phone: e164,
       tools: null,
+      media_url: url,
     });
   }
   await emitShadow(answered || journal);
   return done(200);
+  } finally {
+    releaseTurn();
+  }
 }
 
 /** Téléphone, e-mail, naissance, préférence, demande ou pièce : le concierge écrit, il ne passe pas la main. */
@@ -1446,7 +1498,7 @@ export function createWhatsappSupabaseStore(admin: SupabaseClient): WhatsappStor
     async loadDossier(customerId) {
       const { data: holder, error: holderError } = await admin
         .from("crm_customers")
-        .select("id, company_role, billing_parent_id, first_name, last_name, usage_name, language, flying_blue, loyalty, company_name")
+        .select("id, company_role, billing_parent_id, first_name, last_name, usage_name, language, flying_blue, loyalty, company_name, city")
         .eq("id", customerId)
         .maybeSingle();
       if (holderError) throw holderError;
@@ -1573,6 +1625,7 @@ export function createWhatsappSupabaseStore(admin: SupabaseClient): WhatsappStor
         authorizations,
         preferences: filledLoyaltyLabels(loyaltyFromCustomer(holder || {})),
         language: holder && "language" in holder ? String(holder.language || "") : null,
+        homeCity: holder && "city" in holder ? String(holder.city || "") : null,
         company:
           (companies.error ? "" : String((companies.data || [])[0]?.company_name || "")) ||
           (holder && "company_name" in holder ? String(holder.company_name || "") : "") ||
@@ -1604,11 +1657,16 @@ export function createWhatsappSupabaseStore(admin: SupabaseClient): WhatsappStor
         tools: row.tools ?? null,
         author_staff_id: row.author_staff_id ?? null,
         media_path: row.media_path ?? null,
+        media_url: row.media_url ?? null,
       };
       const withTranscript = row.transcript ? { ...base, ...extra, transcript: row.transcript } : { ...base, ...extra };
       let attempt = await admin.from("crm_whatsapp_messages").insert(withTranscript).select("id").single();
       if (attempt.error && row.transcript && schemaMissesColumn(attempt.error, "transcript")) {
         attempt = await admin.from("crm_whatsapp_messages").insert({ ...base, ...extra }).select("id").single();
+      }
+      if (attempt.error && schemaMissesColumn(attempt.error, "media_url")) {
+        const { media_url: _mediaUrl, ...withoutUrl } = extra;
+        attempt = await admin.from("crm_whatsapp_messages").insert({ ...base, ...withoutUrl }).select("id").single();
       }
       if (attempt.error && /column|schema cache/i.test(attempt.error.message || "")) {
         attempt = await admin.from("crm_whatsapp_messages").insert(base).select("id").single();
