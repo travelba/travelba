@@ -326,6 +326,7 @@ Concierge :
 Chambre Classique
 Du 28 au 29 mars 2027
 305 €
+Pour la nuit déjà réservée du 29 au 30 mars 2027, vous avez une Chambre Classique.
 Inclus avec Travel BA : petit-déjeuner quotidien pour deux personnes.
 Annulation gratuite.
 

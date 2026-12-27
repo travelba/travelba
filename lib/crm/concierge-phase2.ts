@@ -201,8 +201,18 @@ async function applyHotelBook(input: {
   lang: "fr" | "en";
   firstName: string;
   history: ConciergeHistoryTurn[];
+  dossier: ConciergeDossier;
 }): Promise<{ turn: ConciergeTurn; brief: TripBrief | null } | null> {
   const hotels = input.brief?.hotelPick || [];
+  if (asksBookedHotelFact(input.message)) return null;
+  const booked = bookedHotelNote(
+    input.dossier,
+    hotels[0]?.hotelName || input.brief?.hotelChosen?.hotelName || "",
+    hotels[0]?.city || input.brief?.destination || "",
+    input.brief?.start || "",
+    input.brief?.end || "",
+    input.lang
+  );
   const plan = planHotelBookTurn({
     message: input.message,
     hotels,
@@ -212,6 +222,8 @@ async function applyHotelBook(input: {
     checkOut: input.brief?.end || "",
     access: input.access,
     now: input.now,
+    bookedRoom: booked.room,
+    bookedWhen: booked.when,
   });
   if (plan.kind === "pass") return null;
   const baseBrief = (patch: Partial<TripBrief>): TripBrief => ({
@@ -354,6 +366,7 @@ export async function planPhase2(input: {
     lang: lang === "en" ? "en" : "fr",
     firstName: input.dossier.firstName,
     history,
+    dossier: input.dossier,
   });
   if (booked) {
     return {
@@ -470,6 +483,7 @@ export async function planPhase2(input: {
             lang: lang === "en" ? "en" : "fr",
             firstName: input.dossier.firstName,
             history,
+            dossier: input.dossier,
           });
           if (afterSearch) {
             turn = afterSearch.turn;
