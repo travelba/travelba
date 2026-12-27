@@ -59,6 +59,7 @@ import {
   type HotelBookAccess,
   type HotelBookPending,
 } from "@/lib/crm/concierge-hotel-book";
+import { hotelRoomInteractive, planHotelBookInteractive } from "@/lib/crm/concierge-whatsapp-interactive";
 import { formatMoney } from "@/lib/crm/money";
 import type { HotelBookRunResult } from "@/lib/crm/concierge-hotel-book-run";
 
@@ -200,7 +201,17 @@ function attachHotelCatalog(input: {
     bookedRoom: booked.room,
     bookedWhen: booked.when,
   });
-  if (!catalog) return input.turn;
+  if (!catalog) {
+    if (hotels.length >= 2 && hotels.length <= 10) {
+      const interactive = hotelRoomInteractive({
+        body: input.turn.text,
+        hotels,
+        lang: input.lang,
+      });
+      return interactive ? { ...input.turn, interactive } : input.turn;
+    }
+    return input.turn;
+  }
   const passive = asksHotelCatalogRedo(input.message) || isPassiveHotelFormatReply(input.turn.text);
   return {
     ...input.turn,
@@ -368,7 +379,11 @@ async function applyHotelBook(input: {
     hotelBook: input.brief?.hotelBook,
     ...patch,
   });
-  const signed = (text: string, handoff: ConciergeTurn["handoff"] = null): ConciergeTurn => {
+  const signed = (
+    text: string,
+    handoff: ConciergeTurn["handoff"] = null,
+    interactive: ConciergeTurn["interactive"] = null
+  ): ConciergeTurn => {
     const packed = packBubbles({
       text,
       opening: conciergeOpening(input.history, input.now),
@@ -386,17 +401,38 @@ async function applyHotelBook(input: {
       optOut: false,
       access: false,
       tools: ["reserver_hotel"],
+      interactive,
     };
   };
   if (plan.kind === "refuse-card" || plan.kind === "need-room" || plan.kind === "ask-pay") {
+    const interactive =
+      plan.kind === "need-room" || plan.kind === "ask-pay"
+        ? planHotelBookInteractive({
+            kind: plan.kind,
+            reply: plan.reply,
+            pending: plan.kind === "ask-pay" ? plan.pending : input.brief?.hotelBook,
+            hotels,
+            lang: input.lang === "en" ? "en" : "fr",
+          })
+        : null;
     return {
-      turn: signed(plan.reply),
+      turn: signed(plan.reply, null, interactive),
       brief: plan.kind === "ask-pay" ? baseBrief({ hotelBook: plan.pending, hotelPick: hotels.length ? hotels : input.brief?.hotelPick }) : input.brief,
     };
   }
   if (plan.kind === "price-changed") {
     return {
-      turn: signed(plan.reply),
+      turn: signed(
+        plan.reply,
+        null,
+        planHotelBookInteractive({
+          kind: "price-changed",
+          reply: plan.reply,
+          pending: plan.pending,
+          hotels,
+          lang: input.lang === "en" ? "en" : "fr",
+        })
+      ),
       brief: baseBrief({ hotelBook: plan.pending, hotelPick: hotels.length ? hotels : input.brief?.hotelPick }),
     };
   }
@@ -405,7 +441,17 @@ async function applyHotelBook(input: {
   }
   if (plan.kind === "recap") {
     return {
-      turn: signed(plan.reply),
+      turn: signed(
+        plan.reply,
+        null,
+        planHotelBookInteractive({
+          kind: "recap",
+          reply: plan.reply,
+          pending: plan.pending,
+          hotels,
+          lang: input.lang === "en" ? "en" : "fr",
+        })
+      ),
       brief: baseBrief({ hotelChosen: plan.chosen, hotelBook: plan.pending }),
     };
   }
