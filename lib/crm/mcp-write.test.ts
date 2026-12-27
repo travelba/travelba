@@ -48,6 +48,9 @@ test("pliant reconcile names the movement and the reservation", () => {
   assert.deepEqual(preparePliantReconcile({ mouvement_id: WIRE, dossier_id: BOOKING }), {
     mouvementId: WIRE,
     dossierId: BOOKING,
+    mode: "",
+    carteId: null,
+    confirmDuplicate: false,
   });
   assert.throws(() => preparePliantReconcile({ mouvement_id: WIRE }), /Dossier invalide/);
   assert.throws(() => preparePliantReconcile({ dossier_id: BOOKING, mouvement_id: "la dépense" }), /Dépense invalide/);

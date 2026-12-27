@@ -1,6 +1,6 @@
 import { pliantExpenseTitle, pliantExpenseTransactionId } from "./pliant-booking";
 import { EXPENSE_QUANTITY_KEY, EXPENSE_UNIT_PRICE_KEY } from "./expense-pricing";
-import { EXPENSE_AWAITING_KEY, expenseAwaitsValidation } from "./expense-validation";
+import { EXPENSE_AWAITING_KEY, expenseAwaitsValidation, expenseCountsForClient } from "./expense-validation";
 import type { TripCostDraft } from "./trip-costs";
 import { isActiveItem, isLedgerExpenseKind } from "./types";
 
@@ -144,7 +144,7 @@ export type PliantCostLink = {
 };
 
 export type PliantCardRef = {
-  id: string;
+  id?: string;
   kind?: string | null;
   lifecycle?: string | null;
 };
@@ -184,6 +184,161 @@ export function pliantExpenseCoveredByTripCard(
   const transactionId = pliantExpenseTransactionId(item.details);
   if (!transactionId) return false;
   return pliantDebitCoversTripCard(transactionId, costs, items);
+}
+
+const SALE_AMOUNT_TOLERANCE = 0.1;
+
+export type PliantSaleCard = PliantCardRef & {
+  title?: string | null;
+  supplier?: string | null;
+  amount?: number | string | null;
+  include_in_ledger?: boolean | null;
+  details?: unknown;
+};
+
+function fold(value: string | null | undefined) {
+  return String(value || "")
+    .normalize("NFD")
+    .replace(/\p{M}/gu, "")
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, " ")
+    .trim();
+}
+
+function moneyAmount(value: unknown): number | null {
+  if (typeof value === "number") return Number.isFinite(value) ? Math.round(value * 100) / 100 : null;
+  if (typeof value === "string" && value.trim()) {
+    const parsed = Number(value.replace(",", "."));
+    return Number.isFinite(parsed) ? Math.round(parsed * 100) / 100 : null;
+  }
+  return null;
+}
+
+function amountsNear(left: number, right: number) {
+  const scale = Math.max(Math.abs(left), Math.abs(right), 0.01);
+  return Math.abs(left - right) / scale <= SALE_AMOUNT_TOLERANCE;
+}
+
+function cardHaystack(card: PliantSaleCard) {
+  const details = card.details && typeof card.details === "object" && !Array.isArray(card.details) ? (card.details as Record<string, unknown>) : {};
+  const hotel = typeof details.hotel_name === "string" ? details.hotel_name : "";
+  return fold(`${card.title || ""} ${card.supplier || ""} ${hotel}`);
+}
+
+function merchantHitsCard(merchant: string | null | undefined, card: PliantSaleCard) {
+  const hay = cardHaystack(card);
+  const needle = fold(merchant);
+  if (!hay || !needle) return false;
+  if (hay.includes(needle) || needle.includes(hay)) return true;
+  const tokens = needle.split(" ").filter((token) => token.length >= 4);
+  return tokens.some((token) => hay.includes(token));
+}
+
+function kindGuess(merchant: string | null | undefined) {
+  const text = fold(merchant);
+  if (!text) return null;
+  if (/\b(sncf|tgv|lyria|ouigo|trainline|eurostar)\b/.test(text)) return "rail";
+  if (/\b(air|airline|airlines|vueling|transavia|easyjet|ryanair|emirates)\b/.test(text) || /france$/.test(text)) return "flight";
+  return null;
+}
+
+/**
+ * Cartes prestation déjà vendues dont le montant est proche (±10 %)
+ * ou dont le fournisseur / le type correspond au commerçant Pliant.
+ */
+export function matchingTripCardsForPliantSpend(
+  spend: { amount?: number | null; supplier?: string | null },
+  items: readonly PliantSaleCard[]
+) {
+  const amount = moneyAmount(spend.amount);
+  const merchant = spend.supplier || null;
+  const guess = kindGuess(merchant);
+  return items.filter((card) => {
+    if (!isActiveItem(card) || isLedgerExpenseKind(card.kind) || !card.kind || card.kind === "fee") return false;
+    const cardAmount = moneyAmount(card.amount);
+    const near = amount != null && cardAmount != null && cardAmount > 0 && amountsNear(amount, cardAmount);
+    const named = merchantHitsCard(merchant, card) || (guess != null && card.kind === guess);
+    return near || named;
+  });
+}
+
+/** Cartes dont le montant vendu est proche du débit : assez pour soupçonner un doublon de vente. */
+export function tripCardsNearPliantAmount(
+  spend: { amount?: number | null; supplier?: string | null },
+  items: readonly PliantSaleCard[]
+) {
+  const amount = moneyAmount(spend.amount);
+  if (amount == null || amount <= 0) return [];
+  return matchingTripCardsForPliantSpend(spend, items).filter((card) => {
+    const cardAmount = moneyAmount(card.amount);
+    return cardAmount != null && cardAmount > 0 && amountsNear(amount, cardAmount);
+  });
+}
+
+/**
+ * Dépense Pliant qui doublerait une vente déjà là :
+ * le coût pointe une autre carte prestation, ou la ligne automatique non retouchée
+ * reprend le montant d’une carte déjà vendue.
+ */
+export function pliantExpenseDuplicatesSale(
+  item: {
+    id?: string;
+    kind?: string | null;
+    lifecycle?: string | null;
+    details?: unknown;
+    amount?: number | string | null;
+    title?: string | null;
+  },
+  items: readonly PliantSaleCard[],
+  costs: readonly PliantCostLink[] = []
+) {
+  if (!isActiveItem(item) || !isLedgerExpenseKind(item.kind)) return false;
+  const transactionId = pliantExpenseTransactionId(item.details);
+  if (!transactionId) return false;
+  if (pliantDebitCoversTripCard(transactionId, costs, items)) return true;
+  const origin = pliantExpenseOrigin(item.details, moneyAmount(item.amount));
+  if (origin?.edited) return false;
+  const merchant =
+    origin?.merchant ||
+    (typeof item.title === "string" ? item.title : null);
+  return tripCardsNearPliantAmount({ amount: moneyAmount(item.amount), supplier: merchant }, items).length > 0;
+}
+
+/** Unique carte vendue à rattacher pour réparer un doublon. Plusieurs cartes : on ne choisit pas. */
+export function uniqueSoldTripCardForPliantExpense(
+  item: {
+    amount?: number | string | null;
+    title?: string | null;
+    details?: unknown;
+  },
+  items: readonly PliantSaleCard[]
+) {
+  const origin = pliantExpenseOrigin(item.details, moneyAmount(item.amount));
+  const matches = tripCardsNearPliantAmount(
+    { amount: moneyAmount(item.amount), supplier: origin?.merchant || item.title || null },
+    items
+  );
+  const sold = matches.filter((card) => card.include_in_ledger !== false && (moneyAmount(card.amount) || 0) > 0);
+  const pool = sold.length ? sold : matches;
+  return pool.length === 1 ? pool[0] : null;
+}
+
+/** Dépense vendue au client : validée, et pas un doublon d’une carte prestation déjà là. */
+export function expenseSoldToClient(
+  item: {
+    id?: string;
+    kind?: string | null;
+    lifecycle?: string | null;
+    details?: unknown;
+    amount?: number | string | null;
+    title?: string | null;
+  },
+  items: readonly PliantSaleCard[] = [],
+  costs: readonly PliantCostLink[] = []
+) {
+  if (!expenseCountsForClient(item)) return false;
+  if (items.length && pliantExpenseDuplicatesSale(item, items, costs)) return false;
+  return true;
 }
 
 /** La ligne Dépense déjà créée pour cette transaction, parmi les lignes actives du dossier. */

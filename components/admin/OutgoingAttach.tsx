@@ -117,8 +117,9 @@ export function OutgoingAttach({
   const [options, setOptions] = useState<TargetOption[]>(fixedBooking ? [fixedBooking] : []);
   const [loadedFor, setLoadedFor] = useState<string | null>(fixedBooking ? "" : null);
   const [bookingId, setBookingId] = useState<string>(fixedBooking?.id || top?.bookingId || "");
-  // Dépense Pliant sans ligne proposée : par défaut une nouvelle dépense du dossier, au montant Pliant.
-  const fallbackChoice = line.source === "pliant" && line.eurAmount != null && line.eurAmount > 0 ? NEW : STAY;
+  // Pliant comme Revolut : coût sur la carte proposée, sinon le séjour. L’extra est un choix explicite.
+  const fallbackChoice = STAY;
+  const [confirmDuplicate, setConfirmDuplicate] = useState(false);
   const [pickedItem, setItemChoice] = useState<string>(top?.itemId || fallbackChoice);
   const [saleAmount, setSaleAmount] = useState<string>(line.eurAmount != null ? String(Math.abs(line.eurAmount)) : "");
   const [eurAmount, setEurAmount] = useState<string>("");
@@ -208,7 +209,6 @@ export function OutgoingAttach({
     }
     const body: Record<string, unknown> = { action: "attach", booking_id: top.bookingId };
     if (top.itemId) body.item_id = top.itemId;
-    else if (line.source === "pliant" && line.eurAmount != null) body.new_expense = { title: line.party, amount: Math.abs(line.eurAmount) };
     else body.stay = true;
     void post(body, "Rattachement impossible. Réessayez.");
   }
@@ -219,11 +219,16 @@ export function OutgoingAttach({
       return;
     }
     const body: Record<string, unknown> = { action: "attach", booking_id: bookingId };
-    if (itemChoice === NEW) body.new_expense = { title: line.party, amount: Number(saleAmount.replace(",", ".")) };
-    else if (itemChoice !== STAY) body.item_id = itemChoice;
+    if (itemChoice === NEW) {
+      body.new_expense = { title: line.party, amount: Number(saleAmount.replace(",", ".")) };
+      body.extra = true;
+      if (confirmDuplicate) body.confirm_duplicate = true;
+    } else if (itemChoice !== STAY) body.item_id = itemChoice;
     else body.stay = true;
     if (needsEur) body.eur_amount = Number(eurAmount.replace(",", "."));
-    void post(body, "Rattachement impossible. Réessayez.");
+    void post(body, "Rattachement impossible. Réessayez.").then((ok) => {
+      if (!ok && itemChoice === NEW) setConfirmDuplicate(true);
+    });
   }
 
   const sure = lineIsSure(line, fixedBooking?.id || null);
@@ -288,12 +293,12 @@ export function OutgoingAttach({
                 {item.amount != null ? ` · ${money(item.amount, "EUR")}` : ""}
               </option>
             ))}
-            <option value={STAY}>Montant du séjour</option>
-            <option value={NEW}>{line.source === "pliant" ? "Nouvelle dépense du dossier (par défaut)" : "Nouvelle dépense"}</option>
+            <option value={STAY}>Coût séjour</option>
+            <option value={NEW}>{line.source === "pliant" ? "Extra à facturer" : "Nouvelle dépense"}</option>
           </select>
           {itemChoice === NEW ? (
             <label className="block text-xs text-muted">
-              Prix vendu au client (€){line.source === "pliant" ? " · pré-rempli au montant Pliant, modifiable ensuite dans Dépenses" : ""}
+              Prix vendu au client (€){line.source === "pliant" ? " · extra à valider ensuite dans Dépenses" : ""}
               <input
                 value={saleAmount}
                 onChange={(event) => setSaleAmount(event.target.value)}
@@ -301,6 +306,11 @@ export function OutgoingAttach({
                 className="mt-1 w-full rounded-xl border border-border px-3 py-2 text-sm text-[var(--admin-navy)]"
               />
             </label>
+          ) : null}
+          {confirmDuplicate && itemChoice === NEW ? (
+            <p className="text-xs leading-5 text-[var(--admin-navy)]">
+              Une carte de ce dossier a un montant proche ou le même fournisseur. Cliquez encore Rattacher pour confirmer l’extra.
+            </p>
           ) : null}
           {needsEur ? (
             <label className="block text-xs text-muted">

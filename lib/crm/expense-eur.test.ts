@@ -219,7 +219,7 @@ test("details.devise MXN convertit encore le montant d’origine", () => {
   assert.notEqual(plan.amount, 39863.32);
 });
 
-test("une dépense sans carte de séjour entre dans Transactions", () => {
+test("une dépense sans carte de séjour peut entrer dans Transactions après validation, jamais toute seule", () => {
   assert.equal(expenseHasTripCard(fairmont, [hotel, fairmont]), false);
   assert.equal(expensePostsWithoutTripCard(fairmont, [hotel, fairmont]), true);
   const linked = {

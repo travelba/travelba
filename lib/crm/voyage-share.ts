@@ -11,7 +11,7 @@ import { readForfaitAmount, readStayPriceMode } from "@/lib/crm/card-price";
 import { applyClientStayFace, clientStayFace } from "@/lib/crm/client-stay-face";
 import { isClientInvoiceDocument, stripClientMoneyItem } from "@/lib/crm/client-price-privacy";
 import { readCommercialDiscount, type DiscountLine } from "@/lib/crm/commercial-discount";
-import { expenseCountsForClient } from "@/lib/crm/expense-validation";
+import { expenseSoldToClient } from "@/lib/crm/pliant-expense";
 import { withoutHotelRosterItems } from "@/lib/crm/hotel-contact";
 import { clientStayExpenseLines, clientStayPriceLabel, type ClientExpenseLine } from "@/lib/crm/ledger-display";
 import { toPublicBooking, type PublicBooking } from "@/lib/crm/public-booking";
@@ -316,7 +316,7 @@ export function projectVoyageLecture(input: {
     forfaitAmount: readForfaitAmount(record),
   });
   const expenses = items
-    .filter((item) => isActiveItem(item) && expenseCountsForClient(item))
+    .filter((item) => isActiveItem(item) && expenseSoldToClient(item, items))
     .map((item) => ({
       id: item.id,
       title: item.title,

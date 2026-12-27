@@ -256,16 +256,24 @@ export function BookingExpensesPanel({
   }
 
   /** Valider une dépense automatique : elle compte côté client (livre, prix, facture) dès que le séjour est Visible. */
-  async function validate(item: CrmBookingItem) {
+  async function validate(item: CrmBookingItem, confirmDuplicate = false) {
     setBusy(true);
     setError(null);
     const res = await fetch(`/api/admin/bookings/${bookingId}/items`, {
       method: "PATCH",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ id: item.id, validate: true }),
+      body: JSON.stringify({ id: item.id, validate: true, confirm_duplicate: confirmDuplicate }),
     });
     const json = await res.json().catch(() => ({}));
     setBusy(false);
+    if (res.status === 409 && !confirmDuplicate) {
+      const ok = window.confirm(
+        `${json.error || "Doublon possible avec une carte déjà vendue."} Valider quand même cet extra ?`
+      );
+      if (ok) return validate(item, true);
+      setError(json.error || "Validation annulée.");
+      return;
+    }
     if (!res.ok) {
       setError(json.error || "Validation impossible.");
       return;

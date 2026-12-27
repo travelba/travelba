@@ -266,7 +266,7 @@ export async function patchStaffBookingCard(
 ): Promise<{ item: Record<string, unknown>; ledgerWarning: string | null } | { error: string; status: number }> {
   const { data: current, error: currentError } = await supabase
     .from("crm_booking_items")
-    .select("id, kind, title, amount, start_at, details, confirmation_ref, supplier")
+    .select("id, kind, title, amount, start_at, details, confirmation_ref, supplier, lifecycle, include_in_ledger")
     .eq("id", itemId)
     .eq("booking_id", bookingId)
     .maybeSingle();
@@ -306,6 +306,27 @@ export async function patchStaffBookingCard(
   }
   if (isLedgerExpenseKind(row.kind) && typeof body.validate === "boolean") {
     const base = "details" in patch ? patch.details : row.details;
+    if (body.validate && body.confirm_duplicate !== true) {
+      const [{ data: siblings }, { data: costs }] = await Promise.all([
+        supabase.from("crm_booking_items").select("id, kind, title, supplier, amount, lifecycle, include_in_ledger, details").eq("booking_id", bookingId),
+        supabase.from("crm_trip_costs").select("source, source_id, booking_item_id").eq("booking_id", bookingId),
+      ]);
+      const { matchingTripCardsForPliantSpend, pliantExpenseDuplicatesSale } = await import("@/lib/crm/pliant-expense");
+      const cards = (siblings || []) as { id: string; kind: string | null; title: string | null; supplier: string | null; amount: number | null; lifecycle: string | null; include_in_ledger: boolean | null; details: unknown }[];
+      const links = ((costs || []) as { source?: string | null; source_id?: string | null; booking_item_id?: string | null }[]).map((cost) => ({
+        source: cost.source || "",
+        sourceId: cost.source_id || "",
+        bookingItemId: cost.booking_item_id || null,
+      }));
+      const currentExpense = {
+        ...row,
+        details: base,
+        amount: "amount" in patch ? (patch.amount as number | string | null) : row.amount,
+      };
+      if (pliantExpenseDuplicatesSale(currentExpense, cards, links) || matchingTripCardsForPliantSpend({ amount: Number(currentExpense.amount), supplier: row.title }, cards).length) {
+        return { error: "Doublon possible avec une carte déjà vendue. Confirmez s’il s’agit d’un extra distinct.", status: 409 };
+      }
+    }
     patch.details = body.validate ? validatedExpenseDetails(base) : awaitingExpenseDetails(base);
   }
   if (isLedgerExpenseKind(row.kind) && ("amount" in body || "details" in body || hasExpensePricingInput(body) || typeof body.validate === "boolean")) {

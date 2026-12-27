@@ -1,16 +1,22 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import {
+  expenseSoldToClient,
   findPliantExpenseItem,
+  matchingTripCardsForPliantSpend,
   pliantDebitCoversTripCard,
   pliantExpenseCoveredByTripCard,
   pliantExpenseDraft,
+  pliantExpenseDuplicatesSale,
   pliantExpenseOrigin,
   pliantExpenseRemovable,
   pliantExpenseSyncPatch,
+  tripCardsNearPliantAmount,
+  uniqueSoldTripCardForPliantExpense,
 } from "./pliant-expense";
+import { parsePliantReconcileMode, parsePliantUsageKind } from "./pliant-usage";
 import { accountLines, saleLines, type TripCost } from "./trip-costs";
-import { agencyFeeBaseFromItems } from "./bookings";
+import { agencyFeeBaseFromItems, itemIncludedInLedger } from "./bookings";
 import { prepareExpenseUpdate, McpWriteError } from "./mcp-write";
 
 const draft = {
@@ -227,4 +233,135 @@ test("mettre_a_jour_dossier.depense lit la ligne, la quantité, le prix unitaire
   assert.throws(() => prepareExpenseUpdate({ carte_id: "pas-un-uuid", montant: 90 }), McpWriteError);
   assert.throws(() => prepareExpenseUpdate({ carte_id: id, quantite: { n: 2 } }), McpWriteError);
   assert.throws(() => prepareExpenseUpdate(null), McpWriteError);
+});
+
+test("settle ne valide plus une dépense à valider : le grand livre attend le clic", () => {
+  const awaiting = {
+    id: "exp-af",
+    kind: "expense",
+    title: "AIR FRANCE",
+    amount: 987.68,
+    lifecycle: "active",
+    include_in_ledger: true,
+    details: { pliant_transaction_id: "tx-af", pliant_amount: 987.68, awaiting_validation: true },
+  };
+  assert.equal(itemIncludedInLedger(awaiting, false), false);
+  assert.equal(expenseSoldToClient(awaiting), false);
+});
+
+test("TB-2026-0389 : la dépense Air France validée ne double pas le vol déjà vendu", () => {
+  const outbound = {
+    id: "e5ae0fb4-892d-487a-9ff4-520c23dda0bf",
+    kind: "flight",
+    title: "Paris → Tel Aviv",
+    supplier: "Air France (Amadeus NDC)",
+    amount: 987.68,
+    lifecycle: "active",
+    include_in_ledger: true,
+  };
+  const inbound = {
+    id: "451062a4-316e-4de7-8318-48f58a91b067",
+    kind: "flight",
+    title: "Tel Aviv → Paris",
+    supplier: "Air France (Amadeus NDC)",
+    amount: 987.68,
+    lifecycle: "active",
+    include_in_ledger: false,
+  };
+  const expense = {
+    id: "bd7cef1b-c0a2-4307-86eb-e64311ac9981",
+    kind: "expense",
+    title: "AIR FRANCE",
+    amount: 987.68,
+    lifecycle: "active",
+    details: {
+      pliant_transaction_id: "a55e1534-64c5-4f52-af9b-f68d87f39e34",
+      pliant_amount: 987.68,
+      pliant_merchant: "AIR FRANCE",
+    },
+  };
+  const items = [outbound, inbound, expense];
+  const costs = [{ source: "pliant", sourceId: "a55e1534-64c5-4f52-af9b-f68d87f39e34", bookingItemId: expense.id }];
+  assert.equal(pliantExpenseDuplicatesSale(expense, items, costs), true);
+  assert.equal(expenseSoldToClient(expense, items, costs), false);
+  assert.equal(agencyFeeBaseFromItems(items), 987.68);
+  assert.equal(uniqueSoldTripCardForPliantExpense(expense, items)?.id, outbound.id);
+});
+
+test("TB-2026-0272 : le coût déjà sur le train n’autorise plus la dépense SNCF", () => {
+  const rail = {
+    id: "c0f676e4-f039-44ad-b8d8-153c487ea429",
+    kind: "rail",
+    title: "TGV Lyria 9261 Paris Gare de Lyon → Lausanne",
+    supplier: "SNCF",
+    amount: 2434,
+    lifecycle: "active",
+    include_in_ledger: true,
+  };
+  const expense = {
+    id: "3ab96243-3101-4df2-8244-08e7b4aaf87d",
+    kind: "expense",
+    title: "SNCF-VOYAGEURS",
+    amount: 2434,
+    lifecycle: "active",
+    details: {
+      pliant_transaction_id: "d3312c8b-fa7b-4264-92af-d21f954a8de0",
+      pliant_amount: 2434,
+      pliant_merchant: "SNCF-VOYAGEURS",
+    },
+  };
+  const extra = {
+    id: "193c8a44-14cc-49a4-9890-ca44c0b800d8",
+    kind: "expense",
+    title: "Extras Hôtel Royal Crans-Montana (facture 13322)",
+    amount: 1791.12,
+    lifecycle: "active",
+    details: {
+      pliant_transaction_id: "91049d20-80b9-4855-acfa-5563ee101f2c",
+      pliant_amount: 1791.12,
+      pliant_merchant: "HotelRoyal",
+    },
+  };
+  const hotel = {
+    id: "d004117d-e0ca-4b28-a370-5fadcbdb19e9",
+    kind: "hotel",
+    title: "Hôtel Royal",
+    amount: 9970.41,
+    lifecycle: "active",
+    include_in_ledger: true,
+  };
+  const items = [rail, expense, extra, hotel];
+  const costs = [
+    { source: "pliant", sourceId: "d3312c8b-fa7b-4264-92af-d21f954a8de0", bookingItemId: rail.id },
+    { source: "pliant", sourceId: "91049d20-80b9-4855-acfa-5563ee101f2c", bookingItemId: extra.id },
+  ];
+  assert.equal(pliantExpenseDuplicatesSale(expense, items, costs), true);
+  assert.equal(expenseSoldToClient(expense, items, costs), false);
+  assert.equal(expenseSoldToClient(extra, items, costs), true);
+  assert.equal(agencyFeeBaseFromItems(items), 14195.53);
+});
+
+test("un extra hôtelier distinct reste facturable ; un paiement scindé n’est pas une seconde vente", () => {
+  const hotel = { id: "h1", kind: "hotel", title: "Fairmont", amount: 4700, lifecycle: "active", include_in_ledger: true };
+  const extra = {
+    id: "e1",
+    kind: "expense",
+    title: "Extras Fairmont",
+    amount: 220,
+    lifecycle: "active",
+    details: { pliant_transaction_id: "tx-extra", pliant_amount: 220, pliant_merchant: "FAIRMONT" },
+  };
+  assert.equal(pliantExpenseDuplicatesSale(extra, [hotel, extra], [{ source: "pliant", sourceId: "tx-extra", bookingItemId: extra.id }]), false);
+  assert.equal(expenseSoldToClient(extra, [hotel, extra]), true);
+  const rail = { id: "r1", kind: "rail", title: "TGV", supplier: "SNCF", amount: 200, lifecycle: "active", include_in_ledger: true };
+  assert.equal(tripCardsNearPliantAmount({ amount: 100, supplier: "SNCF-VOYAGEURS" }, [rail]).length, 0);
+  assert.equal(matchingTripCardsForPliantSpend({ amount: 100, supplier: "SNCF-VOYAGEURS" }, [rail]).length, 1);
+});
+
+test("usage_kind et mode de rapprochement", () => {
+  assert.equal(parsePliantUsageKind(undefined), "prestation");
+  assert.equal(parsePliantUsageKind("extra"), "extra");
+  assert.equal(parsePliantReconcileMode("cout_carte"), "cout_carte");
+  assert.equal(parsePliantReconcileMode("extra"), "extra");
+  assert.equal(parsePliantReconcileMode(""), null);
 });
