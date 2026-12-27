@@ -46,6 +46,7 @@ function mentionsCurrentStay(message: string, dossier: ConciergeDossier) {
 
 function continuesBrief(message: string, brief: TripBrief) {
   if (brief.flightPick && brief.flightPick.step !== "done") return true;
+  if (brief.hotelBook?.awaitingPay || (brief.hotelPick && brief.hotelPick.length)) return true;
   if (asksNewTravelService(message)) return true;
   const dest = fold(brief.destination || "");
   if (dest && fold(message).includes(dest)) return true;

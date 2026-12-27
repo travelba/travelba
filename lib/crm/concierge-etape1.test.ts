@@ -220,6 +220,18 @@ test("la confirmation ne bégaie pas et ne s’ajoute pas à une information", (
   assert.equal(once, "Demande de transfert. Rien n’est commandé. Souhaitez-vous que je transmette cette demande à l’agence ?");
   assert.equal(ensureConfirmQuestion(once), once);
 
+  const signed = ensureConfirmQuestion(
+    "Le règlement par l’agence sur votre compte est bien demandé. L’équipe Travel BA finalise la réservation et vous adressera la confirmation.\n\nLe Concierge - Travel BA"
+  );
+  assert.equal(/Le Concierge - Travel BA\.\s*Rien n’est réservé/.test(signed), false);
+  assert.equal((signed.match(/Le Concierge - Travel BA/g) || []).length, 0);
+  const booked = ensureConfirmQuestion("Votre réservation est confirmée.\nConfirmation MPL-305.\n\nLe Concierge - Travel BA", {
+    booked: true,
+  });
+  assert.equal(/Rien n’est réservé|Souhaitez-vous que je transmette/.test(booked), false);
+  const opened = ensureConfirmQuestion("L’équipe Travel BA finalise la réservation.", { requestOpen: true });
+  assert.equal(/Souhaitez-vous que je transmette/.test(opened), false);
+
   const info = stripConfirmQuestion("Entre NLU et MEX, environ 45 km. Je confirme ?");
   assert.doesNotMatch(info, /Je confirme/);
 });

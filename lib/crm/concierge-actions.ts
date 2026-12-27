@@ -2,6 +2,7 @@ import { createHash, randomUUID } from "node:crypto";
 import { sessionWindowClosesAt } from "@/lib/crm/whatsapp-inbox";
 import { isConciergeStop } from "@/lib/crm/whatsapp-concierge";
 import { VOICE_NOTE_UNAVAILABLE } from "@/lib/crm/whatsapp-voice";
+import { stripConciergeSignature } from "@/lib/crm/whatsapp";
 
 export const ACTION_STATUSES = ["proposed", "confirmed", "cancelled", "expired", "executed"] as const;
 export type ActionStatus = (typeof ACTION_STATUSES)[number];
@@ -180,8 +181,25 @@ export function stripConfirmQuestion(text: string, options?: { keepIfPresent?: b
   return stripMechanicalConfirm(body);
 }
 
-export function ensureConfirmQuestion(text: string) {
-  let body = tidyConfirmSpacing(text);
+export function hotelBookingAlreadySettled(text: string) {
+  return /votre r[ée]servation est confirm[ée]e|confirmation\s+\S+|pour r[ée]gler par carte bancaire|lien s[ée]curis[ée]/i.test(
+    text
+  );
+}
+
+export function agencyRequestAlreadyOpen(text: string) {
+  return /(?:est bien demand[ée]|l['’]agence reprend|demande (?:est )?(?:ouverte|transmise)|l['’]équipe Travel BA (?:finalise|reprend|a bien))/i.test(
+    text
+  );
+}
+
+export function ensureConfirmQuestion(
+  text: string,
+  options?: { booked?: boolean; requestOpen?: boolean }
+) {
+  let body = stripConciergeSignature(tidyConfirmSpacing(text));
+  if (options?.booked || hotelBookingAlreadySettled(body)) return body;
+  if (options?.requestOpen) return body;
   body = body.replace(/je transmets\s+(?:cela\s+|ça\s+|ca\s+)?à l['’]agence[^.?!]*/gi, "Rien n’est envoyé");
   body = collapseConfirmStutter(body);
   if (!body) body = "Rien n’est envoyé.";

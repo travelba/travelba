@@ -115,6 +115,7 @@ test("le compte agence et la carte sont reconnus, un numéro de carte est refus�
   assert.equal(parseHotelPayChoice("sur mon compte"), "agency");
   assert.equal(parseHotelPayChoice("par l’agence"), "agency");
   assert.equal(parseHotelPayChoice("compte agence"), "agency");
+  assert.equal(parseHotelPayChoice("Agence"), "agency");
   assert.equal(parseHotelPayChoice("par carte bancaire"), "card");
   assert.equal(parseHotelPayChoice("CB"), "card");
   const pending = planHotelBookTurn({
@@ -494,4 +495,367 @@ test("un démonstratif sans citation ne reprend pas la chambre déjà choisie", 
   assert.equal(quoted.kind, "recap");
   if (quoted.kind === "recap") assert.match(quoted.reply, /Chambre Supérieure/);
   assert.equal(matchQuotedHotelRoom("*2. Chambre Supérieure — 510 €*", [ROOM, SUPERIOR])?.id, "superieure");
+});
+
+const LIVE_ROOMS: HotelStayOption[] = [
+  { ...ROOM, id: "classic", roomLabel: "Chambre Classique", total: 305, perNight: 305, photos: ["https://cdn.example/classique.jpg"] },
+  { ...ROOM, id: "superior", roomLabel: "Chambre Supérieure", total: 350, perNight: 350, photos: ["https://cdn.example/superieure.jpg"] },
+  { ...ROOM, id: "executive", roomLabel: "Chambre Exécutive", total: 405, perNight: 405, photos: ["https://cdn.example/executive.jpg"] },
+  { ...ROOM, id: "junior", roomLabel: "Suite Junior", total: 615, perNight: 615, photos: ["https://cdn.example/junior.jpg"] },
+];
+
+function benjaminDossier() {
+  return buildConciergeDossier({
+    firstName: "Benjamin",
+    bookings: [
+      {
+        id: "stay-mx",
+        reference: "TB-2026-0075",
+        title: "Mayakoba · Isla Holbox · Acapulco",
+        destination: "Nice",
+        start_date: "2026-12-15",
+        end_date: "2026-12-29",
+        currency: "EUR",
+        total_amount: 1000,
+        visible_to_client: true,
+        prices_visible: true,
+        cover_image_path: null,
+      },
+      {
+        id: "stay-mpl",
+        reference: "TB-2026-0110",
+        title: "Montpellier",
+        destination: "Montpellier",
+        start_date: "2027-03-29",
+        end_date: "2027-03-30",
+        currency: "EUR",
+        total_amount: 305,
+        visible_to_client: true,
+        prices_visible: true,
+        cover_image_path: null,
+      },
+    ],
+    items: [
+      {
+        id: "hotel-mpl",
+        booking_id: "stay-mpl",
+        kind: "hotel",
+        title: "Hôtel Richer de Belleval",
+        start_at: "2027-03-29T00:00:00+00:00",
+        end_at: "2027-03-30T00:00:00+00:00",
+        amount: 305,
+        visible_to_client: true,
+        details: {
+          city: "Montpellier",
+          room: "Chambre Classique",
+          hotel_name: "Hôtel Richer de Belleval",
+        },
+      },
+    ],
+  });
+}
+
+function signatureCount(text: string) {
+  return (text.match(/Le Concierge - Travel BA/g) || []).length;
+}
+
+test("Benjamin : Celle ci récapitule, Agence réserve vraiment", async () => {
+  const searchHotels: HotelStaySearchFn = async () => ({ ok: true, hotels: LIVE_ROOMS, source: "inject" });
+  const brief = {
+    phone: "+33601020304",
+    destination: "Montpellier",
+    start: "2027-03-28",
+    end: "2027-03-29",
+    travellers: 2,
+    budget: null,
+    wishes: null,
+    stage: "ready" as const,
+    hotelPick: LIVE_ROOMS,
+  };
+  const history = [
+    { direction: "inbound" as const, body: "Prend moi chambre eclassique le 28 mars ausssi refait une réservation", at: NOW.toISOString() },
+    { direction: "outbound" as const, body: "Quelle catégorie souhaitez-vous retenir pour la nuit supplémentaire ?", at: NOW.toISOString() },
+  ];
+  const catalog = await planPhase2({
+    phone: "+33601020304",
+    message: "Refait moi la proposition",
+    dossier: benjaminDossier(),
+    history,
+    brief,
+    now: NOW,
+    engineEnv: { CONCIERGE_ENGINE: "live" },
+    engineGenerate: async () => ({ text: "Voici les catégories." }),
+    searchHotels,
+    hotelAccess: ACCESS,
+  });
+  assert.match(catalog.turn.text, /Chambre Classique/);
+  const recap = await planPhase2({
+    phone: "+33601020304",
+    message: "Celle ci",
+    quoted: "*1. Chambre Classique — 305 €*",
+    dossier: benjaminDossier(),
+    history: [
+      ...history,
+      { direction: "inbound", body: "Refait moi la proposition", at: NOW.toISOString() },
+      { direction: "outbound", body: catalog.turn.text, at: NOW.toISOString() },
+    ],
+    brief: catalog.brief || brief,
+    now: NOW,
+    engineEnv: { CONCIERGE_ENGINE: "live" },
+    engineGenerate: async () => {
+      throw new Error("Celle ci doit récapituler sans le moteur");
+    },
+    hotelAccess: ACCESS,
+  });
+  assert.match(recap.turn.text, /Chambre Classique/);
+  assert.match(recap.turn.text, /305 €/);
+  assert.match(recap.turn.text, /Pour la nuit déjà réservée du 29 au 30 mars 2027, vous avez une Chambre Classique/);
+  assert.match(recap.turn.text, /par l’agence sur votre compte ou par carte bancaire \(CB\)/);
+  assert.equal(signatureCount(recap.turn.text), 1);
+  assert.match(recap.turn.text, /\nLe Concierge - Travel BA$/);
+  assert.equal(recap.brief?.hotelBook?.awaitingPay, true);
+  assert.match(recap.brief?.hotelBook?.roomLabel || "", /Classique/i);
+  assert.equal(recap.brief?.hotelBook?.checkIn, "2027-03-28");
+  assert.equal(recap.brief?.hotelBook?.checkOut, "2027-03-29");
+
+  let opened: { payMethod?: string; hotel?: string; room?: string; checkIn?: string; checkOut?: string } = {};
+  const booked = await planPhase2({
+    phone: "+33601020304",
+    message: "Agence",
+    dossier: benjaminDossier(),
+    history: [
+      ...history,
+      { direction: "inbound", body: "Celle ci", at: NOW.toISOString() },
+      { direction: "outbound", body: recap.turn.text, at: NOW.toISOString() },
+    ],
+    brief: recap.brief,
+    now: NOW,
+    engineEnv: { CONCIERGE_ENGINE: "live" },
+    engineGenerate: async () => {
+      throw new Error("Agence doit réserver sans le moteur");
+    },
+    hotelAccess: ACCESS,
+    bookHotel: async ({ pending, pay }) => {
+      opened = {
+        payMethod: pay,
+        hotel: pending.hotelName,
+        room: pending.roomLabel,
+        checkIn: pending.checkIn,
+        checkOut: pending.checkOut,
+      };
+      return {
+        ok: true,
+        booked: true,
+        confirmation: "MPL-305",
+        reply: "Votre réservation est confirmée.\n*Hôtel Richer de Belleval*\nChambre Classique\nDu 28 au 29 mars 2027\n305 €\nConfirmation MPL-305.",
+      };
+    },
+  });
+  assert.equal(opened.payMethod, "agency");
+  assert.match(opened.hotel || "", /Richer de Belleval/);
+  assert.match(opened.room || "", /Classique/i);
+  assert.equal(opened.checkIn, "2027-03-28");
+  assert.equal(opened.checkOut, "2027-03-29");
+  assert.match(booked.turn.text, /confirmée/);
+  assert.match(booked.turn.text, /MPL-305/);
+  assert.equal(signatureCount(booked.turn.text), 1);
+  assert.match(booked.turn.text, /\nLe Concierge - Travel BA$/);
+  assert.equal(/Rien n’est réservé|Souhaitez-vous que je transmette|équipe Travel BA finalise/i.test(booked.turn.text), false);
+  assert.equal(booked.turn.handoff, null);
+});
+
+test("Agence sans hotelBook persisté recote l’offre du récapitulatif", async () => {
+  let pay: string | null = null;
+  const recapText =
+    "*Hôtel Richer de Belleval* — Montpellier\nChambre Classique\nDu 28 au 29 mars 2027\n305 €\n\nSouhaitez-vous régler cette réservation par l’agence sur votre compte ou par carte bancaire (CB) ?\n\nLe Concierge - Travel BA";
+  const booked = await planPhase2({
+    phone: "+33601020304",
+    message: "Agence",
+    dossier: benjaminDossier(),
+    history: [{ direction: "outbound", body: recapText, at: NOW.toISOString() }],
+    brief: {
+      phone: "+33601020304",
+      destination: "Montpellier",
+      start: "2027-03-28",
+      end: "2027-03-29",
+      travellers: 2,
+      budget: null,
+      wishes: null,
+      stage: "ready",
+      hotelPick: LIVE_ROOMS,
+      hotelBook: null,
+    },
+    now: NOW,
+    engineEnv: { CONCIERGE_ENGINE: "off" },
+    hotelAccess: ACCESS,
+    bookHotel: async (input) => {
+      pay = input.pay;
+      assert.equal(input.pending.checkIn, "2027-03-28");
+      assert.equal(input.pending.checkOut, "2027-03-29");
+      assert.match(input.pending.roomLabel, /Classique/i);
+      return {
+        ok: true,
+        booked: true,
+        confirmation: "RECUP",
+        reply: "Votre réservation est confirmée.\nConfirmation RECUP.",
+      };
+    },
+  });
+  assert.equal(pay, "agency");
+  assert.match(booked.turn.text, /RECUP/);
+  assert.equal(signatureCount(booked.turn.text), 1);
+});
+
+test("Celle ci cité retient la bulle, persiste hotelBook et rappelle la nuit déjà réservée", async () => {
+  const recap = await planPhase2({
+    phone: "+33601020304",
+    message: "Celle ci",
+    quoted: "*3. Chambre Exécutive — 405 €*",
+    dossier: benjaminDossier(),
+    history: [
+      { direction: "inbound", body: "Prend moi chambre eclassique le 28 mars", at: NOW.toISOString() },
+      { direction: "outbound", body: "*1. Chambre Classique — 305 €*", at: NOW.toISOString() },
+      { direction: "outbound", body: "*3. Chambre Exécutive — 405 €*", at: NOW.toISOString() },
+    ],
+    brief: {
+      phone: "+33601020304",
+      destination: "Montpellier",
+      start: "2027-03-28",
+      end: "2027-03-29",
+      travellers: 2,
+      budget: null,
+      wishes: null,
+      stage: "ready",
+      hotelPick: LIVE_ROOMS,
+      hotelChosen: LIVE_ROOMS[0],
+    },
+    now: NOW,
+    engineEnv: { CONCIERGE_ENGINE: "live" },
+    engineGenerate: async () => {
+      throw new Error("une citation de chambre ne doit pas relancer le moteur");
+    },
+    hotelAccess: ACCESS,
+  });
+  assert.match(recap.turn.text, /Chambre Exécutive/);
+  assert.match(recap.turn.text, /405 €/);
+  assert.match(recap.turn.text, /Pour la nuit déjà réservée du 29 au 30 mars 2027, vous avez une Chambre Classique/);
+  assert.equal(recap.brief?.hotelChosen?.roomLabel || "", LIVE_ROOMS[2]?.roomLabel);
+  assert.equal(recap.brief?.hotelBook?.awaitingPay, true);
+  assert.match(recap.brief?.hotelBook?.roomLabel || "", /Exécutive|executive/i);
+  assert.equal(signatureCount(recap.turn.text), 1);
+});
+
+test("Celle ci sans citation demande la catégorie au lieu de reprendre une ancienne chambre", async () => {
+  const asked = await planPhase2({
+    phone: "+33601020304",
+    message: "Celle ci",
+    dossier: benjaminDossier(),
+    history: [{ direction: "inbound", body: "Prend moi chambre eclassique le 28 mars", at: NOW.toISOString() }],
+    brief: {
+      phone: "+33601020304",
+      destination: "Montpellier",
+      start: "2027-03-28",
+      end: "2027-03-29",
+      travellers: 2,
+      budget: null,
+      wishes: null,
+      stage: "ready",
+      hotelPick: LIVE_ROOMS,
+      hotelChosen: LIVE_ROOMS[0],
+    },
+    now: NOW,
+    engineEnv: { CONCIERGE_ENGINE: "live" },
+    engineGenerate: async () => {
+      throw new Error("Celle ci sans citation ne doit pas relancer le moteur");
+    },
+    hotelAccess: ACCESS,
+  });
+  assert.match(asked.turn.text, /quelle catégorie parmi les options proposées souhaitez-vous retenir/i);
+  assert.equal(/par l’agence sur votre compte/.test(asked.turn.text), false);
+  assert.equal(asked.brief?.hotelBook ?? null, null);
+});
+
+test("Agence relit le récapitulatif même si une autre chambre avait été citée plus tôt", async () => {
+  let room = "";
+  const recapText =
+    "*Hôtel Richer de Belleval* — Montpellier\nChambre Exécutive\nDu 28 au 29 mars 2027\n405 €\n\nSouhaitez-vous régler cette réservation par l’agence sur votre compte ou par carte bancaire (CB) ?\n\nLe Concierge - Travel BA";
+  const booked = await planPhase2({
+    phone: "+33601020304",
+    message: "Agence",
+    dossier: benjaminDossier(),
+    history: [
+      { direction: "inbound", body: "Prend moi chambre eclassique le 28 mars", at: NOW.toISOString() },
+      { direction: "outbound", body: recapText, at: NOW.toISOString() },
+    ],
+    brief: {
+      phone: "+33601020304",
+      destination: "Montpellier",
+      start: "2027-03-28",
+      end: "2027-03-29",
+      travellers: 2,
+      budget: null,
+      wishes: null,
+      stage: "ready",
+      hotelPick: LIVE_ROOMS,
+      hotelChosen: LIVE_ROOMS[0],
+      hotelBook: null,
+    },
+    now: NOW,
+    engineEnv: { CONCIERGE_ENGINE: "off" },
+    hotelAccess: ACCESS,
+    bookHotel: async (input) => {
+      room = input.pending.roomLabel;
+      assert.equal(input.pay, "agency");
+      return {
+        ok: true,
+        booked: true,
+        confirmation: "EXE-405",
+        reply: "Votre réservation est confirmée.\nConfirmation EXE-405.",
+      };
+    },
+  });
+  assert.match(room, /Exécutive|executive/i);
+  assert.match(booked.turn.text, /EXE-405/);
+});
+
+test("une erreur de réservation reste une seule réponse, sans double signature", async () => {
+  const recap = await planPhase2({
+    phone: "+33601020304",
+    message: "Réserve la Chambre Classique",
+    dossier: benjaminDossier(),
+    brief: {
+      phone: "+33601020304",
+      destination: "Montpellier",
+      start: "2027-03-28",
+      end: "2027-03-29",
+      travellers: 2,
+      budget: null,
+      wishes: null,
+      stage: "ready",
+      hotelPick: LIVE_ROOMS,
+    },
+    now: NOW,
+    hotelAccess: ACCESS,
+    engineEnv: { CONCIERGE_ENGINE: "off" },
+  });
+  const failed = await planPhase2({
+    phone: "+33601020304",
+    message: "Agence",
+    dossier: benjaminDossier(),
+    brief: recap.brief,
+    now: NOW,
+    hotelAccess: ACCESS,
+    engineEnv: { CONCIERGE_ENGINE: "off" },
+    bookHotel: async () => ({
+      ok: false,
+      booked: false,
+      confirmation: null,
+      reply: "Ce tarif n’est plus disponible. Je peux relancer la recherche, ou l’équipe Travel BA peut prendre le relais.",
+    }),
+  });
+  assert.match(failed.turn.text, /n’est plus disponible/);
+  assert.equal(/Rien n’est réservé|Souhaitez-vous que je transmette|finalise la réservation/i.test(failed.turn.text), false);
+  assert.equal(signatureCount(failed.turn.text), 1);
+  assert.equal(/Le Concierge - Travel BA\.\s*Rien n’est réservé/.test(failed.turn.text), false);
+  assert.match(failed.turn.text, /\nLe Concierge - Travel BA$/);
 });

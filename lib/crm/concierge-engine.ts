@@ -46,6 +46,7 @@ import {
   actionFromRow,
   actionToRow,
   applyConciergeTurn,
+  agencyRequestAlreadyOpen,
   ensureConfirmQuestion,
   isInformationalAsk,
   stripConfirmQuestion,
@@ -65,7 +66,13 @@ import {
   type HotelStayOption,
   type HotelStaySearchFn,
 } from "@/lib/crm/concierge-hotel-search";
-import { planHotelBookTurn } from "@/lib/crm/concierge-hotel-book";
+import {
+  lastOutboundAskedHotelPay,
+  parseHotelPayChoice,
+  planHotelBookTurn,
+  type HotelBookPending,
+} from "@/lib/crm/concierge-hotel-book";
+import { stripConciergeSignature } from "@/lib/crm/whatsapp";
 import {
   asksHotelPhotos,
   formatWhatsappText,
@@ -130,6 +137,8 @@ export type EngineResult = {
   hotels: HotelStayOption[];
   mediaUrls: string[];
   hotelStay: { checkIn: string; checkOut: string; rooms: number; adults: number } | null;
+  hotelBook: HotelBookPending | null;
+  hotelBooked: boolean;
 };
 
 export type EngineCalls = {
@@ -185,7 +194,7 @@ export type EngineCalls = {
     ages_enfants?: number[];
   }) => Promise<{ dit: string; ok: boolean; hotels: HotelStayOption[]; photos: string[] }>;
   envoyer_photos_hotel: () => { dit: string; photos: string[] };
-  reserver_hotel: (input: { chambre?: string; paiement?: string }) => { dit: string; reserved: boolean };
+  reserver_hotel: (input: { chambre?: string; paiement?: string }) => Promise<{ dit: string; reserved: boolean }>;
 };
 
 export type EngineGenerate = (input: {
@@ -221,6 +230,15 @@ export type EngineInput = {
   hotelPick?: HotelStayOption[] | null;
   hotelAccess?: import("@/lib/crm/concierge-hotel-book").HotelBookAccess | null;
   quoted?: string | null;
+  hotelStay?: { checkIn: string; checkOut: string; rooms: number; adults: number } | null;
+  hotelBook?: HotelBookPending | null;
+  hotelChosen?: HotelStayOption | null;
+  bookHotel?: (input: {
+    pending: HotelBookPending;
+    pay: "agency" | "card";
+  }) => Promise<{ ok: boolean; reply: string; booked: boolean; confirmation: string | null }>;
+  bookedRoom?: string;
+  bookedWhen?: string;
 };
 
 type Session = {
@@ -233,6 +251,9 @@ type Session = {
   hotels: HotelStayOption[];
   mediaUrls: string[];
   hotelStay: { checkIn: string; checkOut: string; rooms: number; adults: number } | null;
+  hotelBook: HotelBookPending | null;
+  hotelBooked: boolean;
+  hotelBookReply: string | null;
 };
 
 function note(session: Session, name: string, dit: string) {
@@ -531,6 +552,14 @@ function createCalls(input: EngineInput, view: ReturnType<typeof normalizeDossie
       if (!summary || /\d{6,}/.test(summary) || looksLikePan(summary)) return { accepted: false };
       if (isInformationalAsk(input.message)) return { accepted: false };
       if (!HANDOFF_KINDS.includes(kind as (typeof HANDOFF_KINDS)[number])) return { accepted: false };
+      if (
+        session.hotelBooked ||
+        session.hotelBook?.awaitingPay ||
+        parseHotelPayChoice(input.message) ||
+        lastOutboundAskedHotelPay(input.history)
+      ) {
+        return { accepted: false };
+      }
       session.handoff = kind as HandoffKind;
       session.summary = summary;
       note(session, "ouvrir_demande", `Demande ${kind} : ${summary}`);
@@ -688,21 +717,50 @@ function createCalls(input: EngineInput, view: ReturnType<typeof normalizeDossie
       note(session, "envoyer_photos_hotel", dit);
       return { dit, photos };
     },
-    reserver_hotel(query) {
+    async reserver_hotel(query) {
       const hotels = session.hotels.length ? session.hotels : input.hotelPick || [];
-      const stay = session.hotelStay;
+      const stay = session.hotelStay || input.hotelStay || null;
+      const payHint = query.paiement || input.message;
       const plan = planHotelBookTurn({
-        message: [query.chambre, query.paiement, "réserver"].filter(Boolean).join(" "),
+        message: [input.message, query.chambre, payHint].filter(Boolean).join(" "),
         hotels,
+        chosen: input.hotelChosen,
+        pending: session.hotelBook || input.hotelBook,
         checkIn: stay?.checkIn || "",
         checkOut: stay?.checkOut || "",
         access: input.hotelAccess,
         now: input.now || new Date(),
+        bookedRoom: input.bookedRoom,
+        bookedWhen: input.bookedWhen,
+        history: input.history,
+        quoted: input.quoted,
       });
+      if (plan.kind === "recap") {
+        session.hotelBook = plan.pending;
+        session.hotelBookReply = plan.reply;
+        note(session, "reserver_hotel", plan.reply);
+        return { dit: plan.reply, reserved: false };
+      }
+      if (plan.kind === "execute") {
+        if (!input.bookHotel) {
+          const dit = "Le règlement est noté. La réservation part dès que le programme peut l’exécuter.";
+          note(session, "reserver_hotel", dit);
+          return { dit, reserved: false };
+        }
+        const done = await input.bookHotel({ pending: plan.pending, pay: plan.pay });
+        session.hotelBook = done.booked || plan.pay === "card" ? null : plan.pending;
+        session.hotelBooked = done.booked;
+        session.hotelBookReply = done.reply;
+        if (done.booked) session.handoff = null;
+        note(session, "reserver_hotel", done.reply);
+        return { dit: done.reply, reserved: done.booked };
+      }
       const dit =
-        plan.kind === "recap" || plan.kind === "ask-pay" || plan.kind === "handoff" || plan.kind === "need-room" || plan.kind === "refuse-card"
+        plan.kind === "ask-pay" || plan.kind === "handoff" || plan.kind === "need-room" || plan.kind === "refuse-card"
           ? plan.reply
           : "Le règlement doit être confirmé avant toute réservation. Aucune chambre n’est réservée.";
+      if (plan.kind === "ask-pay") session.hotelBook = plan.pending;
+      session.hotelBookReply = dit;
       note(session, "reserver_hotel", dit);
       return { dit, reserved: false };
     },
@@ -1156,6 +1214,8 @@ function skippedResult(kind: string, started: number): EngineResult {
     hotels: [],
     mediaUrls: [],
     hotelStay: null,
+    hotelBook: null,
+    hotelBooked: false,
   };
 }
 
@@ -1183,7 +1243,10 @@ export async function runConciergeEngine(input: EngineInput): Promise<EngineResu
     actions: [],
     hotels: input.hotelPick || [],
     mediaUrls: hotelPhotosFromOptions(input.hotelPick || [], 4),
-    hotelStay: null,
+    hotelStay: input.hotelStay || null,
+    hotelBook: input.hotelBook || null,
+    hotelBooked: false,
+    hotelBookReply: null,
   };
   const calls = createCalls({ ...input, now }, view, web, session);
   const inferredFlight = inferFlightAsk({
@@ -1237,23 +1300,41 @@ export async function runConciergeEngine(input: EngineInput): Promise<EngineResu
   const filtered = filterEngineReply({ text: drafted, dossier: input.dossier, history, corpus });
   const informational = isInformationalAsk(input.message);
   if (informational) session.handoff = null;
-  if (isShortAck(input.message) && lastOutboundAskedConfirm(history) && !session.handoff) {
+  const hotelPayTurn = Boolean(parseHotelPayChoice(input.message) && lastOutboundAskedHotelPay(history));
+  if (session.hotelBooked || session.called.includes("reserver_hotel") || hotelPayTurn) {
+    session.handoff = session.hotelBooked ? null : session.handoff;
+    if (session.hotelBooked || hotelPayTurn) session.handoff = null;
+  }
+  if (
+    isShortAck(input.message) &&
+    lastOutboundAskedConfirm(history) &&
+    !lastOutboundAskedHotelPay(history) &&
+    !session.handoff
+  ) {
     session.handoff = "question";
     session.summary = session.summary || "Accord du client pour transmettre la demande.";
   }
   if (asksHotelPhotos(input.message) && !session.mediaUrls.length) {
     session.mediaUrls = hotelPhotosFromOptions(session.hotels.length ? session.hotels : input.hotelPick || [], 4);
   }
+  const draftedClean = stripConciergeSignature(filtered.text);
   let reply = informational
-    ? stripConfirmQuestion(filtered.text)
-    : session.handoff
-      ? ensureConfirmQuestion(filtered.text)
-      : stripConfirmQuestion(filtered.text, { keepIfPresent: true });
-  const acknowledged = isShortAck(input.message) && lastOutboundAskedConfirm(history);
-  if (acknowledged) {
+    ? stripConfirmQuestion(draftedClean)
+    : session.hotelBooked || session.called.includes("reserver_hotel") || hotelPayTurn
+      ? session.hotelBookReply || stripConfirmQuestion(draftedClean, { keepIfPresent: true })
+      : session.handoff
+        ? ensureConfirmQuestion(draftedClean, {
+            booked: session.hotelBooked,
+            requestOpen: agencyRequestAlreadyOpen(draftedClean),
+          })
+        : stripConfirmQuestion(draftedClean, { keepIfPresent: true });
+  const acknowledged =
+    isShortAck(input.message) && lastOutboundAskedConfirm(history) && !lastOutboundAskedHotelPay(history);
+  if (acknowledged && !session.hotelBooked) {
     reply = "C’est noté. L’agence reprend cette demande. Rien n’est réservé.";
   }
-  reply = formatWhatsappText(reply);
+  if (session.hotelBooked && session.hotelBookReply) reply = session.hotelBookReply;
+  reply = formatWhatsappText(stripConciergeSignature(reply));
   const webProvider = webProviderLogName(web.name);
   if (!input.generate) {
     console.info(
@@ -1287,6 +1368,8 @@ export async function runConciergeEngine(input: EngineInput): Promise<EngineResu
     hotels: session.called.includes("recherche_hotels") ? session.hotels : [],
     mediaUrls: asksHotelPhotos(input.message) || session.called.includes("envoyer_photos_hotel") ? session.mediaUrls.slice(0, 4) : [],
     hotelStay: session.hotelStay,
+    hotelBook: session.hotelBook,
+    hotelBooked: session.hotelBooked,
   };
 }
 
