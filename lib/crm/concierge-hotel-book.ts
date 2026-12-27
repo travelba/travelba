@@ -104,15 +104,10 @@ export function hotelFromHistory(
   const rows = history || [];
   for (let i = rows.length - 1; i >= 0; i -= 1) {
     const row = rows[i];
-    if (row?.direction !== "inbound") continue;
-    const hit = matchHotelRoom(row.body || "", hotels) || matchHotelRoomChoice(row.body || "", hotels);
-    if (hit) return hit;
-  }
-  for (let i = rows.length - 1; i >= 0; i -= 1) {
-    const row = rows[i];
     if (row?.direction !== "outbound") continue;
     if (!/par l['’]agence sur votre compte|carte bancaire \(CB\)|r[ée]gler cette r[ée]servation/i.test(row.body || "")) continue;
-    const hit = matchHotelRoom(row.body || "", hotels) || matchHotelRoomChoice(row.body || "", hotels);
+    const recap = (row.body || "").replace(/Pour la nuit déjà réservée[\s\S]*?(?=\n|$)/gi, "");
+    const hit = matchQuotedHotelRoom(recap, hotels) || matchHotelRoom(recap, hotels);
     if (hit) return hit;
   }
   return null;
@@ -365,9 +360,17 @@ export function planHotelBookTurn(input: {
     };
   }
 
+  const quotedHotel = input.quoted ? matchQuotedHotelRoom(input.quoted, input.hotels) : null;
+  const demonstrative = isHotelDemonstrative(input.message);
+  if (quotedHotel && demonstrative && input.checkIn && input.checkOut && hotelBookEligible(input.access)) {
+    const methods = offeredHotelPays({ api: true, currency: quotedHotel.currency });
+    if (!methods.length) return { kind: "handoff", reply: hotelBookHandoffCopy("agency") };
+    return recapPlan(quotedHotel, input, methods);
+  }
+
   const recovered =
-    input.chosen ||
     hotelFromHistory(input.history, input.hotels) ||
+    input.chosen ||
     matchHotelRoom(input.message, input.hotels) ||
     null;
   let pendingOpen = pendingStillOpen(input.pending, input.now) ? input.pending : null;
@@ -399,8 +402,6 @@ export function planHotelBookTurn(input: {
     return { kind: "ask-pay", reply: hotelBookPayQuestion(methods), pending: pendingOpen };
   }
 
-  const quotedHotel = input.quoted ? matchQuotedHotelRoom(input.quoted, input.hotels) : null;
-  const demonstrative = isHotelDemonstrative(input.message);
   const choosing = asksHotelBook(input.message) || Boolean(demonstrative && quotedHotel);
   const numberedPick = input.hotels.length > 0 && /^(la |l'|option )?[1-4]\.?$/i.test(input.message.trim());
   if (demonstrative && !quotedHotel && uniqueHotelCategories(input.hotels).length > 1) {

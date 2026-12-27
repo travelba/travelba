@@ -706,6 +706,118 @@ test("Agence sans hotelBook persisté recote l’offre du récapitulatif", async
   assert.equal(signatureCount(booked.turn.text), 1);
 });
 
+test("Celle ci cité retient la bulle, persiste hotelBook et rappelle la nuit déjà réservée", async () => {
+  const recap = await planPhase2({
+    phone: "+33601020304",
+    message: "Celle ci",
+    quoted: "*3. Chambre Exécutive — 405 €*",
+    dossier: benjaminDossier(),
+    history: [
+      { direction: "inbound", body: "Prend moi chambre eclassique le 28 mars", at: NOW.toISOString() },
+      { direction: "outbound", body: "*1. Chambre Classique — 305 €*", at: NOW.toISOString() },
+      { direction: "outbound", body: "*3. Chambre Exécutive — 405 €*", at: NOW.toISOString() },
+    ],
+    brief: {
+      phone: "+33601020304",
+      destination: "Montpellier",
+      start: "2027-03-28",
+      end: "2027-03-29",
+      travellers: 2,
+      budget: null,
+      wishes: null,
+      stage: "ready",
+      hotelPick: LIVE_ROOMS,
+      hotelChosen: LIVE_ROOMS[0],
+    },
+    now: NOW,
+    engineEnv: { CONCIERGE_ENGINE: "live" },
+    engineGenerate: async () => {
+      throw new Error("une citation de chambre ne doit pas relancer le moteur");
+    },
+    hotelAccess: ACCESS,
+  });
+  assert.match(recap.turn.text, /Chambre Exécutive/);
+  assert.match(recap.turn.text, /405 €/);
+  assert.match(recap.turn.text, /Pour la nuit déjà réservée du 29 au 30 mars 2027, vous avez une Chambre Classique/);
+  assert.equal(recap.brief?.hotelChosen?.roomLabel || "", LIVE_ROOMS[2]?.roomLabel);
+  assert.equal(recap.brief?.hotelBook?.awaitingPay, true);
+  assert.match(recap.brief?.hotelBook?.roomLabel || "", /Exécutive|executive/i);
+  assert.equal(signatureCount(recap.turn.text), 1);
+});
+
+test("Celle ci sans citation demande la catégorie au lieu de reprendre une ancienne chambre", async () => {
+  const asked = await planPhase2({
+    phone: "+33601020304",
+    message: "Celle ci",
+    dossier: benjaminDossier(),
+    history: [{ direction: "inbound", body: "Prend moi chambre eclassique le 28 mars", at: NOW.toISOString() }],
+    brief: {
+      phone: "+33601020304",
+      destination: "Montpellier",
+      start: "2027-03-28",
+      end: "2027-03-29",
+      travellers: 2,
+      budget: null,
+      wishes: null,
+      stage: "ready",
+      hotelPick: LIVE_ROOMS,
+      hotelChosen: LIVE_ROOMS[0],
+    },
+    now: NOW,
+    engineEnv: { CONCIERGE_ENGINE: "live" },
+    engineGenerate: async () => {
+      throw new Error("Celle ci sans citation ne doit pas relancer le moteur");
+    },
+    hotelAccess: ACCESS,
+  });
+  assert.match(asked.turn.text, /quelle catégorie parmi les options proposées souhaitez-vous retenir/i);
+  assert.equal(/par l’agence sur votre compte/.test(asked.turn.text), false);
+  assert.equal(asked.brief?.hotelBook ?? null, null);
+});
+
+test("Agence relit le récapitulatif même si une autre chambre avait été citée plus tôt", async () => {
+  let room = "";
+  const recapText =
+    "*Hôtel Richer de Belleval* — Montpellier\nChambre Exécutive\nDu 28 au 29 mars 2027\n405 €\n\nSouhaitez-vous régler cette réservation par l’agence sur votre compte ou par carte bancaire (CB) ?\n\nLe Concierge - Travel BA";
+  const booked = await planPhase2({
+    phone: "+33601020304",
+    message: "Agence",
+    dossier: benjaminDossier(),
+    history: [
+      { direction: "inbound", body: "Prend moi chambre eclassique le 28 mars", at: NOW.toISOString() },
+      { direction: "outbound", body: recapText, at: NOW.toISOString() },
+    ],
+    brief: {
+      phone: "+33601020304",
+      destination: "Montpellier",
+      start: "2027-03-28",
+      end: "2027-03-29",
+      travellers: 2,
+      budget: null,
+      wishes: null,
+      stage: "ready",
+      hotelPick: LIVE_ROOMS,
+      hotelChosen: LIVE_ROOMS[0],
+      hotelBook: null,
+    },
+    now: NOW,
+    engineEnv: { CONCIERGE_ENGINE: "off" },
+    hotelAccess: ACCESS,
+    bookHotel: async (input) => {
+      room = input.pending.roomLabel;
+      assert.equal(input.pay, "agency");
+      return {
+        ok: true,
+        booked: true,
+        confirmation: "EXE-405",
+        reply: "Votre réservation est confirmée.\nConfirmation EXE-405.",
+      };
+    },
+  });
+  assert.match(room, /Exécutive|executive/i);
+  assert.match(booked.turn.text, /EXE-405/);
+});
+
 test("une erreur de réservation reste une seule réponse, sans double signature", async () => {
   const recap = await planPhase2({
     phone: "+33601020304",
