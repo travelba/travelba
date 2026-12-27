@@ -9,6 +9,8 @@ import {
   hotelBookRecap,
   parseHotelPayChoice,
   planHotelBookTurn,
+  isHotelDemonstrative,
+  matchQuotedHotelRoom,
 } from "./concierge-hotel-book";
 import { runConciergeHotelBook } from "./concierge-hotel-book-run";
 import type { HotelStayOption } from "./concierge-hotel-search";
@@ -465,4 +467,31 @@ test("un client non éligible n’appelle pas la réservation", async () => {
   assert.equal(opens, 0);
   assert.equal(result.booked, false);
   assert.match(result.reply, /équipe Travel BA/);
+});
+
+test("un démonstratif sans citation ne reprend pas la chambre déjà choisie", () => {
+  assert.equal(isHotelDemonstrative("Celle ci"), true);
+  const plan = planHotelBookTurn({
+    message: "Celle ci",
+    hotels: [ROOM, SUPERIOR],
+    chosen: ROOM,
+    checkIn: "2027-03-28",
+    checkOut: "2027-03-29",
+    access: ACCESS,
+    now: NOW,
+  });
+  assert.equal(plan.kind, "need-room");
+  const quoted = planHotelBookTurn({
+    message: "Celle ci",
+    hotels: [ROOM, SUPERIOR],
+    chosen: ROOM,
+    quoted: "*2. Chambre Supérieure — 510 €*",
+    checkIn: "2027-03-28",
+    checkOut: "2027-03-29",
+    access: ACCESS,
+    now: NOW,
+  });
+  assert.equal(quoted.kind, "recap");
+  if (quoted.kind === "recap") assert.match(quoted.reply, /Chambre Supérieure/);
+  assert.equal(matchQuotedHotelRoom("*2. Chambre Supérieure — 510 €*", [ROOM, SUPERIOR])?.id, "superieure");
 });
