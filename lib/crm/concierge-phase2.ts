@@ -11,7 +11,7 @@ import { paymentDraft, serviceDraft } from "@/lib/crm/concierge-proposals";
 import { rankKnowledge, knowledgePrompt, type KnowledgeChunk } from "@/lib/crm/concierge-knowledge";
 import { qualityMarks, type QualityMark } from "@/lib/crm/concierge-quality";
 import type { SearchMode } from "@/lib/crm/concierge-search";
-import type { HotelDirectoryEntry } from "@/lib/crm/hotel-catalog";
+import { foldHotelLabel, type HotelDirectoryEntry } from "@/lib/crm/hotel-catalog";
 import { planConciergeAgent, type AgentAction, type AgentContext } from "@/lib/crm/concierge-agent";
 import { asksHotelDesk } from "@/lib/crm/concierge-hotel-case";
 import { stayForAction } from "@/lib/crm/concierge-act";
@@ -29,7 +29,7 @@ import {
   isShortAck,
   lastOutboundAskedConfirm,
 } from "@/lib/crm/concierge-whatsapp-format";
-import { hotelPhotoCaptions, hotelPhotosFromOptions } from "@/lib/crm/concierge-hotel-search";
+import { hotelPhotoCaptions, hotelPhotosFromOptions, stayDatesSpoken } from "@/lib/crm/concierge-hotel-search";
 import {
   asksHotelCatalogRedo,
   isPassiveHotelFormatReply,
@@ -48,20 +48,71 @@ export type Phase2Result = {
   webProvider: string;
 };
 
-function bookedHotelNote(dossier: ConciergeDossier, hotelName: string) {
-  const needle = hotelName.toLocaleLowerCase("fr");
+const HOTEL_NAME_STOP = new Set(["hotel", "hotels", "the", "le", "la", "les", "de", "du", "des", "resort", "and"]);
+
+function hotelNameTokens(value: string) {
+  return foldHotelLabel(value)
+    .split(" ")
+    .filter((token) => token && !HOTEL_NAME_STOP.has(token));
+}
+
+function hotelNamesMatch(quoted: string, booked: string) {
+  const left = hotelNameTokens(quoted);
+  const right = hotelNameTokens(booked);
+  if (!left.length || !right.length) return false;
+  const [shorter, longer] = left.length <= right.length ? [left, right] : [right, left];
+  return shorter.every((token) => longer.includes(token));
+}
+
+function hotelItemName(item: ConciergeDossier["stays"][number]["items"][number]) {
+  const head = (item.lines[0] || "").split(",")[0]?.trim() || "";
+  return head;
+}
+
+function hotelItemCity(item: ConciergeDossier["stays"][number]["items"][number], stayDestination: string | null) {
+  if (item.toPlace) return item.toPlace;
+  const comma = (item.lines[0] || "").split(",")[1]?.trim() || "";
+  return comma || stayDestination || "";
+}
+
+function datesNearby(start: string | null, end: string | null, checkIn: string, checkOut: string) {
+  if (!start || !checkIn) return false;
+  const bookedStart = start;
+  const bookedEnd = end || start;
+  const quoteEnd = checkOut || checkIn;
+  if (bookedStart <= quoteEnd && checkIn <= bookedEnd) return true;
+  const day = 86_400_000;
+  const a = Date.parse(`${bookedStart}T12:00:00Z`);
+  const b = Date.parse(`${checkIn}T12:00:00Z`);
+  return Number.isFinite(a) && Number.isFinite(b) && Math.abs(a - b) <= 3 * day;
+}
+
+/** Chambre déjà réservée : tous les dossiers, uniquement l’hôtel coté (nom, ou ville + dates proches). */
+export function bookedHotelNote(
+  dossier: ConciergeDossier,
+  hotelName: string,
+  city = "",
+  checkIn = "",
+  checkOut = "",
+  lang: "fr" | "en" = "fr"
+) {
+  const quotedCity = foldHotelLabel(city);
+  let best: { room: string; when: string; score: number } | null = null;
   for (const stay of dossier.stays) {
     for (const item of stay.items) {
       if (item.kind !== "hotel" || !item.room) continue;
-      const label = `${item.label} ${item.lines.join(" ")}`.toLocaleLowerCase("fr");
-      if (needle && !label.includes(needle.split(" ")[0] || needle) && !needle.includes((item.label || "").toLocaleLowerCase("fr").slice(0, 12))) {
-        continue;
-      }
-      const when = item.date && item.endDate ? `du ${item.date} au ${item.endDate}` : "";
-      return { room: item.room, when };
+      const name = hotelItemName(item);
+      const itemCity = hotelItemCity(item, stay.destination);
+      const nameHit = hotelNamesMatch(hotelName, name);
+      const cityHit = Boolean(quotedCity) && foldHotelLabel(itemCity) === quotedCity;
+      const near = datesNearby(item.date, item.endDate, checkIn, checkOut);
+      if (!nameHit && !(cityHit && near)) continue;
+      const score = (nameHit ? 4 : 0) + (cityHit ? 2 : 0) + (near ? 1 : 0);
+      const when = item.date && item.endDate ? stayDatesSpoken(item.date, item.endDate, lang) : "";
+      if (!best || score > best.score) best = { room: item.room, when, score };
     }
   }
-  return { room: "", when: "" };
+  return best ? { room: best.room, when: best.when } : { room: "", when: "" };
 }
 
 function attachHotelCatalog(input: {
@@ -80,7 +131,14 @@ function attachHotelCatalog(input: {
       /recherche_hotels/.test((input.turn.tools || []).join(" ")) ||
       hotels.some((hotel) => input.turn.text.includes(hotel.hotelName)));
   if (!presenting) return input.turn;
-  const booked = bookedHotelNote(input.dossier, hotels[0]?.hotelName || "");
+  const booked = bookedHotelNote(
+    input.dossier,
+    hotels[0]?.hotelName || "",
+    hotels[0]?.city || input.brief?.destination || "",
+    input.brief?.start || "",
+    input.brief?.end || "",
+    input.lang
+  );
   const catalog = planHotelCatalog({
     hotels,
     destination: input.brief?.destination || hotels[0]?.city || hotels[0]?.hotelName || "",
