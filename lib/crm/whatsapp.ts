@@ -259,13 +259,20 @@ export function whatsappFailureSentence(code: string | null | undefined, detail?
 }
 
 /** Erreur à écrire sur un accusé `failed` ou `undelivered`. Null pour les autres statuts. */
-export function whatsappCallbackFailure(status: string, code?: string | null, message?: string | null) {
+export function whatsappCallbackFailure(
+  status: string,
+  code?: string | null,
+  message?: string | null,
+  channelStatusMessage?: string | null
+) {
   const normalized = status.trim().toLowerCase();
   if (normalized !== "failed" && normalized !== "undelivered") return null;
   const sentence = whatsappFailureSentence(code, message);
   const known = twilioErrorCode(code);
-  if (known && !sentence.includes(known)) return `${sentence} (${known})`.slice(0, 300);
-  return sentence;
+  const base = known && !sentence.includes(known) ? `${sentence} (${known})` : sentence;
+  const channel = redactTwilioDetail(channelStatusMessage);
+  if (channel && !base.includes(channel)) return `${base} ${channel}`.slice(0, 300);
+  return base.slice(0, 300);
 }
 
 async function deliverTwilioContent(input: {

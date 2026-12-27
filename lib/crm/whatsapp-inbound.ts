@@ -10,7 +10,12 @@ import { CONCIERGE_BUBBLE_DELAY_MS } from "../concierge/bubbles";
 import { noteWhatsappBotMessage } from "./whatsapp-bot-webhook";
 import { whatsappCallbackFailure, withConciergeSignature } from "./whatsapp";
 import { formatWhatsappText, lastOutboundAskedConfirm } from "./concierge-whatsapp-format";
-import { parseHotelChoice, sendHotelCarousel, type HotelCarouselCard } from "./concierge-hotel-carousel";
+import {
+  conciergeWhatsappCarouselEnabled,
+  parseHotelChoice,
+  sendHotelCarousel,
+  type HotelCarouselCard,
+} from "./concierge-hotel-carousel";
 import {
   accessLinkReply,
   agencyHandoffSentence,
@@ -476,7 +481,7 @@ export async function receiveWhatsappWebhook(input: {
   if (statusCallbackOnly(params)) {
     const sid = (params.MessageSid || "").trim();
     const state = (params.MessageStatus || "").trim();
-    const failure = whatsappCallbackFailure(state, params.ErrorCode, params.ErrorMessage);
+    const failure = whatsappCallbackFailure(state, params.ErrorCode, params.ErrorMessage, params.ChannelStatusMessage);
     if (sid && state) await input.store.updateStatus?.(sid, state, failure);
     return { status: 200 };
   }
@@ -1041,7 +1046,7 @@ export async function receiveWhatsappWebhook(input: {
             },
           }
         : null;
-    if (livePlan) {
+    if (livePlan && conciergeWhatsappCarouselEnabled(input.env)) {
       const carousel = await sendHotelCarousel({ to, plan: livePlan, fetchImpl: input.fetchImpl });
       if (carousel.ok) {
         await input.store.insertMessage({

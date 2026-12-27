@@ -168,10 +168,18 @@ export function planHotelCatalog(input: {
   };
 }
 
+/** WhatsApp refuse les sauts de ligne consécutifs dans certains champs du carrousel. */
+export function carouselSafeText(value: string) {
+  return value.replace(/\n{2,}/g, "\n").trim();
+}
+
 export function hotelCarouselContentCreateBody(plan: HotelCatalogPlan): HotelCarouselPayload {
   const button = clipHotelWords(plan.lang === "en" ? HOTEL_CAROUSEL_BUTTON_EN : HOTEL_CAROUSEL_BUTTON, BUTTON_MAX);
-  const signed = `${plan.intro}\n\n${CONCIERGE_CHAT_SIGNATURE}`.trim();
-  const body = signed.length <= BODY_MAX ? signed : `${clipHotelWords(plan.intro, BODY_MAX - CONCIERGE_CHAT_SIGNATURE.length - 2)}\n\n${CONCIERGE_CHAT_SIGNATURE}`;
+  const signed = carouselSafeText(`${plan.intro}\n${CONCIERGE_CHAT_SIGNATURE}`);
+  const body =
+    signed.length <= BODY_MAX
+      ? signed
+      : carouselSafeText(`${clipHotelWords(plan.intro, BODY_MAX - CONCIERGE_CHAT_SIGNATURE.length - 1)}\n${CONCIERGE_CHAT_SIGNATURE}`);
   return {
     friendly_name: `hotel_chambres_${Date.now()}`,
     language: plan.lang,
@@ -179,14 +187,19 @@ export function hotelCarouselContentCreateBody(plan: HotelCatalogPlan): HotelCar
       "twilio/carousel": {
         body,
         cards: plan.cards.map((card) => ({
-          title: card.title,
-          body: card.body,
+          title: carouselSafeText(card.title),
+          body: carouselSafeText(card.body),
           media: card.media,
           actions: [{ type: "QUICK_REPLY" as const, title: button, id: `choisir_${card.slug}` }],
         })),
       },
     },
   };
+}
+
+/** Le carrousel Meta n’est tenté que si `CONCIERGE_WHATSAPP_CAROUSEL=1`. */
+export function conciergeWhatsappCarouselEnabled(env: Record<string, string | undefined> = process.env) {
+  return (env.CONCIERGE_WHATSAPP_CAROUSEL || "").trim() === "1";
 }
 
 export function hotelCarouselPayloadIssues(payload: HotelCarouselPayload) {
@@ -327,8 +340,8 @@ export async function sendHotelCarousel(input: {
     message?: string;
   } | null;
   const accepted = twilioAcceptedSend(message);
-  void deleteContent(contentSid, auth.header, fetchImpl);
   if (!sent.ok || !accepted.ok) {
+    void deleteContent(contentSid, auth.header, fetchImpl);
     const code = message?.error_code != null ? String(message.error_code) : "";
     return { ok: false, detail: [code, message?.message, accepted.ok ? "" : accepted.detail].filter(Boolean).join(" ") };
   }
