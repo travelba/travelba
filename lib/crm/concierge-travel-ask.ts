@@ -457,7 +457,7 @@ export function asksExistingFlightFact(message: string) {
   const text = fold(message);
   if (asksNewBookingVerb(message) || asksReservationLookup(message)) return false;
   if (/\b(quel|quelle|quels|quelles|quand|heure|comment)\b/.test(text)) return true;
-  return /\b(prochain vol|mon vol|vol retour|l'escale|escale|check-?out|enregistrement|carte d'embarquement|terminal|lit bebe|lit bébé)\b/.test(
+  return /\b(prochain vol|mon vol|vol retour|l'escale|escale|check-?out|enregistrement|carte d'embarquement|terminal|lit bebe|lit bébé|plan de cabine|cabine|siege|siège|bagage|salon|lounge|distance|meteo|météo|boeing|airbus)\b/.test(
     text
   );
 }

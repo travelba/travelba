@@ -27,6 +27,7 @@ export const CONCIERGE_TOOLS: ConciergeToolSpec[] = [
   { name: "recherche_web", autonomy: "search", description: "Recherche publique, sans donnée personnelle." },
   { name: "lire_page", autonomy: "search", description: "Lecture d’une page déjà revenue dans la recherche." },
   { name: "ouvrir_demande", autonomy: "propose", description: "Ouvre une demande pour l’agence, sans envoi." },
+  { name: "renvoyer_document", autonomy: "propose", description: "Renvoie un billet ou une carte d’embarquement déjà au dossier, jamais un passeport." },
   { name: "recherche_vols", autonomy: "search", description: "Réservé à l’Étape 3 : recherche de vols, sans émission." },
   { name: "recherche_hotels", autonomy: "search", description: "Réservé à l’Étape 3 : recherche d’hôtels, sans réservation." },
   { name: "recherche_voitures", autonomy: "search", description: "Réservé à l’Étape 3 : recherche de voitures, sans réservation." },

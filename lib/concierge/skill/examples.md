@@ -173,6 +173,11 @@ Client : Pouvez-vous réserver un restaurant vendredi ?
 Concierge :
 Je transmets la demande de restaurant à l’agence. Rien n’est réservé.
 
+## Plan de cabine
+Client : Le plan de cabine de l’avion du vol Mexico Amsterdam
+Concierge :
+Votre vol KL686 Mexico → Amsterdam part à 21h50. Les sièges 9A, 9D, 9G et 9K sont en cabine avant. Je vous situe le plan.
+
 ## Voix — passeport
 Client : Où est mon passeport ?
 Concierge :

@@ -19,6 +19,7 @@ import {
   sortFlights,
   terminalSentence,
   truncateHistory,
+  orderStays,
   itinerarySentence,
   upcomingFlightSentence,
   type EngineCheckin,
@@ -47,6 +48,8 @@ import {
   isInformationalAsk,
   stripConfirmQuestion,
 } from "@/lib/crm/concierge-actions";
+import type { AgentAction } from "@/lib/crm/concierge-agent";
+import { pickResendDocuments, sensitiveResendAsked, stayForAction, type AgentDocument } from "@/lib/crm/concierge-act";
 import { looksLikePan } from "@/lib/crm/pan";
 import { usableSources, type ExternalSource } from "@/lib/crm/concierge-guard";
 import { CONCIERGE_TOOLS } from "@/lib/crm/concierge-tools";
@@ -62,7 +65,6 @@ import {
   type HistoryHit,
 } from "@/lib/crm/concierge-memory";
 import { aiGatewayConfigured, openaiApiKey } from "@/lib/crm/ingest-types";
-import { plannedWrite } from "@/lib/crm/concierge-grader";
 import {
   asksForSpaceAccess,
   buildConciergeDossier,
@@ -86,25 +88,14 @@ const ENGINE_TIMEOUT_MS = 22_000;
 const SAFE_REPLY = "Je n’ai pas cette précision dans votre dossier.";
 const HANDOFF_KINDS = ["question", "quote", "change", "formality", "complaint", "payment", "chauffeur", "urgent"] as const;
 
-const ROUTER_ACTIONS = new Set([
-  "contact",
-  "preference",
-  "piece",
-  "request",
-  "retirer_carte",
-  "enregistrer_carte",
-  "ajouter_accompagnateur",
-  "retirer_accompagnateur",
-  "modifier_fiche",
-  "retirer_piece",
-]);
-
 export type EngineTokens = { input: number; output: number };
 
 export type EngineResult = {
   reply: string;
   handoff: HandoffKind | null;
   tools: string[];
+  actions: AgentAction[];
+  bookingId: string | null;
   corpus: string;
   blocked: boolean;
   latencyMs: number;
@@ -136,6 +127,7 @@ export type EngineCalls = {
   ouvrir_demande: (resume: string, kind: string) => { accepted: boolean };
   recherche_web: (query: string) => Promise<{ dit: string; enabled: boolean; urls: string[] }>;
   lire_page: (url: string) => Promise<{ dit: string }>;
+  renvoyer_document: (kind: string) => { accepted: boolean; dit: string };
   lire_voyageur: () => { dit: string };
   lire_pieces: (sujet?: string) => { dit: string };
   lire_memoire: () => { dit: string };
@@ -163,6 +155,7 @@ export type EngineInput = {
   travelers?: EngineTraveler[];
   checkins?: EngineCheckin[];
   pieces?: ExternalSource[];
+  documents?: AgentDocument[];
   memory?: ConciergeMemoryFact[];
   searchHistory?: (input: {
     query?: string;
@@ -181,6 +174,7 @@ type Session = {
   handoff: HandoffKind | null;
   summary: string;
   hosts: Set<string>;
+  actions: AgentAction[];
 };
 
 function note(session: Session, name: string, dit: string) {
@@ -206,19 +200,29 @@ export function filterEngineReply(input: {
   if (forbiddenReply(text) || looksLikePan(text) || /[A-Z0-9<]{20,}/.test(text) || /\bn[ée]e? le\b/i.test(text)) {
     return { text: SAFE_REPLY, blocked: true };
   }
-  if (replyUsesUnknownFact(text, input.dossier, input.history, input.corpus)) {
+  if (
+    replyUsesUnknownFact(text, input.dossier, input.history, input.corpus, {
+      allowPublicUrls: true,
+    })
+  ) {
     return { text: SAFE_REPLY, blocked: true };
   }
   if (usesTutoiement(text) || soundsRobotic(text)) return { text: SAFE_REPLY, blocked: true };
-  if (replyOverCap(text)) {
+  if (replyOverCap(text) || text.length > 1600 || text.split(/\n+/).length > 16) {
     const lines = text
       .split("\n")
       .map((line) => line.trim())
       .filter(Boolean)
-      .slice(0, 8)
+      .slice(0, 16)
       .join("\n");
-    const cut = lines.length > 900 ? lines.slice(0, 897).replace(/\s+\S*$/, "") : lines;
-    if (replyUsesUnknownFact(cut, input.dossier, input.history, input.corpus)) return { text: SAFE_REPLY, blocked: true };
+    const cut = lines.length > 1600 ? lines.slice(0, 1597).replace(/\s+\S*$/, "") : lines;
+    if (
+      replyUsesUnknownFact(cut, input.dossier, input.history, input.corpus, {
+        allowPublicUrls: true,
+      })
+    ) {
+      return { text: SAFE_REPLY, blocked: true };
+    }
     return { text: cut, blocked: false };
   }
   return { text, blocked: false };
@@ -229,8 +233,6 @@ function routerOwned(message: string) {
   if (asksForSpaceAccess(message)) return "acces";
   if (looksLikePan(message)) return "garde";
   if (/\b[A-Z]{2}\d{2}[A-Z0-9]{11,30}\b/.test(message.replace(/\s+/g, ""))) return "iban";
-  const write = plannedWrite(message);
-  if (write && ROUTER_ACTIONS.has(write.action)) return "ecriture";
   return null;
 }
 
@@ -238,7 +240,7 @@ function systemPrompt() {
   return [
     "Tu es Le Concierge de Travel Business Agency. Conciergerie privée ultra-luxe : vouvoiement, ton sobre, chaleureux et proactif, conversation fluide comme un échange suivi. Un seul message. Tu ne signes pas. Tu ne dis pas « je transmets à votre conseiller » quand tu peux répondre ou chercher l’information.",
     "Tu suis le fil : l’historique récent, la mémoire permanente, le voyageur, ses accompagnants et tous ses séjours (en cours, à venir, récents). Si le client parle d’un autre séjour, d’un proche ou d’un échange ancien, tu t’appuies sur lire_voyageur, lire_memoire, lire_sejour et chercher_historique_whatsapp. Une préférence durable (vol direct, siège, hôtel, chambre, régime, allergie, habitude familiale) s’enregistre avec memoriser_preference. Jamais un numéro de carte, un passeport, un code secret ni une donnée financière interne.",
-    "Deux registres. Savoir général et conseil (géographie, distance et durée indicatives entre aéroports, villes ou hôtels, quartiers, usages, climat, restaurants, activités) : tu réponds directement, naturellement, avec des estimations présentées comme telles (« environ 45 à 50 km, soit 50 minutes à 1h15 selon la circulation »). Tu n’ouvres pas de demande et tu ne demandes pas « Je confirme ? » pour une simple question d’information. Données du dossier (numéro de vol, horaire de billet, PNR, siège, annulation, prix, solde, réservation) : zéro invention, tu vérifies avec les outils, y compris lire_pieces pour un billet, une carte d’embarquement, un voucher ou une confirmation d’hôtel.",
+    "Deux registres. Savoir général et conseil (géographie, distance et durée indicatives entre aéroports, villes ou hôtels, quartiers, usages, climat, restaurants, activités, plan de cabine, modèle d’avion, sièges) : tu réponds directement, naturellement, comme un concierge de voyage ultra-luxe, avec des estimations présentées comme telles. Tu situes les sièges déjà au dossier quand le client demande le plan de cabine. Tu n’ouvres pas de demande et tu ne demandes pas « Je confirme ? » pour une simple question d’information. Données du dossier (numéro de vol, horaire de billet, PNR, siège, annulation, prix, solde, réservation) : zéro invention, tu vérifies avec les outils, y compris lire_pieces pour un billet, une carte d’embarquement, un voucher ou une confirmation d’hôtel.",
     "Un fait d’heure de vol, de solde, d’hôtel réservé ou de formalité du dossier ne se dit que s’il sort d’un outil. Une distance ou un temps de trajet indicatif n’est pas un horaire de billet.",
     "Vols : lire_vols. Cite chaque segment à venir avec les villes (Acapulco → Mexico), le numéro, le jour et les heures. Si l’arrivée est le lendemain, dis la date d’arrivée. Un itinéraire à plusieurs vols se dit en entier, sans le couper à deux segments. Si le client demande un jour sans vol, dis-le et annonce tout de suite le prochain vol enregistré, sans ouvrir de demande à l’agence. « Aujourd’hui » et « demain » seulement avec la date absolue. Heure locale de l’aéroport de départ. N’ajoute l’heure de Paris que pour un vol au départ de France. Une anomalie (retour daté avant l’aller) se signale telle quelle, sans l’interpréter.",
     "Escale : lis les correspondances déjà calculées dans lire_vols. Donne la durée, les deux horaires, et le changement d’aéroport s’il y en a un (NLU puis MEX à Mexico). Une question de distance entre ces aéroports se répond directement, avec une estimation indicative, et tu peux proposer un transfert privé. Une faute de frappe (escal’a, Ombien, Cnest, quel h) ne change pas la question.",
@@ -250,7 +252,8 @@ function systemPrompt() {
     "Restaurant : recherche_web, deux ou trois adresses près de l’hôtel, puis propose de transmettre la réservation à l’agence. Tu ne réserves pas. Une simple idée de table n’est pas une demande à confirmer.",
     "Une règle générale (aéroport, formalité, météo) se présente comme une règle générale. L’agence confirme les visas et les horaires critiques.",
     "Une action engageante (modification, annulation, demande à un hôtel ou un fournisseur, transfert ou service payant, tarif, chambre) passe par ouvrir_demande, avec un résumé, puis une confirmation naturelle, une seule fois. Tu ne dis pas que c’est déjà transmis. Tu ne paies pas, tu n’annules pas, tu n’écris à personne. Tu n’ajoutes jamais « Je confirme ? » après avoir déjà écrit « Je confirme ».",
-    "recherche_web dès que l’info est vivante ou précise : trafic, horaires d’ouverture, météo du jour, événements, formalités, changements récents. La requête ne contient ni nom, ni téléphone, ni référence de dossier.",
+    "recherche_web dès que l’info est vivante ou précise : trafic, horaires d’ouverture, météo du jour, événements, formalités, plan de cabine, modèle d’appareil, changements récents. La requête ne contient ni nom, ni téléphone, ni référence de dossier. Un lien public utile peut être cité.",
+    "Renvoi d’un billet ou d’une carte d’embarquement déjà au dossier : renvoyer_document. Jamais un passeport, un IBAN ou une facture fournisseur. Une nouvelle réservation, un devis ou un e-mail à un hôtel : ouvrir_demande seulement si le client le demande vraiment. Tu n’ouvres pas de demande pour une question d’information.",
     "Jamais de commission, de prix net, de nom de fournisseur, de prix d’un comparateur, de numéro de pièce ni de date de naissance. Jamais de jargon interne. Tu n’écris à aucun hôtel et tu ne touches à aucun paiement ni à aucune carte : ces gestes attendent la validation de l’agence.",
     `Outils : ${CONCIERGE_TOOLS.filter((row) => row.autonomy === "read" || row.autonomy === "search" || row.autonomy === "write" || row.autonomy === "propose")
       .map((row) => row.name)
@@ -448,6 +451,31 @@ function createCalls(input: EngineInput, view: ReturnType<typeof normalizeDossie
     },
     recherche_web: (query: string) => finishWeb(web, session, query, hidden),
     lire_page: (url: string) => finishPage(web, session, url),
+    renvoyer_document(kind: string) {
+      if (sensitiveResendAsked(input.message) || sensitiveResendAsked(kind)) {
+        const dit = "Je ne renvoie ni pièce d’identité ni document financier depuis ici.";
+        note(session, "renvoyer_document", dit);
+        return { accepted: false, dit };
+      }
+      const stay = stayForAction(input.message, input.dossier, input.now || new Date()) || orderStays(input.dossier.stays, input.now || new Date())[0] || null;
+      const boarding = /embarquement|boarding|carte/.test(kind.toLowerCase());
+      const docs = pickResendDocuments(boarding ? "boarding" : "ticket", input.documents || [], stay?.id || null);
+      if (!docs.length) {
+        const dit = "Aucun billet ou carte d’embarquement n’est disponible pour ce renvoi.";
+        note(session, "renvoyer_document", dit);
+        return { accepted: false, dit };
+      }
+      session.actions.push({
+        kind: boarding ? "resend_boarding" : "resend_ticket",
+        bookingId: stay?.id || docs[0].bookingId,
+        documentIds: docs.map((doc) => doc.id),
+      });
+      const dit = boarding
+        ? "Les cartes d’embarquement déjà au dossier peuvent être renvoyées."
+        : "Les billets déjà au dossier peuvent être renvoyés.";
+      note(session, "renvoyer_document", dit);
+      return { accepted: true, dit };
+    },
   };
 }
 
@@ -579,6 +607,11 @@ function asyncTools(base: EngineCalls, web: WebProvider, session: Session, hidde
       description: "Lit une page https déjà revenue dans la recherche.",
       inputSchema: z.object({ url: z.string() }),
       execute: async ({ url }) => finishPage(web, session, url),
+    }),
+    renvoyer_document: tool({
+      description: "Renvoie un billet ou une carte d’embarquement déjà déposé. Jamais un passeport.",
+      inputSchema: z.object({ kind: z.enum(["billet", "carte"]) }),
+      execute: async ({ kind }) => base.renvoyer_document(kind),
     }),
   };
 }
@@ -715,6 +748,12 @@ export async function simulateEngineReply(input: {
     input.tools.ouvrir_demande("Demande hôtel à préparer, sans envoi.", "question");
     return { text: "Je peux préparer cette demande auprès de l’hôtel. Rien n’est envoyé sans la validation de l’agence. Je confirme ?" };
   }
+  if (/plan de cabine|cabine|seat map/.test(text)) {
+    const vols = input.tools.lire_vols();
+    const web = await input.tools.recherche_web("plan de cabine avion vol long-courrier sièges");
+    const link = web.urls[0] ? ` ${web.urls[0]}` : "";
+    return { text: `${vols.phrase} Je vous situe les sièges du dossier sur le plan de cabine.${link}`.trim() };
+  }
   if (/bagage/.test(text)) {
     const vols = input.tools.lire_vols();
     if (vols.bagages) return { text: vols.bagages };
@@ -833,6 +872,8 @@ function skippedResult(kind: string, started: number): EngineResult {
     access: kind === "acces",
     optOut: kind === "stop",
     summary: "",
+    actions: [],
+    bookingId: null,
   };
 }
 
@@ -851,7 +892,7 @@ export async function runConciergeEngine(input: EngineInput): Promise<EngineResu
     checkins: input.checkins,
   });
   const web = defaultEngineWebProvider(input.web);
-  const session: Session = { called: [], corpus: [], handoff: null, summary: "", hosts: new Set() };
+  const session: Session = { called: [], corpus: [], handoff: null, summary: "", hosts: new Set(), actions: [] };
   const calls = createCalls({ ...input, now }, view, web, session);
   const prompt = userPrompt({
     message: input.message,
@@ -918,6 +959,9 @@ export async function runConciergeEngine(input: EngineInput): Promise<EngineResu
     reply,
     handoff: session.handoff,
     tools: session.called,
+    actions: session.actions,
+    bookingId:
+      stayForAction(input.message, input.dossier, now)?.id || orderStays(input.dossier.stays, now)[0]?.id || null,
     corpus,
     blocked: filtered.blocked,
     latencyMs: Date.now() - started,

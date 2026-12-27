@@ -12,9 +12,11 @@ import { qualityMarks, type QualityMark } from "@/lib/crm/concierge-quality";
 import type { SearchMode } from "@/lib/crm/concierge-search";
 import type { HotelDirectoryEntry } from "@/lib/crm/hotel-catalog";
 import { planConciergeAgent, type AgentAction, type AgentContext } from "@/lib/crm/concierge-agent";
-import { conciergeEngineCanSpeak, runConciergeEngine, type EngineGenerate } from "@/lib/crm/concierge-engine";
+import { asksHotelDesk } from "@/lib/crm/concierge-hotel-case";
+import { stayForAction } from "@/lib/crm/concierge-act";
+import { conciergeEngineCanSpeak, conciergeEngineMode, runConciergeEngine, type EngineGenerate } from "@/lib/crm/concierge-engine";
 import { activeConciergeBrief } from "@/lib/crm/concierge-brief";
-import type { EngineCheckin, EngineTraveler } from "@/lib/crm/concierge-engine-dossier";
+import { orderStays, type EngineCheckin, type EngineTraveler } from "@/lib/crm/concierge-engine-dossier";
 import type { ConciergeMemoryFact, HistoryHit } from "@/lib/crm/concierge-memory";
 import { resolveWebProvider, webProviderLogName, type WebProvider } from "@/lib/crm/concierge-engine-web";
 import { conciergeOpening, packBubbles } from "@/lib/concierge/bubbles";
@@ -93,30 +95,169 @@ export async function planPhase2(input: {
   let hotelCase = false;
   let webProvider = "none";
 
-  const live = Boolean(input.engineGenerate) || conciergeEngineCanSpeak(input.engineEnv);
-  const agent = await planConciergeAgent({
-    message: input.message,
-    dossier: input.dossier,
-    now,
-    context: input.agent,
-  });
-  const agentHolds =
-    Boolean(agent) &&
-    (!live ||
-      Boolean(
-        agent?.hotelCase ||
-          agent?.proposal ||
-          agent?.actions.some((row) => row.kind !== "audit") ||
-          agent?.turn.tools?.some((tool) =>
-            ["refus_piece", "renvoyer_billet", "renvoyer_carte", "partager_sejour", "brouillon_hotel", "demande_commerciale", "statut_vol"].includes(
-              tool
-            )
-          )
-      ));
-  const travel =
-    agentHolds || asksAddonService(input.message)
-      ? null
-      : await planTravelAsk({
+  const engineOff = conciergeEngineMode(input.engineEnv) === "off";
+  const live = !engineOff && (Boolean(input.engineGenerate) || conciergeEngineCanSpeak(input.engineEnv));
+  const stayId =
+    stayForAction(input.message, input.dossier, now)?.id || orderStays(input.dossier.stays, now)[0]?.id || null;
+
+  if (live) {
+    const engine = await runConciergeEngine({
+      message: input.message,
+      dossier: input.dossier,
+      history,
+      now,
+      generate: input.engineGenerate,
+      web: input.web || resolveWebProvider(input.engineEnv || process.env),
+      travelers: input.travelers,
+      checkins: input.checkins,
+      pieces: input.agent?.sources,
+      documents: input.agent?.documents,
+      memory: input.memory,
+      searchHistory: input.searchHistory,
+      saveMemory: input.saveMemory,
+    });
+    webProvider = webProviderLogName(engine.webProvider);
+    actions = engine.actions || [];
+    if (engine.optOut || engine.access) {
+      turn = {
+        handoff: null,
+        bookingId: stayId,
+        text: withConciergeSignature(engine.reply || "Je vous écoute."),
+        messages: [withConciergeSignature(engine.reply || "Je vous écoute.")],
+        cover: null,
+        optOut: engine.optOut,
+        access: engine.access,
+        tools: engine.tools,
+      };
+    } else {
+      const usable = Boolean(engine.reply.trim()) && !engine.blocked && !engine.skipped && !leakInText(engine.reply);
+      if (usable) {
+        const packed = packBubbles({
+          text: engine.reply,
+          opening: conciergeOpening(history, now),
+          firstName: input.dossier.firstName,
+          lang,
+        });
+        turn = {
+          handoff: engine.handoff,
+          bookingId: engine.bookingId || stayId,
+          text: packed.join("\n\n"),
+          messages: packed,
+          cover: null,
+          optOut: false,
+          access: false,
+          tools: engine.tools,
+        };
+      } else {
+        const fact = answerStayQuestion(input.message, input.dossier, now);
+        if (fact) {
+          const packed = packBubbles({
+            text: fact,
+            opening: conciergeOpening(history, now),
+            firstName: input.dossier.firstName,
+            lang,
+          });
+          const text = packed.join("\n\n") || withConciergeSignature(fact);
+          turn = {
+            handoff: null,
+            bookingId: stayId,
+            text,
+            messages: packed.length ? packed : [text],
+            cover: null,
+            optOut: false,
+            access: false,
+            tools: ["faits_dossier"],
+          };
+        } else {
+          turn = await planConciergeConversation({
+            message: input.message,
+            dossier: input.dossier,
+            history,
+            generate: input.generate,
+            knowledge: facts,
+            now,
+            pending: input.pending,
+          });
+        }
+      }
+    }
+    if (asksHotelDesk(input.message)) {
+      const hotel = await planConciergeAgent({
+        message: input.message,
+        dossier: input.dossier,
+        now,
+        context: input.agent,
+      });
+      if (hotel?.hotelCase) {
+        hotelCase = true;
+        proposal = hotel.proposal;
+        actions = [...actions, ...hotel.actions];
+      }
+    }
+  } else {
+    const agent = await planConciergeAgent({
+      message: input.message,
+      dossier: input.dossier,
+      now,
+      context: input.agent,
+    });
+    const travel =
+      agent || asksAddonService(input.message)
+        ? null
+        : await planTravelAsk({
+            phone: input.phone,
+            message: input.message,
+            dossier: input.dossier,
+            history,
+            brief: briefIn,
+            heldStays: input.heldStays,
+            now,
+            searchFlights: input.searchFlights,
+            flightEnv: input.flightEnv || input.engineEnv,
+          });
+
+    if (agent) {
+      turn = agent.turn;
+      proposal = agent.proposal;
+      actions = agent.actions;
+      hotelCase = agent.hotelCase;
+    } else if (travel) {
+      brief = travel.brief;
+      proposal = travel.proposal;
+      turn = travel.turn;
+    } else {
+      const fact = answerStayQuestion(input.message, input.dossier, now);
+      if (fact) {
+        const packed = packBubbles({
+          text: fact,
+          opening: conciergeOpening(history, now),
+          firstName: input.dossier.firstName,
+          lang,
+        });
+        const text = packed.join("\n\n") || withConciergeSignature(fact);
+        turn = {
+          handoff: null,
+          bookingId: stayId,
+          text,
+          messages: packed.length ? packed : [text],
+          cover: null,
+          optOut: false,
+          access: false,
+          tools: ["faits_dossier"],
+        };
+      } else {
+        turn = await planConciergeConversation({
+          message: input.message,
+          dossier: input.dossier,
+          history,
+          generate: input.generate,
+          knowledge: facts,
+          now,
+          pending: input.pending,
+        });
+      }
+      if (turn.handoff === "quote" && !isServiceQuote(input.message) && !contestsOffTopic(input.message)) {
+        const late = await planTravelAsk({
           phone: input.phone,
           message: input.message,
           dossier: input.dossier,
@@ -127,126 +268,23 @@ export async function planPhase2(input: {
           searchFlights: input.searchFlights,
           flightEnv: input.flightEnv || input.engineEnv,
         });
-
-  if (agent && agentHolds) {
-    turn = agent.turn;
-    proposal = agent.proposal;
-    actions = agent.actions;
-    hotelCase = agent.hotelCase;
-  } else if (travel) {
-    brief = travel.brief;
-    proposal = travel.proposal;
-    turn = travel.turn;
-  } else {
-    let engineTurn: ConciergeTurn | null = null;
-    if (live) {
-      const engine = await runConciergeEngine({
-        message: input.message,
-        dossier: input.dossier,
-        history,
-        now,
-        generate: input.engineGenerate,
-        web: input.web || resolveWebProvider(input.engineEnv || process.env),
-        travelers: input.travelers,
-        checkins: input.checkins,
-        pieces: input.agent?.sources,
-        memory: input.memory,
-        searchHistory: input.searchHistory,
-        saveMemory: input.saveMemory,
-      });
-      webProvider = webProviderLogName(engine.webProvider);
-      const usable =
-        Boolean(engine.reply.trim()) &&
-        !engine.blocked &&
-        !engine.skipped &&
-        !engine.access &&
-        !engine.optOut &&
-        !leakInText(engine.reply);
-      if (usable) {
-        const packed = packBubbles({
-          text: engine.reply,
-          opening: conciergeOpening(history, now),
-          firstName: input.dossier.firstName,
-          lang,
-        });
-        engineTurn = {
-          handoff: engine.handoff,
-          bookingId: input.dossier.stays.length === 1 ? input.dossier.stays[0].id : null,
-          text: packed.join("\n\n"),
-          messages: packed,
-          cover: null,
-          optOut: false,
-          access: false,
-          tools: engine.tools,
-        };
-      }
-    }
-    const investigated = live && !engineTurn && agent && !agentHolds ? agent : null;
-    const fact = engineTurn || investigated ? null : answerStayQuestion(input.message, input.dossier, now);
-    if (engineTurn) {
-      turn = engineTurn;
-    } else if (investigated) {
-      turn = investigated.turn;
-      proposal = investigated.proposal;
-      actions = investigated.actions;
-      hotelCase = investigated.hotelCase;
-    } else if (fact) {
-      const packed = packBubbles({
-        text: fact,
-        opening: conciergeOpening(history, now),
-        firstName: input.dossier.firstName,
-        lang,
-      });
-      const text = packed.join("\n\n") || withConciergeSignature(fact);
-      turn = {
-        handoff: null,
-        bookingId: input.dossier.stays.length === 1 ? input.dossier.stays[0].id : null,
-        text,
-        messages: packed.length ? packed : [text],
-        cover: null,
-        optOut: false,
-        access: false,
-        tools: ["faits_dossier"],
-      };
-    } else {
-      turn = await planConciergeConversation({
-        message: input.message,
-        dossier: input.dossier,
-        history,
-        generate: input.generate,
-        knowledge: facts,
-        now,
-        pending: input.pending,
-      });
-    }
-    if (turn.handoff === "quote" && !isServiceQuote(input.message) && !contestsOffTopic(input.message)) {
-      const late = await planTravelAsk({
-        phone: input.phone,
-        message: input.message,
-        dossier: input.dossier,
-        history,
-        brief: briefIn,
-        heldStays: input.heldStays,
-        now,
-        searchFlights: input.searchFlights,
-        flightEnv: input.flightEnv || input.engineEnv,
-      });
-      if (late) {
-        brief = late.brief;
-        proposal = late.proposal;
-        turn = late.turn;
+        if (late) {
+          brief = late.brief;
+          proposal = late.proposal;
+          turn = late.turn;
+        }
       }
     }
   }
 
-  if (!agentHolds && turn.handoff === "payment") {
+  if (turn.handoff === "payment") {
     proposal = paymentDraft({
       balance: input.balance ?? input.dossier.balances[0]?.balance ?? null,
       currency: input.currency || input.dossier.balances[0]?.currency || "EUR",
       phone: input.phone,
     });
   }
-  const help = agentHolds || turn.handoff || asksAddonService(input.message) || live ? null : inTripHelp(input.message);
+  const help = turn.handoff || asksAddonService(input.message) || live ? null : inTripHelp(input.message);
   if (help === "delay" || help === "transfer" || help === "restaurant") {
     const kind = help === "restaurant" ? "restaurant" : help === "transfer" ? "transfer" : "help";
     if (!proposal) proposal = serviceDraft(kind, input.message);
