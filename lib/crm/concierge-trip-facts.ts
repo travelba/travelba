@@ -3,6 +3,7 @@ import { pickObviousStay } from "./concierge-autonomy";
 import { frenchLongDate } from "./concierge-when";
 import { wallInstant } from "./concierge-engine-dossier";
 import type { ConciergeDossier, ConciergeItem, ConciergeStay } from "./whatsapp-concierge";
+import { displayRoomLabel, stayDatesSpoken } from "./concierge-hotel-search";
 
 const AIRPORT_LABEL: Record<string, string> = {
   ACA: "Acapulco",
@@ -399,6 +400,64 @@ function baggageReply(message: string, stay: ConciergeStay, now: Date) {
   return `Pour le vol ${flight.flightNumber} ${flight.fromPlace} → ${flight.toPlace}, le dossier indique ${flight.baggage}.${weight}`;
 }
 
+const MONTHS_ASK: Record<string, string> = {
+  janvier: "01",
+  fevrier: "02",
+  mars: "03",
+  avril: "04",
+  mai: "05",
+  juin: "06",
+  juillet: "07",
+  aout: "08",
+  septembre: "09",
+  octobre: "10",
+  novembre: "11",
+  decembre: "12",
+};
+
+function askedStayDay(message: string, now: Date) {
+  const text = foldAsk(message);
+  const named = text.match(
+    /\b(\d{1,2})\s+(janvier|fevrier|mars|avril|mai|juin|juillet|aout|septembre|octobre|novembre|decembre)(?:\s+(\d{4}))?\b/
+  );
+  if (!named) return "";
+  const year = named[3] || String(now.getUTCFullYear() + (Number(MONTHS_ASK[named[2]]) < now.getUTCMonth() + 1 ? 1 : 0));
+  return `${year}-${MONTHS_ASK[named[2]]}-${named[1].padStart(2, "0")}`;
+}
+
+function hotelForAskedNight(dossier: ConciergeDossier, message: string, now: Date) {
+  const day = askedStayDay(message, now);
+  const hotels = dossier.stays.flatMap((stay) => hotelsOf(stay).map((hotel) => ({ stay, hotel })));
+  if (day) {
+    const hit = hotels.find(({ hotel }) => hotel.date && hotel.endDate && hotel.date <= day && day < hotel.endDate);
+    if (hit) return hit.hotel;
+    const sameDay = hotels.find(({ hotel }) => hotel.date === day);
+    if (sameDay) return sameDay.hotel;
+  }
+  const stay = stayOf(dossier, message, now);
+  return stay ? currentHotel(stay, now, "stay") : hotels[0]?.hotel || null;
+}
+
+function hotelRoomFactReply(message: string, dossier: ConciergeDossier, now: Date) {
+  const hotel = hotelForAskedNight(dossier, message, now);
+  if (!hotel) return "Je n’ai pas d’hôtel enregistré dans votre dossier.";
+  const name = hotelName(hotel);
+  const spoken = /^h[ôo]tel\b/i.test(name) ? `l’${name}` : name;
+  const room = displayRoomLabel(hotel.room || "");
+  if (!room) return `La catégorie de chambre à ${spoken} n’est pas indiquée dans votre dossier.`;
+  const when = hotel.date && hotel.endDate ? stayDatesSpoken(hotel.date, hotel.endDate, "fr") : "";
+  if (when.startsWith("du ") && hotel.date && hotel.endDate && hotel.endDate > hotel.date) {
+    const start = hotel.date;
+    const next = hotel.endDate;
+    const oneNight =
+      Date.parse(`${next}T12:00:00Z`) - Date.parse(`${start}T12:00:00Z`) === 86_400_000;
+    if (oneNight) {
+      return `Pour la nuit ${when} à ${spoken}, vous avez une ${room}.`;
+    }
+  }
+  return `Pour ${when || "votre séjour"} à ${spoken}, vous avez une ${room}.`;
+}
+
 function hotelTimeReply(message: string, stay: ConciergeStay, now: Date) {
   const text = foldAsk(message);
   const wantsOut = /\b(check[- ]?out|depart de l'hotel|quitter l'hotel)\b/.test(text) && !/\b(aeroport|vol)\b/.test(text);
@@ -480,6 +539,11 @@ export function answerStayQuestion(message: string, dossier: ConciergeDossier, n
   const wantsBags = /\b(bagages?|soute|valises?|kg)\b/.test(text);
   const wantsLeave = /\b(partir|quitter)\b/.test(text) && /\b(hotel|quelle heure|quel h)\b/.test(text);
   const wantsHotelClock = /\b(check[- ]?in|check[- ]?out|arriver a l'hotel|arrivee a l'hotel)\b/.test(text) && !/\benregistrement\b/.test(text);
+  const wantsRoom =
+    /\b(quelle|quel)\s+(est\s+)?(la\s+|ma\s+)?chambre\b/.test(text) ||
+    /\bc'?est quelle chambre\b/.test(text) ||
+    /\bcategorie de chambre\b/.test(text) ||
+    (/\breservation\b/.test(text) && /\bchambre\b/.test(text) && !/\b(tarif|prix|disponib|photo)\b/.test(text));
   const wantsCheckin = /\b(enregistrement|billets?)\b/.test(text) && /\b(enregistr|billet|recevoir|occupe|check)\b/.test(text);
   const wantsTerminal = /\b(terminal|porte d'embarquement|gate)\b/.test(text);
   const wantsCar = /\b(voiture|location)\b/.test(text) && /(reserv|confirm|loue)/.test(text);
@@ -502,6 +566,7 @@ export function answerStayQuestion(message: string, dossier: ConciergeDossier, n
     const leave = hotelDepartureAdvice(stay, now)?.text;
     if (leave) parts.push(leave);
   }
+  if (wantsRoom) parts.push(hotelRoomFactReply(message, dossier, now));
   if (wantsHotelClock && !wantsLeave) parts.push(hotelTimeReply(message, stay, now));
   if (wantsCheckin) parts.push(checkinFactReply(stay, now));
   if (wantsTerminal) parts.push(terminalFactReply(stay, now, message));

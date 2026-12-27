@@ -4,7 +4,11 @@ import { hotelOptionsFromOffers } from "./concierge-hotel-search";
 import { offersFromLeAvailability, roomsFromLeHotelCatalog } from "./little-emperors-availability";
 import { enrichOffersFromHotelRooms } from "./little-emperors-search";
 import {
+  asksBookedHotelFact,
+  asksHotelCatalogFormat,
   asksHotelCatalogRedo,
+  asksHotelCatalogSend,
+  asksHotelRoomChoice,
   conciergeWhatsappCarouselEnabled,
   hotelCarouselContentCreateBody,
   hotelCarouselPayloadIssues,
@@ -13,7 +17,15 @@ import {
   planHotelCatalog,
   sendHotelCarousel,
 } from "./concierge-hotel-carousel";
-import { hotelCatalogIntro, hotelConditionsCopy, stayDatesSpoken } from "./concierge-hotel-search";
+import {
+  catalogMoney,
+  displayRoomLabel,
+  formatHotelOption,
+  hotelCatalogIntro,
+  hotelConditionsCopy,
+  hotelOfferText,
+  stayDatesSpoken,
+} from "./concierge-hotel-search";
 import { bookedHotelNote, planPhase2 } from "./concierge-phase2";
 import { whatsappCallbackFailure } from "./whatsapp";
 import { receiveWhatsappWebhook, type WhatsappStore } from "./whatsapp-inbound";
@@ -118,9 +130,9 @@ test("le payload twilio/carousel respecte 160, 25, l’ordre des boutons et une 
   assert.equal(cards[0]?.actions[0]?.id.startsWith("choisir_"), true);
   assert.equal((cards[0]!.title + cards[0]!.body).length <= 160, true);
   assert.match(payload.types["twilio/carousel"].body, /\*Hôtel Richer de Belleval\* — Montpellier/);
-  assert.match(payload.types["twilio/carousel"].body, /_Inclus avec Travel BA :_/);
+  assert.match(payload.types["twilio/carousel"].body, /_Inclus avec Travel BA :_\n• /);
   assert.match(payload.types["twilio/carousel"].body, /Chambre Classique/);
-  assert.match(payload.types["twilio/carousel"].body, /Le Concierge - Travel BA/);
+  assert.equal(/Le Concierge - Travel BA/.test(payload.types["twilio/carousel"].body), false);
   assert.equal(payload.types["twilio/carousel"].body.includes("\n\n"), false);
   assert.equal(plan!.fallback.intro.includes("https://"), false);
   assert.equal(plan!.fallback.bubbles.length, 2);
@@ -129,7 +141,9 @@ test("le payload twilio/carousel respecte 160, 25, l’ordre des boutons et une 
   assert.match(plan!.intro, /Du 28 au 29 mars 2027/);
   assert.match(plan!.intro, /_Conditions :_ Annulation gratuite/);
   assert.equal(/\d{4}-\d{2}-\d{2}/.test(plan!.intro), false);
-  assert.match(plan!.intro, /Souhaitez-vous que je demande la disponibilité/);
+  assert.equal(/Quelle catégorie souhaitez-vous retenir|Souhaitez-vous que je demande/.test(plan!.intro), false);
+  assert.equal(/Le Concierge - Travel BA/.test(plan!.intro), false);
+  assert.match(plan!.closing, /Quelle catégorie souhaitez-vous retenir pour la nuit supplémentaire/);
   assert.equal(conciergeWhatsappCarouselEnabled({}), false);
   assert.equal(conciergeWhatsappCarouselEnabled({ CONCIERGE_WHATSAPP_CAROUSEL: "1" }), true);
 });
@@ -356,15 +370,22 @@ test("par défaut le catalogue envoie l’intro texte puis une bulle média par 
   assert.equal(sent[0]?.mediaUrl ?? null, null);
   assert.match(sent[0]?.body || "", /\*Hôtel Richer de Belleval\* — Montpellier/);
   assert.equal(/cloudfront|https:\/\//i.test(sent[0]?.body || ""), false);
+  assert.equal(/Le Concierge - Travel BA/.test(sent[0]?.body || ""), false);
+  assert.equal(/Quelle catégorie souhaitez-vous retenir/.test(sent[0]?.body || ""), false);
+  assert.match(sent[0]?.body || "", /_Inclus avec Travel BA :_\n• /);
   const rooms = sent.filter((row) => row.mediaUrl);
   assert.equal(rooms.length, 2);
   assert.match(rooms[0]?.body || "", /Chambre Classique/);
   assert.match(rooms[1]?.body || "", /Chambre Supérieure/);
   assert.equal(rooms.every((row) => /\*?\d\./.test(row.body) || /Chambre/.test(row.body)), true);
   assert.equal(inserted.filter((row) => row.media_url).length, 2);
-  assert.match(sent[0]?.body || "", /Le Concierge - Travel BA/);
   assert.equal(rooms.every((row) => !/Le Concierge/.test(row.body)), true);
   assert.equal(rooms.every((row) => /\*\d\./.test(row.body)), true);
+  assert.equal(sent.at(-1)?.mediaUrl ?? null, null);
+  assert.match(sent.at(-1)?.body || "", /Quelle catégorie souhaitez-vous retenir/);
+  assert.match(sent.at(-1)?.body || "", /Le Concierge - Travel BA/);
+  assert.equal(sent.findIndex((row) => row.mediaUrl) > 0, true);
+  assert.equal(sent.findLastIndex((row) => row.mediaUrl) < sent.length - 1, true);
 });
 
 test("si le carrousel Twilio échoue, le repli envoie l’intro puis une bulle média par chambre", async () => {
@@ -426,6 +447,8 @@ test("si le carrousel Twilio échoue, le repli envoie l’intro puis une bulle m
   });
   assert.equal(sent[0]?.mediaUrl ?? null, null);
   assert.equal(sent.filter((row) => row.mediaUrl).length, 2);
+  assert.match(sent.at(-1)?.body || "", /Quelle catégorie souhaitez-vous retenir/);
+  assert.match(sent.at(-1)?.body || "", /Le Concierge - Travel BA/);
 });
 
 test("l’envoi du carrousel crée le contenu et envoie le SID sans supprimer le HX avant livraison", async () => {
@@ -503,4 +526,222 @@ test("l’accusé Twilio enregistre ChannelStatusMessage avec l’erreur 63013",
   assert.equal(calls.length, 1);
   assert.match(calls[0] || "", /63013/);
   assert.match(calls[0] || "", /Template is paused or disabled/);
+});
+
+const LIVE_ROOMS = [
+  {
+    id: "classic",
+    hotelName: "Hôtel Richer de Belleval",
+    city: "Montpellier",
+    roomLabel: "Chambre classique",
+    currency: "EUR",
+    total: 305,
+    perNight: 305,
+    nights: 1,
+    benefits: [
+      "Petit-déjeuner quotidien pour deux personnes",
+      "Surclassement prioritaire à l'enregistrement",
+      "Enregistrement anticipé et départ tardif",
+    ],
+    cancellation: "Annulation gratuite",
+    freeCancellation: true,
+    roomArea: "28 m²",
+    description: "28 m²",
+    photos: ["https://cdn.example/classique.jpg"],
+  },
+  {
+    id: "superior",
+    hotelName: "Hôtel Richer de Belleval",
+    city: "Montpellier",
+    roomLabel: "Chambre supérieure",
+    currency: "EUR",
+    total: 350,
+    perNight: 350,
+    nights: 1,
+    benefits: ["Petit-déjeuner quotidien pour deux personnes"],
+    cancellation: "Annulation gratuite",
+    freeCancellation: true,
+    roomArea: "39 m²",
+    description: "39 m²",
+    photos: ["https://cdn.example/superieure.jpg"],
+  },
+  {
+    id: "executive",
+    hotelName: "Hôtel Richer de Belleval",
+    city: "Montpellier",
+    roomLabel: "Chambre executive",
+    currency: "EUR",
+    total: 405,
+    perNight: 405,
+    nights: 1,
+    benefits: ["Petit-déjeuner quotidien pour deux personnes"],
+    cancellation: "Annulation gratuite",
+    freeCancellation: true,
+    roomArea: "65 m²",
+    description: "65 m²",
+    photos: ["https://cdn.example/executive.jpg"],
+  },
+  {
+    id: "junior",
+    hotelName: "Hôtel Richer de Belleval",
+    city: "Montpellier",
+    roomLabel: "Suite junior",
+    currency: "EUR",
+    total: 615.5,
+    perNight: 615.5,
+    nights: 1,
+    benefits: ["Petit-déjeuner quotidien pour deux personnes"],
+    cancellation: "Annulation gratuite",
+    freeCancellation: true,
+    roomArea: "52 m²",
+    roomBed: "Lit king",
+    roomOutlook: "Vue jardin",
+    description: "52 m², salon séparé.",
+    photos: ["https://cdn.example/junior.jpg"],
+  },
+];
+
+test("le gabarit catalogue met les avantages en puces, sans surface répétée ni ,00", () => {
+  assert.equal(catalogMoney(305, "EUR"), "305 €");
+  assert.equal(catalogMoney(305.5, "EUR"), "305,50 €");
+  assert.equal(displayRoomLabel("Chambre executive"), "Chambre Exécutive");
+  assert.equal(displayRoomLabel("Suite junior"), "Suite Junior");
+  const superior = formatHotelOption(LIVE_ROOMS[1]!, 2);
+  assert.match(superior, /^\*2\. Chambre Supérieure \(39 m²\) — 350 €\*$/);
+  assert.equal(superior.includes("\n"), false);
+  const executive = formatHotelOption(LIVE_ROOMS[2]!, 3);
+  assert.match(executive, /Chambre Exécutive \(65 m²\) — 405 €/);
+  assert.equal(/\n65 m²/.test(executive), false);
+  const junior = formatHotelOption(LIVE_ROOMS[3]!, 4);
+  assert.match(junior, /Suite Junior \(52 m²\) — 615,50 €/);
+  assert.match(junior, /Lit king|Vue jardin|salon/i);
+  assert.equal(/\n52 m²$/.test(junior), false);
+  const intro = hotelCatalogIntro({
+    destination: "Montpellier",
+    checkIn: "2027-03-28",
+    checkOut: "2027-03-29",
+    hotels: LIVE_ROOMS,
+    lang: "fr",
+  });
+  assert.match(intro, /_Inclus avec Travel BA :_\n• Petit-déjeuner quotidien pour deux personnes\n• Surclassement prioritaire à l’enregistrement\n• Enregistrement anticipé et départ tardif/);
+  assert.equal(/,_Inclus|:,/.test(intro), false);
+  const offer = hotelOfferText({
+    destination: "Montpellier",
+    checkIn: "2027-03-28",
+    checkOut: "2027-03-29",
+    hotels: LIVE_ROOMS,
+    lang: "fr",
+  });
+  assert.match(offer, /\*1\. Chambre Classique \(28 m²\) — 305 €\*/);
+  assert.equal(/305,00/.test(offer), false);
+});
+
+test("une question sur la chambre déjà réservée ne renvoie pas le catalogue", async () => {
+  assert.equal(asksBookedHotelFact("Ma réservation du 29 mars\nC’est quelle chambre ?"), true);
+  assert.equal(asksHotelCatalogSend("Ma réservation du 29 mars\nC’est quelle chambre ?", ["recherche_hotels"]), false);
+  const phase = await planPhase2({
+    phone: "+33601020304",
+    message: "Ma réservation du 29 mars\nC’est quelle chambre ?",
+    dossier: multiStayDossier(),
+    now: NOW,
+    brief: {
+      phone: "+33601020304",
+      destination: "Montpellier",
+      start: "2027-03-28",
+      end: "2027-03-29",
+      travellers: 2,
+      budget: null,
+      wishes: null,
+      stage: "ready",
+      hotelPick: LIVE_ROOMS,
+    },
+    engineGenerate: async ({ tools }) => {
+      await tools.recherche_hotels({
+        hotel: "Hôtel Richer de Belleval",
+        ville: "Montpellier",
+        arrivee: "2027-03-28",
+        depart: "2027-03-29",
+        adultes: 2,
+      });
+      return { text: hotelOfferText({ destination: "Montpellier", checkIn: "2027-03-28", checkOut: "2027-03-29", hotels: LIVE_ROOMS, lang: "fr" }) };
+    },
+    engineEnv: { CONCIERGE_ENGINE: "live" },
+    web: fixtureWebProvider(),
+  });
+  assert.equal(phase.turn.hotelCatalog, null);
+  assert.equal((phase.turn.mediaUrls || []).length, 0);
+  assert.match(phase.turn.text, /Pour la nuit du 29 au 30 mars 2027 à l’Hôtel Richer de Belleval, vous avez une Chambre Classique/);
+  assert.equal(/Chambre Supérieure|305 €|\*1\./.test(phase.turn.text), false);
+});
+
+test("choisir la chambre classique ne renvoie pas le catalogue", async () => {
+  const message = "Prend moi chambre eclassique le 28 mars ausssi refait une réservation";
+  assert.equal(asksHotelRoomChoice(message), true);
+  assert.equal(asksHotelCatalogRedo(message), false);
+  assert.equal(asksHotelCatalogSend(message, ["recherche_hotels"]), false);
+  const phase = await planPhase2({
+    phone: "+33601020304",
+    message,
+    dossier: multiStayDossier(),
+    now: NOW,
+    brief: {
+      phone: "+33601020304",
+      destination: "Montpellier",
+      start: "2027-03-28",
+      end: "2027-03-29",
+      travellers: 2,
+      budget: null,
+      wishes: null,
+      stage: "ready",
+      hotelPick: LIVE_ROOMS,
+    },
+    engineGenerate: async () => ({
+      text: hotelOfferText({
+        destination: "Montpellier",
+        checkIn: "2027-03-28",
+        checkOut: "2027-03-29",
+        hotels: LIVE_ROOMS,
+        lang: "fr",
+      }),
+    }),
+    engineEnv: { CONCIERGE_ENGINE: "live" },
+    web: fixtureWebProvider(),
+  });
+  assert.equal(phase.turn.hotelCatalog, null);
+  assert.equal((phase.turn.mediaUrls || []).length, 0);
+  assert.match(phase.turn.text, /Je retiens la Chambre Classique/);
+  assert.match(phase.turn.text, /du 28 au 29 mars 2027/);
+  assert.match(phase.turn.text, /305 €/);
+  assert.match(phase.turn.text, /Annulation gratuite/);
+  assert.match(phase.turn.text, /finalise la réservation/);
+  assert.match(phase.turn.text, /Rien n’est encore réservé/);
+  assert.equal(/déjà réservé(?!e)/.test(phase.turn.text), false);
+});
+
+test("une mise en forme des avantages ne renvoie pas les photos", async () => {
+  assert.equal(asksHotelCatalogFormat("Met les liste à puce pour les avantages"), true);
+  assert.equal(asksHotelCatalogSend("Met les liste à puce pour les avantages", ["recherche_hotels"]), false);
+  const phase = await planPhase2({
+    phone: "+33601020304",
+    message: "Met les liste à puce pour les avantages",
+    dossier: buildConciergeDossier({ firstName: "Camille", bookings: [] }),
+    now: NOW,
+    brief: {
+      phone: "+33601020304",
+      destination: "Montpellier",
+      start: "2027-03-28",
+      end: "2027-03-29",
+      travellers: 2,
+      budget: null,
+      wishes: null,
+      stage: "ready",
+      hotelPick: LIVE_ROOMS,
+    },
+    engineGenerate: async () => ({ text: "Voici les avantages." }),
+    engineEnv: { CONCIERGE_ENGINE: "live" },
+    web: fixtureWebProvider(),
+  });
+  assert.equal(phase.turn.hotelCatalog, null);
+  assert.equal((phase.turn.mediaUrls || []).length, 0);
+  assert.match(phase.turn.text, /_Inclus avec Travel BA :_\n• /);
 });

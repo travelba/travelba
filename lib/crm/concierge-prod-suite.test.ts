@@ -511,10 +511,10 @@ test("les gabarits hôtel et vol restent aérés, sans URL ni backtick", () => {
   });
   assert.match(hotel, /^\*Hôtel Richer de Belleval\* — Montpellier\nDu 28 au 30 mars 2027 · 1 chambre, 2 adultes\n\n\*1\. Chambre Classique \(28 m²\) — /);
   assert.match(hotel, /\*2\. Chambre Supérieure \(39 m²\) — /);
-  assert.match(hotel, /Lit queen size · Vue cour · Chambre calme\./);
-  assert.match(hotel, /_Inclus avec Travel BA :_ Petit-déjeuner pour deux, Surclassement prioritaire\./);
+  assert.match(hotel, /Lit queen size · Vue cour · Chambre calme/);
+  assert.match(hotel, /_Inclus avec Travel BA :_\n• Petit-déjeuner pour deux\n• Surclassement prioritaire/);
   assert.match(hotel, /_Conditions :_ Annulation gratuite jusqu’au 20 mars 2027/);
-  assert.match(hotel, /Souhaitez-vous que je demande la disponibilité sur l’une de ces catégories \?/);
+  assert.match(hotel, /Quelle catégorie souhaitez-vous retenir \?/);
   assert.match(hotel, /\n\n\*2\./);
   assert.equal(/cloudfront\.net|https?:\/\//i.test(hotel), false);
 

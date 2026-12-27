@@ -197,7 +197,7 @@ test("prix hôtel : tarifs et avantages Travel BA, sans nom de fournisseur", asy
   assert.match(turns[0].turn.text, /Petit-déjeuner/);
   assert.match(turns[0].turn.text, /Crédit hôtel/);
   assert.match(turns[0].turn.text, /Surclassement/);
-  assert.match(turns[0].turn.text, /disponibilité sur l’une de ces catégories/);
+  assert.match(turns[0].turn.text, /Quelle catégorie souhaitez-vous retenir/);
   assert.match(turns[0].turn.text, /\n\n/);
   assert.equal(turns[0].proposal, null);
 });
@@ -225,7 +225,7 @@ test("choix d’hôtel : l’équipe finalise, rien n’est réservé", async ()
     { searchHotels }
   );
   clean(turns[1].turn.text);
-  assert.match(turns[1].turn.text, /finalise votre réservation/);
+  assert.match(turns[1].turn.text, /finalise la réservation/);
   assert.match(turns[1].turn.text, /Rien n’est encore réservé/);
   assert.equal(turns[1].proposal?.payload?.reservation, false);
   assert.equal(turns[1].proposal?.payload?.paiement, false);

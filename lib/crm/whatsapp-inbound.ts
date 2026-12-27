@@ -1099,11 +1099,27 @@ export async function receiveWhatsappWebhook(input: {
           tools,
           media_url: carousel.mediaUrl || livePlan.cards[0]?.media || null,
         });
+        if (delayMs > 0) await new Promise((resolve) => setTimeout(resolve, delayMs));
+        const closing = withConciergeSignature(hotelCatalog.closing);
+        const closingSent = await input.send({ to, body: closing, mediaUrl: null });
+        await input.store.insertMessage({
+          customer_id: customer?.id || null,
+          booking_id: bookingId,
+          direction: "outbound",
+          template_key: "chat",
+          body: closing,
+          twilio_sid: closingSent.ok ? closingSent.sid || null : null,
+          status: closingSent.ok ? "sent" : "failed",
+          error: closingSent.ok ? null : closingSent.detail || "rejected",
+          phone: e164,
+          tools: null,
+          media_url: null,
+        });
         await emitShadow(answered || journal);
         return done(200);
       }
     }
-    const intro = withConciergeSignature(hotelCatalog.fallback.intro);
+    const intro = hotelCatalog.fallback.intro;
     const introSent = await input.send({ to, body: intro, mediaUrl: null });
     await input.store.insertMessage({
       customer_id: customer?.id || null,
@@ -1136,6 +1152,22 @@ export async function receiveWhatsappWebhook(input: {
         media_url: photoSent.ok ? live : null,
       });
     }
+    if (delayMs > 0) await new Promise((resolve) => setTimeout(resolve, delayMs));
+    const closing = withConciergeSignature(hotelCatalog.closing);
+    const closingSent = await input.send({ to, body: closing, mediaUrl: null });
+    await input.store.insertMessage({
+      customer_id: customer?.id || null,
+      booking_id: bookingId,
+      direction: "outbound",
+      template_key: "chat",
+      body: closing,
+      twilio_sid: closingSent.ok ? closingSent.sid || null : null,
+      status: closingSent.ok ? "sent" : "failed",
+      error: closingSent.ok ? null : closingSent.detail || "rejected",
+      phone: e164,
+      tools: null,
+      media_url: null,
+    });
     await emitShadow(answered || journal);
     return done(200);
   }

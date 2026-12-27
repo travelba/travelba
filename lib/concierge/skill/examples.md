@@ -297,9 +297,11 @@ Du 12 au 15 janvier 2027 · 1 chambre, 2 adultes
 *1. Deluxe — 3 720 €*
 Literie · Vue · description réelle de la catégorie
 
-_Inclus avec Travel BA :_ Petit-déjeuner quotidien pour deux personnes, Crédit hôtel.
+_Inclus avec Travel BA :_
+• Petit-déjeuner quotidien pour deux personnes
+• Crédit hôtel
 
-Souhaitez-vous que je demande la disponibilité sur l’une de ces catégories ?
+Quelle catégorie souhaitez-vous retenir ?
 
 ## Présentation des chambres
 Client : C’est vraiment pas très clair pourquoi tu envois pas en carrousel comme un catalogue ?
@@ -307,19 +309,25 @@ Concierge :
 *Hôtel Richer de Belleval* — Montpellier
 Du 28 au 29 mars 2027 · 1 chambre, 2 adultes
 
-_Inclus avec Travel BA :_ petit-déjeuner quotidien pour deux personnes.
+_Inclus avec Travel BA :_
+• Petit-déjeuner quotidien pour deux personnes
 
 Faites glisser les cartes, puis touchez « Choisir cette chambre ».
 
+## Chambre déjà réservée
+Client : Ma réservation du 29 mars, c’est quelle chambre ?
+Concierge :
+Pour la nuit du 29 au 30 mars 2027 à l’Hôtel Richer de Belleval, vous avez une Chambre Classique.
+
 ## Réservation d’hôtel
-Client : Prends-moi la Chambre Classique le 28 mars
+Client : Prend moi chambre eclassique le 28 mars ausssi refait une réservation
 Concierge :
 *Hôtel Richer de Belleval* — Montpellier
 Chambre Classique
 Du 28 au 29 mars 2027
-420 €
+305 €
 Inclus avec Travel BA : petit-déjeuner quotidien pour deux personnes.
-Annulation gratuite jusqu’au 26 mars 2027.
+Annulation gratuite.
 
 Souhaitez-vous régler cette réservation par l’agence sur votre compte ou par carte bancaire (CB) ?
 

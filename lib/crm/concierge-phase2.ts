@@ -29,9 +29,17 @@ import {
   isShortAck,
   lastOutboundAskedConfirm,
 } from "@/lib/crm/concierge-whatsapp-format";
-import { hotelPhotoCaptions, hotelPhotosFromOptions, stayDatesSpoken } from "@/lib/crm/concierge-hotel-search";
 import {
+  hotelOfferText,
+  hotelPhotoCaptions,
+  hotelPhotosFromOptions,
+  stayDatesSpoken,
+} from "@/lib/crm/concierge-hotel-search";
+import {
+  asksBookedHotelFact,
+  asksHotelCatalogFormat,
   asksHotelCatalogRedo,
+  asksHotelCatalogSend,
   isPassiveHotelFormatReply,
   planHotelCatalog,
 } from "@/lib/crm/concierge-hotel-carousel";
@@ -133,11 +141,7 @@ function attachHotelCatalog(input: {
   const presenting =
     hotels.length >= 2 &&
     !(input.turn.tools || []).includes("reserver_hotel") &&
-    (asksHotelPhotos(input.message) ||
-      asksHotelCatalogRedo(input.message) ||
-      /\*1\.\s/.test(input.turn.text) ||
-      /recherche_hotels/.test((input.turn.tools || []).join(" ")) ||
-      hotels.some((hotel) => input.turn.text.includes(hotel.hotelName)));
+    asksHotelCatalogSend(input.message, input.turn.tools || []);
   if (!presenting) return input.turn;
   const booked = bookedHotelNote(
     input.dossier,
@@ -158,16 +162,32 @@ function attachHotelCatalog(input: {
     bookedWhen: booked.when,
   });
   if (!catalog) return input.turn;
-  const intro = withConciergeSignature(catalog.intro);
   const passive = asksHotelCatalogRedo(input.message) || isPassiveHotelFormatReply(input.turn.text);
   return {
     ...input.turn,
     hotelCatalog: catalog,
-    text: passive ? intro : input.turn.text,
-    messages: passive ? [intro] : input.turn.messages,
+    text: passive ? catalog.intro : input.turn.text,
+    messages: passive ? [catalog.intro] : input.turn.messages,
     cover: null,
     mediaUrls: [],
     photoCaptions: [],
+  };
+}
+
+function signedFactTurn(text: string, bookingId: string | null, tools: string[]): ConciergeTurn {
+  const signed = withConciergeSignature(text);
+  return {
+    handoff: null,
+    bookingId,
+    text: signed,
+    messages: [signed],
+    cover: null,
+    mediaUrls: [],
+    photoCaptions: [],
+    optOut: false,
+    access: false,
+    tools,
+    hotelCatalog: null,
   };
 }
 
@@ -355,7 +375,16 @@ export async function planPhase2(input: {
     };
   }
 
-  if (live) {
+  if (asksBookedHotelFact(input.message)) {
+    const fact = answerStayQuestion(input.message, input.dossier, now);
+    if (fact) {
+      turn = signedFactTurn(fact, stayId, ["faits_dossier"]);
+    }
+  }
+
+  if (turn!) {
+    /* question factuelle sur le dossier : un seul message, sans catalogue */
+  } else if (live) {
     const engine = await runConciergeEngine({
       message: input.message,
       dossier: input.dossier,
@@ -415,7 +444,7 @@ export async function planPhase2(input: {
           access: false,
           tools: engine.tools,
         };
-        if (engine.hotels.length) {
+        if (engine.hotels.length && (engine.tools || []).includes("recherche_hotels")) {
           brief = {
             phone: input.phone,
             destination: briefIn?.destination || engine.hotels[0]?.city || engine.hotels[0]?.hotelName || null,
@@ -599,6 +628,18 @@ export async function planPhase2(input: {
     if (!turn.handoff) {
       turn = { ...turn, handoff: help === "transfer" ? "chauffeur" : "question" };
     }
+  }
+
+  if (asksHotelCatalogFormat(input.message) && (brief?.hotelPick || []).length) {
+    const recap = hotelOfferText({
+      destination: brief?.destination || brief?.hotelPick?.[0]?.city || "",
+      checkIn: brief?.start || "",
+      checkOut: brief?.end || "",
+      hotels: brief?.hotelPick || [],
+      lang: lang === "en" ? "en" : "fr",
+      adults: brief?.travellers || 2,
+    });
+    turn = signedFactTurn(recap, stayId, ["format_catalogue"]);
   }
 
   turn = attachHotelCatalog({
