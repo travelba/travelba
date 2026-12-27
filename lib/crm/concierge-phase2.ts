@@ -33,6 +33,7 @@ import {
   hotelOfferText,
   hotelPhotoCaptions,
   hotelPhotosFromOptions,
+  stayDatesLabel,
   stayDatesSpoken,
 } from "@/lib/crm/concierge-hotel-search";
 import {
@@ -45,14 +46,20 @@ import {
 } from "@/lib/crm/concierge-hotel-carousel";
 import {
   asksHotelBookFollowup,
+  hotelBookConfirmCopy,
   hotelBookEligible,
+  hotelBookResumeAsk,
   hotelNameFromHistory,
+  hotelPayFromHistory,
+  isHotelBookNudge,
+  lastHotelPayRecap,
   parseHotelPayChoice,
   pendingStillOpen,
   planHotelBookTurn,
   type HotelBookAccess,
   type HotelBookPending,
 } from "@/lib/crm/concierge-hotel-book";
+import { formatMoney } from "@/lib/crm/money";
 import type { HotelBookRunResult } from "@/lib/crm/concierge-hotel-book-run";
 
 export type Phase2Result = {
@@ -134,6 +141,34 @@ export function bookedHotelNote(
   return best ? { room: best.room, when: best.when } : { room: "", when: "" };
 }
 
+function confirmedHotelStay(
+  dossier: ConciergeDossier,
+  hotelName: string,
+  checkIn: string,
+  checkOut: string
+) {
+  if (!hotelName || !checkIn || !checkOut) return null;
+  for (const stay of dossier.stays) {
+    for (const item of stay.items) {
+      if (item.kind !== "hotel") continue;
+      const name = hotelItemName(item);
+      if (!hotelNamesMatch(hotelName, name) && !hotelNamesMatch(hotelName, stay.title || "")) continue;
+      const start = item.date || stay.startDate || "";
+      const end = item.endDate || stay.endDate || "";
+      if (start !== checkIn || end !== checkOut) continue;
+      return {
+        reference: stay.reference,
+        hotelName: name || hotelName,
+        room: item.room || "",
+        dates: stayDatesLabel(checkIn, checkOut, "fr"),
+        amount: formatMoney(item.amount ?? stay.totalAmount ?? 0, stay.currency || "EUR").replace(/\s/g, " "),
+        confirmation: item.reference || null,
+      };
+    }
+  }
+  return null;
+}
+
 function attachHotelCatalog(input: {
   turn: ConciergeTurn;
   brief: TripBrief | null;
@@ -211,7 +246,14 @@ async function applyHotelBook(input: {
 }): Promise<{ turn: ConciergeTurn; brief: TripBrief | null } | null> {
   if (asksBookedHotelFact(input.message)) return null;
   let hotels = input.brief?.hotelPick || [];
-  const followup = asksHotelBookFollowup(input.message);
+  const hotelContext = Boolean(
+    input.brief?.hotelBook ||
+      input.brief?.hotelChosen ||
+      input.brief?.hotelPick?.length ||
+      lastHotelPayRecap(input.history) ||
+      hotelPayFromHistory(input.history)
+  );
+  const followup = asksHotelBookFollowup(input.message) || (isHotelBookNudge(input.message) && hotelContext);
   const payNow = parseHotelPayChoice(input.message);
   const pendingExpired = Boolean(input.brief?.hotelBook && !pendingStillOpen(input.brief.hotelBook, input.now));
   const shouldRefresh = Boolean(
@@ -242,6 +284,50 @@ async function applyHotelBook(input: {
         /* le catalogue déjà coté reste le repli */
       }
     }
+  }
+  const hotelName =
+    hotels[0]?.hotelName ||
+    input.brief?.hotelChosen?.hotelName ||
+    input.brief?.hotelBook?.hotelName ||
+    hotelNameFromHistory(input.history) ||
+    "";
+  const already = confirmedHotelStay(
+    input.dossier,
+    hotelName,
+    input.brief?.start || input.brief?.hotelBook?.checkIn || "",
+    input.brief?.end || input.brief?.hotelBook?.checkOut || ""
+  );
+  if (already && (followup || payNow || hotelBookResumeAsk(input.message))) {
+    const reply = hotelBookConfirmCopy({
+      hotelName: already.hotelName,
+      room: already.room,
+      dates: already.dates,
+      amount: already.amount,
+      confirmation: already.confirmation,
+      reference: already.reference,
+      payMethod: payNow === "card" || hotelPayFromHistory(input.history) === "card" ? "card" : "agency",
+    });
+    const packed = packBubbles({
+      text: reply,
+      opening: conciergeOpening(input.history, input.now),
+      firstName: input.firstName,
+      lang: input.lang,
+    });
+    const body = packed.length ? packed : [withConciergeSignature(reply)];
+    return {
+      turn: {
+        handoff: null,
+        bookingId: input.stayId,
+        text: body.join("\n\n"),
+        messages: body,
+        cover: null,
+        mediaUrls: [],
+        optOut: false,
+        access: false,
+        tools: ["reserver_hotel"],
+      },
+      brief: input.brief ? { ...input.brief, hotelBook: null } : input.brief,
+    };
   }
   const booked = bookedHotelNote(
     input.dossier,
@@ -515,7 +601,9 @@ export async function planPhase2(input: {
         tools: engine.tools,
       };
     } else {
-      const usable = Boolean(engine.reply.trim()) && !engine.blocked && !engine.skipped && !leakInText(engine.reply);
+      const usable =
+        (engine.hotelBooked && Boolean(engine.reply.trim()) && !leakInText(engine.reply)) ||
+        (Boolean(engine.reply.trim()) && !engine.blocked && !engine.skipped && !leakInText(engine.reply));
       if (usable) {
         const packed = packBubbles({
           text: engine.reply,
@@ -739,7 +827,7 @@ export async function planPhase2(input: {
   if (
     hotelBookEligible(input.hotelAccess) &&
     !(turn.tools || []).includes("reserver_hotel") &&
-    (asksHotelBookFollowup(input.message) ||
+    (hotelBookResumeAsk(input.message) ||
       parseHotelPayChoice(input.message) ||
       Boolean(brief?.hotelBook?.awaitingPriceConfirm))
   ) {

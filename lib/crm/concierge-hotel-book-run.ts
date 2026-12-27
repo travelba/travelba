@@ -108,7 +108,19 @@ async function recentStay(admin: Admin, customerId: string, pending: HotelBookPe
     .gte("created_at", since)
     .order("created_at", { ascending: false })
     .limit(8);
-  const rows = (data || []) as { id: string; phase: string; state: { hotelName?: string; confirmation?: string | null; guests?: string[] }; created_at: string }[];
+  const rows = (data || []) as {
+    id: string;
+    phase: string;
+    state: {
+      hotelName?: string;
+      confirmation?: string | null;
+      guests?: string[];
+      reference?: string | null;
+      room?: string | null;
+      payMethod?: string | null;
+    };
+    created_at: string;
+  }[];
   return (
     rows.find((row) => {
       const name = foldHotelLabel(row.state?.hotelName || "");
@@ -150,10 +162,12 @@ export async function runConciergeHotelBook(input: {
       confirmation: already.state?.confirmation || null,
       reply: hotelBookConfirmCopy({
         hotelName: input.pending.hotelName,
-        room: input.pending.roomLabel,
+        room: already.state?.room || input.pending.roomLabel,
         dates: stayDatesLabel(input.pending.checkIn, input.pending.checkOut, "fr"),
         amount: formatMoney(input.pending.total, input.pending.currency).replace(/\s/g, " "),
         confirmation: already.state?.confirmation || null,
+        reference: already.state?.reference || null,
+        payMethod: input.pay,
       }),
     };
   }
@@ -265,6 +279,8 @@ export async function runConciergeHotelBook(input: {
         dates: opened.view.dates || stayDatesLabel(input.pending.checkIn, input.pending.checkOut, "fr"),
         amount: opened.view.amount || formatMoney(input.pending.total, input.pending.currency).replace(/\s/g, " "),
         confirmation: opened.view.confirmation,
+        reference: opened.view.dossier,
+        payMethod: "agency",
       }),
     };
   } catch {

@@ -97,6 +97,21 @@ export function asksHotelBookFollowup(message: string) {
   return false;
 }
 
+/** Relance courte après un récapitulatif hôtel : « Tu peux ? », « Vas-y ». */
+export function isHotelBookNudge(message: string) {
+  const text = fold(message)
+    .replace(/[-–—?!.,;:]/g, " ")
+    .replace(/\s+/g, " ")
+    .trim();
+  if (!text) return false;
+  if (/\b(table|restaurant|vol|avion|taxi|transfert|voiture|train)\b/.test(text)) return false;
+  return /^(tu peux|peux tu|pouvez vous|vous pouvez|tu pourrais|pourriez vous|vas y|allez y|go)$/.test(text);
+}
+
+export function hotelBookResumeAsk(message: string) {
+  return asksHotelBookFollowup(message) || isHotelBookNudge(message);
+}
+
 export function isHotelPriceConfirm(message: string) {
   const text = fold(message)
     .replace(/[-–—?!.,;:]/g, " ")
@@ -595,14 +610,16 @@ export function hotelBookConfirmCopy(input: {
   dates: string;
   amount: string;
   confirmation: string | null;
+  reference?: string | null;
+  payMethod?: "agency" | "card" | null;
 }) {
-  const lines = [
-    "Votre réservation est confirmée.",
-    `*${input.hotelName}*`,
-    input.room,
-    input.dates,
-    input.amount,
-  ];
+  const lines = ["Votre réservation est confirmée."];
+  if (input.reference && /^TB-\d{4}-\d+/i.test(input.reference)) {
+    lines.push(`Dossier ${input.reference.toUpperCase()}.`);
+  }
+  lines.push(`*${input.hotelName}*`, input.room, input.dates, input.amount);
+  if (input.payMethod === "agency") lines.push("Règlement par l’agence sur votre compte.");
+  if (input.payMethod === "card") lines.push("Règlement par carte bancaire.");
   if (input.confirmation) lines.push(`Confirmation ${input.confirmation}.`);
   return lines.filter(Boolean).join("\n");
 }
@@ -733,11 +750,19 @@ export function planHotelBookTurn(input: {
     input.chosen ||
     matchHotelRoom(input.message, input.hotels) ||
     null;
-  const followup = asksHotelBookFollowup(input.message);
   const payNow = parseHotelPayChoice(input.message);
   const payHist = hotelPayFromHistory(input.history);
   const priceConfirm = isHotelPriceConfirm(input.message);
   const pendingHot = pendingStillOpen(input.pending, input.now);
+  const hotelContext = Boolean(
+    pendingHot ||
+      input.pending?.awaitingPay ||
+      input.pending?.awaitingPriceConfirm ||
+      lastHotelPayRecap(input.history) ||
+      payHist ||
+      input.chosen
+  );
+  const followup = asksHotelBookFollowup(input.message) || (isHotelBookNudge(input.message) && hotelContext);
   const resume =
     pendingHot ||
     Boolean(payNow) ||
