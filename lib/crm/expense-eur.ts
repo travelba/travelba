@@ -2,6 +2,7 @@
  * Une dépense hors euros n’entre jamais au grand livre au chiffre d’origine.
  * Le montant Pliant facturé en euros passe d’abord ; sinon le cours BCE.
  * La devise et le montant d’origine restent dans les détails.
+ * Le libellé n’est pas une devise : un montant déjà en euros n’est pas reconverti.
  */
 
 import { quoteFromBoard, roundMoney, type FxBoard, type LeFxQuote } from "./eur-fx";
@@ -17,7 +18,6 @@ export const EXPENSE_FX_DATE_KEY = "taux_eur_date";
 export const EXPENSE_PLIANT_TX_KEY = "pliant_transaction_id";
 
 const ISO_CURRENCY = /^[A-Z]{3}$/;
-const TITLE_CURRENCY = /(?:\(|\s)([A-Z]{3})(?:\)|\s|$)/;
 const LAST4 = /(?:••|\*\*|····)\s*(\d{4})\b|(?:visa|carte|cb)\s*[•*·.\s]*(\d{4})\b/i;
 const DAY_MS = 24 * 60 * 60 * 1000;
 const MATCH_WINDOW_DAYS = 10;
@@ -112,8 +112,13 @@ function daysApart(left: string | null, right: string | null) {
   return Math.abs(a - b) / DAY_MS;
 }
 
-/** Devise de la dépense : détails, sinon le code ISO du libellé. Euro par défaut. */
-export function expenseCurrency(item: Pick<ExpenseLike, "title" | "details">): string {
+/**
+ * Devise de la dépense : uniquement les détails (`devise`, `currency`,
+ * `document_currency`, `supplier_currency`, `montant_mxn`).
+ * Une mention dans le libellé, par exemple « (39 863,32 MXN) », reste informative :
+ * le montant saisi est déjà en euros. Euro par défaut.
+ */
+export function expenseCurrency(item: Pick<ExpenseLike, "details">): string {
   const details = asDetails(item.details);
   const fromDetails =
     isoCurrency(details[EXPENSE_CURRENCY_KEY]) ||
@@ -122,14 +127,11 @@ export function expenseCurrency(item: Pick<ExpenseLike, "title" | "details">): s
     isoCurrency(details.supplier_currency);
   if (fromDetails) return fromDetails;
   if (money(details.montant_mxn) != null) return "MXN";
-  const title = String(item.title || "").toUpperCase();
-  const titled = title.match(TITLE_CURRENCY);
-  if (titled && titled[1] !== "EUR") return titled[1];
   return "EUR";
 }
 
 /** Montant d’origine dans la devise de la dépense, s’il est encore lisible. */
-export function expenseForeignAmount(item: Pick<ExpenseLike, "amount" | "title" | "details">): number | null {
+export function expenseForeignAmount(item: Pick<ExpenseLike, "amount" | "details">): number | null {
   const details = asDetails(item.details);
   const currency = expenseCurrency(item);
   const keyed = money(details[`montant_${currency.toLowerCase()}`]);
@@ -153,7 +155,7 @@ export function expenseEurLocked(item: Pick<ExpenseLike, "amount" | "details">) 
 }
 
 /** Vrai quand le montant stocké est encore le chiffre hors euros, pas l’équivalent. */
-export function expenseLooksUnconverted(item: Pick<ExpenseLike, "amount" | "title" | "details">) {
+export function expenseLooksUnconverted(item: Pick<ExpenseLike, "amount" | "details">) {
   const currency = expenseCurrency(item);
   if (currency === "EUR") return false;
   if (expenseEurLocked(item)) return false;

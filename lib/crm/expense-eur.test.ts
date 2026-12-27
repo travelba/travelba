@@ -161,6 +161,64 @@ test("une dépense en euros reste identique", () => {
   assert.equal(itemIncludedInLedger({ kind: "expense", amount: 40, include_in_ledger: true }, false), true);
 });
 
+const banyanEuro = {
+  kind: "expense",
+  title: "Extras Banyan Tree Cabo Marqués (39 863,32 MXN)",
+  amount: 1869.59,
+  start_at: "2026-12-26",
+  details: { quantity: 1, unit_price: 1869.59 },
+};
+
+test("un libellé (39 863,32 MXN) ne reconvertit pas 1 869,59 € à la création", () => {
+  assert.equal(expenseCurrency(banyanEuro), "EUR");
+  assert.equal(expenseLooksUnconverted(banyanEuro), false);
+  const plan = planExpenseEur({ item: banyanEuro, board: MXN_BOARD, day: "2026-12-26" });
+  assert.equal("error" in plan, false);
+  if ("error" in plan) return;
+  assert.equal(plan.amount, 1869.59);
+  assert.equal(plan.source, "eur");
+  assert.equal(plan.converted, false);
+  assert.equal(plan.currency, "EUR");
+  const twice = quoteFromBoard(1869.59, "MXN", "2026-12-26", MXN_BOARD).eur;
+  assert.notEqual(plan.amount, twice);
+  assert.equal(itemSellingAmount({ kind: "expense", amount: plan.amount, details: plan.details }), 1869.59);
+});
+
+test("une mise à jour à 1 869,59 € avec le même libellé MXN reste en euros", () => {
+  const updated = {
+    ...banyanEuro,
+    title: "Extras Banyan Tree Cabo Marqués (39 863,32 MXN)",
+    amount: 1869.59,
+    details: { quantity: 1, unit_price: 1869.59, montant_eur: 1869.59 },
+  };
+  assert.equal(expenseCurrency(updated), "EUR");
+  assert.equal(expenseLooksUnconverted(updated), false);
+  const plan = planExpenseEur({ item: updated, board: MXN_BOARD, day: "2026-12-26" });
+  assert.equal("error" in plan, false);
+  if ("error" in plan) return;
+  assert.equal(plan.amount, 1869.59);
+  assert.equal(plan.converted, false);
+});
+
+test("details.devise MXN convertit encore le montant d’origine", () => {
+  const foreign = {
+    kind: "expense",
+    title: "Extras Banyan Tree Cabo Marqués (39 863,32 MXN)",
+    amount: 39863.32,
+    start_at: "2026-12-26",
+    details: { devise: "MXN", montant_mxn: 39863.32, quantity: 1, unit_price: 39863.32 },
+  };
+  assert.equal(expenseCurrency(foreign), "MXN");
+  assert.equal(expenseLooksUnconverted(foreign), true);
+  const plan = planExpenseEur({ item: foreign, board: MXN_BOARD, day: "2026-12-26" });
+  assert.equal("error" in plan, false);
+  if ("error" in plan) return;
+  const expected = quoteFromBoard(39863.32, "MXN", "2026-12-26", MXN_BOARD).eur;
+  assert.equal(plan.amount, expected);
+  assert.equal(plan.source, "fx");
+  assert.notEqual(plan.amount, 39863.32);
+});
+
 test("une dépense sans carte de séjour entre dans Transactions", () => {
   assert.equal(expenseHasTripCard(fairmont, [hotel, fairmont]), false);
   assert.equal(expensePostsWithoutTripCard(fairmont, [hotel, fairmont]), true);
