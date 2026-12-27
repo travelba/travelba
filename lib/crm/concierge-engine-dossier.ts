@@ -537,6 +537,7 @@ export function normalizeDossier(input: {
   const voyageur = [
     input.dossier.firstName || "Client",
     input.dossier.company ? `société ${input.dossier.company}` : "",
+    input.dossier.homeCity ? `ville de départ habituelle ${input.dossier.homeCity}` : "",
     input.dossier.preferences.length ? `préférences ${input.dossier.preferences.join(", ")}` : "",
     companions.length ? `accompagnants ${companions.join(", ")}` : "",
     party.length ? `voyageurs ${[...new Set(party)].join(", ")}` : "",

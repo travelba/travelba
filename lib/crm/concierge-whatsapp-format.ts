@@ -20,13 +20,28 @@ export function scrubAdvisorNames(text: string) {
 }
 
 /** Gras Markdown, titres et liens cassés : WhatsApp ne les lit pas. Les retours à la ligne restent. */
+const IMAGE_URL =
+  /https:\/\/[^\s]+(?:cloudfront\.net|\.jpe?g|\.png|\.webp)(?:\?[^\s]*)?/gi;
+
+/** Une photo part en média. L’URL brute ne reste pas dans le texte WhatsApp. */
+export function stripHotelImageUrls(text: string) {
+  return text
+    .replace(IMAGE_URL, "")
+    .replace(/[ \t]+\n/g, "\n")
+    .replace(/\n{3,}/g, "\n\n")
+    .replace(/[ \t]{2,}/g, " ")
+    .trim();
+}
+
 export function formatWhatsappText(text: string) {
-  let out = scrubAdvisorNames(text.replace(/\r\n/g, "\n"));
+  let out = scrubAdvisorNames(stripHotelImageUrls(text.replace(/\r\n/g, "\n")));
   out = out.replace(/\[([^\]]+)\]\((https?:\/\/[^)\s]+)\)/g, "$1 $2");
   out = out.replace(/^#{1,6}\s+/gm, "");
   out = out.replace(/\*\*([^*\n]+)\*\*/g, "*$1*");
   out = out.replace(/__([^_\n]+)__/g, "*$1*");
   out = out.replace(/\*\*/g, "");
+  out = out.replace(/`([^`\n]+)`/g, "$1");
+  out = out.replace(/`/g, "");
   out = out
     .split("\n")
     .map((line) => line.replace(/[ \t]+/g, " ").trimEnd())

@@ -295,7 +295,7 @@ export async function liveWhatsappImage(url: string | null, fetchImpl: typeof fe
   try {
     const response = await fetchImpl(url, {
       method: "GET",
-      redirect: "manual",
+      redirect: "follow",
       signal: AbortSignal.timeout(8_000),
     });
     if (!response.ok) return null;

@@ -263,27 +263,43 @@ Votre location se termine demain.
 ## Vol aller puis retour
 Client : Paris Montpellier départ dimanche 28 mars retour mardi
 Concierge :
-Paris → Montpellier, dimanche 28 mars 2027.
-1. Air France AF7488 · ORY → MPL · 8h30 → 9h50 · direct
-2. Air France AF7688 · ORY → MPL · 18h10 → 19h30 · direct
-Quelle option aller vous convient, ou préférez-vous un autre créneau ?
+*Vols directs Paris → Montpellier*
+dimanche 28 mars 2027
+
+*Matin*
+• 08h30 → 09h50 · Air France AF7488 (ORY)
+
+*Soir*
+• 18h10 → 19h30 · Air France AF7688 (ORY)
+
+Quel horaire préférez-vous pour l’aller ? Je vous propose ensuite le retour du mardi 30 mars 2027.
 
 ## Horaires demandés
 Client : Quels sont les vols Paris–Miami demain ?
 Concierge :
-Paris → Miami, lundi 28 décembre 2026.
-1. Air France AF90 · CDG → MIA · 10h20 → 14h35 · direct
-2. Air France AF92 · CDG → MIA · 16h45 → 21h05 · direct
-Le tarif n’est pas encore chiffré. L’équipe peut le confirmer. Quelle option aller vous convient ?
+*Vols directs Paris → Miami*
+lundi 28 décembre 2026
+
+*Matin*
+• 10h20 → 14h35 · Air France AF90 (CDG)
+
+*Après-midi*
+• 16h45 → 21h05 · Air France AF92 (CDG)
+
+Quel horaire préférez-vous pour l’aller ?
 
 ## Tarif hôtel
 Client : Quel tarif pour le Bristol à Paris du 12 au 15 janvier, 2 adultes ?
 Concierge :
-Tarifs privilèges Travel BA à Le Bristol, Paris, du 12 janvier 2027 au 15 janvier 2027, 1 chambre, 2 adultes.
-1. Deluxe
-1 240 € / nuit · 3 720 € le séjour
-Petit-déjeuner quotidien pour deux personnes, Crédit hôtel
-Quelle option dois-je retenir pour l’agence ? Rien n’est réservé.
+*Le Bristol* — Paris
+Du 12 au 15 janvier 2027 · 1 chambre, 2 adultes
+
+*1. Deluxe — 3 720 €*
+Literie · Vue · description réelle de la catégorie
+
+_Inclus avec Travel BA :_ Petit-déjeuner quotidien pour deux personnes, Crédit hôtel.
+
+Souhaitez-vous que je demande la disponibilité sur l’une de ces catégories ?
 
 ## Partage
 Client : Comment partager le voyage à ma femme ?

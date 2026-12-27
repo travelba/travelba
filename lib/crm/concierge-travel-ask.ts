@@ -19,6 +19,8 @@ import {
   matchFlightChoice,
   outboundOfferText,
   preferFromMessage,
+  laterDepartMin,
+  momentFromClientMessage,
   returnOfferText,
   unpackFlightWishes,
   type FlightPickState,
@@ -32,6 +34,7 @@ import {
   type HotelStaySearchFn,
 } from "./concierge-hotel-search";
 import type { HotelRoomOccupancy } from "./hotel-search";
+import { inferFlightAsk } from "./concierge-flight-context";
 
 export type HeldStay = {
   id: string;
@@ -311,7 +314,12 @@ export function parseNaturalDates(message: string, now = new Date()): TravelDate
   const text = fold(message);
   const today = civilDate(now, "Europe/Paris");
 
-  if (/\b(depart|aller)\b/.test(text) && /\bdemain\b/.test(text) && /\b(retour|apres-demain|apres demain)\b/.test(text)) {
+  if (
+    /\b(depart|aller)\b/.test(text) &&
+    /\bdemain\b/.test(text) &&
+    /\b(retour|apres-demain|apres demain)\b/.test(text) &&
+    !/\bretour(?:\s+le)?\s+\d{1,2}\b/.test(text)
+  ) {
     return { start: addIsoDays(today, 1), end: addIsoDays(today, 2), monthOnly: false };
   }
   if (/\bdemain\b/.test(text) && /\b(apres-demain|apres demain)\b/.test(text)) {
@@ -340,6 +348,14 @@ export function parseNaturalDates(message: string, now = new Date()): TravelDate
     new RegExp(`\\bretour(?:\\s+le)?\\s+(?:(${WEEKDAY_ALT})\\s+)?(\\d{1,2})(?:er)?(?:\\s+(${MONTH_ALT}))?(?:\\s+(\\d{4}))?`)
   );
   const weekdayReturn = text.match(new RegExp(`\\bretour\\s+(?:le\\s+)?(${WEEKDAY_ALT})\\b`));
+
+  if (/\bdemain\b/.test(text) && numberedReturn?.[3]) {
+    const month = MONTHS[numberedReturn[3]];
+    const year = upcomingYear(month, Number(numberedReturn[2]), now, numberedReturn[4]);
+    const end = iso(year, month, Number(numberedReturn[2]));
+    const start = addIsoDays(today, 1);
+    if (end && end >= start) return { start, end, monthOnly: false };
+  }
 
   if (outbound) {
     const month = MONTHS[outbound[3]];
@@ -498,6 +514,7 @@ export function asksFlightShopping(message: string) {
   const flightish = /\b(vol|vols|avion|horaires?)\b/.test(text);
   if (!flightish) return false;
   if (/\b(quels?|quelles?|directs?|options?|disponib|rentrer|horaires?)\b/.test(text)) return true;
+  if (/\b(j'ai besoin|il me faut|il nous faut|voudrais|aller et retour|aller-retour)\b/.test(text)) return true;
   if (extractRoute(message).origin && extractRoute(message).destination) return true;
   return false;
 }
@@ -828,6 +845,7 @@ async function shopFlights(input: {
           date: input.start,
           flights: pick.outbound,
           lang,
+          returnDate: input.end,
         }),
         null,
         pick
@@ -890,6 +908,8 @@ async function shopFlights(input: {
   }
 
   const prefer = preferFromMessage(input.message) || (asksOtherFlights(input.message) ? "evening" : null);
+  const departMin = laterDepartMin(input.message, pick.step === "return" ? pick.inbound : pick.outbound);
+  const moment = momentFromClientMessage(input.message);
   if (pick.step === "return" && pick.chosenOutbound) {
     const found = await search({
       origin: input.destination,
@@ -897,7 +917,9 @@ async function shopFlights(input: {
       date: input.end || input.start,
       adults: passengers,
       cabin,
-      prefer,
+      prefer: departMin ? null : prefer,
+      departMin,
+      moment: departMin ? null : moment,
       excludeIds: asksOtherFlights(input.message) ? pick.inbound.map((row) => row.id) : [],
       directOnly: asksDirectFlights(input.message),
     });
@@ -924,7 +946,9 @@ async function shopFlights(input: {
     date: input.start,
     adults: passengers,
     cabin,
-    prefer,
+    prefer: departMin ? null : prefer,
+    departMin,
+    moment: departMin ? null : moment,
     excludeIds: asksOtherFlights(input.message) ? pick.outbound.map((row) => row.id) : [],
     directOnly: asksDirectFlights(input.message),
   });
@@ -945,6 +969,7 @@ async function shopFlights(input: {
       date: input.start,
       flights: found.flights,
       lang,
+      returnDate: input.end,
     }),
     null,
     pick
@@ -1215,12 +1240,18 @@ export async function planTravelAsk(input: {
       ? storedDest
       : null;
   const pickingNow = Boolean(brief.flightPick && brief.flightPick.step !== "done");
+  const inferred = inferFlightAsk({
+    message: input.message,
+    history,
+    dossier: input.dossier,
+    now,
+  });
   const destination = pickingNow
-    ? brief.flightPick?.destination || keptDest || routeAll.destination
-    : routeNow.destination || keptDest || routeAll.destination;
+    ? brief.flightPick?.destination || inferred?.destination || keptDest || routeAll.destination || null
+    : routeNow.destination || inferred?.destination || keptDest || routeAll.destination || null;
   const origin = pickingNow
-    ? brief.flightPick?.origin || brief.origin || routeAll.origin
-    : routeNow.origin || brief.origin || brief.flightPick?.origin || routeAll.origin;
+    ? brief.flightPick?.origin || brief.origin || inferred?.origin || routeAll.origin || null
+    : routeNow.origin || inferred?.origin || brief.origin || brief.flightPick?.origin || routeAll.origin || null;
   const placesNow = routeNow.places;
 
   let dates: TravelDates | null = brief.start
@@ -1230,6 +1261,9 @@ export async function planTravelAsk(input: {
     dates = mergeDates(dates, parseNaturalDates(row.body, now));
   }
   dates = mergeDates(dates, parseNaturalDates(input.message, now));
+  if (inferred?.start && (!dates?.start || dates.monthOnly)) {
+    dates = { start: inferred.start, end: inferred.end, monthOnly: false };
+  }
 
   const city = destination || origin || null;
   const hits = city ? findStaysForCity(city, input.dossier, input.heldStays || []) : [];
@@ -1252,7 +1286,8 @@ export async function planTravelAsk(input: {
 
   const previous = lastOutbound(history);
   const lookup = asksReservationLookup(input.message);
-  const kind = serviceKind(corpus);
+  const kindNow = serviceKind(input.message);
+  const kind = kindNow !== "stay" ? kindNow : serviceKind(corpus);
 
   if (lookup && city && !matched) {
     const text = avoidRepeat(
