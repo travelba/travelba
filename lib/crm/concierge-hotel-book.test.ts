@@ -5,9 +5,12 @@ import { buildConciergeDossier } from "./whatsapp-concierge";
 import {
   asksHotelBook,
   asksHotelBookFollowup,
+  hotelBookConfirmCopy,
   hotelBookErrorCopy,
   hotelBookIdempotencyKey,
   hotelBookRecap,
+  hotelBookResumeAsk,
+  isHotelBookNudge,
   parseHotelPayChoice,
   planHotelBookTurn,
   isHotelDemonstrative,
@@ -1135,4 +1138,289 @@ test("la re-cotation refuse de réserver si le tarif live a changé", async () =
   assert.match(result.reply, /Le tarif a changé/);
   assert.match(result.reply, /320 €/);
   assert.equal(result.pending?.awaitingPriceConfirm, true);
+});
+
+const FAIL_TU_PEUX =
+  "Je ne peux pas encore finaliser la réservation depuis cet échange. L’équipe Travel BA doit reprendre la demande pour confirmer la Chambre Classique du 28 au 29 mars, avec règlement sur votre compte agence. Rien n’est encore réservé.\n\nLe Concierge - Travel BA";
+
+function bookedMarch28Dossier() {
+  return buildConciergeDossier({
+    firstName: "Benjamin",
+    bookings: [
+      {
+        id: "stay-mpl-28",
+        reference: "TB-2026-0390",
+        title: "Montpellier",
+        destination: "Montpellier",
+        start_date: "2027-03-28",
+        end_date: "2027-03-29",
+        currency: "EUR",
+        total_amount: 305,
+        visible_to_client: true,
+        prices_visible: true,
+        cover_image_path: null,
+      },
+    ],
+    items: [
+      {
+        id: "hotel-mpl-28",
+        booking_id: "stay-mpl-28",
+        kind: "hotel",
+        title: "Hôtel Richer de Belleval",
+        start_at: "2027-03-28T00:00:00+00:00",
+        end_at: "2027-03-29T00:00:00+00:00",
+        amount: 305,
+        visible_to_client: true,
+        confirmation_ref: "30175SH004788",
+        details: {
+          city: "Montpellier",
+          room: "Chambre Classique",
+          hotel_name: "Hôtel Richer de Belleval",
+        },
+      },
+    ],
+  });
+}
+
+test("Tu peux ? est une relance courte de réservation hôtel", () => {
+  assert.equal(isHotelBookNudge("Tu peux ?"), true);
+  assert.equal(isHotelBookNudge("Vas-y"), true);
+  assert.equal(hotelBookResumeAsk("Tu peux ?"), true);
+  assert.equal(asksHotelBookFollowup("Tu peux ?"), false);
+  assert.equal(isHotelBookNudge("Tu peux me réserver une table ?"), false);
+  const plan = planHotelBookTurn({
+    message: "Tu peux ?",
+    hotels: LIVE_ROOMS,
+    checkIn: "2027-03-28",
+    checkOut: "2027-03-29",
+    access: ACCESS,
+    now: LATER,
+    history: [
+      { direction: "outbound", body: RECAP_305 },
+      { direction: "inbound", body: "Agence" },
+      { direction: "outbound", body: FAIL_AGENCE },
+      { direction: "inbound", body: "Tu peux me réserver ?" },
+      { direction: "outbound", body: FAIL_TU_PEUX },
+    ],
+  });
+  assert.equal(plan.kind, "execute");
+  if (plan.kind === "execute") assert.equal(plan.pay, "agency");
+});
+
+test("Tu peux ? après Agence recote et réserve sans le moteur", async () => {
+  let opened: { payMethod?: string; room?: string } = {};
+  const booked = await planPhase2({
+    phone: "+33601020304",
+    message: "Tu peux ?",
+    dossier: benjaminDossier(),
+    history: [
+      { direction: "outbound", body: RECAP_305, at: NOW.toISOString() },
+      { direction: "inbound", body: "Agence", at: NOW.toISOString() },
+      { direction: "outbound", body: FAIL_AGENCE, at: NOW.toISOString() },
+      { direction: "inbound", body: "Tu peux me réserver ?", at: "2026-12-27T21:47:22.000Z" },
+      { direction: "outbound", body: FAIL_TU_PEUX, at: "2026-12-27T21:47:38.000Z" },
+    ],
+    brief: stayBrief(),
+    now: new Date("2026-12-27T22:24:13.000Z"),
+    engineEnv: { CONCIERGE_ENGINE: "live" },
+    engineGenerate: async () => {
+      throw new Error("Tu peux ? doit réserver sans le moteur");
+    },
+    searchHotels: async () => ({ ok: true, hotels: LIVE_ROOMS, source: "inject" }),
+    hotelAccess: ACCESS,
+    bookHotel: async ({ pending, pay }) => {
+      opened = { payMethod: pay, room: pending.roomLabel };
+      return {
+        ok: true,
+        booked: true,
+        confirmation: "30175SH004788",
+        reply: hotelBookConfirmCopy({
+          hotelName: pending.hotelName,
+          room: pending.roomLabel,
+          dates: "Du 28 au 29 mars 2027",
+          amount: "305 €",
+          confirmation: "30175SH004788",
+          reference: "TB-2026-0390",
+          payMethod: "agency",
+        }),
+      };
+    },
+  });
+  assert.equal(opened.payMethod, "agency");
+  assert.match(opened.room || "", /Classique/i);
+  assert.match(booked.turn.text, /Votre réservation est confirmée/);
+  assert.match(booked.turn.text, /TB-2026-0390/);
+  assert.match(booked.turn.text, /Hôtel Richer de Belleval/);
+  assert.match(booked.turn.text, /Chambre Classique/);
+  assert.match(booked.turn.text, /Règlement par l’agence sur votre compte/);
+  assert.equal(signatureCount(booked.turn.text), 1);
+  assert.match(booked.turn.text, /\nLe Concierge - Travel BA$/);
+  assert.equal(/Je n’ai pas cette information/i.test(booked.turn.text), false);
+  assert.equal((booked.turn.tools || []).includes("web:perplexity"), false);
+});
+
+test("Tu peux ? après un séjour déjà confirmé renvoie la confirmation, sans fallback", async () => {
+  let bookedCount = 0;
+  const confirmed = await planPhase2({
+    phone: "+33601020304",
+    message: "Tu peux ?",
+    dossier: bookedMarch28Dossier(),
+    history: [
+      { direction: "outbound", body: RECAP_305, at: NOW.toISOString() },
+      { direction: "inbound", body: "Agence", at: NOW.toISOString() },
+      { direction: "outbound", body: FAIL_AGENCE, at: NOW.toISOString() },
+    ],
+    brief: stayBrief(),
+    now: new Date("2026-12-27T22:24:50.000Z"),
+    engineEnv: { CONCIERGE_ENGINE: "live" },
+    engineGenerate: async () => {
+      throw new Error("un séjour déjà confirmé ne passe pas par le moteur");
+    },
+    searchHotels: async () => ({ ok: true, hotels: LIVE_ROOMS, source: "inject" }),
+    hotelAccess: ACCESS,
+    bookHotel: async () => {
+      bookedCount += 1;
+      return { ok: true, booked: true, confirmation: "NO", reply: "ne doit pas réserver une seconde fois" };
+    },
+  });
+  assert.equal(bookedCount, 0);
+  assert.match(confirmed.turn.text, /Votre réservation est confirmée/);
+  assert.match(confirmed.turn.text, /TB-2026-0390/);
+  assert.match(confirmed.turn.text, /Hôtel Richer de Belleval/);
+  assert.match(confirmed.turn.text, /Chambre Classique/);
+  assert.match(confirmed.turn.text, /Du 28 au 29 mars 2027/);
+  assert.match(confirmed.turn.text, /Règlement par l’agence sur votre compte/);
+  assert.equal(signatureCount(confirmed.turn.text), 1);
+  assert.equal(/Je n’ai pas cette information/i.test(confirmed.turn.text), false);
+});
+
+test("un timeout moteur après openDirectStay garde la confirmation", async () => {
+  const booked = await planPhase2({
+    phone: "+33601020304",
+    message: "finalise s’il vous plaît",
+    dossier: benjaminDossier(),
+    history: [
+      { direction: "outbound", body: RECAP_305, at: NOW.toISOString() },
+      { direction: "inbound", body: "Agence", at: NOW.toISOString() },
+    ],
+    brief: stayBrief(),
+    now: NOW,
+    engineEnv: { CONCIERGE_ENGINE: "live" },
+    engineGenerate: async ({ tools }) => {
+      await tools.reserver_hotel({ chambre: "Chambre Classique", paiement: "Agence" });
+      throw new Error("timeout");
+    },
+    hotelAccess: ACCESS,
+    bookHotel: async ({ pending }) => ({
+      ok: true,
+      booked: true,
+      confirmation: "30175SH004788",
+      reply: hotelBookConfirmCopy({
+        hotelName: pending.hotelName,
+        room: pending.roomLabel,
+        dates: "Du 28 au 29 mars 2027",
+        amount: "305 €",
+        confirmation: "30175SH004788",
+        reference: "TB-2026-0390",
+        payMethod: "agency",
+      }),
+    }),
+  });
+  assert.match(booked.turn.text, /Votre réservation est confirmée/);
+  assert.match(booked.turn.text, /TB-2026-0390/);
+  assert.equal(/Je n’ai pas cette information/i.test(booked.turn.text), false);
+  assert.equal((booked.turn.tools || []).includes("reserver_hotel"), true);
+  assert.equal(signatureCount(booked.turn.text), 1);
+});
+
+test("la confirmation cite le dossier, l’hôtel, la catégorie, les dates et le règlement agence", () => {
+  const text = hotelBookConfirmCopy({
+    hotelName: "Hôtel Richer de Belleval",
+    room: "Chambre Classique",
+    dates: "Du 28 au 29 mars 2027",
+    amount: "305 €",
+    confirmation: "30175SH004788",
+    reference: "TB-2026-0390",
+    payMethod: "agency",
+  });
+  assert.match(text, /Dossier TB-2026-0390/);
+  assert.match(text, /Règlement par l’agence sur votre compte/);
+  assert.equal(/Je n’ai pas cette information/i.test(text), false);
+});
+
+test("un séjour déjà confirmé dans les 15 minutes ne rouvre pas openDirectStay", async () => {
+  let opens = 0;
+  const result = await runConciergeHotelBook({
+    customer: {
+      id: "07b9dde3-de59-4b1a-88b7-03a6e23e98a6",
+      first_name: "Benjamin",
+      last_name: "Boukris",
+      email: "benjamin@example.com",
+      ...ACCESS,
+    },
+    pending: {
+      hotelName: ROOM.hotelName,
+      city: ROOM.city,
+      roomLabel: "Chambre Classique",
+      checkIn: "2027-03-28",
+      checkOut: "2027-03-29",
+      total: 305,
+      currency: "EUR",
+      benefits: ROOM.benefits,
+      cancellation: ROOM.cancellation,
+      askedAt: NOW.toISOString(),
+      awaitingPay: true,
+    },
+    pay: "agency",
+    deps: {
+      admin: {
+        from() {
+          const api = {
+            select() {
+              return api;
+            },
+            eq() {
+              return api;
+            },
+            gte() {
+              return api;
+            },
+            order() {
+              return api;
+            },
+            limit() {
+              return Promise.resolve({
+                data: [
+                  {
+                    id: "a6caa520-0e7b-4a8f-800f-5e7046d13e5e",
+                    phase: "confirmed",
+                    created_at: NOW.toISOString(),
+                    offer_id: "24fca8d4-e521-4e62-8a74-b615ed5037fd",
+                    state: {
+                      hotelName: ROOM.hotelName,
+                      confirmation: "30175SH004788",
+                      reference: "TB-2026-0390",
+                      room: "Chambre Classique",
+                    },
+                  },
+                ],
+                error: null,
+              });
+            },
+          };
+          return api;
+        },
+      } as never,
+      nowMs: NOW.getTime() + 20_000,
+      openStay: async () => {
+        opens += 1;
+        return { ok: false as const, message: "ne doit pas ouvrir" };
+      },
+    },
+  });
+  assert.equal(opens, 0);
+  assert.equal(result.booked, true);
+  assert.match(result.reply, /TB-2026-0390/);
+  assert.match(result.reply, /Règlement par l’agence sur votre compte/);
+  assert.equal(/Je n’ai pas cette information/i.test(result.reply), false);
 });

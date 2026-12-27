@@ -67,6 +67,7 @@ import {
   type HotelStaySearchFn,
 } from "@/lib/crm/concierge-hotel-search";
 import {
+  hotelBookResumeAsk,
   lastOutboundAskedHotelPay,
   parseHotelPayChoice,
   planHotelBookTurn,
@@ -113,6 +114,25 @@ import {
 export type { EngineCheckin, EngineTraveler };
 
 const ENGINE_TIMEOUT_MS = 22_000;
+/** Re-cotation live + openDirectStay : le budget de 22 s coupait la confirmation. */
+const HOTEL_BOOK_TIMEOUT_MS = 45_000;
+
+function engineTimeoutMs(
+  message: string,
+  history: ConciergeHistoryTurn[],
+  hotelBook: HotelBookPending | null | undefined
+) {
+  if (
+    hotelBookResumeAsk(message) ||
+    parseHotelPayChoice(message) ||
+    lastOutboundAskedHotelPay(history) ||
+    hotelBook?.awaitingPay ||
+    hotelBook?.awaitingPriceConfirm
+  ) {
+    return HOTEL_BOOK_TIMEOUT_MS;
+  }
+  return ENGINE_TIMEOUT_MS;
+}
 const SAFE_REPLY = "Je n’ai pas cette précision dans votre dossier.";
 const HANDOFF_KINDS = ["question", "quote", "change", "formality", "complaint", "payment", "chauffeur", "urgent"] as const;
 
@@ -1163,11 +1183,11 @@ export async function generateEngineReply(input: {
   const model = key ? createOpenAI({ apiKey: key })(id) : `openai/${id}`;
   const result = await generateText({
     model,
-    abortSignal: AbortSignal.timeout(ENGINE_TIMEOUT_MS),
+    abortSignal: AbortSignal.timeout(engineTimeoutMs(input.message, input.history, input.session.hotelBook)),
     maxRetries: 0,
     temperature: 0.2,
     maxOutputTokens: 1100,
-    stopWhen: stepCountIs(5),
+    stopWhen: [stepCountIs(5), () => input.session.hotelBooked],
     tools: asyncTools(input.base, input.web, input.session, input.hidden),
     providerOptions: {
       openai: { reasoningEffort: "low" },
@@ -1336,6 +1356,7 @@ export async function runConciergeEngine(input: EngineInput): Promise<EngineResu
   if (session.hotelBooked && session.hotelBookReply) reply = session.hotelBookReply;
   reply = formatWhatsappText(stripConciergeSignature(reply));
   const webProvider = webProviderLogName(web.name);
+  const bookedKeep = Boolean(session.hotelBooked && session.hotelBookReply);
   if (!input.generate) {
     console.info(
       "[concierge-engine]",
@@ -1343,7 +1364,7 @@ export async function runConciergeEngine(input: EngineInput): Promise<EngineResu
         web: webProvider,
         tools: session.called,
         latencyMs: Date.now() - started,
-        blocked: filtered.blocked,
+        blocked: bookedKeep ? false : filtered.blocked,
         handoff: session.handoff,
       })
     );
@@ -1356,12 +1377,12 @@ export async function runConciergeEngine(input: EngineInput): Promise<EngineResu
     bookingId:
       stayForAction(input.message, input.dossier, now)?.id || orderStays(input.dossier.stays, now)[0]?.id || null,
     corpus,
-    blocked: acknowledged ? false : filtered.blocked,
+    blocked: bookedKeep || acknowledged ? false : filtered.blocked,
     latencyMs: Date.now() - started,
     tokens,
     model,
     webProvider,
-    skipped: acknowledged || drafted ? null : "vide",
+    skipped: bookedKeep || acknowledged || drafted ? null : "vide",
     access: false,
     optOut: false,
     summary: session.summary,
