@@ -866,10 +866,13 @@ export const MCP_TOOLS: ToolDef[] = [
     name: "rapprocher_pliant",
     write: true,
     description:
-      "Rapproche un débit Pliant sur la réservation désignée. Les deux identifiants sont obligatoires. Par défaut, une ligne Dépense du dossier est créée (une par transaction Pliant : commerçant, montant, date), renvoyée en ligne_depense_id, « à valider » : cachée au client (livre, prix, facture, règlement) jusqu’à mettre_a_jour_dossier.depense.valider ; son montant se corrige par le même outil, sans toucher la transaction Pliant. Le compte est celui qui règle le séjour. Ne choisit pas la réservation à la place de l’agence.",
+      "Rapproche un débit Pliant sur la réservation désignée. Les deux identifiants sont obligatoires. mode : cout_carte (avec carte_id), cout_sejour (défaut) ou extra. Un coût n’ouvre pas de vente. extra crée une dépense « à valider », cachée au client jusqu’à mettre_a_jour_dossier.depense.valider. Si une carte du dossier a un montant proche ou le même fournisseur, extra exige confirmer_doublon true. Ne choisit pas la réservation à la place de l’agence.",
     input: {
       mouvement_id: z.string().trim().describe("Identifiant de la dépense Pliant"),
       dossier_id: z.string().trim().describe("Identifiant de la réservation"),
+      mode: z.enum(["cout_carte", "cout_sejour", "extra"]).optional().describe("cout_carte, cout_sejour (défaut) ou extra"),
+      carte_id: z.string().trim().max(80).optional().describe("Carte prestation, si mode vaut cout_carte"),
+      confirmer_doublon: z.boolean().optional().describe("true pour créer un extra malgré une carte proche"),
     },
     run: (args) => reconcilePliantDebit(args),
   },
@@ -878,7 +881,7 @@ export const MCP_TOOLS: ToolDef[] = [
     write: true,
     openWorld: true,
     description:
-      "Crée une carte Pliant sur le dossier (dossier_id ou reference), au nom indiqué (ex. Hôtel). Plafond total obligatoire, en euros par défaut. transactions : nombre d’achats, 1 par défaut. produit vaut travel_3 par défaut : Visa Travel 3 % sans 3DS (PLIANT_TRAVEL_PURCHASING_VIRTUAL_VISA_300_N3D), pour les hôtels, le GDS et la plupart des commerçants voyage. trois_ds vrai, avec travel_3, demande le 3DS frictionless (PLIANT_TRAVEL_PURCHASING_VIRTUAL_VISA_300) : le 3DS seulement pour un commerçant qui l’exige, comme Ryanair. Si cette variante manque, la création est refusée. Sinon, si la carte sans 3DS n’est pas émissible, PLIANT_VIRTUAL_TRAVEL, puis une carte à usage unique (1 achat) ou une carte virtuelle. produit commercial_choice émet seulement PLIANT_VIRTUAL_TRAVEL_CC (Visa Commercial Choice Travel, sans 3DS). Si elle n’est pas émissible, la création est refusée, sans repli vers le 3 %. commercial_choice avec trois_ds est refusé. Toute autre config _CC reste interdite, y compris en repli. Le nombre est toujours envoyé sur une carte voyage, plafond total et montant d’un achat égal au plafond. La réponse donne card_config, et avertissement si les cartes voyage ne sont pas activées. Aucune restriction : ni devise, ni pays, ni commerçant, ni catégorie, ni mode d’acceptation. La carte reste rattachée au dossier : chaque débit s’y rapproche. Ne renvoie jamais le numéro ni le CVV. lire_carte_pliant, juste après, donne le numéro au jeton général, au jeton carte, et à une clé tbk_ qui a le droit Créer une carte Pliant. Jeton général, jeton carte, ou clé tbk_ avec le droit Créer une carte Pliant. Sans confirmer, aperçu seulement : la carte n’est pas créée.",
+      "Crée une carte Pliant sur le dossier (dossier_id ou reference), au nom indiqué (ex. Hôtel). usage_kind vaut prestation par défaut : le débit est un coût, sans vente. extra crée une dépense à valider. booking_item_id pose le coût sur cette carte. Plafond total obligatoire, en euros par défaut. transactions : nombre d’achats, 1 par défaut. produit vaut travel_3 par défaut : Visa Travel 3 % sans 3DS (PLIANT_TRAVEL_PURCHASING_VIRTUAL_VISA_300_N3D), pour les hôtels, le GDS et la plupart des commerçants voyage. trois_ds vrai, avec travel_3, demande le 3DS frictionless (PLIANT_TRAVEL_PURCHASING_VIRTUAL_VISA_300) : le 3DS seulement pour un commerçant qui l’exige, comme Ryanair. Si cette variante manque, la création est refusée. Sinon, si la carte sans 3DS n’est pas émissible, PLIANT_VIRTUAL_TRAVEL, puis une carte à usage unique (1 achat) ou une carte virtuelle. produit commercial_choice émet seulement PLIANT_VIRTUAL_TRAVEL_CC (Visa Commercial Choice Travel, sans 3DS). Si elle n’est pas émissible, la création est refusée, sans repli vers le 3 %. commercial_choice avec trois_ds est refusé. Toute autre config _CC reste interdite, y compris en repli. Le nombre est toujours envoyé sur une carte voyage, plafond total et montant d’un achat égal au plafond. La réponse donne card_config, et avertissement si les cartes voyage ne sont pas activées. Aucune restriction : ni devise, ni pays, ni commerçant, ni catégorie, ni mode d’acceptation. La carte reste rattachée au dossier : chaque débit s’y rapproche. Ne renvoie jamais le numéro ni le CVV. lire_carte_pliant, juste après, donne le numéro au jeton général, au jeton carte, et à une clé tbk_ qui a le droit Créer une carte Pliant. Jeton général, jeton carte, ou clé tbk_ avec le droit Créer une carte Pliant. Sans confirmer, aperçu seulement : la carte n’est pas créée.",
     input: {
       dossier_id: z.string().trim().max(80).optional().describe("Identifiant du dossier"),
       reference: z.string().trim().max(80).optional().describe("Référence du dossier, ex. TB-2026-0082"),
@@ -903,6 +906,12 @@ export const MCP_TOOLS: ToolDef[] = [
         .enum(["travel_3", "commercial_choice"])
         .optional()
         .describe("travel_3 : Visa Travel 3 % (défaut). commercial_choice : PLIANT_VIRTUAL_TRAVEL_CC seulement, sans 3DS et sans repli"),
+      usage_kind: z
+        .enum(["prestation", "extra"])
+        .optional()
+        .describe("prestation (défaut) : le débit est un coût. extra : le débit crée une dépense à valider"),
+      booking_item_id: z.string().trim().max(80).optional().describe("Carte prestation cible, facultatif"),
+      carte_id: z.string().trim().max(80).optional().describe("Même identifiant que booking_item_id"),
       confirmer: confirmOpt,
     },
     run: (args) =>
@@ -918,6 +927,8 @@ export const MCP_TOOLS: ToolDef[] = [
           transactions: args.transactions,
           trois_ds: args.trois_ds === true,
           produit: args.produit || "travel_3",
+          usage_kind: args.usage_kind || "prestation",
+          booking_item_id: args.booking_item_id || args.carte_id,
         },
         () =>
           createPliantCard({
@@ -932,6 +943,8 @@ export const MCP_TOOLS: ToolDef[] = [
             nom_titulaire: str(args, "nom_titulaire"),
             trois_ds: args.trois_ds === true,
             produit: args.produit,
+            usage_kind: args.usage_kind,
+            booking_item_id: str(args, "booking_item_id") || str(args, "carte_id"),
           })
       ),
   },
@@ -3015,6 +3028,7 @@ export const MCP_TOOLS: ToolDef[] = [
           prix: z.union([z.number(), z.string()]).optional().describe("Prix vendu. Omis : pas de vente, seulement le libellé"),
         })
         .optional(),
+      confirmer_doublon: z.boolean().optional().describe("true pour créer un extra malgré une carte proche"),
     },
     run: (args) => comptabiliteSortie(args),
   },

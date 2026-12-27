@@ -25,6 +25,8 @@ export async function POST(request: Request, ctx: Ctx) {
         transactionCount?: string;
         troisDs?: boolean;
         produit?: string;
+        usageKind?: string;
+        bookingItemId?: string;
         itemId?: string;
         pliantCardId?: string;
       }
@@ -46,6 +48,8 @@ export async function POST(request: Request, ctx: Ctx) {
         transactionCount: typeof body?.transactionCount === "string" ? body.transactionCount : "",
         troisDs: body?.troisDs === true,
         produit: body?.produit === "commercial_choice" ? "commercial_choice" : "travel_3",
+        usageKind: body?.usageKind === "extra" ? "extra" : "prestation",
+        bookingItemId: typeof body?.bookingItemId === "string" ? body.bookingItemId : null,
       });
       return NextResponse.json({ ok: true, cardConfig: issued.cardConfig, avertissement: issued.avertissement });
     } catch (error) {

@@ -11,7 +11,7 @@ import {
   type DossierSpendAction,
 } from "./pliant-dossier";
 import { pliantDossierLabels, type PliantDossierLink, type PliantStayRef } from "./pliant-tx";
-import { ensurePliantExpenseItem, removePliantExpenseItem, syncPliantExpenseItem } from "./pliant-expense-db";
+import { ensurePliantExpenseItem, loadPliantCardIntent, removePliantExpenseItem, syncPliantExpenseItem } from "./pliant-expense-db";
 import type { TripCost } from "./trip-costs";
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
@@ -126,7 +126,12 @@ async function selectCosts(admin: SupabaseClient, spendIds: string[]) {
   return { costs, stateKnown };
 }
 
-async function applyAction(admin: SupabaseClient, action: DossierSpendAction, bookingOfCost?: string | null) {
+async function applyAction(
+  admin: SupabaseClient,
+  action: DossierSpendAction,
+  bookingOfCost?: string | null,
+  cardId?: string | null
+) {
   if (action.op === "drop") {
     const { error } = await admin.from("crm_trip_costs").delete().eq("id", action.costId);
     if (error) throw new Error(error.message);
@@ -148,12 +153,17 @@ async function applyAction(admin: SupabaseClient, action: DossierSpendAction, bo
     updated_at: new Date().toISOString(),
   };
   if (action.op === "insert") {
-    // Par défaut, la dépense de la carte devient une ligne Dépense du dossier (une par transaction).
-    const expense = await quietly(() => ensurePliantExpenseItem(admin, action.bookingId, draft), "création");
+    // Prestation (défaut) : coût sur la carte cible, ou le séjour. Extra : dépense à valider.
+    const intent = await loadPliantCardIntent(admin, cardId);
+    let itemId = intent.bookingItemId;
+    if (intent.usageKind === "extra") {
+      const expense = await quietly(() => ensurePliantExpenseItem(admin, action.bookingId, draft), "création");
+      itemId = expense?.itemId ?? itemId;
+    }
     const { error } = await admin.from("crm_trip_costs").insert({
       ...row,
       booking_id: action.bookingId,
-      booking_item_id: expense?.itemId ?? null,
+      booking_item_id: itemId,
       source: "pliant",
       source_id: action.spendId,
     });
@@ -215,8 +225,14 @@ export async function linkDossierPliantSpends(admin: SupabaseClient) {
   if (!loaded.stateKnown) return 0;
   const actions = planDossierPliantSpends({ spends, cardBookingId: bookings, costs: loaded.costs });
   const bookingByCost = new Map(loaded.costs.map((cost) => [cost.id, cost.bookingId]));
+  const cardBySpend = new Map(spends.map((spend) => [spend.id, spend.cardId]));
   for (const action of actions) {
-    await applyAction(admin, action, action.op === "insert" ? action.bookingId : bookingByCost.get(action.costId) || null);
+    await applyAction(
+      admin,
+      action,
+      action.op === "insert" ? action.bookingId : bookingByCost.get(action.costId) || null,
+      cardBySpend.get(action.spendId) || null
+    );
   }
   return actions.length;
 }

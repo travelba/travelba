@@ -8,7 +8,7 @@ import { stayCurrency } from "@/lib/crm/stay-currency";
 import { staffStayFacts } from "@/lib/crm/staff-stay";
 import { chargeableTicketingFee } from "@/lib/crm/ticketing-fee";
 import { isActiveItem, type CrmBooking, type CrmCustomer } from "@/lib/crm/types";
-import { expenseCountsForClient } from "@/lib/crm/expense-validation";
+import { expenseSoldToClient } from "@/lib/crm/pliant-expense";
 
 type PayerCustomer = Pick<
   CrmCustomer,
@@ -395,7 +395,7 @@ export function dossierStayAmount(input: {
     stayTotal: bookingTotalFromItems(items),
     agencyCommission: input.agencyCommission,
     expenses: items
-      .filter((item) => isActiveItem(item) && expenseCountsForClient(item))
+      .filter((item) => isActiveItem(item) && expenseSoldToClient(item, input.items))
       .map((item) => ({ amount: item.amount })),
     extras: agencyFeeExtraAmounts(items),
     ticketingFee: chargeableTicketingFee({

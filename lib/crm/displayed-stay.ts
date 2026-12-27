@@ -12,7 +12,7 @@ import {
 } from "@/lib/crm/commercial-discount";
 import { stayPriceWithExpenses } from "@/lib/crm/ledger-display";
 import { chargeableTicketingFee } from "@/lib/crm/ticketing-fee";
-import { expenseCountsForClient } from "@/lib/crm/expense-validation";
+import { expenseSoldToClient, type PliantCostLink } from "@/lib/crm/pliant-expense";
 import { isActiveItem, isExtraItemKind } from "@/lib/crm/types";
 
 type StayRow = {
@@ -31,12 +31,15 @@ type StayRow = {
 };
 
 type StayItemRow = {
+  id?: string;
   kind?: string | null;
   amount: number | string | null;
   start_at?: string | null;
   lifecycle?: string | null;
   details?: Record<string, unknown> | null;
   include_in_ledger?: boolean | null;
+  title?: string | null;
+  supplier?: string | null;
 };
 
 /**
@@ -47,7 +50,8 @@ export function displayedStayAmount(
   booking: Pick<StayRow, "status" | "total_amount" | "agency_commission" | "fee_mode" | "remise_type" | "remise_value" | "discounts">,
   items: StayItemRow[],
   travelerCount: number,
-  agencyFeeRate?: number | null
+  agencyFeeRate?: number | null,
+  sale?: { costs?: readonly PliantCostLink[] }
 ) {
   const active = items.filter((item) => isActiveItem(item));
   const amounts = (keep: (item: StayItemRow) => boolean) =>
@@ -57,8 +61,8 @@ export function displayedStayAmount(
   return stayPriceWithExpenses({
     stayTotal: Number(booking.total_amount),
     agencyCommission: booking.agency_commission === true,
-    // Une dépense automatique « à valider » n’entre pas dans le prix lu par le client.
-    expenses: amounts((item) => expenseCountsForClient(item)),
+    // Une dépense automatique « à valider », ou un doublon Pliant d’une carte déjà vendue, n’entre pas.
+    expenses: amounts((item) => expenseSoldToClient(item, active, sale?.costs || [])),
     extras: amounts((item) => isExtraItemKind(item.kind)),
     ticketingFee: chargeableTicketingFee({
       items: active,
@@ -216,7 +220,7 @@ export async function loadDisplayedStayAmounts(supabase: SupabaseClient, booking
   const ids = bookings.map((booking) => booking.id);
   const [loaded, fees, discounts] = await Promise.all([
     bookings.length
-      ? loadStayItemRows(supabase, ids, "booking_id, kind, amount, lifecycle, details, start_at")
+      ? loadStayItemRows(supabase, ids, "booking_id, id, kind, amount, lifecycle, details, start_at, title, supplier, include_in_ledger")
       : Promise.resolve({ items: [] as ItemQueryRow[], travelers: [] as { booking_id: string }[] }),
     loadResolvedAgencyFees(supabase, bookings),
     loadStoredDiscounts(supabase, ids),
@@ -224,11 +228,15 @@ export async function loadDisplayedStayAmounts(supabase: SupabaseClient, booking
   for (const row of loaded.items) {
     const list = itemsByBooking.get(row.booking_id) || [];
     list.push({
+      id: row.id,
       kind: row.kind,
       amount: row.amount,
       start_at: row.start_at,
       lifecycle: row.lifecycle,
       details: row.details,
+      title: row.title,
+      supplier: row.supplier,
+      include_in_ledger: row.include_in_ledger,
     });
     itemsByBooking.set(row.booking_id, list);
   }
@@ -267,7 +275,7 @@ export async function loadLedgerCountedStayAmounts(
       ? loadStayItemRows(
           supabase,
           ids,
-          "booking_id, kind, amount, lifecycle, details, start_at, include_in_ledger"
+          "booking_id, id, kind, amount, lifecycle, details, start_at, include_in_ledger, title, supplier"
         )
       : Promise.resolve({ items: [] as ItemQueryRow[], travelers: [] as { booking_id: string }[] }),
     loadResolvedAgencyFees(supabase, bookings),
@@ -360,7 +368,7 @@ export async function loadStayPricedDiscounts(supabase: SupabaseClient, bookingI
   }
   const booking = (Array.isArray(data) ? data[0] : data) as StayRow | null;
   if (!booking) return { source: "columns", lines: [] };
-  const loaded = await loadStayItemRows(supabase, [bookingId], "booking_id, kind, amount, lifecycle, details, start_at");
+  const loaded = await loadStayItemRows(supabase, [bookingId], "booking_id, id, kind, amount, lifecycle, details, start_at, title, supplier, include_in_ledger");
   const fees = await loadResolvedAgencyFees(supabase, [booking]);
   const rate = fees.get(bookingId)?.rate;
   const items = loaded.items;

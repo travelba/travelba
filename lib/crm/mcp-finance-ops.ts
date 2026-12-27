@@ -263,6 +263,8 @@ export async function comptabiliteSortie(input: Record<string, unknown>, deps: F
       lineTitle: text(input.titre, 160) || null,
       eurAmount:
         input.montant_eur == null || input.montant_eur === "" ? null : Number(input.montant_eur),
+      asExtra: Boolean(expense),
+      confirmDuplicate: input.confirmer_doublon === true,
       actor,
     };
     const cost = action === "deplacer" ? await moveOutgoing(link, admin) : await attachOutgoing(link, admin);

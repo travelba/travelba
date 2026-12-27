@@ -6,6 +6,7 @@ import { parisIsoDate } from "./hotel-arrival";
 import { bookingCardValidity, manualStayCardDraft, sameCardNameCount } from "./manual-stay-card";
 import { rememberPliantCard } from "./pliant-card-run";
 import { pliantRequestedCardConfig, type PliantCardProduct } from "./pliant-controls";
+import { parsePliantUsageKind, type PliantUsageKind } from "./pliant-usage";
 import { isActiveItem, type CrmBookingItem } from "./types";
 import {
   issuePliantCard,
@@ -31,6 +32,8 @@ export async function issueBookingCard(
     transactionCount?: string;
     troisDs?: boolean;
     produit?: PliantCardProduct;
+    usageKind?: PliantUsageKind | string | null;
+    bookingItemId?: string | null;
   }
 ) {
   const { data: bookingData } = await admin
@@ -85,7 +88,18 @@ export async function issueBookingCard(
   if (!issued.cardId) throw new Error("Pliant n'a pas créé la carte.");
   const last4 = (await readPliantCardFace(issued.cardId)).last4;
 
-  const { error } = await admin.from("crm_booking_cards").insert({
+  const usageKind = parsePliantUsageKind(input.usageKind);
+  const bookingItemId = (input.bookingItemId || "").trim() || null;
+  if (bookingItemId) {
+    const { data: target } = await admin
+      .from("crm_booking_items")
+      .select("id")
+      .eq("id", bookingItemId)
+      .eq("booking_id", input.bookingId)
+      .maybeSingle();
+    if (!target) throw new Error("La carte prestation n’est pas sur ce dossier.");
+  }
+  const cardRow = {
     booking_id: input.bookingId,
     pliant_card_id: issued.cardId,
     label: draft.body.label,
@@ -98,8 +112,17 @@ export async function issueBookingCard(
     valid_from: draft.body.validFrom,
     valid_to: draft.body.validTo,
     last4,
-  });
-  if (error) throw new Error("La carte a été créée, mais le dossier ne l’a pas enregistrée.");
+    usage_kind: usageKind,
+    booking_item_id: bookingItemId,
+  };
+  const inserted = await admin.from("crm_booking_cards").insert(cardRow);
+  if (inserted.error && /usage_kind|booking_item_id/i.test(inserted.error.message || "")) {
+    const { usage_kind: _usage, booking_item_id: _item, ...legacy } = cardRow;
+    const retry = await admin.from("crm_booking_cards").insert(legacy);
+    if (retry.error) throw new Error("La carte a été créée, mais le dossier ne l’a pas enregistrée.");
+  } else if (inserted.error) {
+    throw new Error("La carte a été créée, mais le dossier ne l’a pas enregistrée.");
+  }
   await rememberPliantCard(admin, {
     pliant_card_id: issued.cardId,
     booking_id: input.bookingId,
@@ -112,6 +135,8 @@ export async function issueBookingCard(
     limit_manual: true,
     transaction_limit_cents: draft.body.transactionLimit.value,
     max_transaction_count: draft.body.maxTransactionCount ?? null,
+    usage_kind: usageKind,
+    booking_item_id: bookingItemId,
   });
   return { ok: true as const, cardConfig: issued.cardConfig, avertissement: issued.avertissement };
 }

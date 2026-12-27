@@ -61,6 +61,8 @@ export async function POST(request: Request) {
       stayOnly: body.stay === true,
       newExpense: expense ? { title: expense.title ? String(expense.title) : null, amount: Number(expense.amount) } : null,
       eurAmount: body.eur_amount == null || body.eur_amount === "" ? null : Number(body.eur_amount),
+      asExtra: body.extra === true || Boolean(expense),
+      confirmDuplicate: body.confirm_duplicate === true,
       actor,
     };
     const cost = body.action === "move" ? await moveOutgoing(link) : await attachOutgoing(link);
