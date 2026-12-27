@@ -253,13 +253,45 @@ export function isWhatsappTypeMedia(url: string) {
   }
 }
 
+export function isPublicHotelPhotoMedia(url: string) {
+  if (/og-concierge|supabase\.co|token=|X-Amz-|signature=/i.test(url)) return false;
+  try {
+    const parsed = new URL(url);
+    return parsed.protocol === "https:" && !parsed.username && !parsed.password;
+  } catch {
+    return false;
+  }
+}
+
 export function isConciergeMedia(url: string) {
   return isStayCoverMedia(url) || isWhatsappTypeMedia(url);
+}
+
+export function isWhatsappSendableImage(url: string) {
+  return isConciergeMedia(url) || isPublicHotelPhotoMedia(url);
 }
 
 /** 404 ou logo : pas d’image. Le message part en texte, avec le bouton. */
 export async function liveConciergeImage(url: string | null, fetchImpl: typeof fetch = fetch) {
   if (!url || !isConciergeMedia(url)) return null;
+  try {
+    const response = await fetchImpl(url, {
+      method: "GET",
+      redirect: "manual",
+      signal: AbortSignal.timeout(8_000),
+    });
+    if (!response.ok) return null;
+    const type = (response.headers.get("content-type") || "").toLowerCase();
+    if (!type.startsWith("image/")) return null;
+    return url;
+  } catch {
+    return null;
+  }
+}
+
+/** Photo d’hôtel publique : HTTPS, image réelle. Un échec ne bloque pas le texte. */
+export async function liveWhatsappImage(url: string | null, fetchImpl: typeof fetch = fetch) {
+  if (!url || !isWhatsappSendableImage(url)) return null;
   try {
     const response = await fetchImpl(url, {
       method: "GET",

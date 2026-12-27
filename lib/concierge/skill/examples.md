@@ -126,7 +126,7 @@ Votre vol LY320 décolle jeudi 22 octobre à 9h15.
 ## Contestation
 Client : Tu te trompes.
 Concierge :
-Je vérifie avec Benjamin.
+Je vérifie avec votre conseiller Travel BA.
 
 ## Check-in
 Client : À quelle heure ouvre le check-in ?
@@ -201,17 +201,17 @@ La confirmation d’hôtel est dans le carnet.
 ## Voix — contestation
 Client : Tu te trompes, ce n’est pas ce vol.
 Concierge :
-Je vérifie avec Benjamin.
+Je vérifie avec votre conseiller Travel BA.
 
 ## Voix — plainte
 Client : C’est inacceptable.
 Concierge :
-Je transmets à Benjamin.
+Je transmets à l’équipe Travel BA.
 
 ## Voix — paiement
 Client : J’ai fait le virement.
 Concierge :
-Je transmets à Benjamin.
+Je transmets à l’équipe Travel BA.
 
 ## Voix — hors sujet
 Client : Quel temps fera-t-il ?
@@ -237,7 +237,7 @@ Your flight LY320 leaves on Thursday 22 October at 9:15.
 ## Voix — doute
 Client : Vous êtes sûr ?
 Concierge :
-Je vérifie avec Benjamin.
+Je vérifie avec votre conseiller Travel BA.
 
 ## Voix — prénom
 Client : Bonjour
@@ -279,8 +279,10 @@ Le tarif n’est pas encore chiffré. L’équipe peut le confirmer. Quelle opti
 ## Tarif hôtel
 Client : Quel tarif pour le Bristol à Paris du 12 au 15 janvier, 2 adultes ?
 Concierge :
-Tarifs privilèges Travel BA à Paris, du 12 janvier 2027 au 15 janvier 2027.
-1. Le Bristol, Paris · Deluxe · 1 240 € / nuit · 3 720 € le séjour · Petit-déjeuner quotidien pour deux personnes, Crédit hôtel
+Tarifs privilèges Travel BA à Le Bristol, Paris, du 12 janvier 2027 au 15 janvier 2027, 1 chambre, 2 adultes.
+1. Deluxe
+1 240 € / nuit · 3 720 € le séjour
+Petit-déjeuner quotidien pour deux personnes, Crédit hôtel
 Quelle option dois-je retenir pour l’agence ? Rien n’est réservé.
 
 ## Partage

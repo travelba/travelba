@@ -85,7 +85,8 @@ test("les huit scénarios de confirmation n’exécutent rien sans oui, et le ou
   });
   assert.equal(opened.actions.length, 1);
   assert.equal(opened.actions[0].status, "proposed");
-  assert.match(opened.reply, /Je confirme \?/);
+  assert.match(opened.reply, /Souhaitez-vous que je transmette cette demande à l’agence \?/);
+  assert.doesNotMatch(opened.reply, /Je confirme \?/);
   assert.equal(opened.executed, false);
   assert.equal(gradeEffect("Je voudrais un transfert", opened.reply, false)?.ok, true);
 

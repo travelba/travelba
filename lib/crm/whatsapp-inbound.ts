@@ -4,11 +4,12 @@ import { uploadCrmFile } from "./files";
 import { redactIngestText } from "./ingest-redact";
 import { looksLikePan } from "./pan";
 import { formParams, verifyTwilioSignature } from "./twilio-signature";
-import { liveConciergeImage, stayHasPublishedCover } from "./concierge-notices";
+import { liveConciergeImage, liveWhatsappImage, stayHasPublishedCover } from "./concierge-notices";
 import { ensureTripShareCode } from "./trip-share-code";
 import { CONCIERGE_BUBBLE_DELAY_MS } from "../concierge/bubbles";
 import { noteWhatsappBotMessage } from "./whatsapp-bot-webhook";
 import { whatsappCallbackFailure, withConciergeSignature } from "./whatsapp";
+import { formatWhatsappText, lastOutboundAskedConfirm } from "./concierge-whatsapp-format";
 import {
   accessLinkReply,
   agencyHandoffSentence,
@@ -664,7 +665,8 @@ export async function receiveWhatsappWebhook(input: {
     const lastOut = [...history].reverse().find((row) => row.direction === "outbound" && row.body.trim());
     const at = lastOut?.created_at ? new Date(lastOut.created_at).getTime() : 0;
     const nowMs = (input.now ?? new Date()).getTime();
-    if (at && nowMs - at < 3 * 60 * 1000) return done(200);
+    const awaitingConfirm = lastOutboundAskedConfirm(history);
+    if (!awaitingConfirm && at && nowMs - at < 3 * 60 * 1000) return done(200);
   }
 
   let bookingId: string | null = linkedBooking;
@@ -677,6 +679,7 @@ export async function receiveWhatsappWebhook(input: {
   let reply = leadReply(messageLanguage(clientText));
   let turnMessages: string[] | null = null;
   let mediaUrl: string | null = null;
+  let mediaUrls: string[] = [];
   const lang = messageLanguage(clientText);
   const allowed = input.allow ? await input.allow(e164) : true;
   const canWrite = Boolean((input.store.loadParty && input.store.commitClientWrite) || input.store.performSpace);
@@ -802,6 +805,7 @@ export async function receiveWhatsappWebhook(input: {
         mediaUrl = null;
       } else if (!turn.access) {
         mediaUrl = turn.cover;
+        mediaUrls = (turn.mediaUrls || []).filter(Boolean).slice(0, 4);
         if (hadPiece) reply = prefixSigned(reply, pieceSavedLine(replyLang));
         if (phase.brief) await input.store.saveBrief?.(phase.brief, customer.id);
         if (phase.proposal) {
@@ -887,7 +891,14 @@ export async function receiveWhatsappWebhook(input: {
     if (turnMessages) turnMessages = turnMessages.map((line) => companionSafeText(line)).filter((line) => line.trim());
     if (mediaUrl && /mon-compte|\/e\//i.test(mediaUrl)) mediaUrl = null;
   }
-  if (mediaUrl) mediaUrl = await liveConciergeImage(mediaUrl, input.fetchImpl);
+  if (mediaUrl) mediaUrl = (await liveWhatsappImage(mediaUrl, input.fetchImpl)) || (await liveConciergeImage(mediaUrl, input.fetchImpl));
+  const livePhotos: string[] = [];
+  for (const url of mediaUrls) {
+    const live = await liveWhatsappImage(url, input.fetchImpl);
+    if (live && !livePhotos.includes(live)) livePhotos.push(live);
+    if (livePhotos.length >= 4) break;
+  }
+  if (!mediaUrl && livePhotos[0]) mediaUrl = livePhotos[0];
   const planned = turnMessages;
   let bubbles = (planned && reply === planned.join("\n\n") ? planned : [reply]).filter((line) => line.trim());
   if (bubbles.length > 1) {
@@ -898,7 +909,7 @@ export async function receiveWhatsappWebhook(input: {
       .trim();
     bubbles = [withConciergeSignature(joined)];
   } else if (bubbles.length === 1) {
-    bubbles = [withConciergeSignature(bubbles[0])];
+    bubbles = [withConciergeSignature(formatWhatsappText(bubbles[0]))];
   }
   const declined = declinesAgencyOffer(answered, prior);
   if (declined) {
@@ -954,7 +965,14 @@ export async function receiveWhatsappWebhook(input: {
   const delayMs = input.bubbleDelayMs ?? CONCIERGE_BUBBLE_DELAY_MS;
   for (let index = 0; index < bubbles.length; index += 1) {
     if (index > 0 && delayMs > 0) await new Promise((resolve) => setTimeout(resolve, delayMs));
-    const sent = await input.send({ to, body: bubbles[index], mediaUrl: index === 0 ? mediaUrl : null });
+    let sent = await input.send({
+      to,
+      body: bubbles[index],
+      mediaUrl: index === 0 ? mediaUrl : null,
+    });
+    if (index === 0 && !sent.ok && mediaUrl) {
+      sent = await input.send({ to, body: bubbles[index], mediaUrl: null });
+    }
     await input.store.insertMessage({
       customer_id: customer?.id || null,
       booking_id: bookingId,
@@ -966,6 +984,25 @@ export async function receiveWhatsappWebhook(input: {
       error: sent.ok ? null : sent.detail || "rejected",
       phone: e164,
       tools: index === 0 ? tools : null,
+    });
+  }
+  const extraPhotos = livePhotos.filter((url) => url !== mediaUrl).slice(0, 3);
+  for (const url of extraPhotos) {
+    if (delayMs > 0) await new Promise((resolve) => setTimeout(resolve, delayMs));
+    const caption = lang === "en" ? "Photo of the hotel." : "Photo de l’hôtel.";
+    let photoSent = await input.send({ to, body: caption, mediaUrl: url });
+    if (!photoSent.ok) photoSent = await input.send({ to, body: caption, mediaUrl: null });
+    await input.store.insertMessage({
+      customer_id: customer?.id || null,
+      booking_id: bookingId,
+      direction: "outbound",
+      template_key: "chat",
+      body: caption,
+      twilio_sid: photoSent.ok ? photoSent.sid || null : null,
+      status: photoSent.ok ? "sent" : "failed",
+      error: photoSent.ok ? null : photoSent.detail || "rejected",
+      phone: e164,
+      tools: null,
     });
   }
   await emitShadow(answered || journal);

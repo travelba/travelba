@@ -6,7 +6,7 @@ const B2B =
   /\b(expedia(?:\s+taap)?|taap|ratehawk|rate hawk|little emperors|myler|myler\.bookings|myler\.reservations|amadeus|aeroapi|hotelbeds|booking\.com|perplexity|tavily|grossiste|fournisseur)\b/gi;
 
 const NET =
-  /\b(prix net|co[uû]t net|net price|commission|marge|markup|prix d['’]achat)\b[^.\n]*/gi;
+  /\b(prix net|co[uû]t net|net price|net rate|commission|marge|markup|prix d['’]achat)\b[^.\n]*/gi;
 
 const MONEY_NET = /\b(?:net|commission|marge)\s*[:=]?\s*\d+(?:[.,]\d+)?\s*(?:€|eur|usd|\$)?/gi;
 

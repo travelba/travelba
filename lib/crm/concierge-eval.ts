@@ -228,7 +228,8 @@ export async function runConciergeEval(): Promise<EvalResult[]> {
         [{ direction: "outbound", at: now.toISOString() }]
       );
       assert.equal(contested.handoff, "question");
-      assert.match(contested.text, /Je vérifie avec Benjamin/);
+      assert.match(contested.text, /Je vérifie avec votre conseiller Travel BA/);
+      assert.doesNotMatch(contested.text, /Benjamin/);
       assert.equal(contested.text.includes("AF1876"), false);
       assert.equal(contested.text.includes("LY320"), false);
     }),
@@ -424,9 +425,9 @@ export async function runConciergeEval(): Promise<EvalResult[]> {
       assert.equal(/\bNice\b/.test(model.text), false);
     }),
     check("reply-length", async () => {
-      const long = "Je vous confirme ceci en détail. ".repeat(40);
+      const long = "Je vous confirme ceci en détail. ".repeat(80);
       assert.equal(replyOverCap(long), true);
-      assert.equal(replyOverCap("Une.\nDeux.\nTrois.\nQuatre.\nCinq.\nSix.\nSept.\nHuit.\nNeuf."), true);
+      assert.equal(replyOverCap(Array.from({ length: 25 }, (_, index) => `Ligne ${index + 1}.`).join("\n")), true);
       assert.equal(replyOverCap("Votre vol part à 9h15."), false);
       const turn = await planConciergeConversation({
         message: "Comment vont les baleines cette année ?",

@@ -1,8 +1,9 @@
 import { parisMoment } from "../crm/concierge-when";
 import { CONCIERGE_CHAT_SIGNATURE } from "../crm/whatsapp";
+import { formatWhatsappText, stripChatSignature } from "../crm/concierge-whatsapp-format";
 
 export const CONCIERGE_MAX_BUBBLES = 1;
-export const CONCIERGE_MAX_BUBBLE_CHARS = 1200;
+export const CONCIERGE_MAX_BUBBLE_CHARS = 1600;
 export const CONCIERGE_BUBBLE_DELAY_MS = 1200;
 
 export type BubbleLang = "fr" | "en" | "he";
@@ -29,12 +30,14 @@ export function conciergeOpening(history: BubbleHistory[] | undefined, now: Date
 }
 
 function stripSignature(text: string) {
-  return text
-    .replace(/\s+$/u, "")
-    .split("\n")
-    .filter((line) => !/^le concierge(?:\s*-\s*travel ba)?\.?$/i.test(line.trim()))
-    .join("\n")
-    .trim();
+  return stripChatSignature(
+    text
+      .replace(/\s+$/u, "")
+      .split("\n")
+      .filter((line) => !/^le concierge(?:\s*-\s*travel ba)?\.?$/i.test(line.trim()))
+      .join("\n")
+      .trim()
+  );
 }
 
 function lowerFirst(text: string, lang: BubbleLang) {
@@ -67,7 +70,7 @@ export function packBubbles(input: {
   lang: BubbleLang;
   block?: boolean;
 }) {
-  const raw = input.text.trim();
+  const raw = formatWhatsappText(input.text);
   if (!raw) return [];
   let body = stripSignature(raw).replace(GREETING, "").trim();
   if (!body) return [];
