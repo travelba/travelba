@@ -998,7 +998,7 @@ export const MCP_TOOLS: ToolDef[] = [
     name: "mettre_a_jour_dossier",
     write: true,
     description:
-      "Met à jour les notes, les dates, le titre, la couverture, le statut, la commission d’agence, les remises commerciales, la société de facturation ou une dépense (depense : carte_id, libelle, quantite, prix_unitaire, montant, valider ; le montant vaut quantité × prix unitaire, le montant seul recalcule le prix unitaire ; valider affiche au client une dépense automatique « à valider ») d’un dossier, puis le grand livre. titre est le nom du séjour. statut : non_visible, visible ou annule. Les anciens mots restent acceptés : brouillon et devis deviennent non_visible, confirme devient visible. visible montre le séjour et le confirme, sans prévenir le client : publier_carnet envoie le message. Quand le statut passe à visible, la réponse porte hotels_a_completer (cartes hôtel incomplètes). Rien n’est bloqué. Un séjour visible peut recevoir la carte hôtel. non_visible le cache. annule l’annule ; non_visible le rouvre, caché. couverture : « catalogue », un lieu, ou un identifiant photo-… retire la photo importée et affiche la photo du catalogue de ce séjour. Une URL https, ou une image JPEG, PNG ou WebP en base64 (5 Mo maximum), dépose cette image. credit est la mention affichée, « Image générée par IA » par défaut. commission_agence : 10, 7,5, 5, 0 (aucune commission), ou compte pour suivre le compte. 0 retire la ligne du grand livre. remise : { type: montant ou pourcentage, valeur } retire des euros du total TTC après commissions et frais, ou null pour l’effacer. Un pourcentage est entre 0 et 100. Le total ne devient pas négatif. societe_id facture une société déjà sur la fiche. particulier : true retire la société du dossier. La réponse renvoie statut non_visible, visible ou annule.",
+      "Met à jour les notes, les dates, le titre, la couverture, le statut, la commission d’agence, les remises commerciales, la société de facturation ou une dépense (depense : carte_id, libelle, quantite, prix_unitaire, montant, valider ; le montant vaut quantité × prix unitaire, le montant seul recalcule le prix unitaire ; montant et prix_unitaire sont en euros, une devise citée dans le libellé ne les convertit pas ; valider affiche au client une dépense automatique « à valider ») d’un dossier, puis le grand livre. titre est le nom du séjour. statut : non_visible, visible ou annule. Les anciens mots restent acceptés : brouillon et devis deviennent non_visible, confirme devient visible. visible montre le séjour et le confirme, sans prévenir le client : publier_carnet envoie le message. Quand le statut passe à visible, la réponse porte hotels_a_completer (cartes hôtel incomplètes). Rien n’est bloqué. Un séjour visible peut recevoir la carte hôtel. non_visible le cache. annule l’annule ; non_visible le rouvre, caché. couverture : « catalogue », un lieu, ou un identifiant photo-… retire la photo importée et affiche la photo du catalogue de ce séjour. Une URL https, ou une image JPEG, PNG ou WebP en base64 (5 Mo maximum), dépose cette image. credit est la mention affichée, « Image générée par IA » par défaut. commission_agence : 10, 7,5, 5, 0 (aucune commission), ou compte pour suivre le compte. 0 retire la ligne du grand livre. remise : { type: montant ou pourcentage, valeur } retire des euros du total TTC après commissions et frais, ou null pour l’effacer. Un pourcentage est entre 0 et 100. Le total ne devient pas négatif. societe_id facture une société déjà sur la fiche. particulier : true retire la société du dossier. La réponse renvoie statut non_visible, visible ou annule.",
     input: {
       id: z.string().trim().optional().describe("Identifiant du dossier"),
       reference: z.string().trim().max(80).optional().describe("Référence du dossier"),
@@ -1075,7 +1075,7 @@ export const MCP_TOOLS: ToolDef[] = [
           montant: z
             .union([z.number(), z.string()])
             .optional()
-            .describe("Montant total. Seul : la quantité reste et le prix unitaire se recalcule"),
+            .describe("Montant total en euros. Seul : la quantité reste et le prix unitaire se recalcule. Une devise citée dans le libellé ne le convertit pas"),
           valider: z
             .boolean()
             .optional()
@@ -2718,7 +2718,7 @@ export const MCP_TOOLS: ToolDef[] = [
     name: "ajouter_carte",
     write: true,
     description:
-      "Ajoute une carte au dossier, comme le formulaire d’étape : train, transfert, activité, voiture, bateau, assurance, frais, chauffeur, VIP, visa, enregistrement, dépense, accueil, vol ou hôtel. La carte reste cachée. Le séjour caché ne débite pas. Aucun message. Pour un train, details.voiture et details.places (« Prénom 320, … ») sont recopiés sur chaque passager (voiture, seat). Une place absente reste vide. La visibilité ne change pas. Vol et hôtel détaillés : ajouter_vol et ajouter_hotel. Pas de numéro de pièce ni de carte.",
+      "Ajoute une carte au dossier, comme le formulaire d’étape : train, transfert, activité, voiture, bateau, assurance, frais, chauffeur, VIP, visa, enregistrement, dépense, accueil, vol ou hôtel. La carte reste cachée. Le séjour caché ne débite pas. Aucun message. Pour une dépense, prix est en euros : une devise citée dans le titre, par exemple « (39 863,32 MXN) », ne convertit pas ce montant. Une saisie hors euros passe par details.devise. Pour un train, details.voiture et details.places (« Prénom 320, … ») sont recopiés sur chaque passager (voiture, seat). Une place absente reste vide. La visibilité ne change pas. Vol et hôtel détaillés : ajouter_vol et ajouter_hotel. Pas de numéro de pièce ni de carte.",
     input: {
       dossier_id: z.string().trim().max(80).optional(),
       reference: z.string().trim().max(80).optional(),
@@ -2728,9 +2728,12 @@ export const MCP_TOOLS: ToolDef[] = [
       confirmation: z.string().trim().max(80).optional(),
       debut: z.string().trim().max(40).optional().describe("Date ou heure locale"),
       fin: z.string().trim().max(40).optional(),
-      prix: z.union([z.number(), z.string()]).optional(),
+      prix: z.union([z.number(), z.string()]).optional().describe("Montant en euros. Une devise citée dans le titre ne le convertit pas"),
       inclure_transactions: z.boolean().optional(),
-      details: z.record(z.string(), z.unknown()).optional().describe("Champs de la carte, sans numéro de pièce"),
+      details: z
+        .record(z.string(), z.unknown())
+        .optional()
+        .describe("Champs de la carte, sans numéro de pièce. Dépense hors euros : details.devise (ex. MXN) et le montant dans cette devise"),
     },
     run: (args) => ajouterCarte(args),
   },

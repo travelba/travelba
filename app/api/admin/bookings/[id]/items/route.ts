@@ -318,7 +318,7 @@ async function updateBookingItem(
       confirmation_ref: current.confirmation_ref,
       supplier: current.supplier,
     };
-    if (expenseLooksUnconverted(incoming) || expenseLooksUnconverted({ amount: previousAmount, details: current.details, title: current.title })) {
+    if (expenseLooksUnconverted(incoming) || expenseLooksUnconverted({ amount: previousAmount, details: current.details })) {
       const settled = await settleExpenseWrite(supabase, bookingId, incoming);
       if ("error" in settled) return { error: jsonError(settled.error) };
       patch.amount = settled.amount;
