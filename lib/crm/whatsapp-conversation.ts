@@ -40,6 +40,7 @@ import {
 import { conciergeOpening, packBubbles } from "../concierge/bubbles";
 import { conciergeSkillPrompt } from "../concierge/skill-prompt";
 import { buildAgencyRequestBrief } from "./whatsapp-request-brief";
+import { quotedContextLine } from "./whatsapp-quote";
 
 const MODEL_TIMEOUT_MS = 8_000;
 const HISTORY_LIMIT = 16;
@@ -67,6 +68,7 @@ export type ConciergeGenerator = (input: {
   knowledge?: string;
   now?: Date;
   pending?: ConciergePending[];
+  quoted?: string | null;
 }) => Promise<ConciergeModelReply | null>;
 
 function systemPrompt() {
@@ -492,6 +494,7 @@ function userPrompt(input: {
   knowledge?: string;
   now: Date;
   pending?: ConciergePending[];
+  quoted?: string | null;
 }) {
   const history = input.history
     .slice(-HISTORY_LIMIT)
@@ -515,6 +518,7 @@ function userPrompt(input: {
     history || "(aucun)",
     "Message du client :",
     input.message.slice(0, 1500),
+    quotedContextLine(input.quoted),
   ]
     .filter(Boolean)
     .join("\n");
@@ -548,6 +552,7 @@ export async function generateConciergeReply(input: {
   knowledge?: string;
   now?: Date;
   pending?: ConciergePending[];
+  quoted?: string | null;
 }): Promise<ConciergeModelReply | null> {
   if (!aiGatewayConfigured()) return null;
   const key = openaiApiKey();
@@ -569,7 +574,7 @@ export async function generateConciergeReply(input: {
       },
       messages: [
         { role: "system", content: systemPrompt() },
-        { role: "user", content: userPrompt({ ...input, now }) },
+        { role: "user", content: userPrompt({ ...input, now, quoted: input.quoted }) },
       ],
     });
     const request = opened[0];
@@ -666,6 +671,7 @@ export async function planConciergeConversation(input: {
   knowledge?: string;
   now?: Date;
   pending?: ConciergePending[];
+  quoted?: string | null;
 }): Promise<ConciergeTurn> {
   const history = input.history || [];
   const now = input.now ?? new Date();
@@ -705,6 +711,7 @@ export async function planConciergeConversation(input: {
       knowledge: input.knowledge,
       now,
       pending,
+      quoted: input.quoted,
     });
   } catch (err) {
     console.error("[whatsapp-concierge] turn", err instanceof Error ? err.name : "error");

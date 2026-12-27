@@ -202,6 +202,7 @@ async function applyHotelBook(input: {
   firstName: string;
   history: ConciergeHistoryTurn[];
   dossier: ConciergeDossier;
+  quoted?: string | null;
 }): Promise<{ turn: ConciergeTurn; brief: TripBrief | null } | null> {
   const hotels = input.brief?.hotelPick || [];
   if (asksBookedHotelFact(input.message)) return null;
@@ -224,6 +225,7 @@ async function applyHotelBook(input: {
     now: input.now,
     bookedRoom: booked.room,
     bookedWhen: booked.when,
+    quoted: input.quoted,
   });
   if (plan.kind === "pass") return null;
   const baseBrief = (patch: Partial<TripBrief>): TripBrief => ({
@@ -332,6 +334,7 @@ export async function planPhase2(input: {
   hotelAccess?: HotelBookAccess | null;
   customerId?: string | null;
   bookHotel?: (input: { pending: HotelBookPending; pay: "agency" | "card" }) => Promise<HotelBookRunResult>;
+  quoted?: string | null;
 }): Promise<Phase2Result> {
   const now = input.now || new Date();
   const lang: ReplyLang = messageLanguage(input.message);
@@ -367,6 +370,7 @@ export async function planPhase2(input: {
     firstName: input.dossier.firstName,
     history,
     dossier: input.dossier,
+    quoted: input.quoted,
   });
   if (booked) {
     return {
@@ -418,6 +422,7 @@ export async function planPhase2(input: {
       hotelEnv: input.hotelEnv || input.engineEnv,
       hotelPick: briefIn?.hotelPick,
       hotelAccess: input.hotelAccess,
+      quoted: input.quoted,
     });
     webProvider = webProviderLogName(engine.webProvider);
     actions = engine.actions || [];
@@ -484,6 +489,7 @@ export async function planPhase2(input: {
             firstName: input.dossier.firstName,
             history,
             dossier: input.dossier,
+            quoted: input.quoted,
           });
           if (afterSearch) {
             turn = afterSearch.turn;
@@ -521,6 +527,7 @@ export async function planPhase2(input: {
             knowledge: facts,
             now,
             pending: input.pending,
+            quoted: input.quoted,
           });
         }
       }
@@ -603,6 +610,7 @@ export async function planPhase2(input: {
           knowledge: facts,
           now,
           pending: input.pending,
+          quoted: input.quoted,
         });
       }
       if (turn.handoff === "quote" && !isServiceQuote(input.message) && !contestsOffTopic(input.message)) {

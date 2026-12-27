@@ -29,6 +29,7 @@ import {
   type EngineTraveler,
 } from "@/lib/crm/concierge-engine-dossier";
 import { parisMoment } from "@/lib/crm/concierge-when";
+import { quotedContextLine } from "@/lib/crm/whatsapp-quote";
 import { CONCIERGE_SKILL_MD } from "@/lib/concierge/skill/text";
 import { connectionFacts, tripFactCorpus } from "@/lib/crm/concierge-trip-facts";
 import {
@@ -219,6 +220,7 @@ export type EngineInput = {
   hotelEnv?: Record<string, string | undefined>;
   hotelPick?: HotelStayOption[] | null;
   hotelAccess?: import("@/lib/crm/concierge-hotel-book").HotelBookAccess | null;
+  quoted?: string | null;
 };
 
 type Session = {
@@ -337,6 +339,7 @@ function userPrompt(input: {
   now: Date;
   memoryText: string;
   flightHint?: string;
+  quoted?: string | null;
 }) {
   const history = input.history
     .map((row) => `${row.direction === "inbound" ? "Client" : "Concierge"}: ${row.body.slice(0, 800)}`)
@@ -357,6 +360,7 @@ function userPrompt(input: {
     history || "(aucun)",
     "Message :",
     input.message.slice(0, 1500),
+    quotedContextLine(input.quoted),
   ]
     .filter(Boolean)
     .join("\n");
@@ -1195,6 +1199,7 @@ export async function runConciergeEngine(input: EngineInput): Promise<EngineResu
     now,
     memoryText: formatMemory(input.memory || []),
     flightHint: inferredFlight ? flightAskHint(inferredFlight) : "",
+    quoted: input.quoted,
   });
   const hidden = namesToHide(input.dossier, input.travelers || []);
   let drafted = "";

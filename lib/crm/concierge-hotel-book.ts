@@ -139,6 +139,40 @@ export function pendingStillOpen(pending: HotelBookPending | null | undefined, n
   return now.getTime() - asked <= HOTEL_BOOK_WINDOW_MS;
 }
 
+export function isHotelDemonstrative(message: string) {
+  const text = fold(message)
+    .replace(/[-–—?!.,;:]/g, " ")
+    .replace(/\s+/g, " ")
+    .trim();
+  if (!text) return false;
+  const core = text
+    .replace(/\b(svp|s il vous plait|merci|ok|oui|d accord|dac|alors)\b/g, " ")
+    .replace(/\s+/g, " ")
+    .trim();
+  if (!core) return false;
+  if (/^(je (la |le )?prends|je prend|je la prends|je le prends)$/.test(core)) return true;
+  return /^(je (la |le )?prends |je prend |ok pour |pour )?(celle|celui)( ci| la)?$/.test(core);
+}
+
+export function matchQuotedHotelRoom(quoted: string, hotels: HotelStayOption[]): HotelStayOption | null {
+  const list = uniqueHotelCategories(hotels);
+  if (!list.length || !(quoted || "").trim()) return null;
+  const text = fold(quoted).replace(/\be+classique\b/g, "classique");
+  const numbered = text.match(/(?:^|\s|\*)([1-4])\s*[.)]/);
+  if (numbered) {
+    const picked = list[Number(numbered[1]) - 1];
+    if (picked) return picked;
+  }
+  const byName = matchHotelRoom(quoted, hotels);
+  if (byName) return byName;
+  const prices = [...text.matchAll(/(\d[\d\s]{0,6})\s*(?:€|eur)\b/g)]
+    .map((row) => Number(String(row[1] || "").replace(/\s/g, "")))
+    .filter((amount) => Number.isFinite(amount) && amount > 0);
+  if (!prices.length) return null;
+  const hits = list.filter((hotel) => prices.includes(Math.round(hotel.total)));
+  return hits.length === 1 ? hits[0] || null : null;
+}
+
 export function matchHotelRoom(message: string, hotels: HotelStayOption[]): HotelStayOption | null {
   const list = uniqueHotelCategories(hotels);
   if (!list.length) return null;
@@ -274,6 +308,9 @@ export function offeredHotelPays(input: { api: boolean; currency: string }) {
   return offeredPayMethods(input);
 }
 
+export const HOTEL_NEED_ROOM =
+  "Quelle catégorie parmi les options proposées souhaitez-vous retenir ?";
+
 export function planHotelBookTurn(input: {
   message: string;
   hotels: HotelStayOption[];
@@ -285,6 +322,7 @@ export function planHotelBookTurn(input: {
   now: Date;
   bookedRoom?: string;
   bookedWhen?: string;
+  quoted?: string | null;
 }): HotelBookPlan {
   if (looksLikePan(input.message)) {
     return {
@@ -319,8 +357,13 @@ export function planHotelBookTurn(input: {
     return { kind: "ask-pay", reply: hotelBookPayQuestion(methods), pending: pendingOpen };
   }
 
-  const choosing = asksHotelBook(input.message);
+  const quotedHotel = input.quoted ? matchQuotedHotelRoom(input.quoted, input.hotels) : null;
+  const demonstrative = isHotelDemonstrative(input.message);
+  const choosing = asksHotelBook(input.message) || Boolean(demonstrative && quotedHotel);
   const numberedPick = input.hotels.length > 0 && /^(la |l'|option )?[1-4]\.?$/i.test(input.message.trim());
+  if (demonstrative && !quotedHotel && uniqueHotelCategories(input.hotels).length > 1) {
+    return { kind: "need-room", reply: HOTEL_NEED_ROOM };
+  }
   if (!choosing && !numberedPick) return { kind: "pass" };
 
   if (!hotelBookEligible(input.access)) {
@@ -328,10 +371,14 @@ export function planHotelBookTurn(input: {
     return { kind: "pass" };
   }
 
-  const hotel = matchHotelRoom(input.message, input.hotels) || (numberedPick ? null : input.chosen) || null;
+  const hotel =
+    quotedHotel ||
+    matchHotelRoom(input.message, input.hotels) ||
+    (numberedPick || demonstrative ? null : input.chosen) ||
+    null;
   if (!hotel) {
     if (input.hotels.length) {
-      return { kind: "need-room", reply: "Quelle catégorie souhaitez-vous réserver ?" };
+      return { kind: "need-room", reply: HOTEL_NEED_ROOM };
     }
     return { kind: "pass" };
   }

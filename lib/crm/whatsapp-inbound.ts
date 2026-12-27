@@ -74,6 +74,7 @@ import type { AgentAction, AgentContext } from "./concierge-agent";
 import { heldStaysFromRaw } from "./concierge-travel-ask";
 import { packFlightWishes, unpackFlightWishes } from "./concierge-flight-pick";
 import { runConciergeHotelBook } from "./concierge-hotel-book-run";
+import { originalRepliedSid, quotedBodyFromHistory } from "./whatsapp-quote";
 import { BRIEF_IDLE_MS } from "./concierge-brief";
 import { CONVERSATION_HISTORY_LIMIT } from "./concierge-history";
 import { cleanMemoryFact, memoryFactBlocked, memoryKind, type ConciergeMemoryFact } from "./concierge-memory";
@@ -127,6 +128,8 @@ export type WhatsappThreadRow = {
 
 export type WhatsappStore = {
   findBySid(sid: string): Promise<boolean>;
+  /** Message cité (swipe-to-reply), même fil. */
+  findQuotedMessage?(sid: string, phone: string): Promise<{ body: string } | null>;
   customersByPhone(e164: string): Promise<WhatsappCustomer[]>;
   loadDossier(customerId: string): Promise<
     Parameters<typeof buildConciergeDossier>[0] & {
@@ -805,6 +808,19 @@ export async function receiveWhatsappWebhook(input: {
         .slice(-CONVERSATION_HISTORY_LIMIT)
         .map((row) => ({ direction: row.direction, body: row.body, at: row.created_at }));
       const brief = (await input.store.loadBrief?.(e164)) || null;
+      const repliedSid = originalRepliedSid(params);
+      let quoted: string | null = null;
+      if (repliedSid) {
+        try {
+          const stored = input.store.findQuotedMessage
+            ? await input.store.findQuotedMessage(repliedSid, e164)
+            : null;
+          quoted = (stored?.body || "").trim() || quotedBodyFromHistory(repliedSid, history);
+        } catch (err) {
+          console.error("[whatsapp-concierge] citation", err instanceof Error ? err.name : "error");
+          quoted = quotedBodyFromHistory(repliedSid, history);
+        }
+      }
       const chosen = parseHotelChoice({
         body: params.Body,
         buttonText: params.ButtonText,
@@ -851,6 +867,7 @@ export async function receiveWhatsappWebhook(input: {
         saveMemory: input.store.saveMemory ? (row) => input.store.saveMemory!(customer.id, row) : undefined,
         hotelAccess: companion ? null : raw.hotelAccess || null,
         customerId: customer.id,
+        quoted,
         bookHotel:
           companion || !raw.hotelAccess
             ? undefined
@@ -1644,6 +1661,16 @@ export function createWhatsappSupabaseStore(admin: SupabaseClient): WhatsappStor
         .maybeSingle();
       if (error) throw error;
       return Boolean(data);
+    },
+    async findQuotedMessage(sid, phone) {
+      const needle = sid.trim();
+      if (!needle) return null;
+      let query = admin.from("crm_whatsapp_messages").select("body, phone").eq("twilio_sid", needle);
+      if (phone) query = query.eq("phone", phone);
+      const { data, error } = await query.maybeSingle();
+      if (error) throw error;
+      const body = typeof data?.body === "string" ? data.body.trim() : "";
+      return body ? { body } : null;
     },
     async customersByPhone(e164) {
       const [primary, secondary] = await Promise.all([
