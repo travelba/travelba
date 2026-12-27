@@ -44,9 +44,27 @@ export type EngineStayView = {
   debut: string | null;
   fin: string | null;
   hotel: string | null;
+  hotels: EngineHotelStay[];
   passagers: string[];
   alias: string | null;
   vols: EngineFlight[];
+};
+
+export type EngineHotelStay = {
+  nom: string;
+  ville: string;
+  categorie_chambre: string;
+  pension: string;
+  petit_dejeuner: string;
+  check_in: string;
+  check_out: string;
+  arrivee: string | null;
+  depart: string | null;
+  nombre_chambres: number;
+  occupation: string;
+  reference: string;
+  prix_client: number | null;
+  devise: string;
 };
 
 export type EngineTraveler = {
@@ -359,6 +377,50 @@ function hotelName(item: ConciergeItem) {
   return name || null;
 }
 
+function hotelCity(item: ConciergeItem) {
+  const line = item.lines[0] || "";
+  const city = line.split(",").slice(1).join(",").trim();
+  return city || item.toPlace || "";
+}
+
+export function engineHotelStay(stay: ConciergeStay, item: ConciergeItem): EngineHotelStay {
+  const breakfast = item.included.find((line) => /petit[-\s]?d[ée]jeuner|breakfast/i.test(line)) || "";
+  return {
+    nom: hotelName(item) || item.label,
+    ville: hotelCity(item),
+    categorie_chambre: item.room || "",
+    pension: item.hotelBoard || item.included.join(", "),
+    petit_dejeuner: breakfast,
+    check_in: item.hotelCheckIn || "",
+    check_out: item.hotelCheckOut || "",
+    arrivee: item.date,
+    depart: item.endDate || stay.endDate,
+    nombre_chambres: item.hotelRooms || 1,
+    occupation: item.hotelGuests || "",
+    reference: item.reference || stay.reference,
+    prix_client: item.amount,
+    devise: stay.currency || "EUR",
+  };
+}
+
+export function formatEngineHotel(hotel: EngineHotelStay, reference: string) {
+  return [
+    `${reference} · ${hotel.nom}${hotel.ville ? `, ${hotel.ville}` : ""}`,
+    hotel.arrivee || hotel.depart ? `du ${hotel.arrivee || "?"} au ${hotel.depart || "?"}` : "",
+    hotel.categorie_chambre ? `catégorie ${hotel.categorie_chambre}` : "",
+    hotel.pension ? `pension ${hotel.pension}` : "",
+    hotel.petit_dejeuner ? hotel.petit_dejeuner : "",
+    hotel.check_in ? `arrivée ${hotel.check_in}` : "",
+    hotel.check_out ? `départ ${hotel.check_out}` : "",
+    `${hotel.nombre_chambres} chambre${hotel.nombre_chambres > 1 ? "s" : ""}`,
+    hotel.occupation ? `${hotel.occupation} voyageur${hotel.occupation === "1" ? "" : "s"}` : "",
+    hotel.reference ? `réf. ${hotel.reference}` : "",
+    hotel.prix_client != null ? `${hotel.prix_client} ${hotel.devise}` : "",
+  ]
+    .filter(Boolean)
+    .join(" · ");
+}
+
 function passengerNames(stayId: string, travelers: EngineTraveler[]) {
   const names = travelers
     .filter((row) => row.bookingId === stayId)
@@ -448,7 +510,8 @@ export function normalizeDossier(input: {
   const travelers = input.travelers || [];
   const checkins = input.checkins || [];
   const stays = orderStays(input.dossier.stays, input.now).map((stay) => {
-    const hotel = stay.items.find((item) => item.kind === "hotel");
+    const hotelItems = stay.items.filter((item) => item.kind === "hotel");
+    const hotel = hotelItems[0];
     return {
       id: stay.id,
       reference: stay.reference,
@@ -458,6 +521,7 @@ export function normalizeDossier(input: {
       debut: stay.startDate,
       fin: stay.endDate,
       hotel: hotel ? hotelName(hotel) : null,
+      hotels: hotelItems.map((item) => engineHotelStay(stay, item)),
       passagers: passengerNames(stay.id, travelers),
       alias: aliasFor(input.message, stay),
       vols: flightsOf(stay, checkins, input.now),

@@ -42,6 +42,10 @@ test("la signature n’est pas doublée", () => {
   assert.match(sentence, /Je suis Le Concierge de chez TBA\./);
   assert.equal(sentence.trimEnd().endsWith("Le Concierge - Travel BA"), true);
   assert.equal(sentence.match(/Le Concierge/g)?.length, 2);
+  const glued = withConciergeSignature(
+    "Site https://www.hotelsbarriere.com/fr/deauville/le-normandy/hebergements Le Concierge - Travel BA\n\nLe Concierge - Travel BA"
+  );
+  assert.equal(glued.match(/Le Concierge - Travel BA/g)?.length, 1);
 });
 
 test("un téléphone invalide ne devient pas une adresse WhatsApp", () => {

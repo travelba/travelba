@@ -25,10 +25,10 @@ export function greetingForWhatsapp(firstName: string | null | undefined) {
   return greetingGivenName(firstName) || "";
 }
 
-/** Enlève une signature de fin, répétée, avec ou sans point. Le « Le Concierge » d’une phrase reste. */
+/** Enlève une signature de fin, répétée, collée à une URL, avec ou sans point. Le « Le Concierge » d’une phrase reste. */
 function stripConciergeSignature(body: string) {
   let text = body.replace(/\s+$/u, "");
-  const tail = /(?:^|\n)[ \t]*le concierge(?:\s*-\s*travel ba)?\.?[ \t]*$/i;
+  const tail = /(?:^|[\s\n])le concierge(?:\s*-\s*travel ba)?\.?[ \t]*$/i;
   while (tail.test(text)) {
     text = text.replace(tail, "").replace(/\s+$/u, "");
   }

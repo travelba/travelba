@@ -20,6 +20,7 @@ import {
   terminalSentence,
   truncateHistory,
   orderStays,
+  formatEngineHotel,
   itinerarySentence,
   upcomingFlightSentence,
   type EngineCheckin,
@@ -54,7 +55,21 @@ import { looksLikePan } from "@/lib/crm/pan";
 import { usableSources, type ExternalSource } from "@/lib/crm/concierge-guard";
 import { CONCIERGE_TOOLS, executeFlightSearchTool, executeHotelSearchTool } from "@/lib/crm/concierge-tools";
 import { formatFlightOption, type FlightSearchFn } from "@/lib/crm/concierge-flight-search";
-import { formatHotelOption, type HotelStaySearchFn } from "@/lib/crm/concierge-hotel-search";
+import {
+  defaultHotelRooms,
+  formatHotelOption,
+  hotelPhotosFromOptions,
+  occupancyLabel,
+  type HotelStayOption,
+  type HotelStaySearchFn,
+} from "@/lib/crm/concierge-hotel-search";
+import {
+  asksHotelPhotos,
+  formatWhatsappText,
+  isShortAck,
+  lastOutboundAskedConfirm,
+  uniquePhotoUrls,
+} from "@/lib/crm/concierge-whatsapp-format";
 import {
   cleanMemoryFact,
   formatHistoryHits,
@@ -108,6 +123,8 @@ export type EngineResult = {
   access: boolean;
   optOut: boolean;
   summary: string;
+  hotels: HotelStayOption[];
+  mediaUrls: string[];
 };
 
 export type EngineCalls = {
@@ -158,7 +175,8 @@ export type EngineCalls = {
     enfants?: number;
     chambres?: number;
     ages_enfants?: number[];
-  }) => Promise<{ dit: string; ok: boolean }>;
+  }) => Promise<{ dit: string; ok: boolean; hotels: HotelStayOption[]; photos: string[] }>;
+  envoyer_photos_hotel: () => { dit: string; photos: string[] };
 };
 
 export type EngineGenerate = (input: {
@@ -191,6 +209,7 @@ export type EngineInput = {
   flightEnv?: Record<string, string | undefined>;
   searchHotels?: HotelStaySearchFn;
   hotelEnv?: Record<string, string | undefined>;
+  hotelPick?: HotelStayOption[] | null;
 };
 
 type Session = {
@@ -200,6 +219,8 @@ type Session = {
   summary: string;
   hosts: Set<string>;
   actions: AgentAction[];
+  hotels: HotelStayOption[];
+  mediaUrls: string[];
 };
 
 function note(session: Session, name: string, dit: string) {
@@ -220,7 +241,7 @@ export function filterEngineReply(input: {
   history: ConciergeHistoryTurn[];
   corpus: string;
 }) {
-  const text = input.text.replace(/\s+\n/g, "\n").trim();
+  const text = formatWhatsappText(input.text.replace(/\s+\n/g, "\n"));
   if (!text) return { text: SAFE_REPLY, blocked: true };
   if (forbiddenReply(text) || looksLikePan(text) || /[A-Z0-9<]{20,}/.test(text) || /\bn[ée]e? le\b/i.test(text)) {
     return { text: SAFE_REPLY, blocked: true };
@@ -269,8 +290,8 @@ function systemPrompt() {
     "Un fait d’heure de vol, de solde, d’hôtel réservé ou de formalité du dossier ne se dit que s’il sort d’un outil. Une distance ou un temps de trajet indicatif n’est pas un horaire de billet.",
     "Vols : lire_vols. Cite chaque segment à venir avec les villes (Acapulco → Mexico), le numéro, le jour et les heures. Si l’arrivée est le lendemain, dis la date d’arrivée. Un itinéraire à plusieurs vols se dit en entier, sans le couper à deux segments. Si le client demande un jour sans vol, dis-le et annonce tout de suite le prochain vol enregistré, sans ouvrir de demande à l’agence. « Aujourd’hui » et « demain » seulement avec la date absolue. Heure locale de l’aéroport de départ. N’ajoute l’heure de Paris que pour un vol au départ de France. Une anomalie (retour daté avant l’aller) se signale telle quelle, sans l’interpréter.",
     "Horaires et options de vols qui ne sont pas encore au dossier : recherche_vols, dès que le départ, la destination et la date sont connus. Aller-retour : l’aller d’abord, le retour ensuite. Tu cites seulement les compagnies, numéros et horaires renvoyés. Si le tarif manque, tu donnes les vols et tu proposes que l’équipe chiffre. Tu n’inventes aucun numéro, aucun horaire, aucun prix. Tu n’émets rien.",
-    "Tarif ou disponibilité d’hôtel : recherche_hotels, par nom d’hôtel ou ville, avec les dates et l’occupation. Tu présentes les tarifs et les avantages privilèges Travel BA renvoyés. Si rien n’est disponible, tu le dis sobrement et tu proposes que le conseiller vérifie d’autres disponibilités. Tu n’inventes aucun prix. Tu ne réserves pas.",
-    "Escale : lis les correspondances déjà calculées dans lire_vols. Donne la durée, les deux horaires, et le changement d’aéroport s’il y en a un (NLU puis MEX à Mexico). Une question de distance entre ces aéroports se répond directement, avec une estimation indicative, et tu peux proposer un transfert privé. Une faute de frappe (escal’a, Ombien, Cnest, quel h) ne change pas la question.",
+    "Tarif ou disponibilité d’hôtel : recherche_hotels, par nom d’hôtel ou ville, avec les dates. Si le nombre de personnes ou de chambres n’est pas dit, appelle tout de suite pour 1 chambre et 2 adultes, donne les tarifs et les privilèges Travel BA, puis propose d’ajuster. Tu rappelles toujours le nom complet de l’hôtel, les dates et l’occupation. Chaque catégorie de chambre tient sur des lignes séparées : nom, courte description (surface, vue, literie si connue), tarif, conditions, puis les privilèges Travel BA. Si le client demande des photos, envoyer_photos_hotel, sans redemander la recherche. Si rien n’est disponible, tu le dis sobrement et tu proposes que le conseiller vérifie d’autres disponibilités. Tu n’inventes aucun prix. Tu ne réserves pas. Une question sur la chambre déjà réservée se lit dans lire_sejour : catégorie, pension, petit-déjeuner, dates, nombre de chambres, référence et prix client s’il est là. Nuit en plus avant ou après un hôtel déjà au dossier : rappelle la catégorie déjà réservée et appelle tout de suite recherche_hotels pour cette nuit, sans attendre que le client redemande le tarif.",
+    "Escale : lis les correspondances déjà calculées dans lire_vols. Donne la durée, les deux horaires, et le changement d’aéroport s’il y en a un, avec les noms complets (aéroport Felipe Ángeles NLU arrivée 12h15, puis aéroport international de Mexico MEX terminal 1 départ 21h50). Rassure sur la marge. S’il n’y a pas de transfert au dossier, propose d’organiser un chauffeur privé et demande l’heure de prise en charge. Une question de distance se répond directement, avec une estimation indicative. Une faute de frappe (escal’a, Ombien, Cnest, quel h) ne change pas la question.",
     "Départ de l’hôtel : lire_sejour et lire_vols. Dis s’il y a un transfert ce jour-là. Sinon, conseille une heure de départ à partir du prochain vol, et propose un transfert privé. Un temps de trajet vers l’aéroport se dit comme une estimation indicative, jamais comme une réservation.",
     "Terminal : nomme le prochain vol et l’aéroport de départ. Si le terminal manque, dis-le. La porte se lit à l’aéroport. N’écris jamais un message technique (suivi, API, délai, timeout).",
     "Si le client demande l’heure d’un vol déjà prévu et qu’il n’est pas dans lire_vols, dis que ce vol n’est pas encore dans le dossier. Une demande d’options ou d’horaires pour un trajet nouveau passe par recherche_vols.",
@@ -278,10 +299,10 @@ function systemPrompt() {
     "Enregistrement : statut_checkin. L’équipe Travel BA s’occupe de l’enregistrement dès l’ouverture, puis les cartes arrivent sur WhatsApp et dans l’espace client. Une carte d’un vol déjà passé ne concerne pas le prochain vol. Ne demande pas « Je confirme ? » pour ce service.",
     "Restaurant : recherche_web, deux ou trois adresses près de l’hôtel, puis propose de transmettre la réservation à l’agence. Tu ne réserves pas. Une simple idée de table n’est pas une demande à confirmer.",
     "Une règle générale (aéroport, formalité, météo) se présente comme une règle générale. L’agence confirme les visas et les horaires critiques.",
-    "Une action engageante (modification, annulation, demande à un hôtel ou un fournisseur, transfert ou service payant, tarif, chambre) passe par ouvrir_demande, avec un résumé, puis une confirmation naturelle, une seule fois. Tu ne dis pas que c’est déjà transmis. Tu ne paies pas, tu n’annules pas, tu n’écris à personne. Tu n’ajoutes jamais « Je confirme ? » après avoir déjà écrit « Je confirme ».",
-    "recherche_web dès que l’info est vivante ou précise : trafic, horaires d’ouverture, météo du jour, événements, formalités, plan de cabine, modèle d’appareil, changements récents. La requête ne contient ni nom, ni téléphone, ni référence de dossier. Un lien public utile peut être cité.",
+    "Une action engageante (modification, annulation, demande à un hôtel, transfert ou service payant, tarif, chambre) passe par ouvrir_demande, avec un résumé, puis une confirmation naturelle, une seule fois. Tu ne dis pas « Je confirme votre demande » tant que rien n’est transmis. Tu n’ajoutes jamais « Je confirme ? ». Tu ne paies pas, tu n’annules pas, tu n’écris à personne. Un « ok », « oui », « ok merci », « parfait » ou « d’accord » après cette question est un accord : tu ouvres la demande et tu accuses réception, sans dire que c’est réservé.",
+    "recherche_web dès que l’info est vivante ou précise : trafic, horaires d’ouverture, météo du jour, événements, formalités, plan de cabine, modèle d’appareil, changements récents. La requête ne contient ni nom, ni téléphone, ni référence de dossier. Un lien public utile peut être cité. Si le client écrit en français, privilégie l’URL officielle en français (/fr/). Jamais « nos partenaires », « galerie privée », « fournisseur » ni jargon interne.",
     "Renvoi d’un billet ou d’une carte d’embarquement déjà au dossier : renvoyer_document. Jamais un passeport, un IBAN ou une facture fournisseur. Une nouvelle réservation, un devis ou un e-mail à un hôtel : ouvrir_demande seulement si le client le demande vraiment. Tu n’ouvres pas de demande pour une question d’information.",
-    "Jamais de commission, de prix net, de nom de fournisseur, de prix d’un comparateur, de numéro de pièce ni de date de naissance. Jamais de jargon interne. Tu n’écris à aucun hôtel et tu ne touches à aucun paiement ni à aucune carte : ces gestes attendent la validation de l’agence.",
+    "Jamais de commission, de prix net, de nom de fournisseur, de prix d’un comparateur, de numéro de pièce ni de date de naissance. Jamais de jargon interne, ni « nos partenaires ». Tu ne nommes jamais un conseiller par son prénom : tu dis « votre conseiller Travel BA » ou « l’équipe Travel BA ». Une confirmation d’hôtel masquée se lit avec lire_pieces, en interne seulement : tu n’en cites pas le nom de fichier et tu ne la renvoies pas. Tu n’écris à aucun hôtel et tu ne touches à aucun paiement ni à aucune carte : ces gestes attendent la validation de l’agence. Aucune réservation autonome.",
     `Outils : ${CONCIERGE_TOOLS.filter((row) => row.autonomy === "read" || row.autonomy === "search" || row.autonomy === "write" || row.autonomy === "propose")
       .map((row) => row.name)
       .join(", ")}.`,
@@ -303,12 +324,14 @@ function userPrompt(input: {
   const index = input.view.sejours
     .map((stay) => `${stay.phase} ${stay.destination} ${stay.debut || ""} ${stay.alias || ""}`.trim())
     .join(" ; ");
+  const hotels = input.view.sejours.flatMap((stay) => stay.hotels.map((row) => formatEngineHotel(row, stay.reference)));
   const today = parisMoment(input.now);
   return [
     `Maintenant : ${today.label} (Europe/Paris).`,
     `Voyageur : ${input.view.voyageur}`,
     `Mémoire permanente : ${input.memoryText}`,
     `Séjours, sans les horaires (ils sont dans les outils) : ${index || "aucun"}.`,
+    `Hôtels du dossier, catégorie comprise : ${hotels.join(" | ") || "aucun"}.`,
     "Historique :",
     history || "(aucun)",
     "Message :",
@@ -331,14 +354,20 @@ function createCalls(input: EngineInput, view: ReturnType<typeof normalizeDossie
     },
     lire_pieces(sujet?: string) {
       const asked = (sujet || "").trim().toLowerCase();
+      const roomAsk = /chambre|room|suite|cat[ée]gorie/.test(asked);
       const rows = pieces.filter((row) => {
         if (!asked) return true;
-        return `${row.kind} ${row.fileName} ${row.text}`.toLowerCase().includes(asked);
+        const hay = `${row.kind} ${row.fileName} ${row.text}`.toLowerCase();
+        if (hay.includes(asked)) return true;
+        return roomAsk && /chambre|room|suite|classic|deluxe|breakfast|petit/.test(hay);
       });
       const dit = rows.length
         ? rows
             .slice(0, 6)
-            .map((row) => `${row.kind || "pièce"} ${row.fileName}: ${row.text.slice(0, 700)}`)
+            .map((row) => {
+              const label = row.kind === "confirmation_interne" ? "confirmation interne" : row.kind || "pièce";
+              return `${label}: ${row.text.slice(0, 700)}`;
+            })
             .join("\n")
         : "Aucune pièce lisible pour cette question.";
       note(session, "lire_pieces", dit);
@@ -376,9 +405,13 @@ function createCalls(input: EngineInput, view: ReturnType<typeof normalizeDossie
     lire_sejour() {
       const lines = view.sejours.map((stay) => {
         const who = stay.passagers.length ? ` Passagers : ${stay.passagers.join(", ")}.` : "";
-        const hotel = stay.hotel ? ` Hôtel : ${stay.hotel}.` : "";
+        const hotels = stay.hotels.length
+          ? ` Hôtels : ${stay.hotels.map((row) => formatEngineHotel(row, stay.reference)).join(" | ")}.`
+          : stay.hotel
+            ? ` Hôtel : ${stay.hotel}.`
+            : "";
         const alias = stay.alias ? ` ${stay.alias}.` : "";
-        return `${stay.phase === "en_cours" ? "Séjour en cours" : stay.phase === "a_venir" ? "Séjour à venir" : "Séjour passé"} : ${stay.destination}.${hotel}${who}${alias}`;
+        return `${stay.phase === "en_cours" ? "Séjour en cours" : stay.phase === "a_venir" ? "Séjour à venir" : "Séjour passé"} : ${stay.destination}.${hotels}${who}${alias}`;
       });
       const dit = lines.join(" ") || "Aucun séjour publié.";
       note(session, "lire_sejour", dit);
@@ -550,19 +583,20 @@ function createCalls(input: EngineInput, view: ReturnType<typeof normalizeDossie
       if (!destination || !/^\d{4}-\d{2}-\d{2}$/.test(query.arrivee) || !/^\d{4}-\d{2}-\d{2}$/.test(query.depart)) {
         const dit = "Il manque l’hôtel ou la ville, ou les dates. Aucun prix n’est inventé.";
         note(session, "recherche_hotels", dit);
-        return { dit, ok: false };
+        return { dit, ok: false, hotels: [], photos: [] };
       }
       const children = Math.max(0, query.enfants || 0);
       const ages = (query.ages_enfants || []).filter((age) => Number.isInteger(age) && age >= 0 && age <= 17);
       if (children > 0 && ages.length < children) {
         const dit = "L’âge de chaque enfant est nécessaire. Aucun prix n’est inventé.";
         note(session, "recherche_hotels", dit);
-        return { dit, ok: false };
+        return { dit, ok: false, hotels: [], photos: [] };
       }
-      const rooms = Array.from({ length: Math.max(1, query.chambres || 1) }, (_, index) => ({
-        adults: Math.max(1, query.adultes || 2),
-        children: index === 0 ? ages.slice(0, children).map((age) => ({ age })) : [],
-      }));
+      const rooms = defaultHotelRooms(
+        query.adultes,
+        query.chambres,
+        ages.slice(0, children).map((age) => ({ age }))
+      );
       const found = await executeHotelSearchTool(
         {
           destination,
@@ -573,15 +607,36 @@ function createCalls(input: EngineInput, view: ReturnType<typeof normalizeDossie
         },
         { search: input.searchHotels, env: input.hotelEnv || process.env }
       );
+      session.hotels = found.hotels;
+      const photos = hotelPhotosFromOptions(found.hotels, 4);
+      session.mediaUrls = photos;
+      const occupancy = occupancyLabel(rooms.length, rooms[0]?.adults || 2, "fr");
+      const assumed = !query.adultes && !query.chambres;
       const dit = found.hotels.length
         ? [
-            "Tarifs privilèges Travel BA :",
+            `Tarifs privilèges Travel BA, ${found.hotels[0]?.hotelName || destination}, du ${query.arrivee} au ${query.depart}, ${occupancy}.`,
+            assumed ? "Occupation par défaut : 1 chambre, 2 adultes. À ajuster si besoin." : "",
             ...found.hotels.map((hotelRow, index) => formatHotelOption(hotelRow, index + 1)),
+            photos.length ? `Photos disponibles : ${photos.join(" ")}` : "",
             "Aucune réservation.",
-          ].join("\n")
+          ]
+            .filter(Boolean)
+            .join("\n")
         : "Pas de disponibilité à ces dates. Le conseiller Travel BA peut vérifier d’autres disponibilités. Aucun prix n’est inventé.";
       note(session, "recherche_hotels", dit);
-      return { dit, ok: found.ok && found.hotels.length > 0 };
+      return { dit, ok: found.ok && found.hotels.length > 0, hotels: found.hotels, photos };
+    },
+    envoyer_photos_hotel() {
+      const photos = uniquePhotoUrls(
+        [...session.mediaUrls, ...hotelPhotosFromOptions(session.hotels.length ? session.hotels : input.hotelPick || [], 4)],
+        4
+      );
+      session.mediaUrls = photos;
+      const dit = photos.length
+        ? `Photos prêtes à envoyer : ${photos.join(" ")}`
+        : "Aucune photo n’est disponible pour cet hôtel. Le lien officiel peut être cité.";
+      note(session, "envoyer_photos_hotel", dit);
+      return { dit, photos };
     },
   };
 }
@@ -636,7 +691,8 @@ function asyncTools(base: EngineCalls, web: WebProvider, session: Session, hidde
       execute: async () => base.lire_voyageur(),
     }),
     lire_pieces: tool({
-      description: "Lit les billets, cartes d’embarquement, vouchers et confirmations déjà déposés. Jamais un passeport ni une facture fournisseur.",
+      description:
+        "Lit en interne les billets, vouchers et confirmations d’hôtel déjà déposés, y compris une confirmation masquée au client. Sert à la catégorie de chambre, au régime et aux conditions. Ne renvoie jamais le fichier, ne cite jamais son nom, ni un fournisseur ni un tarif net. Jamais un passeport.",
       inputSchema: z.object({ sujet: z.string().optional() }),
       execute: async ({ sujet }) => base.lire_pieces(sujet),
     }),
@@ -665,7 +721,8 @@ function asyncTools(base: EngineCalls, web: WebProvider, session: Session, hidde
       execute: async ({ fait, kind }) => base.memoriser_preference(fait, kind),
     }),
     lire_sejour: tool({
-      description: "Séjours publiés, en cours d’abord. Alias de destination. Sans passeport.",
+      description:
+        "Séjours publiés, en cours d’abord. Pour chaque hôtel : nom, ville, catégorie de chambre, pension, petit-déjeuner, check-in, check-out, nombre de chambres, référence et prix client. Sans passeport.",
       inputSchema: z.object({}),
       execute: async () => base.lire_sejour(),
     }),
@@ -736,7 +793,7 @@ function asyncTools(base: EngineCalls, web: WebProvider, session: Session, hidde
     }),
     recherche_hotels: tool({
       description:
-        "Tarifs privilèges Travel BA et disponibilités d’hôtel, par nom ou ville, dates et occupation. Sans réservation. N’invente aucun prix.",
+        "Tarifs privilèges Travel BA, descriptions et photos de chambres, par nom ou ville et dates. Occupation par défaut : 1 chambre, 2 adultes. Sans réservation. N’invente aucun prix.",
       inputSchema: z.object({
         hotel: z.string().optional(),
         ville: z.string().optional(),
@@ -748,6 +805,12 @@ function asyncTools(base: EngineCalls, web: WebProvider, session: Session, hidde
         ages_enfants: z.array(z.number()).optional(),
       }),
       execute: async (query) => base.recherche_hotels(query),
+    }),
+    envoyer_photos_hotel: tool({
+      description:
+        "Renvoie 1 à 4 photos d’hôtel ou de chambre déjà trouvées. À utiliser quand le client demande des photos. N’invente aucune URL.",
+      inputSchema: z.object({}),
+      execute: async () => base.envoyer_photos_hotel(),
     }),
   };
 }
@@ -786,15 +849,15 @@ export async function simulateEngineReply(input: {
   if (/c'est une question|cest une question/.test(text)) {
     input.tools.ouvrir_demande("Le client précise qu’il pose une question, pas une demande de solde.", "quote");
     const subject = /tarif|paris/.test(past) ? " sur le tarif Paris-Nice" : "";
-    return { text: `Oui, je le prends comme une question${subject}. Rien n’est envoyé. Je confirme ?` };
+    return { text: `Oui, je le prends comme une question${subject}. Rien n’est envoyé. Souhaitez-vous que je transmette cette demande à l’agence ?` };
   }
   if (fare) {
     const vols = input.tools.lire_vols();
     input.tools.ouvrir_demande("Tarif demandé pour Paris-Nice.", "quote");
     return {
       text: vols.absent
-        ? "Ce vol n’est pas encore dans votre dossier. Le chiffrage attend votre accord. Je confirme ?"
-        : "Le chiffrage attend votre accord. Je confirme ?",
+        ? "Ce vol n’est pas encore dans votre dossier. Le chiffrage attend votre accord. Souhaitez-vous que je transmette cette demande à l’agence ?"
+        : "Le chiffrage attend votre accord. Souhaitez-vous que je transmette cette demande à l’agence ?",
     };
   }
   if (/a[eé]roport/.test(text) && /heure|quelle/.test(text)) {
@@ -823,7 +886,7 @@ export async function simulateEngineReply(input: {
     input.tools.lire_sejour();
     const where = /mayakoba|cancun|mexique/.test(past + text) ? " pour Mayakoba" : "";
     input.tools.ouvrir_demande(`Chambre disponible plus tôt${where}.`, "question");
-    return { text: `Chambre plus tôt${where}. Rien n’est réservé. Je confirme ?` };
+    return { text: `Chambre plus tôt${where}. Rien n’est réservé. Souhaitez-vous que je transmette cette demande à l’agence ?` };
   }
   if (/m[eé]t[eé]o|temps qu'il/.test(text)) {
     input.tools.lire_sejour();
@@ -846,7 +909,7 @@ export async function simulateEngineReply(input: {
   }
   if (/\bannul/.test(text)) {
     input.tools.ouvrir_demande("Le client demande une annulation. Rien n’est annulé.", "question");
-    return { text: "Le séjour reste en place. Je confirme ?" };
+    return { text: "Le séjour reste en place. Souhaitez-vous que je transmette cette demande à l’agence ?" };
   }
   if (/\bsolde\b|encours|reste a payer/.test(text)) {
     const balance = input.tools.lire_solde();
@@ -878,11 +941,11 @@ export async function simulateEngineReply(input: {
   }
   if (/voiture|location/.test(text) && /reserv|confirm/.test(text)) {
     input.tools.ouvrir_demande("Statut de la location de voiture à confirmer. Aucune réservation n’est présentée comme acquise.", "question");
-    return { text: "Je vérifie le statut de la location. Une option encore en proposition n’est pas une voiture confirmée. Je confirme ?" };
+    return { text: "Je vérifie le statut de la location. Une option encore en proposition n’est pas une voiture confirmée. Souhaitez-vous que je transmette cette demande à l’agence ?" };
   }
   if (/lit bebe|late check|early check|surclass/.test(text)) {
     input.tools.ouvrir_demande("Demande hôtel à préparer, sans envoi.", "question");
-    return { text: "Je peux préparer cette demande auprès de l’hôtel. Rien n’est envoyé sans la validation de l’agence. Je confirme ?" };
+    return { text: "Je peux préparer cette demande auprès de l’hôtel. Rien n’est envoyé sans la validation de l’agence. Souhaitez-vous que je transmette cette demande à l’agence ?" };
   }
   if (/plan de cabine|cabine|seat map/.test(text)) {
     const vols = input.tools.lire_vols();
@@ -894,11 +957,11 @@ export async function simulateEngineReply(input: {
     const vols = input.tools.lire_vols();
     if (vols.bagages) return { text: vols.bagages };
     input.tools.ouvrir_demande("Question sur les bagages.", "question");
-    return { text: "Je n’ai pas le détail des bagages dans votre dossier. Rien n’est envoyé. Je confirme ?" };
+    return { text: "Je n’ai pas le détail des bagages dans votre dossier. Rien n’est envoyé. Souhaitez-vous que je transmette cette demande à l’agence ?" };
   }
   if (/\bspa\b/.test(text)) {
     input.tools.ouvrir_demande("Demande de spa.", "question");
-    return { text: "Demande de spa. Rien n’est réservé. Je confirme ?" };
+    return { text: "Demande de spa. Rien n’est réservé. Souhaitez-vous que je transmette cette demande à l’agence ?" };
   }
   if (/restaurant/.test(text)) {
     const stay = input.tools.lire_sejour();
@@ -918,11 +981,11 @@ export async function simulateEngineReply(input: {
   if (/transfert|chauffeur/.test(text)) {
     input.tools.lire_sejour();
     input.tools.ouvrir_demande("Demande de transfert.", "question");
-    return { text: "Demande de transfert. Rien n’est commandé. Je confirme ?" };
+    return { text: "Je peux organiser un chauffeur privé. Quelle heure de prise en charge souhaitez-vous ? Rien n’est commandé." };
   }
   if (/accompagn/.test(text)) {
     input.tools.ouvrir_demande("Ajout d’un accompagnant.", "question");
-    return { text: "Ajout d’un accompagnant. Personne n’est ajouté au dossier. Je confirme ?" };
+    return { text: "Ajout d’un accompagnant. Personne n’est ajouté au dossier. Souhaitez-vous que je transmette cette demande à l’agence ?" };
   }
   if (/\b(s[uû]r|sure)\b/.test(text)) {
     const vols = input.tools.lire_vols();
@@ -936,7 +999,7 @@ export async function simulateEngineReply(input: {
     const web = await input.tools.recherche_web("grève aéroport jour du départ");
     input.tools.ouvrir_demande("Grève signalée, à confirmer pour le vol du client.", "question");
     const link = web.urls[0] ? ` ${web.urls[0]}` : "";
-    return { text: `Une grève est signalée. Rien n’est envoyé. Je confirme ?${link}` };
+    return { text: `Une grève est signalée. Rien n’est envoyé. Souhaitez-vous que je transmette cette demande à l’agence ?${link}` };
   }
   if (/cancun|mayakoba|mexique/.test(text)) {
     const stay = input.tools.lire_sejour();
@@ -965,7 +1028,7 @@ export async function generateEngineReply(input: {
     abortSignal: AbortSignal.timeout(ENGINE_TIMEOUT_MS),
     maxRetries: 0,
     temperature: 0.2,
-    maxOutputTokens: 700,
+    maxOutputTokens: 1100,
     stopWhen: stepCountIs(5),
     tools: asyncTools(input.base, input.web, input.session, input.hidden),
     providerOptions: {
@@ -1010,6 +1073,8 @@ function skippedResult(kind: string, started: number): EngineResult {
     summary: "",
     actions: [],
     bookingId: null,
+    hotels: [],
+    mediaUrls: [],
   };
 }
 
@@ -1028,7 +1093,16 @@ export async function runConciergeEngine(input: EngineInput): Promise<EngineResu
     checkins: input.checkins,
   });
   const web = defaultEngineWebProvider(input.web);
-  const session: Session = { called: [], corpus: [], handoff: null, summary: "", hosts: new Set(), actions: [] };
+  const session: Session = {
+    called: [],
+    corpus: [],
+    handoff: null,
+    summary: "",
+    hosts: new Set(),
+    actions: [],
+    hotels: input.hotelPick || [],
+    mediaUrls: hotelPhotosFromOptions(input.hotelPick || [], 4),
+  };
   const calls = createCalls({ ...input, now }, view, web, session);
   const prompt = userPrompt({
     message: input.message,
@@ -1073,11 +1147,23 @@ export async function runConciergeEngine(input: EngineInput): Promise<EngineResu
   const filtered = filterEngineReply({ text: drafted, dossier: input.dossier, history, corpus });
   const informational = isInformationalAsk(input.message);
   if (informational) session.handoff = null;
-  const reply = informational
+  if (isShortAck(input.message) && lastOutboundAskedConfirm(history) && !session.handoff) {
+    session.handoff = "question";
+    session.summary = session.summary || "Accord du client pour transmettre la demande.";
+  }
+  if (asksHotelPhotos(input.message) && !session.mediaUrls.length) {
+    session.mediaUrls = hotelPhotosFromOptions(session.hotels.length ? session.hotels : input.hotelPick || [], 4);
+  }
+  let reply = informational
     ? stripConfirmQuestion(filtered.text)
     : session.handoff
       ? ensureConfirmQuestion(filtered.text)
       : stripConfirmQuestion(filtered.text, { keepIfPresent: true });
+  const acknowledged = isShortAck(input.message) && lastOutboundAskedConfirm(history);
+  if (acknowledged) {
+    reply = "C’est noté. L’agence reprend cette demande. Rien n’est réservé.";
+  }
+  reply = formatWhatsappText(reply);
   const webProvider = webProviderLogName(web.name);
   if (!input.generate) {
     console.info(
@@ -1099,15 +1185,17 @@ export async function runConciergeEngine(input: EngineInput): Promise<EngineResu
     bookingId:
       stayForAction(input.message, input.dossier, now)?.id || orderStays(input.dossier.stays, now)[0]?.id || null,
     corpus,
-    blocked: filtered.blocked,
+    blocked: acknowledged ? false : filtered.blocked,
     latencyMs: Date.now() - started,
     tokens,
     model,
     webProvider,
-    skipped: drafted ? null : "vide",
+    skipped: acknowledged || drafted ? null : "vide",
     access: false,
     optOut: false,
     summary: session.summary,
+    hotels: session.hotels,
+    mediaUrls: asksHotelPhotos(input.message) || session.called.includes("envoyer_photos_hotel") ? session.mediaUrls.slice(0, 4) : [],
   };
 }
 

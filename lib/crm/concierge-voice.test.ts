@@ -142,7 +142,8 @@ test("renvoyer le carnet reste sur ce client, sans modèle", async () => {
   assert.match(table.text, /Rien n’est réservé/);
 
   const doubt = planConciergeTurn("Vous êtes sûr ?", dossier);
-  assert.match(doubt.text, /vérifie avec Benjamin/i);
+  assert.match(doubt.text, /conseiller Travel BA/i);
+  assert.doesNotMatch(doubt.text, /Benjamin/);
   assert.equal(doubt.handoff, "question");
 });
 

@@ -24,6 +24,12 @@ import { conciergeOpening, packBubbles } from "@/lib/concierge/bubbles";
 import { leakInText } from "@/lib/crm/concierge-guard";
 import { answerStayQuestion } from "@/lib/crm/concierge-trip-facts";
 import { withConciergeSignature } from "@/lib/crm/whatsapp";
+import {
+  asksHotelPhotos,
+  isShortAck,
+  lastOutboundAskedConfirm,
+} from "@/lib/crm/concierge-whatsapp-format";
+import { hotelPhotosFromOptions } from "@/lib/crm/concierge-hotel-search";
 
 export type Phase2Result = {
   turn: ConciergeTurn;
@@ -122,6 +128,7 @@ export async function planPhase2(input: {
       flightEnv: input.flightEnv || input.engineEnv,
       searchHotels: input.searchHotels,
       hotelEnv: input.hotelEnv || input.engineEnv,
+      hotelPick: briefIn?.hotelPick,
     });
     webProvider = webProviderLogName(engine.webProvider);
     actions = engine.actions || [];
@@ -145,16 +152,38 @@ export async function planPhase2(input: {
           firstName: input.dossier.firstName,
           lang,
         });
+        const photos = asksHotelPhotos(input.message)
+          ? (engine.mediaUrls.length ? engine.mediaUrls : hotelPhotosFromOptions(engine.hotels.length ? engine.hotels : briefIn?.hotelPick || [], 4))
+          : engine.mediaUrls;
         turn = {
           handoff: engine.handoff,
           bookingId: engine.bookingId || stayId,
           text: packed.join("\n\n"),
           messages: packed,
-          cover: null,
+          cover: photos[0] || null,
+          mediaUrls: photos.slice(0, 4),
           optOut: false,
           access: false,
           tools: engine.tools,
         };
+        if (engine.hotels.length) {
+          brief = {
+            phone: input.phone,
+            destination: briefIn?.destination || engine.hotels[0]?.city || engine.hotels[0]?.hotelName || null,
+            start: briefIn?.start || null,
+            end: briefIn?.end || null,
+            travellers: briefIn?.travellers ?? 2,
+            budget: briefIn?.budget || null,
+            wishes: briefIn?.wishes || null,
+            stage: "ready",
+            origin: briefIn?.origin,
+            flightPick: briefIn?.flightPick,
+            hotelPick: engine.hotels,
+            hotelChosen: briefIn?.hotelChosen || null,
+          };
+        } else if (briefIn) {
+          brief = briefIn;
+        }
       } else {
         const fact = answerStayQuestion(input.message, input.dossier, now);
         if (fact) {
@@ -187,6 +216,9 @@ export async function planPhase2(input: {
           });
         }
       }
+    }
+    if (isShortAck(input.message) && lastOutboundAskedConfirm(history) && !turn.handoff) {
+      turn = { ...turn, handoff: "question" };
     }
     if (asksHotelDesk(input.message)) {
       const hotel = await planConciergeAgent({

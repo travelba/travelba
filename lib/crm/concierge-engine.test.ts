@@ -248,7 +248,8 @@ test("l’ombre écrit proposed, confirme au oui, et n’exécute pas", async ()
     { generate: simulateEngineReply, web: fixtureWebProvider() }
   );
   assert.equal(first.stored, true);
-  assert.match(first.result?.reply || "", /Je confirme \?/);
+  assert.match(first.result?.reply || "", /Souhaitez-vous que je transmette cette demande à l’agence \?|Rien n’est réservé/);
+  assert.doesNotMatch(first.result?.reply || "", /Je confirme \?/);
   assert.equal(actions.length, 1);
   assert.equal(actions[0].status, "proposed");
   assert.equal(actions[0].engine, "shadow");

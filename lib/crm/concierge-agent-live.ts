@@ -25,7 +25,7 @@ export async function loadConciergeAgentContext(
     await Promise.all([
       admin
         .from("crm_booking_documents")
-        .select("id, booking_id, kind, file_name, mime_type, storage_path, extracted")
+        .select("id, booking_id, kind, file_name, mime_type, storage_path, extracted, visible_to_client")
         .in("booking_id", bookingIds)
         .limit(40),
       admin
@@ -52,6 +52,8 @@ export async function loadConciergeAgentContext(
     file_name: string | null;
     mime_type: string | null;
     storage_path: string | null;
+    extracted?: unknown;
+    visible_to_client?: boolean | null;
   }[]) {
     documents.push({
       id: row.id,
@@ -65,8 +67,8 @@ export async function loadConciergeAgentContext(
     sources.push({
       id: row.id,
       source: "pdf",
-      kind: row.kind || "",
-      fileName: row.file_name || "",
+      kind: row.visible_to_client === false ? "confirmation_interne" : row.kind || "",
+      fileName: row.visible_to_client === false ? "confirmation interne" : row.file_name || "",
       text: extracted,
       bookingId: row.booking_id,
     });
@@ -156,14 +158,39 @@ function hotelRecipients(details: Record<string, unknown> | null) {
   return emails;
 }
 
-async function readDocumentText(row: { mime_type: string | null; storage_path: string | null; file_name: string | null }) {
+function extractedPlainText(extracted: unknown) {
+  if (typeof extracted === "string" && extracted.trim()) return extracted.trim();
+  if (!extracted || typeof extracted !== "object") return "";
+  const row = extracted as Record<string, unknown>;
+  for (const key of ["text", "plain", "body", "content"]) {
+    if (typeof row[key] === "string" && row[key].trim()) return String(row[key]).trim();
+  }
+  return "";
+}
+
+export function decodePlainDocumentBytes(bytes: Uint8Array) {
+  return new TextDecoder("utf-8", { fatal: false }).decode(bytes).replace(/\u0000/g, "").trim();
+}
+
+async function readDocumentText(row: {
+  mime_type: string | null;
+  storage_path: string | null;
+  file_name: string | null;
+  extracted?: unknown;
+}) {
+  const cached = extractedPlainText(row.extracted);
+  if (cached) return cached.slice(0, TEXT_CAP);
   if (!row.storage_path) return "";
   try {
     const file = await downloadCrmFile(row.storage_path);
     const mime = (row.mime_type || file.contentType || "").toLowerCase();
-    if (mime.includes("pdf") || (row.file_name || "").toLowerCase().endsWith(".pdf")) {
+    const name = (row.file_name || "").toLowerCase();
+    if (mime.includes("pdf") || name.endsWith(".pdf")) {
       const parsed = await pdfPlainText(file.bytes);
       return (parsed.text || "").slice(0, TEXT_CAP);
+    }
+    if (mime.startsWith("text/") || name.endsWith(".txt") || name.endsWith(".eml")) {
+      return decodePlainDocumentBytes(file.bytes).slice(0, TEXT_CAP);
     }
     return "";
   } catch {

@@ -213,12 +213,11 @@ test("Perplexity direct lit les citations sans nommer le fournisseur", async () 
 
 test("la confirmation ne bégaie pas et ne s’ajoute pas à une information", () => {
   const stutter = ensureConfirmQuestion("Je vérifie la distance routière exacte entre les aéroports NLU et MEX avec l’agence. Je confirme la demande . Je confirme ?");
-  assert.equal((stutter.match(/Je confirme/gi) || []).length, 1);
-  assert.doesNotMatch(stutter, /demande \./);
-  assert.match(stutter, /Je confirme \?/);
+  assert.doesNotMatch(stutter, /Je confirme/);
+  assert.match(stutter, /Souhaitez-vous que je transmette cette demande à l’agence \?/);
 
   const once = ensureConfirmQuestion("Demande de transfert. Rien n’est commandé.");
-  assert.equal(once, "Demande de transfert. Rien n’est commandé. Je confirme ?");
+  assert.equal(once, "Demande de transfert. Rien n’est commandé. Souhaitez-vous que je transmette cette demande à l’agence ?");
   assert.equal(ensureConfirmQuestion(once), once);
 
   const info = stripConfirmQuestion("Entre NLU et MEX, environ 45 km. Je confirme ?");

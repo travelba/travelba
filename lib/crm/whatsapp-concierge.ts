@@ -4,6 +4,7 @@ import {
   documentLabel,
   hotelCityLine,
   hotelDisplayName,
+  hotelRooms,
   hotelStayLabel,
   itemClock,
 } from "./carnet";
@@ -72,11 +73,11 @@ export const MISSING_INCLUDED = "Je n’ai pas le détail des inclus dans votre 
 export const MISSING_PRICE = "Je n’ai pas ce prix dans votre dossier.";
 export const MISSING_DRIVER = "Je n’ai pas de chauffeur dans votre dossier.";
 export const MISSING_FORMALITY = "Je n’ai pas de formalité déposée dans votre dossier.";
-export const VERIFY_SENTENCE = "Je vérifie avec Benjamin.";
-/** Paiement, plainte, doute : Benjamin reprend. Le reste reste à l’agence. */
-export const BENJAMIN_HANDOFF = "Je transmets à Benjamin.";
-export const CONCIERGE_REPLY_MAX_CHARS = 900;
-export const CONCIERGE_REPLY_MAX_LINES = 8;
+export const VERIFY_SENTENCE = "Je vérifie avec votre conseiller Travel BA.";
+/** Paiement, plainte, doute : l’équipe Travel BA reprend. Jamais un prénom de conseiller. */
+export const BENJAMIN_HANDOFF = "Je transmets à l’équipe Travel BA.";
+export const CONCIERGE_REPLY_MAX_CHARS = 1600;
+export const CONCIERGE_REPLY_MAX_LINES = 24;
 
 export const HANDOFF_KINDS = [
   "change",
@@ -157,6 +158,12 @@ export type ConciergeItem = {
   baggage: string;
   /** Catégorie de chambre. Vide hors hôtel. */
   room: string;
+  /** Nombre de chambres, si le dossier le donne. */
+  hotelRooms?: number;
+  /** Occupation lue sur la carte hôtel. */
+  hotelGuests?: string;
+  /** Pension ou petit-déjeuner, si écrit. */
+  hotelBoard?: string;
   pnr: string;
   seats: string;
   gate: string;
@@ -263,6 +270,8 @@ export type ConciergeTurn = {
   messages?: string[];
   /** Image du sujet : billet, visa, hôtel… La couverture du lieu seulement pour le séjour lui-même. */
   cover: string | null;
+  /** Photos d’hôtel ou de chambre, 1 à 4, envoyées en médias WhatsApp. */
+  mediaUrls?: string[];
   optOut: boolean;
   access: boolean;
   tools?: string[];
@@ -607,6 +616,12 @@ function itemLines(item: RawItem, prices: boolean): ConciergeItem {
     reference,
     hotelCheckIn: item.kind === "hotel" ? hotelClock(detailStr(card, "check_in_time")) : "",
     hotelCheckOut: item.kind === "hotel" ? hotelClock(detailStr(card, "check_out_time")) : "",
+    hotelRooms: item.kind === "hotel" ? Math.max(1, hotelRooms(card).length || 1) : undefined,
+    hotelGuests: item.kind === "hotel" ? detailStr(card, "guests") : "",
+    hotelBoard:
+      item.kind === "hotel"
+        ? [detailStr(card, "board"), detailStr(card, "pension"), ...safeIncluded].filter(Boolean).join(", ")
+        : "",
   };
 }
 
@@ -2288,11 +2303,6 @@ function subjectStay(message: string, dossier: ConciergeDossier, topic: string) 
   return null;
 }
 
-function clientIsBenjamin(dossier: ConciergeDossier) {
-  const first = fold(dossier.firstName || "").split(/[^a-z]+/).find(Boolean) || "";
-  return first === "benjamin";
-}
-
 function offerAgency(lang: ReplyLang) {
   return lang === "en"
     ? "I don’t have that information. Would you like me to ask the agency?"
@@ -2330,8 +2340,8 @@ function previousClientText(history?: Array<BubbleHistory & { body?: string | nu
 function benjaminHandoff(lang: ReplyLang) {
   return say(lang, {
     fr: BENJAMIN_HANDOFF,
-    en: "I’m passing this to Benjamin.",
-    he: "אני מעביר את זה ל-Benjamin.",
+    en: "I’m passing this to the Travel BA team.",
+    he: "אני מעביר את זה לצוות Travel BA.",
   });
 }
 
@@ -2632,17 +2642,11 @@ export function planConciergeTurn(
       }
     }
     const stay = focusStay(message, dossier.stays, now);
-    const body = clientIsBenjamin(dossier)
-      ? say(lang, {
-          fr: "Je vérifie avec l’agence.",
-          en: "I’ll check with the agency.",
-          he: "אני בודק מול הסוכנות.",
-        })
-      : say(lang, {
-          fr: VERIFY_SENTENCE,
-          en: "I’ll check with Benjamin.",
-          he: "אני בודק מול הסוכנות.",
-        });
+    const body = say(lang, {
+      fr: VERIFY_SENTENCE,
+      en: "I’ll check with your Travel BA advisor.",
+      he: "אני בודק מול הסוכנות.",
+    });
     const packed = sayTurn(body);
     return {
       ...empty,
@@ -2701,9 +2705,7 @@ export function planConciergeTurn(
     const stay = serviceQuote ? null : focusStay(message, dossier.stays, now);
     const sentence =
       handoff === "payment"
-        ? clientIsBenjamin(dossier)
-          ? handoffSentence(lang)
-          : benjaminHandoff(lang)
+        ? benjaminHandoff(lang)
         : serviceQuote
           ? quoteComing(lang)
           : handoffSentence(lang);
@@ -2849,8 +2851,8 @@ export function planConciergeTurn(
   const complaint = isComplaint(message);
   const thin = answerIsThin(body) || body.includes("Lequel vous intéresse") || body.includes("Which one do you mean");
   if (complaint && (thin || answerHandoff)) {
-    const pass = clientIsBenjamin(dossier) ? handoffSentence(lang) : benjaminHandoff(lang);
-    if (clientIsBenjamin(dossier) ? !/transmets à l’agence/i.test(body) : !/benjamin/i.test(body)) {
+    const pass = benjaminHandoff(lang);
+    if (!/équipe Travel BA|Travel BA team|transmets à l’agence/i.test(body)) {
       body = `${body}\n${pass}`;
     }
     const stay = pinned || subjectStay(message, dossier, topic);

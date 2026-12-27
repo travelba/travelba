@@ -147,41 +147,56 @@ export function isInformationalAsk(message: string) {
 
 function tidyConfirmSpacing(text: string) {
   return text
-    .replace(/\s+/g, " ")
-    .replace(/\s+\./g, ".")
-    .replace(/\.{2,}/g, ".")
-    .replace(/\s+\?/g, " ?")
+    .replace(/\r\n/g, "\n")
+    .split("\n")
+    .map((line) =>
+      line
+        .replace(/[ \t]+/g, " ")
+        .replace(/\s+\./g, ".")
+        .replace(/\.{2,}/g, ".")
+        .replace(/\s+\?/g, " ?")
+        .trimEnd()
+    )
+    .join("\n")
+    .replace(/\n{3,}/g, "\n\n")
     .trim();
 }
 
+function stripMechanicalConfirm(text: string) {
+  return tidyConfirmSpacing(
+    text
+      .replace(/\s*Je confirme(?:\s+(?:votre|la)\s+demande)?\s*[.?!]*/gi, " ")
+      .replace(/Je confirme\s*\?/gi, " ")
+  );
+}
+
 function collapseConfirmStutter(text: string) {
-  let body = tidyConfirmSpacing(text);
-  body = body.replace(/(?:\s*Je confirme(?:\s+la demande)?\s*[.!]*)+\s*Je confirme\s*\?/gi, " Je confirme ?");
-  body = body.replace(/Je confirme\s*\?\s*Je confirme\s*\?/gi, "Je confirme ?");
-  return tidyConfirmSpacing(body);
+  return stripMechanicalConfirm(text);
 }
 
 export function stripConfirmQuestion(text: string, options?: { keepIfPresent?: boolean }) {
   const body = collapseConfirmStutter(text);
   if (options?.keepIfPresent) return body;
-  return tidyConfirmSpacing(body.replace(/\s*Je confirme(?:\s+la demande)?\s*[.?!]*/gi, " ").replace(/\s+/g, " "));
+  return stripMechanicalConfirm(body);
 }
 
 export function ensureConfirmQuestion(text: string) {
-  let body = text.replace(/\s+/g, " ").trim();
+  let body = tidyConfirmSpacing(text);
   body = body.replace(/je transmets\s+(?:cela\s+|ça\s+|ca\s+)?à l['’]agence[^.?!]*/gi, "Rien n’est envoyé");
   body = collapseConfirmStutter(body);
   if (!body) body = "Rien n’est envoyé.";
-  if (/je confirme\s*\?/i.test(body)) return clipConfirm(body);
-  body = body.replace(/\s*Je confirme(?:\s+la demande)?\s*[.!]*$/i, "").trim();
-  const next = `${body.replace(/[.?!]+$/, "")}. Je confirme ?`;
-  return clipConfirm(collapseConfirmStutter(next));
+  if (/souhaitez-vous que je transmette/i.test(body)) return clipConfirm(body);
+  if (!/rien n['’]est (?:r[ée]serv[ée]|envoy[ée]|command[ée])/i.test(body)) {
+    body = `${body.replace(/[.?!]+$/, "")}. Rien n’est réservé.`;
+  }
+  const next = `${body.replace(/[.?!]+$/, "")}. Souhaitez-vous que je transmette cette demande à l’agence ?`;
+  return clipConfirm(tidyConfirmSpacing(next));
 }
 
 function clipConfirm(value: string) {
-  if (value.length <= 280) return value;
-  const cut = value.slice(0, 264).replace(/\s+\S*$/, "");
-  return `${cut}. Je confirme ?`;
+  if (value.length <= 1600) return value;
+  const cut = value.slice(0, 1580).replace(/\s+\S*$/, "");
+  return `${cut}. Souhaitez-vous que je transmette cette demande à l’agence ?`;
 }
 
 function makeAction(input: ActionProposal, messageId: string | null, now: Date, engine: "shadow" | "live"): ConciergeAction {
@@ -235,7 +250,7 @@ export function applyConciergeTurn(input: {
       actions,
       decision,
       executed: false,
-      reply: "Je n’ai pas compris si vous confirmez. Je confirme ?",
+      reply: "Je n’ai pas compris si vous confirmez. Souhaitez-vous que je transmette cette demande à l’agence ?",
     };
   }
   if (decision === "which") {

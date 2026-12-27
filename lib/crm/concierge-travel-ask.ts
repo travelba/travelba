@@ -1063,7 +1063,9 @@ async function shopHotels(input: {
       };
     }
   }
-  const party = hotelRooms(`${input.message}\n${input.brief.wishes || ""}`);
+  const partySource = `${input.message}\n${input.brief.wishes || ""}`;
+  const party = hotelRooms(partySource);
+  const defaultOccupancy = !/(\d{1,2})\s*(adultes?|personnes|voyageurs|chambres?)/.test(partySource.toLowerCase());
   if (party.needAges) {
     const text = lang === "en" ? "Please tell me the age of each child." : "Indiquez l’âge de chaque enfant.";
     return { turn: signedTurn(text, null, "quote"), brief: { ...input.brief, stage: "dates" }, proposal: null };
@@ -1123,6 +1125,9 @@ async function shopHotels(input: {
           checkOut: input.end,
           hotels: found.hotels,
           lang,
+          rooms: party.rooms.length || 1,
+          adults: party.rooms[0]?.adults || 2,
+          defaultOccupancy,
         }),
         input.previous,
         hotelOfferText({
@@ -1131,6 +1136,9 @@ async function shopHotels(input: {
           checkOut: input.end,
           hotels: found.hotels,
           lang,
+          rooms: party.rooms.length || 1,
+          adults: party.rooms[0]?.adults || 2,
+          defaultOccupancy,
         })
       ),
       input.bookingId,
