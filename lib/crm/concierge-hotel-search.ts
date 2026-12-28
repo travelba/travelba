@@ -261,16 +261,24 @@ export function catalogMoney(amount: number, currency: string) {
 
 const ROOM_SMALL_WORDS = new Set(["de", "du", "des", "la", "le", "les", "et", "à", "au", "aux", "en", "sur", "avec"]);
 
-/** Casse et accents des catégories : Chambre Exécutive, Suite Junior. */
+/** Casse et accents des catégories : Chambre Exécutive, Suite Junior. Les libellés anglais du dossier passent en français. */
 export function displayRoomLabel(label: string) {
   const raw = (label || "").replace(/\s+/g, " ").trim();
   if (!raw) return "";
   const mapped = raw
+    .replace(/\bclassic(?:al)?\s+rooms?\b/gi, "chambre classique")
+    .replace(/\bsuperior\s+rooms?\b/gi, "chambre supérieure")
+    .replace(/\bdeluxe\s+rooms?\b/gi, "chambre deluxe")
+    .replace(/\bexecutive\s+rooms?\b/gi, "chambre exécutive")
+    .replace(/\bjunior\s+suites?\b/gi, "suite junior")
+    .replace(/\bclassic(?:al)?\b/gi, "classique")
+    .replace(/\bsuperior\b/gi, "supérieure")
     .replace(/\bexecutives?\b/gi, "exécutive")
     .replace(/\bexécutives\b/gi, "exécutive")
     .replace(/\bsuperieure\b/gi, "supérieure")
     .replace(/\bsuperieur\b/gi, "supérieur")
-    .replace(/\bclassique\b/gi, "classique");
+    .replace(/\bclassique\b/gi, "classique")
+    .replace(/\brooms?\b/gi, "chambre");
   let seenWord = false;
   return mapped.replace(/[A-Za-zÀ-ÿŒœ]+/g, (word) => {
     const lower = word.toLocaleLowerCase("fr");

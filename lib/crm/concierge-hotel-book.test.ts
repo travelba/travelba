@@ -86,7 +86,7 @@ test("le choix d’une chambre demande le règlement, sans réserver", () => {
   assert.match(plan.reply, /Chambre Classique/);
   assert.match(plan.reply, /420 €/);
   assert.equal(plan.reply.includes("420,00"), false);
-  assert.match(plan.reply, /Petit-déjeuner/);
+  assert.match(plan.reply, /_Inclus avec Travel BA :_\n• Petit-déjeuner/);
   assert.match(plan.reply, /Annulation/);
   assert.match(plan.reply, /par l’agence sur votre compte ou par carte bancaire \(CB\)/);
   assert.equal(plan.reply.includes("cloudfront"), false);
@@ -1657,6 +1657,23 @@ test("la confirmation cite le dossier, l’hôtel, la catégorie, les dates et l
   assert.equal(/Je n’ai pas cette information/i.test(text), false);
 });
 
+test("la confirmation live garde 380 € et Chambre Supérieure", () => {
+  const text = hotelBookConfirmCopy({
+    hotelName: "Hôtel Richer de Belleval",
+    room: "Chambre supérieure",
+    dates: "Du 27 au 28 mars 2027",
+    amount: "380,00 €",
+    confirmation: "30175SH004789",
+    reference: "TB-2026-0391",
+    payMethod: "agency",
+  });
+  assert.match(text, /Chambre Supérieure/);
+  assert.equal(/Chambre supérieure/.test(text), false);
+  assert.match(text, /380 €/);
+  assert.equal(text.includes("380,00"), false);
+  assert.match(text, /Dossier TB-2026-0391/);
+});
+
 test("un séjour déjà confirmé dans les 15 minutes ne rouvre pas openDirectStay", async () => {
   let opens = 0;
   const result = await runConciergeHotelBook({
@@ -1732,4 +1749,216 @@ test("un séjour déjà confirmé dans les 15 minutes ne rouvre pas openDirectSt
   assert.match(result.reply, /TB-2026-0390/);
   assert.match(result.reply, /Règlement par l’agence sur votre compte/);
   assert.equal(/Je n’ai pas cette information/i.test(result.reply), false);
+});
+
+function classicRoomDossier() {
+  const dossier = extraNightDossier();
+  for (const stay of dossier.stays) {
+    for (const item of stay.items) {
+      if (item.kind === "hotel") item.room = "Classic Room";
+    }
+  }
+  return dossier;
+}
+
+test("la nuit du 28 mars déjà au dossier n’est pas remplacée par l’offre du 27", async () => {
+  let searches = 0;
+  let bookedCount = 0;
+  const phase = await planPhase2({
+    phone: "+33601020304",
+    message: "Tu peux me réserver la nuit du 28 mars à Montpellier à rajouter à ma réservation",
+    dossier: classicRoomDossier(),
+    history: [
+      { direction: "outbound", body: RECAP_305, at: "2026-12-27T21:40:00.000Z" },
+      { direction: "inbound", body: "Agence", at: "2026-12-27T21:41:00.000Z" },
+      {
+        direction: "outbound",
+        body: "La Chambre Classique n’est pas disponible pour la nuit du 27 au 28 mars 2027. La première catégorie disponible est la Chambre Supérieure à 380 €.\n\nLe Concierge - Travel BA",
+        at: "2026-12-27T22:31:00.000Z",
+      },
+    ],
+    brief: {
+      phone: "+33601020304",
+      destination: "Montpellier",
+      start: "2027-03-27",
+      end: "2027-03-28",
+      travellers: 2,
+      budget: null,
+      wishes: null,
+      stage: "ready",
+      hotelPick: EXTRA_NIGHT_ROOMS,
+      hotelChosen: EXTRA_NIGHT_ROOMS[0],
+      hotelBook: {
+        hotelName: "Hôtel Richer de Belleval",
+        city: "Montpellier",
+        roomLabel: "Chambre Supérieure",
+        checkIn: "2027-03-27",
+        checkOut: "2027-03-28",
+        total: 380,
+        currency: "EUR",
+        benefits: ROOM.benefits,
+        cancellation: ROOM.cancellation,
+        askedAt: "2026-12-27T22:31:22.000Z",
+        awaitingPay: true,
+      },
+    },
+    now: new Date("2026-12-27T23:44:48.000Z"),
+    engineEnv: { CONCIERGE_ENGINE: "live" },
+    engineGenerate: async () => {
+      throw new Error("une nuit déjà réservée ne doit pas relancer le moteur");
+    },
+    searchHotels: async () => {
+      searches += 1;
+      return { ok: true, hotels: EXTRA_NIGHT_ROOMS, source: "inject" };
+    },
+    hotelAccess: ACCESS,
+    bookHotel: async () => {
+      bookedCount += 1;
+      return { ok: true, booked: true, confirmation: "NO", reply: "ne doit pas réserver" };
+    },
+  });
+  assert.equal(searches, 0);
+  assert.equal(bookedCount, 0);
+  assert.match(phase.turn.text, /déjà réservée/);
+  assert.match(phase.turn.text, /TB-2026-0390/);
+  assert.match(phase.turn.text, /Hôtel Richer de Belleval/);
+  assert.match(phase.turn.text, /Chambre Classique/);
+  assert.match(phase.turn.text, /Du 28 au 29 mars 2027/);
+  assert.match(phase.turn.text, /nuit du 27 au 28 mars 2027/);
+  assert.equal(/Le tarif a changé/.test(phase.turn.text), false);
+  assert.equal(/Classic Room/.test(phase.turn.text), false);
+  assert.equal(/Du 27 au 28 mars 2027\n380/.test(phase.turn.text), false);
+  assert.equal(phase.turn.interactive?.kind, "quick-reply");
+  if (phase.turn.interactive?.kind === "quick-reply") {
+    assert.equal(phase.turn.interactive.actions.length >= 2, true);
+    assert.deepEqual(
+      phase.turn.interactive.actions.map((action) => action.title),
+      ["Nuit du 27", "Autre date"]
+    );
+    assert.match(phase.turn.interactive.body, /Le Concierge - Travel BA$/);
+  }
+  assert.equal(signatureCount(phase.turn.text), 1);
+});
+
+test("un écart de tarif ne compare que la même catégorie", () => {
+  const cheaperClassic = { ...ROOM, total: 305, perNight: 305 };
+  const dearerClassic = { ...ROOM, total: 320, perNight: 320 };
+  const same = planHotelBookTurn({
+    message: "Tu peux me réserver ?",
+    hotels: [dearerClassic, SUPERIOR],
+    pending: {
+      hotelName: ROOM.hotelName,
+      city: ROOM.city,
+      roomLabel: "Chambre Classique",
+      checkIn: "2027-03-28",
+      checkOut: "2027-03-29",
+      total: 305,
+      currency: "EUR",
+      benefits: ROOM.benefits,
+      cancellation: ROOM.cancellation,
+      askedAt: NOW.toISOString(),
+      awaitingPay: true,
+      quotedTotal: 305,
+      payChosen: "agency",
+    },
+    checkIn: "2027-03-28",
+    checkOut: "2027-03-29",
+    access: ACCESS,
+    now: NOW,
+  });
+  assert.equal(same.kind, "price-changed");
+  if (same.kind === "price-changed") {
+    assert.match(same.reply, /Le tarif a changé : 320 € au lieu de 305 €/);
+    assert.match(same.reply, /Chambre Classique/);
+  }
+
+  const other = planHotelBookTurn({
+    message: "Tu peux me réserver ?",
+    hotels: EXTRA_NIGHT_ROOMS,
+    pending: {
+      hotelName: ROOM.hotelName,
+      city: ROOM.city,
+      roomLabel: "Chambre Classique",
+      checkIn: "2027-03-27",
+      checkOut: "2027-03-28",
+      total: 305,
+      currency: "EUR",
+      benefits: ROOM.benefits,
+      cancellation: ROOM.cancellation,
+      askedAt: NOW.toISOString(),
+      awaitingPay: true,
+      quotedTotal: 305,
+      payChosen: "agency",
+    },
+    checkIn: "2027-03-27",
+    checkOut: "2027-03-28",
+    access: ACCESS,
+    now: NOW,
+    bookedRoom: "Classic Room",
+    bookedWhen: "du 28 au 29 mars 2027",
+  });
+  assert.notEqual(other.kind, "price-changed");
+  if (other.kind === "recap" || other.kind === "need-room" || other.kind === "price-changed") {
+    assert.equal(/Le tarif a changé/.test(other.reply), false);
+    assert.equal(/380 € au lieu de 305/.test(other.reply), false);
+  }
+  if (other.kind === "recap") {
+    assert.match(other.reply, /n’est plus proposée|Chambre Supérieure/);
+    assert.match(other.reply, /Chambre Classique/);
+    assert.match(other.reply, /_Inclus avec Travel BA :_\n• /);
+  }
+  void cheaperClassic;
+});
+
+test("Autre choix après un tarif changé ne réserve pas", () => {
+  const plan = planHotelBookTurn({
+    message: "Autre choix",
+    hotels: LIVE_ROOMS,
+    pending: {
+      hotelName: ROOM.hotelName,
+      city: ROOM.city,
+      roomLabel: "Chambre Classique",
+      checkIn: "2027-03-28",
+      checkOut: "2027-03-29",
+      total: 320,
+      currency: "EUR",
+      benefits: ROOM.benefits,
+      cancellation: ROOM.cancellation,
+      askedAt: NOW.toISOString(),
+      awaitingPay: true,
+      awaitingPriceConfirm: true,
+      quotedTotal: 305,
+      payChosen: "agency",
+    },
+    checkIn: "2027-03-28",
+    checkOut: "2027-03-29",
+    access: ACCESS,
+    now: NOW,
+  });
+  assert.equal(plan.kind, "price-declined");
+  if (plan.kind === "price-declined") {
+    assert.match(plan.reply, /autre catégorie|autre date/);
+  }
+});
+
+test("le récapitulatif rappelle Classic Room en Chambre Classique, en puces", () => {
+  const text = hotelBookRecap({
+    hotel: {
+      ...ROOM,
+      benefits: [
+        "Petit-déjeuner quotidien pour deux personnes",
+        "Surclassement prioritaire à l'enregistrement",
+        "Enregistrement anticipé et départ tardif",
+      ],
+    },
+    checkIn: "2027-03-27",
+    checkOut: "2027-03-28",
+    methods: ["agency", "card"],
+    bookedRoom: "Classic Room",
+    bookedWhen: "du 28 au 29 mars 2027",
+  });
+  assert.match(text, /vous avez une Chambre Classique/);
+  assert.equal(/Classic Room/.test(text), false);
+  assert.match(text, /_Inclus avec Travel BA :_\n• Petit-déjeuner quotidien pour deux personnes\n• Surclassement prioritaire/);
+  assert.equal(/Petit-déjeuner quotidien pour deux personnes, Surclassement/.test(text), false);
 });

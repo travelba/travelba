@@ -10,7 +10,7 @@ import { hotelRoomSlug } from "./concierge-hotel-carousel";
 import type { FlightOption } from "./concierge-flight-search";
 import type { FlightPickState } from "./concierge-flight-pick";
 import { offeredHotelPays, type HotelBookPending } from "./concierge-hotel-book";
-import { twilioAcceptedSend, twilioFromNumber, twilioStatusCallbackUrl, withConciergeSignature } from "./whatsapp";
+import { CONCIERGE_CHAT_SIGNATURE, twilioAcceptedSend, twilioFromNumber, twilioStatusCallbackUrl, withConciergeSignature } from "./whatsapp";
 import { productionOnlySecret } from "./preview-secrets";
 
 export const QUICK_REPLY_MAX = 3;
@@ -26,6 +26,9 @@ export const INTERACTIVE_ID_MAX = 200;
 export const HOTEL_PAY_AGENCY_ID = "hotel:pay:agency";
 export const HOTEL_PAY_CARD_ID = "hotel:pay:card";
 export const HOTEL_PRICE_CONFIRM_ID = "hotel:price:confirm";
+export const HOTEL_PRICE_OTHER_ID = "hotel:price:other";
+export const HOTEL_NIGHT_OTHER_ID = "hotel:night:other";
+export const HOTEL_NIGHT_PREFIX = "hotel:night:";
 export const HOTEL_ROOM_PREFIX = "hotel:room:";
 export const FLIGHT_ALLER_PREFIX = "vol:aller:";
 export const FLIGHT_RETOUR_PREFIX = "vol:retour:";
@@ -97,6 +100,14 @@ function clipBody(value: string, max: number) {
   return clipChars(text.replace(/\n/g, " "), max);
 }
 
+function signedInteractiveBody(value: string, max: number) {
+  const signed = withConciergeSignature(value);
+  if (signed.length <= max) return signed;
+  const tail = `\n\n${CONCIERGE_CHAT_SIGNATURE}`;
+  const head = clipBody(value, Math.max(1, max - tail.length));
+  return `${head}${tail}`.slice(0, max);
+}
+
 function clockPad(local: string) {
   const match = local.match(/T(\d{2}):(\d{2})/) || local.match(/(\d{1,2}):(\d{2})/);
   if (!match) return local;
@@ -162,7 +173,32 @@ export function agencyTransmitInteractive(body: string, lang: "fr" | "en" = "fr"
 export function hotelPriceConfirmInteractive(body: string, lang: "fr" | "en" = "fr"): ConciergeInteractive | null {
   return quickReplyPlan(body, [
     { type: "QUICK_REPLY", title: lang === "en" ? "I confirm" : "Je confirme", id: HOTEL_PRICE_CONFIRM_ID },
+    { type: "QUICK_REPLY", title: lang === "en" ? "Other choice" : "Autre choix", id: HOTEL_PRICE_OTHER_ID },
   ]);
+}
+
+export function hotelAlreadyBookedInteractive(input: {
+  body: string;
+  previousNight?: { checkIn: string; checkOut: string } | null;
+  lang?: "fr" | "en";
+}): ConciergeInteractive | null {
+  const lang = input.lang || "fr";
+  const actions: QuickReplyAction[] = [];
+  if (input.previousNight?.checkIn) {
+    const day = Number(input.previousNight.checkIn.slice(8, 10));
+    const title = lang === "en" ? `Night of ${day}` : `Nuit du ${day}`;
+    actions.push({
+      type: "QUICK_REPLY",
+      title: clipChars(title, QUICK_REPLY_TITLE_MAX),
+      id: `${HOTEL_NIGHT_PREFIX}${input.previousNight.checkIn}`,
+    });
+  }
+  actions.push({
+    type: "QUICK_REPLY",
+    title: lang === "en" ? "Other date" : "Autre date",
+    id: HOTEL_NIGHT_OTHER_ID,
+  });
+  return quickReplyPlan(input.body, actions);
 }
 
 export function hotelRoomInteractive(input: {
@@ -349,7 +385,7 @@ function quickReplyPlan(body: string, actions: QuickReplyAction[]): ConciergeInt
     }))
     .filter((action) => action.title && action.id);
   if (!clipped.length || clipped.length > QUICK_REPLY_MAX) return null;
-  const text = clipBody(withConciergeSignature(body), QUICK_REPLY_BODY_MAX);
+  const text = signedInteractiveBody(body, QUICK_REPLY_BODY_MAX);
   if (!text) return null;
   return {
     kind: "quick-reply",
@@ -368,7 +404,7 @@ function listPickerPlan(body: string, button: string, items: ListPickerItem[]): 
     }))
     .filter((item) => item.item && item.id && item.description);
   if (clipped.length < LIST_PICKER_MIN || clipped.length > LIST_PICKER_MAX) return null;
-  const text = clipBody(withConciergeSignature(body), QUICK_REPLY_BODY_MAX);
+  const text = signedInteractiveBody(body, QUICK_REPLY_BODY_MAX);
   if (!text) return null;
   const label = clipChars(button, LIST_BUTTON_MAX) || "Choisir";
   return {
@@ -461,6 +497,15 @@ export function resolveConciergeInteractive(input: {
   if (id === HOTEL_PRICE_CONFIRM_ID) return { message: "Je confirme" };
   if (id === AGENCY_TRANSMIT_YES_ID) return { message: "oui" };
   if (id === AGENCY_TRANSMIT_NO_ID) return { message: "non" };
+  if (id === HOTEL_PRICE_OTHER_ID) return { message: "Autre choix" };
+  if (id === HOTEL_NIGHT_OTHER_ID) return { message: "Autre date" };
+  const night = id.match(/^hotel:night:(\d{4}-\d{2}-\d{2})$/);
+  if (night?.[1]) {
+    const day = Number(night[1].slice(8, 10));
+    const month = Number(night[1].slice(5, 7));
+    const months = ["", "janvier", "février", "mars", "avril", "mai", "juin", "juillet", "août", "septembre", "octobre", "novembre", "décembre"];
+    return { message: `Je souhaite la nuit du ${day} ${months[month] || ""} ${night[1].slice(0, 4)}.`.replace(/\s+/g, " ").trim() };
+  }
   const roomSlug = id.startsWith(HOTEL_ROOM_PREFIX)
     ? id.slice(HOTEL_ROOM_PREFIX.length)
     : id.startsWith("choisir_")
@@ -505,6 +550,8 @@ export function resolveConciergeInteractive(input: {
   if (/^compte agence$/i.test(title)) return { message: "Compte agence" };
   if (/^carte bancaire$/i.test(title)) return { message: "Carte bancaire" };
   if (/^je confirme$/i.test(title) || /^i confirm$/i.test(title)) return { message: "Je confirme" };
+  if (/^autre choix$/i.test(title) || /^other choice$/i.test(title)) return { message: "Autre choix" };
+  if (/^autre date$/i.test(title) || /^other date$/i.test(title)) return { message: "Autre date" };
   if (/^plus t[oô]t$/i.test(title) || /^earlier$/i.test(title)) return { message: "Plus tôt" };
   if (/^plus tard$/i.test(title) || /^later$/i.test(title)) return { message: "Plus tard" };
   if (/^autre horaire$/i.test(title) || /^other time$/i.test(title)) return { message: "Autre horaire" };

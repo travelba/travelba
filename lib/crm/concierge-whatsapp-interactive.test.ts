@@ -165,12 +165,20 @@ test("deux chambres restent en quick-reply, quatre vols passent en liste", () =>
   assert.match(flights.body, /Le Concierge - Travel BA/);
 });
 
-test("la confirmation de tarif tient en un bouton Je confirme", () => {
+test("la confirmation de tarif propose Je confirme et Autre choix", () => {
   const plan = hotelPriceConfirmInteractive("Le tarif a changé : 320 € au lieu de 305 €.");
   assert.equal(plan?.kind, "quick-reply");
   if (plan?.kind !== "quick-reply") return;
-  assert.equal(plan.actions[0]?.title, "Je confirme");
+  assert.equal(plan.actions.length, 2);
+  assert.deepEqual(
+    plan.actions.map((action) => action.title),
+    ["Je confirme", "Autre choix"]
+  );
   assert.equal(plan.actions[0]?.id, "hotel:price:confirm");
+  assert.equal(plan.actions[1]?.id, "hotel:price:other");
+  assert.equal(plan.actions.every((action) => action.title.length <= 20), true);
+  assert.match(plan.body, /Le Concierge - Travel BA$/);
+  assert.equal(plan.body.length <= 1024, true);
 });
 
 test("ButtonPayload, ListId et le texte libre restent distincts", () => {
@@ -206,6 +214,18 @@ test("ButtonPayload, ListId et le texte libre restent distincts", () => {
   });
   assert.match(flight?.message || "", /AF92/);
   assert.equal(resolveConciergeInteractive({ fields: readWhatsappInteractive({ Body: "par carte bancaire" }) }), null);
+  assert.equal(
+    resolveConciergeInteractive({
+      fields: readWhatsappInteractive({ ButtonPayload: "hotel:price:other", ButtonText: "Autre choix" }),
+    })?.message,
+    "Autre choix"
+  );
+  assert.match(
+    resolveConciergeInteractive({
+      fields: readWhatsappInteractive({ ButtonPayload: "hotel:night:2027-03-27", ButtonText: "Nuit du 27" }),
+    })?.message || "",
+    /nuit du 27 mars 2027/
+  );
   assert.equal(conciergeInteractiveEnabled({}), true);
   assert.equal(conciergeInteractiveEnabled({ CONCIERGE_WHATSAPP_INTERACTIVE: "0" }), false);
 });
