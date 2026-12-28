@@ -28,6 +28,28 @@ export function asksBareFlightTrip(message: string) {
   return /\b(j'ai besoin|il me faut|il nous faut|voudrais|aller et retour|aller-retour|aller retour)\b/.test(text);
 }
 
+/** « Re propose moi les vols », « Propose moi d’autres vols », « renvoie-moi les vols ». */
+export function asksFlightReoffer(message: string) {
+  const text = fold(message).replace(/\s+/g, " ").trim();
+  if (/\b(mon vol|prochain vol|votre vol)\b/.test(text) && !/\b(re\s*-?\s*propose|autres vols|propositions?)\b/.test(text)) {
+    return false;
+  }
+  if (/\b(re\s*-?\s*propose[rz]?|repropose[rz]?)\b/.test(text) && /\b(vol|vols|horaire|horaires|itineraire)\b/.test(text)) {
+    return true;
+  }
+  if (
+    /\b(propose[rz]?|renvoie|renvoyez|renvoyer|envoie|envoyer|fait|fais|faire)\b/.test(text) &&
+    /\b((d'|des )?autres vols|propositions? (des |de |d')?vols|les vols)\b/.test(text)
+  ) {
+    return true;
+  }
+  return /\b((d'|des )?autres vols)\b/.test(text);
+}
+
+export function asksFlightShop(message: string) {
+  return asksBareFlightTrip(message) || asksFlightReoffer(message);
+}
+
 function stayCities(stay: ConciergeStay) {
   const found: string[] = [];
   const add = (value: string | null | undefined) => {
@@ -171,20 +193,23 @@ export function inferFlightTrip(input: {
   };
 }
 
-/** Rattache « j’ai besoin d’un vol aller et retour » au séjour déjà en discussion. */
+/** Rattache « j’ai besoin d’un vol aller et retour » ou « repropose les vols » au séjour déjà en discussion. */
 export function inferFlightAsk(input: {
   message: string;
   history?: ConciergeHistoryTurn[];
   dossier: ConciergeDossier;
   now?: Date;
 }): InferredFlightAsk | null {
-  if (!asksBareFlightTrip(input.message)) return null;
+  if (!asksFlightShop(input.message)) return null;
   return inferFlightTrip(input);
 }
 
-export function flightAskHint(ask: InferredFlightAsk) {
+export function flightAskHint(ask: InferredFlightAsk, reoffer = false) {
   const retour = ask.roundTrip && ask.end && ask.end !== ask.start ? `, retour ${ask.end}` : "";
-  return `Demande de vol rattachée au voyage en cours : ${ask.origin} → ${ask.destination}, aller ${ask.start}${retour}, ${ask.passengers} voyageur(s). Appelle recherche_vols tout de suite pour l’aller, sans filtre d’horaire. Ne demande pas le trajet, les dates ni le nombre de voyageurs.`;
+  const lead = reoffer
+    ? "Le client demande de reproposer les vols. Un itinéraire déjà retenu ou un chiffrage en cours ne bloque pas : appelle recherche_vols tout de suite pour l’aller, sans filtre d’horaire, et renvoie les options. Ne dis pas que l’équipe vérifie ni que tu reproposeras plus tard."
+    : "Appelle recherche_vols tout de suite pour l’aller, sans filtre d’horaire.";
+  return `Demande de vol rattachée au voyage en cours : ${ask.origin} → ${ask.destination}, aller ${ask.start}${retour}, ${ask.passengers} voyageur(s). ${lead} Ne demande pas le trajet, les dates ni le nombre de voyageurs.`;
 }
 
 export function lastFlightOfferSens(history: ConciergeHistoryTurn[]): "aller" | "retour" | null {
