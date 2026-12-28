@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { inferFlightAsk } from "./concierge-flight-context";
+import { asksFlightReoffer, inferFlightAsk } from "./concierge-flight-context";
 import { runConciergeEngine } from "./concierge-engine";
 import { planPhase2 } from "./concierge-phase2";
 import { laterDepartMin } from "./concierge-flight-pick";
@@ -337,4 +337,161 @@ test("« Ok 13h15 » propose le retour du 30 mars sur toute la journée, matin c
   assert.match(phase.turn.text, /06h00 → 07h35 · Air France AF7471/);
   assert.match(phase.turn.text, /\*Matin\*/);
   assert.match(phase.turn.text, /Le Concierge - Travel BA/);
+});
+
+const retainedHistory = [
+  ...productionHistory,
+  {
+    direction: "inbound" as const,
+    body: "Ok top j’ai besoin d’un vol aller et retour",
+    at: "2026-12-27T23:46:34.000Z",
+  },
+  {
+    direction: "outbound" as const,
+    body: "*Vols directs Paris → Montpellier*\nDimanche 28 mars 2027\n\n*Matin*\n• 07h30 → 08h55 · Air France AF7460 (CDG)\n• 08h50 → 10h10 · Air France AF7462 (CDG)\n\nQuel horaire préférez-vous pour l’aller ? Je vous propose ensuite le retour du mardi 30 mars 2027.\n\nLe Concierge - Travel BA",
+    at: "2026-12-27T23:46:50.000Z",
+  },
+  {
+    direction: "inbound" as const,
+    body: "Plus que tard genre départ 13h",
+    at: "2026-12-27T23:47:13.000Z",
+  },
+  {
+    direction: "outbound" as const,
+    body: "*Vols directs Paris → Montpellier*\nDimanche 28 mars 2027\n\n*Après-midi*\n• 13h15 → 14h40 · Air France AF7464 (CDG)\n• 13h40 → 15h00 · Transavia TO7064 (ORY)\n\nQuel horaire préférez-vous pour l’aller ? Je vous propose ensuite le retour du mardi 30 mars 2027.\n\nLe Concierge - Travel BA",
+    at: "2026-12-27T23:47:27.000Z",
+  },
+  { direction: "inbound" as const, body: "Ok 13h15", at: "2026-12-27T23:47:52.000Z" },
+  {
+    direction: "outbound" as const,
+    body: "L’aller du dimanche 28 mars à 13h15 sur Air France AF7464 est retenu.\n\n*Vol direct Montpellier → Paris*\nMardi 30 mars 2027\n\n• 15h05 → 16h35 · Air France AF7465 (MPL)\n\nCet horaire vous convient-il pour le retour ?\n\nLe Concierge - Travel BA",
+    at: "2026-12-27T23:48:10.000Z",
+  },
+  { direction: "inbound" as const, body: "Ok 15h05", at: "2026-12-27T23:50:18.000Z" },
+  {
+    direction: "outbound" as const,
+    body: "C’est retenu :\n\n• Aller : Air France AF7464, Paris-CDG → Montpellier, dimanche 28 mars 2027, 13h15 → 14h40\n• Retour : Air France AF7465, Montpellier → Paris, mardi 30 mars 2027, 15h05 → 16h35\n\nL’équipe Travel BA finalise le chiffrage et vous confirme l’itinéraire.\n\nLe Concierge - Travel BA",
+    at: "2026-12-27T23:50:30.000Z",
+  },
+  {
+    direction: "inbound" as const,
+    body: "Note vocale : Peux-tu demander à l'hôtel à Montpellier d'avoir un late check-out?",
+    at: "2026-12-27T23:58:00.000Z",
+  },
+  {
+    direction: "outbound" as const,
+    body: "La demande de départ tardif le 30 mars à l’Hôtel Richer de Belleval est envoyée. L’équipe Travel BA vous confirmera l’horaire accordé et les éventuels frais. Rien n’est réservé. Souhaitez-vous que je transmette cette demande à l’agence ?\n\nLe Concierge - Travel BA",
+    at: "2026-12-27T23:58:13.000Z",
+  },
+];
+
+const WAITING =
+  "L’équipe Travel BA vérifie les meilleures disponibilités pour l’aller Paris → Montpellier du 28 mars 2027 et le retour du 30 mars 2027. Je vous repropose l’itinéraire dès confirmation.";
+
+function assertReofferedOutbound(reply: string) {
+  assert.match(reply, /\*Vols directs Paris → Montpellier\*/);
+  assert.match(reply, /samedi 27 mars 2027/i);
+  assert.match(reply, /\*Matin\*/);
+  assert.match(reply, /07h30 → 08h55 · Air France AF7460/);
+  assert.match(reply, /\*Après-midi\*/);
+  assert.match(reply, /13h15 → 14h40 · Air France AF7464/);
+  assert.match(reply, /\*Soir\*/);
+  assert.match(reply, /Quel horaire préférez-vous pour l’aller/);
+  assert.equal(/équipe Travel BA vérifie les meilleures disponibilités/i.test(reply), false);
+  assert.equal(/Je vous repropose l’itinéraire dès confirmation/i.test(reply), false);
+  assert.equal(/Je vous adresse les propositions complètes dès confirmation/i.test(reply), false);
+}
+
+test("« Re propose moi les vols » relance l’aller, même après un itinéraire retenu", async () => {
+  assert.equal(asksFlightReoffer("Re propose moi les vols"), true);
+  assert.equal(asksFlightReoffer("Propose moi d’autres vols"), true);
+  assert.equal(asksFlightReoffer("repropose les vols"), true);
+  assert.equal(asksFlightReoffer("renvoie-moi les vols"), true);
+  assert.equal(asksFlightReoffer("Ok 15h05"), false);
+
+  const dossier = montpellierTrip();
+  const now = new Date("2026-12-28T00:19:26Z");
+  const inferred = inferFlightAsk({
+    message: "Re propose moi les vols",
+    history: retainedHistory,
+    dossier,
+    now,
+  });
+  assert.equal(inferred?.origin, "Paris");
+  assert.equal(inferred?.destination, "Montpellier");
+  assert.equal(inferred?.start, "2027-03-27");
+  assert.equal(inferred?.end, "2027-03-30");
+
+  const asked: { date: string; origin: string }[] = [];
+  const engine = await runConciergeEngine({
+    message: "Re propose moi les vols",
+    dossier,
+    history: retainedHistory,
+    now,
+    searchFlights: async (query) => {
+      asked.push({ date: query.date, origin: query.origin });
+      return searchMontpellier(query);
+    },
+    generate: async () => ({ text: WAITING }),
+  });
+  assert.equal(asked[0]?.date, "2027-03-27");
+  assert.match(asked[0]?.origin || "", /Paris|CDG/i);
+  assertReofferedOutbound(engine.reply);
+  assert.equal(engine.tools.includes("recherche_vols"), true);
+
+  const phase = await planPhase2({
+    phone: "+33601020304",
+    message: "Re propose moi les vols",
+    dossier,
+    history: retainedHistory,
+    now,
+    engineEnv: { CONCIERGE_ENGINE: "live" },
+    engineGenerate: async () => ({ text: WAITING }),
+    searchFlights: async (query) => searchMontpellier(query),
+    web: fixtureWebProvider(),
+  });
+  assertReofferedOutbound(phase.turn.text);
+  assert.match(phase.turn.text, /Le Concierge - Travel BA/);
+  assert.equal(phase.turn.interactive?.kind, "list-picker");
+});
+
+test("« Propose moi d’autres vols » renvoie d’autres options, pas le message d’attente", async () => {
+  const dossier = montpellierTrip();
+  const now = new Date("2026-12-28T00:19:58Z");
+  const history = [
+    ...retainedHistory,
+    { direction: "inbound" as const, body: "Re propose moi les vols", at: "2026-12-28T00:19:26.000Z" },
+    {
+      direction: "outbound" as const,
+      body: `${WAITING}\n\nLe Concierge - Travel BA`,
+      at: "2026-12-28T00:19:41.000Z",
+    },
+  ];
+  const engine = await runConciergeEngine({
+    message: "Propose moi d’autres vols",
+    dossier,
+    history,
+    now,
+    searchFlights: async (query) => searchMontpellier(query),
+    generate: async () => ({
+      text: "Pour l’aller Paris → Montpellier du 28 mars 2027, l’équipe Travel BA vérifie les autres disponibilités. Je vous repropose l’itinéraire complet dès confirmation.",
+    }),
+  });
+  assertReofferedOutbound(engine.reply);
+
+  const phase = await planPhase2({
+    phone: "+33601020304",
+    message: "Propose moi d’autres vols",
+    dossier,
+    history,
+    now,
+    engineEnv: { CONCIERGE_ENGINE: "live" },
+    engineGenerate: async () => ({
+      text: "Pour l’aller Paris → Montpellier du 28 mars 2027, l’équipe Travel BA vérifie les autres disponibilités. Je vous repropose l’itinéraire complet dès confirmation.",
+    }),
+    searchFlights: async (query) => searchMontpellier(query),
+    web: fixtureWebProvider(),
+  });
+  assertReofferedOutbound(phase.turn.text);
+  assert.equal(phase.turn.interactive?.kind, "list-picker");
 });
