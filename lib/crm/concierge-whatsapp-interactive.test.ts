@@ -470,7 +470,7 @@ test("oui/non, créneaux, paiement et chambres deviennent des boutons", () => {
   if (confirm?.kind === "quick-reply") {
     assert.deepEqual(
       confirm.actions.map((action) => action.title),
-      ["Oui", "Non"]
+      ["Oui, transmettre", "Non merci"]
     );
   }
 
