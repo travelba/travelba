@@ -169,6 +169,7 @@ export const MCP_TOOL_GATES: Record<string, McpToolGate> = {
   demande_hotel: "edit_dossiers",
   remboursement_hotel: "edit_dossiers",
   modifier_plafond_pliant: "create_pliant_card",
+  lister_cartes_pliant: "create_pliant_card",
   cloturer_carte_pliant: "create_pliant_card",
   importer_pieces: "edit_dossiers",
   deposer_billet: "edit_dossiers",
