@@ -93,7 +93,7 @@ function ambiguousHandBaggage(folded: string) {
 function kindFromText(text: string): BaggageKind | null {
   const folded = fold(text);
   if (!folded) return null;
-  if (/sous le siege|under seat|underseat|personal item|petit bagage|sac sous/.test(folded)) return "sous_siege";
+  if (/sous le siege|under seat|underseat|personal item|petit bagage|petit sac|sac sous/.test(folded)) return "sous_siege";
   if (underSeatDimensions(text)) return "sous_siege";
   if (explicitCabinProof(text, folded)) return "cabine";
   if (/soute|enregistr|checked|valise|hold/.test(folded)) return "soute";
@@ -198,16 +198,33 @@ function quantityFromChunk(chunk: string) {
   return 1;
 }
 
+function kindsMentioned(chunk: string): BaggageKind[] {
+  const folded = fold(chunk);
+  const kinds: BaggageKind[] = [];
+  if (/sous le siege|under seat|underseat|personal item|petit bagage|petit sac|sac sous/.test(folded) || underSeatDimensions(chunk)) {
+    kinds.push("sous_siege");
+  }
+  if (explicitCabinProof(chunk, folded)) kinds.push("cabine");
+  if (/soute|enregistr|checked|valise|hold/.test(folded)) kinds.push("soute");
+  return kinds;
+}
+
+/** Un poids n’est retenu que s’il est le seul kg de CE bagage. Deux poids dans le même morceau : aucun. */
+function weightFromChunk(chunk: string) {
+  const matches = [...chunk.matchAll(/(\d+(?:[.,]\d+)?)\s*kg/gi)];
+  if (matches.length !== 1) return null;
+  return weightOf(matches[0]?.[1]);
+}
+
 function parseBaggageChunk(chunk: string): BaggagePiece | null {
+  if (kindsMentioned(chunk).length > 1) return null;
   const kind = kindFromText(chunk);
   if (!kind) return null;
   const quantite = quantityFromChunk(chunk);
-  const weightMatch = chunk.match(/(\d+(?:[.,]\d+)?)\s*kg/i);
-  const poids = weightMatch ? weightOf(weightMatch[1]) : null;
   return {
     type: kind,
     quantite,
-    poids_kg: poids,
+    poids_kg: weightFromChunk(chunk),
     dimensions: normalizeDimensions(chunk),
   };
 }
@@ -415,7 +432,7 @@ function categoriesOf(pieces: BaggagePiece[]) {
 
 function statutFor(kind: BaggageKind, pieces: BaggagePiece[]): BaggageStatut {
   const hit = mergePieces(pieces).find((piece) => piece.type === kind);
-  if (!hit) return { type: kind, inclus: false, libelle: "Non inclus" };
+  if (!hit) return { type: kind, inclus: false, libelle: "" };
   const parts = ["Inclus"];
   if (hit.quantite > 1) parts.push(`${hit.quantite} ×`);
   if (hit.poids_kg != null) parts.push(formatWeight(hit.poids_kg));
@@ -453,9 +470,11 @@ function piecesHaveCheckedBag(pieces: BaggagePiece[]) {
   return mergePieces(pieces).some((piece) => piece.type === "soute" && piece.quantite > 0);
 }
 
-function mentionFromPieces(pieces: BaggagePiece[] | null) {
+function mentionFromPieces(pieces: BaggagePiece[] | null, raw?: unknown) {
+  if (explicitNoCheckedBag(raw)) return CHECKED_BAG_EXCLUDED;
   if (!pieces) return null;
-  return piecesHaveCheckedBag(pieces) ? CHECKED_BAG_INCLUDED : CHECKED_BAG_EXCLUDED;
+  if (piecesHaveCheckedBag(pieces)) return CHECKED_BAG_INCLUDED;
+  return null;
 }
 
 function findPassengerBaggage(rows: PassengerBaggage[], passengerNameValue: string) {
@@ -512,20 +531,40 @@ export function checkedBagMention(
   passengerNameValue: string
 ): string | null {
   if (!details) return null;
+  const ownRaw = passengerOwnBaggageRaw(details, passengerNameValue);
   const own = passengerOwnPieces(details, passengerNameValue);
-  if (own) return mentionFromPieces(own);
+  if (own || explicitNoCheckedBag(ownRaw)) return mentionFromPieces(own, ownRaw);
 
   const named = passengersFromDetails(details);
   if (named.length) {
     const hit = findPassengerBaggage(named, passengerNameValue);
-    if (hit) return mentionFromPieces(hit.pieces);
-    if (named.some((row) => piecesHaveCheckedBag(row.pieces))) return CHECKED_BAG_EXCLUDED;
+    if (hit) return mentionFromPieces(hit.pieces, passengerRawForName(details, hit.nom));
     return null;
   }
 
   const shared = sharedFlightPieces(details);
-  if (shared) return mentionFromPieces(shared);
+  if (shared || explicitNoCheckedBag(details.baggage)) return mentionFromPieces(shared, details.baggage);
   return null;
+}
+
+function passengerOwnBaggageRaw(
+  details: Record<string, unknown> | null | undefined,
+  passengerNameValue: string
+) {
+  const rows = Array.isArray(details?.passengers) ? details.passengers : [];
+  for (const entry of rows) {
+    if (!entry || typeof entry !== "object" || Array.isArray(entry)) continue;
+    const row = entry as Record<string, unknown>;
+    const nom = passengerName(row);
+    if (!nom) continue;
+    if (fold(nom) !== fold(passengerNameValue) && !namesClose(nom, passengerNameValue)) continue;
+    return row.baggage;
+  }
+  return null;
+}
+
+function passengerRawForName(details: Record<string, unknown> | null | undefined, nom: string) {
+  return passengerOwnBaggageRaw(details, nom);
 }
 
 /** Pastilles vol : la mention soute suit le voyageur, sans bloc global. */
