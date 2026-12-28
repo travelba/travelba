@@ -65,6 +65,8 @@ import {
   findHotelBookingCard,
   findHotelExactStay,
   findMatchingItem,
+  findFlightPnrConflict,
+  flightPnrsConflict,
   hotelMatchKeepsStay,
   isServiceKind,
   keptHotelStayFields,
@@ -472,12 +474,22 @@ async function upsertItemsAndTravelers(
       details,
     };
     let match = findMatchingItem(pool, probe);
+    if (!match && kind === "flight") {
+      match = findFlightPnrConflict(pool, probe);
+    }
+    const pnrConflict = Boolean(match && kind === "flight" && flightPnrsConflict(match, probe));
     const revisedParty = kind === "flight" && details.passengers_revised === true;
-    if (kind === "flight" && match && !revisedParty) {
+    if (kind === "flight" && match && !revisedParty && !pnrConflict) {
       const passengers = mergeFlightPassengers(match.details, details);
       if (passengers.length) {
         details.passengers = passengers;
         details.ticket_count = countRealTickets(passengers) ?? passengers.length;
+      }
+    } else if (pnrConflict && match) {
+      const kept = mergeFlightPassengers(match.details, { passengers: [] }, false);
+      if (kept.length) {
+        details.passengers = kept;
+        details.ticket_count = countRealTickets(kept) ?? kept.length;
       }
     }
     let sameBooking = Boolean(match && hotelMatchKeepsStay(match, probe));

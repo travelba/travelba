@@ -149,6 +149,51 @@ describe("franchise bagage", () => {
     );
   });
 
+  it("ne transforme pas un bagage à main ambigu en bagage cabine", () => {
+    assert.deepEqual(parseBaggageText("1 bagage à main"), []);
+    assert.deepEqual(parseBaggageText("hand baggage"), []);
+    assert.deepEqual(parseBaggageText("hand luggage"), []);
+    assert.equal(flightBaggageView({ baggage: "1 bagage à main" }), null);
+    assert.equal(flightBaggageView({ baggage: "No baggage assigned" }), null);
+    assert.equal(flightBaggageView({ confirmation_ref: "SB1SUV", baggage: "1 bagage à main" }), null);
+    assert.equal(flightBaggageView({ baggage: "1 bagage à main", passengers: [{ first_name: "Lea", last_name: "Martin", baggage: "1 bagage à main" }] }), null);
+    const viva = flightBaggageView({ baggage: "1 bagage à main" });
+    assert.equal(viva, null);
+    assert.doesNotMatch(JSON.stringify(viva), /cabine/);
+  });
+
+  it("garde le sac sous le siège Transavia Basic et la cabine seulement avec une preuve", () => {
+    assert.deepEqual(parseBaggageText("1 bagage à main 40 × 30 × 20 cm"), [
+      { type: "sous_siege", quantite: 1, poids_kg: null, dimensions: "40 × 30 × 20 cm" },
+    ]);
+    assert.equal(
+      flightBaggageView({ baggage: "1 bagage à main 40 × 30 × 20 cm" })?.resume,
+      "1 sac sous le siège, 40 × 30 × 20 cm"
+    );
+    assert.deepEqual(parseBaggageText("bagage cabine 10 kg"), [
+      { type: "cabine", quantite: 1, poids_kg: 10, dimensions: null },
+    ]);
+    assert.deepEqual(parseBaggageText("1 bagage cabine 12 kg"), [
+      { type: "cabine", quantite: 1, poids_kg: 12, dimensions: null },
+    ]);
+    assert.deepEqual(parseBaggageText("1 carry-on 55x40x25"), [
+      { type: "cabine", quantite: 1, poids_kg: null, dimensions: "55 × 40 × 25 cm" },
+    ]);
+    assert.deepEqual(parseBaggageText("1 trolley 56 × 45 × 25 cm"), [
+      { type: "cabine", quantite: 1, poids_kg: null, dimensions: "56 × 45 × 25 cm" },
+    ]);
+    assert.deepEqual(parseBaggageText("1 bagage à main 55 × 40 × 25 cm"), [
+      { type: "cabine", quantite: 1, poids_kg: null, dimensions: "55 × 40 × 25 cm" },
+    ]);
+    const mixed = parseBaggageText("3 valises en soute de 20 kg, 1 bagage cabine de 10 kg, 1 sac sous le siège");
+    assert.equal(mixed.find((piece) => piece.type === "soute")?.quantite, 3);
+    assert.equal(mixed.find((piece) => piece.type === "cabine")?.poids_kg, 10);
+    assert.equal(mixed.find((piece) => piece.type === "sous_siege")?.quantite, 1);
+    assert.deepEqual(parseBaggageText("1 bagage cabine 10 kg, 55 × 40 × 25 cm"), [
+      { type: "cabine", quantite: 1, poids_kg: 10, dimensions: "55 × 40 × 25 cm" },
+    ]);
+  });
+
   it("enregistre la franchise MCP et la retire", () => {
     const details = applyMcpFlightBaggage(
       { passengers: [{ first_name: "Alex", last_name: "Martin" }] },

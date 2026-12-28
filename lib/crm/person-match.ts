@@ -77,11 +77,86 @@ export function isDerivedOccupancyTraveler(
   return isOccupancyGuestLabel(joined);
 }
 
+const COURTESY_TOKEN = new Set([
+  "madame",
+  "monsieur",
+  "mademoiselle",
+  "mme",
+  "mlle",
+  "mr",
+  "mrs",
+  "ms",
+  "miss",
+  "mstr",
+  "m",
+  "cher",
+  "chere",
+  "dear",
+  "sir",
+  "madam",
+  "mister",
+]);
+
+const FARE_NAME_TOKEN = new Set([
+  "saver",
+  "end",
+  "flex",
+  "basic",
+  "light",
+  "lite",
+  "plus",
+  "smart",
+  "standard",
+  "classic",
+  "economy",
+  "business",
+  "first",
+  "premium",
+  "comfort",
+  "promo",
+  "leisure",
+]);
+
+function personTokens(first: string | null | undefined, last: string | null | undefined) {
+  return `${foldName(first)} ${foldName(last)}`.split(" ").filter(Boolean);
+}
+
+/**
+ * Civilité seule, ou civilité suivie d’un seul nom (« Madame Benillouche »,
+ * « Chère Madame Benillouche »). Un vrai prénom après le titre reste un passager.
+ */
+export function passengerIsCourtesyLabel(
+  first: string | null | undefined,
+  last: string | null | undefined
+) {
+  const tokens = personTokens(first, last);
+  if (!tokens.length) return false;
+  if (tokens.every((token) => COURTESY_TOKEN.has(token))) return true;
+  const rest = tokens.filter((token) => !COURTESY_TOKEN.has(token));
+  if (rest.length === tokens.length) return false;
+  return rest.length <= 1;
+}
+
+/** Tarif ou statut lu comme un nom (« Saver End », « Basic »). « Max Martin » reste. */
+export function passengerIsFareName(
+  first: string | null | undefined,
+  last: string | null | undefined
+) {
+  const tokens = personTokens(first, last).filter((token) => !COURTESY_TOKEN.has(token));
+  if (!tokens.length) return false;
+  return tokens.every((token) => FARE_NAME_TOKEN.has(token));
+}
+
 export function isPlaceholderTraveler(
   first: string | null | undefined,
   last: string | null | undefined
 ) {
-  return isUnnamedAdult(first, last) || isDerivedOccupancyTraveler(first, last);
+  return (
+    isUnnamedAdult(first, last) ||
+    isDerivedOccupancyTraveler(first, last) ||
+    passengerIsCourtesyLabel(first, last) ||
+    passengerIsFareName(first, last)
+  );
 }
 
 const PERSON_NAME = /^[\p{L}'’‘ʼ\-]+(?:\s+[\p{L}'’‘ʼ\-]+)+$/u;

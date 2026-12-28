@@ -70,14 +70,46 @@ export function normalizeDimensions(value: unknown) {
   return `${match[1]} × ${match[2]} × ${match[3]} cm`;
 }
 
+function underSeatDimensions(text: string) {
+  return /40\s*[x×]\s*30\s*[x×]\s*20/i.test(text);
+}
+
+/** Dimensions d’une valise cabine (55/56 × 40/45 × 20/25), pas d’un sac sous le siège. */
+function cabinDimensions(text: string) {
+  return /(?:55|56)\s*[x×]\s*(?:35|40|45)\s*[x×]\s*(?:20|25)/i.test(text);
+}
+
+function explicitCabinProof(text: string, folded: string) {
+  if (/bagage cabine|compartiment superieur|carry on|trolley|\bcabin\b/.test(folded)) return true;
+  if (cabinDimensions(text)) return true;
+  if (/(?:10|12)\s*kg/.test(text) && /cabine/.test(folded)) return true;
+  return false;
+}
+
+function ambiguousHandBaggage(folded: string) {
+  return /bagage a main|hand baggage|hand luggage/.test(folded);
+}
+
 function kindFromText(text: string): BaggageKind | null {
   const folded = fold(text);
   if (!folded) return null;
   if (/sous le siege|under seat|underseat|personal item|petit bagage|sac sous/.test(folded)) return "sous_siege";
-  if (/40\s*x\s*30\s*x\s*20/.test(text) && /main|cabine|sous/.test(folded)) return "sous_siege";
-  if (/cabine|compartiment superieur|carry on|cabin|bagage a main|hand baggage|hand luggage/.test(folded)) return "cabine";
+  if (underSeatDimensions(text)) return "sous_siege";
+  if (explicitCabinProof(text, folded)) return "cabine";
   if (/soute|enregistr|checked|valise|hold/.test(folded)) return "soute";
   return null;
+}
+
+/** Libellé ambigu ou « No baggage assigned » : on n’affiche rien plutôt que de deviner. */
+export function baggageLabelIsUncertain(value: unknown) {
+  const raw = cleanText(value);
+  if (!raw) return false;
+  const folded = fold(raw);
+  if (/^no baggage(?: assigned)?$/.test(folded)) return true;
+  if (!ambiguousHandBaggage(folded)) return false;
+  if (underSeatDimensions(raw) || /sous le siege|under seat|underseat/.test(folded)) return false;
+  if (explicitCabinProof(raw, folded)) return false;
+  return parseBaggageText(raw).length === 0;
 }
 
 function kindFromCode(value: unknown): BaggageKind | null {
@@ -124,16 +156,35 @@ export function parseBaggageText(value: unknown): BaggagePiece[] {
     return [{ type: "soute", quantite: 1, poids_kg: amount, dimensions: null }];
   }
 
-  const chunks = raw
-    .split(/\s*(?:\+|·|;|\n)\s*/)
-    .map((part) => part.trim())
-    .filter(Boolean);
+  const chunks = splitBaggageChunks(raw);
   const pieces: BaggagePiece[] = [];
   for (const chunk of chunks) {
     const parsed = parseBaggageChunk(chunk);
     if (parsed) pieces.push(parsed);
   }
   return mergePieces(pieces);
+}
+
+/**
+ * Découpe une franchise. La virgule sépare deux pièces, pas les dimensions
+ * (« 1 bagage cabine 10 kg, 55 × 40 × 25 cm » reste une pièce).
+ */
+function splitBaggageChunks(raw: string) {
+  const primary = raw
+    .split(/\s*(?:\+|·|;|\n)\s*/)
+    .map((part) => part.trim())
+    .filter(Boolean);
+  const chunks: string[] = [];
+  for (const part of primary) {
+    const bits = part.split(
+      /\s*,\s*(?=(?:\d+\s+)?(?:valises?|bagages?|sacs?|pi[eè]ces?|hand\b|cabin\b|carry|checked\b|personal\b))/i
+    );
+    for (const bit of bits) {
+      const trimmed = bit.trim();
+      if (trimmed) chunks.push(trimmed);
+    }
+  }
+  return chunks;
 }
 
 /** Un poids (`20 kg`) n’est pas une quantité. Seul un nombre devant valise / bagage / sac compte. */
@@ -391,6 +442,7 @@ function fallbackSummary(details: Record<string, unknown> | null | undefined) {
   }
   if (pieces.length) return formatBaggagePieces(pieces);
   if (explicitNoCheckedBag(raw) || /^0(\s|$)/.test(raw) || /^0\s*bagage/i.test(raw)) return "";
+  if (baggageLabelIsUncertain(raw)) return "";
   return raw;
 }
 

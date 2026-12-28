@@ -86,6 +86,19 @@ function pnrsCompatible(left: MatchableItem, right: MatchableItem) {
   return false;
 }
 
+/** Deux PNR non vides et distincts : jamais la même carte, jamais les mêmes passagers. */
+export function flightPnrsConflict(left: MatchableItem, right: MatchableItem) {
+  const wanted = flightPnrTokens(left);
+  const have = flightPnrTokens(right);
+  if (!wanted.size || !have.size) return false;
+  for (const token of wanted) if (have.has(token)) return false;
+  return true;
+}
+
+function flightPnrKey(item: MatchableItem) {
+  return [...flightPnrTokens(item)].sort()[0] || "";
+}
+
 function pnrsOverlap(left: MatchableItem, right: MatchableItem) {
   const wanted = flightPnrTokens(left);
   if (!wanted.size) return false;
@@ -126,12 +139,14 @@ function flightPartiesOverlap(left: MatchableItem, right: MatchableItem) {
 /**
  * Même jour : le numéro de vol d’abord (`U2 4692` = `EJU4692`).
  * Le PNR ne réunit pas deux segments différents (EK 706 puis EK 75).
- * Même vol, même jour : la carte déjà là, même si le PNR diffère.
- * Deux groupes de passagers distincts restent deux cartes.
+ * Deux PNR non vides et différents restent deux cartes, même vol et même jour.
+ * Un PNR manquant d’un côté peut encore rejoindre la carte du même vol.
  */
 export function findFlightCard<T extends MatchableItem>(existing: T[], incoming: MatchableItem): T | null {
   if ((incoming.kind || "") !== "flight" || !day(incoming.start_at)) return null;
-  const sameDay = existing.filter((row) => (row.kind || "") === "flight" && sameFlightDay(row, incoming));
+  const sameDay = existing.filter(
+    (row) => (row.kind || "") === "flight" && sameFlightDay(row, incoming) && !flightPnrsConflict(row, incoming)
+  );
   const number = detail(incoming, "flight_number");
   if (number) {
     const aligned = sameDay.filter((row) => flightNumbersAlign(number, detail(row, "flight_number")));
@@ -147,6 +162,24 @@ export function findFlightCard<T extends MatchableItem>(existing: T[], incoming:
     return sameDay.find((row) => !detail(row, "flight_number") && pnrsOverlap(incoming, row)) || null;
   }
   return sameDay.find((row) => pnrsOverlap(incoming, row)) || null;
+}
+
+/**
+ * Même vol, même jour, passager en commun, PNR différents.
+ * Sert l’alerte « Possible doublon de billets », sans fusionner les cartes.
+ */
+export function findFlightPnrConflict<T extends MatchableItem>(existing: T[], incoming: MatchableItem): T | null {
+  if ((incoming.kind || "") !== "flight" || !day(incoming.start_at)) return null;
+  const number = detail(incoming, "flight_number");
+  if (!number) return null;
+  return (
+    existing.find((row) => {
+      if ((row.kind || "") !== "flight" || !sameFlightDay(row, incoming)) return false;
+      if (!flightNumbersAlign(number, detail(row, "flight_number"))) return false;
+      if (!flightPnrsConflict(row, incoming)) return false;
+      return flightPartiesOverlap(incoming, row);
+    }) || null
+  );
 }
 
 export function hotelRefTokens(ref: string | null | undefined) {
@@ -547,10 +580,11 @@ export function itemMatchKey(item: MatchableItem): string | null {
   const start = day(item.start_at);
 
   if (kind === "flight") {
+    const pnr = flightPnrKey(item);
     const parts = flightNumberParts(detail(item, "flight_number"));
-    if (parts && start) return `flight:${parts.prefix}:${parts.digits}:${start}`;
+    if (parts && start) return pnr ? `flight:${parts.prefix}:${parts.digits}:${start}:${pnr}` : `flight:${parts.prefix}:${parts.digits}:${start}`;
     const num = norm(detail(item, "flight_number"));
-    if (num && start) return `flight:${num}:${start}`;
+    if (num && start) return pnr ? `flight:${num}:${start}:${pnr}` : `flight:${num}:${start}`;
     if (ref && start) return `flight:${ref}:${start}`;
     if (ref) return `flight:${ref}`;
     return null;
@@ -606,6 +640,7 @@ export function findMatchingItem<T extends MatchableItem>(
   if (flight) return flight;
   const key = itemMatchKey(incoming);
   const keyed = key ? existing.find((row) => itemMatchKey(row) === key) || null : null;
+  if (keyed && (incoming.kind || "") === "flight" && flightPnrsConflict(keyed, incoming)) return null;
   if (keyed) return keyed;
   return findServiceStay(existing, incoming);
 }
@@ -855,6 +890,22 @@ export function mergeFlightPassengers(
   incoming: Record<string, unknown> | null | undefined,
   writeTicket = true
 ) {
+  const targetCard = { kind: "flight", details: target || null, confirmation_ref: typeof target?.pnr === "string" ? target.pnr : null };
+  const incomingCard = {
+    kind: "flight",
+    details: incoming || null,
+    confirmation_ref: typeof incoming?.pnr === "string" ? incoming.pnr : null,
+  };
+  if (flightPnrsConflict(targetCard, incomingCard)) {
+    const kept: FlightPassengerRow[] = [];
+    const list = Array.isArray(target?.passengers) ? target.passengers : [];
+    for (const person of list) {
+      const read = readPassenger(person);
+      if (!read || passengerIsFareMention(read) || passengerIsTariffNoise(read)) continue;
+      kept.push(read);
+    }
+    return kept;
+  }
   const rows: FlightPassengerRow[] = [];
   for (const list of [target?.passengers, incoming?.passengers]) {
     if (!Array.isArray(list)) continue;
@@ -1113,7 +1164,7 @@ export function mergeExtractItems<T extends MatchableItem>(items: T[]): T[] {
   for (const item of source) {
     const linked = out.find((row) => hotelLinkedRoom(row, item)) || null;
     const hit = findMatchingItem(out, item) || linked || foldHollowHotel(out, item);
-    if (!hit) {
+    if (!hit || ((item.kind || "") === "flight" && flightPnrsConflict(hit, item))) {
       out.push(withFlightSourceFiles({
         ...item,
         details: item.details ? { ...item.details } : item.details,

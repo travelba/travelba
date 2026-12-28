@@ -43,6 +43,7 @@ import {
 import { IMPORT_QUOTE_NOTE } from "./email-detach";
 import { decideEmailIngestAction } from "./email-match";
 import { findMatchingItem, mergeExtractItems } from "./item-match";
+import { flightBaggageView } from "./flight-baggage";
 
 const AMADEUS_HAHN = `
 Reçu de Billet Electronique Reference du dossier XL8LPD CheckMyTrip App
@@ -1577,6 +1578,11 @@ describe("parseTransaviaConfirmation", () => {
     assert.equal(parsed.items[0]?.start_at, "2026-12-14T11:30:00");
     assert.equal(parsed.items[0]?.end_at, "2026-12-14T17:10:00");
     assert.equal(parsed.items[0]?.details?.baggage, "1 bagage à main 40 × 30 × 20 cm");
+    assert.equal(
+      flightBaggageView(parsed.items[0]?.details as Record<string, unknown>)?.resume,
+      "1 sac sous le siège, 40 × 30 × 20 cm"
+    );
+    assert.doesNotMatch(String(flightBaggageView(parsed.items[0]?.details as Record<string, unknown>)?.resume), /cabine/);
     assert.equal(parsed.items[0]?.details?.document_amount, undefined);
     assert.equal(parsed.items[1]?.details?.flight_number, "TO 1002");
     assert.equal(parsed.items[1]?.details?.from, "TLV");
