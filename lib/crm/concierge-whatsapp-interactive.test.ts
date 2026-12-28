@@ -10,10 +10,14 @@ import {
   hotelRoomInteractive,
   interactiveContentCreateBody,
   interactivePayloadIssues,
+  parseOfferedFlights,
+  planChoiceInteractiveFromText,
   readWhatsappInteractive,
   resolveConciergeInteractive,
   sendConciergeInteractive,
 } from "./concierge-whatsapp-interactive";
+import { planPhase2 } from "./concierge-phase2";
+import { buildConciergeDossier } from "./whatsapp-concierge";
 import { receiveWhatsappWebhook, type WhatsappStore } from "./whatsapp-inbound";
 import { twilioRequestSignature } from "./twilio-signature";
 import type { FlightOption } from "./concierge-flight-search";
@@ -155,8 +159,10 @@ test("deux chambres restent en quick-reply, quatre vols passent en liste", () =>
   });
   assert.equal(flights?.kind, "list-picker");
   if (flights?.kind !== "list-picker") return;
-  assert.equal(flights.button, "Voir les options");
-  assert.equal(flights.items[0]?.id, "vol:aller:1");
+  assert.equal(flights.button, "Choisir un vol");
+  assert.equal(flights.items[0]?.id, "vol:choix:AF90:0810");
+  assert.equal(flights.items[0]?.item, "08h10 → 10h00 · AF90");
+  assert.match(flights.body, /Le Concierge - Travel BA/);
 });
 
 test("la confirmation de tarif propose Je confirme et Autre choix", () => {
@@ -335,4 +341,221 @@ test("un clic Compte agence reprend le règlement sans perdre le texte libre", a
   });
   assert.equal(sent.length >= 1, true);
   assert.match(sent.join("\n"), /agence|compte|confirm|voyageur|équipe Travel BA/i);
+});
+
+const PROD_MORNING = `*Vols directs Paris → Montpellier*
+Dimanche 28 mars 2027
+
+*Matin*
+• 07h30 → 08h55 · Air France AF7460 (CDG)
+• 08h50 → 10h10 · Air France AF7462 (CDG)
+
+Quel horaire préférez-vous pour l’aller ? Je vous propose ensuite le retour du mardi 30 mars 2027.
+
+Le Concierge - Travel BA`;
+
+const PROD_AFTERNOON = `*Vols directs Paris → Montpellier*
+Dimanche 28 mars 2027
+
+*Après-midi*
+• 13h15 → 14h40 · Air France AF7464 (CDG)
+• 13h40 → 15h00 · Transavia TO7064 (ORY)
+• 16h05 → 17h30 · Air France AF7466 (CDG)
+• 16h30 → 17h50 · Transavia TO7068 (ORY)
+
+Quel horaire préférez-vous pour l’aller ? Je vous propose ensuite le retour du mardi 30 mars 2027.
+
+Le Concierge - Travel BA`;
+
+const PROD_ONE_RETURN = `L’aller du dimanche 28 mars à 13h15 sur Air France AF7464 est retenu.
+
+*Vol direct Montpellier → Paris*
+Mardi 30 mars 2027
+
+• 15h05 → 16h35 · Air France AF7465 (MPL)
+
+Cet horaire vous convient-il pour le retour ?
+
+Le Concierge - Travel BA`;
+
+const PROD_RETURN_MORNING = `*Vols directs Montpellier → Paris*
+Mardi 30 mars 2027
+
+*Matin*
+• 06h00 → 07h35 · Air France AF7471 (MPL)
+• 06h55 → 08h25 · Transavia TO7071 (MPL)
+• 09h50 → 11h25 · Air France AF7461 (MPL)
+• 10h45 → 12h15 · Transavia TO7061 (MPL)
+
+Quel horaire préférez-vous pour le retour ?
+
+Le Concierge - Travel BA`;
+
+const PROD_AF_LIST = `*Vols directs Air France*
+
+*Aller · Paris-CDG → Montpellier*
+Dimanche 28 mars 2027
+
+• 07h30 → 08h55 · Air France AF7460
+• 08h50 → 10h10 · Air France AF7462
+• 13h15 → 14h40 · Air France AF7464
+• 16h05 → 17h30 · Air France AF7466
+
+*Retour · Montpellier → Paris*
+Mardi 30 mars 2027
+
+• 06h00 → 07h35 · Air France AF7471
+• 09h50 → 11h25 · Air France AF7461
+• 15h05 → 16h35 · Air France AF7465
+
+Vous aviez retenu l’aller de 13h15. Quel horaire choisissez-vous pour le retour ?
+
+Le Concierge - Travel BA`;
+
+test("les cinq propositions de vols du 27 décembre partent en boutons ou liste", () => {
+  assert.equal(parseOfferedFlights(PROD_MORNING).map((row) => row.flightNumber).join(","), "AF7460,AF7462");
+
+  const morning = planChoiceInteractiveFromText(PROD_MORNING);
+  assert.equal(morning?.kind, "quick-reply");
+  if (morning?.kind === "quick-reply") {
+    assert.deepEqual(
+      morning.actions.map((action) => action.title),
+      ["07h30 AF7460", "08h50 AF7462", "Plus tard"]
+    );
+    assert.equal(morning.actions.every((action) => action.title.length <= 20), true);
+    assert.match(morning.body, /Le Concierge - Travel BA$/);
+    assert.deepEqual(interactivePayloadIssues(interactiveContentCreateBody(morning)), []);
+  }
+
+  const afternoon = planChoiceInteractiveFromText(PROD_AFTERNOON);
+  assert.equal(afternoon?.kind, "list-picker");
+  if (afternoon?.kind === "list-picker") {
+    assert.equal(afternoon.button, "Choisir un vol");
+    assert.equal(afternoon.items[0]?.item, "13h15 → 14h40 · AF7464");
+    assert.equal(afternoon.items.some((item) => item.item === "Autre horaire"), true);
+    assert.equal(afternoon.items.every((item) => item.item.length <= 24 && item.description.length <= 72), true);
+    assert.match(afternoon.items[0]?.description || "", /Air France/);
+    assert.deepEqual(interactivePayloadIssues(interactiveContentCreateBody(afternoon)), []);
+  }
+
+  const one = planChoiceInteractiveFromText(PROD_ONE_RETURN);
+  assert.equal(one?.kind, "quick-reply");
+  if (one?.kind === "quick-reply") {
+    assert.deepEqual(
+      one.actions.map((action) => action.title),
+      ["Oui, 15h05 AF7465", "Plus tôt", "Plus tard"]
+    );
+  }
+
+  const back = planChoiceInteractiveFromText(PROD_RETURN_MORNING);
+  assert.equal(back?.kind, "list-picker");
+  if (back?.kind === "list-picker") {
+    assert.equal(back.button, "Choisir un vol");
+    assert.equal(back.items.filter((item) => item.id.startsWith("vol:choix:")).length, 4);
+  }
+
+  const mixed = planChoiceInteractiveFromText(PROD_AF_LIST);
+  assert.equal(mixed?.kind, "quick-reply");
+  if (mixed?.kind === "quick-reply") {
+    assert.deepEqual(
+      mixed.actions.map((action) => action.title),
+      ["06h00 AF7471", "09h50 AF7461", "15h05 AF7465"]
+    );
+  }
+});
+
+test("oui/non, créneaux, paiement et chambres deviennent des boutons", () => {
+  const pay = planChoiceInteractiveFromText(
+    "Souhaitez-vous régler cette réservation par l’agence sur votre compte ou par carte bancaire (CB) ?\n\nLe Concierge - Travel BA"
+  );
+  assert.equal(pay?.kind, "quick-reply");
+  if (pay?.kind === "quick-reply") {
+    assert.deepEqual(
+      pay.actions.map((action) => action.title),
+      ["Compte agence", "Carte bancaire"]
+    );
+  }
+
+  const slots = planChoiceInteractiveFromText("Quel créneau préférez-vous : matin, après-midi ou soir ?");
+  assert.equal(slots?.kind, "quick-reply");
+  if (slots?.kind === "quick-reply") {
+    assert.deepEqual(
+      slots.actions.map((action) => action.title),
+      ["Matin", "Après-midi", "Soir"]
+    );
+  }
+
+  const confirm = planChoiceInteractiveFromText("Souhaitez-vous que je transmette cette demande à l’agence ?");
+  assert.equal(confirm?.kind, "quick-reply");
+  if (confirm?.kind === "quick-reply") {
+    assert.deepEqual(
+      confirm.actions.map((action) => action.title),
+      ["Oui", "Non"]
+    );
+  }
+
+  const rooms = planChoiceInteractiveFromText(
+    "Voici les catégories.\n\n• Chambre Classique\n• Chambre Supérieure\n• Chambre Exécutive\n• Suite Junior\n\nQuelle catégorie souhaitez-vous retenir ?"
+  );
+  assert.equal(rooms?.kind, "list-picker");
+  if (rooms?.kind === "list-picker") assert.equal(rooms.items.length, 4);
+});
+
+test("le clic d’un vol ou de Plus tard redevient une phrase claire", () => {
+  const flight = resolveConciergeInteractive({
+    fields: readWhatsappInteractive({ ButtonPayload: "vol:choix:AF7464:1315", ButtonText: "13h15 AF7464" }),
+  });
+  assert.equal(flight?.message, "AF7464 13h15");
+  const later = resolveConciergeInteractive({
+    fields: readWhatsappInteractive({ ButtonPayload: "vol:plus-tard", ButtonText: "Plus tard" }),
+  });
+  assert.equal(later?.message, "Plus tard");
+  assert.equal(resolveConciergeInteractive({ fields: readWhatsappInteractive({ Body: "Ok 13h15" }) }), null);
+});
+
+test("le moteur qui récite les vols du matin pose quand même les boutons", async () => {
+  const phase = await planPhase2({
+    phone: "+33601020304",
+    message: "Ok top j’ai besoin d’un vol aller et retour",
+    dossier: buildConciergeDossier({ firstName: "Camille", bookings: [] }),
+    now: new Date("2026-12-27T23:46:00Z"),
+    engineEnv: { CONCIERGE_ENGINE: "live" },
+    engineGenerate: async ({ tools }) => {
+      await tools.recherche_vols({
+        origine: "Paris",
+        destination: "Montpellier",
+        date: "2027-03-28",
+        retour: "2027-03-30",
+        directs: true,
+      });
+      return { text: PROD_MORNING.replace(/\n+Le Concierge - Travel BA$/, "") };
+    },
+    searchFlights: async () => ({
+      ok: true,
+      source: "inject",
+      flights: [
+        sampleFlight({
+          id: "af7460",
+          flightNumber: "AF7460",
+          from: "CDG",
+          to: "MPL",
+          departLocal: "2027-03-28T07:30:00",
+          arriveLocal: "2027-03-28T08:55:00",
+        }),
+        sampleFlight({
+          id: "af7462",
+          flightNumber: "AF7462",
+          from: "CDG",
+          to: "MPL",
+          departLocal: "2027-03-28T08:50:00",
+          arriveLocal: "2027-03-28T10:10:00",
+        }),
+      ],
+    }),
+  });
+  assert.equal(phase.turn.interactive?.kind, "quick-reply");
+  if (phase.turn.interactive?.kind === "quick-reply") {
+    assert.equal(phase.turn.interactive.actions[0]?.title, "07h30 AF7460");
+    assert.match(phase.turn.interactive.body, /Le Concierge - Travel BA/);
+  }
 });
