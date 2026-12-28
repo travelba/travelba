@@ -10,6 +10,7 @@ import { looksLikePan } from "./pan";
 import {
   catalogMoney,
   displayRoomLabel,
+  hotelBenefitsBlock,
   hotelConditionsCopy,
   hotelOfferForBookedCategory,
   sameHotelRoomCategory,
@@ -57,7 +58,8 @@ export type HotelBookPlan =
   | { kind: "execute"; pay: PayMethod; pending: HotelBookPending }
   | { kind: "handoff"; reply: string }
   | { kind: "refuse-card"; reply: string }
-  | { kind: "need-room"; reply: string };
+  | { kind: "need-room"; reply: string }
+  | { kind: "price-declined"; reply: string };
 
 function fold(value: string) {
   return value
@@ -119,6 +121,31 @@ export function isHotelPriceConfirm(message: string) {
     .trim();
   if ((message || "").trim() === "hotel:price:confirm") return true;
   return /^(oui|ok|d accord|dac|je confirme|confirme|c est bon|vas y|go|oui confirme)$/.test(text);
+}
+
+export function isHotelPriceDecline(message: string) {
+  const text = fold(message)
+    .replace(/[-–—?!.,;:]/g, " ")
+    .replace(/\s+/g, " ")
+    .trim();
+  if ((message || "").trim() === "hotel:price:other") return true;
+  return /^(autre choix|annuler|non|non merci|pas maintenant)$/.test(text);
+}
+
+export function isHotelOtherDateAsk(message: string) {
+  const text = fold(message)
+    .replace(/[-–—?!.,;:]/g, " ")
+    .replace(/\s+/g, " ")
+    .trim();
+  if ((message || "").trim() === "hotel:night:other") return true;
+  return /^(autre date|une autre date)$/.test(text);
+}
+
+export function asksHotelNightBooking(message: string) {
+  if (asksHotelBook(message) || asksHotelBookFollowup(message) || isHotelBookNudge(message)) return true;
+  const text = fold(message);
+  if (/\bnuit du\b/.test(text) && /\b(souhaite|voudrais|rajouter|ajouter|reserver|reserve)\b/.test(text)) return true;
+  return /\b(rajouter|ajouter|reserver|reserve)\b/.test(text) && /\b(nuit|nuits|reservation)\b/.test(text);
 }
 
 export function asksHotelBook(message: string) {
@@ -206,13 +233,27 @@ export function hotelSameCategoryUnavailableCopy(input: {
   return lines.join("\n");
 }
 
-export function lastHotelPayRecap(history: { direction: string; body: string }[] | null | undefined) {
+function recapMatchesStay(recap: string, checkIn?: string, checkOut?: string) {
+  if (!checkIn || !checkOut) return true;
+  const label = stayDatesLabel(checkIn, checkOut, "fr");
+  const spoken = stayDatesSpoken(checkIn, checkOut, "fr");
+  return recap.includes(label) || recap.includes(spoken) || (recap.includes(checkIn) && recap.includes(checkOut));
+}
+
+export function lastHotelPayRecap(
+  history: { direction: string; body: string }[] | null | undefined,
+  stay?: { checkIn?: string; checkOut?: string }
+) {
   const rows = history || [];
   for (let i = rows.length - 1; i >= 0; i -= 1) {
     const row = rows[i];
     if (row?.direction !== "outbound") continue;
     if (HOTEL_BOOKED.test(row.body || "")) return null;
-    if (HOTEL_PAY_ASK.test(row.body || "") && /\*[^*]+\*/.test(row.body || "")) return row.body || "";
+    if (HOTEL_PAY_ASK.test(row.body || "") && /\*[^*]+\*/.test(row.body || "")) {
+      const body = row.body || "";
+      if (!recapMatchesStay(body, stay?.checkIn, stay?.checkOut)) return null;
+      return body;
+    }
   }
   return null;
 }
@@ -221,7 +262,10 @@ export function lastOutboundAskedHotelPay(history: { direction: string; body: st
   return Boolean(lastHotelPayRecap(history));
 }
 
-export function hotelPayFromHistory(history: { direction: string; body: string }[] | null | undefined): PayMethod | null {
+export function hotelPayFromHistory(
+  history: { direction: string; body: string }[] | null | undefined,
+  stay?: { checkIn?: string; checkOut?: string }
+): PayMethod | null {
   const rows = history || [];
   let recapAt = -1;
   for (let i = rows.length - 1; i >= 0; i -= 1) {
@@ -229,6 +273,7 @@ export function hotelPayFromHistory(history: { direction: string; body: string }
     if (row?.direction !== "outbound") continue;
     if (HOTEL_BOOKED.test(row.body || "")) return null;
     if (HOTEL_PAY_ASK.test(row.body || "") && /\*[^*]+\*/.test(row.body || "")) {
+      if (!recapMatchesStay(row.body || "", stay?.checkIn, stay?.checkOut)) return null;
       recapAt = i;
       break;
     }
@@ -243,8 +288,11 @@ export function hotelPayFromHistory(history: { direction: string; body: string }
   return null;
 }
 
-export function quotedHotelTotalFromHistory(history: { direction: string; body: string }[] | null | undefined) {
-  const recap = lastHotelPayRecap(history);
+export function quotedHotelTotalFromHistory(
+  history: { direction: string; body: string }[] | null | undefined,
+  stay?: { checkIn?: string; checkOut?: string }
+) {
+  const recap = lastHotelPayRecap(history, stay);
   if (!recap) return null;
   const prices = recap
     .split(/\n/)
@@ -286,9 +334,10 @@ export function matchHotelRoomFromRecap(quoted: string, hotels: HotelStayOption[
 
 export function hotelFromHistory(
   history: { direction: string; body: string }[] | null | undefined,
-  hotels: HotelStayOption[]
+  hotels: HotelStayOption[],
+  stay?: { checkIn?: string; checkOut?: string }
 ) {
-  const recapRaw = lastHotelPayRecap(history);
+  const recapRaw = lastHotelPayRecap(history, stay);
   if (!recapRaw) return null;
   const recap = recapRaw.replace(/Pour la nuit déjà réservée[\s\S]*?(?=\n|$)/gi, "");
   return matchHotelRoomFromRecap(recap, hotels) || matchQuotedHotelRoom(recap, hotels) || matchHotelRoom(recap, hotels);
@@ -585,7 +634,8 @@ export function hotelBookRecap(input: {
         : `La nuit déjà réservée est une ${bookedRoom}.`
     );
   }
-  if (privileges.length) lines.push(`Inclus avec Travel BA : ${privileges.join(", ")}.`);
+  const inclus = hotelBenefitsBlock(privileges, "fr");
+  if (inclus) lines.push(inclus);
   if (conditions) lines.push(conditions);
   if (input.askPay !== false) lines.push("", hotelBookPayQuestion(input.methods));
   return lines.join("\n");
@@ -621,7 +671,7 @@ export function hotelBookConfirmCopy(input: {
   if (input.reference && /^TB-\d{4}-\d+/i.test(input.reference)) {
     lines.push(`Dossier ${input.reference.toUpperCase()}.`);
   }
-  lines.push(`*${input.hotelName}*`, input.room, input.dates, input.amount);
+  lines.push(`*${input.hotelName}*`, displayRoomLabel(input.room) || input.room, input.dates, displayConfirmAmount(input.amount));
   if (input.payMethod === "agency") lines.push("Règlement par l’agence sur votre compte.");
   if (input.payMethod === "card") lines.push("Règlement par carte bancaire.");
   if (input.confirmation) lines.push(`Confirmation ${input.confirmation}.`);
@@ -657,6 +707,69 @@ export function hotelBookPriceChangedCopy(input: {
     return `${lead}\n${recap}\n\nConfirmez-vous ce nouveau tarif pour régler par carte bancaire ?`;
   }
   return `${lead}\n${recap}`;
+}
+
+export function hotelBookCategoryChangedCopy(input: {
+  previousRoom: string;
+  hotel: Pick<HotelStayOption, "hotelName" | "city" | "roomLabel" | "total" | "currency" | "benefits" | "cancellation">;
+  checkIn: string;
+  checkOut: string;
+  methods: PayMethod[];
+  bookedRoom?: string;
+  bookedWhen?: string;
+}) {
+  const previous = displayRoomLabel(input.previousRoom);
+  const next = displayRoomLabel(input.hotel.roomLabel || input.hotel.hotelName);
+  const recap = hotelBookRecap({
+    hotel: input.hotel,
+    checkIn: input.checkIn,
+    checkOut: input.checkOut,
+    methods: input.methods,
+    bookedRoom: input.bookedRoom,
+    bookedWhen: input.bookedWhen,
+  });
+  return `La ${previous} n’est plus proposée pour ces dates. Voici la ${next}.\n${recap}`;
+}
+
+export function hotelAlreadyBookedCopy(input: {
+  reference: string;
+  hotelName: string;
+  city?: string;
+  room: string;
+  checkIn: string;
+  checkOut: string;
+  previousNight?: { checkIn: string; checkOut: string } | null;
+}) {
+  const room = displayRoomLabel(input.room);
+  const dates = stayDatesLabel(input.checkIn, input.checkOut, "fr");
+  const spoken = stayDatesSpoken(input.checkIn, input.checkOut, "fr");
+  const lines = [
+    `La nuit ${spoken} est déjà réservée.`,
+    input.reference ? `Dossier ${input.reference}.` : "",
+    `*${input.hotelName}*${input.city ? ` — ${input.city}` : ""}`,
+    room,
+    dates,
+  ].filter(Boolean);
+  if (input.previousNight) {
+    lines.push(
+      "",
+      `Souhaitez-vous plutôt ajouter la nuit ${stayDatesSpoken(input.previousNight.checkIn, input.previousNight.checkOut, "fr")}, ou une autre date ?`
+    );
+  } else {
+    lines.push("", "Souhaitez-vous une autre date ?");
+  }
+  return lines.join("\n");
+}
+
+function displayConfirmAmount(amount: string) {
+  const raw = (amount || "").replace(/\s/g, " ").trim();
+  const match = raw.match(/(\d[\d\s]*)(?:[,.](\d{1,2}))?/);
+  if (!match) return raw;
+  const whole = Number(String(match[1] || "").replace(/\s/g, ""));
+  const cents = match[2] ? Number(match[2].padEnd(2, "0")) : 0;
+  if (!Number.isFinite(whole)) return raw;
+  const currency = /\$|USD/i.test(raw) ? "USD" : /£|GBP/i.test(raw) ? "GBP" : "EUR";
+  return catalogMoney(whole + cents / 100, currency);
 }
 
 export function hotelBookErrorCopy(message: string) {
@@ -749,20 +862,27 @@ export function planHotelBookTurn(input: {
     };
   }
 
+  const stay = { checkIn: input.checkIn, checkOut: input.checkOut };
+  if (input.pending?.awaitingPriceConfirm && isHotelPriceDecline(input.message)) {
+    return {
+      kind: "price-declined",
+      reply: "Très bien. Souhaitez-vous une autre catégorie, ou une autre date ?",
+    };
+  }
   const recovered =
-    hotelFromHistory(input.history, input.hotels) ||
+    hotelFromHistory(input.history, input.hotels, stay) ||
     input.chosen ||
     matchHotelRoom(input.message, input.hotels) ||
     null;
   const payNow = parseHotelPayChoice(input.message);
-  const payHist = hotelPayFromHistory(input.history);
+  const payHist = hotelPayFromHistory(input.history, stay);
   const priceConfirm = isHotelPriceConfirm(input.message);
   const pendingHot = pendingStillOpen(input.pending, input.now);
   const hotelContext = Boolean(
     pendingHot ||
       input.pending?.awaitingPay ||
       input.pending?.awaitingPriceConfirm ||
-      lastHotelPayRecap(input.history) ||
+      lastHotelPayRecap(input.history, stay) ||
       payHist ||
       input.chosen
   );
@@ -780,7 +900,7 @@ export function planHotelBookTurn(input: {
         : pendingFromOption(recovered, { checkIn: input.checkIn, checkOut: input.checkOut }, input.now)),
       quotedTotal:
         input.pending?.quotedTotal ??
-        quotedHotelTotalFromHistory(input.history) ??
+        quotedHotelTotalFromHistory(input.history, stay) ??
         input.pending?.total ??
         input.chosen?.total ??
         recovered.total,
@@ -795,8 +915,22 @@ export function planHotelBookTurn(input: {
     };
   }
   if (pendingOpen && resume) {
-    const liveHotel =
+    const pendingLive =
       matchHotelRoom(pendingOpen.roomLabel, input.hotels) ||
+      hotelOfferForBookedCategory(pendingOpen.roomLabel, input.hotels);
+    if (!pendingLive && input.hotels.length && pendingOpen.roomLabel && (followup || pendingHot || payNow)) {
+      return {
+        kind: "need-room",
+        reply: hotelSameCategoryUnavailableCopy({
+          bookedRoom: pendingOpen.roomLabel,
+          checkIn: input.checkIn,
+          checkOut: input.checkOut,
+          hotels: input.hotels,
+        }),
+      };
+    }
+    const liveHotel =
+      pendingLive ||
       recovered ||
       input.hotels.find((row) => fold(row.roomLabel || row.hotelName) === fold(pendingOpen.roomLabel)) ||
       null;
@@ -810,10 +944,18 @@ export function planHotelBookTurn(input: {
       : pendingOpen;
     const methods = offeredHotelPays({ api: true, currency: livePending.currency });
     const quotedTotal = livePending.quotedTotal ?? pendingOpen.total;
+    const sameLiveCategory = Boolean(
+      liveHotel && sameHotelRoomCategory(pendingOpen.roomLabel, liveHotel.roomLabel || liveHotel.hotelName)
+    );
     const priceChanged =
-      Boolean(liveHotel) &&
+      sameLiveCategory &&
       quotedTotal != null &&
       Math.round(liveHotel?.total || 0) !== Math.round(quotedTotal) &&
+      !pendingOpen.awaitingPriceConfirm;
+    const categoryChanged =
+      Boolean(liveHotel) &&
+      !sameLiveCategory &&
+      Boolean(pendingOpen.roomLabel) &&
       !pendingOpen.awaitingPriceConfirm;
     const pay =
       payNow === "agency" || payNow === "card"
@@ -851,6 +993,23 @@ export function planHotelBookTurn(input: {
           awaitingPriceConfirm: true,
           awaitingPay: true,
         },
+      };
+    }
+    if (categoryChanged && liveHotel && (pay || followup || pendingHot) && input.checkIn && input.checkOut) {
+      const pending = pendingFromOption(liveHotel, { checkIn: input.checkIn, checkOut: input.checkOut }, input.now);
+      return {
+        kind: "recap",
+        reply: hotelBookCategoryChangedCopy({
+          previousRoom: pendingOpen.roomLabel,
+          hotel: liveHotel,
+          checkIn: input.checkIn,
+          checkOut: input.checkOut,
+          methods,
+          bookedRoom: input.bookedRoom,
+          bookedWhen: input.bookedWhen,
+        }),
+        pending,
+        chosen: liveHotel,
       };
     }
     if (pay === "agency" || pay === "card") {

@@ -152,6 +152,24 @@ export function preferFromMessage(message: string): FlightSearchQuery["prefer"] 
   return null;
 }
 
+/** « départ 13h » pose 13:00. Sans heure ni créneau, aucun filtre. */
+export function flightDepartMinFromMessage(message: string) {
+  const text = fold(message);
+  const clock = text.match(/\b(?:depart|partir|apres|vers)?\s*(\d{1,2})\s*[h:]\s*(\d{2})?\b/);
+  if (clock && /\b(depart|partir|plus tard|plus que tard|apres|vers|genre)\b/.test(text)) {
+    const hour = Number(clock[1]);
+    const minute = clock[2] ? Number(clock[2]) : 0;
+    if (hour >= 0 && hour <= 23 && minute >= 0 && minute <= 59) {
+      return `${String(hour).padStart(2, "0")}:${String(minute).padStart(2, "0")}`;
+    }
+  }
+  return null;
+}
+
+export function asksFlightTimeFilter(message: string) {
+  return Boolean(preferFromMessage(message) || flightDepartMinFromMessage(message) || laterDepartMin(message, []) || asksOtherFlights(message));
+}
+
 function hourOf(flight: FlightOption) {
   const match = flight.departLocal.match(/T(\d{2}):/);
   return match ? Number(match[1]) : 12;
@@ -230,7 +248,7 @@ export function formatFlightOfferText(input: {
     .map((label) => ({ label, rows: input.flights.filter((flight) => flightDaypart(flight) === label) }))
     .filter((group) => group.rows.length);
   const body =
-    groups.length > 1
+    groups.length > 0
       ? groups.map((group) => `*${group.label}*\n${group.rows.map(flightOfferLine).join("\n")}`).join("\n\n")
       : input.flights.map(flightOfferLine).join("\n");
   const question =

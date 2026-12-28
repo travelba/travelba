@@ -832,6 +832,11 @@ test("le gabarit catalogue met les avantages en puces, sans surface répétée n
   assert.equal(catalogMoney(305.5, "EUR"), "305,50 €");
   assert.equal(displayRoomLabel("Chambre executive"), "Chambre Exécutive");
   assert.equal(displayRoomLabel("Suite junior"), "Suite Junior");
+  assert.equal(displayRoomLabel("Classic Room"), "Chambre Classique");
+  assert.equal(displayRoomLabel("Superior Room"), "Chambre Supérieure");
+  assert.equal(displayRoomLabel("Deluxe Room"), "Chambre Deluxe");
+  assert.equal(displayRoomLabel("Executive Room"), "Chambre Exécutive");
+  assert.equal(displayRoomLabel("Chambre supérieure"), "Chambre Supérieure");
   const superior = formatHotelOption(LIVE_ROOMS[1]!, 2);
   assert.match(superior, /^\*2\. Chambre Supérieure \(39 m²\) — 350 €\*$/);
   assert.equal(superior.includes("\n"), false);
