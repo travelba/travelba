@@ -1,4 +1,4 @@
-import { findFlightCard, flightNumbersAlign, statedTicketCount, type MatchableItem } from "@/lib/crm/item-match";
+import { findFlightCard, findFlightPnrConflict, flightNumbersAlign, flightPnrsConflict, statedTicketCount, type MatchableItem } from "@/lib/crm/item-match";
 import {
   mergeBookingSuggestions,
   suggestBookingByReference,
@@ -11,7 +11,7 @@ import {
 import type { BookingExtract } from "@/lib/crm/ingest-types";
 import { isPlaceholderReference } from "@/lib/crm/ingest-samples";
 import { isPlaceholderTraveler } from "@/lib/crm/person-match";
-import { countRealTickets, guardAutoFlightTravelers, ticketNumberDigits } from "@/lib/crm/ticket-party";
+import { countRealTickets, guardAutoFlightTravelers, passengerIsTariffNoise, ticketNumberDigits } from "@/lib/crm/ticket-party";
 
 export { guardAutoFlightTravelers };
 
@@ -183,6 +183,7 @@ function namedPeople(value: unknown): FlightPerson[] {
     const row = person as FlightPerson;
     if (!text(row.first_name) && !text(row.last_name)) continue;
     if (isPlaceholderTraveler(row.first_name, row.last_name)) continue;
+    if (passengerIsTariffNoise(row)) continue;
     const key = passengerKey(row);
     if (seen.has(key)) continue;
     seen.add(key);
@@ -330,7 +331,8 @@ export function sumFlightTicketCounts<T extends FlightExtract>(
   }
   const items = (extract.items || []).map((item) => {
     if (!isUsableFlight(item)) return item;
-    const hit = findFlightCard(existing, item);
+    const hit = findFlightCard(existing, item) || findFlightPnrConflict(existing, item);
+    const pnrConflict = Boolean(hit && flightPnrsConflict(hit, item));
     const already = Boolean(hit && seenEmailIds(hit).includes(emailId));
     const extras = already
       ? []
@@ -341,7 +343,7 @@ export function sumFlightTicketCounts<T extends FlightExtract>(
       : countedTickets(item, 1) + extras.reduce((sum, other) => sum + countedTickets(other, 1), 0);
     const ids = new Set([...(hit ? seenEmailIds(hit) : []), emailId]);
     const currentPeople = namedPeople(hit?.details?.passengers);
-    const incomingPeople = already
+    const incomingPeople = already || pnrConflict
       ? []
       : [
           ...segmentPassengers(item, namedPeople(extract.travelers)),
@@ -352,21 +354,31 @@ export function sumFlightTicketCounts<T extends FlightExtract>(
           ),
         ];
     const removedNamed = namedPeople(item.details?.removed_passengers);
-    const revision = reviseFlightParty(currentPeople, incomingPeople, removedNamed);
+    const revision = pnrConflict
+      ? { passengers: currentPeople, revised: false, removed: [] as typeof currentPeople }
+      : reviseFlightParty(currentPeople, incomingPeople, removedNamed);
     const passengers = revision.passengers;
     const refundRaw = item.details?.refund_amount;
     const refund = typeof refundRaw === "number" && Number.isFinite(refundRaw) && refundRaw > 0 ? refundRaw : null;
     const cost = printedCost(item) ?? (hit ? printedCost(hit) : null);
-    const details: Record<string, unknown> = { ...(hit?.details || {}), ...(item.details || {}) };
+    const details: Record<string, unknown> = pnrConflict
+      ? { ...(item.details || {}), ...(hit?.details || {}) }
+      : { ...(hit?.details || {}), ...(item.details || {}) };
     if (cost == null) delete details.document_amount;
     else details.document_amount = cost;
     if (refund == null) delete details.refund_amount;
     else details.refund_amount = refund;
     const realTickets = countRealTickets(passengers);
-    details.ticket_count = realTickets ?? (revision.revised ? passengers.length : previous + incoming);
+    details.ticket_count = pnrConflict
+      ? realTickets ?? currentPeople.length
+      : realTickets ?? (revision.revised ? passengers.length : previous + incoming);
     details.ticket_email_ids = [...ids];
     if (hit) delete details.email_ingest_id;
     if (passengers.length || revision.revised) details.passengers = passengers;
+    if (pnrConflict && hit) {
+      const keptPnr = typeof hit.details?.pnr === "string" ? hit.details.pnr : hit.confirmation_ref;
+      if (keptPnr) details.pnr = keptPnr;
+    }
     if (revision.revised || refund != null) {
       details.passengers_revised = revision.revised;
       details.needs_review = true;

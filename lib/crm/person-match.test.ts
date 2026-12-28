@@ -152,6 +152,12 @@ test("un libellé d’occupation n’est pas un voyageur", () => {
   assert.equal(isPlaceholderTraveler("Jean-Pierre", "D'Arc"), false);
   assert.equal(isPlaceholderTraveler("An", "Nguyen"), false);
   assert.equal(isPlaceholderTraveler("Guest", "A"), false);
+  assert.equal(isPlaceholderTraveler("Madame", "Benillouche"), true);
+  assert.equal(isPlaceholderTraveler("Chère", "Madame"), true);
+  assert.equal(isPlaceholderTraveler("Saver", "End"), true);
+  assert.equal(isPlaceholderTraveler("Camille", "Martin"), false);
+  assert.equal(isPlaceholderTraveler("Max", "Martin"), false);
+  assert.equal(isPlaceholderTraveler("Yuki", "Endo"), false);
   assert.deepEqual(parseGuestLabel("Benjamin Boukris"), { first_name: "Benjamin", last_name: "Boukris" });
   assert.deepEqual(parseGuestLabel("Jean-Pierre D'Arc"), { first_name: "Jean-Pierre", last_name: "D'Arc" });
   assert.deepEqual(parseGuestLabel("Jean-Pierre D’Arc"), { first_name: "Jean-Pierre", last_name: "D’Arc" });

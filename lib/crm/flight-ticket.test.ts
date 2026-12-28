@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 import { planTicketOnExistingCard, TICKET_DUPLICATE_MESSAGE } from "./flight-ticket";
-import { findFlightCard, mergeFlightPassengers } from "./item-match";
+import { findFlightCard, findFlightPnrConflict, mergeFlightPassengers } from "./item-match";
 
 const outbound = {
   kind: "flight",
@@ -33,9 +33,9 @@ const receipt = {
 };
 
 describe("même vol, autre PNR", () => {
-  it("retrouve la carte par numéro, jour et passager", () => {
+  it("ne fusionne pas deux PNR différents, même vol et même jour", () => {
     const hit = findFlightCard([outbound], { ...receipt, details: { ...receipt.details, flight_number: "AF 7304" } });
-    assert.equal(hit?.confirmation_ref, "YZSXWY");
+    assert.equal(hit, null);
     const stranger = findFlightCard([outbound], {
       ...receipt,
       details: {
@@ -45,6 +45,28 @@ describe("même vol, autre PNR", () => {
       },
     });
     assert.equal(stranger, null);
+    const samePnr = findFlightCard([outbound], {
+      ...outbound,
+      details: {
+        ...outbound.details,
+        passengers: [{ first_name: "Noa", last_name: "Durand" }],
+      },
+    });
+    assert.equal(samePnr?.confirmation_ref, "YZSXWY");
+    const conflict = findFlightPnrConflict([outbound], {
+      ...receipt,
+      details: { ...receipt.details, flight_number: "AF 7304" },
+    });
+    assert.equal(conflict?.confirmation_ref, "YZSXWY");
+    const mixed = mergeFlightPassengers(
+      { pnr: "YZSXWY", passengers: outbound.details.passengers },
+      { pnr: "ABC123", passengers: receipt.details.passengers }
+    );
+    assert.deepEqual(
+      mixed.map((row) => row.first_name),
+      ["Lea Nessim", "Lea"]
+    );
+    assert.equal(mixed.some((row) => row.ticket_number === "0572123456789"), false);
   });
 
   it("ne crée pas une seconde carte et n’écrase pas le PNR", () => {

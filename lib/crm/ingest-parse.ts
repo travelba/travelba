@@ -673,7 +673,10 @@ export function parseTicketPassengers(text: string): TicketPassenger[] {
   attachPrintedBaggage(text, out);
   const { locators, airlines } = collectTicketTokens(text);
   return preferFullPassengerNames(out).filter(
-    (row) => !passengerIsTariffNoise(row) && !passengerIsInvented(row, locators, airlines)
+    (row) =>
+      !passengerIsTariffNoise(row) &&
+      !isPlaceholderTraveler(row.first_name, row.last_name) &&
+      !passengerIsInvented(row, locators, airlines)
   );
 }
 
@@ -781,12 +784,18 @@ function transaviaTravelers(text: string) {
   };
   const flat = text.replace(/\s+/g, " ");
   for (const match of flat.matchAll(/\b([A-Z][A-Z'’]+(?:\s+[A-Z][A-Z'’]+)+)\s*\|\s*Basic\b/g)) {
-    push(splitPersonName(match[1]));
+    const person = splitPersonName(match[1]);
+    if (person && !isPlaceholderTraveler(person.first_name, person.last_name) && !passengerIsTariffNoise(person)) {
+      push(person);
+    }
   }
   for (const match of text.matchAll(
     /\b(?:MR|MRS|MS|MISS|CHD|INF|MSTR)\s*\.\s*([A-Z][A-Z'’ -]{2,}?)\s*\(\s*\d{2}\/\d{2}\/\d{4}\s*\)/gi
   )) {
-    push(splitPersonName(match[1]));
+    const person = splitPersonName(match[1]);
+    if (person && !isPlaceholderTraveler(person.first_name, person.last_name) && !passengerIsTariffNoise(person)) {
+      push(person);
+    }
   }
   return travelers;
 }
@@ -2708,10 +2717,15 @@ export function parsedItemsFromText(text: string, filename = ""): {
       item.details = { ...details, ...(resume ? { baggage: resume } : {}) };
     }
     if (!travelers.length) {
-      travelers = confirmedBags.map((row) => {
-        const [first_name, ...rest] = row.nom.split(" ");
-        return { first_name, last_name: rest.join(" ") };
-      });
+      travelers = confirmedBags
+        .map((row) => {
+          const [first_name, ...rest] = row.nom.split(" ");
+          return { first_name, last_name: rest.join(" ") };
+        })
+        .filter(
+          (row) =>
+            !isPlaceholderTraveler(row.first_name, row.last_name) && !passengerIsTariffNoise(row)
+        );
     }
   }
   return { items: mergeExtractItems(items), status, notes, travelers, title, destination };

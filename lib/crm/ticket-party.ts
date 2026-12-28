@@ -1,4 +1,10 @@
-import { anyVariantMatches, foldName, travelerNameVariants } from "./person-match";
+import {
+  anyVariantMatches,
+  foldName,
+  passengerIsCourtesyLabel,
+  passengerIsFareName,
+  travelerNameVariants,
+} from "./person-match";
 
 /**
  * Billet électronique : un code compagnie / PNR n’est pas un passager,
@@ -130,6 +136,8 @@ const TARIFF_TOKEN = new Set([
 
 export function passengerIsTariffNoise(person: { first_name?: string | null; last_name?: string | null }) {
   if (passengerIsFareMention(person)) return true;
+  if (passengerIsCourtesyLabel(person.first_name, person.last_name)) return true;
+  if (passengerIsFareName(person.first_name, person.last_name)) return true;
   const tokens = [...fareTokens(person.first_name), ...fareTokens(person.last_name)];
   if (!tokens.length) return false;
   return tokens.every((token) => TARIFF_TOKEN.has(token));
