@@ -940,6 +940,7 @@ export async function receiveWhatsappWebhook(input: {
         flightPick: brief?.flightPick,
       });
       if (resolved?.message) said = resolved.message;
+      const choiceSaid = resolved?.message || "";
       const chosen = parseHotelChoice({
         body: said || params.Body,
         buttonText: params.ButtonText,
@@ -960,7 +961,7 @@ export async function receiveWhatsappWebhook(input: {
       const memory = input.store.loadMemory ? await input.store.loadMemory(customer.id) : [];
       const phase = await planPhase2({
         phone: e164,
-        message: content || said,
+        message: choiceSaid || content || said,
         dossier,
         history: prior,
         brief,

@@ -58,8 +58,24 @@ import { looksLikePan } from "@/lib/crm/pan";
 import { usableSources, type ExternalSource } from "@/lib/crm/concierge-guard";
 import { CONCIERGE_TOOLS, executeFlightSearchTool, executeHotelSearchTool } from "@/lib/crm/concierge-tools";
 import { type FlightSearchFn } from "@/lib/crm/concierge-flight-search";
-import { formatFlightOfferText } from "@/lib/crm/concierge-flight-pick";
-import { flightAskHint, inferFlightAsk } from "@/lib/crm/concierge-flight-context";
+import {
+  clientAskedFlightWindow,
+  clientDepartClock,
+  formatFlightOfferText,
+  laterDepartMin,
+  momentFromClientMessage,
+} from "@/lib/crm/concierge-flight-pick";
+import {
+  asksBareFlightTrip,
+  choosingShownFlight,
+  clocksFromLastFlightOffer,
+  flightAskHint,
+  inferFlightAsk,
+  inferFlightTrip,
+  lastFlightOfferSens,
+  retainedOutboundLead,
+} from "@/lib/crm/concierge-flight-context";
+import { parseNaturalDates } from "@/lib/crm/concierge-travel-ask";
 import {
   defaultHotelRooms,
   hotelOfferText,
@@ -276,6 +292,7 @@ type Session = {
   hotelBook: HotelBookPending | null;
   hotelBooked: boolean;
   hotelBookReply: string | null;
+  flightOffer: string | null;
 };
 
 function note(session: Session, name: string, dit: string) {
@@ -353,7 +370,7 @@ function systemPrompt() {
     "Deux registres. Savoir général et conseil (géographie, distance et durée indicatives entre aéroports, villes ou hôtels, quartiers, usages, climat, restaurants, activités, plan de cabine, modèle d’avion, sièges) : tu réponds directement, naturellement, comme un concierge de voyage ultra-luxe, avec des estimations présentées comme telles. Tu situes les sièges déjà au dossier quand le client demande le plan de cabine. Tu n’ouvres pas de demande et tu ne demandes pas « Je confirme ? » pour une simple question d’information. Données du dossier (numéro de vol, horaire de billet, PNR, siège, annulation, prix, solde, réservation) : zéro invention, tu vérifies avec les outils, y compris lire_pieces pour un billet, une carte d’embarquement, un voucher ou une confirmation d’hôtel.",
     "Un fait d’heure de vol, de solde, d’hôtel réservé ou de formalité du dossier ne se dit que s’il sort d’un outil. Une distance ou un temps de trajet indicatif n’est pas un horaire de billet.",
     "Vols : lire_vols. Cite chaque segment à venir avec les villes (Acapulco → Mexico), le numéro, le jour et les heures. Si l’arrivée est le lendemain, dis la date d’arrivée. Un itinéraire à plusieurs vols se dit en entier, sans le couper à deux segments. Si le client demande un jour sans vol, dis-le et annonce tout de suite le prochain vol enregistré, sans ouvrir de demande à l’agence. « Aujourd’hui » et « demain » seulement avec la date absolue. Heure locale de l’aéroport de départ. N’ajoute l’heure de Paris que pour un vol au départ de France. Une anomalie (retour daté avant l’aller) se signale telle quelle, sans l’interpréter.",
-    "Horaires et options de vols qui ne sont pas encore au dossier : recherche_vols, dès que le départ, la destination et la date sont connus. Une demande « j’ai besoin d’un vol aller et retour » se rattache tout de suite au voyage en cours : destination et dates du séjour discuté, ville de départ habituelle du profil (Paris si elle est connue). Tu proposes directement les vols aller, sans demander le trajet, les dates et les voyageurs. Aller-retour : l’aller d’abord, le retour ensuite. Sans filtre, les options panachent matin, après-midi et soir. Si le client demande des vols plus tardifs (« après », « l’après-midi », « le soir »), tu rappelles recherche_vols avec heure_depart_min, ou moment_journee. Tu cites seulement les compagnies, numéros et horaires renvoyés. Tu présentes les vols avec le gabarit maison, lignes blanches entre les blocs, sans backtick autour du numéro : titre *Vols directs Ville départ → Ville arrivée*, jour, puis *Matin* / *Après-midi* / *Soir* quand plusieurs créneaux existent, une ligne « • 07h30 → 08h55 · Compagnie NUMERO (CODE) » par vol. Question courte : « Quel horaire préférez-vous pour l’aller ? Je vous propose ensuite le retour du … ». Si le tarif manque, tu donnes les vols et tu proposes que l’équipe chiffre. Tu n’inventes aucun numéro, aucun horaire, aucun prix. Tu n’émets rien. Jamais « les horaires ne remontent pas », « salon partenaire », ni une comparaison négative.",
+    "Horaires et options de vols qui ne sont pas encore au dossier : recherche_vols, dès que le départ, la destination et la date sont connus. Une demande « j’ai besoin d’un vol aller et retour » se rattache tout de suite au voyage en cours : destination et dates du séjour discuté, ville de départ habituelle du profil (Paris si elle est connue). Tu proposes directement les vols aller, sans demander le trajet, les dates et les voyageurs. Aller-retour : l’aller d’abord, le retour ensuite. Les dates suivent le séjour confirmé, y compris une nuit ajoutée. Sans filtre, les options panachent matin, après-midi et soir, aller comme retour. Si le client demande des vols plus tardifs (« après », « l’après-midi », « le soir »), tu rappelles recherche_vols avec heure_depart_min, ou moment_journee. Tu cites seulement les compagnies, numéros et horaires renvoyés. Tu présentes les vols avec le gabarit maison, lignes blanches entre les blocs, sans backtick autour du numéro : titre *Vols directs Ville départ → Ville arrivée*, jour, puis *Matin* / *Après-midi* / *Soir* quand plusieurs créneaux existent, une ligne « • 07h30 → 08h55 · Compagnie NUMERO (CODE) » par vol. Question courte : « Quel horaire préférez-vous pour l’aller ? Je vous propose ensuite le retour du … ». Si le tarif manque, tu donnes les vols et tu proposes que l’équipe chiffre. Tu n’inventes aucun numéro, aucun horaire, aucun prix. Tu n’émets rien. Jamais « les horaires ne remontent pas », « salon partenaire », ni une comparaison négative.",
     "Tarif ou disponibilité d’hôtel : recherche_hotels, par nom d’hôtel ou ville, avec les dates. Si le nombre de personnes ou de chambres n’est pas dit, appelle tout de suite pour 1 chambre et 2 adultes, donne les tarifs et les privilèges Travel BA, puis propose d’ajuster. Tu présentes l’hôtel avec le gabarit maison, lignes blanches entre les blocs : *Nom de l’hôtel* — Ville, Du JJ au JJ mois AAAA · 1 chambre, 2 adultes, puis *1. Catégorie (surface si connue) — Prix €* et la ligne Literie · Vue · description réelle seulement si elle apporte autre chose que la surface déjà dans le titre, sans rien inventer. Prix entier sans ,00. Catégories en français : Chambre Classique, Chambre Supérieure, Chambre Exécutive, Suite Junior. Ensuite _Inclus avec Travel BA :_ puis une ligne « • » par privilège renvoyé, _Conditions :_ seulement l’annulation connue, puis « Quelle catégorie souhaitez-vous retenir ? » (nuit en plus : « Quelle catégorie souhaitez-vous retenir pour la nuit supplémentaire ? »). Les tarifs viennent d’être cotés : tu ne dis pas « demander la disponibilité ». Le programme envoie ensuite le carrousel ou une carte par chambre, puis la question et la signature après la dernière photo : tu ne colles aucune URL d’image (cloudfront.net, .jpg, .png, .webp) dans le texte, et tu n’envoies pas de photo détachée. Si le client demande seulement une mise en forme (puces, avantages), tu reformules le récapitulatif sans renvoyer les photos. Si le client dit que ce n’est pas clair, demande un carrousel ou un catalogue, tu ne commentes pas le format : tu rappelles recherche_hotels ou tu t’appuies sur les catégories déjà trouvées, et le programme renvoie la proposition. Si rien n’est disponible, tu le dis sobrement et tu proposes que le conseiller vérifie d’autres disponibilités. Tu n’inventes aucun prix. Quand le client choisit une chambre et demande de réserver, tu appelles reserver_hotel : tu récapitules hôtel, catégorie, dates, tarif, privilèges et conditions, puis tu demandes le règlement par l’agence sur son compte ou par carte bancaire. Tu ne réserves pas à cette étape, et tu ne renvoies pas le catalogue. La réservation ne part qu’après le choix explicite du règlement. Une relance (« Tu peux me réserver ? », « Réserve-la », « Tu confirmes la réservation ? ») reprend la chambre déjà proposée, même plusieurs heures plus tard, et rappelle reserver_hotel. Si le client a déjà choisi le compte agence ou la carte, reserver_hotel exécute. Tu ne dis jamais « Je ne peux pas encore finaliser la réservation depuis cet échange ». Un ancien message « Rien n’est réservé » ou « L’équipe Travel BA finalise » ne bloque pas une nouvelle demande. Tu ne demandes jamais un numéro de carte. Une question factuelle sur la réservation déjà au dossier (« c’est quelle chambre ? », « à quelle heure le check-in ? ») se lit dans lire_sejour, en un seul message texte, sans recherche_hotels et sans catalogue. Nuit en plus avant ou après un hôtel déjà au dossier : rappelle la catégorie déjà réservée et appelle tout de suite recherche_hotels pour cette nuit, sans attendre que le client redemande le tarif.",
     "Escale : lis les correspondances déjà calculées dans lire_vols. Donne la durée, les deux horaires, et le changement d’aéroport s’il y en a un, avec les noms complets (aéroport Felipe Ángeles NLU arrivée 12h15, puis aéroport international de Mexico MEX terminal 1 départ 21h50). Rassure sur la marge. S’il n’y a pas de transfert au dossier, propose d’organiser un chauffeur privé et demande l’heure de prise en charge. Une question de distance se répond directement, avec une estimation indicative. Une faute de frappe (escal’a, Ombien, Cnest, quel h) ne change pas la question.",
     "Départ de l’hôtel : lire_sejour et lire_vols. Dis s’il y a un transfert ce jour-là. Sinon, conseille une heure de départ à partir du prochain vol, et propose un transfert privé. Un temps de trajet vers l’aéroport se dit comme une estimation indicative, jamais comme une réservation.",
@@ -615,17 +632,37 @@ function createCalls(input: EngineInput, view: ReturnType<typeof normalizeDossie
       return { accepted: true, dit };
     },
     async recherche_vols(query) {
-      const inferred = inferFlightAsk({
-        message: input.message,
-        history: input.history || [],
-        dossier: input.dossier,
-        now: input.now || new Date(),
-      });
-      const origine = (query.origine || inferred?.origin || "").trim();
-      const destination = (query.destination || inferred?.destination || "").trim();
-      const date = (query.date || inferred?.start || "").slice(0, 10);
-      const retour = (query.retour || inferred?.end || "").slice(0, 10);
-      const sens = query.sens === "retour" ? "retour" : "aller";
+      const history = input.history || [];
+      const now = input.now || new Date();
+      const attachStay =
+        asksBareFlightTrip(input.message) ||
+        Boolean(lastFlightOfferSens(history)) ||
+        choosingShownFlight(input.message, history);
+      const inferred = attachStay
+        ? inferFlightTrip({
+            message: input.message,
+            history,
+            dossier: input.dossier,
+            now,
+          })
+        : null;
+      const asked = parseNaturalDates(input.message, now);
+      const choosingOut = choosingShownFlight(input.message, history) && lastFlightOfferSens(history) === "aller";
+      const origine = (inferred?.origin || query.origine || "").trim();
+      const destination = (inferred?.destination || query.destination || "").trim();
+      const date = (
+        (asked?.start && !asked.monthOnly ? asked.start : "") ||
+        inferred?.start ||
+        query.date ||
+        ""
+      ).slice(0, 10);
+      const retour = (
+        (asked?.end && !asked.monthOnly ? asked.end : "") ||
+        inferred?.end ||
+        query.retour ||
+        ""
+      ).slice(0, 10);
+      const sens = choosingOut || query.sens === "retour" ? "retour" : "aller";
       if (!origine || !destination || !/^\d{4}-\d{2}-\d{2}$/.test(date)) {
         const dit = "Il manque la ville de départ, la destination ou la date. Aucun horaire n’est inventé.";
         note(session, "recherche_vols", dit);
@@ -636,6 +673,17 @@ function createCalls(input: EngineInput, view: ReturnType<typeof normalizeDossie
         note(session, "recherche_vols", dit);
         return { dit, ok: false };
       }
+      const windowAsked = clientAskedFlightWindow(input.message);
+      const clockMin = windowAsked ? clientDepartClock(input.message) : null;
+      const moment = windowAsked && !clockMin ? momentFromClientMessage(input.message) : null;
+      const shown = clocksFromLastFlightOffer(history);
+      const laterMin =
+        windowAsked && !clockMin && !moment
+          ? laterDepartMin(
+              input.message,
+              shown.map((row) => ({ departLocal: `2027-01-01${row.departLocal}` }))
+            )
+          : null;
       const found = await executeFlightSearchTool(
         {
           origin: sens === "retour" ? destination : origine,
@@ -643,26 +691,28 @@ function createCalls(input: EngineInput, view: ReturnType<typeof normalizeDossie
           date: sens === "retour" ? retour || date : date,
           adults: query.adultes,
           directOnly: Boolean(query.directs),
-          departMin: query.heure_depart_min,
-          departMax: query.heure_depart_max,
-          moment: query.moment_journee || null,
-          prefer: query.moment_journee === "matin" ? "morning" : query.moment_journee === "apres_midi" ? "afternoon" : query.moment_journee === "soir" ? "evening" : null,
+          departMin: clockMin || laterMin,
+          moment: moment,
+          prefer: moment === "matin" ? "morning" : moment === "apres_midi" ? "afternoon" : moment === "soir" ? "evening" : null,
         },
         { search: input.searchFlights, env: input.flightEnv || process.env }
       );
+      const offerDate = sens === "retour" ? retour || date : date;
       const dit = found.flights.length
         ? formatFlightOfferText({
             origin: sens === "retour" ? destination : origine,
             destination: sens === "retour" ? origine : destination,
-            date: sens === "retour" ? retour || date : date,
+            date: offerDate,
             flights: found.flights,
             sens,
-            returnDate: retour || null,
+            returnDate: sens === "aller" ? retour || null : null,
             lang: "fr",
           })
         : "Aucun horaire disponible. L’équipe vérifie les meilleures disponibilités. Aucun vol n’est inventé.";
-      note(session, "recherche_vols", dit);
-      return { dit, ok: found.ok && found.flights.length > 0 };
+      const lead = choosingOut && found.flights.length ? `${retainedOutboundLead(input.message, history)}\n\n` : "";
+      session.flightOffer = found.flights.length ? `${lead}${dit}` : dit;
+      note(session, "recherche_vols", session.flightOffer);
+      return { dit: session.flightOffer, ok: found.ok && found.flights.length > 0 };
     },
     async recherche_hotels(query) {
       if (asksBookedHotelFact(input.message) || asksHotelRoomChoice(input.message) || asksHotelCatalogFormat(input.message)) {
@@ -1282,6 +1332,7 @@ export async function runConciergeEngine(input: EngineInput): Promise<EngineResu
     hotelBook: input.hotelBook || null,
     hotelBooked: false,
     hotelBookReply: null,
+    flightOffer: null,
   };
   const calls = createCalls({ ...input, now }, view, web, session);
   const inferredFlight = inferFlightAsk({
@@ -1331,6 +1382,21 @@ export async function runConciergeEngine(input: EngineInput): Promise<EngineResu
   } catch {
     drafted = "";
   }
+  const historyTurns = history;
+  const offerSens = lastFlightOfferSens(historyTurns);
+  const choosing = choosingShownFlight(input.message, historyTurns);
+  const flightFollowup =
+    asksBareFlightTrip(input.message) ||
+    (Boolean(offerSens) && (choosing || clientAskedFlightWindow(input.message)));
+  if (flightFollowup && !session.flightOffer && !(choosing && offerSens === "retour")) {
+    await calls.recherche_vols({
+      origine: "",
+      destination: "",
+      date: "",
+      sens: offerSens === "retour" || (choosing && offerSens === "aller") ? "retour" : "aller",
+    });
+  }
+  if (session.flightOffer && flightFollowup && !session.hotelBooked) drafted = session.flightOffer;
   const corpus = `${session.corpus.join("\n")}\n${conciergeContextText(input.dossier)}\n${tripFactCorpus(input.dossier, now)}`;
   const filtered = filterEngineReply({ text: drafted, dossier: input.dossier, history, corpus });
   const informational = isInformationalAsk(input.message);
