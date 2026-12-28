@@ -175,6 +175,7 @@ const PHRASES: Record<string, string> = {
   comptabilite_sortie: "Sortie fournisseur rapprochée",
   refuser_encaissement: "Encaissement refusé",
   remboursement_hotel: "Demande de remboursement hôtel",
+  modifier_plafond_pliant: "Plafond Pliant modifié",
 };
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;

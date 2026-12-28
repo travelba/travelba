@@ -183,12 +183,13 @@ import {
 import { carteArrivee, ratehawk, reprendreFormalite, sejourHotel } from "@/lib/crm/mcp-stays";
 import { holdUnlessConfirmed, runIfConfirmed } from "@/lib/crm/mcp-preview";
 import { cloturerCartePliant, modifierPlafondPliant } from "@/lib/crm/mcp-pliant-ops";
+import { listerCartesPliant } from "@/lib/crm/mcp-pliant-live";
 import { societeDepense } from "@/lib/crm/mcp-expense-company";
 import { attachPostedCredit, payerKindFromInput } from "@/lib/crm/attach-credit";
 import { redactPaymentUrlsInText } from "@/lib/crm/payment-url";
 
 /** Plafond = nombre d’outils. Le relever dans le même changement qu’un outil nouveau. */
-export const MCP_TOOL_CAP = 200;
+export const MCP_TOOL_CAP = 201;
 
 async function attachCreditFromRegistry(args: Record<string, unknown>) {
   const id = [args.id, args.mouvement_id].find((value) => typeof value === "string" && value.trim());
@@ -3309,15 +3310,31 @@ export const MCP_TOOLS: ToolDef[] = [
     write: true,
     openWorld: true,
     description:
-      "Change le plafond d’une carte Pliant du dossier, comme Modifier le plafond. dossier_id ou reference, carte_id s’il y a plusieurs cartes, plafond en euros. Sans confirmer, aperçu : libellé, quatre derniers chiffres, plafond actuel et nouveau. confirmer true écrit le plafond total et le même montant par transaction, relit la carte, et ne confirme que si les deux montants sont le nouveau plafond. Le dossier est alors mis à jour. Le numéro complet ne sort pas.",
+      "Change le plafond d’une carte Pliant. Avec dossier_id ou reference : carte du dossier, comme Modifier le plafond. carte_id s’il y a plusieurs cartes, plafond en euros. Sans dossier : carte générale hors dossier, identifiée par carte_id, pliant_card_id, ou last4 s’il est unique. Sans confirmer, aperçu : libellé, quatre derniers chiffres, titulaire, statut, plafond actuel et nouveau, période. confirmer true écrit le plafond, relit la carte, et ne confirme que si le plafond relu est le nouveau. Sur un dossier, le montant par transaction suit le plafond et la période reste TOTAL. Hors dossier, la période déjà lue (MONTHLY, TOTAL, etc.) est conservée, et le montant par transaction n’est aligné que s’il suivait déjà le plafond. Le numéro complet ne sort pas. Jeton général, jeton carte, ou clé tbk_ avec le droit Créer une carte Pliant.",
     input: {
       dossier_id: z.string().trim().max(80).optional(),
       reference: z.string().trim().max(80).optional(),
       carte_id: z.string().trim().max(80).optional().describe("Carte du dossier, ou identifiant Pliant"),
+      pliant_card_id: z.string().trim().max(80).optional().describe("Identifiant Pliant, hors dossier"),
+      last4: z.string().trim().max(8).optional().describe("Quatre derniers chiffres, s’ils désignent une seule carte"),
       plafond: z.union([z.number(), z.string()]).describe("Nouveau plafond en euros"),
       confirmer: z.boolean().optional().describe("true pour modifier. Sans true : aperçu"),
     },
     run: (args: ToolArgs) => modifierPlafondPliant(args),
+  },
+  {
+    name: "lister_cartes_pliant",
+    openWorld: true,
+    description:
+      "Liste ou lit les cartes Pliant en direct, y compris les cartes générales hors dossier. Filtres facultatifs : last4, label, carte_id ou pliant_card_id, statut. Chaque carte porte l’identifiant Pliant, le libellé, les quatre derniers chiffres, le titulaire, le statut, si elle est hors dossier, le plafond, le montant par transaction, le consommé de la période, le disponible, la devise et la période (MONTHLY, TOTAL, etc.). Lecture seule. Aucun numéro complet, aucune expiration, aucun CVV. Jeton général, jeton carte, ou clé tbk_ avec le droit Créer une carte Pliant.",
+    input: {
+      last4: z.string().trim().max(8).optional().describe("Quatre derniers chiffres"),
+      label: z.string().trim().max(80).optional().describe("Libellé, même partiel"),
+      carte_id: z.string().trim().max(80).optional().describe("Identifiant Pliant"),
+      pliant_card_id: z.string().trim().max(80).optional().describe("Identifiant Pliant"),
+      statut: z.string().trim().max(40).optional().describe("Statut Pliant, ex. ACTIVE ou LOCKED"),
+    },
+    run: (args: ToolArgs) => listerCartesPliant(args),
   },
   {
     name: "cloturer_carte_pliant",

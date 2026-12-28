@@ -6,6 +6,8 @@ import {
   pliantLimitMismatchMessage,
   pliantLimitsApplied,
   pliantLimitUpdateBody,
+  pliantCardLive,
+  pliantGeneralLimitsApplied,
   mapPliantTransaction,
   pliantAuthorizationAt,
   pliantAvailableLimit,
@@ -195,6 +197,14 @@ test("le plafond et le montant par transaction partent ensemble, le nombre reste
   assert.deepEqual(body.transactionLimit, { value: NEXT, currency: "EUR" });
   assert.equal(body.limitRenewFrequency, "TOTAL");
   assert.equal(body.maxTransactionCount, 1);
+  const monthly = pliantLimitUpdateBody({
+    limit: { value: NEXT, currency: "EUR" },
+    transactionLimit: { value: OLD, currency: "EUR" },
+    count: null,
+    frequency: "MONTHLY",
+  });
+  assert.equal(monthly.limitRenewFrequency, "MONTHLY");
+  assert.equal("additionalLimits" in monthly, false);
   assert.equal("additionalLimits" in body, false);
   assert.equal("cardControls" in body, false);
   const open = pliantLimitUpdateBody({ limit: { value: NEXT, currency: "EUR" }, count: null });
@@ -235,4 +245,41 @@ test("la relecture refuse un montant par transaction resté à l’ancien plafon
     true
   );
   assert.equal(pliantCardLimits(live).maxTransactionCount, 1);
+});
+
+test("une carte mensuelle expose consommé et disponible, sans secret", () => {
+  const card = {
+    cardId: CARD,
+    label: "AMADEUS",
+    refNum: "8771",
+    status: "ACTIVE",
+    limit: { value: 500000, currency: "EUR" },
+    transactionLimit: { value: 200000, currency: "EUR" },
+    spendingBalance: { value: 480000, currency: "EUR" },
+    availableBalance: { value: 20000, currency: "EUR" },
+    limitRenewFrequency: "MONTHLY",
+    pan: "4242424242424242",
+    cvv: "999",
+  };
+  const liveCard = pliantCardLive(card, "Raphael Zerdoun");
+  assert.equal(liveCard.periode, "MONTHLY");
+  assert.equal(liveCard.consomme_euros, 4800);
+  assert.equal(liveCard.disponible_euros, 200);
+  assert.equal(JSON.stringify(liveCard).includes("4242424242424242"), false);
+  assert.equal(
+    pliantGeneralLimitsApplied(card, {
+      limit: { value: 500000, currency: "EUR" },
+      transactionLimit: { value: 200000, currency: "EUR" },
+      frequency: "MONTHLY",
+    }).ok,
+    true
+  );
+  assert.equal(
+    pliantGeneralLimitsApplied(card, {
+      limit: { value: 500000, currency: "EUR" },
+      transactionLimit: { value: 200000, currency: "EUR" },
+      frequency: "TOTAL",
+    }).ok,
+    false
+  );
 });

@@ -56,15 +56,24 @@ function preview(action: "plafond" | "cloturer", card: PliantCardSnapshot, extra
   };
 }
 
+function hasDossier(input: Record<string, unknown>) {
+  return Boolean(text(input.dossier_id) || text(input.reference));
+}
+
 /** Change le plafond. Sans confirmer, rien n’est envoyé à Pliant. */
-export async function modifierPlafondPliant(input: Record<string, unknown>, effects: PliantOpsEffects = liveEffects()) {
-  const card = await effects.load(input);
+export async function modifierPlafondPliant(input: Record<string, unknown>, effects?: PliantOpsEffects) {
+  if (!effects && !hasDossier(input)) {
+    const { modifierPlafondPliantHorsDossier } = await import("./mcp-pliant-live");
+    return modifierPlafondPliantHorsDossier(input);
+  }
+  const ops = effects ?? liveEffects();
+  const card = await ops.load(input);
   if (card.statut === "terminated") throw new McpWriteError("Cette carte est déjà supprimée.");
   const euros = eurosOf(input.plafond);
   const body = preview("plafond", card, { plafond_nouveau: euros.raw });
   if (!confirmed(input)) return body;
   try {
-    await (effects.changeLimit ?? missing("plafond"))(card, euros.raw);
+    await (ops.changeLimit ?? missing("plafond"))(card, euros.raw);
   } catch (err) {
     if (err instanceof McpWriteError) throw err;
     const message = err instanceof Error ? err.message : "";
