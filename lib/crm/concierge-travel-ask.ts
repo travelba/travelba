@@ -1285,7 +1285,8 @@ export async function planTravelAsk(input: {
     dates = mergeDates(dates, parseNaturalDates(row.body, now));
   }
   dates = mergeDates(dates, parseNaturalDates(input.message, now));
-  if (inferred?.start && (!dates?.start || dates.monthOnly)) {
+  const askedNow = parseNaturalDates(input.message, now);
+  if (inferred?.start && (!askedNow?.start || askedNow.monthOnly)) {
     dates = { start: inferred.start, end: inferred.end, monthOnly: false };
   }
 
