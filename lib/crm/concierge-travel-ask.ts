@@ -748,7 +748,7 @@ async function shopFlights(input: {
     const choosing = next.step === "outbound" ? next.outbound : next.step === "return" ? next.inbound : [];
     if (choosing.length) {
       turn.interactive = flightChoiceInteractive({
-        body: spoken,
+        body: turn.text,
         flights: choosing,
         leg: next.step === "return" ? "retour" : "aller",
         lang,
