@@ -35,7 +35,7 @@ import {
   type HotelStaySearchFn,
 } from "./concierge-hotel-search";
 import type { HotelRoomOccupancy } from "./hotel-search";
-import { inferFlightAsk } from "./concierge-flight-context";
+import { asksFlightReoffer, inferFlightAsk } from "./concierge-flight-context";
 
 export type HeldStay = {
   id: string;
@@ -568,7 +568,7 @@ export function asksNewTravelService(message: string) {
       text
     );
   if (service && want) return true;
-  if (asksFlightShopping(message) || asksHotelShopping(message)) return true;
+  if (asksFlightShopping(message) || asksFlightReoffer(message) || asksHotelShopping(message)) return true;
   if (asksReservationLookup(message)) return true;
   if (/\bnouveau (sejour|voyage)\b|\bnew trip\b|\bdevis\b/.test(text)) return true;
   if (extractPlaces(message).length && /\b(pars|partir|vol|hotel|train|voiture)\b/.test(text)) return true;
@@ -710,8 +710,9 @@ async function shopFlights(input: {
     Boolean(stored) && (stored!.outboundDate !== input.start || (stored!.returnDate || null) !== (roundTrip ? input.end : null));
   const routeChanged =
     Boolean(stored) && (fold(stored!.origin) !== fold(input.origin) || fold(stored!.destination) !== fold(input.destination));
+  const reoffer = asksFlightReoffer(input.message);
   let pick: FlightPickState =
-    stored && !datesChanged && !routeChanged
+    stored && !datesChanged && !routeChanged && !reoffer
       ? { ...stored }
       : {
           step: "outbound",
@@ -1238,6 +1239,7 @@ export async function planTravelAsk(input: {
         asksReservationLookup(input.message) ||
         extractPlaces(input.message).length > 0 ||
         asksOtherFlights(input.message) ||
+        asksFlightReoffer(input.message) ||
         /\b(depart|retour|dates?|reservation|vol|hotel|train|voiture)\b/.test(fold(input.message))));
   if (!relevant) return null;
   if (asksExistingFlightFact(input.message)) return null;
