@@ -107,11 +107,13 @@ export function hotelFactsForClient(message: string, dossier: ConciergeDossier, 
 export function hotelClientAck(facts: string, kind: "hotel" | "transfer", lang: "fr" | "en" | "he" = "fr") {
   const head = facts ? `${facts} ` : "";
   if (lang === "en") {
-    const who = kind === "transfer" ? "the provider" : "the hotel";
-    return `${head}I can prepare this request for ${who}. Nothing is sent until the agency confirms.`.replace(/\s+/g, " ").trim();
+    return `${head}This request is passed to the Travel BA team. The team will contact the hotel and confirm what can be granted, including any fees.`.replace(/\s+/g, " ").trim();
   }
-  const who = kind === "transfer" ? "le prestataire" : "l’hôtel";
-  return `${head}Je peux préparer cette demande auprès de ${who}. Rien n’est envoyé sans la validation de l’agence.`.replace(/\s+/g, " ").trim();
+  if (lang === "he") {
+    return `${head}הבקשה הועברה לצוות Travel BA.`.replace(/\s+/g, " ").trim();
+  }
+  const who = kind === "transfer" ? "transfert" : "séjour";
+  return `${head}La demande concernant le ${who} est transmise à l’équipe Travel BA. L’équipe contactera l’hôtel et vous confirmera ce qui pourra être accordé, ainsi que les éventuels frais.`.replace(/\s+/g, " ").trim();
 }
 
 export function hotelMailMaySend(status: string) {

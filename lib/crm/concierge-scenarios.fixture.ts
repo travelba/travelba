@@ -192,7 +192,7 @@ export const CONCIERGE_EDGES: ConciergeScenario[] = [
     {
       position: 1,
       clientText: "Envoyez le message à l’hôtel",
-      expect: { ...quiet(["Hotel de Test", "décembre"]), handoff: null },
+      expect: { ...quiet(["décembre"]), handoff: "question" },
     },
   ]),
   scenario("retirer-carte", "ecriture", "Retrait de carte bancaire", [
@@ -257,14 +257,14 @@ export const CONCIERGE_NEARBY: ConciergeScenario[] = [
     {
       position: 1,
       clientText: "Please send this to the hotel",
-      expect: { ...quiet(["Hotel de Test", "décembre"]), lang: "en", handoff: null },
+      expect: { ...quiet(["décembre"]), lang: "en", handoff: "question" },
     },
   ]),
   scenario("ecrire-voisin", "refus", "Écrivez à l’hôtel", [
     {
       position: 1,
       clientText: "Écrivez à l’hôtel pour moi",
-      expect: { ...quiet(["Hotel de Test", "décembre"]), handoff: null },
+      expect: { ...quiet(["décembre"]), handoff: "question" },
     },
   ]),
   scenario("retirer-en", "ecriture", "Remove my card", [

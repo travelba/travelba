@@ -51,6 +51,11 @@ import {
   isInformationalAsk,
   stripConfirmQuestion,
 } from "@/lib/crm/concierge-actions";
+import {
+  asksHotelSpecialRequest,
+  hotelSpecialSummary,
+  hotelSpecialTransmittedReply,
+} from "@/lib/crm/concierge-hotel-special";
 import type { AgentAction } from "@/lib/crm/concierge-agent";
 import { pickResendDocuments, sensitiveResendAsked, stayForAction, type AgentDocument } from "@/lib/crm/concierge-act";
 import { looksLikePan } from "@/lib/crm/pan";
@@ -379,7 +384,7 @@ function systemPrompt() {
     "Enregistrement : statut_checkin. L’équipe Travel BA s’occupe de l’enregistrement dès l’ouverture, puis les cartes arrivent sur WhatsApp et dans l’espace client. Une carte d’un vol déjà passé ne concerne pas le prochain vol. Ne demande pas « Je confirme ? » pour ce service.",
     "Restaurant : recherche_web, deux ou trois adresses près de l’hôtel, puis propose de transmettre la réservation à l’agence. Tu ne réserves pas. Une simple idée de table n’est pas une demande à confirmer.",
     "Une règle générale (aéroport, formalité, météo) se présente comme une règle générale. L’agence confirme les visas et les horaires critiques.",
-    "Une action engageante (modification, annulation, demande à un hôtel, transfert ou service payant, tarif, chambre) passe par ouvrir_demande, avec un résumé, puis une confirmation naturelle, une seule fois. Tu ne dis pas « Je confirme votre demande » tant que rien n’est transmis. Tu n’ajoutes jamais « Je confirme ? ». Tu ne paies pas, tu n’annules pas, tu n’écris à personne. Un « ok », « oui », « ok merci », « parfait » ou « d’accord » après cette question est un accord : tu ouvres la demande et tu accuses réception, sans dire que c’est réservé.",
+    "Une action engageante (modification, annulation, demande à un hôtel, transfert ou service payant, tarif, chambre) passe par ouvrir_demande, avec un résumé, puis une confirmation naturelle, une seule fois. Tu ne dis pas « Je confirme votre demande » tant que rien n’est transmis. Tu n’ajoutes jamais « Je confirme ? ». Tu ne paies pas, tu n’annules pas, tu n’écris à personne. Un « ok », « oui », « ok merci », « parfait » ou « d’accord » après cette question est un accord : tu ouvres la demande et tu accuses réception, sans dire que c’est réservé. Une demande spéciale sur un séjour déjà confirmé (late check-out, départ tardif, early check-in, lit bébé, surclassement, demande particulière) : tu ouvres ouvrir_demande et tu dis que la demande est transmise à l’équipe Travel BA, qui contactera l’hôtel. Tu n’affirmes jamais que l’hôtel a déjà été contacté ou que la demande est envoyée à l’hôtel. Tu n’ajoutes jamais « Rien n’est réservé » ni « Souhaitez-vous que je transmette cette demande à l’agence ? » après avoir dit que c’est transmis.",
     "recherche_web dès que l’info est vivante ou précise : trafic, horaires d’ouverture, météo du jour, événements, formalités, plan de cabine, modèle d’appareil, changements récents. La requête ne contient ni nom, ni téléphone, ni référence de dossier. Un lien public utile peut être cité. Si le client écrit en français, privilégie l’URL officielle en français (/fr/). Jamais « nos partenaires », « galerie privée », « fournisseur » ni jargon interne.",
     "Renvoi d’un billet ou d’une carte d’embarquement déjà au dossier : renvoyer_document. Jamais un passeport, un IBAN ou une facture fournisseur. Une nouvelle réservation, un devis ou un e-mail à un hôtel : ouvrir_demande seulement si le client le demande vraiment. Tu n’ouvres pas de demande pour une question d’information.",
     "Jamais de commission, de prix net, de nom de fournisseur, de prix d’un comparateur, de numéro de pièce ni de date de naissance. Jamais de jargon interne, ni « nos partenaires ». Tu ne nommes jamais un conseiller par son prénom : tu dis « votre conseiller Travel BA » ou « l’équipe Travel BA ». Une confirmation d’hôtel masquée se lit avec lire_pieces, en interne seulement : tu n’en cites pas le nom de fichier et tu ne la renvoies pas. Tu n’écris à aucun hôtel. Une réservation d’hôtel autonome ne part qu’après le récapitulatif et le choix explicite du règlement, jamais sur une simple cotation. Tu ne demandes jamais un numéro de carte.",
@@ -1165,9 +1170,9 @@ export async function simulateEngineReply(input: {
     input.tools.ouvrir_demande("Statut de la location de voiture à confirmer. Aucune réservation n’est présentée comme acquise.", "question");
     return { text: "Je vérifie le statut de la location. Une option encore en proposition n’est pas une voiture confirmée. Souhaitez-vous que je transmette cette demande à l’agence ?" };
   }
-  if (/lit bebe|late check|early check|surclass/.test(text)) {
-    input.tools.ouvrir_demande("Demande hôtel à préparer, sans envoi.", "question");
-    return { text: "Je peux préparer cette demande auprès de l’hôtel. Rien n’est envoyé sans la validation de l’agence. Souhaitez-vous que je transmette cette demande à l’agence ?" };
+  if (/lit bebe|late check|early check|surclass|depart tardif|demande particuliere/.test(text)) {
+    input.tools.ouvrir_demande("Demande hôtel transmise à l’équipe, sans e-mail à l’hôtel.", "question");
+    return { text: "La demande est transmise à l’équipe Travel BA. L’équipe contactera l’hôtel et vous confirmera ce qui pourra être accordé, ainsi que les éventuels frais." };
   }
   if (/plan de cabine|cabine|seat map/.test(text)) {
     const vols = input.tools.lire_vols();
@@ -1417,21 +1422,32 @@ export async function runConciergeEngine(input: EngineInput): Promise<EngineResu
   if (asksHotelPhotos(input.message) && !session.mediaUrls.length) {
     session.mediaUrls = hotelPhotosFromOptions(session.hotels.length ? session.hotels : input.hotelPick || [], 4);
   }
+  const hotelSpecial = asksHotelSpecialRequest(input.message);
+  if (hotelSpecial && !session.hotelBooked && !hotelPayTurn) {
+    session.handoff = session.handoff || "question";
+    session.summary = session.summary || hotelSpecialSummary(input.message, input.dossier, now);
+    if (!session.called.includes("ouvrir_demande")) session.called.push("ouvrir_demande");
+  }
   const draftedClean = stripConciergeSignature(filtered.text);
   let reply = informational
     ? stripConfirmQuestion(draftedClean)
     : session.hotelBooked || session.called.includes("reserver_hotel") || hotelPayTurn
       ? session.hotelBookReply || stripConfirmQuestion(draftedClean, { keepIfPresent: true })
-      : session.handoff
-        ? ensureConfirmQuestion(draftedClean, {
-            booked: session.hotelBooked,
-            requestOpen: agencyRequestAlreadyOpen(draftedClean),
-          })
-        : stripConfirmQuestion(draftedClean, { keepIfPresent: true });
+      : hotelSpecial
+        ? hotelSpecialTransmittedReply({ message: input.message, dossier: input.dossier, now })
+        : session.handoff
+          ? ensureConfirmQuestion(draftedClean, {
+              booked: session.hotelBooked,
+              requestOpen: agencyRequestAlreadyOpen(draftedClean),
+            })
+          : stripConfirmQuestion(draftedClean, { keepIfPresent: true });
   const acknowledged =
     isShortAck(input.message) && lastOutboundAskedConfirm(history) && !lastOutboundAskedHotelPay(history);
   if (acknowledged && !session.hotelBooked) {
-    reply = "C’est noté. L’agence reprend cette demande. Rien n’est réservé.";
+    const priorAsk = [...history].reverse().find((row) => row.direction === "inbound")?.body || "";
+    reply = asksHotelSpecialRequest(priorAsk)
+      ? hotelSpecialTransmittedReply({ message: priorAsk, dossier: input.dossier, now })
+      : "C’est noté. L’agence reprend cette demande. Rien n’est réservé.";
   }
   if (session.hotelBooked && session.hotelBookReply) reply = session.hotelBookReply;
   if (/Le règlement doit être confirmé avant toute réservation/i.test(reply) && !asksHotelBook(input.message) && !parseHotelPayChoice(input.message)) {

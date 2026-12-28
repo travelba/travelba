@@ -129,7 +129,8 @@ test("dossier non publié, merci, facture, lit bébé", async () => {
 
   const crib = await say("Pouvez-vous demander un lit bébé à l’hôtel ?", mayaStay());
   assert.match(crib.text, /lit bébé/);
-  assert.match(crib.text, /Rien n’est envoyé/);
+  assert.match(crib.text, /transmise à l’équipe Travel BA/);
+  assert.doesNotMatch(crib.text, /Rien n’est réservé|Souhaitez-vous que je transmette|est envoyée/);
   clean(crib.text);
 });
 

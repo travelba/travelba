@@ -96,7 +96,7 @@ export function actionIdempotencyKey(input: { customerId: string; bookingId: str
     .slice(0, 32);
 }
 
-const YES_LEAD = /^(oui|yes|ok|okay|ouais|d'accord|vas-y|allez-y|c'est bon|je confirme)\b/;
+const YES_LEAD = /^(oui|yes|ok|okay|ouais|d'accord|vas-y|allez-y|c'est bon|je confirme|oui,? transmettre)\b/;
 
 /** Oui nu, non, ambigu, deux actes, ou stop. Une note sans transcription n’est pas un oui. */
 export function detectClientDecision(message: string, openCount: number): ClientDecision {
@@ -108,7 +108,7 @@ export function detectClientDecision(message: string, openCount: number): Client
   const yes = YES_LEAD.exec(text);
   if (!yes) return "none";
   const rest = text.slice(yes[0].length).replace(/^[, ]+/, "");
-  const polite = !rest || /^(merci|thanks|thank you|svp|please|je confirme)$/.test(rest);
+  const polite = !rest || /^(merci|thanks|thank you|svp|please|je confirme|transmettre)$/.test(rest);
   if (!polite) return "ambiguous";
   if (openCount >= 2) return "which";
   return "yes";
@@ -188,18 +188,47 @@ export function hotelBookingAlreadySettled(text: string) {
 }
 
 export function agencyRequestAlreadyOpen(text: string) {
-  return /(?:est bien demand[ée]|l['’]agence reprend|demande (?:est )?(?:ouverte|transmise)|l['’]équipe Travel BA (?:finalise|reprend|a bien))/i.test(
+  return /(?:est bien demand[ée]|l['’]agence reprend|demande (?:est )?(?:ouverte|transmise)|(?:est|a été) transmise|transmise à l['’]équipe|l['’]équipe Travel BA (?:finalise|reprend|a bien|vous confirmera|contactera)|l['’]équipe contactera l['’]hôtel)/i.test(
     text
   );
 }
 
+export function replyClaimsHotelContacted(text: string) {
+  return /(?:demande|late check[- ]?out|d[ée]part tardif|early check[- ]?in).{0,80}(?:est|a [ée]t[ée]) envoy[ée]e|(?:j['’]ai|nous avons) (?:[ée]crit|contact[ée]|demand[ée]) (?:à |a )?(?:l['’]h[ôo]tel|la r[ée]ception)|(?:h[ôo]tel|r[ée]ception) (?:a [ée]t[ée]|est) (?:contact[ée]|pr[ée]venu|inform[ée])/i.test(
+    text
+  );
+}
+
+const TRANSMIT_ASK = /\s*Souhaitez-vous que je transmette cette demande à l['’]agence\s*\?/gi;
+const NOTHING_RESERVED = /\s*Rien n['’]est r[ée]serv[ée]\.?/gi;
+
+/** Retire la question de transmission et « Rien n’est réservé » quand ils contredisent le corps. */
+export function stripConfirmContradiction(text: string, options?: { dropReserved?: boolean; dropAsk?: boolean }) {
+  let body = tidyConfirmSpacing(text);
+  if (options?.dropAsk !== false) body = body.replace(TRANSMIT_ASK, "");
+  if (options?.dropReserved) body = body.replace(NOTHING_RESERVED, "");
+  return tidyConfirmSpacing(body.replace(/\s+\./g, ".").replace(/\.{2,}/g, "."));
+}
+
 export function ensureConfirmQuestion(
   text: string,
-  options?: { booked?: boolean; requestOpen?: boolean }
+  options?: { booked?: boolean; requestOpen?: boolean; hotelSpecial?: boolean }
 ) {
   let body = stripConciergeSignature(tidyConfirmSpacing(text));
   if (options?.booked || hotelBookingAlreadySettled(body)) return body;
-  if (options?.requestOpen) return body;
+  const alreadyOpen = Boolean(options?.requestOpen) || agencyRequestAlreadyOpen(body);
+  if (alreadyOpen || options?.hotelSpecial) {
+    body = stripConfirmContradiction(body, {
+      dropReserved: Boolean(options?.hotelSpecial) || alreadyOpen,
+      dropAsk: alreadyOpen,
+    });
+    if (alreadyOpen) return body;
+  }
+  if (options?.hotelSpecial) {
+    if (/souhaitez-vous que je transmette/i.test(body)) return clipConfirm(body);
+    const next = `${body.replace(/[.?!]+$/, "")}. Souhaitez-vous que je transmette cette demande à l’agence ?`;
+    return clipConfirm(tidyConfirmSpacing(next));
+  }
   body = body.replace(/je transmets\s+(?:cela\s+|ça\s+|ca\s+)?à l['’]agence[^.?!]*/gi, "Rien n’est envoyé");
   body = collapseConfirmStutter(body);
   if (!body) body = "Rien n’est envoyé.";
@@ -297,10 +326,20 @@ export function applyConciergeTurn(input: {
   if (!input.proposal) return { actions, decision, executed: false, reply: "" };
   const fresh = makeAction(input.proposal, input.messageId, input.now, input.engine);
   const existing = actions.find((row) => row.idempotencyKey === fresh.idempotencyKey && OPEN_STATUSES.has(row.status));
-  if (existing) return { actions, decision, executed: false, reply: ensureConfirmQuestion(existing.summary) };
+  const hotelSpecial = /d[ée]part tardif|late check|early check|arriv[ée]e anticip|lit b[ée]b[ée]|surclass|demande particuli/i.test(
+    `${input.message} ${fresh.summary}`
+  );
+  if (existing) {
+    return {
+      actions,
+      decision,
+      executed: false,
+      reply: ensureConfirmQuestion(existing.summary, { hotelSpecial, requestOpen: hotelSpecial }),
+    };
+  }
   actions = actions.map((row) => (row.status === "proposed" ? { ...row, status: "cancelled" as const } : row));
   actions = [...actions, fresh];
-  return { actions, decision, executed: false, reply: ensureConfirmQuestion(fresh.summary) };
+  return { actions, decision, executed: false, reply: ensureConfirmQuestion(fresh.summary, { hotelSpecial, requestOpen: hotelSpecial }) };
 }
 
 export function actionFromRow(row: Record<string, unknown>): ConciergeAction | null {

@@ -82,7 +82,7 @@ export function isShortAck(message: string) {
     .replace(/[.!?]+$/g, "")
     .replace(/\s+/g, " ")
     .trim();
-  return /^(oui|yes|ok|okay|ouais|d'accord|parfait|tres bien|c'est bon|vas-y|allez-y|ok merci|oui merci|parfait merci|d'accord merci)$/.test(
+  return /^(oui|yes|ok|okay|ouais|d'accord|parfait|tres bien|c'est bon|vas-y|allez-y|ok merci|oui merci|parfait merci|d'accord merci|oui,? transmettre)$/.test(
     text
   );
 }

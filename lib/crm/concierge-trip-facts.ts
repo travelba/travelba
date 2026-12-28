@@ -510,7 +510,7 @@ function hotelServiceReply(message: string) {
             : /chauffeur|transfert/.test(text)
               ? "un chauffeur"
               : "cette demande";
-  return `Je peux préparer la demande de ${what} auprès de l’hôtel. Rien n’est envoyé ni réservé sans la validation de l’agence.`;
+  return `La demande de ${what} est transmise à l’équipe Travel BA. L’équipe contactera l’hôtel et vous confirmera ce qui pourra être accordé, ainsi que les éventuels frais.`;
 }
 
 function invoiceReply() {

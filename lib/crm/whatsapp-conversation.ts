@@ -141,6 +141,7 @@ export function confirmsAgencyOffer(message: string, history: ConciergeHistoryTu
   const offered = fold(last.body);
   const asked =
     (offered.includes("souhaitez-vous que j") && (offered.includes("agence") || offered.includes("benjamin"))) ||
+    offered.includes("souhaitez-vous que je transmette") ||
     offered.includes("would you like me to ask the agency") ||
     offered.includes("would you like me to ask benjamin");
   if (!asked) return false;
@@ -160,6 +161,7 @@ export function declinesAgencyOffer(message: string, history: ConciergeHistoryTu
   const offered = fold(last.body);
   const asked =
     (offered.includes("souhaitez-vous que j") && (offered.includes("agence") || offered.includes("benjamin"))) ||
+    offered.includes("souhaitez-vous que je transmette") ||
     offered.includes("would you like me to ask the agency") ||
     offered.includes("would you like me to ask benjamin");
   if (!asked) return false;
