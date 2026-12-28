@@ -336,3 +336,10 @@ Souhaitez-vous régler cette réservation par l’agence sur votre compte ou par
 Client : Comment partager le voyage à ma femme ?
 Concierge :
 Vous pouvez déjà partager le voyage depuis l'application, avec le bouton Partager. Si un accès dédié doit être créé, je transmets ce point à l'équipe.
+
+## Vol pris de son côté
+Client : J’ai prit l’autre vol en buiz
+Concierge :
+Le vol actuellement au dossier est AF 659, Dubaï → Paris, le 29 décembre 2026 à 11h00.
+Vous indiquez avoir pris un autre vol, en classe Affaires. Pour mettre à jour le dossier et les transferts, pouvez-vous m’indiquer le numéro de vol et l’horaire, ou confirmer le nouveau vol ? Cela concerne-t-il les 4 voyageurs ?
+L’équipe Travel BA doit-elle annuler ou ajuster le vol initial ? Elle est prévenue.

@@ -2366,7 +2366,12 @@ export const HANDOFF_NOT_RECORDED = "Je n’ai pas transmis cela à l’agence."
 /** Vrai si le texte dit que la demande est déjà chez l’agence. Une question (« souhaitez-vous ») ne compte pas. */
 export function replyClaimsAgencyHandoff(text: string) {
   const folded = fold(text).replace(/[’']/g, "'");
-  if (/\bsouhaitez-vous que je transmette\b/.test(folded) && !/\b(?:est|a ete) transmise\b/.test(folded)) return false;
+  if (
+    /\bsouhaitez-vous que je transmette\b/.test(folded) &&
+    !/\b(?:c'est |est |a ete )?transmis(?:e)?\b/.test(folded)
+  ) {
+    return false;
+  }
   if (!/\b(agence|agency|benjamin|equipe travel ba|equipe)\b/.test(folded)) return false;
   if (/\bje ne transmets\b/.test(folded)) return false;
   if (/\bi won'?t pass\b/.test(folded)) return false;
@@ -2374,7 +2379,8 @@ export function replyClaimsAgencyHandoff(text: string) {
   if (/\bj'ai transmis\b/.test(folded)) return true;
   if (/\bj'ai passe\b/.test(folded)) return true;
   if (/\bdemande\b/.test(folded) && /\b(passe|transmise|transmis)\b/.test(folded)) return true;
-  if (/\btransmise a l'equipe\b/.test(folded)) return true;
+  if (/\btransmis(?:e)? a l'equipe\b/.test(folded)) return true;
+  if (/\bc'est transmis\b/.test(folded)) return true;
   if (/\bi(?:'m| am) passing\b/.test(folded)) return true;
   if (/\bi (?:have )?passed\b/.test(folded)) return true;
   return false;

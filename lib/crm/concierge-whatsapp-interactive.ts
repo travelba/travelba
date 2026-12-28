@@ -45,6 +45,9 @@ export const CHOICE_EVENING_ID = "choix:soir";
 export const CHOICE_OPTION_PREFIX = "choix:opt:";
 export const AGENCY_TRANSMIT_YES_ID = "agence:transmettre:oui";
 export const AGENCY_TRANSMIT_NO_ID = "agence:transmettre:non";
+export const SELF_FLIGHT_CANCEL_ID = "vol:annonce:annuler";
+export const SELF_FLIGHT_KEEP_ID = "vol:annonce:garder";
+export const SELF_FLIGHT_UPDATE_ID = "vol:annonce:maj";
 
 const CONTENT_URL = "https://content.twilio.com/v1/Content";
 
@@ -161,12 +164,26 @@ export function asksAgencyTransmit(text: string) {
   return /souhaitez-vous que je transmette cette demande à l['’]agence/i.test(text);
 }
 
+function alreadyToldTeam(text: string) {
+  return /(?:c['’]est|est|a été) transmis(?:e)? à l['’]équipe|transmis(?:e)? à l['’]équipe|demande .{0,80} est envoyée/i.test(
+    text
+  );
+}
+
 export function agencyTransmitInteractive(body: string, lang: "fr" | "en" = "fr"): ConciergeInteractive | null {
   if (!asksAgencyTransmit(body)) return null;
-  if (/(?:est|a été) transmise à l['’]équipe|demande .{0,80} est envoyée/i.test(body)) return null;
+  if (alreadyToldTeam(body)) return null;
   return quickReplyPlan(body, [
     { type: "QUICK_REPLY", title: lang === "en" ? "Yes, forward" : "Oui, transmettre", id: AGENCY_TRANSMIT_YES_ID },
     { type: "QUICK_REPLY", title: lang === "en" ? "No thanks" : "Non merci", id: AGENCY_TRANSMIT_NO_ID },
+  ]);
+}
+
+export function selfBookedFlightInteractive(body: string, lang: "fr" | "en" = "fr"): ConciergeInteractive | null {
+  return quickReplyPlan(body, [
+    { type: "QUICK_REPLY", title: lang === "en" ? "Cancel flight" : "Annuler le vol", id: SELF_FLIGHT_CANCEL_ID },
+    { type: "QUICK_REPLY", title: lang === "en" ? "Keep as is" : "Garder tel quel", id: SELF_FLIGHT_KEEP_ID },
+    { type: "QUICK_REPLY", title: lang === "en" ? "Update file" : "Mettre à jour", id: SELF_FLIGHT_UPDATE_ID },
   ]);
 }
 
@@ -497,6 +514,9 @@ export function resolveConciergeInteractive(input: {
   if (id === HOTEL_PRICE_CONFIRM_ID) return { message: "Je confirme" };
   if (id === AGENCY_TRANSMIT_YES_ID) return { message: "oui" };
   if (id === AGENCY_TRANSMIT_NO_ID) return { message: "non" };
+  if (id === SELF_FLIGHT_CANCEL_ID) return { message: "Je souhaite annuler le vol initial." };
+  if (id === SELF_FLIGHT_KEEP_ID) return { message: "Le vol au dossier reste tel quel." };
+  if (id === SELF_FLIGHT_UPDATE_ID) return { message: "Mettez le dossier à jour." };
   if (id === HOTEL_PRICE_OTHER_ID) return { message: "Autre choix" };
   if (id === HOTEL_NIGHT_OTHER_ID) return { message: "Autre date" };
   const night = id.match(/^hotel:night:(\d{4}-\d{2}-\d{2})$/);
@@ -557,6 +577,9 @@ export function resolveConciergeInteractive(input: {
   if (/^autre horaire$/i.test(title) || /^other time$/i.test(title)) return { message: "Autre horaire" };
   if (/^oui, transmettre$/i.test(title) || /^yes, forward$/i.test(title)) return { message: "oui" };
   if (/^non merci$/i.test(title) || /^no thanks$/i.test(title)) return { message: "non" };
+  if (/^annuler le vol$/i.test(title) || /^cancel flight$/i.test(title)) return { message: "Je souhaite annuler le vol initial." };
+  if (/^garder tel quel$/i.test(title) || /^keep as is$/i.test(title)) return { message: "Le vol au dossier reste tel quel." };
+  if (/^mettre à jour$/i.test(title) || /^update file$/i.test(title)) return { message: "Mettez le dossier à jour." };
   if (/^oui\b/i.test(title) && /[A-Z]{2}\s?\d{2,4}/i.test(title)) {
     const flightNo = title.match(/([A-Z]{2}\s?\d{2,4})/i)?.[1]?.replace(/\s+/g, "").toUpperCase();
     const clock = title.match(/(\d{1,2}h\d{2})/)?.[1];
@@ -739,7 +762,7 @@ export function planChoiceInteractiveFromText(text: string, lang: "fr" | "en" = 
   ) {
     return listedOptionsInteractive(body, options, lang);
   }
-  if (asksAgencyTransmit(body) && !/(?:est|a été) transmise à l['’]équipe|demande .{0,80} est envoyée/i.test(body)) {
+  if (asksAgencyTransmit(body) && !alreadyToldTeam(body)) {
     return agencyTransmitInteractive(body, lang);
   }
   if (
