@@ -164,9 +164,15 @@ export function asksAgencyTransmit(text: string) {
   return /souhaitez-vous que je transmette cette demande à l['’]agence/i.test(text);
 }
 
+function alreadyToldTeam(text: string) {
+  return /(?:c['’]est|est|a été) transmis(?:e)? à l['’]équipe|transmis(?:e)? à l['’]équipe|demande .{0,80} est envoyée/i.test(
+    text
+  );
+}
+
 export function agencyTransmitInteractive(body: string, lang: "fr" | "en" = "fr"): ConciergeInteractive | null {
   if (!asksAgencyTransmit(body)) return null;
-  if (/(?:est|a été) transmise à l['’]équipe|demande .{0,80} est envoyée/i.test(body)) return null;
+  if (alreadyToldTeam(body)) return null;
   return quickReplyPlan(body, [
     { type: "QUICK_REPLY", title: lang === "en" ? "Yes, forward" : "Oui, transmettre", id: AGENCY_TRANSMIT_YES_ID },
     { type: "QUICK_REPLY", title: lang === "en" ? "No thanks" : "Non merci", id: AGENCY_TRANSMIT_NO_ID },
@@ -756,7 +762,7 @@ export function planChoiceInteractiveFromText(text: string, lang: "fr" | "en" = 
   ) {
     return listedOptionsInteractive(body, options, lang);
   }
-  if (asksAgencyTransmit(body) && !/(?:est|a été) transmise à l['’]équipe|demande .{0,80} est envoyée/i.test(body)) {
+  if (asksAgencyTransmit(body) && !alreadyToldTeam(body)) {
     return agencyTransmitInteractive(body, lang);
   }
   if (

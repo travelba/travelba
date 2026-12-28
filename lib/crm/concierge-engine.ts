@@ -49,6 +49,7 @@ import {
   agencyRequestAlreadyOpen,
   ensureConfirmQuestion,
   isInformationalAsk,
+  stripConfirmContradiction,
   stripConfirmQuestion,
 } from "@/lib/crm/concierge-actions";
 import {
@@ -57,6 +58,9 @@ import {
   hotelSpecialTransmittedReply,
 } from "@/lib/crm/concierge-hotel-special";
 import {
+  givesSelfBookedFlightDetails,
+  selfBookedFlightDetailsReply,
+  selfBookedFlightDetailsSummary,
   selfBookedFlightReply,
   selfBookedFlightSummary,
   shouldHandleSelfBookedFlight,
@@ -1437,9 +1441,12 @@ export async function runConciergeEngine(input: EngineInput): Promise<EngineResu
     if (!session.called.includes("ouvrir_demande")) session.called.push("ouvrir_demande");
   }
   const selfFlight = shouldHandleSelfBookedFlight(input.message, input.dossier, now);
-  if (selfFlight && !session.hotelBooked && !hotelPayTurn) {
+  const selfFlightDetails = givesSelfBookedFlightDetails(input.message, input.dossier, now, history);
+  if ((selfFlight || selfFlightDetails) && !session.hotelBooked && !hotelPayTurn) {
     session.handoff = "change";
-    session.summary = selfBookedFlightSummary(input.message, input.dossier, now);
+    session.summary = selfFlightDetails
+      ? selfBookedFlightDetailsSummary(input.message, now)
+      : selfBookedFlightSummary(input.message, input.dossier, now);
     if (!session.called.includes("ouvrir_demande")) session.called.push("ouvrir_demande");
   }
   const draftedClean = stripConciergeSignature(filtered.text);
@@ -1451,6 +1458,8 @@ export async function runConciergeEngine(input: EngineInput): Promise<EngineResu
         ? hotelSpecialTransmittedReply({ message: input.message, dossier: input.dossier, now })
         : selfFlight
           ? selfBookedFlightReply({ message: input.message, dossier: input.dossier, now })
+        : selfFlightDetails
+          ? selfBookedFlightDetailsReply({ message: input.message, dossier: input.dossier, now })
         : session.handoff
           ? ensureConfirmQuestion(draftedClean, {
               booked: session.hotelBooked,
@@ -1470,6 +1479,12 @@ export async function runConciergeEngine(input: EngineInput): Promise<EngineResu
     reply = session.hotelBookReply && !/Le règlement doit être confirmé avant toute réservation/i.test(session.hotelBookReply)
       ? session.hotelBookReply
       : stripConfirmQuestion(draftedClean, { keepIfPresent: true }) || "Pardon, je reprends. Quelle catégorie souhaitez-vous retenir ?";
+  }
+  if (
+    selfFlightDetails ||
+    /(?:c['’]est|est|a été) transmis(?:e)?|transmis(?:e)? à l['’]équipe/i.test(reply)
+  ) {
+    reply = stripConfirmContradiction(reply, { dropReserved: true, dropAsk: true });
   }
   reply = formatWhatsappText(stripConciergeSignature(reply));
   const webProvider = webProviderLogName(web.name);

@@ -188,7 +188,7 @@ export function hotelBookingAlreadySettled(text: string) {
 }
 
 export function agencyRequestAlreadyOpen(text: string) {
-  return /(?:est bien demand[ée]|l['’]agence reprend|demande (?:est )?(?:ouverte|transmise)|(?:est|a été) transmise|transmise à l['’]équipe|l['’]équipe Travel BA (?:finalise|reprend|a bien|vous confirmera|contactera)|l['’]équipe contactera l['’]hôtel)/i.test(
+  return /(?:est bien demand[ée]|l['’]agence reprend|demande (?:est )?(?:ouverte|transmise|transmis)|(?:c['’]est|est|a été) transmis(?:e)?|transmis(?:e)? à l['’]équipe|l['’]équipe Travel BA (?:finalise|reprend|a bien|vous confirmera|contactera|est prévenue)|l['’]équipe contactera l['’]hôtel)/i.test(
     text
   );
 }

@@ -1,5 +1,6 @@
 import { stayForAction } from "./concierge-act";
 import { frenchLongDate } from "./concierge-when";
+import type { ConciergeHistoryTurn } from "./whatsapp-conversation";
 import { messageLanguage, type ConciergeDossier, type ConciergeItem, type ConciergeStay } from "./whatsapp-concierge";
 
 export type AnnouncedCabin = "business" | "first" | "premium" | "economy";
@@ -220,4 +221,119 @@ export function selfBookedFlightReply(input: {
 
 export function shouldHandleSelfBookedFlight(message: string, dossier: ConciergeDossier, now: Date) {
   return asksSelfBookedFlight(message) && stayHasActiveFlight(dossier, now, message);
+}
+
+const MONTHS_FR: Record<string, number> = {
+  janvier: 1,
+  fevrier: 2,
+  mars: 3,
+  avril: 4,
+  mai: 5,
+  juin: 6,
+  juillet: 7,
+  aout: 8,
+  septembre: 9,
+  octobre: 10,
+  novembre: 11,
+  decembre: 12,
+};
+
+export type SelfBookedFlightDetails = {
+  flightNumber: string;
+  date: string | null;
+  clock: string | null;
+};
+
+function lastOutboundBody(history: ConciergeHistoryTurn[] | undefined) {
+  return [...(history || [])].reverse().find((row) => row.direction === "outbound" && row.body.trim())?.body || "";
+}
+
+/** L’agence ou le Concierge vient de demander le nouveau vol. */
+export function lastOutboundAskedNewFlight(history: ConciergeHistoryTurn[] | undefined) {
+  const text = foldSelf(lastOutboundBody(history));
+  if (!text) return false;
+  return (
+    /\b(nouveau vol|autre vol|vol retour|numero de vol|numero et l'horaire)\b/.test(text) ||
+    (/\b(horaire|numero)\b/.test(text) && /\bvol\b/.test(text) && /\b(indiquer|communiquer|confirmer|mettre a jour)\b/.test(text))
+  );
+}
+
+export function parseSelfBookedFlightDetails(message: string, now: Date): SelfBookedFlightDetails | null {
+  const raw = message.replace(/^note vocale\s*:\s*/i, "").trim();
+  const text = foldSelf(raw);
+  const flight = raw.match(/\b([A-Za-z]{2}\s?\d{2,4}[A-Za-z]?)\b/);
+  if (!flight?.[1]) return null;
+  const clockMatch = text.match(/\b(\d{1,2})\s*h\s*(\d{2})?\b/) || text.match(/\b(\d{1,2}):(\d{2})\b/);
+  const clock = clockMatch ? `${Number(clockMatch[1])}h${(clockMatch[2] || "00").padStart(2, "0")}` : null;
+  const dayMonth = text.match(
+    /\b(\d{1,2})\s+(janvier|fevrier|mars|avril|mai|juin|juillet|aout|septembre|octobre|novembre|decembre)\b/
+  );
+  let date: string | null = null;
+  if (dayMonth) {
+    const day = Number(dayMonth[1]);
+    const month = MONTHS_FR[dayMonth[2]!] || 0;
+    if (day >= 1 && day <= 31 && month) {
+      let year = now.getUTCFullYear();
+      const stamp = `${year}-${String(month).padStart(2, "0")}-${String(day).padStart(2, "0")}`;
+      if (stamp < now.toISOString().slice(0, 10)) year += 1;
+      date = `${year}-${String(month).padStart(2, "0")}-${String(day).padStart(2, "0")}`;
+    }
+  }
+  if (!clock && !date && !/\bvol\b/.test(text)) return null;
+  return {
+    flightNumber: spokenFlightNumber(flight[1]!),
+    date,
+    clock,
+  };
+}
+
+/** Le client donne le vol déjà pris, après la demande de précisions. */
+export function givesSelfBookedFlightDetails(
+  message: string,
+  dossier: ConciergeDossier,
+  now: Date,
+  history?: ConciergeHistoryTurn[]
+) {
+  if (!stayHasActiveFlight(dossier, now, message)) return false;
+  if (asksSelfBookedFlight(message)) return false;
+  const details = parseSelfBookedFlightDetails(message, now);
+  if (!details) return false;
+  if (lastOutboundAskedNewFlight(history)) return true;
+  const recent = (history || []).slice(-6).map((row) => row.body).join("\n");
+  return asksSelfBookedFlight(recent) || lastOutboundAskedNewFlight([{ direction: "outbound", body: recent, at: null }]);
+}
+
+export function selfBookedFlightDetailsReply(input: {
+  message: string;
+  dossier: ConciergeDossier;
+  now: Date;
+}) {
+  const lang = messageLanguage(input.message) === "en" ? "en" : "fr";
+  const details = parseSelfBookedFlightDetails(input.message, input.now);
+  if (!details) return "";
+  const picked = pickAnnouncedFlight(input.message, input.dossier, input.now);
+  const count = travelerCount(input.dossier, picked?.stay?.id || null);
+  const when = [
+    details.flightNumber,
+    details.date ? (lang === "en" ? `on ${frenchLongDate(details.date)}` : `du ${frenchLongDate(details.date)}`) : "",
+    details.clock ? (lang === "en" ? `at ${details.clock}` : `à ${details.clock}`) : "",
+  ]
+    .filter(Boolean)
+    .join(" ");
+  if (lang === "en") {
+    const party = count > 1 ? ` The team will check that it concerns all ${count} travellers.` : "";
+    return `The flight ${when} is with Travel BA to update the file.${party}`.replace(/\s+/g, " ").trim();
+  }
+  const party = count > 1 ? ` Elle vérifiera qu’il concerne bien les ${count} voyageurs.` : "";
+  return `C’est transmis à l’équipe Travel BA pour le vol ${when}, afin de mettre le dossier à jour.${party}`
+    .replace(/\s+/g, " ")
+    .trim();
+}
+
+export function selfBookedFlightDetailsSummary(message: string, now: Date) {
+  const details = parseSelfBookedFlightDetails(message, now);
+  return ["Vol déjà pris communiqué par le client", details?.flightNumber, details?.date, details?.clock, message.slice(0, 160)]
+    .filter(Boolean)
+    .join(" · ")
+    .slice(0, 400);
 }

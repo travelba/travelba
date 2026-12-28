@@ -67,7 +67,13 @@ import {
   type HotelBookPending,
 } from "@/lib/crm/concierge-hotel-book";
 import { agencyTransmitInteractive, attachChoiceInteractive, hotelAlreadyBookedInteractive, hotelRoomInteractive, planHotelBookInteractive, selfBookedFlightInteractive } from "@/lib/crm/concierge-whatsapp-interactive";
-import { selfBookedFlightReply, shouldHandleSelfBookedFlight } from "@/lib/crm/concierge-self-flight";
+import {
+  givesSelfBookedFlightDetails,
+  selfBookedFlightDetailsReply,
+  selfBookedFlightReply,
+  shouldHandleSelfBookedFlight,
+} from "@/lib/crm/concierge-self-flight";
+import { stripConfirmContradiction } from "@/lib/crm/concierge-actions";
 import type { HotelBookRunResult } from "@/lib/crm/concierge-hotel-book-run";
 
 export type Phase2Result = {
@@ -1199,6 +1205,37 @@ export async function planPhase2(input: {
         interactive,
       };
     }
+  } else if (givesSelfBookedFlightDetails(input.message, input.dossier, now, history)) {
+    const reply = selfBookedFlightDetailsReply({ message: input.message, dossier: input.dossier, now });
+    if (reply) {
+      const signed = withConciergeSignature(reply);
+      turn = {
+        ...turn,
+        handoff: "change",
+        bookingId: stayId,
+        text: signed,
+        messages: [signed],
+        cover: null,
+        tools: [...new Set([...(turn.tools || []), "ouvrir_demande"])],
+        interactive: null,
+      };
+    }
+  }
+
+  if (
+    givesSelfBookedFlightDetails(input.message, input.dossier, now, history) ||
+    /(?:c['’]est|est|a été) transmis(?:e)?|transmis(?:e)? à l['’]équipe/i.test(turn.text)
+  ) {
+    const cleaned = withConciergeSignature(stripConfirmContradiction(turn.text, { dropReserved: true, dropAsk: true }));
+    turn = {
+      ...turn,
+      text: cleaned,
+      messages: [cleaned],
+      interactive:
+        turn.interactive && /souhaitez-vous que je transmette/i.test(turn.interactive.body || "")
+          ? null
+          : turn.interactive,
+    };
   }
 
   if (!turn.interactive && !turn.hotelCatalog) {
