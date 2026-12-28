@@ -54,6 +54,50 @@ function discussedStay(message: string, history: ConciergeHistoryTurn[], dossier
   return current || ordered.find((stay) => stay.startDate && stay.startDate >= now.toISOString().slice(0, 10)) || ordered[0] || null;
 }
 
+function staySpan(stay: ConciergeStay) {
+  const hotel = stay.items.find((item) => item.kind === "hotel" && item.date);
+  return {
+    start: hotel?.date || stay.startDate || "",
+    end: hotel?.endDate || stay.endDate || "",
+  };
+}
+
+function sameStayCity(left: ConciergeStay, right: ConciergeStay) {
+  const a = stayCities(left).map(fold);
+  const b = new Set(stayCities(right).map(fold));
+  return a.some((city) => city && b.has(city));
+}
+
+/** Nuits contiguës du même séjour, même si elles sont sur plusieurs dossiers. */
+export function continuousStayWindow(dossier: ConciergeDossier, seed: ConciergeStay | null) {
+  if (!seed) return null;
+  const rows = dossier.stays
+    .filter((stay) => sameStayCity(stay, seed))
+    .map((stay) => ({ stay, ...staySpan(stay) }))
+    .filter((row) => row.start && row.end)
+    .sort((a, b) => a.start.localeCompare(b.start) || a.end.localeCompare(b.end));
+  const seedSpan = staySpan(seed);
+  if (!seedSpan.start || !seedSpan.end) return seedSpan.start ? { start: seedSpan.start, end: seedSpan.end || seedSpan.start } : null;
+  let start = seedSpan.start;
+  let end = seedSpan.end;
+  let grew = true;
+  while (grew) {
+    grew = false;
+    for (const row of rows) {
+      if (row.end < start || row.start > end) continue;
+      if (row.start < start) {
+        start = row.start;
+        grew = true;
+      }
+      if (row.end > end) {
+        end = row.end;
+        grew = true;
+      }
+    }
+  }
+  return { start, end };
+}
+
 function homeOrigin(dossier: ConciergeDossier, stay: ConciergeStay | null) {
   const home = (dossier.homeCity || "").trim();
   if (home) return home;
@@ -64,6 +108,17 @@ function homeOrigin(dossier: ConciergeDossier, stay: ConciergeStay | null) {
     if (city) return city;
   }
   return "";
+}
+
+export function stayFlightWindow(input: {
+  message: string;
+  history?: ConciergeHistoryTurn[];
+  dossier: ConciergeDossier;
+  now?: Date;
+}) {
+  const now = input.now || new Date();
+  const stay = discussedStay(input.message, input.history || [], input.dossier, now);
+  return continuousStayWindow(input.dossier, stay);
 }
 
 /** Rattache « j’ai besoin d’un vol aller et retour » au séjour déjà en discussion. */
@@ -79,15 +134,9 @@ export function inferFlightAsk(input: {
   const stay = discussedStay(input.message, history, input.dossier, now);
   const destination = extractPlaces(input.message)[0] || (stay ? stayCities(stay)[0] : "") || stay?.destination || stay?.title || "";
   if (!destination) return null;
-  let start = stay?.startDate || null;
-  let end = stay?.endDate || null;
-  for (const row of history.filter((item) => item.direction === "inbound")) {
-    const dates = parseNaturalDates(row.body, now);
-    if (dates?.start && !dates.monthOnly) {
-      start = dates.start;
-      end = dates.end || end;
-    }
-  }
+  const window = continuousStayWindow(input.dossier, stay);
+  let start = window?.start || stay?.startDate || null;
+  let end = window?.end || stay?.endDate || null;
   const asked = parseNaturalDates(input.message, now);
   if (asked?.start && !asked.monthOnly) {
     start = asked.start;

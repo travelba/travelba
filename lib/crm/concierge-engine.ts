@@ -57,8 +57,14 @@ import { looksLikePan } from "@/lib/crm/pan";
 import { usableSources, type ExternalSource } from "@/lib/crm/concierge-guard";
 import { CONCIERGE_TOOLS, executeFlightSearchTool, executeHotelSearchTool } from "@/lib/crm/concierge-tools";
 import { type FlightSearchFn } from "@/lib/crm/concierge-flight-search";
-import { formatFlightOfferText } from "@/lib/crm/concierge-flight-pick";
-import { flightAskHint, inferFlightAsk } from "@/lib/crm/concierge-flight-context";
+import {
+  asksFlightTimeFilter,
+  flightDepartMinFromMessage,
+  formatFlightOfferText,
+  momentFromClientMessage,
+} from "@/lib/crm/concierge-flight-pick";
+import { flightAskHint, inferFlightAsk, stayFlightWindow } from "@/lib/crm/concierge-flight-context";
+import { parseNaturalDates } from "@/lib/crm/concierge-travel-ask";
 import {
   defaultHotelRooms,
   hotelOfferText,
@@ -275,6 +281,7 @@ type Session = {
   hotelBook: HotelBookPending | null;
   hotelBooked: boolean;
   hotelBookReply: string | null;
+  flightOfferReply: string | null;
 };
 
 function note(session: Session, name: string, dit: string) {
@@ -622,8 +629,21 @@ function createCalls(input: EngineInput, view: ReturnType<typeof normalizeDossie
       });
       const origine = (query.origine || inferred?.origin || "").trim();
       const destination = (query.destination || inferred?.destination || "").trim();
-      const date = (query.date || inferred?.start || "").slice(0, 10);
-      const retour = (query.retour || inferred?.end || "").slice(0, 10);
+      const asked = parseNaturalDates(input.message, input.now || new Date());
+      const window = stayFlightWindow({
+        message: input.message,
+        history: input.history || [],
+        dossier: input.dossier,
+        now: input.now || new Date(),
+      });
+      const date = (
+        (asked?.start && !asked.monthOnly ? asked.start : "") ||
+        inferred?.start ||
+        window?.start ||
+        query.date ||
+        ""
+      ).slice(0, 10);
+      const retour = (inferred?.end || window?.end || query.retour || "").slice(0, 10);
       const sens = query.sens === "retour" ? "retour" : "aller";
       if (!origine || !destination || !/^\d{4}-\d{2}-\d{2}$/.test(date)) {
         const dit = "Il manque la ville de départ, la destination ou la date. Aucun horaire n’est inventé.";
@@ -635,6 +655,9 @@ function createCalls(input: EngineInput, view: ReturnType<typeof normalizeDossie
         note(session, "recherche_vols", dit);
         return { dit, ok: false };
       }
+      const timed = asksFlightTimeFilter(input.message);
+      const departMin = timed ? flightDepartMinFromMessage(input.message) || query.heure_depart_min || null : null;
+      const moment = timed && !departMin ? query.moment_journee || momentFromClientMessage(input.message) : null;
       const found = await executeFlightSearchTool(
         {
           origin: sens === "retour" ? destination : origine,
@@ -642,10 +665,10 @@ function createCalls(input: EngineInput, view: ReturnType<typeof normalizeDossie
           date: sens === "retour" ? retour || date : date,
           adults: query.adultes,
           directOnly: Boolean(query.directs),
-          departMin: query.heure_depart_min,
-          departMax: query.heure_depart_max,
-          moment: query.moment_journee || null,
-          prefer: query.moment_journee === "matin" ? "morning" : query.moment_journee === "apres_midi" ? "afternoon" : query.moment_journee === "soir" ? "evening" : null,
+          departMin,
+          departMax: timed ? query.heure_depart_max : null,
+          moment,
+          prefer: moment === "matin" ? "morning" : moment === "apres_midi" ? "afternoon" : moment === "soir" ? "evening" : null,
         },
         { search: input.searchFlights, env: input.flightEnv || process.env }
       );
@@ -661,6 +684,7 @@ function createCalls(input: EngineInput, view: ReturnType<typeof normalizeDossie
           })
         : "Aucun horaire disponible. L’équipe vérifie les meilleures disponibilités. Aucun vol n’est inventé.";
       note(session, "recherche_vols", dit);
+      session.flightOfferReply = dit;
       return { dit, ok: found.ok && found.flights.length > 0 };
     },
     async recherche_hotels(query) {
@@ -1281,6 +1305,7 @@ export async function runConciergeEngine(input: EngineInput): Promise<EngineResu
     hotelBook: input.hotelBook || null,
     hotelBooked: false,
     hotelBookReply: null,
+    flightOfferReply: null,
   };
   const calls = createCalls({ ...input, now }, view, web, session);
   const inferredFlight = inferFlightAsk({
@@ -1368,6 +1393,7 @@ export async function runConciergeEngine(input: EngineInput): Promise<EngineResu
     reply = "C’est noté. L’agence reprend cette demande. Rien n’est réservé.";
   }
   if (session.hotelBooked && session.hotelBookReply) reply = session.hotelBookReply;
+  if (session.flightOfferReply && session.called.includes("recherche_vols")) reply = session.flightOfferReply;
   if (/Le règlement doit être confirmé avant toute réservation/i.test(reply) && !asksHotelBook(input.message) && !parseHotelPayChoice(input.message)) {
     reply = session.hotelBookReply && !/Le règlement doit être confirmé avant toute réservation/i.test(session.hotelBookReply)
       ? session.hotelBookReply
