@@ -43,6 +43,8 @@ export const CHOICE_MORNING_ID = "choix:matin";
 export const CHOICE_AFTERNOON_ID = "choix:apres-midi";
 export const CHOICE_EVENING_ID = "choix:soir";
 export const CHOICE_OPTION_PREFIX = "choix:opt:";
+export const AGENCY_TRANSMIT_YES_ID = "agence:transmettre:oui";
+export const AGENCY_TRANSMIT_NO_ID = "agence:transmettre:non";
 
 const CONTENT_URL = "https://content.twilio.com/v1/Content";
 
@@ -153,6 +155,19 @@ export function hotelPayInteractive(input: {
     });
   }
   return quickReplyPlan(input.body, actions);
+}
+
+export function asksAgencyTransmit(text: string) {
+  return /souhaitez-vous que je transmette cette demande à l['’]agence/i.test(text);
+}
+
+export function agencyTransmitInteractive(body: string, lang: "fr" | "en" = "fr"): ConciergeInteractive | null {
+  if (!asksAgencyTransmit(body)) return null;
+  if (/(?:est|a été) transmise à l['’]équipe|demande .{0,80} est envoyée/i.test(body)) return null;
+  return quickReplyPlan(body, [
+    { type: "QUICK_REPLY", title: lang === "en" ? "Yes, forward" : "Oui, transmettre", id: AGENCY_TRANSMIT_YES_ID },
+    { type: "QUICK_REPLY", title: lang === "en" ? "No thanks" : "Non merci", id: AGENCY_TRANSMIT_NO_ID },
+  ]);
 }
 
 export function hotelPriceConfirmInteractive(body: string, lang: "fr" | "en" = "fr"): ConciergeInteractive | null {
@@ -480,6 +495,8 @@ export function resolveConciergeInteractive(input: {
   if (id === HOTEL_PAY_AGENCY_ID) return { message: "Compte agence" };
   if (id === HOTEL_PAY_CARD_ID) return { message: "Carte bancaire" };
   if (id === HOTEL_PRICE_CONFIRM_ID) return { message: "Je confirme" };
+  if (id === AGENCY_TRANSMIT_YES_ID) return { message: "oui" };
+  if (id === AGENCY_TRANSMIT_NO_ID) return { message: "non" };
   if (id === HOTEL_PRICE_OTHER_ID) return { message: "Autre choix" };
   if (id === HOTEL_NIGHT_OTHER_ID) return { message: "Autre date" };
   const night = id.match(/^hotel:night:(\d{4}-\d{2}-\d{2})$/);
@@ -538,6 +555,8 @@ export function resolveConciergeInteractive(input: {
   if (/^plus t[oô]t$/i.test(title) || /^earlier$/i.test(title)) return { message: "Plus tôt" };
   if (/^plus tard$/i.test(title) || /^later$/i.test(title)) return { message: "Plus tard" };
   if (/^autre horaire$/i.test(title) || /^other time$/i.test(title)) return { message: "Autre horaire" };
+  if (/^oui, transmettre$/i.test(title) || /^yes, forward$/i.test(title)) return { message: "oui" };
+  if (/^non merci$/i.test(title) || /^no thanks$/i.test(title)) return { message: "non" };
   if (/^oui\b/i.test(title) && /[A-Z]{2}\s?\d{2,4}/i.test(title)) {
     const flightNo = title.match(/([A-Z]{2}\s?\d{2,4})/i)?.[1]?.replace(/\s+/g, "").toUpperCase();
     const clock = title.match(/(\d{1,2}h\d{2})/)?.[1];
@@ -719,6 +738,9 @@ export function planChoiceInteractiveFromText(text: string, lang: "fr" | "en" = 
     /(laquelle|lequel|quelle|quel|choisissez|preferez|retenir|souhaitez|which|prefer)/.test(folded)
   ) {
     return listedOptionsInteractive(body, options, lang);
+  }
+  if (asksAgencyTransmit(body) && !/(?:est|a été) transmise à l['’]équipe|demande .{0,80} est envoyée/i.test(body)) {
+    return agencyTransmitInteractive(body, lang);
   }
   if (
     question &&

@@ -376,8 +376,8 @@ test("pilier 3 : brouillon hôtel sans envoi, faits au client, validation obliga
   });
   assert.ok(plan?.hotelCase);
   assert.equal(plan?.proposal?.kind, "hotel_mail");
-  assert.match(plan!.turn.text, /préparer cette demande auprès de l’hôtel/);
-  assert.match(plan!.turn.text, /Rien n’est envoyé/);
+  assert.match(plan!.turn.text, /transmise à l’équipe Travel BA/);
+  assert.doesNotMatch(plan!.turn.text, /Rien n’est réservé|est envoyée|Souhaitez-vous que je transmette/);
   assert.match(plan!.proposal!.draftBody, /Pourriez-vous/);
   assert.equal(hotelMailMaySend("pending"), false);
 

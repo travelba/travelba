@@ -66,7 +66,7 @@ import {
   type HotelBookAccess,
   type HotelBookPending,
 } from "@/lib/crm/concierge-hotel-book";
-import { attachChoiceInteractive, hotelAlreadyBookedInteractive, hotelRoomInteractive, planHotelBookInteractive } from "@/lib/crm/concierge-whatsapp-interactive";
+import { agencyTransmitInteractive, attachChoiceInteractive, hotelAlreadyBookedInteractive, hotelRoomInteractive, planHotelBookInteractive } from "@/lib/crm/concierge-whatsapp-interactive";
 import type { HotelBookRunResult } from "@/lib/crm/concierge-hotel-book-run";
 
 export type Phase2Result = {
@@ -1181,6 +1181,11 @@ export async function planPhase2(input: {
     lang: lang === "en" ? "en" : "fr",
   });
   turn = attachChoiceInteractive(turn, lang === "en" ? "en" : "fr");
+
+  if (!turn.interactive && !turn.hotelCatalog) {
+    const transmit = agencyTransmitInteractive(turn.text, lang === "en" ? "en" : "fr");
+    if (transmit) turn = { ...turn, interactive: transmit };
+  }
 
   const touch = factsFromDossier(input.dossier, now);
   const followups = planFollowups({

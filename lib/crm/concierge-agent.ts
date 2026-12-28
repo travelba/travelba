@@ -27,6 +27,7 @@ import {
   hotelDeskKind,
   hotelFactsForClient,
 } from "./concierge-hotel-case";
+import { asksHotelSpecialRequest, hotelSpecialTransmittedReply } from "./concierge-hotel-special";
 import { commercialClientReply, commercialDraftBody, commercialKind, qualifyCommercial } from "./concierge-commercial";
 
 export type AgentHotelHint = {
@@ -231,9 +232,11 @@ export async function planConciergeAgent(input: {
             dates: stay.startDate && stay.endDate ? `du ${stay.startDate} au ${stay.endDate}` : "",
           })
         : null;
-    const ack = hotelClientAck(facts, kind, lang);
+    const ack = asksHotelSpecialRequest(message)
+      ? hotelSpecialTransmittedReply({ message, dossier: input.dossier, now })
+      : hotelClientAck(facts, kind, lang);
     return {
-      turn: signedTurn(safeClient(ack), stay?.id || draft?.bookingId || null, ["brouillon_hotel"]),
+      turn: signedTurn(safeClient(ack), stay?.id || draft?.bookingId || null, ["brouillon_hotel"], "question"),
       proposal: draft
         ? {
             kind: "hotel_mail",
