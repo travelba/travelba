@@ -1018,7 +1018,12 @@ export async function receiveWhatsappWebhook(input: {
         "[whatsapp-concierge]",
         JSON.stringify({ web: phase.webProvider || "none", tools: tools || [], handoff: turn.handoff })
       );
-      bookingId = turn.bookingId || linkedBooking;
+      bookingId =
+        (phase.hotelCase &&
+          typeof phase.proposal?.payload?.bookingId === "string" &&
+          phase.proposal.payload.bookingId) ||
+        turn.bookingId ||
+        linkedBooking;
       authorizationCheck = turn.authorizationCheck || null;
       handoff = turn.handoff;
       const replyLang = messageLanguage(content || said);

@@ -53,6 +53,7 @@ import {
 } from "@/lib/crm/concierge-actions";
 import type { AgentAction } from "@/lib/crm/concierge-agent";
 import { pickResendDocuments, sensitiveResendAsked, stayForAction, type AgentDocument } from "@/lib/crm/concierge-act";
+import { asksLateCheckout } from "@/lib/crm/concierge-hotel-case";
 import { looksLikePan } from "@/lib/crm/pan";
 import { usableSources, type ExternalSource } from "@/lib/crm/concierge-guard";
 import { CONCIERGE_TOOLS, executeFlightSearchTool, executeHotelSearchTool } from "@/lib/crm/concierge-tools";
@@ -1356,12 +1357,14 @@ export async function runConciergeEngine(input: EngineInput): Promise<EngineResu
     ? stripConfirmQuestion(draftedClean)
     : session.hotelBooked || session.called.includes("reserver_hotel") || hotelPayTurn
       ? session.hotelBookReply || stripConfirmQuestion(draftedClean, { keepIfPresent: true })
-      : session.handoff
-        ? ensureConfirmQuestion(draftedClean, {
-            booked: session.hotelBooked,
-            requestOpen: agencyRequestAlreadyOpen(draftedClean),
-          })
-        : stripConfirmQuestion(draftedClean, { keepIfPresent: true });
+      : asksLateCheckout(input.message)
+        ? stripConfirmQuestion(draftedClean)
+        : session.handoff
+          ? ensureConfirmQuestion(draftedClean, {
+              booked: session.hotelBooked,
+              requestOpen: agencyRequestAlreadyOpen(draftedClean),
+            })
+          : stripConfirmQuestion(draftedClean, { keepIfPresent: true });
   const acknowledged =
     isShortAck(input.message) && lastOutboundAskedConfirm(history) && !lastOutboundAskedHotelPay(history);
   if (acknowledged && !session.hotelBooked) {

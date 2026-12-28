@@ -231,6 +231,10 @@ test("la confirmation ne bégaie pas et ne s’ajoute pas à une information", (
   assert.equal(/Rien n’est réservé|Souhaitez-vous que je transmette/.test(booked), false);
   const opened = ensureConfirmQuestion("L’équipe Travel BA finalise la réservation.", { requestOpen: true });
   assert.equal(/Souhaitez-vous que je transmette/.test(opened), false);
+  const claimed = ensureConfirmQuestion(
+    "La demande de départ tardif le 30 mars à l’Hôtel Richer de Belleval est envoyée. L’équipe Travel BA vous confirmera l’horaire accordé et les éventuels frais."
+  );
+  assert.equal(/Rien n’est réservé|Souhaitez-vous que je transmette/.test(claimed), false);
 
   const info = stripConfirmQuestion("Entre NLU et MEX, environ 45 km. Je confirme ?");
   assert.doesNotMatch(info, /Je confirme/);

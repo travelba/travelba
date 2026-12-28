@@ -188,7 +188,7 @@ export function hotelBookingAlreadySettled(text: string) {
 }
 
 export function agencyRequestAlreadyOpen(text: string) {
-  return /(?:est bien demand[ée]|l['’]agence reprend|demande (?:est )?(?:ouverte|transmise)|l['’]équipe Travel BA (?:finalise|reprend|a bien))/i.test(
+  return /(?:est bien demand[ée]|l['’]agence reprend|demande (?:est )?(?:ouverte|transmise|envoy[ée]e)|(?:est|a été) (?:bien )?(?:transmise|envoy[ée]e)|l['’]équipe Travel BA (?:finalise|reprend|a bien|vous confirmera))/i.test(
     text
   );
 }
@@ -199,7 +199,13 @@ export function ensureConfirmQuestion(
 ) {
   let body = stripConciergeSignature(tidyConfirmSpacing(text));
   if (options?.booked || hotelBookingAlreadySettled(body)) return body;
-  if (options?.requestOpen) return body;
+  if (options?.requestOpen || agencyRequestAlreadyOpen(body)) {
+    return body
+      .replace(/\s*Rien n['’]est réservé\.?/gi, "")
+      .replace(/\s*Souhaitez-vous que je transmette cette demande à l['’]agence \?/gi, "")
+      .replace(/\s+/g, " ")
+      .trim();
+  }
   body = body.replace(/je transmets\s+(?:cela\s+|ça\s+|ca\s+)?à l['’]agence[^.?!]*/gi, "Rien n’est envoyé");
   body = collapseConfirmStutter(body);
   if (!body) body = "Rien n’est envoyé.";

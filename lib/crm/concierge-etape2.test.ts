@@ -278,8 +278,10 @@ test("les garde-fous restent : vol, PNR, prix, paiement, Pliant, e-mail hôtel",
   });
   assert.equal(hotel.hotelCase, true);
   assert.equal(hotel.proposal?.kind, "hotel_mail");
-  assert.match(hotel.turn.text, /late check-out/);
+  assert.match(hotel.turn.text, /départ tardif|late check-out/);
   assert.doesNotMatch(hotel.turn.text, /J’écris tout de suite/);
+  assert.doesNotMatch(hotel.turn.text, /Souhaitez-vous que je transmette/);
+  assert.doesNotMatch(hotel.turn.text, /Rien n’est réservé/);
 
   assert.equal(conciergeToolNeedsHuman("envoyer_hotel"), true);
   assert.equal(conciergeToolNeedsHuman("paiement_pliant"), true);

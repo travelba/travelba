@@ -13,7 +13,7 @@ import { qualityMarks, type QualityMark } from "@/lib/crm/concierge-quality";
 import type { SearchMode } from "@/lib/crm/concierge-search";
 import { foldHotelLabel, type HotelDirectoryEntry } from "@/lib/crm/hotel-catalog";
 import { planConciergeAgent, type AgentAction, type AgentContext } from "@/lib/crm/concierge-agent";
-import { asksHotelDesk } from "@/lib/crm/concierge-hotel-case";
+import { asksHotelDesk, asksLateCheckout } from "@/lib/crm/concierge-hotel-case";
 import { stayForAction } from "@/lib/crm/concierge-act";
 import { conciergeEngineCanSpeak, conciergeEngineMode, runConciergeEngine, type EngineGenerate } from "@/lib/crm/concierge-engine";
 import { activeConciergeBrief } from "@/lib/crm/concierge-brief";
@@ -780,6 +780,13 @@ export async function planPhase2(input: {
         hotelCase = true;
         proposal = hotel.proposal;
         actions = [...actions, ...hotel.actions];
+        if (asksLateCheckout(input.message)) {
+          turn = {
+            ...hotel.turn,
+            handoff: hotel.proposal ? turn.handoff || "question" : null,
+            interactive: null,
+          };
+        }
       }
     }
   } else {

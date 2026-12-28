@@ -22,10 +22,13 @@ import {
 } from "./concierge-act";
 import {
   asksHotelDesk,
+  asksLateCheckout,
   draftHotelCase,
   hotelClientAck,
   hotelDeskKind,
   hotelFactsForClient,
+  lateCheckoutClientAck,
+  resolveHotelDeskTarget,
 } from "./concierge-hotel-case";
 import { commercialClientReply, commercialDraftBody, commercialKind, qualifyCommercial } from "./concierge-commercial";
 
@@ -204,36 +207,33 @@ export async function planConciergeAgent(input: {
     const lang = messageLanguage(message);
     const facts = hotelFactsForClient(message, input.dossier, now, lang);
     const kind = hotelDeskKind(message);
+    const target = resolveHotelDeskTarget(message, input.dossier, now);
     const hint = context.hotel;
-    const draft = hint
+    const hintFits =
+      Boolean(hint?.hotel) &&
+      Boolean(target?.hotel) &&
+      hint!.hotel.trim().toLowerCase() === target!.hotel.trim().toLowerCase();
+    const hotelStay = (target && input.dossier.stays.find((row) => row.id === target.bookingId)) || stay;
+    const draft = hotelStay || target
       ? draftHotelCase({
           message,
           dossier: input.dossier,
           now,
-          hotel: hint.hotel,
-          itemId: hint.itemId,
-          recipients: hint.recipients,
-          guest: hint.guest,
-          reference: hint.reference,
-          dates: hint.dates,
-          existingSubject: hint.existingSubject,
+          hotel: target?.hotel || hint?.hotel || hotelStay?.items.find((item) => item.kind === "hotel")?.lines[0]?.split(",")[0] || hotelStay?.destination || "l’hôtel",
+          itemId: hintFits ? hint!.itemId : target?.itemId || null,
+          recipients: hintFits ? hint!.recipients : [],
+          guest: hintFits ? hint!.guest || input.dossier.firstName || "Notre client" : input.dossier.firstName || "Notre client",
+          reference: target?.reference || (hintFits ? hint!.reference : "") || hotelStay?.reference || "",
+          dates: target?.dates || (hintFits ? hint!.dates : "") || (hotelStay?.startDate && hotelStay.endDate ? `du ${hotelStay.startDate} au ${hotelStay.endDate}` : ""),
+          existingSubject: hintFits ? hint!.existingSubject : null,
         })
-      : stay
-        ? draftHotelCase({
-            message,
-            dossier: input.dossier,
-            now,
-            hotel: stay.items.find((item) => item.kind === "hotel")?.label || stay.destination || "l’hôtel",
-            itemId: null,
-            recipients: [],
-            guest: input.dossier.firstName || "Notre client",
-            reference: stay.reference,
-            dates: stay.startDate && stay.endDate ? `du ${stay.startDate} au ${stay.endDate}` : "",
-          })
-        : null;
-    const ack = hotelClientAck(facts, kind, lang);
+      : null;
+    const recorded = Boolean(draft);
+    const ack = asksLateCheckout(message)
+      ? lateCheckoutClientAck(target, recorded, lang)
+      : hotelClientAck(facts, kind, lang);
     return {
-      turn: signedTurn(safeClient(ack), stay?.id || draft?.bookingId || null, ["brouillon_hotel"]),
+      turn: signedTurn(safeClient(ack), draft?.bookingId || target?.bookingId || stay?.id || null, ["brouillon_hotel"]),
       proposal: draft
         ? {
             kind: "hotel_mail",
@@ -251,7 +251,7 @@ export async function planConciergeAgent(input: {
             },
           }
         : null,
-      actions: [{ kind: "audit", summary: "Brouillon hôtel préparé, envoi en attente de validation.", bookingId: stay?.id || null }],
+      actions: [{ kind: "audit", summary: "Brouillon hôtel préparé, envoi en attente de validation.", bookingId: draft?.bookingId || stay?.id || null }],
       hotelCase: true,
     };
   }
