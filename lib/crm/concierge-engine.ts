@@ -56,6 +56,11 @@ import {
   hotelSpecialSummary,
   hotelSpecialTransmittedReply,
 } from "@/lib/crm/concierge-hotel-special";
+import {
+  selfBookedFlightReply,
+  selfBookedFlightSummary,
+  shouldHandleSelfBookedFlight,
+} from "@/lib/crm/concierge-self-flight";
 import type { AgentAction } from "@/lib/crm/concierge-agent";
 import { pickResendDocuments, sensitiveResendAsked, stayForAction, type AgentDocument } from "@/lib/crm/concierge-act";
 import { looksLikePan } from "@/lib/crm/pan";
@@ -1431,6 +1436,12 @@ export async function runConciergeEngine(input: EngineInput): Promise<EngineResu
     session.summary = session.summary || hotelSpecialSummary(input.message, input.dossier, now);
     if (!session.called.includes("ouvrir_demande")) session.called.push("ouvrir_demande");
   }
+  const selfFlight = shouldHandleSelfBookedFlight(input.message, input.dossier, now);
+  if (selfFlight && !session.hotelBooked && !hotelPayTurn) {
+    session.handoff = "change";
+    session.summary = selfBookedFlightSummary(input.message, input.dossier, now);
+    if (!session.called.includes("ouvrir_demande")) session.called.push("ouvrir_demande");
+  }
   const draftedClean = stripConciergeSignature(filtered.text);
   let reply = informational
     ? stripConfirmQuestion(draftedClean)
@@ -1438,6 +1449,8 @@ export async function runConciergeEngine(input: EngineInput): Promise<EngineResu
       ? session.hotelBookReply || stripConfirmQuestion(draftedClean, { keepIfPresent: true })
       : hotelSpecial
         ? hotelSpecialTransmittedReply({ message: input.message, dossier: input.dossier, now })
+        : selfFlight
+          ? selfBookedFlightReply({ message: input.message, dossier: input.dossier, now })
         : session.handoff
           ? ensureConfirmQuestion(draftedClean, {
               booked: session.hotelBooked,
