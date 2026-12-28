@@ -94,9 +94,29 @@ export function asksOtherFlights(message: string) {
   ) || /\bapres\s*\??$/.test(text.trim());
 }
 
-export function laterDepartMin(message: string, shown: { departLocal: string }[]) {
+export function clientDepartClock(message: string) {
   const text = fold(message);
-  if (!/\b(apres|plus tard|l'apres-midi|apres-midi|apres midi|le soir|ce soir)\b/.test(text)) return null;
+  const clock = text.match(/\b(?:depart|a partir(?: de)?|apres|des)\s*(\d{1,2})\s*h(?:\s*(\d{2}))?\b/);
+  if (!clock) return null;
+  const hour = Number(clock[1]);
+  const minute = clock[2] ? Number(clock[2]) : 0;
+  if (hour > 23 || minute > 59) return null;
+  return `${String(hour).padStart(2, "0")}:${String(minute).padStart(2, "0")}`;
+}
+
+export function clientAskedFlightWindow(message: string) {
+  const text = fold(message);
+  if (/\b(plus tot|plus tard|plus que tard|apres|l'apres-midi|apres-midi|apres midi|le soir|ce soir|ce matin|matin|matinee)\b/.test(text)) {
+    return true;
+  }
+  return Boolean(clientDepartClock(message));
+}
+
+export function laterDepartMin(message: string, shown: { departLocal: string }[]) {
+  const asked = clientDepartClock(message);
+  if (asked) return asked;
+  const text = fold(message);
+  if (!/\b(apres|plus tard|plus que tard|l'apres-midi|apres-midi|apres midi|le soir|ce soir)\b/.test(text)) return null;
   const clocks = shown
     .map((row) => row.departLocal.match(/T(\d{2}):(\d{2})/))
     .filter((row): row is RegExpMatchArray => Boolean(row))

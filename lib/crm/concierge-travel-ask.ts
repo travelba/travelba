@@ -21,7 +21,6 @@ import {
   preferFromMessage,
   laterDepartMin,
   momentFromClientMessage,
-  flightDepartMinFromMessage,
   returnOfferText,
   unpackFlightWishes,
   type FlightPickState,
@@ -36,7 +35,7 @@ import {
   type HotelStaySearchFn,
 } from "./concierge-hotel-search";
 import type { HotelRoomOccupancy } from "./hotel-search";
-import { asksBareFlightTrip, inferFlightAsk } from "./concierge-flight-context";
+import { inferFlightAsk } from "./concierge-flight-context";
 
 export type HeldStay = {
   id: string;
@@ -932,9 +931,7 @@ async function shopFlights(input: {
   }
 
   const prefer = preferFromMessage(input.message) || (asksOtherFlights(input.message) ? "evening" : null);
-  const departMin =
-    flightDepartMinFromMessage(input.message) ||
-    laterDepartMin(input.message, pick.step === "return" ? pick.inbound : pick.outbound);
+  const departMin = laterDepartMin(input.message, pick.step === "return" ? pick.inbound : pick.outbound);
   const moment = momentFromClientMessage(input.message);
   if (pick.step === "return" && pick.chosenOutbound) {
     const found = await search({
@@ -1288,7 +1285,8 @@ export async function planTravelAsk(input: {
     dates = mergeDates(dates, parseNaturalDates(row.body, now));
   }
   dates = mergeDates(dates, parseNaturalDates(input.message, now));
-  if (inferred?.start && (!dates?.start || dates.monthOnly || asksBareFlightTrip(input.message))) {
+  const askedNow = parseNaturalDates(input.message, now);
+  if (inferred?.start && (!askedNow?.start || askedNow.monthOnly)) {
     dates = { start: inferred.start, end: inferred.end, monthOnly: false };
   }
 
@@ -1296,11 +1294,7 @@ export async function planTravelAsk(input: {
   const hits = city ? findStaysForCity(city, input.dossier, input.heldStays || []) : [];
   if (hits.length > 1 && !asksNewBookingVerb(input.message) && !asksReservationLookup(input.message)) return null;
   const matched = hits.length === 1 ? hits[0] : pickStay(hits);
-  if (
-    matched?.stay.startDate &&
-    !(asksBareFlightTrip(input.message) && inferred?.start) &&
-    (!dates?.start || dates.monthOnly || asksReservationLookup(input.message) || /\bma reservation\b/.test(fold(corpus)))
-  ) {
+  if (matched?.stay.startDate && (!dates?.start || dates.monthOnly || asksReservationLookup(input.message) || /\bma reservation\b/.test(fold(corpus)))) {
     dates = {
       start: matched.stay.startDate,
       end: matched.stay.endDate || matched.stay.startDate,
