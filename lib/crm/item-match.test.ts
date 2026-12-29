@@ -341,7 +341,7 @@ describe("itemMatchKey", () => {
       }))
     );
     assert.equal(merged.length, 1);
-    assert.equal((merged[0]?.details as { ticket_count?: number } | undefined)?.ticket_count, 5);
+    assert.equal((merged[0]?.details as { ticket_count?: number } | undefined)?.ticket_count, undefined);
   });
 
   it("un PNR à deux segments reste deux cartes, et un passager de plus rejoint la sienne", () => {
@@ -413,7 +413,7 @@ describe("itemMatchKey", () => {
       },
     ]);
     assert.equal(merged.length, 1);
-    assert.equal((merged[0]?.details as { ticket_count?: number }).ticket_count, 2);
+    assert.equal((merged[0]?.details as { ticket_count?: number }).ticket_count, undefined);
     assert.equal(merged[0]?.start_at, "2026-11-02T09:10:00");
   });
 

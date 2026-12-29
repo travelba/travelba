@@ -373,14 +373,10 @@ export function guardAutoFlightTravelers<T extends GuardExtract>(extract: T): {
     const numbers = realTicketList(passengers);
     if (numbers.length) {
       details.ticket_numbers = numbers;
-      details.ticket_count = numbers.length;
-    } else if (passengers.length) {
-      details.ticket_count = passengers.length;
-      delete details.ticket_numbers;
     } else {
       delete details.ticket_numbers;
-      details.ticket_count = 0;
     }
+    delete details.ticket_count;
     return { ...item, details };
   });
   const travelers = (extract.travelers || []).filter((person) => keep(person));

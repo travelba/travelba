@@ -1,7 +1,9 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
+import { itemSellingAmount } from "./bookings";
 import { planTicketOnExistingCard, TICKET_DUPLICATE_MESSAGE } from "./flight-ticket";
-import { findFlightCard, findFlightPnrConflict, mergeFlightPassengers } from "./item-match";
+import { findFlightCard, findFlightPnrConflict, markImportedSellingTotal, mergeExtractItems, mergeFlightPassengers } from "./item-match";
+import { sumFlightTicketCounts } from "./email-flight-deposit";
 
 const outbound = {
   kind: "flight",
@@ -105,6 +107,64 @@ describe("même vol, autre PNR", () => {
     assert.equal(person?.first_name, "Lea Nessim");
     assert.equal(person?.ticket_number, "0572123456789");
     assert.equal(person?.seat, "12A");
+  });
+
+  it("six e-billets sur une carte à 2 506,30 € gardent la vente à 2 506,30 €", () => {
+    const existing = {
+      kind: "flight",
+      confirmation_ref: "LY9K2A",
+      start_at: "2026-10-19T10:00:00",
+      title: "Paris → Tel Aviv",
+      amount: 2506.3,
+      details: {
+        flight_number: "LY 324",
+        pnr: "LY9K2A",
+        from: "CDG",
+        to: "TLV",
+        passengers: [{ first_name: "Lea", last_name: "Martin" }],
+      },
+    };
+    const tickets = Array.from({ length: 6 }, (_, index) => ({
+      kind: "flight",
+      confirmation_ref: "LY9K2A",
+      start_at: "2026-10-19T10:00:00",
+      title: "Paris → Tel Aviv",
+      details: {
+        flight_number: "LY 324",
+        pnr: "LY9K2A",
+        passengers: [
+          {
+            first_name: ["Lea", "Noa", "Ines", "Adam", "Jules", "Emma"][index],
+            last_name: "Martin",
+            ticket_number: `114381245679${index}`,
+          },
+        ],
+      },
+    }));
+    const merged = mergeExtractItems(tickets);
+    assert.equal(merged.length, 1);
+    assert.equal((merged[0]?.details as { ticket_count?: number }).ticket_count, undefined);
+    const plan = planTicketOnExistingCard(existing, merged[0]!);
+    assert.equal(plan.details.ticket_count, undefined);
+    const details = { ...plan.details };
+    markImportedSellingTotal("flight", details, existing.amount);
+    assert.equal(details.amount_is_total, true);
+    assert.equal(
+      itemSellingAmount({ kind: "flight", amount: existing.amount, details }),
+      2506.3
+    );
+    assert.notEqual(itemSellingAmount({ kind: "flight", amount: existing.amount, details }), 15037.8);
+
+    const summed = sumFlightTicketCounts(
+      { items: tickets },
+      [existing],
+      "mail-billets"
+    );
+    const card = summed.items?.[0];
+    assert.equal((card?.details as { ticket_count?: number } | undefined)?.ticket_count, undefined);
+    const kept = { ...((card?.details || {}) as Record<string, unknown>) };
+    markImportedSellingTotal("flight", kept, existing.amount);
+    assert.equal(itemSellingAmount({ kind: "flight", amount: 2506.3, details: kept }), 2506.3);
   });
 
   it("fusionne le prénom court sans raccourcir le nom complet", () => {

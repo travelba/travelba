@@ -3,7 +3,7 @@ import { productionOnlySecret } from "./preview-secrets";
 import { bookingTotalFromItems } from "./bookings";
 import { sortItemsByOrder } from "./carnet";
 import { redactIngestValue } from "./ingest-redact";
-import { collapseSharedTicketPrice, mergeExtractItems } from "./item-match";
+import { collapseSharedTicketPrice, mergeExtractItems, stripExtractedTicketCount } from "./item-match";
 import { parseMoney } from "./money";
 import { shownClientNote } from "./public-booking";
 import { stayCurrency } from "./stay-currency";
@@ -584,7 +584,7 @@ export function sanitizeExtractedPrices(extract: BookingExtract): BookingExtract
       )
     )
   );
-  const merged = collapseSharedTicketPrice(mergeExtractItems(items));
+  const merged = collapseSharedTicketPrice(mergeExtractItems(items)).map(stripExtractedTicketCount);
   const priced: BookingExtract = {
     ...extract,
     items: merged,

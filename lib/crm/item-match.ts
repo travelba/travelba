@@ -1,7 +1,7 @@
 import { catalogNameAgrees } from "@/lib/crm/hotel-gallery";
 import { snapshotReview } from "@/lib/crm/review-doubt";
 import { namesReferToSamePerson } from "@/lib/crm/person-match";
-import { countRealTickets, passengerIsFareMention, passengerIsTariffNoise, realTicketList } from "@/lib/crm/ticket-party";
+import { passengerIsFareMention, passengerIsTariffNoise, realTicketList } from "@/lib/crm/ticket-party";
 import type { BookingItemKind } from "@/lib/crm/types";
 
 export type MatchableItem = {
@@ -788,6 +788,46 @@ export function itemTicketCount(item: {
   return statedTicketCount(item) ?? 1;
 }
 
+/**
+ * Import et fusion : on n’invente pas le nombre de billets.
+ * Celui déjà saisi à la main sur la carte reste. Un extract n’en pose pas.
+ */
+export function preserveManualTicketCount(
+  details: Record<string, unknown>,
+  existing?: Record<string, unknown> | null
+) {
+  const kept = existing?.ticket_count;
+  if (kept == null || kept === "") delete details.ticket_count;
+  else details.ticket_count = kept;
+  return details;
+}
+
+/** Prix d’import ou de fusion : total du groupe, sauf saisie manuelle unitaire × billets. */
+export function markImportedSellingTotal(
+  kind: string | null | undefined,
+  details: Record<string, unknown>,
+  amount: number | null | undefined
+) {
+  if (kind !== "flight" && kind !== "rail") return details;
+  const n = amount == null ? null : Number(amount);
+  if (n == null || !Number.isFinite(n) || n <= 0) return details;
+  const manualUnit =
+    kind === "flight" && statedTicketCount({ kind, details }) != null && details.amount_is_total !== true;
+  if (!manualUnit) details.amount_is_total = true;
+  return details;
+}
+
+/** L’extract ne porte pas de nombre de billets : l’agence le saisit si elle veut un unitaire. */
+export function stripExtractedTicketCount<T extends { kind?: string | null; details?: Record<string, unknown> | null }>(
+  item: T
+): T {
+  if ((item.kind || "") !== "flight" && (item.kind || "") !== "rail") return item;
+  if (!item.details || !("ticket_count" in item.details)) return item;
+  const details = { ...item.details };
+  delete details.ticket_count;
+  return { ...item, details };
+}
+
 function mergeDetails(
   target: Record<string, unknown> | null | undefined,
   incoming: Record<string, unknown> | null | undefined
@@ -1183,9 +1223,8 @@ export function mergeExtractItems<T extends MatchableItem>(items: T[]): T[] {
     } else {
       hit.confirmation_ref = fillEmpty(hit.confirmation_ref, item.confirmation_ref);
     }
-    const currentCount = itemTicketCount(hit);
-    const incomingCount = itemTicketCount(item);
     const sourceFiles = (hit.kind || "") === "flight" ? unionSourceFiles(hit.details, item.details) : [];
+    const keptTicketCount = hit.details?.ticket_count;
     hit.details = mergeDetails(hit.details, item.details);
     if ((hit.kind || "") === "flight" && hit.details) {
       const tax = hit.details.tax_currency || item.details?.tax_currency;
@@ -1203,18 +1242,12 @@ export function mergeExtractItems<T extends MatchableItem>(items: T[]): T[] {
         ...(passengers.length
           ? {
               passengers,
-              ...(rail
-                ? {}
-                : {
-                    ...(numbers.length ? { ticket_numbers: numbers } : {}),
-                    ticket_count: numbers.length || countRealTickets(passengers) || passengers.length,
-                  }),
+              ...(rail ? {} : numbers.length ? { ticket_numbers: numbers } : {}),
             }
-          : rail
-            ? {}
-            : { ticket_count: currentCount + incomingCount }),
+          : {}),
         ...(sourceFiles.length ? { source_files: sourceFiles } : {}),
       };
+      preserveManualTicketCount(hit.details, { ticket_count: keptTicketCount });
     }
   }
   return flagMissingHotelCards(items, dropUndatedFlightDuplicates(out));

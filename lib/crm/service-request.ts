@@ -178,7 +178,6 @@ export function fulfilledTrainCard(input: {
       tarif: input.tarif,
       train_request_id: input.requestId,
       amount_is_total: true,
-      ticket_count: input.voyageurs || 1,
       price_mode: "avec",
     },
   };
