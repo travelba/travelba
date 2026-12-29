@@ -124,7 +124,7 @@ test("Gaelle voit son reste et son séjour, pas le virement ni les autres droits
   assert.ok(html.includes(formatMoney(7600, "EUR")));
   assert.equal(html.includes("Votre droit de dépense"), false);
   assert.match(html, /Avoriaz/);
-  assert.match(html, /Compte de rattachement/);
+  assert.match(html, /TB-G/);
   assert.equal(html.includes("Raphael"), false);
   assert.equal(html.includes("Louis"), false);
   assert.equal(html.includes(formatMoney(50000, "EUR")), false);
@@ -235,7 +235,7 @@ test("Raphael voit l’encours société, les trois droits et le compte de chaqu
   assert.match(html, /Droits de dépense/);
   assert.match(html, /Gaelle Zerbib/);
   assert.match(html, /Louis Martin/);
-  assert.match(html, /Autres mouvements/);
+  assert.match(html, /Paiements globaux/);
   assert.match(html, /Virement cabinet/);
   assert.equal(html.includes("Votre droit de dépense"), false);
 });

@@ -289,13 +289,13 @@ export function shapeClientLedger(input: {
   const movements = shown.map((row) => {
     const credit = row.direction === "credit";
     const booking = row.booking_id ? bookingById.get(row.booking_id) : undefined;
-    const visibleBooking = booking?.visible_to_client ? booking : undefined;
+    // Référence, destination et dates restent sur le relevé, même si le dossier est encore masqué.
     const tripDates =
-      visibleBooking && (visibleBooking.start_date || visibleBooking.end_date)
-        ? formatDateRangeShort(visibleBooking.start_date, visibleBooking.end_date)
+      booking && (booking.start_date || booking.end_date)
+        ? formatDateRangeShort(booking.start_date, booking.end_date)
         : null;
-    const place = ledgerPlace(visibleBooking);
-    const reference = visibleBooking?.reference || null;
+    const place = ledgerPlace(booking);
+    const reference = booking?.reference || null;
     const pending = isPendingSepaRow(row);
     const refused = !pending && row.status === "void" && Boolean(sepaFailureFromLabel(row.label));
     const rawTitle = pending
@@ -333,7 +333,10 @@ export function shapeClientLedger(input: {
       reference,
       carnetHref: carnet.href,
       carnetLabel: carnet.label,
-      companyLabel: transactionCompanyLabel(input.billingCompanyCount || 0, companyName),
+      companyLabel: transactionCompanyLabel(
+        Math.max(input.billingCompanyCount || 0, companyLabels.size),
+        companyName
+      ),
       tripPurposeLabel: booking ? tripPurposeLabel(booking.trip_purpose) : null,
       bookingId: row.booking_id,
       amountValue: Number(row.amount),
@@ -786,6 +789,28 @@ async function loadSharedCompanyOverlay(
     ]);
     const lines = (txs || []) as CrmTransaction[];
     const bookings = (bookingRows || []) as (ClientLedgerBooking & { company_id?: string | null })[];
+    const known = new Set(bookings.map((booking) => booking.id));
+    const missingIds = [
+      ...new Set(
+        lines
+          .map((row) => row.booking_id)
+          .filter((id): id is string => typeof id === "string" && id.length > 0 && !known.has(id))
+      ),
+    ];
+    if (missingIds.length) {
+      const extra = await admin
+        .from("crm_bookings")
+        .select(
+          "id, title, destination, reference, start_date, end_date, visible_to_client, payer_kind, trip_purpose, customer_id, billing_company_id, company_id, status, total_amount, agency_commission, fee_mode, client_settles_stay, archived_at"
+        )
+        .in("id", missingIds);
+      for (const row of (extra.data || []) as (ClientLedgerBooking & { company_id?: string | null })[]) {
+        if (!known.has(row.id)) {
+          known.add(row.id);
+          bookings.push(row);
+        }
+      }
+    }
     const split = splitViewerRows({
       viewerId,
       companyId: active.company_id,

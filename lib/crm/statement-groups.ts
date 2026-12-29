@@ -116,6 +116,19 @@ function datesOf(booking: StatementBookingMeta | undefined) {
   return formatDateRangeShort(booking.startDate, booking.endDate);
 }
 
+function referenceFromRows(rows: LedgerMovementRow[]) {
+  for (const row of rows) {
+    const match = `${row.reference || ""} ${row.title}`.match(/TB-\d{4}-\d{3,}/);
+    if (match) return match[0];
+  }
+  return "";
+}
+
+function datesFromRows(rows: LedgerMovementRow[]) {
+  const when = rows.find((row) => row.whenWhere)?.whenWhere || "";
+  return when.split("·")[0]?.trim() || "";
+}
+
 function compareDossiers(left: StatementDossierGroup, right: StatementDossierGroup) {
   const leftDate = left.startDate || "";
   const rightDate = right.startDate || "";
@@ -167,9 +180,9 @@ export function groupLedgerByDossier(
         : [...new Set(rows.flatMap((row) => row.travelerNames || []).filter(Boolean))];
     return {
       bookingId,
-      reference: booking?.reference || rows.find((row) => row.reference)?.reference || "",
+      reference: booking?.reference || rows.find((row) => row.reference)?.reference || referenceFromRows(rows),
       destination: destinationOf(booking, rows),
-      dates: datesOf(booking),
+      dates: datesOf(booking) || datesFromRows(rows),
       travelers,
       statusLabel: booking?.statusLabel || "",
       holder: booking?.holder || null,
