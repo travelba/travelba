@@ -2,9 +2,11 @@ import { NextResponse } from "next/server";
 import { jsonError, requireStaff } from "@/lib/crm/auth";
 import { isUuid } from "@/lib/crm/ids";
 import {
+  generateGroupedComplement,
   generateGroupedInvoice,
   groupedPublicPreview,
   loadGroupedDesk,
+  previewGroupedComplement,
   previewGroupedInvoice,
   pushGroupedInvoiceToMb3m,
   removeGroupedInvoice,
@@ -50,6 +52,7 @@ export async function POST(request: Request, ctx: Ctx) {
     dossier_ids?: string[];
     facture_id?: string;
     confirmer_lignes?: boolean;
+    lignes?: { key?: string; libelle?: string }[];
   } | null;
   const action = (body?.action || "").trim();
   const actor = { staffId: auth.staff.id, name: auth.staff.full_name || "Agence" };
@@ -95,6 +98,39 @@ export async function POST(request: Request, ctx: Ctx) {
         : await restoreGroupedInvoice(auth.supabase, id, factureId, actor);
     if (!result.ok) return jsonError(result.error, result.status);
     return NextResponse.json({ ok: true, numero: result.data.number, envoye: false });
+  }
+  if (action === "complement" || action === "apercu_complement") {
+    const factureId = (body?.facture_id || "").trim();
+    if (action === "apercu_complement") {
+      const preview = await previewGroupedComplement(auth.supabase, id, factureId, body?.lignes);
+      if (!preview.ok) return jsonError(preview.error, preview.status);
+      return NextResponse.json({
+        ...groupedPublicPreview(preview.data.document),
+        origine: preview.data.originNumber,
+        lignes: preview.data.deltas.map((line) => ({
+          key: line.key,
+          dossier: line.reference,
+          libelle: line.label,
+          montant: line.amount,
+        })),
+      });
+    }
+    const created = await generateGroupedComplement(auth.supabase, id, factureId, actor, body?.lignes);
+    if (!created.ok) return jsonError(created.error, created.status);
+    return NextResponse.json({
+      ok: true,
+      envoye: false,
+      pro_forma: true,
+      id: created.data.id,
+      numero: created.data.number,
+      numero_mb3m: created.data.numeroMb3m,
+      erreur_mb3m: created.data.erreurMb3m,
+      avertissement_mb3m: created.data.avertissementMb3m,
+      fichier: created.data.fichier,
+      total: created.data.document.totalLabel,
+      paye: created.data.document.paidLabel,
+      reste: created.data.document.balanceLabel,
+    });
   }
   const ids = Array.isArray(body?.dossier_ids) ? body.dossier_ids.map((value) => String(value)) : [];
   if (action === "apercu") {

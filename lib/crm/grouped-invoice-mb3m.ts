@@ -652,11 +652,16 @@ export async function emitGroupedMb3mPiece(
     previous: { pieceNumber: string | null; folderId: string | null; customerUid: string | null };
     /** Vrai seulement après confirmation des lignes qui ne partent pas. */
     acceptDropped?: boolean;
+    /** Complément : une nouvelle pièce, sans remplacer l’origine, sans relettrer les règlements. */
+    complement?: boolean;
   },
   deps: GroupedMb3mDeps
 ): Promise<GroupedMb3mPush> {
   if (!mb3mConfigured()) throw new Mb3mError("L’accès MB3M n’est pas configuré.", 0);
-  if (input.contexts.length < 2) throw new Mb3mError("Une facture groupée réunit au moins deux dossiers.", 0);
+  if (!input.complement && input.contexts.length < 2) {
+    throw new Mb3mError("Une facture groupée réunit au moins deux dossiers.", 0);
+  }
+  if (input.complement && input.contexts.length < 1) throw new Mb3mError("Aucun dossier à facturer.", 0);
   const head = input.contexts[0];
   if (!head) throw new Mb3mError("Aucun dossier à facturer.", 0);
   const payerKey = contextPayerKey(head);
@@ -788,14 +793,16 @@ export async function emitGroupedMb3mPiece(
   const held = built.warnings.filter(Boolean).join(" ");
   const skipped = built.skipped.length ? `Dossiers sans ligne envoyée : ${built.skipped.join(", ")}.` : "";
   const amount = pieceAmount(built.lines);
-  const payments = await settleGroupedPayments(deps, {
-    contexts: input.contexts,
-    folderId,
-    customerUid,
-    invoiceNumber: invoice.number,
-    invoiceAmount: amount,
-    balance: amount,
-  });
+  const payments = input.complement
+    ? null
+    : await settleGroupedPayments(deps, {
+        contexts: input.contexts,
+        folderId,
+        customerUid,
+        invoiceNumber: invoice.number,
+        invoiceAmount: amount,
+        balance: amount,
+      });
   console.info(`[mb3m] facture groupée ${input.number} pro forma ${invoice.number}`);
   return {
     number: invoice.number,

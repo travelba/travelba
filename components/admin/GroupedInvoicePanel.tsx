@@ -52,6 +52,9 @@ type Facture = {
 
 type Preview = {
   payeur: string;
+  complement_de?: string | null;
+  origine?: string;
+  lignes?: { key: string; dossier: string; libelle: string; montant: number }[];
   sections: {
     reference: string;
     destination: string;
@@ -109,6 +112,8 @@ export function GroupedInvoicePanel({
   const [checked, setChecked] = useState<string[]>([]);
   const [factureId, setFactureId] = useState("");
   const [preview, setPreview] = useState<Preview | null>(null);
+  const [complementId, setComplementId] = useState("");
+  const [labelEdits, setLabelEdits] = useState<Record<string, string>>({});
   const [confirm, setConfirm] = useState<null | { action: "generer" | "retirer" | "mb3m"; factureId: string; number: string }>(
     null
   );
@@ -171,7 +176,7 @@ export function GroupedInvoicePanel({
   }
 
   async function run(
-    action: "apercu" | "generer" | "retirer" | "restaurer" | "mb3m",
+    action: "apercu" | "generer" | "retirer" | "restaurer" | "mb3m" | "complement" | "apercu_complement",
     extra?: { facture_id?: string; dossier_ids?: string[]; confirmer_lignes?: boolean }
   ) {
     setBusy(action);
@@ -186,6 +191,10 @@ export function GroupedInvoicePanel({
           dossier_ids: extra?.dossier_ids || checked,
           facture_id: extra?.facture_id || factureId || undefined,
           confirmer_lignes: extra?.confirmer_lignes === true ? true : undefined,
+          lignes:
+            action === "complement" || action === "apercu_complement"
+              ? Object.entries(labelEdits).map(([key, libelle]) => ({ key, libelle }))
+              : undefined,
         }),
       });
       const json = (await res.json().catch(() => null)) as
@@ -214,8 +223,14 @@ export function GroupedInvoicePanel({
         setError(json?.error || "La facture groupée n’a pas abouti.");
         return;
       }
-      if (action === "apercu") {
-        setPreview(json as Preview);
+      if (action === "apercu" || action === "apercu_complement") {
+        const next = json as Preview;
+        setPreview(next);
+        if (action === "apercu_complement") {
+          const edits: Record<string, string> = {};
+          for (const line of next.lignes || []) edits[line.key] = line.libelle;
+          setLabelEdits(edits);
+        }
         return;
       }
       setPreview(null);
@@ -229,6 +244,8 @@ export function GroupedInvoicePanel({
             ? `Pro forma ${json?.numero || ""} restaurée. Elle reste masquée au client.`
             : action === "mb3m"
               ? `Pro forma ${json?.numero || ""} : pièce MB3M${json?.numero_mb3m ? ` n° ${json.numero_mb3m}` : ""}. Le PDF n’a pas été refait.${hint}`
+              : action === "complement"
+              ? `Facture complémentaire ${json?.numero || ""} enregistrée sur les dossiers, masquée.${mb3m}${hint} Rien n’a été envoyé.`
               : `Pro forma ${json?.numero || ""} enregistrée sur les dossiers, masquée.${mb3m}${hint} Rien n’a été envoyé.`
       );
       await load();
@@ -433,6 +450,35 @@ export function GroupedInvoicePanel({
             {preview ? (
               <div className="mt-4 rounded-2xl bg-[#faf9f6] p-4 text-sm text-[var(--admin-navy)]">
                 <p className="font-semibold">Facturé à {preview.payeur}</p>
+                {preview.complement_de ? <p className="mt-1 text-sm">{preview.complement_de}</p> : null}
+                {preview.lignes?.length ? (
+                  <ul className="mt-3 space-y-2">
+                    {preview.lignes.map((line) => (
+                      <li key={line.key} className="flex flex-wrap items-center gap-2">
+                        <span className="text-xs text-muted">{line.dossier}</span>
+                        <input
+                          className="min-w-[12rem] flex-1 rounded-full border border-[var(--border)] px-3 py-1 text-sm"
+                          value={labelEdits[line.key] ?? line.libelle}
+                          onChange={(event) =>
+                            setLabelEdits((current) => ({ ...current, [line.key]: event.target.value }))
+                          }
+                          aria-label={`Intitulé ${line.dossier}`}
+                        />
+                        <span>{euros(line.montant)}</span>
+                      </li>
+                    ))}
+                  </ul>
+                ) : null}
+                {complementId ? (
+                  <button
+                    type="button"
+                    disabled={Boolean(busy)}
+                    onClick={() => void run("complement", { facture_id: complementId })}
+                    className="mt-3 rounded-full bg-[var(--admin-navy)] px-4 py-2 text-sm font-semibold text-white disabled:opacity-40"
+                  >
+                    Générer la facture complémentaire
+                  </button>
+                ) : null}
                 <ul className="mt-3 space-y-3">
                   {preview.sections.map((section) => (
                     <li key={section.reference}>
@@ -529,6 +575,20 @@ export function GroupedInvoicePanel({
                           <>
                             <button type="button" className="text-xs font-semibold underline" onClick={() => reuse(row)}>
                               Mettre à jour
+                            </button>
+                            <button
+                              type="button"
+                              className="text-xs font-semibold underline"
+                              disabled={Boolean(busy)}
+                              onClick={() => {
+                                setComplementId(row.id);
+                                setFactureId("");
+                                setPreview(null);
+                                setLabelEdits({});
+                                void run("apercu_complement", { facture_id: row.id });
+                              }}
+                            >
+                              Facture complémentaire
                             </button>
                             <button type="button" className="text-xs font-semibold underline" onClick={() => askLinked("retirer", row)}>
                               Retirer

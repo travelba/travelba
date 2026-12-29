@@ -3845,18 +3845,23 @@ export const MCP_TOOLS: ToolDef[] = [
     write: true,
     selfJournal: true,
     description:
-      "Prépare une facture pro forma groupée pour plusieurs dossiers d’un même payeur, et une seule pièce pro forma MB3M à son nom. client_id, dossiers (identifiants ou références TB-…). Une section par dossier : référence, destination, dates, voyageurs, lignes de vente, chaque remise commerciale en négatif à son libellé, sous-total, paiements déjà reçus. Total général, total payé, reste à payer. Le total payé compte aussi les crédits du portefeuille du payeur (sans dossier, par exemple un prélèvement SEPA), dans la limite du reste. Un dossier en commission garde sa ligne déjà au livre, sans pourcentage. Le PDF est déposé sur chaque dossier, masqué au client. confirmer true crée aussi la pièce MB3M (AddPieces), sans l’imprimer, puis envoie les règlements reçus de tous les dossiers et du portefeuille (SavePayment, WriteMatching) sur cette seule pièce. Un crédit déjà enregistré n’est pas renvoyé. Le lettrage ne dépasse pas le solde. Un échec de règlement laisse la facture et remonte un avertissement. facture_id met à jour cette facture et remplace la pro forma MB3M si elle n’est pas imprimée et si elle n’a pas de règlement lettré. Une pièce imprimée n’est pas remplacée ; les règlements reçus sont tout de même lettrés. Un règlement lettré, ou une lecture du lettrage impossible, bloque le remplacement : la pièce n’est ni annulée ni réécrite, statut bloque_lettrage ou avertissement, sans erreur. Si le solde est lisible, les règlements encore ouverts sont lettrés dessus. action mb3m, avec facture_id ou numero FG-AAAA-NNNN, pousse une facture déjà générée vers MB3M sans refaire le PDF, règlements compris. action retirer retire les justificatifs sans effacer le fichier ; restaurer les remet, toujours masqués. Sans confirmer, aperçu seulement : MB3M n’est pas appelé en écriture. Si des lignes ne partent pas, elles sont listées (dossier, libellé, montant, raison) et la pièce n’est pas créée tant que accepter_lignes n’est pas vrai. Un écart de total inexpliqué bloque l’envoi. Aucun e-mail, aucun WhatsApp, aucun avoir.",
+      "Prépare une facture pro forma groupée pour plusieurs dossiers d’un même payeur, et une seule pièce pro forma MB3M à son nom. client_id, dossiers (identifiants ou références TB-…). Une section par dossier : référence, destination, dates, voyageurs, lignes de vente, chaque remise commerciale en négatif à son libellé, sous-total, paiements déjà reçus. Total général, total payé, reste à payer. Le total payé compte aussi les crédits du portefeuille du payeur (sans dossier, par exemple un prélèvement SEPA), dans la limite du reste. Un dossier en commission garde sa ligne déjà au livre, sans pourcentage. Le PDF est déposé sur chaque dossier, masqué au client. confirmer true crée aussi la pièce MB3M (AddPieces), sans l’imprimer, puis envoie les règlements reçus de tous les dossiers et du portefeuille (SavePayment, WriteMatching) sur cette seule pièce. Un crédit déjà enregistré n’est pas renvoyé. Le lettrage ne dépasse pas le solde. Un échec de règlement laisse la facture et remonte un avertissement. facture_id met à jour cette facture et remplace la pro forma MB3M si elle n’est pas imprimée et si elle n’a pas de règlement lettré. Une pièce imprimée n’est pas remplacée ; les règlements reçus sont tout de même lettrés. Un règlement lettré, ou une lecture du lettrage impossible, bloque le remplacement : la pièce n’est ni annulée ni réécrite, statut bloque_lettrage ou avertissement, sans erreur. Si le solde est lisible, les règlements encore ouverts sont lettrés dessus. action mb3m, avec facture_id ou numero FG-AAAA-NNNN, pousse une facture déjà générée vers MB3M sans refaire le PDF, règlements compris. action complement, avec facture_id de la facture d’origine, ne reprend que les lignes ajoutées ou augmentées, sans redéduire les paiements déjà imputés, nouveau numéro FG, référence « Complément de FG-… », nouvelle pièce MB3M sans remplacer l’origine. lignes corrige les intitulés. action retirer retire les justificatifs sans effacer le fichier ; restaurer les remet, toujours masqués. Sans confirmer, aperçu seulement : MB3M n’est pas appelé en écriture. Si des lignes ne partent pas, elles sont listées (dossier, libellé, montant, raison) et la pièce n’est pas créée tant que accepter_lignes n’est pas vrai. Un écart de total inexpliqué bloque l’envoi. Aucun e-mail, aucun WhatsApp, aucun avoir.",
     input: {
       client_id: z.string().trim().max(80).describe("Identifiant de la fiche"),
       dossiers: z.array(z.string().trim().max(80)).max(30).optional().describe("Identifiants ou références TB-…, au moins deux"),
       facture_id: z.string().trim().max(80).optional().describe("Facture groupée à mettre à jour, pousser vers MB3M, retirer ou restaurer"),
       numero: z.string().trim().max(40).optional().describe("Numéro FG-AAAA-NNNN, pour créer la pièce MB3M sans refaire le PDF"),
-      action: z.enum(["generer", "retirer", "restaurer", "mb3m"]).optional().describe("generer par défaut. mb3m ne refait pas le PDF"),
+      action: z.enum(["generer", "retirer", "restaurer", "mb3m", "complement"]).optional().describe("generer par défaut. mb3m ne refait pas le PDF. complement prépare la facture complémentaire"),
       confirmer: confirmOpt,
       accepter_lignes: z
         .boolean()
         .optional()
         .describe("Vrai : envoie la pièce même si des lignes CRM sont listées comme non envoyées. Un écart inexpliqué reste bloqué."),
+      lignes: z
+        .array(z.object({ key: z.string().trim().max(120), libelle: z.string().trim().max(200) }))
+        .max(40)
+        .optional()
+        .describe("Intitulés corrigés du complément, clé de l’aperçu"),
     },
     run: (args: ToolArgs) =>
       factureGroupee({
@@ -3867,6 +3872,13 @@ export const MCP_TOOLS: ToolDef[] = [
         action: typeof args.action === "string" ? args.action : undefined,
         confirmer: args.confirmer === true,
         accepter_lignes: args.accepter_lignes === true,
+        lignes: Array.isArray(args.lignes)
+          ? args.lignes.flatMap((row) => {
+              if (!row || typeof row !== "object") return [];
+              const item = row as { key?: unknown; libelle?: unknown };
+              return [{ key: typeof item.key === "string" ? item.key : "", libelle: typeof item.libelle === "string" ? item.libelle : "" }];
+            })
+          : undefined,
       }),
   },
   {
@@ -3880,12 +3892,17 @@ export const MCP_TOOLS: ToolDef[] = [
       dossiers: z.array(z.string().trim().max(80)).max(30).optional().describe("Identifiants ou références TB-…, au moins deux"),
       facture_id: z.string().trim().max(80).optional().describe("Facture société à mettre à jour, pousser vers MB3M, retirer ou restaurer"),
       numero: z.string().trim().max(40).optional().describe("Numéro FG-AAAA-NNNN, pour créer la pièce MB3M sans refaire le PDF"),
-      action: z.enum(["generer", "retirer", "restaurer", "mb3m"]).optional().describe("generer par défaut. mb3m ne refait pas le PDF"),
+      action: z.enum(["generer", "retirer", "restaurer", "mb3m", "complement"]).optional().describe("generer par défaut. mb3m ne refait pas le PDF. complement prépare la facture complémentaire"),
       confirmer: confirmOpt,
       accepter_lignes: z
         .boolean()
         .optional()
         .describe("Vrai : envoie la pièce même si des lignes CRM sont listées comme non envoyées. Un écart inexpliqué reste bloqué."),
+      lignes: z
+        .array(z.object({ key: z.string().trim().max(120), libelle: z.string().trim().max(200) }))
+        .max(40)
+        .optional()
+        .describe("Intitulés corrigés du complément"),
     },
     run: (args: ToolArgs) =>
       factureSociete({
@@ -3896,6 +3913,13 @@ export const MCP_TOOLS: ToolDef[] = [
         action: typeof args.action === "string" ? args.action : undefined,
         confirmer: args.confirmer === true,
         accepter_lignes: args.accepter_lignes === true,
+        lignes: Array.isArray(args.lignes)
+          ? args.lignes.flatMap((row) => {
+              if (!row || typeof row !== "object") return [];
+              const item = row as { key?: unknown; libelle?: unknown };
+              return [{ key: typeof item.key === "string" ? item.key : "", libelle: typeof item.libelle === "string" ? item.libelle : "" }];
+            })
+          : undefined,
       }),
   },
   {
