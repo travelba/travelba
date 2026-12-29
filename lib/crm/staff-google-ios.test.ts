@@ -4,10 +4,18 @@ import test from "node:test";
 import { NextRequest } from "next/server";
 import { GET as appleAssociation } from "../../app/.well-known/apple-app-site-association/route";
 import { nativeStaffGoogleCallbackTarget } from "./native-portal";
+import {
+  STAFF_GOOGLE_CALLBACK_PATH,
+  isAuthCallbackPath,
+  isStaffGoogleCallbackPath,
+  staffGoogleDefaultNext,
+} from "./staff-google-callback";
 
 const TEAM = "X9FYJNAYD8";
 const IOS =
   "Mozilla/5.0 (iPhone; CPU iPhone OS 18_6 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Mobile/15E148 Capacitor TBA-iOS";
+const SAFARI =
+  "Mozilla/5.0 (iPhone; CPU iPhone OS 18_7 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/27.2 Mobile/15E148 Safari/604.1";
 
 const CLIENT_CLAIMS = [
   { "/": "/connexion", comment: "connexion" },
@@ -41,6 +49,18 @@ function restore(name: string, value: string | undefined) {
   else process.env[name] = value;
 }
 
+test("le retour Google agence est hors des chemins revendiqués par l’application", () => {
+  assert.equal(STAFF_GOOGLE_CALLBACK_PATH, "/admin/auth/callback");
+  assert.equal(isStaffGoogleCallbackPath("/admin/auth/callback"), true);
+  assert.equal(isStaffGoogleCallbackPath("/auth/callback"), false);
+  assert.equal(isAuthCallbackPath("/auth/callback"), true);
+  assert.equal(isAuthCallbackPath("/admin/auth/callback"), true);
+  assert.equal(isAuthCallbackPath("/admin/login"), false);
+  assert.equal(staffGoogleDefaultNext("/admin/auth/callback", null), "/admin");
+  assert.equal(staffGoogleDefaultNext("/auth/callback", "google"), "/admin");
+  assert.equal(staffGoogleDefaultNext("/auth/callback", null), "/mon-compte");
+});
+
 test("l’association Apple exclut le retour Google agence et garde les liens client", async () => {
   const saved = process.env.APPLE_TEAM_ID;
   try {
@@ -64,19 +84,33 @@ test("l’association Apple exclut le retour Google agence et garde les liens cl
     const excluded = components.findIndex((item) => item.exclude === true);
     const auth = components.findIndex((item) => item["/"] === "/auth/*");
     assert.equal(excluded >= 0 && excluded < auth, true);
+    assert.equal(
+      components.some((item) => item["/"].startsWith("/admin")),
+      false,
+    );
+    assert.equal(
+      components.some((item) => item["/"] === "/auth/callback" && item.exclude !== true),
+      false,
+    );
   } finally {
     restore("APPLE_TEAM_ID", saved);
   }
 });
 
-test("seul l’agent TBA-iOS sur staff=google est renvoyé vers le message application", () => {
+test("seul l’agent TBA-iOS sur le retour Google agence est renvoyé vers le message application", () => {
   assert.equal(nativeStaffGoogleCallbackTarget("google", IOS), "/connexion?error=application");
   assert.equal(nativeStaffGoogleCallbackTarget("google", "TBA-iOS"), "/connexion?error=application");
-  assert.equal(nativeStaffGoogleCallbackTarget("google", "Mozilla/5.0 (iPhone) Safari/605"), null);
+  assert.equal(nativeStaffGoogleCallbackTarget("google", SAFARI), null);
   assert.equal(nativeStaffGoogleCallbackTarget("google", null), null);
   assert.equal(nativeStaffGoogleCallbackTarget(null, IOS), null);
   assert.equal(nativeStaffGoogleCallbackTarget("email", IOS), null);
   assert.equal(nativeStaffGoogleCallbackTarget("Google", IOS), null);
+  assert.equal(
+    nativeStaffGoogleCallbackTarget(null, IOS, "/admin/auth/callback"),
+    "/connexion?error=application",
+  );
+  assert.equal(nativeStaffGoogleCallbackTarget(null, SAFARI, "/admin/auth/callback"), null);
+  assert.equal(nativeStaffGoogleCallbackTarget(null, IOS, "/auth/callback"), null);
 });
 
 test("le callback iOS redirige avant toute lecture de session", async () => {
@@ -98,6 +132,17 @@ test("le callback iOS redirige avant toute lecture de session", async () => {
     assert.equal(response.headers.get("location"), "https://travelba.fr/connexion?error=application");
     assert.equal(response.headers.get("set-cookie"), null);
     assert.deepEqual(calls, []);
+
+    const staff = await import("../../app/admin/auth/callback/route");
+    const dedicated = await staff.GET(
+      new Request("https://travelba.fr/admin/auth/callback?code=pkce&next=%2Fadmin&staff=google", {
+        headers: { "user-agent": IOS },
+      }),
+    );
+    assert.equal(dedicated.status, 307);
+    assert.equal(dedicated.headers.get("location"), "https://travelba.fr/connexion?error=application");
+    assert.equal(dedicated.headers.get("set-cookie"), null);
+    assert.deepEqual(calls, []);
   } finally {
     globalThis.fetch = original;
     restoreEnv();
@@ -116,14 +161,61 @@ test("le proxy iOS redirige avant updateSession", async () => {
     assert.equal(response.status, 307);
     assert.equal(response.headers.get("location"), "https://travelba.fr/connexion?error=application");
     assert.equal(response.headers.get("set-cookie"), null);
+
+    const dedicated = await proxy(
+      new NextRequest("https://travelba.fr/admin/auth/callback?code=pkce&staff=google&next=%2Fadmin", {
+        headers: { "user-agent": IOS, accept: "text/html" },
+      }),
+    );
+    assert.equal(dedicated.status, 307);
+    assert.equal(dedicated.headers.get("location"), "https://travelba.fr/connexion?error=application");
+    assert.equal(dedicated.headers.get("set-cookie"), null);
+  } finally {
+    restoreEnv();
+  }
+});
+
+test("Safari garde le code PKCE sur le retour Google dédié", async () => {
+  const restoreEnv = withoutSupabaseEnv();
+  try {
+    const proxy = (await import("../../proxy")).default;
+    // Pas de réécriture vers /auth/callback ni vers /admin/login : la requête atteint la session.
+    await assert.rejects(
+      () =>
+        proxy(
+          new NextRequest("https://travelba.fr/admin/auth/callback?code=pkce&staff=google&next=%2Fadmin", {
+            headers: { "user-agent": SAFARI, accept: "text/html" },
+          }),
+        ),
+      /Configuration Supabase manquante/,
+    );
+  } finally {
+    restoreEnv();
+  }
+});
+
+test("un code PKCE tombé sur le Site URL avec staff=google revient au callback agence", async () => {
+  const restoreEnv = withoutSupabaseEnv();
+  try {
+    const proxy = (await import("../../proxy")).default;
+    const response = await proxy(
+      new NextRequest("https://travelba.fr/?code=pkce&staff=google&next=%2Fadmin", {
+        headers: { "user-agent": SAFARI, accept: "text/html" },
+      }),
+    );
+    assert.equal(response.status, 307);
+    const location = new URL(response.headers.get("location") || "", "https://travelba.fr");
+    assert.equal(location.pathname, "/admin/auth/callback");
+    assert.equal(location.searchParams.get("code"), "pkce");
+    assert.equal(location.searchParams.get("staff"), "google");
   } finally {
     restoreEnv();
   }
 });
 
 test("le garde-fou est branché avant la session, dans le callback et le proxy", () => {
-  const callback = readFileSync(new URL("../../app/auth/callback/route.ts", import.meta.url), "utf8");
-  const callbackBody = callback.slice(callback.indexOf("export async function GET"));
+  const callback = readFileSync(new URL("./auth-callback.ts", import.meta.url), "utf8");
+  const callbackBody = callback.slice(callback.indexOf("export async function handleAuthCallback"));
   const callbackGuard = callbackBody.indexOf("nativeStaffGoogleCallbackTarget");
   const createClient = callbackBody.indexOf("createClient()");
   assert.equal(callbackGuard >= 0 && createClient > callbackGuard, true);
@@ -135,4 +227,15 @@ test("le garde-fou est branché avant la session, dans le callback et le proxy",
   const proxyGuard = routeBody.indexOf("nativeStaffGoogleCallbackTarget");
   const session = routeBody.indexOf("updateSession(request)");
   assert.equal(proxyGuard >= 0 && session > proxyGuard, true);
+  assert.equal(proxy.includes("isAuthCallbackPath(path)"), true);
+
+  const login = readFileSync(new URL("../../app/admin/login/page.tsx", import.meta.url), "utf8");
+  assert.equal(login.includes("STAFF_GOOGLE_CALLBACK_PATH"), true);
+  assert.equal(login.includes('"/auth/callback"'), false);
+
+  const middleware = readFileSync(new URL("../supabase/middleware.ts", import.meta.url), "utf8");
+  const adminBlock = middleware.slice(middleware.indexOf("if (isAdmin)"));
+  const publicCallback = adminBlock.indexOf("isStaffGoogleCallbackPath(pathname)");
+  const loginGate = adminBlock.indexOf("!user && !isAdminLogin");
+  assert.equal(publicCallback >= 0 && loginGate > publicCallback, true);
 });

@@ -36,6 +36,7 @@ export type RatehawkListedFact = {
   longitude?: number | null;
   countryCode?: string | null;
   city?: string | null;
+  kind?: string | null;
 };
 
 export type RatehawkAdapterQuery = {
@@ -371,6 +372,7 @@ async function catalogFacts(
       longitude: fact.longitude ?? prev?.longitude,
       countryCode: fact.countryCode || prev?.countryCode,
       stars: fact.stars ?? prev?.stars,
+      kind: fact.kind || prev?.kind,
     });
   }
   return merged;

@@ -8,6 +8,7 @@ import { BusyBar } from "@/components/crm/BusyBar";
 import { MYLER_PARTNER, MYLER_SHEET } from "@/lib/crm/myler-sheet";
 import { AGENCY_GOOGLE_DOMAIN } from "@/lib/crm/agency-access";
 import { loginErrorMessage } from "@/lib/crm/staff-login";
+import { STAFF_GOOGLE_CALLBACK_PATH } from "@/lib/crm/staff-google-callback";
 import { readVerifiedUser } from "@/lib/crm/verified-user";
 
 function partnerEntry(searchParams: { get(name: string): string | null }) {
@@ -41,7 +42,7 @@ function LoginForm() {
     const supabase = createClient();
     const next = searchParams.get("next");
     const target = next && next.startsWith("/admin") && !next.startsWith("/admin/login") ? next : "/admin";
-    const redirectTo = new URL("/auth/callback", window.location.origin);
+    const redirectTo = new URL(STAFF_GOOGLE_CALLBACK_PATH, window.location.origin);
     redirectTo.searchParams.set("next", target);
     redirectTo.searchParams.set("staff", "google");
     const { error: oauthError } = await supabase.auth.signInWithOAuth({

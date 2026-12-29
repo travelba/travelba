@@ -34,12 +34,16 @@ import {
   pliantCardLimits,
   pliantHolderId,
   pliantHolderName,
+  pliantGeneralLimitMismatchMessage,
+  pliantGeneralLimitsApplied,
+  pliantLimitFrequency,
   pliantLimitMismatchMessage,
   pliantLimitShouldReread,
   pliantLimitsApplied,
   pliantLimitUpdateBody,
   pliantTransactionPage,
   scrubPliantLog,
+  type PliantLimitFrequency,
   type PliantMoney,
 } from "./pliant-tx";
 
@@ -682,6 +686,26 @@ export async function readPliantCardFace(cardId: string) {
   }
 }
 
+/** Détail live d’une carte. Pas de numéro, pas d’écriture. */
+export async function readPliantCardRecord(cardId: string) {
+  if (!pliantConfigured()) throw new Error("Pliant n’est pas branché.");
+  const id = cardId.trim();
+  if (!id) throw new Error("Carte introuvable.");
+  return unwrapRecord(await pliantGet(`/cards/${encodeURIComponent(id)}`));
+}
+
+/** Parc de cartes et porteurs de l’organisation. Lecture seule. */
+export async function fetchPliantCardDirectory() {
+  if (!pliantConfigured()) throw new Error("Pliant n’est pas branché.");
+  const organizationId = (process.env.PLIANT_ORGANIZATION_ID || "").trim();
+  if (!organizationId) throw new Error("Pliant n’est pas branché.");
+  const [cards, holders] = await Promise.all([
+    fetchOrganizationDirectory(organizationId, "cards"),
+    fetchOrganizationDirectory(organizationId, "cardholders"),
+  ]);
+  return { cards, holders };
+}
+
 async function liveTransactionCount(cardId: string) {
   try {
     return pliantCardLimits(unwrapRecord(await pliantGet(`/cards/${encodeURIComponent(cardId)}`))).maxTransactionCount;
@@ -743,6 +767,69 @@ export async function setPliantCardLimit(
     console.error("[pliant] plafond", "relu", applied.limitCents, applied.transactionLimitCents);
     throw new Error(pliantLimitMismatchMessage(applied));
   }
+}
+
+/**
+ * Plafond d’une carte générale : la période déjà lue est renvoyée telle quelle.
+ * `TOTAL` n’est pas imposé. La carte est relue : montants et période doivent coller.
+ */
+export async function setPliantGeneralCardLimit(
+  cardId: string,
+  input: {
+    limit: PliantMoney;
+    transactionLimit: PliantMoney;
+    frequency: PliantLimitFrequency;
+    count: number | null;
+  }
+) {
+  const frequency = pliantLimitFrequency(input.frequency);
+  if (!frequency) throw new Error("Pliant n’a pas indiqué la période du plafond.");
+  const keptCount = input.count != null && input.count >= 1 ? input.count : await liveTransactionCount(cardId);
+  const payload = pliantLimitUpdateBody({
+    limit: input.limit,
+    transactionLimit: input.transactionLimit,
+    count: keptCount,
+    frequency,
+  });
+  const token = await accessToken();
+  const path = `/cards/limits/${encodeURIComponent(cardId)}`;
+  const res = await fetch(`${endpoints().api}${path}`, {
+    method: "PUT",
+    signal: AbortSignal.timeout(PLIANT_TIMEOUT_MS),
+    headers: {
+      authorization: `Bearer ${token}`,
+      "content-type": "application/json",
+      "Pliant-API-Version": "2.1.0",
+    },
+    body: JSON.stringify(payload),
+  });
+  if (!res.ok) {
+    console.error("[pliant] plafond", res.status);
+    throw new Error("Pliant n’a pas modifié le plafond.");
+  }
+  const expected = { limit: input.limit, transactionLimit: input.transactionLimit, frequency };
+  let card: unknown;
+  try {
+    card = unwrapRecord(await pliantGet(`/cards/${encodeURIComponent(cardId)}`));
+  } catch (err) {
+    rethrowTokenFailure(err);
+    throw new Error("Pliant n’a pas confirmé le nouveau plafond.");
+  }
+  let applied = pliantGeneralLimitsApplied(card, expected);
+  if (pliantLimitShouldReread(applied)) {
+    await new Promise((resolve) => setTimeout(resolve, 400));
+    try {
+      card = unwrapRecord(await pliantGet(`/cards/${encodeURIComponent(cardId)}`));
+      applied = pliantGeneralLimitsApplied(card, expected);
+    } catch (err) {
+      rethrowTokenFailure(err);
+    }
+  }
+  if (!applied.ok) {
+    console.error("[pliant] plafond", "relu", applied.limitCents, applied.transactionLimitCents, applied.frequency);
+    throw new Error(pliantGeneralLimitMismatchMessage(applied));
+  }
+  return card;
 }
 
 const TX_PAGE = 100;

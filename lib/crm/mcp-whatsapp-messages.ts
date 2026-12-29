@@ -11,6 +11,7 @@ import {
   schemaMissesColumn,
   type InboxMessage,
 } from "@/lib/crm/whatsapp-inbox";
+import { fillTicketMediaPaths } from "@/lib/crm/whatsapp-ticket-media";
 
 /** La file de la boîte tient dans les messages récents. Le fil ouvert, lui, se pagine en entier. */
 export const WHATSAPP_QUEUE_SCAN = 2000;
@@ -21,6 +22,8 @@ const PREVIEW = 180;
 const LIEN = "/admin/boite?onglet=whatsapp";
 
 const COLUMNS = [
+  "id, customer_id, booking_id, direction, body, status, template_key, created_at, phone, author_staff_id, media_path, transcript, payload",
+  "id, customer_id, booking_id, direction, body, status, template_key, created_at, phone, author_staff_id, media_path, payload",
   "id, customer_id, booking_id, direction, body, status, template_key, created_at, phone, author_staff_id, media_path, transcript",
   "id, customer_id, booking_id, direction, body, status, template_key, created_at, phone, author_staff_id, media_path",
   "id, customer_id, booking_id, direction, body, status, template_key, created_at",
@@ -55,6 +58,7 @@ type Raw = {
   phone?: string | null;
   author_staff_id?: string | null;
   media_path?: string | null;
+  payload?: unknown;
   transcript?: string | null;
 };
 
@@ -205,13 +209,19 @@ async function optionalRows(query: PromiseLike<QueryResult>) {
   return (result.data || []) as Record<string, unknown>[];
 }
 
-async function readMessages(load: (columns: string) => PromiseLike<QueryResult>) {
+async function readMessages(admin: Admin, load: (columns: string) => PromiseLike<QueryResult>) {
   let last: QueryError = null;
   for (const columns of COLUMNS) {
     const result = await load(columns);
-    if (!result.error) return (result.data || []) as Raw[];
+    if (!result.error) return fillTicketMediaPaths(admin, (result.data || []) as Raw[]);
     last = result.error;
-    const probe = columns.includes("transcript") ? "transcript" : columns.includes("phone") ? "phone" : "";
+    const probe = columns.includes("payload")
+      ? "payload"
+      : columns.includes("transcript")
+        ? "transcript"
+        : columns.includes("phone")
+          ? "phone"
+          : "";
     if (!probe || !schemaMissesColumn(result.error, probe)) break;
   }
   if (last?.message && /column|schema cache/i.test(last.message)) throw new McpReadError("Lecture impossible.");
@@ -305,7 +315,7 @@ function presentThread(thread: ReturnType<typeof withPending>[number]) {
 
 async function listThreads(admin: Admin, depuis: string | null, input: WhatsappReadInput) {
   const [raws, state] = await Promise.all([
-    readMessages((columns) => {
+    readMessages(admin, (columns) => {
       let query = admin.from("crm_whatsapp_messages").select(columns);
       if (depuis) query = query.gte("created_at", depuis);
       return query.order("created_at", { ascending: false }).limit(WHATSAPP_QUEUE_SCAN);
@@ -415,12 +425,12 @@ async function readThread(admin: Admin, input: WhatsappReadInput, depuis: string
   const target = await resolveTarget(admin, input);
   const window = mcpWindow(input);
   const [raws, stubs, state] = await Promise.all([
-    readMessages((columns) =>
+    readMessages(admin, (columns) =>
       scope(admin.from("crm_whatsapp_messages").select(columns) as unknown as Chain, target, depuis)
         .order("created_at", { ascending: true })
         .limit(window.from + window.limite + 1)
     ),
-    readMessages((columns) =>
+    readMessages(admin, (columns) =>
       scope(admin.from("crm_whatsapp_messages").select(columns) as unknown as Chain, target, null)
         .order("created_at", { ascending: false })
         .limit(WHATSAPP_QUEUE_SCAN)

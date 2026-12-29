@@ -47,7 +47,7 @@ export function hotelRooms(item: CrmBookingItem): {
     return raw.map((row) => {
       const rec = row && typeof row === "object" ? (row as Record<string, unknown>) : {};
       return {
-        room: String(rec.room || rec.type || "").trim(),
+        room: String(rec.room || rec.chambre || rec.room_type || rec.type_chambre || rec.categorie_chambre || rec.type || "").trim(),
         guests: String(rec.guests || "").trim(),
         confirmation_ref: String(rec.confirmation_ref || "").trim(),
         party_keys: Array.isArray(rec.party_keys)
@@ -56,7 +56,12 @@ export function hotelRooms(item: CrmBookingItem): {
       };
     });
   }
-  const room = detailStr(item, "room");
+  const room =
+    detailStr(item, "room") ||
+    detailStr(item, "chambre") ||
+    detailStr(item, "room_type") ||
+    detailStr(item, "type_chambre") ||
+    detailStr(item, "categorie_chambre");
   if (room) {
     return [
       {

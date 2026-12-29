@@ -84,9 +84,8 @@ test("la carte vol client dit la soute sous chaque voyageur, sans total en bas",
   assert.match(html, /Alex Martin/);
   assert.match(html, /30B/);
   assert.match(html, /Bagage soute inclus/);
-  assert.match(html, /Bagage soute non inclus/);
   assert.equal((html.match(/Bagage soute inclus/g) || []).length, 3);
-  assert.equal((html.match(/Bagage soute non inclus/g) || []).length, 1);
+  assert.doesNotMatch(html, /Bagage soute non inclus/);
   assert.match(html, /\+1/);
   assert.match(html, /Adam Martin/);
   assert.doesNotMatch(html, /valises en soute/);
@@ -113,6 +112,38 @@ test("la franchise du vol s’applique à chaque voyageur quand elle est commune
   assert.equal((html.match(/Bagage soute inclus/g) || []).length, 2);
   assert.doesNotMatch(html, /Bagage soute non inclus/);
   assert.doesNotMatch(html, /valise en soute/);
+});
+
+test("deux bagages cabine n’inventent pas une soute non incluse", () => {
+  const html = renderFlight({
+    airline: "KLM",
+    flight_number: "KL686",
+    from: "MEX",
+    to: "AMS",
+    city_from: "Mexico",
+    city_to: "Amsterdam",
+    baggage: "Par passager : 2 bagages cabine",
+    passengers: [{ first_name: "Alex", last_name: "Martin", seat: "12A", baggage: "2 bagages cabine" }],
+  });
+  assert.match(html, /Alex Martin/);
+  assert.doesNotMatch(html, /Bagage soute/);
+  assert.doesNotMatch(html, /non inclus/i);
+  assert.doesNotMatch(html, /Sans bagage/);
+  assert.doesNotMatch(html, /0 bagage/);
+});
+
+test("une preuve négative explicite autorise la mention soute non incluse", () => {
+  const html = renderFlight({
+    airline: "Transavia",
+    flight_number: "TO1001",
+    from: "ORY",
+    to: "TLV",
+    city_from: "Paris",
+    city_to: "Tel Aviv",
+    baggage: "0PC",
+    passengers: [{ first_name: "Alex", last_name: "Martin", seat: "12A" }],
+  });
+  assert.match(html, /Bagage soute non inclus/);
 });
 
 test("une carte vol sans bagage n’invente aucune franchise", () => {

@@ -27,6 +27,8 @@ import { normalizeHotelBreakfastDetails } from "@/lib/crm/hotel-breakfast";
 import { readMb3mActivityOverride, withMb3mActivity } from "@/lib/crm/mb3m-activity";
 import { parseMoney } from "@/lib/crm/money";
 import { applyExpensePricing } from "@/lib/crm/expense-pricing";
+import { expenseLooksUnconverted, EXPENSE_EUR_MANUAL_KEY, EXPENSE_EUR_SOURCE_KEY } from "@/lib/crm/expense-eur";
+import { settleExpenseWrite } from "@/lib/crm/expense-eur-db";
 import { awaitingExpenseDetails, validatedExpenseDetails } from "@/lib/crm/expense-validation";
 import { addStaffBookingCard } from "@/lib/crm/booking-item-write";
 import { persistBookingCardOrder } from "@/lib/crm/item-order";
@@ -148,6 +150,18 @@ async function insertBookingItem(
     if (!priced.ok) return { error: jsonError(priced.error) };
     amount = priced.pricing.amount;
     detailsForInsert = priced.details;
+    const settled = await settleExpenseWrite(supabase, bookingId, {
+      kind,
+      title,
+      amount,
+      start_at: typeof body.start_at === "string" ? body.start_at : null,
+      details: detailsForInsert,
+      confirmation_ref: typeof body.confirmation_ref === "string" ? body.confirmation_ref : null,
+      supplier: typeof body.supplier === "string" ? body.supplier : null,
+    });
+    if ("error" in settled) return { error: jsonError(settled.error) };
+    amount = settled.amount;
+    detailsForInsert = settled.details;
   }
   let titleForInsert = title;
   let supplier = body.supplier || null;
@@ -239,7 +253,7 @@ async function updateBookingItem(
   if (!itemId) return { error: jsonError("id requis") };
   const { data: current, error: currentError } = await supabase
     .from("crm_booking_items")
-    .select("kind, title, amount, details, lifecycle, supplier, confirmation_ref, start_at, end_at, visible_to_client")
+    .select("id, kind, title, amount, details, lifecycle, supplier, confirmation_ref, start_at, end_at, visible_to_client, include_in_ledger")
     .eq("id", itemId)
     .eq("booking_id", bookingId)
     .maybeSingle();
@@ -282,6 +296,33 @@ async function updateBookingItem(
   if (isLedgerExpenseKind(nextKind) && typeof body.validate === "boolean") {
     // Valider : la dépense automatique sort de « À valider » et compte côté client. false la remet à valider.
     const base = "details" in patch ? patch.details : current.details;
+    if (body.validate && body.confirm_duplicate !== true) {
+      const [{ data: siblings }, { data: costs }] = await Promise.all([
+        supabase.from("crm_booking_items").select("id, kind, title, supplier, amount, lifecycle, include_in_ledger, details").eq("booking_id", bookingId),
+        supabase.from("crm_trip_costs").select("source, source_id, booking_item_id").eq("booking_id", bookingId),
+      ]);
+      const { matchingTripCardsForPliantSpend, pliantExpenseDuplicatesSale } = await import("@/lib/crm/pliant-expense");
+      const cards = (siblings || []) as { id: string; kind: string | null; title: string | null; supplier: string | null; amount: number | null; lifecycle: string | null; include_in_ledger: boolean | null; details: unknown }[];
+      const links = ((costs || []) as { source?: string | null; source_id?: string | null; booking_item_id?: string | null }[]).map((cost) => ({
+        source: cost.source || "",
+        sourceId: cost.source_id || "",
+        bookingItemId: cost.booking_item_id || null,
+      }));
+      const currentExpense = {
+        id: itemId,
+        kind: nextKind,
+        title: typeof patch.title === "string" ? patch.title : current.title,
+        amount: "amount" in patch ? patch.amount : current.amount,
+        details: base,
+        lifecycle: current.lifecycle,
+      };
+      if (
+        pliantExpenseDuplicatesSale(currentExpense, cards, links) ||
+        matchingTripCardsForPliantSpend({ amount: Number(currentExpense.amount), supplier: currentExpense.title }, cards).length
+      ) {
+        return { error: jsonError("Doublon possible avec une carte déjà vendue. Confirmez s’il s’agit d’un extra distinct.", 409) };
+      }
+    }
     patch.details = body.validate ? validatedExpenseDetails(base) : awaitingExpenseDetails(base);
   }
   if (isLedgerExpenseKind(nextKind)) {
@@ -294,6 +335,33 @@ async function updateBookingItem(
     patch.include_in_ledger = true;
     patch.amount = priced.pricing.amount;
     patch.details = priced.details;
+    const previousAmount = parseMoney(current.amount);
+    const incoming = {
+      kind: nextKind,
+      title: typeof patch.title === "string" ? patch.title : current.title,
+      amount: priced.pricing.amount,
+      start_at: typeof patch.start_at === "string" ? patch.start_at : current.start_at,
+      details: priced.details,
+      confirmation_ref: current.confirmation_ref,
+      supplier: current.supplier,
+    };
+    if (expenseLooksUnconverted(incoming) || expenseLooksUnconverted({ amount: previousAmount, details: current.details })) {
+      const settled = await settleExpenseWrite(supabase, bookingId, incoming);
+      if ("error" in settled) return { error: jsonError(settled.error) };
+      patch.amount = settled.amount;
+      patch.details = settled.details;
+    } else if (
+      previousAmount != null &&
+      Math.round(previousAmount * 100) !== Math.round(priced.pricing.amount * 100) &&
+      ("amount" in body || body.quantity != null || body.unit_price != null)
+    ) {
+      patch.details = {
+        ...priced.details,
+        [EXPENSE_EUR_MANUAL_KEY]: true,
+        [EXPENSE_EUR_SOURCE_KEY]: "manual",
+        montant_eur: priced.pricing.amount,
+      };
+    }
   }
   const visibilityGesture = typeof body.client_hidden === "boolean";
   let piecesFollow: boolean | null = null;

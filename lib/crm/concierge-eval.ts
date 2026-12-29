@@ -228,7 +228,8 @@ export async function runConciergeEval(): Promise<EvalResult[]> {
         [{ direction: "outbound", at: now.toISOString() }]
       );
       assert.equal(contested.handoff, "question");
-      assert.match(contested.text, /Je vérifie avec Benjamin/);
+      assert.match(contested.text, /Je vérifie avec votre conseiller Travel BA/);
+      assert.doesNotMatch(contested.text, /Benjamin/);
       assert.equal(contested.text.includes("AF1876"), false);
       assert.equal(contested.text.includes("LY320"), false);
     }),
@@ -424,9 +425,9 @@ export async function runConciergeEval(): Promise<EvalResult[]> {
       assert.equal(/\bNice\b/.test(model.text), false);
     }),
     check("reply-length", async () => {
-      const long = "Je vous confirme ceci en détail. ".repeat(12);
+      const long = "Je vous confirme ceci en détail. ".repeat(120);
       assert.equal(replyOverCap(long), true);
-      assert.equal(replyOverCap("Une.\nDeux.\nTrois.\nQuatre."), true);
+      assert.equal(replyOverCap(Array.from({ length: 45 }, (_, index) => `Ligne ${index + 1}.`).join("\n")), true);
       assert.equal(replyOverCap("Votre vol part à 9h15."), false);
       const turn = await planConciergeConversation({
         message: "Comment vont les baleines cette année ?",
@@ -508,6 +509,112 @@ export async function runConciergeEval(): Promise<EvalResult[]> {
       });
       assert.equal(eta.some((row) => row.template === "passeport"), true);
       assert.equal(eta.some((row) => row.template === "formalite_manquante"), true);
+    }),
+    check("vols-mpl-panache", async () => {
+      const { selectFlightOptions } = await import("@/lib/crm/concierge-flight-search");
+      const rows = [
+        ["AF1", "2027-03-30T06:00"],
+        ["AF2", "2027-03-30T10:45"],
+        ["AF3", "2027-03-30T13:20"],
+        ["AF4", "2027-03-30T19:05"],
+      ].map(([flightNumber, departLocal]) => ({
+        id: `${flightNumber}|MPL|ORY|${departLocal}`,
+        airline: "Air France",
+        airlineIata: "AF",
+        flightNumber,
+        from: "MPL",
+        to: "ORY",
+        departLocal,
+        arriveLocal: departLocal,
+        departDate: "2027-03-30",
+        arriveDate: "2027-03-30",
+        stops: 0,
+        stopAirports: [] as string[],
+        cabin: "economy" as const,
+        fare: null,
+        currency: "EUR",
+        offerRef: flightNumber,
+      }));
+      const mixed = selectFlightOptions(rows, { date: "2027-03-30" });
+      assert.equal(mixed.some((row) => row.departLocal.includes("T13:")), true);
+      assert.equal(mixed.some((row) => row.departLocal.includes("T19:")), true);
+      const later = selectFlightOptions(rows, { date: "2027-03-30", departMin: "12:00" });
+      assert.equal(later.every((row) => row.departLocal.slice(11, 16) >= "12:00"), true);
+    }),
+    check("vol-fil-montpellier", async () => {
+      const file = buildConciergeDossier({
+        firstName: "Camille",
+        homeCity: "Paris",
+        bookings: [
+          {
+            id: "stay-0110",
+            reference: "TB-2026-0110",
+            title: "Montpellier",
+            destination: "Montpellier",
+            start_date: "2027-03-28",
+            end_date: "2027-03-30",
+            currency: "EUR",
+            total_amount: 0,
+            visible_to_client: true,
+            prices_visible: false,
+            cover_image_path: null,
+            notes_client: null,
+            share_code: null,
+          },
+        ],
+      });
+      const phase = await planPhase2({
+        phone: "+33601020304",
+        message: "J’ai besoin d’un vol aller et retour",
+        dossier: file,
+        history: [
+          { direction: "inbound", body: "Une nuit de plus à Montpellier du 28 au 30 mars 2027", at: "2026-12-26T10:00:00Z" },
+        ],
+        now: new Date("2026-12-26T10:00:00Z"),
+        engineEnv: { CONCIERGE_ENGINE: "off" },
+        searchFlights: async () => ({
+          ok: true,
+          source: "inject",
+          flights: [
+            {
+              id: "AF1|ORY|MPL|2027-03-28T08:30",
+              airline: "Air France",
+              airlineIata: "AF",
+              flightNumber: "AF1",
+              from: "ORY",
+              to: "MPL",
+              departLocal: "2027-03-28T08:30",
+              arriveLocal: "2027-03-28T09:50",
+              departDate: "2027-03-28",
+              arriveDate: "2027-03-28",
+              stops: 0,
+              stopAirports: [],
+              cabin: "economy",
+              fare: null,
+              currency: "EUR",
+              offerRef: "AF1",
+            },
+          ],
+        }),
+      });
+      assert.equal(/Quel trajet souhaitez-vous/.test(phase.turn.text), false);
+      assert.match(phase.turn.text, /Montpellier/);
+      assert.match(phase.turn.text, /28 mars 2027/);
+      assert.match(phase.turn.text, /Le Concierge - Travel BA/);
+      assert.equal((phase.turn.text.match(/Le Concierge/g) || []).length, 1);
+    }),
+    check("signature-salon", async () => {
+      const phase = await planPhase2({
+        phone: "+33601020304",
+        message: "Le Grand Lounge Elite a-t-il des douches ?",
+        dossier: mine,
+        engineGenerate: async () => ({ text: "Oui, le Grand Lounge Elite dispose de douches." }),
+        engineEnv: { CONCIERGE_ENGINE: "live" },
+      });
+      assert.match(phase.turn.text, /douches/);
+      assert.match(phase.turn.text, /Le Concierge - Travel BA/);
+      assert.equal((phase.turn.text.match(/Le Concierge/g) || []).length, 1);
+      assert.equal(/remontent|salon partenaire|moins spectaculaire/i.test(phase.turn.text), false);
     }),
   ]);
 }

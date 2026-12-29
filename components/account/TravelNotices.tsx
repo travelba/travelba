@@ -6,11 +6,18 @@ import Link from "next/link";
 type Notice = { id: string; title: string; message: string; url: string; createdAt?: string };
 
 /** Rappels déjà envoyés : vol, départ, reste à payer. Rien si la liste est vide. */
-export function TravelNotices({ preview }: { preview?: Notice[] }) {
-  const [notices, setNotices] = useState<Notice[]>(preview || []);
+export function TravelNotices({
+  preview,
+  initialNotices,
+}: {
+  preview?: Notice[];
+  initialNotices?: Notice[];
+}) {
+  const seeded = preview ?? initialNotices;
+  const [notices, setNotices] = useState<Notice[]>(seeded || []);
 
   useEffect(() => {
-    if (preview) return;
+    if (seeded !== undefined) return;
     let cancelled = false;
     void fetch("/api/client/notices", { credentials: "same-origin" })
       .then(async (response) => (response.ok ? ((await response.json()) as { notices?: Notice[] }) : null))
@@ -21,7 +28,7 @@ export function TravelNotices({ preview }: { preview?: Notice[] }) {
     return () => {
       cancelled = true;
     };
-  }, [preview]);
+  }, [seeded]);
 
   if (!notices.length) return null;
 

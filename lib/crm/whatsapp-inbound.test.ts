@@ -398,7 +398,7 @@ test("changer, rapprocher, déposer ou commander part à l’agence", () => {
     const turn = planConciergeTurn(message, dossier);
     assert.equal(turn.handoff, kind);
     assert.match(turn.text, new RegExp(`^${FOLLOW_UP_TONE}`));
-    assert.match(turn.text, kind === "payment" ? /Je transmets à Benjamin/ : /Je transmets à l’agence/);
+    assert.match(turn.text, kind === "payment" ? /Je transmets à l’équipe Travel BA/ : /Je transmets à l’agence/);
     assert.match(turn.text, /Le Concierge/);
     assert.equal(turn.cover, null);
     assert.equal(turn.text.includes("brouillon"), false);
@@ -502,7 +502,8 @@ test("hors dossier : conseil sans fait inventé, sinon l’agence", () => {
 
   const complaint = planConciergeTurn("C’est inacceptable, à quelle heure part mon vol ?", dossier);
   assert.match(complaint.text, new RegExp(MISSING_CLOCK.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"), "i"));
-  assert.match(complaint.text, /Je transmets à Benjamin/);
+  assert.match(complaint.text, /Je transmets à l’équipe Travel BA/);
+  assert.doesNotMatch(complaint.text, /Benjamin/);
   assert.equal(complaint.handoff, "complaint");
   assert.equal(complaint.text.includes(FOLLOW_UP_TONE), false);
 });

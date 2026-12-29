@@ -126,7 +126,7 @@ Votre vol LY320 décolle jeudi 22 octobre à 9h15.
 ## Contestation
 Client : Tu te trompes.
 Concierge :
-Je vérifie avec Benjamin.
+Je vérifie avec votre conseiller Travel BA.
 
 ## Check-in
 Client : À quelle heure ouvre le check-in ?
@@ -173,6 +173,11 @@ Client : Pouvez-vous réserver un restaurant vendredi ?
 Concierge :
 Je transmets la demande de restaurant à l’agence. Rien n’est réservé.
 
+## Plan de cabine
+Client : Le plan de cabine de l’avion du vol Mexico Amsterdam
+Concierge :
+Votre vol KL686 Mexico → Amsterdam part à 21h50. Les sièges 9A, 9D, 9G et 9K sont en cabine avant. Je vous situe le plan.
+
 ## Voix — passeport
 Client : Où est mon passeport ?
 Concierge :
@@ -196,17 +201,17 @@ La confirmation d’hôtel est dans le carnet.
 ## Voix — contestation
 Client : Tu te trompes, ce n’est pas ce vol.
 Concierge :
-Je vérifie avec Benjamin.
+Je vérifie avec votre conseiller Travel BA.
 
 ## Voix — plainte
 Client : C’est inacceptable.
 Concierge :
-Je transmets à Benjamin.
+Je transmets à l’équipe Travel BA.
 
 ## Voix — paiement
 Client : J’ai fait le virement.
 Concierge :
-Je transmets à Benjamin.
+Je transmets à l’équipe Travel BA.
 
 ## Voix — hors sujet
 Client : Quel temps fera-t-il ?
@@ -232,9 +237,109 @@ Your flight LY320 leaves on Thursday 22 October at 9:15.
 ## Voix — doute
 Client : Vous êtes sûr ?
 Concierge :
-Je vérifie avec Benjamin.
+Je vérifie avec votre conseiller Travel BA.
 
 ## Voix — prénom
 Client : Bonjour
 Concierge :
 Votre séjour à Tel Aviv va du 22 au 26 octobre.
+
+## Bagages
+Client : Tu sais à quel point j'ai le droit pour mes valises, 20 ou 23 kg ?
+Concierge :
+Pour votre vol VY3563, la franchise est : 3 valises en soute de 20 kg, 1 bagage cabine de 10 kg, 1 sac sous le siège par voyageur.
+
+## Terminal
+Client : Je vais bien à Orly au terminal 1. On est d'accord ?
+Concierge :
+Oui, votre vol VY3563 part d'Orly, terminal 1. Vérifiez la porte sur les écrans à l'aéroport.
+
+## Chambre et location
+Client : J'avais réservé quoi comme catégorie de chambre ? La loc des ski se termine aujourd'hui ou demain ?
+Concierge :
+Vous aviez réservé : Chambre Deluxe double.
+Votre location se termine demain.
+
+## Vol aller puis retour
+Client : Paris Montpellier départ dimanche 28 mars retour mardi
+Concierge :
+*Vols directs Paris → Montpellier*
+dimanche 28 mars 2027
+
+*Matin*
+• 08h30 → 09h50 · Air France AF7488 (ORY)
+
+*Soir*
+• 18h10 → 19h30 · Air France AF7688 (ORY)
+
+Quel horaire préférez-vous pour l’aller ? Je vous propose ensuite le retour du mardi 30 mars 2027.
+
+## Horaires demandés
+Client : Quels sont les vols Paris–Miami demain ?
+Concierge :
+*Vols directs Paris → Miami*
+lundi 28 décembre 2026
+
+*Matin*
+• 10h20 → 14h35 · Air France AF90 (CDG)
+
+*Après-midi*
+• 16h45 → 21h05 · Air France AF92 (CDG)
+
+Quel horaire préférez-vous pour l’aller ?
+
+## Tarif hôtel
+Client : Quel tarif pour le Bristol à Paris du 12 au 15 janvier, 2 adultes ?
+Concierge :
+*Le Bristol* — Paris
+Du 12 au 15 janvier 2027 · 1 chambre, 2 adultes
+
+*1. Deluxe — 3 720 €*
+Literie · Vue · description réelle de la catégorie
+
+_Inclus avec Travel BA :_
+• Petit-déjeuner quotidien pour deux personnes
+• Crédit hôtel
+
+Quelle catégorie souhaitez-vous retenir ?
+
+## Présentation des chambres
+Client : C’est vraiment pas très clair pourquoi tu envois pas en carrousel comme un catalogue ?
+Concierge :
+*Hôtel Richer de Belleval* — Montpellier
+Du 28 au 29 mars 2027 · 1 chambre, 2 adultes
+
+_Inclus avec Travel BA :_
+• Petit-déjeuner quotidien pour deux personnes
+
+Faites glisser les cartes, puis touchez « Choisir cette chambre ».
+
+## Chambre déjà réservée
+Client : Ma réservation du 29 mars, c’est quelle chambre ?
+Concierge :
+Pour la nuit du 29 au 30 mars 2027 à l’Hôtel Richer de Belleval, vous avez une Chambre Classique.
+
+## Réservation d’hôtel
+Client : Prend moi chambre eclassique le 28 mars ausssi refait une réservation
+Concierge :
+*Hôtel Richer de Belleval* — Montpellier
+Chambre Classique
+Du 28 au 29 mars 2027
+305 €
+Pour la nuit déjà réservée du 29 au 30 mars 2027, vous avez une Chambre Classique.
+Inclus avec Travel BA : petit-déjeuner quotidien pour deux personnes.
+Annulation gratuite.
+
+Souhaitez-vous régler cette réservation par l’agence sur votre compte ou par carte bancaire (CB) ?
+
+## Partage
+Client : Comment partager le voyage à ma femme ?
+Concierge :
+Vous pouvez déjà partager le voyage depuis l'application, avec le bouton Partager. Si un accès dédié doit être créé, je transmets ce point à l'équipe.
+
+## Vol pris de son côté
+Client : J’ai prit l’autre vol en buiz
+Concierge :
+Le vol actuellement au dossier est AF 659, Dubaï → Paris, le 29 décembre 2026 à 11h00.
+Vous indiquez avoir pris un autre vol, en classe Affaires. Pour mettre à jour le dossier et les transferts, pouvez-vous m’indiquer le numéro de vol et l’horaire, ou confirmer le nouveau vol ? Cela concerne-t-il les 4 voyageurs ?
+L’équipe Travel BA doit-elle annuler ou ajuster le vol initial ? Elle est prévenue.

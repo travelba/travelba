@@ -34,14 +34,24 @@ test("la signature n’est pas doublée", () => {
   const once = withConciergeSignature("Bonjour Simon.");
   assert.equal(withConciergeSignature(once), once);
   const doubled = withConciergeSignature("je reste à votre disposition.\n\nLe Concierge.\n\nLe Concierge");
-  assert.equal(doubled, "je reste à votre disposition.\n\nLe Concierge");
+  assert.equal(doubled, "je reste à votre disposition.\n\nLe Concierge - Travel BA");
   const luxe = withConciergeSignature("Je vous en prie, très bon voyage !\n\nLe Concierge - Travel BA");
   assert.equal(luxe, "Je vous en prie, très bon voyage !\n\nLe Concierge - Travel BA");
   assert.equal(doubled.match(/Le Concierge/g)?.length, 1);
   const sentence = withConciergeSignature("Je suis Le Concierge de chez TBA.\n\nLe Concierge.");
   assert.match(sentence, /Je suis Le Concierge de chez TBA\./);
-  assert.equal(sentence.trimEnd().endsWith(CONCIERGE_SIGNATURE), true);
+  assert.equal(sentence.trimEnd().endsWith("Le Concierge - Travel BA"), true);
   assert.equal(sentence.match(/Le Concierge/g)?.length, 2);
+  const glued = withConciergeSignature(
+    "Site https://www.hotelsbarriere.com/fr/deauville/le-normandy/hebergements Le Concierge - Travel BA\n\nLe Concierge - Travel BA"
+  );
+  assert.equal(glued.match(/Le Concierge - Travel BA/g)?.length, 1);
+  const mid = withConciergeSignature(
+    "Le règlement par l’agence sur votre compte est bien demandé.\n\nLe Concierge - Travel BA. Rien n’est réservé. Souhaitez-vous que je transmette cette demande à l’agence ?"
+  );
+  assert.equal(mid.match(/Le Concierge - Travel BA/g)?.length, 1);
+  assert.match(mid, /\nLe Concierge - Travel BA$/);
+  assert.equal(/Le Concierge - Travel BA\.\s*Rien n’est réservé/.test(mid), false);
 });
 
 test("un téléphone invalide ne devient pas une adresse WhatsApp", () => {

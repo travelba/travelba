@@ -1,69 +1,50 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { flightDepartureInstant } from "./airport-time";
-import { FLIGHT_TICKET_LEAD_MS, planFlightTicketSends } from "./flight-ticket-send";
+import { boardingPassAlreadySent, isBoardingPassDocument } from "./flight-ticket-send";
 
-const CARD = {
-  id: "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaa1",
-  title: "Paris → Tel Aviv",
-  supplier: "Air France",
-  startAt: "2026-12-21 10:00:00+00",
-  visible: true,
-  hidden: false,
-  cancelled: false,
-  details: { from: "CDG", to: "TLV", flight_number: "AF 1620" },
-};
+const ITEM = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaa1";
+const PASS = "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbb2";
 
-const DOC = {
-  id: "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbb1",
-  itemId: CARD.id,
-  kind: "billet",
-  fileName: "billet.pdf",
-  mime: "application/pdf",
-  retired: false,
-};
-
-const PASS = {
-  id: "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbb2",
-  itemId: CARD.id,
-  kind: "carte d'embarquement",
-  fileName: "BFE59D_VB6398_CUN_ACA.pdf",
-  mime: "application/pdf",
-  retired: false,
-};
-
-test("le billet d’avion part dans les 24 h avant le départ, pas avant", () => {
-  const instant = flightDepartureInstant(CARD.startAt, CARD.details)?.getTime() || 0;
-  assert.equal(FLIGHT_TICKET_LEAD_MS, 24 * 60 * 60 * 1000);
-  const due = planFlightTicketSends({
-    now: instant - 23 * 60 * 60 * 1000,
-    bookingVisible: true,
-    customerReady: true,
-    cards: [CARD],
-    documents: [DOC],
-  });
-  assert.equal(due.length, 1);
-  assert.equal(due[0]?.flight, "AF 1620");
-  assert.equal(
-    planFlightTicketSends({
-      now: instant - 25 * 60 * 60 * 1000,
-      bookingVisible: true,
-      customerReady: true,
-      cards: [CARD],
-      documents: [DOC],
-    }).length,
-    0
-  );
+test("un reçu de billet d’avion n’est pas une carte d’embarquement", () => {
+  assert.equal(isBoardingPassDocument({ kind: "billet", fileName: "Billet_VN_Camille_Martin.pdf" }), false);
+  assert.equal(isBoardingPassDocument({ kind: "carte d'embarquement", fileName: "BFE59D_VB6398_CUN_ACA.pdf" }), true);
 });
 
-test("une carte d’embarquement n’est pas renvoyée comme billet d’avion", () => {
-  const instant = flightDepartureInstant(CARD.startAt, CARD.details)?.getTime() || 0;
-  const sends = planFlightTicketSends({
-    now: instant - 23 * 60 * 60 * 1000,
-    bookingVisible: true,
-    customerReady: true,
-    cards: [{ ...CARD, details: { ...CARD.details, flight_number: "VB 6398" } }],
-    documents: [PASS],
-  });
-  assert.equal(sends.length, 0);
+test("la carte d’embarquement déjà partie est reconnue, le reçu de billet ne l’est pas", () => {
+  const documents = [
+    { id: PASS, itemId: ITEM, kind: "carte d'embarquement", fileName: "BFE59D_VB6398_CUN_ACA.pdf" },
+    { id: "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbb1", itemId: ITEM, kind: "billet", fileName: "Billet_VB6398.pdf" },
+  ];
+  assert.equal(
+    boardingPassAlreadySent({
+      itemId: ITEM,
+      flight: "VB 6398",
+      documents,
+      messages: [
+        {
+          status: "read",
+          template_key: "carte_embarquement",
+          body: "Votre carte d’embarquement pour le vol VB 6398",
+          payload: { document_id: PASS },
+        },
+      ],
+    }),
+    true
+  );
+  assert.equal(
+    boardingPassAlreadySent({
+      itemId: ITEM,
+      flight: "VB 6398",
+      documents,
+      messages: [
+        {
+          status: "sent",
+          template_key: "train_billet",
+          body: "Votre billet d’avion VB 6398",
+          payload: { document_id: "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbb1" },
+        },
+      ],
+    }),
+    false
+  );
 });

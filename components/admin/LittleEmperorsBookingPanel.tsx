@@ -47,7 +47,12 @@ export function LittleEmperorsBookingPanel({ rate }: { rate: LeRate }) {
   if (!rate.reservable || !rate.jeton) {
     if (!rate.reservationMotif) return null;
     return (
-      <button type="button" disabled className="rounded-full border border-[var(--border)] px-3 py-1 text-xs text-muted" title={rate.reservationMotif}>
+      <button
+        type="button"
+        disabled
+        className="inline-flex min-h-[44px] w-full items-center justify-center rounded-full border border-[var(--border)] px-3 py-2.5 text-sm text-[var(--admin-navy)]/75 md:min-h-0 md:w-auto md:py-1 md:text-xs md:text-muted"
+        title={rate.reservationMotif}
+      >
         Réserver
       </button>
     );
@@ -121,8 +126,12 @@ export function LittleEmperorsBookingPanel({ rate }: { rate: LeRate }) {
   }
 
   return (
-    <div className="space-y-2">
-      <button type="button" className="rounded-full bg-[var(--admin-navy)] px-3 py-1 text-xs font-semibold text-white" onClick={() => setOpen((value) => !value)}>
+    <div className="w-full space-y-2 md:w-auto">
+      <button
+        type="button"
+        className="inline-flex min-h-[44px] w-full items-center justify-center rounded-full bg-[var(--admin-navy)] px-3 py-2.5 text-sm font-semibold text-white md:min-h-0 md:w-auto md:py-1 md:text-xs"
+        onClick={() => setOpen((value) => !value)}
+      >
         Réserver
       </button>
       {open ? (

@@ -7,7 +7,6 @@ import { findMatchingItem, mergeExtractItems, mergeFlightPassengers } from "./it
 import { railCardsFromTicketText } from "./rail-ticket";
 import {
   collectTicketTokens,
-  countRealTickets,
   isAirlinePnrPair,
   passengerIsTariffNoise,
   passengerIsInvented,
@@ -673,7 +672,10 @@ export function parseTicketPassengers(text: string): TicketPassenger[] {
   attachPrintedBaggage(text, out);
   const { locators, airlines } = collectTicketTokens(text);
   return preferFullPassengerNames(out).filter(
-    (row) => !passengerIsTariffNoise(row) && !passengerIsInvented(row, locators, airlines)
+    (row) =>
+      !passengerIsTariffNoise(row) &&
+      !isPlaceholderTraveler(row.first_name, row.last_name) &&
+      !passengerIsInvented(row, locators, airlines)
   );
 }
 
@@ -781,12 +783,18 @@ function transaviaTravelers(text: string) {
   };
   const flat = text.replace(/\s+/g, " ");
   for (const match of flat.matchAll(/\b([A-Z][A-Z'’]+(?:\s+[A-Z][A-Z'’]+)+)\s*\|\s*Basic\b/g)) {
-    push(splitPersonName(match[1]));
+    const person = splitPersonName(match[1]);
+    if (person && !isPlaceholderTraveler(person.first_name, person.last_name) && !passengerIsTariffNoise(person)) {
+      push(person);
+    }
   }
   for (const match of text.matchAll(
     /\b(?:MR|MRS|MS|MISS|CHD|INF|MSTR)\s*\.\s*([A-Z][A-Z'’ -]{2,}?)\s*\(\s*\d{2}\/\d{2}\/\d{4}\s*\)/gi
   )) {
-    push(splitPersonName(match[1]));
+    const person = splitPersonName(match[1]);
+    if (person && !isPlaceholderTraveler(person.first_name, person.last_name) && !passengerIsTariffNoise(person)) {
+      push(person);
+    }
   }
   return travelers;
 }
@@ -2154,7 +2162,7 @@ export function structuredHintFromPdfText(text: string): string {
   for (const flight of flights) bits.push(`VOL ${JSON.stringify(flight)}`);
   if (flights.length) {
     bits.push(
-      "Plusieurs e-tickets du même vol (même n°, même jour) = UN item, details.ticket_count = nombre de vrais numéros de billet (13 chiffres). Prix saisi par l’agent = aller-retour (aller simple : ce vol). Aller-retour dans UN PDF = DEUX items. IATA 8 chiffres = code agence, pas un PNR. « AF/ZLFJIN » (code compagnie / PNR) n’est pas un passager. Un prénom ou un nom égal au PNR, ou un nom qui est un code compagnie, n’est pas un voyageur. « Scan for check-in » n’est pas un hôtel. Ne pas extraire la carte fidélité."
+      "Plusieurs e-tickets du même vol (même n°, même jour) = UN item. Ne pas remplir details.ticket_count : le prix est le total du groupe. Prix saisi par l’agent = aller-retour (aller simple : ce vol). Aller-retour dans UN PDF = DEUX items. IATA 8 chiffres = code agence, pas un PNR. « AF/ZLFJIN » (code compagnie / PNR) n’est pas un passager. Un prénom ou un nom égal au PNR, ou un nom qui est un code compagnie, n’est pas un voyageur. « Scan for check-in » n’est pas un hôtel. Ne pas extraire la carte fidélité."
     );
   }
   const taapCar = parseExpediaTaapCar(clean);
@@ -2665,7 +2673,6 @@ export function parsedItemsFromText(text: string, filename = ""): {
         };
       });
       const numbers = realTicketList(passengers);
-      const ticketCount = countRealTickets(passengers);
       const summary = baggageSummary(
         typeof item.details?.baggage === "string" ? item.details.baggage : null,
         passengers
@@ -2684,10 +2691,10 @@ export function parsedItemsFromText(text: string, filename = ""): {
         passengers,
         ...(summary ? { baggage: summary } : {}),
         ...(numbers.length ? { ticket_numbers: numbers } : {}),
-        ...(ticketCount != null ? { ticket_count: ticketCount } : {}),
         ...(removedPassengers.length ? { removed_passengers: removedPassengers } : {}),
         ...(refund != null ? { refund_amount: refund } : {}),
       };
+      delete item.details.ticket_count;
     }
   } else if (removedPassengers.length || refund != null) {
     for (const item of items) {
@@ -2708,10 +2715,15 @@ export function parsedItemsFromText(text: string, filename = ""): {
       item.details = { ...details, ...(resume ? { baggage: resume } : {}) };
     }
     if (!travelers.length) {
-      travelers = confirmedBags.map((row) => {
-        const [first_name, ...rest] = row.nom.split(" ");
-        return { first_name, last_name: rest.join(" ") };
-      });
+      travelers = confirmedBags
+        .map((row) => {
+          const [first_name, ...rest] = row.nom.split(" ");
+          return { first_name, last_name: rest.join(" ") };
+        })
+        .filter(
+          (row) =>
+            !isPlaceholderTraveler(row.first_name, row.last_name) && !passengerIsTariffNoise(row)
+        );
     }
   }
   return { items: mergeExtractItems(items), status, notes, travelers, title, destination };

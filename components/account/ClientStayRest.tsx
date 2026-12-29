@@ -57,7 +57,7 @@ import {
   type CrmTravelDocument,
   customerFullName,
 } from "@/lib/crm/types";
-import { expenseCountsForClient } from "@/lib/crm/expense-validation";
+import { expenseSoldToClient } from "@/lib/crm/pliant-expense";
 import { bookingPayerLabel, type FundingCompany } from "@/lib/crm/funding-wallet";
 import { toPublicBooking } from "@/lib/crm/public-booking";
 import { clientHotelCancelOffers, type LeCancelRow } from "@/lib/crm/le-free-cancel";
@@ -438,24 +438,24 @@ async function settledCountries(
 async function loadExpenseChoices(bookingId: string, fallback: CrmBookingItem[]) {
   try {
     const admin = createServiceClient();
-    const { data: expenseRows } = await admin
+    const { data: itemRows } = await admin
       .from("crm_booking_items")
-      .select("id, title, kind, amount, billing_company_id, sort_order, lifecycle, details")
+      .select("id, title, kind, amount, billing_company_id, sort_order, lifecycle, details, supplier, include_in_ledger")
       .eq("booking_id", bookingId)
-      .eq("kind", "expense")
       .order("sort_order");
-    return (
-      (expenseRows || []) as {
-        id: string;
-        title: string;
-        kind: string;
-        amount: number | null;
-        billing_company_id: string | null;
-        lifecycle?: string | null;
-        details?: Record<string, unknown> | null;
-      }[]
-    )
-      .filter((item) => isActiveItem(item) && expenseCountsForClient(item))
+    const rows = (itemRows || []) as {
+      id: string;
+      title: string;
+      kind: string;
+      amount: number | null;
+      billing_company_id: string | null;
+      lifecycle?: string | null;
+      details?: Record<string, unknown> | null;
+      supplier?: string | null;
+      include_in_ledger?: boolean | null;
+    }[];
+    return rows
+      .filter((item) => item.kind === "expense" && isActiveItem(item) && expenseSoldToClient(item, rows))
       .map((item) => ({
         id: item.id,
         title: visibleServiceCopy(item.title),
@@ -464,7 +464,7 @@ async function loadExpenseChoices(bookingId: string, fallback: CrmBookingItem[])
       }));
   } catch {
     return fallback
-      .filter((item) => isActiveItem(item) && expenseCountsForClient(item))
+      .filter((item) => isActiveItem(item) && expenseSoldToClient(item, fallback))
       .map((item) => ({
         id: item.id,
         title: visibleServiceCopy(item.title),

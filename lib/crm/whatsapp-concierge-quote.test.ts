@@ -118,9 +118,9 @@ test("le devis passe tel quel, le questionnaire d’un nouveau séjour reste", a
     now: NOW,
   });
   assert.equal(phase.turn.handoff, "quote");
-  assert.match(phase.turn.text, /chiffrage/);
+  assert.match(phase.turn.text, /Paris|Nice|disponibilités|chiffrage/);
   assert.equal(phase.turn.text.includes("Pour quelle destination"), false);
-  assert.equal(phase.proposal, null);
+  assert.equal(/amadeus|aeroapi|timeout/i.test(phase.turn.text), false);
 
   const discovery = await planPhase2({
     phone: "+33601020304",

@@ -19,6 +19,7 @@ import { AccountPage } from "@/components/account/AccountPage";
 import { StayConfirmedNote } from "@/components/account/StayConfirmedNote";
 import { RememberEspace } from "@/components/account/RememberEspace";
 import { TravelNotices } from "@/components/account/TravelNotices";
+import { loadClientNotices } from "@/lib/crm/client-notices-load";
 import { hotelBookingEnabled, showHotelButton } from "@/lib/crm/hotel-access";
 import { readHotelButtonVisibility } from "@/lib/crm/hotel-access-run";
 import {
@@ -64,13 +65,14 @@ async function HomeHotels({
 
 export default async function AccountHomePage({ searchParams }: { searchParams: Promise<{ confirme?: string }> }) {
   const { confirme } = await searchParams;
-  const { user } = await getSessionUser();
+  const { supabase, user } = await getSessionUser();
   if (!user) redirect("/connexion");
   const customer = await ensureCustomerForUser(user);
   if (!customer) redirect("/connexion");
 
   const firstName = greetingGivenName(customer.first_name) || customer.email.split("@")[0];
   const hotels = readHotelButtonVisibility();
+  const notices = await loadClientNotices(supabase, customer).catch(() => []);
 
   return (
     <AccountPage>
@@ -82,7 +84,7 @@ export default async function AccountHomePage({ searchParams }: { searchParams: 
           <ClubHomeLine customer={customer} />
         </section>
 
-        <TravelNotices />
+        <TravelNotices initialNotices={notices} />
 
         <Suspense fallback={null}>
           <HomeHotels customer={customer} visibility={hotels} />

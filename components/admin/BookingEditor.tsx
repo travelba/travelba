@@ -41,7 +41,8 @@ import {
   rememberArgent,
   type ArgentIncoming,
 } from "@/lib/crm/argent-live";
-import { expenseCountsForClient, validatedExpenseDetails } from "@/lib/crm/expense-validation";
+import { validatedExpenseDetails } from "@/lib/crm/expense-validation";
+import { expenseSoldToClient } from "@/lib/crm/pliant-expense";
 import { BusyBar } from "@/components/crm/BusyBar";
 import { formatMoney, jMinusLabel, todayIsoDate } from "@/lib/crm/money";
 import { readMb3mActivityOverride } from "@/lib/crm/mb3m-activity";
@@ -1426,7 +1427,7 @@ export function BookingEditor({
     agencyCommission,
     agencyFeeRate: previewFeeRate,
     expenses: pricedItems
-      .filter((item) => isActiveItem(item) && expenseCountsForClient(item))
+      .filter((item) => isActiveItem(item) && expenseSoldToClient(item, pricedItems))
       .map((item) => ({ amount: item.amount == null ? null : Number(item.amount) })),
     extras: agencyFeeExtraAmounts(pricedItems),
     ticketingFee: chargeableTicketingFee({
@@ -3004,6 +3005,9 @@ export function BookingEditor({
               recap={pliantRecap}
               firstName={stayGuest.firstName}
               lastName={stayGuest.lastName}
+              items={items
+                .filter((item) => isActiveItem(item) && countsAsCarnetCard(item.kind))
+                .map((item) => ({ id: item.id, title: item.title, kind: item.kind }))}
             />
           </div>
         </>

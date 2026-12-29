@@ -5,7 +5,7 @@ import { currentMcpAccess } from "./mcp-auth";
 import { McpWriteError } from "./mcp-write";
 import { MISSING_CLIENT_WHATSAPP_PHONE } from "./whatsapp-phone-copy";
 import { toE164 } from "./phone";
-import { humanPauseUntil } from "./whatsapp-takeover";
+import { replyPauseUntil } from "./whatsapp-takeover";
 import { whatsappContentApproved } from "./twilio-content-sid";
 import { resolveAgencyContentSid } from "./agency-templates-arm";
 import { isContentSid, type ContentSidStore } from "./whatsapp-content-sid-store";
@@ -392,7 +392,7 @@ export async function envoyerMessageLibre(
       phone,
       customer_id: recipient.journalCustomerId,
       paused_at: now.toISOString(),
-      paused_until: humanPauseUntil(now).toISOString(),
+      paused_until: replyPauseUntil(now).toISOString(),
       paused_by: staffId,
       updated_at: now.toISOString(),
     });

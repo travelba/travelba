@@ -255,6 +255,19 @@ export async function postWhatsappBotWebhook(
   }
 }
 
+async function mediaPathFromDocument(admin: Admin, payload: unknown) {
+  if (!payload || typeof payload !== "object" || Array.isArray(payload)) return null;
+  const documentId = (payload as { document_id?: unknown }).document_id;
+  if (typeof documentId !== "string" || !/^[0-9a-f-]{36}$/i.test(documentId)) return null;
+  try {
+    const loaded = await admin.from("crm_booking_documents").select("storage_path").eq("id", documentId).maybeSingle();
+    const path = String((loaded.data as { storage_path?: string | null } | null)?.storage_path || "").trim();
+    return path || null;
+  } catch {
+    return null;
+  }
+}
+
 async function signedMediaUrl(path: string | null) {
   if (!path) return null;
   if (/^https?:/i.test(path)) return path;
@@ -331,7 +344,7 @@ async function loadPayload(admin: Admin, id: string): Promise<WhatsappBotPayload
     end_date?: string | null;
   } | null;
   const staffName = ((staff.data as { full_name?: string | null } | null)?.full_name || "").trim() || null;
-  const media = mediaPathOf(row.media_path);
+  const media = mediaPathOf(row.media_path) || (await mediaPathFromDocument(admin, row.payload));
   return buildWhatsappBotPayload({
     row,
     mediaUrl: await signedMediaUrl(media),

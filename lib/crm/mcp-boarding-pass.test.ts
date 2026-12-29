@@ -206,7 +206,9 @@ test("notifier_carte_embarquement envoie le PDF du dossier une seule fois", asyn
     const stored = crm.tables.crm_whatsapp_messages[0];
     assert.equal(stored.dedupe_key, boardingPassDedupeKey(DOC));
     assert.equal(stored.status, "sent");
+    assert.equal(stored.media_path, "bookings/levy.pdf");
     assert.equal((stored.payload as { document_id: string }).document_id, DOC);
+    assert.match(String(variables["1"]), /\.pdf$/);
     assert.equal(JSON.stringify(stored).includes("+336"), false);
     assert.equal(crm.tables.crm_customer_activity[0].action, "whatsapp_carte_embarquement");
     const blob = JSON.stringify(crm.tables.crm_audit_events);
@@ -542,6 +544,76 @@ test("la carte de Victoria sur le téléphone du titulaire nomme Victoria, sans 
     assert.match(String(crm.tables.crm_whatsapp_messages[0]?.body), /carte d’embarquement de Victoria/);
     assert.doesNotMatch(String(crm.tables.crm_whatsapp_messages[0]?.body), /Bonjour Victoria/);
     assert.equal(crm.tables.crm_whatsapp_messages[0]?.template_key, "cartes_embarquement");
+  } finally {
+    if (previous === undefined) delete process.env.SUPABASE_SERVICE_ROLE_KEY;
+    else process.env.SUPABASE_SERVICE_ROLE_KEY = previous;
+  }
+});
+
+test("sans PDF lisible, rien ne part et le message ne dit pas que la carte est jointe", async () => {
+  const crm = fakeCrm();
+  await assert.rejects(
+    () =>
+      notifyBoardingPass({ document_id: DOC }, crm.admin, {
+        ...crm.deps(),
+        readFile: async () => null,
+      }),
+    (err: unknown) => {
+      assert.ok(err instanceof McpWriteError);
+      assert.match(err.message, /PDF/);
+      assert.match(err.message, /Rien n’a été envoyé/);
+      return true;
+    }
+  );
+  assert.equal(crm.sends.length, 0);
+  assert.equal(crm.tables.crm_whatsapp_messages.length, 0);
+});
+
+test("un autre PDF du même passager et du même vol, une minute plus tard, ne repart pas", async () => {
+  const previous = process.env.SUPABASE_SERVICE_ROLE_KEY;
+  process.env.SUPABASE_SERVICE_ROLE_KEY = "service-role-test";
+  const OTHER = "dddddddd-dddd-4ddd-8ddd-dddddddddddd";
+  try {
+    const crm = fakeCrm();
+    const first = await notifyBoardingPass({ document_id: DOC }, crm.admin, crm.deps());
+    assert.equal(first.statut, "envoye");
+    crm.tables.crm_booking_documents.push({
+      id: OTHER,
+      booking_id: BOOKING,
+      booking_item_id: "flight-1",
+      kind: "carte d'embarquement",
+      mime_type: "application/pdf",
+      file_name: "levy-nlu.pdf",
+      storage_path: "bookings/levy-nlu.pdf",
+    });
+    crm.tables.crm_booking_items[0].details = {
+      ...(crm.tables.crm_booking_items[0].details as Record<string, unknown>),
+      city_to: "Mexico (NLU)",
+    };
+    const second = await notifyBoardingPass(
+      {
+        document_id: OTHER,
+        prenom: "Meryl",
+        nom: "Levy",
+        vol: "AF 1234",
+        trajet: "Paris → Mexico (NLU)",
+        date_heure: "12 oct. 2026 à 11h20",
+        siege: "12A",
+      },
+      crm.admin,
+      { ...crm.deps(), readPages: async () => null }
+    );
+    assert.equal(second.statut, "deja_envoye");
+    assert.equal(second.deja_envoye, true);
+    assert.equal(crm.sends.length, 1);
+
+    const forced = await notifyBoardingPass({ document_id: OTHER, forcer: true }, crm.admin, {
+      ...crm.deps(),
+      readPages: async () => null,
+    });
+    assert.equal(forced.statut, "envoye");
+    assert.equal(crm.sends.length, 2);
+    assert.equal(crm.tables.crm_whatsapp_messages[1]?.media_path, "bookings/levy-nlu.pdf");
   } finally {
     if (previous === undefined) delete process.env.SUPABASE_SERVICE_ROLE_KEY;
     else process.env.SUPABASE_SERVICE_ROLE_KEY = previous;

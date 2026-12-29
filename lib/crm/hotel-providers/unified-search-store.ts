@@ -121,7 +121,28 @@ export type CanonicalMemoryScope = {
   city?: string;
   coords?: { lat: number; lng: number } | null;
   hotelName?: string;
+  countryCode?: string;
 };
+
+async function readCanonicalsByCountry(countryCode: string): Promise<{ rows: Row[]; truncated: boolean }> {
+  const db = createServiceClient();
+  const columns = "id, name, name_key, city, city_key, country_code, address, latitude, longitude, stars";
+  const rows: Row[] = [];
+  for (let from = 0; from < CAP; from += PAGE) {
+    const { data, error } = await db
+      .from("crm_hotels_canonical")
+      .select(columns)
+      .eq("country_code", countryCode)
+      .order("id")
+      .range(from, from + PAGE - 1);
+    if (error) throw new Error(error.message);
+    const page = (data || []) as unknown as Row[];
+    rows.push(...page);
+    if (page.length < PAGE) return { rows, truncated: false };
+  }
+  console.error("[hotels] catalogue tronqué", "crm_hotels_canonical", rows.length);
+  return { rows, truncated: true };
+}
 
 async function memoryFromCanonicals(
   canonicals: CanonicalRecord[],
@@ -148,10 +169,16 @@ async function memoryFromCanonicals(
  */
 export async function loadCanonicalMemory(scope?: CanonicalMemoryScope): Promise<CanonicalLoad> {
   const city = (scope?.city || "").trim();
+  const countryCode = (scope?.countryCode || "").trim().toUpperCase();
   const cityKeys = city ? citySearchKeys(city) : [];
   const hotelName = (scope?.hotelName || "").trim();
   const coords =
     scope?.coords && Number.isFinite(scope.coords.lat) && Number.isFinite(scope.coords.lng) ? scope.coords : null;
+  if (/^[A-Z]{2}$/.test(countryCode) && !cityKeys.length) {
+    const countryPage = await readCanonicalsByCountry(countryCode);
+    const canonicals = countryPage.rows.map(canonicalOf).filter((row): row is CanonicalRecord => Boolean(row));
+    return memoryFromCanonicals(canonicals, countryPage.truncated, true);
+  }
   const canonicalPage = await readPages(
     "crm_hotels_canonical",
     "id, name, name_key, city, city_key, country_code, address, latitude, longitude, stars",

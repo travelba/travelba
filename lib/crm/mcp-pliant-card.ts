@@ -304,6 +304,8 @@ export async function createPliantCard(
     nom_titulaire?: string;
     trois_ds?: boolean;
     produit?: unknown;
+    usage_kind?: unknown;
+    booking_item_id?: string;
   },
   admin: Admin = openDb(),
   deps: CardDeps = defaultDeps
@@ -472,7 +474,14 @@ export async function createPliantCard(
   }
 
   const carteId = crypto.randomUUID();
-  const { error } = await admin.from("crm_booking_cards").insert({
+  const { parsePliantUsageKind } = await import("./pliant-usage");
+  const usageKind = parsePliantUsageKind(input.usage_kind);
+  const bookingItemId = clean(input.booking_item_id) || null;
+  if (bookingItemId && !UUID.test(bookingItemId)) {
+    await writeCardAudit(admin, { ...auditBase, outcome: "invalide", bookingId: booking.id, reference: booking.reference });
+    return { message: "Carte prestation invalide." };
+  }
+  const cardInsert = {
     id: carteId,
     booking_id: booking.id,
     pliant_card_id: cardId,
@@ -487,7 +496,31 @@ export async function createPliantCard(
     valid_to: body.validTo,
     last4,
     status: "active",
-  });
+    usage_kind: usageKind,
+    booking_item_id: bookingItemId,
+  };
+  const inserted = await admin.from("crm_booking_cards").insert(cardInsert);
+  const error =
+    inserted.error && /usage_kind|booking_item_id/i.test(inserted.error.message || "")
+      ? (
+          await admin.from("crm_booking_cards").insert({
+            id: carteId,
+            booking_id: booking.id,
+            pliant_card_id: cardId,
+            label: body.label,
+            first_name: named.firstName,
+            last_name: named.lastName,
+            limit_cents: body.limit.value,
+            transaction_limit_cents: body.transactionLimit.value,
+            max_transaction_count: body.maxTransactionCount ?? null,
+            currency: body.limit.currency,
+            valid_from: body.validFrom,
+            valid_to: body.validTo,
+            last4,
+            status: "active",
+          })
+        ).error
+      : inserted.error;
   if (error) {
     console.error("[mcp] carte dossier", error.code ?? "?");
     await writeCardAudit(admin, {
@@ -515,6 +548,8 @@ export async function createPliantCard(
     limit_manual: true,
     transaction_limit_cents: body.transactionLimit.value,
     max_transaction_count: body.maxTransactionCount ?? null,
+    usage_kind: usageKind,
+    booking_item_id: bookingItemId,
   });
 
   await writeCardAudit(admin, {

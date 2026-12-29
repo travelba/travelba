@@ -34,7 +34,7 @@ import {
   updateBookingExpense,
   updateClient,
 } from "@/lib/crm/mcp-write";
-import { deciderRapprochementHotel, rechercheHotelsUnifiee } from "@/lib/crm/hotel-providers/desk-mcp";
+import { chambresHotelUnifiee, deciderRapprochementHotel, rechercheHotelsUnifiee } from "@/lib/crm/hotel-providers/desk-mcp";
 import { notifyBoardingPass } from "@/lib/crm/mcp-boarding-pass";
 import { envoyerBilletWhatsapp } from "@/lib/crm/mcp-ticket-whatsapp";
 import { addTravelPiece, notifyTravelPiece, requalifyPiece } from "@/lib/crm/mcp-piece";
@@ -183,12 +183,13 @@ import {
 import { carteArrivee, ratehawk, reprendreFormalite, sejourHotel } from "@/lib/crm/mcp-stays";
 import { holdUnlessConfirmed, runIfConfirmed } from "@/lib/crm/mcp-preview";
 import { cloturerCartePliant, modifierPlafondPliant } from "@/lib/crm/mcp-pliant-ops";
+import { listerCartesPliant } from "@/lib/crm/mcp-pliant-live";
 import { societeDepense } from "@/lib/crm/mcp-expense-company";
 import { attachPostedCredit, payerKindFromInput } from "@/lib/crm/attach-credit";
 import { redactPaymentUrlsInText } from "@/lib/crm/payment-url";
 
 /** Plafond = nombre d’outils. Le relever dans le même changement qu’un outil nouveau. */
-export const MCP_TOOL_CAP = 198;
+export const MCP_TOOL_CAP = 201;
 
 async function attachCreditFromRegistry(args: Record<string, unknown>) {
   const id = [args.id, args.mouvement_id].find((value) => typeof value === "string" && value.trim());
@@ -866,10 +867,13 @@ export const MCP_TOOLS: ToolDef[] = [
     name: "rapprocher_pliant",
     write: true,
     description:
-      "Rapproche un débit Pliant sur la réservation désignée. Les deux identifiants sont obligatoires. Par défaut, une ligne Dépense du dossier est créée (une par transaction Pliant : commerçant, montant, date), renvoyée en ligne_depense_id, « à valider » : cachée au client (livre, prix, facture, règlement) jusqu’à mettre_a_jour_dossier.depense.valider ; son montant se corrige par le même outil, sans toucher la transaction Pliant. Le compte est celui qui règle le séjour. Ne choisit pas la réservation à la place de l’agence.",
+      "Rapproche un débit Pliant sur la réservation désignée. Les deux identifiants sont obligatoires. mode : cout_carte (avec carte_id), cout_sejour (défaut) ou extra. Un coût n’ouvre pas de vente. extra crée une dépense « à valider », cachée au client jusqu’à mettre_a_jour_dossier.depense.valider. Si une carte du dossier a un montant proche ou le même fournisseur, extra exige confirmer_doublon true. Ne choisit pas la réservation à la place de l’agence.",
     input: {
       mouvement_id: z.string().trim().describe("Identifiant de la dépense Pliant"),
       dossier_id: z.string().trim().describe("Identifiant de la réservation"),
+      mode: z.enum(["cout_carte", "cout_sejour", "extra"]).optional().describe("cout_carte, cout_sejour (défaut) ou extra"),
+      carte_id: z.string().trim().max(80).optional().describe("Carte prestation, si mode vaut cout_carte"),
+      confirmer_doublon: z.boolean().optional().describe("true pour créer un extra malgré une carte proche"),
     },
     run: (args) => reconcilePliantDebit(args),
   },
@@ -878,7 +882,7 @@ export const MCP_TOOLS: ToolDef[] = [
     write: true,
     openWorld: true,
     description:
-      "Crée une carte Pliant sur le dossier (dossier_id ou reference), au nom indiqué (ex. Hôtel). Plafond total obligatoire, en euros par défaut. transactions : nombre d’achats, 1 par défaut. produit vaut travel_3 par défaut : Visa Travel 3 % sans 3DS (PLIANT_TRAVEL_PURCHASING_VIRTUAL_VISA_300_N3D), pour les hôtels, le GDS et la plupart des commerçants voyage. trois_ds vrai, avec travel_3, demande le 3DS frictionless (PLIANT_TRAVEL_PURCHASING_VIRTUAL_VISA_300) : le 3DS seulement pour un commerçant qui l’exige, comme Ryanair. Si cette variante manque, la création est refusée. Sinon, si la carte sans 3DS n’est pas émissible, PLIANT_VIRTUAL_TRAVEL, puis une carte à usage unique (1 achat) ou une carte virtuelle. produit commercial_choice émet seulement PLIANT_VIRTUAL_TRAVEL_CC (Visa Commercial Choice Travel, sans 3DS). Si elle n’est pas émissible, la création est refusée, sans repli vers le 3 %. commercial_choice avec trois_ds est refusé. Toute autre config _CC reste interdite, y compris en repli. Le nombre est toujours envoyé sur une carte voyage, plafond total et montant d’un achat égal au plafond. La réponse donne card_config, et avertissement si les cartes voyage ne sont pas activées. Aucune restriction : ni devise, ni pays, ni commerçant, ni catégorie, ni mode d’acceptation. La carte reste rattachée au dossier : chaque débit s’y rapproche. Ne renvoie jamais le numéro ni le CVV. lire_carte_pliant, juste après, donne le numéro au jeton général, au jeton carte, et à une clé tbk_ qui a le droit Créer une carte Pliant. Jeton général, jeton carte, ou clé tbk_ avec le droit Créer une carte Pliant. Sans confirmer, aperçu seulement : la carte n’est pas créée.",
+      "Crée une carte Pliant sur le dossier (dossier_id ou reference), au nom indiqué (ex. Hôtel). usage_kind vaut prestation par défaut : le débit est un coût, sans vente. extra crée une dépense à valider. booking_item_id pose le coût sur cette carte. Plafond total obligatoire, en euros par défaut. transactions : nombre d’achats, 1 par défaut. produit vaut travel_3 par défaut : Visa Travel 3 % sans 3DS (PLIANT_TRAVEL_PURCHASING_VIRTUAL_VISA_300_N3D), pour les hôtels, le GDS et la plupart des commerçants voyage. trois_ds vrai, avec travel_3, demande le 3DS frictionless (PLIANT_TRAVEL_PURCHASING_VIRTUAL_VISA_300) : le 3DS seulement pour un commerçant qui l’exige, comme Ryanair. Si cette variante manque, la création est refusée. Sinon, si la carte sans 3DS n’est pas émissible, PLIANT_VIRTUAL_TRAVEL, puis une carte à usage unique (1 achat) ou une carte virtuelle. produit commercial_choice émet seulement PLIANT_VIRTUAL_TRAVEL_CC (Visa Commercial Choice Travel, sans 3DS). Si elle n’est pas émissible, la création est refusée, sans repli vers le 3 %. commercial_choice avec trois_ds est refusé. Toute autre config _CC reste interdite, y compris en repli. Le nombre est toujours envoyé sur une carte voyage, plafond total et montant d’un achat égal au plafond. La réponse donne card_config, et avertissement si les cartes voyage ne sont pas activées. Aucune restriction : ni devise, ni pays, ni commerçant, ni catégorie, ni mode d’acceptation. La carte reste rattachée au dossier : chaque débit s’y rapproche. Ne renvoie jamais le numéro ni le CVV. lire_carte_pliant, juste après, donne le numéro au jeton général, au jeton carte, et à une clé tbk_ qui a le droit Créer une carte Pliant. Jeton général, jeton carte, ou clé tbk_ avec le droit Créer une carte Pliant. Sans confirmer, aperçu seulement : la carte n’est pas créée.",
     input: {
       dossier_id: z.string().trim().max(80).optional().describe("Identifiant du dossier"),
       reference: z.string().trim().max(80).optional().describe("Référence du dossier, ex. TB-2026-0082"),
@@ -903,6 +907,12 @@ export const MCP_TOOLS: ToolDef[] = [
         .enum(["travel_3", "commercial_choice"])
         .optional()
         .describe("travel_3 : Visa Travel 3 % (défaut). commercial_choice : PLIANT_VIRTUAL_TRAVEL_CC seulement, sans 3DS et sans repli"),
+      usage_kind: z
+        .enum(["prestation", "extra"])
+        .optional()
+        .describe("prestation (défaut) : le débit est un coût. extra : le débit crée une dépense à valider"),
+      booking_item_id: z.string().trim().max(80).optional().describe("Carte prestation cible, facultatif"),
+      carte_id: z.string().trim().max(80).optional().describe("Même identifiant que booking_item_id"),
       confirmer: confirmOpt,
     },
     run: (args) =>
@@ -918,6 +928,8 @@ export const MCP_TOOLS: ToolDef[] = [
           transactions: args.transactions,
           trois_ds: args.trois_ds === true,
           produit: args.produit || "travel_3",
+          usage_kind: args.usage_kind || "prestation",
+          booking_item_id: args.booking_item_id || args.carte_id,
         },
         () =>
           createPliantCard({
@@ -932,6 +944,8 @@ export const MCP_TOOLS: ToolDef[] = [
             nom_titulaire: str(args, "nom_titulaire"),
             trois_ds: args.trois_ds === true,
             produit: args.produit,
+            usage_kind: args.usage_kind,
+            booking_item_id: str(args, "booking_item_id") || str(args, "carte_id"),
           })
       ),
   },
@@ -998,7 +1012,7 @@ export const MCP_TOOLS: ToolDef[] = [
     name: "mettre_a_jour_dossier",
     write: true,
     description:
-      "Met à jour les notes, les dates, le titre, la couverture, le statut, la commission d’agence, les remises commerciales, la société de facturation ou une dépense (depense : carte_id, libelle, quantite, prix_unitaire, montant, valider ; le montant vaut quantité × prix unitaire, le montant seul recalcule le prix unitaire ; valider affiche au client une dépense automatique « à valider ») d’un dossier, puis le grand livre. titre est le nom du séjour. statut : non_visible, visible ou annule. Les anciens mots restent acceptés : brouillon et devis deviennent non_visible, confirme devient visible. visible montre le séjour et le confirme, sans prévenir le client : publier_carnet envoie le message. Quand le statut passe à visible, la réponse porte hotels_a_completer (cartes hôtel incomplètes). Rien n’est bloqué. Un séjour visible peut recevoir la carte hôtel. non_visible le cache. annule l’annule ; non_visible le rouvre, caché. couverture : « catalogue », un lieu, ou un identifiant photo-… retire la photo importée et affiche la photo du catalogue de ce séjour. Une URL https, ou une image JPEG, PNG ou WebP en base64 (5 Mo maximum), dépose cette image. credit est la mention affichée, « Image générée par IA » par défaut. commission_agence : 10, 7,5, 5, 0 (aucune commission), ou compte pour suivre le compte. 0 retire la ligne du grand livre. remise : { type: montant ou pourcentage, valeur } retire des euros du total TTC après commissions et frais, ou null pour l’effacer. Un pourcentage est entre 0 et 100. Le total ne devient pas négatif. societe_id facture une société déjà sur la fiche. particulier : true retire la société du dossier. La réponse renvoie statut non_visible, visible ou annule.",
+      "Met à jour les notes, les dates, le titre, la couverture, le statut, la commission d’agence, les remises commerciales, la société de facturation ou une dépense (depense : carte_id, libelle, quantite, prix_unitaire, montant, valider ; le montant vaut quantité × prix unitaire, le montant seul recalcule le prix unitaire ; montant et prix_unitaire sont en euros, une devise citée dans le libellé ne les convertit pas ; valider affiche au client une dépense automatique « à valider ») d’un dossier, puis le grand livre. titre est le nom du séjour. statut : non_visible, visible ou annule. Les anciens mots restent acceptés : brouillon et devis deviennent non_visible, confirme devient visible. visible montre le séjour et le confirme, sans prévenir le client : publier_carnet envoie le message. Quand le statut passe à visible, la réponse porte hotels_a_completer (cartes hôtel incomplètes). Rien n’est bloqué. Un séjour visible peut recevoir la carte hôtel. non_visible le cache. annule l’annule ; non_visible le rouvre, caché. couverture : « catalogue », un lieu, ou un identifiant photo-… retire la photo importée et affiche la photo du catalogue de ce séjour. Une URL https, ou une image JPEG, PNG ou WebP en base64 (5 Mo maximum), dépose cette image. credit est la mention affichée, « Image générée par IA » par défaut. commission_agence : 10, 7,5, 5, 0 (aucune commission), ou compte pour suivre le compte. 0 retire la ligne du grand livre. remise : { type: montant ou pourcentage, valeur } retire des euros du total TTC après commissions et frais, ou null pour l’effacer. Un pourcentage est entre 0 et 100. Le total ne devient pas négatif. societe_id facture une société déjà sur la fiche. particulier : true retire la société du dossier. La réponse renvoie statut non_visible, visible ou annule.",
     input: {
       id: z.string().trim().optional().describe("Identifiant du dossier"),
       reference: z.string().trim().max(80).optional().describe("Référence du dossier"),
@@ -1075,7 +1089,7 @@ export const MCP_TOOLS: ToolDef[] = [
           montant: z
             .union([z.number(), z.string()])
             .optional()
-            .describe("Montant total. Seul : la quantité reste et le prix unitaire se recalcule"),
+            .describe("Montant total en euros. Seul : la quantité reste et le prix unitaire se recalcule. Une devise citée dans le libellé ne le convertit pas"),
           valider: z
             .boolean()
             .optional()
@@ -1511,7 +1525,7 @@ export const MCP_TOOLS: ToolDef[] = [
     write: true,
     openWorld: true,
     description:
-      "Envoie au client du dossier la carte d’embarquement déjà déposée. document_id : PDF de type carte d’embarquement. Le fichier part en en-tête Document du modèle carte_embarquement. Un PDF de plusieurs pages (une page par passager ; un bébé reste sur la page de l’adulte) part en un message par passager, avec le prénom, le vol, le trajet, l’horaire et le siège lus sur la page. Rien n’est inventé. Si un .pkpass du même passager est déjà déposé, le lien Apple Wallet de ce passager part ensuite, quand le modèle message libre est approuvé. Si la lecture échoue : prenom, vol, trajet, date_heure, siege, ou passagers (mêmes champs, nom facultatif). Un passager déjà prévenu ne repart pas. Sans modèle approuvé par Meta, rien ne part et la réponse décrit le modèle à soumettre. Le numéro de pièce n’est pas renvoyé. Sans confirmer, aperçu seulement : rien ne part.",
+      "Envoie au client du dossier la carte d’embarquement déjà déposée. document_id : PDF de type carte d’embarquement. Le fichier part en en-tête Document du modèle carte_embarquement. Un PDF de plusieurs pages (une page par passager ; un bébé reste sur la page de l’adulte) part en un message par passager, avec le prénom, le vol, le trajet, l’horaire et le siège lus sur la page. Rien n’est inventé. Si un .pkpass du même passager est déjà déposé, le lien Apple Wallet de ce passager part ensuite, quand le modèle message libre est approuvé. Si la lecture échoue : prenom, vol, trajet, date_heure, siege, ou passagers (mêmes champs, nom facultatif). Un passager déjà prévenu ne repart pas, même si un autre PDF du même vol et du même siège est déposé ensuite, sauf forcer true. Sans PDF lisible, rien ne part. Sans modèle approuvé par Meta, rien ne part et la réponse décrit le modèle à soumettre. Le numéro de pièce n’est pas renvoyé. Sans confirmer, aperçu seulement : rien ne part.",
     input: {
       document_id: z.string().trim().max(80).describe("Identifiant de la carte d’embarquement déjà sur le dossier"),
       prenom: z.string().trim().max(80).optional().describe("Prénom, si la lecture du PDF a échoué"),
@@ -1534,6 +1548,7 @@ export const MCP_TOOLS: ToolDef[] = [
         .max(9)
         .optional()
         .describe("Un passager par page, si la lecture du PDF a échoué. Rien n’est inventé."),
+      forcer: z.boolean().optional().describe("true pour renvoyer une carte déjà partie pour ce passager et ce vol"),
       confirmer: confirmOpt,
     },
     run: (args) =>
@@ -2717,7 +2732,7 @@ export const MCP_TOOLS: ToolDef[] = [
     name: "ajouter_carte",
     write: true,
     description:
-      "Ajoute une carte au dossier, comme le formulaire d’étape : train, transfert, activité, voiture, bateau, assurance, frais, chauffeur, VIP, visa, enregistrement, dépense, accueil, vol ou hôtel. La carte reste cachée. Le séjour caché ne débite pas. Aucun message. Pour un train, details.voiture et details.places (« Prénom 320, … ») sont recopiés sur chaque passager (voiture, seat). Une place absente reste vide. La visibilité ne change pas. Vol et hôtel détaillés : ajouter_vol et ajouter_hotel. Pas de numéro de pièce ni de carte.",
+      "Ajoute une carte au dossier, comme le formulaire d’étape : train, transfert, activité, voiture, bateau, assurance, frais, chauffeur, VIP, visa, enregistrement, dépense, accueil, vol ou hôtel. La carte reste cachée. Le séjour caché ne débite pas. Aucun message. Pour une dépense, prix est en euros : une devise citée dans le titre, par exemple « (39 863,32 MXN) », ne convertit pas ce montant. Une saisie hors euros passe par details.devise. Pour un train, details.voiture et details.places (« Prénom 320, … ») sont recopiés sur chaque passager (voiture, seat). Une place absente reste vide. La visibilité ne change pas. Vol et hôtel détaillés : ajouter_vol et ajouter_hotel. Pas de numéro de pièce ni de carte.",
     input: {
       dossier_id: z.string().trim().max(80).optional(),
       reference: z.string().trim().max(80).optional(),
@@ -2727,9 +2742,12 @@ export const MCP_TOOLS: ToolDef[] = [
       confirmation: z.string().trim().max(80).optional(),
       debut: z.string().trim().max(40).optional().describe("Date ou heure locale"),
       fin: z.string().trim().max(40).optional(),
-      prix: z.union([z.number(), z.string()]).optional(),
+      prix: z.union([z.number(), z.string()]).optional().describe("Montant en euros. Une devise citée dans le titre ne le convertit pas"),
       inclure_transactions: z.boolean().optional(),
-      details: z.record(z.string(), z.unknown()).optional().describe("Champs de la carte, sans numéro de pièce"),
+      details: z
+        .record(z.string(), z.unknown())
+        .optional()
+        .describe("Champs de la carte, sans numéro de pièce. Dépense hors euros : details.devise (ex. MXN) et le montant dans cette devise"),
     },
     run: (args) => ajouterCarte(args),
   },
@@ -3011,6 +3029,7 @@ export const MCP_TOOLS: ToolDef[] = [
           prix: z.union([z.number(), z.string()]).optional().describe("Prix vendu. Omis : pas de vente, seulement le libellé"),
         })
         .optional(),
+      confirmer_doublon: z.boolean().optional().describe("true pour créer un extra malgré une carte proche"),
     },
     run: (args) => comptabiliteSortie(args),
   },
@@ -3291,15 +3310,31 @@ export const MCP_TOOLS: ToolDef[] = [
     write: true,
     openWorld: true,
     description:
-      "Change le plafond d’une carte Pliant du dossier, comme Modifier le plafond. dossier_id ou reference, carte_id s’il y a plusieurs cartes, plafond en euros. Sans confirmer, aperçu : libellé, quatre derniers chiffres, plafond actuel et nouveau. confirmer true écrit le plafond total et le même montant par transaction, relit la carte, et ne confirme que si les deux montants sont le nouveau plafond. Le dossier est alors mis à jour. Le numéro complet ne sort pas.",
+      "Change le plafond d’une carte Pliant. Avec dossier_id ou reference : carte du dossier, comme Modifier le plafond. carte_id s’il y a plusieurs cartes, plafond en euros. Sans dossier : carte générale hors dossier, identifiée par carte_id, pliant_card_id, ou last4 s’il est unique. Sans confirmer, aperçu : libellé, quatre derniers chiffres, titulaire, statut, plafond actuel et nouveau, période. confirmer true écrit le plafond, relit la carte, et ne confirme que si le plafond relu est le nouveau. Sur un dossier, le montant par transaction suit le plafond et la période reste TOTAL. Hors dossier, la période déjà lue (MONTHLY, TOTAL, etc.) est conservée, et le montant par transaction n’est aligné que s’il suivait déjà le plafond. Le numéro complet ne sort pas. Jeton général, jeton carte, ou clé tbk_ avec le droit Créer une carte Pliant.",
     input: {
       dossier_id: z.string().trim().max(80).optional(),
       reference: z.string().trim().max(80).optional(),
       carte_id: z.string().trim().max(80).optional().describe("Carte du dossier, ou identifiant Pliant"),
+      pliant_card_id: z.string().trim().max(80).optional().describe("Identifiant Pliant, hors dossier"),
+      last4: z.string().trim().max(8).optional().describe("Quatre derniers chiffres, s’ils désignent une seule carte"),
       plafond: z.union([z.number(), z.string()]).describe("Nouveau plafond en euros"),
       confirmer: z.boolean().optional().describe("true pour modifier. Sans true : aperçu"),
     },
     run: (args: ToolArgs) => modifierPlafondPliant(args),
+  },
+  {
+    name: "lister_cartes_pliant",
+    openWorld: true,
+    description:
+      "Liste ou lit les cartes Pliant en direct, y compris les cartes générales hors dossier. Filtres facultatifs : last4, label, carte_id ou pliant_card_id, statut. Chaque carte porte l’identifiant Pliant, le libellé, les quatre derniers chiffres, le titulaire, le statut, si elle est hors dossier, le plafond, le montant par transaction, le consommé de la période, le disponible, la devise et la période (MONTHLY, TOTAL, etc.). Lecture seule. Aucun numéro complet, aucune expiration, aucun CVV. Jeton général, jeton carte, ou clé tbk_ avec le droit Créer une carte Pliant.",
+    input: {
+      last4: z.string().trim().max(8).optional().describe("Quatre derniers chiffres"),
+      label: z.string().trim().max(80).optional().describe("Libellé, même partiel"),
+      carte_id: z.string().trim().max(80).optional().describe("Identifiant Pliant"),
+      pliant_card_id: z.string().trim().max(80).optional().describe("Identifiant Pliant"),
+      statut: z.string().trim().max(40).optional().describe("Statut Pliant, ex. ACTIVE ou LOCKED"),
+    },
+    run: (args: ToolArgs) => listerCartesPliant(args),
   },
   {
     name: "cloturer_carte_pliant",
@@ -4059,6 +4094,91 @@ export const MCP_TOOLS: ToolDef[] = [
       confirmer: z.boolean().optional().describe("true pour consigner un lien. Sans true : recherche seule"),
     },
     run: (args) => rechercheHotelsUnifiee(args, args.confirmer === true),
+  },
+  {
+    name: "chambres_hotel_unifiee",
+    write: false,
+    description:
+      "Toutes les chambres d’une fiche déjà trouvée : RateHawk et Little Emperors, identifiants de la fiche, dates, occupation. Tarifs au format de la recherche, prix net, commission, tri par prix fournisseur. Aucun prix de vente, aucune réservation. Coupé si UNIFIED_HOTEL_SEARCH_ENABLED est fermé. Expedia Rapid n’est pas appelé.",
+    input: {
+      ratehawkHids: z.array(z.union([z.number().int().positive(), z.string().trim().max(20)])).max(40).optional().describe("Identifiants RateHawk de la fiche, doublons compris"),
+      providerIds: z
+        .object({
+          ratehawk: z.array(z.union([z.number().int().positive(), z.string().trim().max(20)])).max(40).optional(),
+          little_emperors: z.array(z.string().trim().max(40)).max(20).optional(),
+          expedia: z.array(z.string().trim().max(40)).max(20).optional(),
+        })
+        .optional(),
+      checkIn: z.string().trim().max(10).describe("Arrivée, aaaa-mm-jj"),
+      checkOut: z.string().trim().max(10).describe("Départ, aaaa-mm-jj"),
+      rooms: z
+        .array(
+          z.object({
+            adults: z.number().int().min(1).max(8),
+            children: z.array(z.object({ age: z.number().int().min(0).max(17) })).max(6).optional(),
+          })
+        )
+        .min(1)
+        .max(8)
+        .optional(),
+      adults: z.number().int().min(1).max(8).optional(),
+      childrenAges: z.array(z.number().int().min(0).max(17)).max(6).optional(),
+      currency: z.string().trim().max(3).optional(),
+    },
+    run: (args) => chambresHotelUnifiee(args),
+  },
+  {
+    name: "ajouter_tarif_recherche_hotel",
+    write: true,
+    description:
+      "Pose un tarif de la recherche hôtels agence sur un dossier existant, comme le bouton Ajouter au dossier client. Carte hôtel cachée, sans prix de vente, sans fournisseur. Le prix proposé est celui affiché au client. Aucune réservation fournisseur, aucun paiement, aucun message. Sans confirmer, aperçu. confirmer true écrit.",
+    input: {
+      dossier_id: z.string().trim().max(80).optional().describe("Identifiant du dossier"),
+      reference: z.string().trim().max(80).optional().describe("Référence TB-…"),
+      options: z
+        .array(
+          z.object({
+            hotel: z.object({
+              name: z.string().trim().max(160),
+              city: z.string().trim().max(80).optional(),
+              stars: z.number().optional(),
+            }),
+            rate: z.object({
+              source: z.string().trim().max(40),
+              roomName: z.string().trim().max(160).optional(),
+              netCents: z.number(),
+              currency: z.string().trim().max(3).optional(),
+              eurCents: z.number().nullable().optional(),
+              board: z.object({ code: z.string().optional(), label: z.string().optional() }).optional(),
+              cancellation: z
+                .object({
+                  text: z.string().optional(),
+                  refundable: z.boolean().optional(),
+                  freeUntil: z.string().nullable().optional(),
+                })
+                .optional(),
+            }),
+            stay: z.object({
+              checkIn: z.string().trim().max(10),
+              checkOut: z.string().trim().max(10),
+              rooms: z.array(
+                z.object({
+                  adults: z.number().int().min(1).max(8),
+                  children: z.array(z.object({ age: z.number().int().min(0).max(17) })).optional(),
+                })
+              ),
+            }),
+          })
+        )
+        .min(1)
+        .max(3),
+      confirmer: confirmOpt,
+    },
+    run: async (args) => {
+      const { createServiceClient } = await import("@/lib/supabase/admin");
+      const { attachHotelQuotesFromMcp } = await import("@/lib/crm/hotel-providers/quote-dossier-run");
+      return attachHotelQuotesFromMcp(createServiceClient(), args);
+    },
   },
   {
     name: "decider_rapprochement_hotel",

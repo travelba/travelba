@@ -468,7 +468,7 @@ test("une liste d’hôtels garde les réussites et un délai seul est un échec
   });
 });
 
-test("une ville de plus de 80 hôtels garde les palaces 5 étoiles liés", () => {
+test("une ville de plus de 200 hôtels garde les palaces 5 étoiles liés", () => {
   const palaces = [
     { le: 7395, hid: 6595223, name: "Ritz Paris" },
     { le: 10505, hid: 7822859, name: "Le Meurice" },
@@ -477,7 +477,7 @@ test("une ville de plus de 80 hôtels garde les palaces 5 étoiles liés", () =>
     { le: 7027, hid: 7857611, name: "Shangri-La Paris" },
     { le: 9433, hid: 10119642, name: "Cheval Blanc Paris" },
   ];
-  const ordinary = 114;
+  const ordinary = 210;
   const links: SupplierLinkRecord[] = [];
   const canonicals: { id: string; stars: null }[] = [];
   const stars = new Map<number, number>();

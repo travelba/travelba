@@ -364,7 +364,7 @@ export function ExpediaRatePanel({
   }
 
   return (
-    <div className="space-y-2">
+    <div className="w-full space-y-2 md:w-auto">
       <ExpediaBreakdown desk={desk} transport={transport} />
       <OccupancyLine rooms={desk.occupancy} />
       <ExpediaStay stay={desk.stay} />
@@ -381,7 +381,11 @@ export function ExpediaRatePanel({
           {beds.length > 1 ? <p className="text-xs text-muted">{EXPEDIA_BED_NOTE_FR}</p> : null}
         </div>
       ) : null}
-      <button type="button" className="rounded-full bg-[var(--admin-navy)] px-3 py-1 text-xs font-semibold text-white" onClick={() => setOpen((value) => !value)}>
+      <button
+        type="button"
+        className="inline-flex min-h-[44px] w-full items-center justify-center rounded-full bg-[var(--admin-navy)] px-3 py-2.5 text-sm font-semibold text-white md:min-h-0 md:w-auto md:py-1 md:text-xs"
+        onClick={() => setOpen((value) => !value)}
+      >
         Réserver
       </button>
       {open ? (

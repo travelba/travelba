@@ -28,6 +28,7 @@ const CREATE = new Set([
   "fiche_vers_accompagnant",
   "ajouter_vol",
   "ajouter_hotel",
+  "ajouter_tarif_recherche_hotel",
   "ajouter_accueil_vip",
   "ajouter_piece",
   "creer_carte_pliant",
@@ -116,6 +117,7 @@ const PHRASES: Record<string, string> = {
   definir_visibilite_carte: "Visibilité de carte modifiée",
   preparer_message_carnet: "Message de carnet préparé",
   ajouter_hotel: "Hôtel ajouté",
+  ajouter_tarif_recherche_hotel: "Proposition d’hôtel posée sur le dossier",
   corriger_fiche_hotel: "Fiche hôtel corrigée",
   modifier_hotel: "Hôtel modifié",
   poser_photo_hotel: "Photo d’hôtel posée",
@@ -173,6 +175,7 @@ const PHRASES: Record<string, string> = {
   comptabilite_sortie: "Sortie fournisseur rapprochée",
   refuser_encaissement: "Encaissement refusé",
   remboursement_hotel: "Demande de remboursement hôtel",
+  modifier_plafond_pliant: "Plafond Pliant modifié",
 };
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;

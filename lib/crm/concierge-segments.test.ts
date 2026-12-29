@@ -137,8 +137,8 @@ test("si tout est passé, on le dit, sans inventer aujourd’hui", async () => {
   assert.match(time.reply, /déjà passés/i);
   assert.match(time.reply, /20 novembre 2026/);
   assert.match(time.reply, /07h50/);
-  assert.match(time.reply, /04h50/);
-  assert.match(time.reply, /Asia\/Dubai/);
+  assert.match(time.reply, /heure locale/);
+  assert.doesNotMatch(time.reply, /heure de Paris/);
   assert.doesNotMatch(time.reply, /aujourd’hui|aujourd'hui/);
   const terminal = await reply("Quel est le terminal ?", dossier);
   assert.match(terminal.reply, /déjà passés/i);
@@ -214,10 +214,10 @@ test("l’enregistrement ne promet que ce qui est noté", async () => {
     ],
   });
   const open = await reply("Tu pourras me faire le check-in ?", dossier);
-  assert.match(open.reply, /sans engagement/);
+  assert.match(open.reply, /Travel BA/);
   assert.match(open.reply, /à faire/);
   assert.match(open.reply, /pas encore ouverte|Fenêtre/i);
-  assert.doesNotMatch(open.reply, /effectuera|s’occupe|s'occupe/);
+  assert.doesNotMatch(open.reply, /heure de Paris|Je confirme/);
   const done = await reply("Tu pourras me faire le check-in ?", dossier, NOW, [{ flightNumber: "AF1180", status: "fait" }]);
   assert.match(done.reply, /enregistrement fait/i);
   assert.doesNotMatch(done.reply, /effectuera|sans engagement/);

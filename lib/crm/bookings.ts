@@ -14,7 +14,8 @@ import {
   type CrmTransaction,
 } from "@/lib/crm/types";
 import { statedTicketCount } from "@/lib/crm/item-match";
-import { expenseAwaitsValidation, expenseCountsForClient } from "@/lib/crm/expense-validation";
+import { expenseSoldToClient, type PliantCostLink, type PliantSaleCard } from "@/lib/crm/pliant-expense";
+import { expenseLooksUnconverted } from "@/lib/crm/expense-eur";
 import { detailsForCardVisibility, flightAmountIsGroupTotal, hotelDisplayName, publishRevealIds } from "@/lib/crm/carnet";
 import { shownClientNote } from "@/lib/crm/public-booking";
 import { nextStayLabels } from "@/lib/crm/staff-stay";
@@ -221,6 +222,7 @@ export function itemSellingAmount(item: {
 }): number | null {
   const unit = Number(item.amount);
   if (!Number.isFinite(unit) || unit <= 0) return null;
+  if (isLedgerExpenseKind(item.kind) && expenseLooksUnconverted(item)) return null;
   if ((item.kind || "") !== "flight") return Math.round(unit * 100) / 100;
   if (flightAmountIsGroupTotal(item.details)) return Math.round(unit * 100) / 100;
   const count = statedTicketCount(item);
@@ -321,16 +323,20 @@ export function stayIncludedInLedger(booking: {
  */
 export function itemIncludedInLedger(
   item: {
+    id?: string;
     kind?: string | null;
     amount?: number | string | null;
     include_in_ledger?: boolean | null;
     details?: unknown;
     price_mode?: string | null;
+    lifecycle?: string | null;
+    title?: string | null;
   },
   clientSettlesStay: boolean,
-  stayMode: StayPriceMode = "cartes"
+  stayMode: StayPriceMode = "cartes",
+  sale?: { items?: readonly PliantSaleCard[]; costs?: readonly PliantCostLink[] }
 ) {
-  if (isLedgerExpenseKind(item.kind)) return !expenseAwaitsValidation(item);
+  if (isLedgerExpenseKind(item.kind)) return expenseSoldToClient(item, sale?.items || [], sale?.costs || []);
   if (isExtraItemKind(item.kind)) return Boolean(item.include_in_ledger);
   if (stayMode === "forfait" || clientSettlesStay) return false;
   const details =
@@ -374,15 +380,31 @@ export function bookingTotalFromItems(
 }
 
 async function loadStayCards(supabase: SupabaseClient, bookingId: string, label: string) {
-  const columns = "amount, kind, details, start_at, lifecycle, price_mode";
+  const columns = "id, amount, kind, details, start_at, lifecycle, price_mode, title, supplier, include_in_ledger";
   const first = await supabase.from("crm_booking_items").select(columns).eq("booking_id", bookingId);
   if (first.error && missingDbColumn(first.error, "price_mode")) {
     return must(
-      await supabase.from("crm_booking_items").select("amount, kind, details, start_at, lifecycle").eq("booking_id", bookingId),
+      await supabase
+        .from("crm_booking_items")
+        .select("id, amount, kind, details, start_at, lifecycle, title, supplier, include_in_ledger")
+        .eq("booking_id", bookingId),
       label
     );
   }
   return must(first, label);
+}
+
+async function loadSaleCosts(supabase: SupabaseClient, bookingId: string) {
+  const { data, error } = await supabase
+    .from("crm_trip_costs")
+    .select("source, source_id, booking_item_id")
+    .eq("booking_id", bookingId);
+  if (error) return [];
+  return ((data || []) as { source?: string | null; source_id?: string | null; booking_item_id?: string | null }[]).map((row) => ({
+    source: row.source || "",
+    sourceId: row.source_id || "",
+    bookingItemId: row.booking_item_id || null,
+  }));
 }
 
 export async function syncBookingTotalFromItems(supabase: SupabaseClient, bookingId: string) {
@@ -412,11 +434,15 @@ export function agencyCommissionExternalId(bookingId: string) {
 }
 
 type AgencyFeeItem = {
+  id?: string;
   kind?: string | null;
   amount?: number | null;
   start_at?: string | null;
   details?: Record<string, unknown> | null;
   lifecycle?: string | null;
+  title?: string | null;
+  supplier?: string | null;
+  include_in_ledger?: boolean | null;
 };
 
 /**
@@ -426,14 +452,19 @@ type AgencyFeeItem = {
  * Une étape annulée ou remplacée sort. Une dépense Pliant encore « à valider » n’est pas vendue.
  * La commission n’est pas une carte : elle ne peut pas entrer dans sa propre assiette.
  */
-export function agencyFeeBaseFromItems(items: AgencyFeeItem[]) {
+export function agencyFeeBaseFromItems(
+  items: AgencyFeeItem[],
+  sale?: { items?: readonly PliantSaleCard[]; costs?: readonly PliantCostLink[] }
+) {
   const extras: { amount: number | null }[] = [];
   const expenses: { amount: number | null }[] = [];
+  const cards = sale?.items || items;
+  const costs = sale?.costs || [];
   for (const item of items) {
     if (!isActiveItem(item)) continue;
     const amount = itemSellingAmount(item);
     if (isExtraItemKind(item.kind)) extras.push({ amount });
-    else if (expenseCountsForClient(item)) expenses.push({ amount });
+    else if (expenseSoldToClient(item, cards, costs)) expenses.push({ amount });
   }
   return agencyFeeBaseAmount({
     stayTotal: bookingTotalFromItems(items),
@@ -632,6 +663,7 @@ export async function syncTicketingFee(_supabase: SupabaseClient, _booking: CrmB
 
 export async function syncAgencyCommission(supabase: SupabaseClient, booking: CrmBooking) {
   const itemRows = await loadStayCards(supabase, booking.id, "Assiette des frais d’agence");
+  const saleCosts = await loadSaleCosts(supabase, booking.id);
   const fee = await agencyFeeForBooking(supabase, booking);
   const zeroFees = await ownerHasZeroFees(supabase, booking.customer_id);
   const feesLocked = zeroFees ? await bookingFeesAreLocked(supabase, booking.id) : false;
@@ -643,7 +675,7 @@ export async function syncAgencyCommission(supabase: SupabaseClient, booking: Cr
   const amount = agencyCommissionAmount({
     enabled,
     status: booking.status,
-    base: agencyFeeBaseFromItems(itemRows || []),
+    base: agencyFeeBaseFromItems(itemRows || [], { items: itemRows || [], costs: saleCosts }),
     visibleToClient: booking.visible_to_client,
     rate: fee.rate,
   });
@@ -742,6 +774,8 @@ export async function syncBookingItemDebits(supabase: SupabaseClient, booking: C
     .select("*")
     .eq("booking_id", booking.id);
   const rows = (items || []) as CrmBookingItem[];
+  const saleCosts = await loadSaleCosts(supabase, booking.id);
+  const sale = { items: rows, costs: saleCosts };
   const itemPrefix = `booking:${booking.id}:item:`;
   const expensePrefix = `booking:${booking.id}:expense:`;
   const { data: existingRows } = await supabase
@@ -772,7 +806,7 @@ export async function syncBookingItemDebits(supabase: SupabaseClient, booking: C
       status: booking.status,
       amount,
       hasOpenDebit: Boolean(debit),
-      includeInLedger: itemIncludedInLedger(item, booking.client_settles_stay === true, readStayPriceMode(booking)),
+      includeInLedger: itemIncludedInLedger(item, booking.client_settles_stay === true, readStayPriceMode(booking), sale),
       visibleToClient: booking.visible_to_client,
     });
     const label = bookingItemDebitLabel(item, booking.reference);
@@ -1018,6 +1052,12 @@ export async function syncBookingTitleFromSteps(supabase: SupabaseClient, bookin
 }
 
 export async function refreshBookingLedger(supabase: SupabaseClient, bookingId: string) {
+  try {
+    const { settleBookingExpenses } = await import("@/lib/crm/expense-eur-db");
+    await settleBookingExpenses(supabase, bookingId);
+  } catch (error) {
+    console.error("[expense-eur] règlement", error instanceof Error ? error.message : "échec");
+  }
   await syncBookingTotalFromItems(supabase, bookingId);
   await syncBookingTitleFromSteps(supabase, bookingId);
   const { data } = await supabase.from("crm_bookings").select("*").eq("id", bookingId).maybeSingle();

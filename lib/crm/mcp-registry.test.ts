@@ -149,6 +149,7 @@ const EXPECTED = [
   "demande_hotel",
   "remboursement_hotel",
   "modifier_plafond_pliant",
+  "lister_cartes_pliant",
   "cloturer_carte_pliant",
   "importer_pieces",
   "deposer_billet",
@@ -196,6 +197,8 @@ const EXPECTED = [
   "gerer_societe_partagee",
   "creer_societe_partagee",
   "recherche_hotels_unifiee",
+  "chambres_hotel_unifiee",
+  "ajouter_tarif_recherche_hotel",
   "decider_rapprochement_hotel",
   "anomalies_little_emperors",
   "chaine_hotel_production",
@@ -352,6 +355,7 @@ const WRITE_TOOLS = [
   "gerer_societe_partagee",
   "creer_societe_partagee",
   "recherche_hotels_unifiee",
+  "ajouter_tarif_recherche_hotel",
   "decider_rapprochement_hotel",
   "anomalies_little_emperors",
   "relancer_chaine_hotel",
@@ -401,6 +405,10 @@ test("mcp tools stay unique, named, and under the cap", () => {
   assert.equal(MCP_TOOLS.find((tool) => tool.name === "bloquer_carte_pliant")?.write, true);
   assert.equal(MCP_TOOLS.find((tool) => tool.name === "bloquer_carte_pliant")?.openWorld, true);
   assert.equal(MCP_TOOLS.find((tool) => tool.name === "bloquer_carte_pliant")?.cardSecrets, undefined);
+  assert.equal(MCP_TOOLS.find((tool) => tool.name === "lister_cartes_pliant")?.write, undefined);
+  assert.equal(MCP_TOOLS.find((tool) => tool.name === "lister_cartes_pliant")?.cardSecrets, undefined);
+  assert.match(MCP_TOOLS.find((tool) => tool.name === "lister_cartes_pliant")?.description || "", /hors dossier/);
+  assert.match(MCP_TOOLS.find((tool) => tool.name === "modifier_plafond_pliant")?.description || "", /MONTHLY/);
   assert.match(MCP_TOOLS.find((tool) => tool.name === "bloquer_carte_pliant")?.description || "", /debloquer/);
   assert.match(MCP_TOOLS.find((tool) => tool.name === "fiche_dossier")?.description || "", /carte_id/);
   assert.match(MCP_TOOLS.find((tool) => tool.name === "fiche_dossier")?.description || "", /voyageur_id/);

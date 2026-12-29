@@ -121,7 +121,15 @@ export type NormalizedRate = {
     coords?: LatLng | null;
     address?: string | null;
   };
-  room: { label: string; images?: string[] };
+  room: {
+    label: string;
+    images?: string[];
+    description?: string | null;
+    amenities?: string[];
+    rgExt?: Record<string, number> | null;
+  };
+  /** Description d’hôtel déjà lue. Absente si le fournisseur ne l’envoie pas. */
+  hotelDescription?: string | null;
   price: NormalizedMoney;
   /**
    * Commission fournisseur seulement. Pas de majoration, pas de gain, pas de prix de vente.

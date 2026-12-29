@@ -9,6 +9,8 @@ test("le fuseau suit l’aéroport, pas une heure inventée", () => {
   assert.equal(timezoneForIata("LPA"), "Atlantic/Canary");
   assert.equal(timezoneForIata("FNC"), "Atlantic/Madeira");
   assert.equal(timezoneForIata("JFK"), "America/New_York");
+  assert.equal(timezoneForIata("ACA"), "America/Mexico_City");
+  assert.equal(timezoneForIata("NLU"), "America/Mexico_City");
   assert.equal(timezoneForIata("ABI"), null);
   assert.equal(timezoneForIata("XXX"), null);
   assert.equal(timezoneForIata(""), null);

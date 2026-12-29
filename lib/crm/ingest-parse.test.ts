@@ -43,6 +43,7 @@ import {
 import { IMPORT_QUOTE_NOTE } from "./email-detach";
 import { decideEmailIngestAction } from "./email-match";
 import { findMatchingItem, mergeExtractItems } from "./item-match";
+import { flightBaggageView } from "./flight-baggage";
 
 const AMADEUS_HAHN = `
 Reçu de Billet Electronique Reference du dossier XL8LPD CheckMyTrip App
@@ -408,7 +409,7 @@ describe("reçu compagnie, une passagère et des références AF/PNR", () => {
     assert.equal(parsed.travelers[0]?.last_name, "Benillouche");
     const flight = parsed.items.find((item) => item.kind === "flight");
     const details = flight?.details as { passengers?: { first_name: string; last_name: string }[]; ticket_count?: number };
-    assert.equal(details?.ticket_count, 1);
+    assert.equal(details?.ticket_count, undefined);
     assert.deepEqual(
       (details?.passengers || []).map((row) => `${row.first_name} ${row.last_name}`),
       ["Zoe Benillouche"]
@@ -1057,7 +1058,7 @@ describe("mergeExtractItems", () => {
       }))
     );
     assert.equal(merged.length, 1);
-    assert.equal((merged[0]?.details as { ticket_count?: number } | undefined)?.ticket_count, 5);
+    assert.equal((merged[0]?.details as { ticket_count?: number } | undefined)?.ticket_count, undefined);
   });
 });
 
@@ -1577,6 +1578,11 @@ describe("parseTransaviaConfirmation", () => {
     assert.equal(parsed.items[0]?.start_at, "2026-12-14T11:30:00");
     assert.equal(parsed.items[0]?.end_at, "2026-12-14T17:10:00");
     assert.equal(parsed.items[0]?.details?.baggage, "1 bagage à main 40 × 30 × 20 cm");
+    assert.equal(
+      flightBaggageView(parsed.items[0]?.details as Record<string, unknown>)?.resume,
+      "1 sac sous le siège, 40 × 30 × 20 cm"
+    );
+    assert.doesNotMatch(String(flightBaggageView(parsed.items[0]?.details as Record<string, unknown>)?.resume), /cabine/);
     assert.equal(parsed.items[0]?.details?.document_amount, undefined);
     assert.equal(parsed.items[1]?.details?.flight_number, "TO 1002");
     assert.equal(parsed.items[1]?.details?.from, "TLV");

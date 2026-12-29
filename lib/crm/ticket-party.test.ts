@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { parseTicketPassengers } from "./ingest-parse";
-import { guardAutoFlightTravelers, passengerIsFareMention } from "./ticket-party";
+import { guardAutoFlightTravelers, passengerIsFareMention, passengerIsTariffNoise } from "./ticket-party";
 
 test("une mention tarifaire n’est pas un passager, à la lecture comme à l’import", () => {
   assert.equal(passengerIsFareMention({ first_name: "Penalties", last_name: "Apply" }), true);
@@ -13,6 +13,12 @@ test("une mention tarifaire n’est pas un passager, à la lecture comme à l’
   assert.equal(parseTicketPassengers("FARE/RULES").length, 0);
   assert.equal(parseTicketPassengers("NON/REFUNDABLE").length, 0);
   assert.equal(parseTicketPassengers("MARTIN/LEA MRS").length, 1);
+  assert.equal(passengerIsTariffNoise({ first_name: "Madame", last_name: "Benillouche" }), true);
+  assert.equal(passengerIsTariffNoise({ first_name: "Saver", last_name: "End" }), true);
+  assert.equal(passengerIsTariffNoise({ first_name: "Flex", last_name: "Basic" }), true);
+  assert.equal(passengerIsTariffNoise({ first_name: "Lea", last_name: "Martin" }), false);
+  assert.equal(parseTicketPassengers("Chère Madame Benillouche").length, 0);
+  assert.equal(parseTicketPassengers("SAVER/END").length, 0);
   const guarded = guardAutoFlightTravelers({
     items: [
       {

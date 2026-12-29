@@ -2,6 +2,7 @@ import { notFound } from "next/navigation";
 import { UnifiedHotelSearch } from "@/components/admin/UnifiedHotelSearch";
 import { PageEyebrow, PageTitle } from "@/components/crm/ui";
 import { requireStaffPage } from "@/lib/crm/auth";
+import { expediaSearchEnabled } from "@/lib/crm/expedia/config";
 import { unifiedHotelSearchEnabled } from "@/lib/crm/hotel-providers/unified-search";
 
 export const metadata = { title: "Recherche hôtels" };
@@ -14,13 +15,13 @@ export default async function UnifiedHotelSearchPage() {
   if (!unifiedHotelSearchEnabled()) notFound();
 
   return (
-    <div>
+    <div className="pb-[calc(7rem+env(safe-area-inset-bottom))] lg:pb-0">
       <PageEyebrow>Espace agence</PageEyebrow>
       <PageTitle
         title="Recherche hôtels"
-        subtitle="Chaque hôtel une fois, avec le prix net fournisseur et la commission."
+        subtitle="Chaque hôtel une fois. RateHawk s’affiche avec +10 %, le net fournisseur reste visible."
       />
-      <UnifiedHotelSearch />
+      <UnifiedHotelSearch expediaEnabled={expediaSearchEnabled()} />
     </div>
   );
 }

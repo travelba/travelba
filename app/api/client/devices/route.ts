@@ -4,8 +4,56 @@ import { isApnsDeviceToken } from "@/lib/crm/apns-token";
 import { missingDbColumn } from "@/lib/crm/optional-column";
 import { cleanAppVersion } from "@/lib/crm/push-payload";
 import { createServiceClient } from "@/lib/supabase/admin";
+import { isNativeAppUserAgent } from "@/lib/crm/native-portal";
 
 export const runtime = "nodejs";
+
+
+const DIAG_STEPS = new Set([
+  "start",
+  "not-ios",
+  "permission",
+  "registered",
+  "token-missing",
+  "published",
+  "publish-failed",
+  "token-event",
+  "registration-error",
+  "error",
+]);
+const DIAG_PERMISSIONS = new Set(["granted", "denied", "prompt", "prompt-with-rationale", "not-ios", "error"]);
+
+function diagPick(value: unknown, allowed: Set<string>) {
+  return typeof value === "string" && allowed.has(value) ? value : undefined;
+}
+
+function diagFlag(value: unknown) {
+  return typeof value === "boolean" ? value : undefined;
+}
+
+function diagNum(value: unknown, max: number) {
+  return typeof value === "number" && Number.isFinite(value) ? Math.max(0, Math.min(max, Math.round(value))) : undefined;
+}
+
+/** Journal de diagnostic : uniquement des métadonnées non sensibles, jamais de jeton ni d’e-mail. */
+async function logPushDiag(request: Request, body: Record<string, unknown> | null) {
+  const auth = await requireCustomer();
+  console.info(
+    "[push-diag]",
+    JSON.stringify({
+      signedIn: !(auth instanceof NextResponse),
+      nativeUa: isNativeAppUserAgent(request.headers.get("user-agent")),
+      step: diagPick(body?.step, DIAG_STEPS) ?? "unknown",
+      permission: diagPick(body?.permission, DIAG_PERMISSIONS),
+      hasToken: diagFlag(body?.hasToken),
+      status: diagNum(body?.status, 599),
+      force: diagFlag(body?.force),
+      waitedMs: diagNum(body?.waitedMs, 60000),
+      registrationFailed: diagFlag(body?.registrationFailed),
+    })
+  );
+  return NextResponse.json({ ok: true });
+}
 
 function schemaMissing(code: string | undefined) {
   return code === "42P01" || code === "PGRST205";
@@ -13,11 +61,18 @@ function schemaMissing(code: string | undefined) {
 
 /** Enregistre le jeton APNs de l’appareil du titulaire connecté. */
 export async function POST(request: Request) {
+  const diagBody = (await request.clone().json().catch(() => null)) as Record<string, unknown> | null;
+  if (diagBody?.diag === true) return logPushDiag(request, diagBody);
   const auth = await requireCustomer();
-  if (auth instanceof NextResponse) return auth;
+  const nativeUa = isNativeAppUserAgent(request.headers.get("user-agent"));
+  if (auth instanceof NextResponse) {
+    console.info("[devices]", JSON.stringify({ method: "POST", result: "unauthenticated", status: auth.status, nativeUa }));
+    return auth;
+  }
   const body = (await request.json().catch(() => null)) as { token?: unknown; platform?: unknown; appVersion?: unknown } | null;
   const token = typeof body?.token === "string" ? body.token.replace(/\s+/g, "") : "";
   if (body?.platform !== "ios" || !isApnsDeviceToken(token)) {
+    console.info("[devices]", JSON.stringify({ method: "POST", result: "invalid", platformIos: body?.platform === "ios", tokenShape: isApnsDeviceToken(token), nativeUa }));
     return jsonError("Jeton d’appareil invalide.");
   }
   const admin = createServiceClient();
@@ -38,8 +93,10 @@ export async function POST(request: Request) {
   if (error) {
     if (schemaMissing(error.code)) return jsonError("Les notifications de l’application ne sont pas encore ouvertes.", 503);
     console.error("[devices]", error.code ?? "?");
+    console.info("[devices]", JSON.stringify({ method: "POST", result: "db-error", code: error.code ?? "?", nativeUa }));
     return jsonError("L’appareil n’a pas pu être enregistré.");
   }
+  console.info("[devices]", JSON.stringify({ method: "POST", result: "saved", appVersion: appVersion || null, nativeUa }));
   return NextResponse.json({ ok: true });
 }
 

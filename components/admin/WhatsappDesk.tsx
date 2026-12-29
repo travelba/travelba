@@ -35,7 +35,7 @@ export function WhatsappDesk({
         return;
       }
       setText("");
-      setNote("Message envoyé. Le Concierge reste en pause 12 heures. « Rendre au Concierge » le réactive.");
+      setNote("Message envoyé. Le Concierge se tait 20 minutes, puis reprend. « Reprendre la main » le coupe 12 heures.");
       router.refresh();
     } finally {
       setBusy(false);

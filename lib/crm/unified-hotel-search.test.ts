@@ -68,7 +68,7 @@ function rate(input: {
     name: input.name,
     city: input.city || "Paris",
     address: input.address,
-    stars: input.stars,
+    stars: input.stars ?? 5,
     coords: input.lat == null || input.lng == null ? null : { lat: input.lat, lng: input.lng },
   });
   assert.ok(built);
@@ -381,7 +381,7 @@ test("une ville interroge d’abord les hôtels reliés, et le lot lent n’effa
         return { rates: [rate({ provider: "ratehawk", id: "7", name: "Ritz", net: "180.00" })], error: null };
       }
       assert.equal(query.radius, 2_000);
-      assert.equal(query.hotelCap, 40);
+      assert.equal(query.hotelCap, 48);
       await new Promise(() => {});
       return { rates: [], error: null };
     },
@@ -979,8 +979,9 @@ test("W Barcelona ne garde que cet hôtel, sans voisin ni fiche vide", async () 
   );
   assert.deepEqual(
     result.hotels[0]?.rates.map((row) => row.netCents),
-    [39000, 42000]
+    [42000, 39000]
   );
+  assert.equal(result.hotels[0]?.rates[1]?.source, "ratehawk");
 });
 
 test("un lien RateHawk proposed reste séparé, un rejected aussi, un confirmed regroupe", () => {
@@ -1508,6 +1509,98 @@ test("le même mot distinctif loin et dans une autre rue reste deux fiches", () 
   assert.equal(grouped.hotels.length, 2);
 });
 
+test("Crivi's Hotel et Hotel Crivi's fusionnent malgré l’ordre des mots et les codes Mi IT", () => {
+  const grouped = groupRatesByCanonical(
+    [
+      rate({
+        provider: "ratehawk",
+        id: "7500804",
+        name: "Crivi's Hotel",
+        city: "Milan",
+        address: "Corso di Porta Vigentina, 46, Milan",
+        net: "77.00",
+        lat: 45.452972,
+        lng: 9.196165,
+      }),
+      rate({
+        provider: "ratehawk",
+        id: "11252167",
+        name: "Hotel Crivi's",
+        city: "Milan",
+        address: "Corso di Porta Vigentina, 46 , Milan , Mi , IT , 20122, Milan",
+        net: "86.00",
+        lat: 45.45295,
+        lng: 9.196285,
+      }),
+    ],
+    memory()
+  );
+  assert.equal(grouped.hotels.length, 1);
+  assert.deepEqual(
+    grouped.hotels[0]?.rates.map((row) => row.providerHotelId),
+    ["7500804", "11252167"]
+  );
+  assert.equal(grouped.confirmedLinks.every((link) => !supplierLinkCanBeStored(link)), true);
+});
+
+test("Four Seasons George V et Prince de Galles restent deux fiches RateHawk", () => {
+  const grouped = groupRatesByCanonical(
+    [
+      rate({
+        provider: "ratehawk",
+        id: "7947215",
+        name: "Four Seasons George V Hotel",
+        city: "Paris",
+        address: "Avenue George V 31, Paris",
+        net: "900.00",
+        lat: 48.868744,
+        lng: 2.300932,
+      }),
+      rate({
+        provider: "ratehawk",
+        id: "7571978",
+        name: "Prince de Galles, a Luxury Collection Hotel, Paris",
+        city: "Paris",
+        address: "Avenue George V 33, Paris",
+        net: "820.00",
+        lat: 48.869102,
+        lng: 2.300798,
+      }),
+    ],
+    memory()
+  );
+  assert.equal(grouped.hotels.length, 2);
+});
+
+test("SIRO One Za'abeel et One&Only One Za'abeel restent deux fiches RateHawk", () => {
+  const grouped = groupRatesByCanonical(
+    [
+      rate({
+        provider: "ratehawk",
+        id: "11167781",
+        name: "SIRO One Za'abeel",
+        city: "Dubai",
+        address: "Za'abeel Street, Zabeel 1, Dubaï",
+        net: "410.00",
+        lat: 25.22773,
+        lng: 55.29099,
+      }),
+      rate({
+        provider: "ratehawk",
+        id: "10680371",
+        name: "One&Only One Za'abeel",
+        city: "Dubai",
+        address: "Za'abeel Street, Za'abeel 1, Dubaï",
+        net: "980.00",
+        lat: 25.22791,
+        lng: 55.29116,
+      }),
+    ],
+    memory()
+  );
+  assert.equal(grouped.hotels.length, 2);
+});
+
 test("le nom seul, sans GPS ni adresse, ne fusionne pas deux fiches RateHawk", () => {
   const grouped = groupRatesByCanonical(
     [
@@ -1895,6 +1988,41 @@ test("W Barcelona reste une fiche, sans voisin, même avec l’expansion des dou
     result.hotels.some((hotel) => hotel.canonical.name.includes("Arts") || hotel.canonical.name.includes("SLS")),
     false
   );
+});
+
+test("une recherche Milan écarte les hôtels RateHawk de l’Ohio", async () => {
+  const result = await searchUnifiedHotels(
+    { destination: "Milan", checkIn: "2027-03-10", checkOut: "2027-03-12", rooms: [{ adults: 2, children: [] }], coords: { lat: 45.4642, lng: 9.19 } },
+    {
+      enabled: () => true,
+      memory: memory(),
+      providers: [
+        runner("little_emperors", async () => ({ rates: [] }), false),
+        runner("ratehawk", async () => ({
+          rates: [
+            {
+              ...rate({ provider: "ratehawk", id: "1", name: "Days Inn Milan", city: "Milan", net: "80.00", lat: 41.29, lng: -82.6 }),
+              hotel: {
+                ...rate({ provider: "ratehawk", id: "1", name: "Days Inn Milan", city: "Milan", net: "80.00", lat: 41.29, lng: -82.6 }).hotel,
+                country: "US",
+              },
+            },
+            {
+              ...rate({ provider: "ratehawk", id: "2", name: "Bulgari Hotel Milano", city: "Milan", net: "900.00", lat: 45.467, lng: 9.191 }),
+              hotel: {
+                ...rate({ provider: "ratehawk", id: "2", name: "Bulgari Hotel Milano", city: "Milan", net: "900.00", lat: 45.467, lng: 9.191 }).hotel,
+                country: "IT",
+              },
+            },
+          ],
+        })),
+        runner("expedia", async () => ({ rates: [] }), false),
+      ],
+    }
+  );
+  assert.equal(result.hotels.length, 1);
+  assert.equal(result.hotels[0]?.canonical.name, "Bulgari Hotel Milano");
+  assert.equal(result.providers.find((row) => row.provider === "ratehawk")?.rateCount, 1);
 });
 
 test("la route agence est coupée par défaut et le parcours client ne la lit pas", () => {

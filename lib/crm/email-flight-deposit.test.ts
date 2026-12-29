@@ -84,7 +84,7 @@ describe("dépôt des vols", () => {
       ]
     );
     const hurghada = (summed.items || []).find((item) => item.confirmation_ref === "KDQ68JS");
-    assert.equal((hurghada?.details as { ticket_count?: number } | undefined)?.ticket_count, 2);
+    assert.equal((hurghada?.details as { ticket_count?: number } | undefined)?.ticket_count, undefined);
     assert.equal(hurghada?.amount, 0);
     assert.equal((summed.travelers || []).length, 2);
   });
@@ -316,7 +316,7 @@ describe("garde-fou du rattachement automatique", () => {
       needs_review?: boolean;
       review_reason?: string;
     };
-    assert.equal(details.ticket_count, 1);
+    assert.equal(details.ticket_count, undefined);
     assert.deepEqual((details.passengers || []).map((row) => row.last_name), ["Benillouche"]);
     assert.equal(details.needs_review, true);
     assert.match(details.review_reason || "", /ne sont pas ajoutés/);

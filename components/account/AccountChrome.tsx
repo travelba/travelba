@@ -228,7 +228,7 @@ export function AccountChrome({
         </div>
       </div>
 
-      <main className={`mx-auto max-w-[480px] px-4 pt-4 sm:px-5 md:pb-28 ${hotels ? "pb-[calc(6.75rem+env(safe-area-inset-bottom,0px))]" : "pb-[calc(4.5rem+env(safe-area-inset-bottom,0px))]"}`}>
+      <main className={`mx-auto max-w-[480px] px-4 pt-4 sm:px-5 md:pb-28 ${hotels ? "pb-[calc(5.25rem+env(safe-area-inset-bottom,0px))]" : "pb-[calc(4.5rem+env(safe-area-inset-bottom,0px))]"}`}>
         {desk && !preview ? (
           <div
             role="status"

@@ -109,7 +109,7 @@ export const CRON_CADENCE: CronCadence[] = [
     path: "/api/cron/rail-tickets",
     schedule: "9,19,29,39,49,59 * * * *",
     reason:
-      "Le billet de train ou d’avion part dans les 24 h avant l’heure civile du départ. Toutes les 10 minutes, un passage raté est rattrapé avant le départ. Décalé à la minute 9 pour ne pas partir avec le statut des vols.",
+      "Le billet de train part dans les 24 h avant l’heure civile du départ. Les reçus de billet d’avion ne partent pas : après le check-in, ce sont les cartes d’embarquement. Toutes les 10 minutes, un passage raté est rattrapé avant le départ. Décalé à la minute 9 pour ne pas partir avec le statut des vols.",
   },
   {
     path: "/api/cron/travel-notices",

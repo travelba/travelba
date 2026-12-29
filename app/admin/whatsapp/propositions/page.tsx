@@ -33,7 +33,7 @@ export default async function ConciergeProposalsPage() {
         <PageEyebrow>Espace agence</PageEyebrow>
         <PageTitle
           title="À approuver"
-          subtitle="Le client ne reçoit ce texte qu’après votre accord, et seulement quand l’envoi est armé. Rien n’est réservé ni encaissé ici."
+          subtitle="Le client ne reçoit un texte WhatsApp qu’après votre accord, et seulement quand l’envoi est armé. Un courrier hôtel ne part qu’après Approuver. Rien n’est réservé ni encaissé ici."
         />
       </div>
       <ConciergeSubnav active="approuver" />

@@ -346,27 +346,146 @@ export type PliantCardLimits = {
   maxTransactionCount: number | null;
 };
 
+export const PLIANT_LIMIT_FREQUENCIES = ["DAILY", "WEEKLY", "MONTHLY", "QUARTERLY", "ANNUAL", "TOTAL"] as const;
+export type PliantLimitFrequency = (typeof PLIANT_LIMIT_FREQUENCIES)[number];
+
+export type PliantCardLive = {
+  pliant_card_id: string | null;
+  libelle: string | null;
+  fin: string | null;
+  titulaire: string | null;
+  statut: string | null;
+  cardholder_id: string | null;
+  plafond_centimes: number | null;
+  plafond_euros: number | null;
+  montant_transaction_centimes: number | null;
+  montant_transaction_euros: number | null;
+  consomme_centimes: number | null;
+  consomme_euros: number | null;
+  disponible_centimes: number | null;
+  disponible_euros: number | null;
+  devise: string | null;
+  periode: PliantLimitFrequency | null;
+  periode_fin: string | null;
+  renouvellement: string | null;
+  max_transactions: number | null;
+};
+
+const FREQUENCY_SET = new Set<string>(PLIANT_LIMIT_FREQUENCIES);
+
+export function pliantLimitFrequency(value: unknown): PliantLimitFrequency | null {
+  if (typeof value !== "string") return null;
+  const frequency = value.trim().toUpperCase();
+  return FREQUENCY_SET.has(frequency) ? (frequency as PliantLimitFrequency) : null;
+}
+
+function eurosFromCents(cents: number | null) {
+  if (cents == null || !Number.isFinite(cents)) return null;
+  return cents / 100;
+}
+
+function isoDay(value: unknown) {
+  const raw = text(value);
+  return raw ? raw.slice(0, 40) : null;
+}
+
 /**
  * Corps de `PUT /cards/limits/{cardId}`.
- * Le plafond total et le montant d’un achat partent ensemble.
+ * Le plafond et le montant d’un achat partent ensemble.
+ * Sans fréquence, le corps garde `TOTAL` : c’est le plafond des cartes de dossier.
+ * Une carte générale passe la fréquence déjà lue (`MONTHLY`, etc.).
  * Le nombre de transactions n’est envoyé que s’il est déjà connu : l’omettre lève le plafond de nombre.
- * Aucun contrôle supplémentaire (commerçant, catégorie, lieu).
+ * Aucun contrôle supplémentaire (commerçant, catégorie, lieu). `additionalLimits` n’est pas envoyé.
  */
 export function pliantLimitUpdateBody(input: {
   limit: PliantMoney;
   transactionLimit?: PliantMoney;
   count: number | null;
+  frequency?: PliantLimitFrequency | null;
 }) {
   const perTransaction = input.transactionLimit || input.limit;
   const body: Record<string, unknown> = {
     limit: { value: input.limit.value, currency: input.limit.currency },
     transactionLimit: { value: perTransaction.value, currency: perTransaction.currency },
-    limitRenewFrequency: "TOTAL",
+    limitRenewFrequency: input.frequency || "TOTAL",
   };
   if (typeof input.count === "number" && Number.isInteger(input.count) && input.count >= 1) {
     body.maxTransactionCount = input.count;
   }
   return body;
+}
+
+/** Carte Pliant sans PAN, sans expiration, sans CVV. */
+export function pliantCardLive(card: unknown, holderName?: string | null): PliantCardLive {
+  const row = limitRecord(card);
+  const face = pliantCardFace(row);
+  const limits = pliantCardLimits(row);
+  const spent = moneyLimit(row?.spendingBalance);
+  const spentCents = spent.cents == null ? null : Math.abs(spent.cents);
+  const available = moneyLimit(row?.availableBalance);
+  const currency = limits.currency || spent.currency || available.currency || limits.transactionCurrency;
+  const holder =
+    clip(holderName || null, 120) ||
+    clip([text(row?.customFirstName), text(row?.customLastName)].filter(Boolean).join(" ") || null, 120);
+  return {
+    pliant_card_id: face.id,
+    libelle: face.label,
+    fin: face.last4,
+    titulaire: holder,
+    statut: pliantCardStatusValue(row),
+    cardholder_id: text(row?.cardholderId),
+    plafond_centimes: limits.limitCents,
+    plafond_euros: eurosFromCents(limits.limitCents),
+    montant_transaction_centimes: limits.transactionLimitCents,
+    montant_transaction_euros: eurosFromCents(limits.transactionLimitCents),
+    consomme_centimes: spentCents,
+    consomme_euros: eurosFromCents(spentCents),
+    disponible_centimes: available.cents,
+    disponible_euros: eurosFromCents(available.cents),
+    devise: currency,
+    periode: pliantLimitFrequency(row?.limitRenewFrequency),
+    periode_fin: isoDay(row?.limitPeriodEnd),
+    renouvellement: isoDay(row?.limitRenewDate),
+    max_transactions: limits.maxTransactionCount,
+  };
+}
+
+/** Montant par achat d’une carte générale : on ne l’aligne que s’il suivait déjà le plafond. */
+export function pliantGeneralTransactionLimit(currentLimit: number | null, currentTransaction: number | null, nextLimit: number) {
+  if (currentTransaction == null || currentTransaction === currentLimit) return nextLimit;
+  if (currentTransaction > nextLimit) return nextLimit;
+  return currentTransaction;
+}
+
+export function pliantGeneralLimitsApplied(
+  card: unknown,
+  expected: { limit: PliantMoney; transactionLimit: PliantMoney; frequency: PliantLimitFrequency }
+):
+  | { ok: true }
+  | {
+      ok: false;
+      limitCents: number | null;
+      transactionLimitCents: number | null;
+      frequency: PliantLimitFrequency | null;
+    } {
+  const read = pliantCardLive(card);
+  const amounts = pliantLimitsApplied(card, expected);
+  if (amounts.ok && read.periode === expected.frequency) return { ok: true };
+  return {
+    ok: false,
+    limitCents: read.plafond_centimes,
+    transactionLimitCents: read.montant_transaction_centimes,
+    frequency: read.periode,
+  };
+}
+
+export function pliantGeneralLimitMismatchMessage(read: {
+  limitCents: number | null;
+  transactionLimitCents: number | null;
+  frequency: PliantLimitFrequency | null;
+}) {
+  const period = read.frequency || "illisible";
+  return `${pliantLimitMismatchMessage(read)} Période relue : ${period}.`;
 }
 
 function limitRecord(payload: unknown): Record<string, unknown> | null {

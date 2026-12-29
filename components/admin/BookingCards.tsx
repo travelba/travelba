@@ -30,12 +30,14 @@ export function BookingCards({
   recap = [],
   firstName,
   lastName,
+  items = [],
 }: {
   bookingId: string;
   cards: CrmBookingCard[];
   recap?: PliantCardRecap[];
   firstName: string;
   lastName: string;
+  items?: { id: string; title: string; kind: string }[];
 }) {
   const router = useRouter();
   const [amount, setAmount] = useState("");
@@ -47,6 +49,8 @@ export function BookingCards({
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
+  const [usageKind, setUsageKind] = useState<"prestation" | "extra">("prestation");
+  const [bookingItemId, setBookingItemId] = useState("");
 
   async function act(cardRowId: string, action: "lock" | "unlock" | "terminate", failure: string) {
     if (busy) return;
@@ -90,6 +94,8 @@ export function BookingCards({
           transactionAmount,
           troisDs: produit === "3ds",
           produit: produit === "cc" ? "commercial_choice" : "travel_3",
+          usageKind,
+          bookingItemId: usageKind === "prestation" && bookingItemId ? bookingItemId : null,
         }),
       });
       const json = (await res.json().catch(() => null)) as { error?: string; cardConfig?: string; avertissement?: string | null } | null;
@@ -146,6 +152,38 @@ export function BookingCards({
               <option value="cc">Commercial Choice</option>
             </select>
           </label>
+          <label className="block text-sm text-[var(--admin-navy)]">
+            Usage
+            <select
+              className={`${fieldClass} mt-1`}
+              value={usageKind}
+              disabled={busy}
+              aria-label="Usage de la carte"
+              onChange={(event) => setUsageKind(event.target.value === "extra" ? "extra" : "prestation")}
+            >
+              <option value="prestation">Prestation — le débit est un coût, sans vente</option>
+              <option value="extra">Extra — le débit crée une dépense à valider</option>
+            </select>
+          </label>
+          {usageKind === "prestation" && items.length ? (
+            <label className="block text-sm text-[var(--admin-navy)]">
+              Carte du séjour
+              <select
+                className={`${fieldClass} mt-1`}
+                value={bookingItemId}
+                disabled={busy}
+                aria-label="Carte prestation"
+                onChange={(event) => setBookingItemId(event.target.value)}
+              >
+                <option value="">Montant du séjour</option>
+                {items.map((item) => (
+                  <option key={item.id} value={item.id}>
+                    {item.title}
+                  </option>
+                ))}
+              </select>
+            </label>
+          ) : null}
           <label className="block text-sm text-[var(--admin-navy)]">
             Nom de la carte
             <input

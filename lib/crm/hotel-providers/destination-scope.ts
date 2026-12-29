@@ -8,6 +8,7 @@ export type DestinationScope = {
   city?: string;
   coords?: { lat: number; lng: number } | null;
   radiusKm?: number;
+  countryCode?: string;
 };
 
 function cityAgrees(row: Pick<CanonicalRecord, "city" | "cityKey">, city: string) {
@@ -27,10 +28,19 @@ function nearCoords(
   return km != null && km <= radiusKm;
 }
 
-/** Fiche de la ville demandée, ou dans le rayon GPS. Sans ville ni point, tout passe. */
+/** Fiche de la ville demandée, du pays, ou dans le rayon GPS. Sans ville, pays ni point, tout passe. */
 export function canonicalInDestination(row: CanonicalRecord, scope: DestinationScope) {
   const city = (scope.city || "").trim();
+  const country = (scope.countryCode || "").trim().toUpperCase();
   const coords = scope.coords && Number.isFinite(scope.coords.lat) && Number.isFinite(scope.coords.lng) ? scope.coords : null;
+  if (country && /^[A-Z]{2}$/.test(country)) {
+    const rowCountry = (row.countryCode || "").trim().toUpperCase();
+    if (rowCountry && rowCountry !== country) return false;
+    if (!city && !coords) return true;
+    if (city && cityAgrees(row, city)) return true;
+    if (coords && nearCoords(row, coords, scope.radiusKm ?? DESTINATION_MEMORY_RADIUS_KM)) return true;
+    return false;
+  }
   if (!city && !coords) return true;
   if (city && cityAgrees(row, city)) return true;
   if (coords && nearCoords(row, coords, scope.radiusKm ?? DESTINATION_MEMORY_RADIUS_KM)) return true;
@@ -40,7 +50,8 @@ export function canonicalInDestination(row: CanonicalRecord, scope: DestinationS
 /** Mémoire limitée à la destination. Les liens suivent les fiches gardées. */
 export function scopeCanonicalMemory(memory: CanonicalMemory, scope: DestinationScope): CanonicalMemory {
   const city = (scope.city || "").trim();
-  if (!city) return memory;
+  const country = (scope.countryCode || "").trim();
+  if (!city && !country) return memory;
   const canonicals = memory.canonicals.filter((row) => canonicalInDestination(row, scope));
   const ids = new Set(canonicals.map((row) => row.id));
   return {
