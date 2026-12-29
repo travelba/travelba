@@ -139,6 +139,7 @@ import {
   staffLedgerCaption,
   staffStayFacts,
   staffStayLabel,
+  adoptStayTitleDraft,
   stayTitleFromItems,
 } from "@/lib/crm/staff-stay";
 import { type ClientVisaStep, type EstaAnswers } from "@/lib/crm/visa-flow";
@@ -759,7 +760,9 @@ export function BookingEditor({
   // le serveur à chaque `router.refresh()` (une étape ajoutée met déjà à jour la ligne du dossier).
   const routeTitle = stayTitleFromItems(booking.title, booking.destination, items, "Séjour", customer?.city);
   const [titleDraft, setTitleDraft] = useMirror(routeTitle);
-  const titleEdit = stayNameField(routeTitle, titleDraft);
+  const adoptedTitle = adoptStayTitleDraft(booking.title, routeTitle, titleDraft, items, customer?.city);
+  if (adoptedTitle !== titleDraft) setTitleDraft(adoptedTitle);
+  const titleEdit = stayNameField(routeTitle, adoptedTitle);
   const [coverOpen, setCoverOpen] = useState(false);
   const tab = bookingTabFromParam(searchParams.get("tab"));
   useEffect(() => {
@@ -1067,6 +1070,7 @@ export function BookingEditor({
     setIssues([]);
     try {
       if (!(await persistSteps())) return;
+      setStepsPending(false);
       const res = await fetch(`/api/admin/bookings/${booking.id}`, {
         method: "PATCH",
         headers: { "Content-Type": "application/json" },

@@ -823,7 +823,11 @@ export function BookingItemsPanel({
       current = rowsRef.current;
     }
     const plan = stepCommitPlan(baselineRef.current.map(toSnapshot), stayCards(current).map(toSnapshot));
-    if (!plan.pending) return true;
+    if (!plan.pending) {
+      pendingRef.current = false;
+      setPending(false);
+      return true;
+    }
     if (plan.deleted.length) {
       const leaving = baselineRef.current.filter((item) => plan.deleted.includes(item.id));
       if (leaving.length) {
