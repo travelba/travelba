@@ -10,6 +10,7 @@ import { birthCaption, greetingGivenName, identityOverwriteWarning, maskDocument
 import { loyaltyFromCustomer, type LoyaltyMap } from "@/lib/crm/loyalty";
 import { appendPassportForm, appendPassportImportForm, listedIdentities } from "@/lib/crm/passport-extract";
 import { documentsForPerson, primaryIdentityDoc } from "@/lib/crm/trip-documents";
+import { groupCompanionsByTravelKind } from "@/lib/crm/travel-kind";
 import {
   BirthDateField,
   CountrySelect,
@@ -237,8 +238,12 @@ export function CompanionsManager({
           Aucun voyageur.
         </p>
       ) : null}
-      <ul className="space-y-2">
-        {companions.map((c) => {
+      {groupCompanionsByTravelKind(companions).map((group) =>
+        group.companions.length ? (
+          <div key={group.key} className="space-y-2">
+            <h3 className="text-[10px] font-bold uppercase tracking-[0.14em] text-[#9e7e51]">{group.label}</h3>
+            <ul className="space-y-2">
+        {group.companions.map((c) => {
           const doc = primaryIdentityDoc(documentsForPerson(documents, c.id));
           const expanded = expandedId === c.id;
           const masked = maskDocumentNumber(doc?.number);
@@ -285,7 +290,10 @@ export function CompanionsManager({
             </li>
           );
         })}
-      </ul>
+            </ul>
+          </div>
+        ) : null
+      )}
 
       {open ? (
         <form onSubmit={onSubmit} className="admin-af-card space-y-4 rounded-3xl p-5">

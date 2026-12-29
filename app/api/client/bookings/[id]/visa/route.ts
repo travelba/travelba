@@ -4,6 +4,7 @@ import { carnetVisible } from "@/lib/crm/carnet";
 import { visaProposed } from "@/lib/crm/extras";
 import { scheduleEtaIlFill } from "@/lib/crm/eta-il-schedule";
 import { familyCustomerIds } from "@/lib/crm/family-vault";
+import { visibleFamilyCompanions, visibleFamilyDocuments } from "@/lib/crm/travel-kind";
 import { createServiceClient } from "@/lib/supabase/admin";
 import { openAcceptedVisa } from "@/lib/crm/visa-accept";
 import {
@@ -100,7 +101,9 @@ export async function POST(request: Request, ctx: Ctx) {
   }
   const party = (travelers || []) as CrmBookingTraveler[];
   const partyIds = party.map((row) => row.id);
-  const identity = (documents || []) as CrmTravelDocument[];
+  const familyCompanions = ((companions || []) as CrmCompanion[]);
+  const visibleCompanions = visibleFamilyCompanions(familyCompanions, auth.customer.id);
+  const identity = visibleFamilyDocuments((documents || []) as CrmTravelDocument[], familyCompanions, auth.customer.id);
   const today = todayIsoDate();
   const storedForCountry = storedRows.filter((row) => row.country === country);
 
@@ -251,7 +254,7 @@ export async function POST(request: Request, ctx: Ctx) {
       items: list,
       travelers: party,
       holder: auth.customer as CrmCustomer,
-      companions: (companions || []) as CrmCompanion[],
+      companions: visibleCompanions,
       added: billed,
     });
     await markTravelersInProgress(service, {
@@ -303,7 +306,7 @@ export async function POST(request: Request, ctx: Ctx) {
     travelers: party,
     items: list,
     holder: auth.customer as CrmCustomer,
-    companions: (companions || []) as CrmCompanion[],
+    companions: visibleCompanions,
     answers,
     enforceWindow: true,
   });

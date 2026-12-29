@@ -234,6 +234,8 @@ export type CrmCompanion = {
   sex: string | null;
   nationality: string | null;
   relationship: string | null;
+  /** perso = famille ; pro = société ; null = À confirmer. Distinct du lien. */
+  travel_kind?: "pro" | "perso" | null;
   /** E.164. Absent : le lien du voyage reste copiable, WhatsApp ne part pas. */
   phone?: string | null;
   /** Contact seulement. N’ouvre pas de compte. */

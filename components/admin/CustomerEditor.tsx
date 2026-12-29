@@ -41,6 +41,12 @@ import { CompanyDossierPrompt, type PersonalDossierChoice } from "@/components/a
 import { fold } from "@/lib/crm/text";
 import { type ScanResult } from "@/components/crm/IdentityScan";
 import { primaryIdentityDoc, vaultDocumentsForPerson } from "@/lib/crm/trip-documents";
+import {
+  groupCompanionsByTravelKind,
+  parseTravelKind,
+  TRAVEL_KIND_PENDING_LABEL,
+  travelKindLabel,
+} from "@/lib/crm/travel-kind";
 import type { PickableCustomer } from "@/lib/crm/customer-search";
 import { CUSTOMER_EMAIL_COPY, customerEmailError, normalizeCustomerEmail } from "@/lib/crm/customer-email";
 
@@ -120,6 +126,7 @@ export function CustomerEditor({
   companyAdmins = [],
   billingCompanies = [],
   personalDossiers = [],
+  companionSources = {},
 }: {
   customer: CrmCustomer;
   companions: CrmCompanion[];
@@ -127,6 +134,7 @@ export function CustomerEditor({
   companyAdmins?: PickableCustomer[];
   billingCompanies?: CrmBillingCompany[];
   personalDossiers?: PersonalDossierChoice[];
+  companionSources?: Record<string, string>;
 }) {
   const router = useRouter();
   const [firstName, setFirstName] = useState(customer.first_name);
@@ -666,18 +674,32 @@ export function CustomerEditor({
         ) : null}
       </form>
 
-        {companions.map((companion) => (
-          <CompanionCard
-            key={companion.id}
-            customerId={customer.id}
-            companion={companion}
-            documents={documents}
-            expanded={expandedId === companion.id}
-            onToggle={() =>
-              setExpandedId((current) => (current === companion.id ? null : companion.id))
-            }
-          />
-        ))}
+        {groupCompanionsByTravelKind(companions).map((group) =>
+          group.companions.length ? (
+            <div key={group.key} className="sm:col-span-2 space-y-3">
+              <h3 className="text-[10px] font-bold uppercase tracking-[0.16em] text-muted">{group.label}</h3>
+              <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+                {group.companions.map((companion) => (
+                  <CompanionCard
+                    key={companion.id}
+                    customerId={customer.id}
+                    companion={companion}
+                    documents={documents}
+                    sourceName={
+                      companion.customer_id !== customer.id
+                        ? companionSources[companion.customer_id] || "Fiche liée"
+                        : null
+                    }
+                    expanded={expandedId === companion.id}
+                    onToggle={() =>
+                      setExpandedId((current) => (current === companion.id ? null : companion.id))
+                    }
+                  />
+                ))}
+              </div>
+            </div>
+          ) : null
+        )}
         <div className={`relative z-30 ${addingCompanion ? "sm:col-span-2" : ""}`}>
           <AddCompanionForm customerId={customer.id} onOpenChange={setAddingCompanion} />
         </div>
@@ -686,16 +708,40 @@ export function CustomerEditor({
   );
 }
 
+function TravelKindSelect({
+  value,
+  onChange,
+}: {
+  value: string;
+  onChange: (value: string) => void;
+}) {
+  return (
+    <select
+      name="travel_kind"
+      value={value}
+      onChange={(event) => onChange(event.target.value)}
+      className={fieldControlClass}
+      aria-label="Nature du voyageur"
+    >
+      <option value="">{TRAVEL_KIND_PENDING_LABEL}</option>
+      <option value="perso">Perso</option>
+      <option value="pro">Pro</option>
+    </select>
+  );
+}
+
 function CompanionCard({
   customerId,
   companion,
   documents,
+  sourceName,
   expanded,
   onToggle,
 }: {
   customerId: string;
   companion: CrmCompanion;
   documents: CrmTravelDocument[];
+  sourceName?: string | null;
   expanded: boolean;
   onToggle: () => void;
 }) {
@@ -704,6 +750,8 @@ function CompanionCard({
   const [lastName, setLastName] = useState(companion.last_name);
   const [usageName, setUsageName] = useState(companion.usage_name || "");
   const [relationship, setRelationship] = useState(companion.relationship || "");
+  const [travelKind, setTravelKind] = useState(parseTravelKind(companion.travel_kind) || "");
+  const linked = Boolean(sourceName);
   const [nationality, setNationality] = useState(
     identityNationalityFromSources(
       companion.nationality,
@@ -738,11 +786,44 @@ function CompanionCard({
       method: "PATCH",
       body: {
         id: companion.id,
-        customer_id: customerId,
+        customer_id: companion.customer_id || customerId,
         first_name: firstName,
         last_name: lastName,
         usage_name: usageName,
         relationship,
+        travel_kind: travelKind,
+        nationality,
+        birth_date: birthDate,
+        sex,
+        phone,
+        loyalty,
+      },
+    });
+    setSaving(false);
+    if (!result.ok) {
+      setSaveError(result.error || "Enregistrement impossible. Réessayez.");
+      return;
+    }
+    setSaved(true);
+    router.refresh();
+  }
+
+  async function saveTravelKind(value: string) {
+    if (saving || linked) return;
+    setTravelKind(value);
+    setSaving(true);
+    setSaveError(null);
+    setSaved(false);
+    const result = await adminAction("/api/admin/companions", {
+      method: "PATCH",
+      body: {
+        id: companion.id,
+        customer_id: companion.customer_id || customerId,
+        first_name: firstName,
+        last_name: lastName,
+        usage_name: usageName,
+        relationship,
+        travel_kind: value,
         nationality,
         birth_date: birthDate,
         sex,
@@ -770,6 +851,8 @@ function CompanionCard({
   }
 
   const closedLine = [
+    travelKindLabel(travelKind),
+    sourceName ? `Fiche ${sourceName}` : "",
     relationshipLabel(relationship),
     birthCaption(birthDate, sex),
     pieceSummary(documents, companion.id),
@@ -794,23 +877,40 @@ function CompanionCard({
           </span>
           <ChevronDown className={`h-4 w-4 shrink-0 transition ${expanded ? "rotate-180" : ""}`} />
         </button>
-        <ConfirmAction
-          size="sm"
-          tone="danger"
-          label="Retirer"
-          confirmLabel="Retirer l’accompagnateur"
-          ariaLabel={`Retirer ${firstName} ${lastName}`}
-          question="L’accompagnateur et ses pièces d’identité sont supprimés du compte. Les séjours passés restent."
-          align="end"
-          onConfirm={remove}
-        />
+        {linked ? null : (
+          <div className="flex shrink-0 items-center gap-2">
+            <div className="w-36">
+              <TravelKindSelect
+                value={travelKind}
+                onChange={(value) => {
+                  void saveTravelKind(value);
+                }}
+              />
+            </div>
+            <ConfirmAction
+              size="sm"
+              tone="danger"
+              label="Retirer"
+              confirmLabel="Retirer l’accompagnateur"
+              ariaLabel={`Retirer ${firstName} ${lastName}`}
+              question="L’accompagnateur et ses pièces d’identité sont supprimés du compte. Les séjours passés restent."
+              align="end"
+              onConfirm={remove}
+            />
+          </div>
+        )}
       </div>
       {allCapsNameNote(firstName, lastName) ? (
         <p className="mt-3 rounded-xl bg-[var(--admin-peach)] px-3 py-2 text-sm text-[var(--admin-navy)]">
           {allCapsNameNote(firstName, lastName)}
         </p>
       ) : null}
-      {expanded ? (
+      {expanded && linked ? (
+        <p className="mt-3 text-sm text-muted">
+          Voyageur de la fiche {sourceName}. La nature se règle sur cette fiche.
+        </p>
+      ) : null}
+      {expanded && !linked ? (
         <div className="mt-4 space-y-4">
           <PersonPassportCard
             variant="admin"
@@ -856,6 +956,9 @@ function CompanionCard({
                 </Field>
                 <Field label="Lien">
                   <RelationshipSelect name="relationship" value={relationship} onChange={edit(setRelationship)} />
+                </Field>
+                <Field label="Nature">
+                  <TravelKindSelect value={travelKind} onChange={edit(setTravelKind)} />
                 </Field>
                 <Field label="Nationalité">
                   <CountrySelect name="nationality" value={nationality} onChange={edit(setNationality)} />
@@ -925,6 +1028,7 @@ function AddCompanionForm({
   const [lastName, setLastName] = useState("");
   const [usageName, setUsageName] = useState("");
   const [relationship, setRelationship] = useState("");
+  const [travelKind, setTravelKind] = useState("");
   const [nationality, setNationality] = useState("");
   const [birthDate, setBirthDate] = useState("");
   const [sex, setSex] = useState("");
@@ -942,6 +1046,7 @@ function AddCompanionForm({
     setLastName("");
     setUsageName("");
     setRelationship("");
+    setTravelKind("");
     setNationality("");
     setBirthDate("");
     setSex("");
@@ -996,6 +1101,7 @@ function AddCompanionForm({
         last_name: lastName,
         usage_name: usageName,
         relationship,
+        travel_kind: travelKind,
         nationality,
         birth_date: birthDate,
         sex,
@@ -1086,6 +1192,9 @@ function AddCompanionForm({
         </Field>
         <Field label="Lien">
           <RelationshipSelect name="relationship" value={relationship} onChange={setRelationship} />
+        </Field>
+        <Field label="Nature">
+          <TravelKindSelect value={travelKind} onChange={setTravelKind} />
         </Field>
         <Field label="Nationalité">
           <CountrySelect name="nationality" value={nationality} onChange={setNationality} />

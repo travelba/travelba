@@ -2,7 +2,9 @@ import { NextResponse } from "next/server";
 import { dbError, jsonError, requireStaff } from "@/lib/crm/auth";
 import { companionFields, insertCompanion } from "@/lib/crm/companion-write";
 import { loyaltyPatchFromBody } from "@/lib/crm/loyalty";
+import { missingDbColumn } from "@/lib/crm/optional-column";
 import { deleteCompanionDocuments, deleteCompanionRow } from "@/lib/crm/remove-companion";
+import { travelKindPatchFromBody } from "@/lib/crm/travel-kind";
 
 export async function GET(request: Request) {
   const auth = await requireStaff();
@@ -38,15 +40,30 @@ export async function PATCH(request: Request) {
   const patch = companionFields(body || {});
   if (!patch) return jsonError("Téléphone invalide");
   if (!id || !customerId || !patch.first_name || !patch.last_name) return jsonError("Champs requis");
-  const { data, error } = await auth.supabase
+  const kind = travelKindPatchFromBody(body || {});
+  if ("error" in kind) return jsonError(kind.error);
+  const update = { ...patch, ...loyaltyPatchFromBody(body || {}), ...kind };
+  const first = await auth.supabase
     .from("crm_travel_companions")
-    .update({ ...patch, ...loyaltyPatchFromBody(body || {}) })
+    .update(update)
     .eq("id", id)
     .eq("customer_id", customerId)
     .select("*")
     .single();
-  if (error) return dbError(error, 400);
-  return NextResponse.json({ companion: data });
+  if (first.error && missingDbColumn(first.error, "travel_kind") && "travel_kind" in kind) {
+    const { travel_kind: _omittedKind, ...withoutKind } = update;
+    const retry = await auth.supabase
+      .from("crm_travel_companions")
+      .update(withoutKind)
+      .eq("id", id)
+      .eq("customer_id", customerId)
+      .select("*")
+      .single();
+    if (retry.error) return dbError(retry.error, 400);
+    return NextResponse.json({ companion: retry.data });
+  }
+  if (first.error) return dbError(first.error, 400);
+  return NextResponse.json({ companion: first.data });
 }
 
 export async function DELETE(request: Request) {

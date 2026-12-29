@@ -3874,7 +3874,7 @@ export const MCP_TOOLS: ToolDef[] = [
     write: true,
     selfJournal: true,
     description:
-      "Lie ou délie deux fiches. Chacune garde son accès. Un dossier de l’une est visible par l’autre s’il en est voyageur, ou si un enfant ou un accompagnant commun de la famille en est voyageur, y compris si seuls les enfants partent. Un voyage seul reste à celui qui part. La facturation (payeur, société, taux, zéro frais, IBAN) est recopiée à la liaison. Les passeports du foyer sont lisibles des deux côtés. Les WhatsApp de voyage d’un dossier partagé partent aux deux numéros, une fois si le numéro est le même. Sans copie de dossier, sans second débit, sans second relevé. client_id et jumeau_id. action lier ou delier. Sans confirmer, aperçu. confirmer true écrit. Aucun e-mail, aucun WhatsApp à la liaison.",
+      "Lie ou délie deux fiches. Chacune garde son accès. Le titulaire voit toujours ses dossiers. Le conjoint ne voit un dossier de l’autre que s’il voyage et que l’objet est Perso ou Perso imputé entreprise. Un voyage seul reste à celui qui part. La facturation (payeur, société, taux, zéro frais, IBAN) est recopiée à la liaison. Les voyageurs perso et leurs pièces se lisent des deux côtés. Les voyageurs pro restent sur leur fiche. Les WhatsApp de voyage d’un dossier partagé partent aux deux numéros, une fois si le numéro est le même. Sans copie de dossier, sans second débit, sans second relevé. client_id et jumeau_id. action lier ou delier. Sans confirmer, aperçu. confirmer true écrit. Aucun e-mail, aucun WhatsApp à la liaison.",
     input: {
       client_id: z.string().trim().max(80).describe("Identifiant de la première fiche"),
       jumeau_id: z.string().trim().max(80).describe("Identifiant de l’autre fiche"),
