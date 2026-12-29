@@ -1800,3 +1800,194 @@ test("« c’est une question » après une offre ne crée pas de demande", asyn
   assert.equal(replyClaimsAgencyHandoff(body), false);
   assert.equal(writes.some((row) => row.table === "crm_whatsapp_requests"), false);
 });
+
+const CHAMONIX_QUOTE = `Bonjour,
+
+Je souhaiterais obtenir un devis pour un séjour à Chamonix pour deux adultes, du jeudi 7 au dimanche 10 janvier 2027, comprenant les prestations suivantes :
+
+* Lykke Hôtel & Spa Chamonix.
+* Transfert aller-retour entre la gare et l’hôtel.
+* Forfaits de ski.
+* Location des équipements de ski : skis, chaussures, bâtons et casques.
+
+Pourriez-vous me communiquer votre meilleur tarif, ainsi que les conditions d’annulation ?`;
+
+function telAvivStay() {
+  return {
+    bookings: [
+      {
+        ...published,
+        id: "stay-tlv",
+        reference: "TB-2026-0112",
+        title: "Tel Aviv",
+        destination: "Tel Aviv",
+        start_date: "2026-11-02",
+        end_date: "2026-11-08",
+      },
+    ],
+    items: [
+      {
+        id: "hotel-tlv",
+        booking_id: "stay-tlv",
+        kind: "hotel" as const,
+        title: "Hôtel Tel Aviv",
+        start_at: "2026-11-02",
+        end_at: "2026-11-08",
+        amount: 1800,
+        details: { hotel_name: "Hôtel Tel Aviv", city: "Tel Aviv" },
+        visible_to_client: true,
+      },
+    ],
+  };
+}
+
+test("un devis Chamonix n’annule pas l’hôtel et ne se rattache pas à Tel Aviv", async () => {
+  const writes: { table: string; row?: Record<string, unknown> }[] = [];
+  const sent: { body: string }[] = [];
+  let space = false;
+  const store = storeFrom({
+    writes,
+    customers: [{ id: "cust-1", first_name: "Kévin" }],
+    dossier: telAvivStay(),
+  });
+  store.performSpace = async () => {
+    space = true;
+    return { ok: false, summary: "Quel hôtel dois-je annuler ?", bookingId: "stay-tlv", handoff: null, access: false, tool: "annuler_hotel" };
+  };
+  store.recentThread = async () => [
+    { direction: "inbound", body: "Demande devis :", twilio_sid: "SMdevis1", created_at: "2026-12-29T16:34:13Z" },
+    { direction: "inbound", body: CHAMONIX_QUOTE, twilio_sid: "SMdevis2", created_at: "2026-12-29T16:34:14Z" },
+  ];
+  store.conversationHistory = async () => [];
+  const first = { From: "whatsapp:+33601020304", Body: "Demande devis :", MessageSid: "SMdevis1" };
+  await receiveWhatsappWebhook({
+    url: URL_HOOK,
+    signature: signed(first),
+    params: first,
+    authToken: TOKEN,
+    store,
+    burstWaitMs: 0,
+    env: { CONCIERGE_ENGINE: "off", CONCIERGE_AUTOREPLY: "1" },
+    send: async (message) => {
+      sent.push(message);
+      return { ok: true, sid: "SMdevis1out" };
+    },
+  });
+  assert.equal(sent.length, 0);
+  const second = { From: "whatsapp:+33601020304", Body: CHAMONIX_QUOTE, MessageSid: "SMdevis2" };
+  await receiveWhatsappWebhook({
+    url: URL_HOOK,
+    signature: signed(second),
+    params: second,
+    authToken: TOKEN,
+    store,
+    burstWaitMs: 0,
+    env: { CONCIERGE_ENGINE: "off", CONCIERGE_AUTOREPLY: "1" },
+    send: async (message) => {
+      sent.push(message);
+      return { ok: true, sid: "SMdevis2out" };
+    },
+  });
+  assert.equal(space, false);
+  assert.equal(sent.length, 1);
+  assert.match(sent[0].body, /Chamonix/);
+  assert.doesNotMatch(sent[0].body, /Quel hôtel dois-je annuler/);
+  assert.doesNotMatch(sent[0].body, /Rien n’est réservé/);
+  const request = writes.find((row) => row.table === "crm_whatsapp_requests");
+  assert.equal(request?.row?.kind, "quote");
+  assert.equal(request?.row?.booking_id, null);
+});
+
+test("deux Oui en rafale ne reposent pas la question et n’envoient qu’une réponse", async () => {
+  const writes: { table: string; row?: Record<string, unknown> }[] = [];
+  const sent: { body: string }[] = [];
+  const history = [
+    { direction: "inbound" as const, body: CHAMONIX_QUOTE, twilio_sid: "SMold", created_at: "2026-12-29T16:34:14Z" },
+    {
+      direction: "outbound" as const,
+      body: "Pour compléter la location, souhaitez-vous inclure pour chacun : skis, chaussures, bâtons et casque ?",
+      twilio_sid: "SMask",
+      created_at: "2026-12-29T16:36:01Z",
+    },
+  ];
+  const store = storeFrom({
+    writes,
+    customers: [{ id: "cust-1", first_name: "Kévin" }],
+    dossier: telAvivStay(),
+  });
+  store.conversationHistory = async () => history;
+  store.openRequests = async () => [{ kind: "quote", bookingId: null, body: "Besoin : devis Chamonix" }];
+  store.recentThread = async () => [
+    ...history,
+    { direction: "inbound", body: "Oui", twilio_sid: "SMoui1", created_at: "2026-12-29T16:35:48Z" },
+    { direction: "inbound", body: "Oui", twilio_sid: "SMoui2", created_at: "2026-12-29T16:35:50Z" },
+  ];
+  const first = {
+    From: "whatsapp:+33601020304",
+    Body: "Oui",
+    MessageSid: "SMoui1",
+    ButtonPayload: "choix:oui",
+    ButtonText: "Oui",
+  };
+  await receiveWhatsappWebhook({
+    url: URL_HOOK,
+    signature: signed(first),
+    params: first,
+    authToken: TOKEN,
+    store,
+    burstWaitMs: 0,
+    env: { CONCIERGE_ENGINE: "off", CONCIERGE_AUTOREPLY: "1" },
+    send: async (message) => {
+      sent.push(message);
+      return { ok: true, sid: "SMoui1out" };
+    },
+  });
+  assert.equal(sent.length, 0);
+  const second = {
+    From: "whatsapp:+33601020304",
+    Body: "Oui",
+    MessageSid: "SMoui2",
+    ButtonPayload: "choix:oui",
+    ButtonText: "Oui",
+  };
+  await receiveWhatsappWebhook({
+    url: URL_HOOK,
+    signature: signed(second),
+    params: second,
+    authToken: TOKEN,
+    store,
+    burstWaitMs: 0,
+    env: { CONCIERGE_ENGINE: "off", CONCIERGE_AUTOREPLY: "1" },
+    send: async (message) => {
+      sent.push(message);
+      return { ok: true, sid: "SMoui2out" };
+    },
+  });
+  assert.equal(sent.length, 1);
+  assert.match(sent[0].body, /skis, chaussures, bâtons et casques/);
+  assert.match(sent[0].body, /deux personnes/);
+  assert.doesNotMatch(sent[0].body, /souhaitez-vous|Rien n’est réservé|agence reprend/i);
+  assert.equal(writes.some((row) => row.table === "crm_whatsapp_requests"), false);
+
+  store.conversationHistory = async () => [
+    ...history,
+    { direction: "inbound", body: "Oui", twilio_sid: "SMoui2", created_at: "2026-12-29T16:35:50Z" },
+    { direction: "outbound", body: sent[0].body, twilio_sid: "SMoui2out", created_at: "2026-12-29T16:36:10Z" },
+  ];
+  store.recentThread = async () => [{ direction: "inbound", body: "Oui", twilio_sid: "SMoui3", created_at: "2026-12-29T16:37:43Z" }];
+  const third = { From: "whatsapp:+33601020304", Body: "Oui", MessageSid: "SMoui3" };
+  await receiveWhatsappWebhook({
+    url: URL_HOOK,
+    signature: signed(third),
+    params: third,
+    authToken: TOKEN,
+    store,
+    burstWaitMs: 0,
+    env: { CONCIERGE_ENGINE: "off", CONCIERGE_AUTOREPLY: "1" },
+    send: async (message) => {
+      sent.push(message);
+      return { ok: true, sid: "SMoui3out" };
+    },
+  });
+  assert.equal(sent.length, 1);
+});

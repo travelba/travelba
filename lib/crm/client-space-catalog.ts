@@ -1,4 +1,5 @@
 import { clientWriteHandsOff, parseClientSpaceWrite } from "@/lib/crm/concierge-client-write";
+import { asksCancelIntent } from "@/lib/crm/concierge-cancel-intent";
 
 /**
  * Chaque geste de l’espace client, et l’outil du concierge qui le reprend.
@@ -741,10 +742,13 @@ export function classifyClientSpace(message: string, opts?: { hasFile?: boolean 
   const name = personName(raw);
   const base = { name, reference, access: false };
 
-  if (/\bhotel\b/.test(text) && /\bannul/.test(text)) {
+  if (/\b(devis|meilleur tarif|meilleur prix|demande devis)\b/.test(text) && !asksCancelIntent(raw)) {
+    return null;
+  }
+  if (/\bhotel\b/.test(text) && asksCancelIntent(raw)) {
     return { ...base, id: "annuler_hotel", tool: toolOf("annuler_hotel") };
   }
-  if (/\b(chauffeur|transfert|vip|enregistrement|check-in|checkin)\b/.test(text) && /\bannul/.test(text)) {
+  if (/\b(chauffeur|transfert|vip|enregistrement|check-in|checkin)\b/.test(text) && asksCancelIntent(raw)) {
     return { ...base, id: "demander_service", tool: toolOf("demander_service") };
   }
   if (/\b(mot de passe|password)\b/.test(text)) {
@@ -759,7 +763,11 @@ export function classifyClientSpace(message: string, opts?: { hasFile?: boolean 
   if (/\b(carte bancaire|enregistrer une carte|ajouter une carte|add a card)\b/.test(text)) {
     return { ...base, id: "enregistrer_carte", tool: toolOf("enregistrer_carte"), access: true };
   }
-  if (/\b(acc[eè]s|cherch\w*|r[eé]serv\w*)\b/.test(text) && /\bh[oô]tel/.test(text) && !/\bannul/.test(text)) {
+  if (
+    /\bhotel/.test(text) &&
+    !asksCancelIntent(raw) &&
+    (/\bacces\b.{0,24}\bhotels?\b/.test(text) || /\b(cherch\w*|reserv\w*)\b/.test(text))
+  ) {
     return { ...base, id: "acces_hotels", tool: toolOf("acces_hotels") };
   }
   if (/\b(chauffeur|transfert|vip airport|enregistrement en ligne|check-in)\b/.test(text) && /\b(ajout|veux|voudrais|demande|r[eé]serv)\w*\b/.test(text)) {

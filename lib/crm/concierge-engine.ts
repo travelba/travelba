@@ -106,6 +106,8 @@ import {
   type HotelBookPending,
 } from "@/lib/crm/concierge-hotel-book";
 import { stripConciergeSignature } from "@/lib/crm/whatsapp";
+import { asksCancelIntent } from "@/lib/crm/concierge-cancel-intent";
+import { asksNewStayQuote, isNewTripTurn, stayIdForNewTrip } from "@/lib/crm/concierge-new-trip";
 import {
   asksHotelPhotos,
   formatWhatsappText,
@@ -416,7 +418,7 @@ function userPrompt(input: {
   quoted?: string | null;
 }) {
   const history = input.history
-    .map((row) => `${row.direction === "inbound" ? "Client" : "Concierge"}: ${row.body.slice(0, 800)}`)
+    .map((row) => `${row.direction === "inbound" ? "Client" : "Concierge"}: ${row.body.slice(0, 4096)}`)
     .join("\n");
   const index = input.view.sejours
     .map((stay) => `${stay.phase} ${stay.destination} ${stay.debut || ""} ${stay.alias || ""}`.trim())
@@ -433,7 +435,7 @@ function userPrompt(input: {
     "Historique :",
     history || "(aucun)",
     "Message :",
-    input.message.slice(0, 1500),
+    input.message.slice(0, 4096),
     quotedContextLine(input.quoted),
   ]
     .filter(Boolean)
@@ -1145,7 +1147,7 @@ export async function simulateEngineReply(input: {
     const link = web.urls[0] ? ` ${web.urls[0]}` : "";
     return { text: `Le site de l’hôtel indique un petit-déjeuner de 7h00 à 10h30. L’agence vous confirme.${link}` };
   }
-  if (/\bannul/.test(text)) {
+  if (asksCancelIntent(input.message)) {
     input.tools.ouvrir_demande("Le client demande une annulation. Rien n’est annulé.", "question");
     return { text: "Le séjour reste en place. Souhaitez-vous que je transmette cette demande à l’agence ?" };
   }
@@ -1472,7 +1474,9 @@ export async function runConciergeEngine(input: EngineInput): Promise<EngineResu
     const priorAsk = [...history].reverse().find((row) => row.direction === "inbound")?.body || "";
     reply = asksHotelSpecialRequest(priorAsk)
       ? hotelSpecialTransmittedReply({ message: priorAsk, dossier: input.dossier, now })
-      : "C’est noté. L’agence reprend cette demande. Rien n’est réservé.";
+      : asksNewStayQuote([...history.map((row) => row.body), input.message].join("\n"))
+        ? "C’est noté. Je prépare la proposition détaillée, poste par poste."
+        : "C’est noté. L’agence reprend cette demande. Rien n’est réservé.";
   }
   if (session.hotelBooked && session.hotelBookReply) reply = session.hotelBookReply;
   if (/Le règlement doit être confirmé avant toute réservation/i.test(reply) && !asksHotelBook(input.message) && !parseHotelPayChoice(input.message)) {
@@ -1482,7 +1486,8 @@ export async function runConciergeEngine(input: EngineInput): Promise<EngineResu
   }
   if (
     selfFlightDetails ||
-    /(?:c['’]est|est|a été) transmis(?:e)?|transmis(?:e)? à l['’]équipe/i.test(reply)
+    /(?:c['’]est|est|a été) transmis(?:e)?|transmis(?:e)? à l['’]équipe/i.test(reply) ||
+    /\b(devis|nouveau s[ée]jour|proposition d[ée]taill[ée]e)\b/i.test(reply)
   ) {
     reply = stripConfirmContradiction(reply, { dropReserved: true, dropAsk: true });
   }
@@ -1506,8 +1511,9 @@ export async function runConciergeEngine(input: EngineInput): Promise<EngineResu
     handoff: session.handoff,
     tools: session.called,
     actions: session.actions,
-    bookingId:
-      stayForAction(input.message, input.dossier, now)?.id || orderStays(input.dossier.stays, now)[0]?.id || null,
+    bookingId: isNewTripTurn(input.message, input.history || [])
+      ? stayIdForNewTrip(input.message, input.history || [], input.dossier, now)
+      : stayForAction(input.message, input.dossier, now)?.id || orderStays(input.dossier.stays, now)[0]?.id || null,
     corpus,
     blocked: bookedKeep || acknowledged ? false : filtered.blocked,
     latencyMs: Date.now() - started,

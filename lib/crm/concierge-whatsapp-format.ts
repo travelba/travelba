@@ -82,9 +82,11 @@ export function isShortAck(message: string) {
     .replace(/[.!?]+$/g, "")
     .replace(/\s+/g, " ")
     .trim();
-  return /^(oui|yes|ok|okay|ouais|d'accord|parfait|tres bien|c'est bon|vas-y|allez-y|ok merci|oui merci|parfait merci|d'accord merci|oui,? transmettre)$/.test(
-    text
-  );
+  const token =
+    /^(oui|yes|ok|okay|ouais|d'accord|parfait|tres bien|c'est bon|vas-y|allez-y|ok merci|oui merci|parfait merci|d'accord merci|oui,? transmettre)$/;
+  if (token.test(text)) return true;
+  const parts = text.split(" ").filter(Boolean);
+  return parts.length > 1 && parts.every((part) => token.test(part));
 }
 
 export function lastOutboundAskedConfirm(history: { direction: string; body: string }[]) {
@@ -93,7 +95,7 @@ export function lastOutboundAskedConfirm(history: { direction: string; body: str
     if (row?.direction !== "outbound") continue;
     const body = row.body || "";
     if (/quelle option/i.test(body)) return false;
-    return /souhaitez-vous|transmettre cette demande|rien n['’]est (?:r[ée]serv[ée]|command[ée]|envoy[ée])|je peux (?:pr[ée]parer|organiser)|dois-je (?:retenir|transmettre)|je confirme/i.test(
+    return /souhaitez-vous que je (?:transmette|prepare|pr[ée]pare|organise)|transmettre cette demande|rien n['’]est (?:r[ée]serv[ée]|command[ée]|envoy[ée])|je peux (?:pr[ée]parer|organiser)|dois-je (?:retenir|transmettre)|je confirme/i.test(
       body
     );
   }

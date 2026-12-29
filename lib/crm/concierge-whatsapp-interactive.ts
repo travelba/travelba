@@ -767,6 +767,7 @@ export function planChoiceInteractiveFromText(text: string, lang: "fr" | "en" = 
   }
   if (
     question &&
+    !/\b(quels?|quelles?|combien|ou|quand|comment|pourquoi|lequel|laquelle)\b/.test(folded) &&
     /(souhaitez-vous|voulez-vous|dois-je|puis-je|confirmez|vous convient|c'est bien|je transmets|shall i|would you|do you want)/.test(
       folded
     )

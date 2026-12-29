@@ -500,7 +500,7 @@ function userPrompt(input: {
 }) {
   const history = input.history
     .slice(-HISTORY_LIMIT)
-    .map((row) => `${row.direction === "inbound" ? "Client" : "Concierge"}: ${row.body.slice(0, 1500)}`)
+    .map((row) => `${row.direction === "inbound" ? "Client" : "Concierge"}: ${row.body.slice(0, 4096)}`)
     .join("\n");
   const lang = input.lang === "en" ? "anglais" : input.lang === "he" ? "hébreu" : "français";
   const knowledge = (input.knowledge || "").trim();
@@ -519,7 +519,7 @@ function userPrompt(input: {
     "Historique :",
     history || "(aucun)",
     "Message du client :",
-    input.message.slice(0, 1500),
+    input.message.slice(0, 4096),
     quotedContextLine(input.quoted),
   ]
     .filter(Boolean)
