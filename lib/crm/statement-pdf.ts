@@ -434,12 +434,17 @@ function drawTransfer(draw: Draw, transfer: StatementTransfer) {
 }
 
 function drawSection(draw: Draw, section: StatementSection) {
-  if (!section.stays.length && !section.rows.length) return;
+  if (!section.stays.length && !section.rows.length && !section.emptyNote) return;
   ensure(draw, 24);
   drawLine(draw, section.heading, MARGIN, draw.y - 12, 13, draw.bold, INK);
   draw.y -= 24;
   for (const stay of section.stays) drawStay(draw, stay);
   drawRows(draw, section.rows);
+  if (!section.stays.length && !section.rows.length && section.emptyNote) {
+    ensure(draw, 20);
+    drawLine(draw, section.emptyNote, MARGIN, draw.y - 12, 10, draw.regular, MUTED);
+    draw.y -= 20;
+  }
   draw.y -= 8;
 }
 

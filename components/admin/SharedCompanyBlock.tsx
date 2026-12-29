@@ -15,6 +15,7 @@ export type SharedCompanyAdminView = {
   ibanLast4: string | null;
   mandateLabel: string;
   encours: number;
+  signedBalance?: number;
   currency: string;
   members: { customerId: string; name: string; role: SharedRole; left: boolean; expenses: number }[];
   schedules?: SepaScheduleView[];
@@ -71,7 +72,7 @@ function CompanyCard({ company }: { company: SharedCompanyAdminView }) {
         Mandat {company.ibanLast4 ? `····${company.ibanLast4}` : "sans RIB"} · {company.mandateLabel}
       </p>
       <p className="mt-1 text-sm text-muted">
-        Encours {formatMoney(company.encours, company.currency)}
+        Encours {formatMoney(company.signedBalance ?? -Math.abs(company.encours), company.currency)}
         {company.siret ? ` · SIRET ${company.siret}` : ""}
       </p>
       {company.schedules?.length ? (
