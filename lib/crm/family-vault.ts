@@ -1,5 +1,6 @@
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { twinIdsOf } from "./customer-twins";
+import { activeTravelDocuments } from "./passport-archive";
 import { visibleFamilyCompanions, visibleFamilyDocuments } from "./travel-kind";
 import type { CrmCompanion, CrmTravelDocument } from "./types";
 
@@ -29,7 +30,7 @@ export async function loadFamilyVault(admin: SupabaseClient, customerId: string)
   const visibleCompanions = visibleFamilyCompanions(companionRows, customerId);
   return {
     ids,
-    documents: visibleFamilyDocuments(documentRows, companionRows, customerId),
+    documents: activeTravelDocuments(visibleFamilyDocuments(documentRows, companionRows, customerId)),
     companions: visibleCompanions,
   };
 }

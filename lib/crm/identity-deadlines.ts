@@ -10,6 +10,7 @@ export type IdentityDeadlineRow = {
   last_name?: string | null;
   storage_path?: string | null;
   created_at?: string | null;
+  archived_at?: string | null;
 };
 
 type DeadlineQuery = PromiseLike<{ data: unknown; error: { message?: string } | null }> & {
@@ -101,15 +102,23 @@ export function identityHolderLabel(
 
 /** Même lecture pour la pastille et la liste. Le compteur SQL des 90 jours seuls n’est plus la source. */
 export async function loadIdentityDeadlines(supabase: IdentityDeadlineClient, today: string, horizon: string) {
-  const { data, error } = await supabase
-    .from("crm_travel_documents")
-    .select("id, customer_id, companion_id, doc_type, expires_on, first_name, last_name, storage_path, created_at")
-    .not("expires_on", "is", null)
-    .lte("expires_on", horizon)
-    .order("expires_on", { ascending: true })
-    .limit(500);
+  const columns =
+    "id, customer_id, companion_id, doc_type, expires_on, first_name, last_name, storage_path, created_at";
+  const read = (select: string) =>
+    supabase
+      .from("crm_travel_documents")
+      .select(select)
+      .not("expires_on", "is", null)
+      .lte("expires_on", horizon)
+      .order("expires_on", { ascending: true })
+      .limit(500);
+  let { data, error } = await read(`${columns}, archived_at`);
+  if (error && /archived_at/i.test(error.message || "")) {
+    ({ data, error } = await read(columns));
+  }
   if (error) return { rows: [] as IdentityDeadlineRow[], expired: [] as IdentityDeadlineRow[], upcoming: [] as IdentityDeadlineRow[], error };
-  const named = await withCompanionNames(supabase, (data || []) as IdentityDeadlineRow[]);
+  const active = ((data || []) as IdentityDeadlineRow[]).filter((row) => !row.archived_at);
+  const named = await withCompanionNames(supabase, active);
   const split = splitIdentityDeadlines(named, today);
   return { ...split, error: null };
 }

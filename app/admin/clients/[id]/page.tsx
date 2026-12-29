@@ -40,6 +40,8 @@ import { repairCustomerDownloads } from "@/lib/crm/download-journal";
 import { getPortalAccess } from "@/lib/crm/invite";
 import { listCustomerTwins } from "@/lib/crm/customer-twins";
 import { familyCustomerIds } from "@/lib/crm/family-vault";
+import { activeTravelDocuments, isArchivedTravelDocument } from "@/lib/crm/passport-archive";
+import { ArchivedPassportsPanel } from "@/components/admin/ArchivedPassportsPanel";
 import { visibleFamilyCompanions, visibleFamilyDocuments } from "@/lib/crm/travel-kind";
 import { createServiceClient } from "@/lib/supabase/admin";
 import { readPendingAccess } from "@/lib/crm/hotel-access-run";
@@ -240,8 +242,12 @@ export default async function AdminClientDetailPage({ params, searchParams }: Pr
   const visibleCompanions = visibleFamilyCompanions(familyCompanions, id);
   const familyDocuments = (documents || []) as CrmTravelDocument[];
   const shownDocuments = visibleFamilyDocuments(familyDocuments, familyCompanions, id);
-  const vaultDocuments = shownDocuments.map((doc) => redactVaultDocument(doc, revealPassports));
-  const identityPieces = reviewIdentityPieces(shownDocuments);
+  const activeDocuments = activeTravelDocuments(shownDocuments);
+  const archivedPassports = shownDocuments.filter(
+    (doc) => doc.doc_type === "passport" && isArchivedTravelDocument(doc)
+  );
+  const vaultDocuments = activeDocuments.map((doc) => redactVaultDocument(doc, revealPassports));
+  const identityPieces = reviewIdentityPieces(activeDocuments);
   const visiblePieces = reviewIdentityPieces(vaultDocuments);
   const piecesToCheck = identityPieces.filter((doc) => {
     const tone = documentExpiryStatus(doc.expires_on).tone;
@@ -509,6 +515,17 @@ export default async function AdminClientDetailPage({ params, searchParams }: Pr
           title: booking.title,
           destination: booking.destination,
         }))}
+      />
+      <ArchivedPassportsPanel
+        customerId={c.id}
+        documents={archivedPassports.map((doc) => redactVaultDocument(doc, revealPassports))}
+        holderName={customerFullName(c)}
+        companionNames={Object.fromEntries(
+          visibleCompanions.map((companion) => [
+            companion.id,
+            [companion.first_name, companion.last_name].filter(Boolean).join(" ") || "Accompagnateur",
+          ])
+        )}
       />
       <Mb3mFicheAction
         customerId={c.id}

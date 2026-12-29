@@ -60,6 +60,19 @@ function doc(partial: Partial<CrmTravelDocument>): CrmTravelDocument {
   };
 }
 
+test("un passeport archivé sort du coffre et du séjour", () => {
+  const holder = traveler({});
+  const archived = doc({ id: "old", archived_at: "2026-01-01T00:00:00Z" });
+  const active = doc({ id: "fresh" });
+  assert.equal(vaultDocumentsForPerson([archived, active], null)[0]?.id, "fresh");
+  assert.equal(vaultDocumentsForPerson([archived], null).length, 0);
+  assert.equal(
+    tripDocumentsForTraveler([doc({ id: "trip", booking_id: "b1", traveler_id: "t1", archived_at: "2026-01-01T00:00:00Z" })], holder)
+      .length,
+    0
+  );
+});
+
 test("vault vs trip documents stay separate", () => {
   const holder = traveler({});
   const vault = [doc({ id: "vault" })];

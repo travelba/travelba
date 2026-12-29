@@ -9,6 +9,7 @@ import {
   type PersonIdentity,
   type PersonName,
 } from "./person-match";
+import { isArchivedTravelDocument } from "./passport-archive";
 import { isTravelAuthorization, type CrmBookingTraveler, type CrmTravelDocument } from "./types";
 
 export type PassportCompanion = PersonName & { id: string; birth_date?: string | null };
@@ -18,7 +19,7 @@ export function travelerDisplayName(traveler: CrmBookingTraveler) {
 }
 
 export function isVaultDocument(doc: CrmTravelDocument) {
-  return !doc.booking_id;
+  return !doc.booking_id && !isArchivedTravelDocument(doc);
 }
 
 /**
@@ -27,6 +28,7 @@ export function isVaultDocument(doc: CrmTravelDocument) {
  */
 export function clientVaultDocuments(docs: CrmTravelDocument[], visibleBookingIds: ReadonlySet<string>) {
   return docs.filter((doc) => {
+    if (isArchivedTravelDocument(doc)) return false;
     if (isVaultDocument(doc)) return true;
     if (!isTravelAuthorization(doc.doc_type) || !doc.booking_id) return false;
     return visibleBookingIds.has(doc.booking_id);
@@ -132,6 +134,7 @@ export function tripDocumentsForTraveler(
   traveler: CrmBookingTraveler
 ) {
   return docs.filter((doc) => {
+    if (isArchivedTravelDocument(doc)) return false;
     if (doc.booking_id !== traveler.booking_id) return false;
     if (doc.traveler_id) return doc.traveler_id === traveler.id;
     return samePerson(doc, traveler);
@@ -166,7 +169,12 @@ export function reusableDocumentsForTraveler(
   holder?: PersonName | null
 ) {
   const matches = docs
-    .filter((doc) => doc.booking_id !== traveler.booking_id && documentMatchesTraveler(doc, traveler, holder))
+    .filter(
+      (doc) =>
+        !isArchivedTravelDocument(doc) &&
+        doc.booking_id !== traveler.booking_id &&
+        documentMatchesTraveler(doc, traveler, holder)
+    )
     .sort((a, b) => (b.created_at || "").localeCompare(a.created_at || ""));
   const unique: CrmTravelDocument[] = [];
   for (const doc of matches) {

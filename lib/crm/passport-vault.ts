@@ -1,3 +1,4 @@
+import { isArchivedTravelDocument } from "./passport-archive";
 import type { CrmBookingTraveler, CrmTravelDocument } from "./types";
 import { isPlaceholderTraveler, type PersonIdentity } from "./person-match";
 import {
@@ -67,7 +68,9 @@ function passportFor(
   holder?: PersonIdentity | null,
   companions: PassportCompanion[] = []
 ) {
-  const pool = docs.filter((doc) => passportMatchesTraveler(doc, traveler, holder, companions));
+  const pool = docs.filter(
+    (doc) => !isArchivedTravelDocument(doc) && passportMatchesTraveler(doc, traveler, holder, companions)
+  );
   return (
     pool.sort((a, b) => (b.expires_on || "").localeCompare(a.expires_on || ""))[0] || null
   );

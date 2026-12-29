@@ -273,6 +273,8 @@ export type CrmTravelDocument = {
   storage_path: string | null;
   file_name: string | null;
   mime_type: string | null;
+  /** Passeport archivé. Absent ou null = actif. */
+  archived_at?: string | null;
   created_at: string;
   updated_at: string;
 };

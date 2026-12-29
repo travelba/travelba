@@ -606,18 +606,33 @@ export async function readChercherClients(
   admin = db()
 ) {
   if (input.echeance) {
-    const { data, error } = await admin
+    const pieceColumns =
+      "id, customer_id, doc_type, expires_on, first_name, last_name, number, companion_id, booking_id, traveler_id";
+    const firstRead = await admin
       .from("crm_travel_documents")
-      .select("id, customer_id, doc_type, expires_on, first_name, last_name, number, companion_id, booking_id, traveler_id")
+      .select(`${pieceColumns}, archived_at`)
       .not("expires_on", "is", null)
       .gte("expires_on", isoDateInDays(0))
       .lte("expires_on", isoDateInDays(90))
       .order("expires_on");
+    let data: unknown = firstRead.data;
+    let error = firstRead.error;
+    if (error && /archived_at/i.test(error.message || "")) {
+      const retry = await admin
+        .from("crm_travel_documents")
+        .select(pieceColumns)
+        .not("expires_on", "is", null)
+        .gte("expires_on", isoDateInDays(0))
+        .lte("expires_on", isoDateInDays(90))
+        .order("expires_on");
+      data = retry.data;
+      error = retry.error;
+    }
     if (error) {
       logRead("pieces", error);
       throw new Error("Lecture impossible.");
     }
-    const docs = reviewIdentityPieces((data || []) as CrmTravelDocument[]);
+    const docs = reviewIdentityPieces(((data || []) as CrmTravelDocument[]).filter((doc) => !doc.archived_at));
     const window = mcpWindow(input, 40);
     const page = mcpSlice(docs, window);
     const names = await customerNames(admin, page.rows.map((doc) => doc.customer_id));
@@ -744,15 +759,29 @@ export async function readFicheClient(input: { id?: string; q?: string }, admin 
   const offAgency = await offAgencyStayAmounts(admin, customer.id);
   const [{ data: balances }, { data: docs }, companies, portal] = await Promise.all([
     admin.from("crm_customer_balances").select("currency, balance").eq("customer_id", customer.id),
-    admin
-      .from("crm_travel_documents")
-      .select("id, customer_id, doc_type, expires_on, first_name, last_name, number, companion_id, booking_id, traveler_id")
-      .eq("customer_id", customer.id)
-      .not("expires_on", "is", null)
-      .gte("expires_on", isoDateInDays(0))
-      .lte("expires_on", isoDateInDays(90))
-      .order("expires_on")
-      .limit(20),
+    (async () => {
+      const columns =
+        "id, customer_id, doc_type, expires_on, first_name, last_name, number, companion_id, booking_id, traveler_id";
+      const first = await admin
+        .from("crm_travel_documents")
+        .select(`${columns}, archived_at`)
+        .eq("customer_id", customer.id)
+        .not("expires_on", "is", null)
+        .gte("expires_on", isoDateInDays(0))
+        .lte("expires_on", isoDateInDays(90))
+        .order("expires_on")
+        .limit(20);
+      if (!first.error || !/archived_at/i.test(first.error.message || "")) return first;
+      return admin
+        .from("crm_travel_documents")
+        .select(columns)
+        .eq("customer_id", customer.id)
+        .not("expires_on", "is", null)
+        .gte("expires_on", isoDateInDays(0))
+        .lte("expires_on", isoDateInDays(90))
+        .order("expires_on")
+        .limit(20);
+    })(),
     readBillingCompanies(admin, customer.id),
     loadClientPortal(admin, { id: customer.id, email: customer.email || null }).catch(() => null),
   ]);
@@ -767,7 +796,7 @@ export async function readFicheClient(input: { id?: string; q?: string }, admin 
       sens: value > 0 ? "avoir" : value < 0 ? "reste à payer" : "soldé",
     };
   });
-  const pieces = reviewIdentityPieces((docs || []) as CrmTravelDocument[]);
+  const pieces = reviewIdentityPieces(((docs || []) as CrmTravelDocument[]).filter((doc) => !doc.archived_at));
   const priceFlag = await admin
     .from("crm_customers")
     .select("hide_client_prices, zero_fees, company_role")
