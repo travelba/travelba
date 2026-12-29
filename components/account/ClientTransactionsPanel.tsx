@@ -1,10 +1,8 @@
 import type { ReactNode } from "react";
 import Link from "next/link";
-import { LedgerMovements } from "@/components/account/LedgerMovements";
 import { StatementDossiers } from "@/components/account/StatementDossiers";
 import { SepaEcheancier } from "@/components/account/SepaEcheancier";
 import { SepaInFlight } from "@/components/account/SepaInFlight";
-import { SpendingBookings } from "@/components/account/SpendingBookings";
 import { EmptyState } from "@/components/crm/ui";
 import { Icon } from "@/components/crm/icons";
 import { StatementRequest } from "@/components/account/StatementRequest";
@@ -330,20 +328,20 @@ export function ClientTransactionsPanel({
             <Icon name="account_balance_wallet" className="h-5 w-5 text-[var(--admin-navy)]" />
             <h2 className="font-display text-xl font-semibold text-[var(--admin-navy)]">Réservations</h2>
           </div>
-          {spending.cards.length ? (
-            <SpendingBookings cards={spending.cards} />
+          {movements.length ? (
+            <StatementDossiers
+              movements={movements}
+              bookings={view.statementBookings}
+              currency={currency}
+              emptyTitle="Aucune réservation"
+              emptyDescription="Les séjours rattachés à un droit de dépense apparaîtront ici."
+            />
           ) : (
             <EmptyState
               title="Aucune réservation"
               description="Les séjours rattachés à un droit de dépense apparaîtront ici."
             />
           )}
-          {spending.otherMovements.length ? (
-            <>
-              <h2 className="font-display text-xl font-semibold text-[var(--admin-navy)]">Autres mouvements</h2>
-              <LedgerMovements rows={spending.otherMovements} />
-            </>
-          ) : null}
         </>
       ) : (
         <>

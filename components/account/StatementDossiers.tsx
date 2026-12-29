@@ -29,6 +29,7 @@ function DossierCard({
 }) {
   const [open, setOpen] = useState(defaultOpen);
   const travelers = travelerLine(dossier.travelers);
+  const payer = [...dossier.expenses, ...dossier.payments].find((row) => row.companyLabel)?.companyLabel || null;
   return (
     <li
       className={`rounded-2xl border shadow-sm ${
@@ -70,14 +71,20 @@ function DossierCard({
           {dossier.tripPurposeLabel ? (
             <span className="mt-0.5 block text-[13px] text-muted">{dossier.tripPurposeLabel}</span>
           ) : null}
+          {payer ? (
+            <>
+              <span className="mt-2 block text-[10px] font-semibold uppercase tracking-wider text-[#9c7c4e]">
+                Société qui règle
+              </span>
+              <span className="mt-0.5 block text-[13px] font-semibold text-[var(--admin-navy)]">{payer}</span>
+            </>
+          ) : null}
         </span>
         <span className="flex shrink-0 flex-col items-end">
           <span className="whitespace-nowrap text-[15px] font-bold tracking-tight text-[var(--admin-navy)]">
-            {dossier.settled ? "Soldé" : formatMoney(dossier.remaining, currency)}
+            {formatMoney(dossier.billed, currency)}
           </span>
-          <span className="mt-0.5 text-[11px] text-muted">
-            {dossier.settled ? formatMoney(0, currency) : "Reste à payer"}
-          </span>
+          <span className="mt-0.5 text-[11px] text-muted">Sous-total</span>
           <Icon name="expand_more" className={`mt-1 h-4 w-4 text-muted transition ${open ? "rotate-180" : ""}`} />
         </span>
       </button>
@@ -92,20 +99,7 @@ function DossierCard({
             <span>Sous-total</span>
             <span>{formatMoney(dossier.billed, currency)}</span>
           </p>
-          {dossier.payments.length ? (
-            <>
-              <p className="px-1 text-[11px] font-semibold uppercase tracking-wider text-[#9c7c4e]">
-                Paiements reçus
-              </p>
-              <LedgerMovements rows={dossier.payments} />
-            </>
-          ) : (
-            <p className="px-1 text-[13px] text-muted">Aucun paiement rattaché à ce dossier.</p>
-          )}
-          <p className="flex items-center justify-between px-1 text-[13px] font-semibold text-[var(--admin-navy)]">
-            <span>Reste à payer</span>
-            <span>{formatMoney(dossier.remaining, currency)}</span>
-          </p>
+          {dossier.payments.length ? <LedgerMovements rows={dossier.payments} /> : null}
         </div>
       ) : null}
     </li>

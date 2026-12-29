@@ -120,8 +120,8 @@ test("un collaborateur ne voit pas les crédits société", () => {
   );
   assert.equal(view.creditCount, 0);
   assert.equal(view.movements[0].amountLabel, `−${formatMoney(120, "EUR")}`);
-  assert.equal(view.movements[0].reference, null);
-  assert.equal(view.movements[0].whenWhere, null);
+  assert.equal(view.movements[0].reference, booking.reference);
+  assert.match(view.movements[0].whenWhere || "", new RegExp(booking.destination || booking.reference));
   assert.equal(view.movements[0].carnetHref, "/admin/reservations/b1");
   assert.equal(view.movements[0].carnetLabel, "Ouvrir le dossier");
 });
@@ -147,6 +147,7 @@ test("le carnet non publié reste fermé dans l’espace client", () => {
   });
 
   assert.equal(view.movements[0].title, "Séjour");
+  assert.equal(view.movements[0].reference, booking.reference);
   assert.equal(view.movements[0].carnetHref, null);
   assert.equal(view.movements[0].companyLabel, null);
 });

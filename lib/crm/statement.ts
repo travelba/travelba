@@ -3,7 +3,6 @@ import type { LedgerMovementRow } from "./ledger-movement";
 import { ledgerTravelerLabel } from "./ledger-travelers";
 import { groupLedgerByDossier, type StatementDossierGroup } from "./statement-groups";
 import { encoursCaption } from "./money";
-import type { SpendingCard } from "./spending-desk";
 import { MISSING_STATEMENT_WHATSAPP_PHONE, MISSING_STATEMENT_WHATSAPP_PHONE_CLIENT } from "./whatsapp-phone-copy";
 
 export const STATEMENT_FILENAME = "Releve-de-compte.pdf";
@@ -259,11 +258,9 @@ function dossierStay(group: StatementDossierGroup, currency: string): StatementS
   return {
     title: [group.reference, group.destination].filter(Boolean).join(" · "),
     meta: [group.dates, group.statusLabel, travelers, group.holder, group.tripPurposeLabel].filter(Boolean).join(" · "),
-    amount: formatStatementMoney(group.remaining, currency),
+    amount: formatStatementMoney(group.billed, currency),
     rows: [...group.expenses, ...group.payments].map(movementRow),
     billed: formatStatementMoney(group.billed, currency),
-    paid: formatStatementMoney(group.paid, currency),
-    remaining: formatStatementMoney(group.remaining, currency),
     settled: group.settled,
   };
 }
@@ -282,15 +279,6 @@ function groupedSection(
     stays: groups.dossiers.map((group) => dossierStay(group, currency)),
     rows,
     emptyNote: groups.dossiers.length || rows.length ? null : emptyNote || null,
-  };
-}
-
-function stayBlock(card: SpendingCard): StatementStay {
-  return {
-    title: card.title,
-    meta: [card.dates, card.reference, card.accountName, card.remainingLabel].filter(Boolean).join(" · "),
-    amount: statementAmountLabel(card.amountLabel),
-    rows: card.movements.map(movementRow),
   };
 }
 
@@ -430,18 +418,7 @@ export function buildStatement(input: {
       )
     );
   } else if (spending) {
-    sections.push({
-      heading: "Réservations",
-      stays: spending.cards.map(stayBlock),
-      rows: [],
-    });
-    if (spending.otherMovements.length) {
-      sections.push({
-        heading: "Autres mouvements",
-        stays: [],
-        rows: spending.otherMovements.map(movementRow),
-      });
-    }
+    sections.push(groupedSection("Mouvements", view.movements, view));
   } else {
     sections.push(groupedSection(member ? "Frais de voyage" : "Mouvements", view.movements, view));
   }
