@@ -50,6 +50,7 @@ export type StatementSection = {
   heading: string;
   stays: StatementStay[];
   rows: StatementRow[];
+  emptyNote?: string | null;
 };
 
 export type StatementAllowance = {
@@ -208,31 +209,44 @@ function encoursHint(wallet: ClientLedgerWallet) {
   return caption;
 }
 
-function walletSummaries(wallets: ClientLedgerWallet[], several: boolean): StatementSummary[] {
+/** Règlements = crédits réellement comptabilisés. Jamais solde + dépenses. */
+export function statementCollectedCredits(wallet: ClientLedgerWallet) {
+  if (wallet.credits != null && Number.isFinite(wallet.credits)) return roundMoney(wallet.credits);
+  return roundMoney((wallet.postedBalance ?? wallet.balanceValue) + wallet.debits);
+}
+
+function walletSummaries(wallets: ClientLedgerWallet[], several: boolean, prefix = ""): StatementSummary[] {
   return wallets.flatMap((wallet) => {
     const currency = wallet.currency || "EUR";
     const mark = several ? ` ${currency.toUpperCase()}` : "";
+    const suffix = prefix ? ` · ${prefix}` : "";
     return [
       {
-        label: `Encours${mark}`,
+        label: `Encours${suffix}${mark}`,
         value: formatStatementMoney(wallet.balanceValue, currency),
         hint: encoursHint(wallet),
       },
       {
-        label: `Dépenses${mark}`,
+        label: `Dépenses${suffix}${mark}`,
         value: formatStatementMoney(wallet.debits, currency),
         hint: null,
       },
       {
-        label: `Règlements${mark}`,
-        value: formatStatementMoney(
-          roundMoney((wallet.postedBalance ?? wallet.balanceValue) + wallet.debits),
-          currency
-        ),
+        label: `Règlements${suffix}${mark}`,
+        value: formatStatementMoney(statementCollectedCredits(wallet), currency),
         hint: null,
       },
     ];
   });
+}
+
+function sharedStatementSummaries(view: ClientLedgerView): StatementSummary[] {
+  const shared = view.shared;
+  if (!shared) return [];
+  return [
+    ...walletSummaries([shared.company.wallet], false, shared.legalName),
+    ...walletSummaries([shared.personal.wallet], false, "particulier"),
+  ];
 }
 
 function stayBlock(card: SpendingCard): StatementStay {
@@ -348,11 +362,13 @@ export function buildStatement(input: {
         },
         {
           label: `Règlements · ${pocket.label}`,
-          value: formatStatementMoney(roundMoney(pocket.balance + pocket.debits), view.currency),
+          value: formatStatementMoney(pocket.credits, view.currency),
           hint: null,
         },
       ];
     });
+  } else if (view.shared) {
+    summaries = sharedStatementSummaries(view);
   } else {
     summaries = walletSummaries(wallets, wallets.length > 1);
   }
@@ -367,7 +383,19 @@ export function buildStatement(input: {
       : [];
 
   const sections: StatementSection[] = [];
-  if (spending) {
+  if (view.shared && !dossierRef) {
+    sections.push({
+      heading: view.shared.company.heading,
+      stays: [],
+      rows: view.shared.company.movements.map(movementRow),
+    });
+    sections.push({
+      heading: view.shared.personal.heading,
+      stays: [],
+      rows: view.shared.personal.movements.map(movementRow),
+      emptyNote: view.shared.personal.movements.length ? null : "Aucun mouvement particulier.",
+    });
+  } else if (spending) {
     sections.push({
       heading: "Réservations",
       stays: spending.cards.map(stayBlock),

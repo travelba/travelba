@@ -259,7 +259,18 @@ export default async function AdminClientDetailPage({ params, searchParams }: Pr
       }`
     : "Aucune pièce au coffre.";
   const receipts = filterAgencyReceipts((txs || []) as CrmTransaction[]);
-  const balanceRows = (balances || []) as CrmBalance[];
+  const personalBalanceRows = (balances || []) as CrmBalance[];
+  let sharedHeader: { currency: string; balance: number } | null = null;
+  try {
+    const views = await staffCompanyViews(createServiceClient(), id);
+    const managed = views.find((view) => view.signedBalance != null);
+    if (managed) sharedHeader = { currency: managed.currency, balance: managed.signedBalance ?? -managed.encours };
+  } catch {
+    sharedHeader = null;
+  }
+  const balanceRows = sharedHeader
+    ? [{ customer_id: id, currency: sharedHeader.currency, balance: sharedHeader.balance } as CrmBalance]
+    : personalBalanceRows;
   const sepaHeld = sepa.holds.reduce((sum, hold) => sum + (hold.currency === "EUR" ? hold.amount : 0), 0);
   const stillOwes = balanceRows.some((row) => displayedEncours(Number(row.balance), row.currency === "EUR" ? sepaHeld : 0) < -0.5);
   const latestPay = activity.find((row) => row.action === "pay");
