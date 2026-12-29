@@ -4,6 +4,7 @@ import { roundMoney } from "@/lib/crm/invoice-document";
 import { sepaTrancheExternalId } from "@/lib/crm/sepa-tranches";
 import {
   sharedPayerId,
+  usedWalletPayments,
   type GroupedWalletCredit,
   type SharedPayerScope,
 } from "@/lib/crm/grouped-invoice";
@@ -43,6 +44,10 @@ export type SharedBillingLink = {
   email?: string | null;
   /** Création de la fiche, pour un repli d’e-mail stable. */
   createdAt?: string | null;
+  addressLine?: string | null;
+  postalCode?: string | null;
+  city?: string | null;
+  country?: string | null;
 };
 
 export type SharedDeskBooking = {
@@ -150,6 +155,54 @@ export function sharedCompanyAdmins(members: SharedCompanyMember[], companyId: s
       member.active &&
       (member.role === "admin_payeur" || member.role === "co_admin")
   );
+}
+
+/** Fiche qui porte la facture société : l’admin payeur, sinon un co-admin, sinon un membre encore là. */
+export function companyInvoiceOwner(members: SharedCompanyMember[], companyId: string) {
+  const active = members.filter((member) => member.companyId === companyId && member.active);
+  return (
+    active.find((member) => member.role === "admin_payeur")?.customerId ||
+    active.find((member) => member.role === "co_admin")?.customerId ||
+    active[0]?.customerId ||
+    null
+  );
+}
+
+/**
+ * Adresse de facturation : `crm_companies` d’abord.
+ * Si la ligne, la ville ou le code postal manquent, la fiche société liée la plus ancienne.
+ * La raison sociale reste celle de `crm_companies`.
+ */
+export function sharedCompanyBillingFallback(
+  company: SharedCompanyProfile,
+  links: {
+    sharedCompanyId: string | null;
+    createdAt?: string | null;
+    id: string;
+    addressLine?: string | null;
+    postalCode?: string | null;
+    city?: string | null;
+    country?: string | null;
+  }[]
+): SharedCompanyProfile {
+  const complete =
+    (company.addressLine || "").trim() && (company.city || "").trim() && (company.postalCode || "").trim();
+  if (complete) return company;
+  const linked = links
+    .filter((link) => link.sharedCompanyId === company.id)
+    .slice()
+    .sort((left, right) => (left.createdAt || "").localeCompare(right.createdAt || "") || left.id.localeCompare(right.id));
+  const source = linked.find(
+    (link) => (link.addressLine || "").trim() && (link.city || "").trim()
+  );
+  if (!source) return company;
+  return {
+    ...company,
+    addressLine: (company.addressLine || "").trim() || source.addressLine,
+    postalCode: (company.postalCode || "").trim() || source.postalCode,
+    city: (company.city || "").trim() || source.city,
+    country: (company.country || "").trim() || source.country,
+  };
 }
 
 export function sharedPayerScope(
@@ -329,8 +382,13 @@ export function sharedCompanyDesk(input: {
   wallet: WalletRow[];
   grouped?: { bookingId: string; number: string; removed?: boolean; pieceNumber?: string | null }[];
   pieces?: { bookingId: string; pieceNumber: string }[];
+  bookingCredits?: { bookingId: string; amount: number }[];
+  /** Page société : l’agence ouvre le compte, sans passer par une fiche admin. */
+  staffCompany?: boolean;
+  /** Montant déjà posté seulement. Sans ligne, le dossier n’entre pas dans le reste. */
+  postedOnly?: boolean;
 }) {
-  if (!sharedCompanyAdmins(input.members, input.company.id, input.openedCustomerId)) return null;
+  if (!input.staffCompany && !sharedCompanyAdmins(input.members, input.company.id, input.openedCustomerId)) return null;
   const scope = sharedPayerScope(input.company.id, input.members, input.links);
   const memberIds = scope.activeMemberIds || new Set<string>();
   const names = new Map(
@@ -347,6 +405,8 @@ export function sharedCompanyDesk(input: {
   const dossiers: SharedDeskDossier[] = input.bookings
     .filter((booking) => {
       if (booking.archived || booking.status === "cancelled") return false;
+      if (input.postedOnly && roundMoney(Number(booking.amount) || 0) <= 0) return false;
+      if (booking.companyId === input.company.id && booking.payerKind !== "personal") return true;
       return (
         sharedPayerId(
           {
@@ -387,9 +447,24 @@ export function sharedCompanyDesk(input: {
     schedules: input.schedules,
     wallet: input.wallet,
   });
-  const raw = roundMoney(total - deposits.deduction);
+  const dossierIds = new Set(dossiers.map((row) => row.id));
+  const bookingPaid = roundMoney(
+    (input.bookingCredits || [])
+      .filter((row) => dossierIds.has(row.bookingId))
+      .reduce((sum, row) => sum + (Number(row.amount) || 0), 0)
+  );
+  const walletPaid = roundMoney(
+    usedWalletPayments({
+      total,
+      alreadyPaid: roundMoney(deposits.deduction + bookingPaid),
+      credits: deposits.wallet,
+    }).reduce((sum, row) => sum + row.amount, 0)
+  );
+  const paid = roundMoney(deposits.deduction + bookingPaid + walletPaid);
+  const raw = roundMoney(total - paid);
+  const profile = sharedCompanyBillingFallback(input.company, input.links);
   const bill = sharedCompanyBillTo({
-    ...input.company,
+    ...profile,
     email: sharedCompanyEmail(input.links, input.company.id, input.company.email),
   });
   return {
@@ -398,11 +473,25 @@ export function sharedCompanyDesk(input: {
     billTo: bill.lines,
     dossiers,
     total,
-    deduction: deposits.deduction,
+    deduction: paid,
     reste: raw > 0 ? raw : 0,
     surplus: raw < 0 ? roundMoney(-raw) : 0,
     tranches: deposits.tranches,
     schedulePayments: deposits.schedulePayments,
     wallet: deposits.wallet,
+    encours: raw > 0 ? raw : 0,
   };
+}
+
+/** Bureau Facture société : tous les dossiers `company_id`, tous les crédits société, une fois. */
+export function companyInvoiceDesk(
+  input: Omit<Parameters<typeof sharedCompanyDesk>[0], "openedCustomerId" | "staffCompany" | "postedOnly">
+) {
+  const owner = companyInvoiceOwner(input.members, input.company.id) || "";
+  return sharedCompanyDesk({
+    ...input,
+    openedCustomerId: owner,
+    staffCompany: true,
+    postedOnly: true,
+  });
 }

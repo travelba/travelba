@@ -75,7 +75,18 @@ function euros(amount: number) {
   return new Intl.NumberFormat("fr-FR", { style: "currency", currency: "EUR" }).format(amount);
 }
 
-export function GroupedInvoicePanel({ customerId }: { customerId: string }) {
+export function GroupedInvoicePanel({
+  customerId,
+  companyId,
+}: {
+  customerId?: string;
+  companyId?: string;
+}) {
+  const societe = Boolean(companyId);
+  const endpoint = societe
+    ? `/api/admin/societes/${companyId}/facture-societe`
+    : `/api/admin/clients/${customerId}/facture-groupee`;
+  const titre = societe ? "Facture société" : "Facture groupée";
   const [open, setOpen] = useState(false);
   useEffect(() => {
     if (!open) return;
@@ -112,7 +123,7 @@ export function GroupedInvoicePanel({ customerId }: { customerId: string }) {
     setLoading(true);
     setError("");
     try {
-      const res = await fetch(`/api/admin/clients/${customerId}/facture-groupee`);
+      const res = await fetch(endpoint);
       const json = (await res.json().catch(() => null)) as {
         error?: string;
         payeurs?: Payer[];
@@ -167,7 +178,7 @@ export function GroupedInvoicePanel({ customerId }: { customerId: string }) {
     setError("");
     setNote("");
     try {
-      const res = await fetch(`/api/admin/clients/${customerId}/facture-groupee`, {
+      const res = await fetch(endpoint, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
@@ -255,7 +266,7 @@ export function GroupedInvoicePanel({ customerId }: { customerId: string }) {
   return (
     <>
       <button type="button" onClick={show} className="admin-af-btn-accent inline-flex rounded-full px-5 py-2.5 text-sm">
-        Facture groupée
+        {titre}
       </button>
       {open ? (
         <div className="fixed inset-0 z-50 flex items-end justify-center bg-[#0B192C]/40 p-4 sm:items-center" role="presentation" onClick={() => {
@@ -265,15 +276,18 @@ export function GroupedInvoicePanel({ customerId }: { customerId: string }) {
           <div
             role="dialog"
             aria-modal="true"
-            aria-labelledby="facture-groupee-titre"
+            aria-labelledby={societe ? "facture-societe-titre" : "facture-groupee-titre"}
             className="max-h-[90vh] w-full max-w-2xl overflow-y-auto rounded-3xl bg-white p-5 shadow-xl"
             onClick={(event) => event.stopPropagation()}
           >
             <div className="flex items-start justify-between gap-3">
               <div>
                 <p className="text-[10px] font-bold uppercase tracking-[0.18em] text-[var(--admin-gold-dark)]">Pro forma</p>
-                <h2 id="facture-groupee-titre" className="mt-1 font-display text-2xl font-bold text-[var(--admin-navy)]">
-                  Facture groupée
+                <h2
+                  id={societe ? "facture-societe-titre" : "facture-groupee-titre"}
+                  className="mt-1 font-display text-2xl font-bold text-[var(--admin-navy)]"
+                >
+                  {titre}
                 </h2>
               </div>
               <button
@@ -288,8 +302,9 @@ export function GroupedInvoicePanel({ customerId }: { customerId: string }) {
               </button>
             </div>
             <p className="mt-2 text-sm text-muted">
-              Une section par dossier, pour un même payeur. Le PDF est déposé sur chaque dossier, masqué. Une pièce pro forma MB3M
-              est créée au nom du payeur. Rien n’est envoyé, rien n’est imprimé.
+              {societe
+                ? "Une section par dossier de la société, tous membres confondus. Les règlements société sont déduits une seule fois. Le PDF est déposé sur chaque dossier, masqué. Une pièce pro forma MB3M est créée au nom de la société. Rien n’est envoyé, rien n’est imprimé."
+                : "Une section par dossier, pour un même payeur. Le PDF est déposé sur chaque dossier, masqué. Une pièce pro forma MB3M est créée au nom du payeur. Rien n’est envoyé, rien n’est imprimé."}
             </p>
             <BusyBar
               active={loading || Boolean(busy)}
@@ -355,25 +370,38 @@ export function GroupedInvoicePanel({ customerId }: { customerId: string }) {
                 ))}
               </ul>
             ) : loading ? null : (
-              <p className="mt-4 text-sm text-muted">Aucun dossier ouvert sur cette fiche.</p>
+              <p className="mt-4 text-sm text-muted">
+                {societe ? "Aucun dossier société ouvert." : "Aucun dossier ouvert sur cette fiche."}
+              </p>
             )}
-            {payer?.echeancier?.length ? (
+            {payer && (societe || payer.echeancier?.length) ? (
               <div className="mt-3 rounded-2xl bg-[#faf9f6] p-3 text-sm text-[var(--admin-navy)]">
-                <p className="text-[10px] font-bold uppercase tracking-[0.16em] text-[var(--admin-gold-dark)]">
-                  Échéancier de prélèvement
-                </p>
-                <ul className="mt-2 space-y-1">
-                  {payer.echeancier.map((row) => (
-                    <li key={`${row.libelle}-${row.montant}`} className="flex justify-between gap-3">
-                      <span>{row.libelle}</span>
-                      <span>{euros(row.montant)}</span>
-                    </li>
-                  ))}
-                </ul>
+                {payer.echeancier?.length ? (
+                  <>
+                    <p className="text-[10px] font-bold uppercase tracking-[0.16em] text-[var(--admin-gold-dark)]">
+                      Échéancier de prélèvement
+                    </p>
+                    <ul className="mt-2 space-y-1">
+                      {payer.echeancier.map((row) => (
+                        <li key={`${row.libelle}-${row.montant}`} className="flex justify-between gap-3">
+                          <span>{row.libelle}</span>
+                          <span>{euros(row.montant)}</span>
+                        </li>
+                      ))}
+                    </ul>
+                  </>
+                ) : (
+                  <p className="text-[10px] font-bold uppercase tracking-[0.16em] text-[var(--admin-gold-dark)]">
+                    Encours société
+                  </p>
+                )}
                 <p className="mt-2 font-semibold">
                   Total des dossiers {euros(payer.total || 0)} · Déduction {euros(payer.deduction || 0)} · Reste à payer{" "}
                   {euros(payer.reste || 0)}
                 </p>
+                {societe && payer.dossiers.length > 0 && checked.length === payer.dossiers.length ? (
+                  <p className="mt-1 text-xs text-muted">Tous les dossiers cochés : le reste suit l’encours société.</p>
+                ) : null}
               </div>
             ) : null}
             {editingPiece() ? (
