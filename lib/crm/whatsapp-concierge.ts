@@ -52,6 +52,7 @@ import {
   type TransactionKind,
   type TravelDocType,
 } from "./types";
+import { asksCancelIntent } from "./concierge-cancel-intent";
 import { clientVisaStepCopy, clientVisaStepNote, type ClientVisaStep } from "./visa-flow";
 import { authorizationDisplayName } from "./visa-fr";
 import { stayCoverUrl, whatsappTypeImageUrl, type WhatsappImageKind } from "./concierge-notices";
@@ -838,7 +839,7 @@ export function conciergeContextText(dossier: ConciergeDossier) {
 
 export function classifyHandoff(message: string): HandoffKind | null {
   const text = fold(message);
-  if (/\b(annuler|annulez|annulation|annule|cancel|cancellation)\b/.test(text) || /לבטל|ביטול/.test(message)) {
+  if (asksCancelIntent(message)) {
     return "cancel";
   }
   if (
@@ -2381,6 +2382,7 @@ export function replyClaimsAgencyHandoff(text: string) {
   if (/\bdemande\b/.test(folded) && /\b(passe|transmise|transmis)\b/.test(folded)) return true;
   if (/\btransmis(?:e)? a l'equipe\b/.test(folded)) return true;
   if (/\bc'est transmis\b/.test(folded)) return true;
+  if (/\bagence reprend\b/.test(folded)) return true;
   if (/\bi(?:'m| am) passing\b/.test(folded)) return true;
   if (/\bi (?:have )?passed\b/.test(folded)) return true;
   return false;
