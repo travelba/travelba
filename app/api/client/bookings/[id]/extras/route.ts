@@ -13,8 +13,9 @@ import {
 } from "@/lib/crm/extras-write";
 import { personLabel } from "@/lib/crm/household";
 import { notifyServiceRequest } from "@/lib/crm/service-request-mail";
+import { loadFamilyVault } from "@/lib/crm/family-vault";
 import { createServiceClient } from "@/lib/supabase/admin";
-import type { CrmBooking, CrmBookingItem, CrmBookingTraveler, CrmCompanion, CrmCustomer } from "@/lib/crm/types";
+import type { CrmBooking, CrmBookingItem, CrmBookingTraveler, CrmCustomer } from "@/lib/crm/types";
 import { recordCustomerActivity, serviceActivitySummary } from "@/lib/crm/customer-activity";
 import { clientHidesPrices, stripClientMoneyValue } from "@/lib/crm/client-price-privacy";
 
@@ -144,16 +145,16 @@ export async function POST(request: Request, ctx: Ctx) {
     if (body?.resume === true) {
       await clearServiceRefusal(admin, b.id, extra.kind, extra.leg, extra.place, extra.moment);
     }
-    const [{ data: travelers }, { data: companions }] = await Promise.all([
+    const [{ data: travelers }, vault] = await Promise.all([
       admin.from("crm_booking_travelers").select("*").eq("booking_id", b.id),
-      admin.from("crm_travel_companions").select("*").eq("customer_id", auth.customer.id),
+      loadFamilyVault(admin, auth.customer.id),
     ]);
     const created = await createBookingExtra(admin, {
       booking: b,
       items: list,
       travelers: (travelers || []) as CrmBookingTraveler[],
       holder: auth.customer as CrmCustomer,
-      companions: (companions || []) as CrmCompanion[],
+      companions: vault.companions,
       kind: extra.kind,
       leg: extra.leg,
       place: extra.place,

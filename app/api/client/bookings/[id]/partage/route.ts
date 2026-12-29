@@ -5,6 +5,7 @@ import { liveConciergeImage, whatsappTypeImageUrl } from "@/lib/crm/concierge-no
 import { deliverTripShareWhatsapp } from "@/lib/crm/trip-share-send";
 import { planTripShareSend, tripShareUrl } from "@/lib/crm/trip-share";
 import { ensureTripShareCode } from "@/lib/crm/trip-share-load";
+import { loadFamilyVault } from "@/lib/crm/family-vault";
 import { createServiceClient } from "@/lib/supabase/admin";
 import { siteConfig } from "@/lib/site";
 import type { CrmBooking } from "@/lib/crm/types";
@@ -42,21 +43,18 @@ export async function POST(request: Request, ctx: Ctx) {
   const code = await ensureTripShareCode(admin, booking.id);
   if (!code) return jsonError("Ce voyage n’est pas publié", 404);
 
-  const [{ data: travelers }, { data: companions }] = await Promise.all([
+  const [{ data: travelers }, vault] = await Promise.all([
     auth.supabase
       .from("crm_booking_travelers")
       .select("companion_id, is_account_holder")
       .eq("booking_id", booking.id),
-    auth.supabase
-      .from("crm_travel_companions")
-      .select("id, first_name, phone")
-      .eq("customer_id", auth.customer.id),
+    loadFamilyVault(admin, auth.customer.id),
   ]);
 
   const plan = planTripShareSend({
     companionId,
     travelers: travelers || [],
-    companions: companions || [],
+    companions: vault.companions,
   });
   if (!plan.ok && plan.reason === "not_on_trip") {
     return jsonError("Accompagnateur introuvable sur ce voyage", 404);

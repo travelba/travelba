@@ -24,7 +24,7 @@ const twinIdsCached = cache(async (customerId: string) => {
 
 /**
  * Espace client : ses propres dossiers. Ceux du conjoint lié n’y entrent
- * que s’ils sont partagés (voyageur, enfant ou accompagnant commun).
+ * que s’ils sont partagés : le conjoint voyage, et l’objet est perso ou perso imputé entreprise.
  */
 export async function clientTripOwnerIds(customer: PeerCustomer) {
   return collaboratorTripOwnerIds(customer);

@@ -40,6 +40,7 @@ import { repairCustomerDownloads } from "@/lib/crm/download-journal";
 import { getPortalAccess } from "@/lib/crm/invite";
 import { listCustomerTwins } from "@/lib/crm/customer-twins";
 import { familyCustomerIds } from "@/lib/crm/family-vault";
+import { visibleFamilyCompanions, visibleFamilyDocuments } from "@/lib/crm/travel-kind";
 import { createServiceClient } from "@/lib/supabase/admin";
 import { readPendingAccess } from "@/lib/crm/hotel-access-run";
 import { mb3mRealm } from "@/lib/crm/mb3m";
@@ -228,13 +229,19 @@ export default async function AdminClientDetailPage({ params, searchParams }: Pr
   const bookingRows = mergeFicheBookings(mergeFicheBookings(ownedRows, billedForFiche), sharedRows);
   const activeBookings = bookingRows.filter((row) => !row.archived_at);
   const archivedBookings = bookingRows.filter((row) => row.archived_at);
+  const twinIds = new Set(familyIds.filter((customerId) => customerId !== id));
   const travelerIds = [
-    ...new Set(bookingRows.map((row) => row.customer_id).filter((customerId) => customerId !== id)),
+    ...new Set([
+      ...bookingRows.map((row) => row.customer_id).filter((customerId) => customerId !== id),
+      ...twinIds,
+    ]),
   ];
-  const vaultDocuments = ((documents || []) as CrmTravelDocument[]).map((doc) =>
-    redactVaultDocument(doc, revealPassports)
-  );
-  const identityPieces = reviewIdentityPieces((documents || []) as CrmTravelDocument[]);
+  const familyCompanions = (companions || []) as CrmCompanion[];
+  const visibleCompanions = visibleFamilyCompanions(familyCompanions, id);
+  const familyDocuments = (documents || []) as CrmTravelDocument[];
+  const shownDocuments = visibleFamilyDocuments(familyDocuments, familyCompanions, id);
+  const vaultDocuments = shownDocuments.map((doc) => redactVaultDocument(doc, revealPassports));
+  const identityPieces = reviewIdentityPieces(shownDocuments);
   const visiblePieces = reviewIdentityPieces(vaultDocuments);
   const piecesToCheck = identityPieces.filter((doc) => {
     const tone = documentExpiryStatus(doc.expires_on).tone;
@@ -258,7 +265,11 @@ export default async function AdminClientDetailPage({ params, searchParams }: Pr
           createdAt: latestPay.created_at,
         })
       : null;
-  const travelerCount = 1 + ((companions || []) as CrmCompanion[]).length;
+  const travelerCount = 1 + visibleCompanions.length;
+  const ownActiveBookings = activeBookings.filter((row) => !twinIds.has(row.customer_id));
+  const ownArchivedBookings = archivedBookings.filter((row) => !twinIds.has(row.customer_id));
+  const spouseActiveBookings = activeBookings.filter((row) => twinIds.has(row.customer_id));
+  const spouseArchivedBookings = archivedBookings.filter((row) => twinIds.has(row.customer_id));
   const lastVisit = formatCustomerLoginAt(logins[0]?.created_at || portal.lastSignInAt) || "Jamais";
   const phoneLinks = clientPhoneLinks(c.phone);
   const coverInput = activeBookings.map((row) => ({ id: row.id, booking: row }));
@@ -417,7 +428,7 @@ export default async function AdminClientDetailPage({ params, searchParams }: Pr
           </Link>
           <div className="border-l border-white/10 px-6 py-4 sm:border-0 sm:px-8">
             <p className="text-[10px] font-bold uppercase tracking-[0.16em] text-[var(--admin-gold)]">Dossiers</p>
-            <p className="mt-1 font-display text-xl font-bold text-[#faf9f6]">{activeBookings.length}</p>
+            <p className="mt-1 font-display text-xl font-bold text-[#faf9f6]">{ownActiveBookings.length}</p>
           </div>
           <div className="px-6 py-4 sm:px-8">
             <p className="text-[10px] font-bold uppercase tracking-[0.16em] text-[var(--admin-gold)]">Voyageurs</p>
@@ -485,8 +496,11 @@ export default async function AdminClientDetailPage({ params, searchParams }: Pr
       <SharedCompanies customerId={c.id} />
       <CustomerEditor
         customer={c}
-        companions={(companions || []) as CrmCompanion[]}
+        companions={visibleCompanions}
         documents={vaultDocuments}
+        companionSources={Object.fromEntries(
+          [...travelerNames.entries()].map(([customerId, name]) => [customerId, name])
+        )}
         companyAdmins={(companyAdmins || []) as PickableCustomer[]}
         billingCompanies={(billingCompanies || []) as CrmBillingCompany[]}
         personalDossiers={openPersonalDossiers(activeBookings.filter((booking) => ledgerBookingIds.has(booking.id))).map((booking) => ({
@@ -521,9 +535,9 @@ export default async function AdminClientDetailPage({ params, searchParams }: Pr
             Ce client voyage sur un dossier facturé ici. Le nom est celui du titulaire.
           </p>
         ) : null}
-        {activeBookings.length ? (
+        {ownActiveBookings.length ? (
           <ul className="mt-3 divide-y divide-border text-sm">
-            {activeBookings.map((b) => {
+            {ownActiveBookings.map((b) => {
               const travelerLine = ficheBookingTravelerLine(b, id, travelerNames);
               return (
                 <li key={b.id} className="flex min-w-0 flex-col gap-2 py-3 lg:flex-row lg:items-center lg:justify-between">
@@ -571,11 +585,11 @@ export default async function AdminClientDetailPage({ params, searchParams }: Pr
             Aucun dossier pour ce client. Importez ses confirmations depuis Nouveau dossier.
           </p>
         )}
-        {archivedBookings.length ? (
+        {ownArchivedBookings.length ? (
           <div className="mt-4 border-t border-[var(--border)] pt-3">
             <h3 className="text-[10px] font-bold uppercase tracking-[0.16em] text-muted">Archivés</h3>
             <ul className="mt-1 divide-y divide-border text-sm">
-              {archivedBookings.map((b) => {
+              {ownArchivedBookings.map((b) => {
                 const travelerLine = ficheBookingTravelerLine(b, id, travelerNames);
                 return (
                   <li key={b.id} className="flex min-w-0 flex-col gap-2 py-2 sm:flex-row sm:items-center sm:justify-between">
@@ -595,6 +609,81 @@ export default async function AdminClientDetailPage({ params, searchParams }: Pr
           </div>
         ) : null}
       </section>
+      {spouseActiveBookings.length || spouseArchivedBookings.length ? (
+        <details className="admin-af-card group rounded-3xl">
+          <summary className="flex cursor-pointer list-none items-center justify-between gap-3 px-5 py-4 [&::-webkit-details-marker]:hidden [&::marker]:content-none">
+            <span className="min-w-0">
+              <span className="block font-display text-lg font-bold text-[var(--admin-navy)]">Dossiers du conjoint</span>
+              <span className="mt-0.5 block truncate text-sm text-muted">
+                {spouseActiveBookings.length
+                  ? `${spouseActiveBookings.length} dossier${spouseActiveBookings.length > 1 ? "s" : ""} visible${spouseActiveBookings.length > 1 ? "s" : ""}`
+                  : "Aucun dossier visible"}
+              </span>
+            </span>
+            <Icon name="expand_more" className="h-4 w-4 shrink-0 text-[var(--admin-navy)] transition-transform group-open:rotate-180" />
+          </summary>
+          <div className="border-t border-[var(--border)] px-5 py-3">
+            {spouseActiveBookings.length ? (
+              <ul className="divide-y divide-border text-sm">
+                {spouseActiveBookings.map((b) => {
+                  const travelerLine = ficheBookingTravelerLine(b, id, travelerNames);
+                  return (
+                    <li key={b.id} className="flex min-w-0 flex-col gap-2 py-3 lg:flex-row lg:items-center lg:justify-between">
+                      <Link
+                        href={`/admin/reservations/${b.id}`}
+                        prefetch={false}
+                        className="flex min-w-0 items-center gap-3 text-[var(--admin-navy)]"
+                      >
+                        <BookingHero
+                          booking={b}
+                          places={places.arrival[b.id]}
+                          plain
+                          list
+                          resolvedSrc={covers[b.id] ?? null}
+                          className="h-14 w-20 shrink-0 rounded-xl lg:w-24"
+                        />
+                        <span className="min-w-0">
+                          <span className="block break-words font-medium lg:truncate">
+                            {listStayTitle(b.title, b.destination, places.arrival[b.id], places.route[b.id], places.layovers[b.id], "Séjour", null)}
+                          </span>
+                          <span className="block break-words text-xs text-muted lg:truncate">
+                            {b.reference} · {formatDateFr(b.start_date)}
+                            {travelerLine ? ` · ${travelerLine}` : ""}
+                            {travelerNames.get(b.customer_id) ? ` · ${travelerNames.get(b.customer_id)}` : ""}
+                          </span>
+                          <span className="mt-1 inline-flex">
+                            <TripPurposeBadge purpose={b.trip_purpose} />
+                          </span>
+                        </span>
+                      </Link>
+                    </li>
+                  );
+                })}
+              </ul>
+            ) : (
+              <p className="text-sm text-muted">Aucun dossier visible du conjoint.</p>
+            )}
+            {spouseArchivedBookings.length ? (
+              <div className="mt-3 border-t border-[var(--border)] pt-3">
+                <h3 className="text-[10px] font-bold uppercase tracking-[0.16em] text-muted">Archivés</h3>
+                <ul className="mt-1 divide-y divide-border text-sm">
+                  {spouseArchivedBookings.map((b) => (
+                    <li key={b.id} className="py-2">
+                      <Link
+                        href={`/admin/reservations/${b.id}`}
+                        prefetch={false}
+                        className="min-w-0 break-words text-[var(--admin-navy)]"
+                      >
+                        {b.reference} · {listStayTitle(b.title, b.destination, places.arrival[b.id], places.route[b.id], places.layovers[b.id], "Séjour", null)}
+                      </Link>
+                    </li>
+                  ))}
+                </ul>
+              </div>
+            ) : null}
+          </div>
+        </details>
+      ) : null}
       <SepaEcheancier schedules={sepa.schedules || []} tone="admin" />
       <SepaInFlight holds={sepa.holds} failures={sepa.failures} tone="admin" />
       {payFollowUp ? (
