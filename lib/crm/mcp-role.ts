@@ -50,6 +50,7 @@ export const MCP_TOOL_GATES: Record<string, McpToolGate> = {
   bloquer_carte_pliant: "create_pliant_card",
   publier_carnet: "message_client",
   mettre_a_jour_dossier: "edit_dossiers",
+  attribuer_dossier: "edit_dossiers",
   confirmer_service: "edit_dossiers",
   traiter_email: "edit_dossiers",
   rattacher_message: "edit_dossiers",

@@ -76,6 +76,7 @@ const PHRASES: Record<string, string> = {
   bloquer_carte_pliant: "Carte Pliant gelée ou rouverte",
   publier_carnet: "Carnet montré ou caché",
   mettre_a_jour_dossier: "Dossier modifié",
+  attribuer_dossier: "Dossier attribué",
   confirmer_service: "Service confirmé",
   traiter_email: "E-mail traité",
   rattacher_message: "Message Gmail rattaché",

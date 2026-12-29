@@ -55,6 +55,7 @@ import {
   updateVol,
   validerLecture,
 } from "@/lib/crm/mcp-trip";
+import { attribuerDossier } from "@/lib/crm/mcp-assign";
 import { corrigerFicheHotel, lireFicheHotel, poserPhotoHotel } from "@/lib/crm/hotel-enrich";
 import { enrichirHotel } from "@/lib/crm/hotel-web-run";
 import { ajouterAccompagnant } from "@/lib/crm/companion-write";
@@ -189,7 +190,7 @@ import { attachPostedCredit, payerKindFromInput } from "@/lib/crm/attach-credit"
 import { redactPaymentUrlsInText } from "@/lib/crm/payment-url";
 
 /** Plafond = nombre d’outils. Le relever dans le même changement qu’un outil nouveau. */
-export const MCP_TOOL_CAP = 202;
+export const MCP_TOOL_CAP = 203;
 
 async function attachCreditFromRegistry(args: Record<string, unknown>) {
   const id = [args.id, args.mouvement_id].find((value) => typeof value === "string" && value.trim());
@@ -1110,6 +1111,21 @@ export const MCP_TOOLS: ToolDef[] = [
       const expense = await updateBookingExpense({ id: rest.id, reference: rest.reference, depense });
       return base ? { ...(base as Record<string, unknown>), ...expense } : expense;
     },
+  },
+  {
+    name: "attribuer_dossier",
+    write: true,
+    selfJournal: true,
+    description:
+      "Pose qui est en charge du dossier, le champ en_charge de fiche_dossier et chercher_dossiers (null = à prendre). dossier_id ou reference. membre : staff_id, e-mail ou nom, résolu comme la liste de l’équipe. Plusieurs correspondances : erreur qui liste les candidats. liberer true remet le dossier à prendre, sans membre. Sans confirmer, aperçu avant et après, rien n’est écrit. confirmer true écrit. Un agent peut se mettre en charge ; attribuer à un collègue ou libérer suit le droit Attribuer un dossier. Le journal note l’avant et l’après. Aucun message au client.",
+    input: {
+      dossier_id: z.string().trim().max(80).optional().describe("Identifiant du dossier"),
+      reference: z.string().trim().max(80).optional().describe("Référence TB-…"),
+      membre: z.string().trim().max(160).optional().describe("staff_id, e-mail ou nom du collègue"),
+      liberer: z.boolean().optional().describe("true : remet le dossier à prendre"),
+      confirmer: confirmOpt,
+    },
+    run: (args) => attribuerDossier(args),
   },
   {
     name: "confirmer_service",
@@ -2042,7 +2058,7 @@ export const MCP_TOOLS: ToolDef[] = [
     name: "modifier_hotel",
     write: true,
     description:
-      "Corrige une carte hôtel déjà au dossier : hôtel, ville, pays, téléphone, dates, chambres, régime, confirmations, voyageurs, coût net, conditions d’annulation, avantages, notes. Si le régime ou les avantages disent le petit-déjeuner, la carte le garde (inclus ou non inclus). Le prix de vente ne change que si prix est indiqué, y compris égal au coût net, sans marge. Un coût net saisi à la main en devise (MAD) garde l’euro indiqué : aucun taux n’est inventé. reference_le remplit le coût net et le prix de vente avec le montant Little Emperors, dans sa devise, et calcule l’équivalent en euros (cours BCE du jour de la réservation, sinon du jour de l’import ; pour l’AED, le SAR, le QAR et les autres parités fixes sur le dollar, cours BCE EUR/USD multiplié par la parité officielle). Le taux, sa date, sa méthode et sa source sont enregistrés. Cours indisponible : équivalent vide, avertissement journalisé et renvoyé, aucun taux inventé. Un prix de vente déjà différent de 0 est conservé, sauf forcer_prix true. Le dossier Visible suit le recalcul habituel du grand livre : la ligne existante est mise à jour, aucune écriture supplémentaire n’est créée. La visibilité ne change pas. Aucun message. effacer_avertissement retire la lecture douteuse sans remplacer les autres détails.",
+      "Corrige une carte hôtel déjà au dossier : hôtel, ville, pays, téléphone, dates, chambres, régime, confirmations, voyageurs, coût net, conditions d’annulation, avantages, notes. Si le régime ou les avantages disent le petit-déjeuner, la carte le garde (inclus ou non inclus). Le prix de vente ne change que si prix est indiqué, y compris égal au coût net, sans marge. Un prix pose la carte Avec prix ; zéro la remet Sans prix. Un coût net saisi à la main en devise (MAD) garde l’euro indiqué : aucun taux n’est inventé. reference_le remplit le coût net et le prix de vente avec le montant Little Emperors, dans sa devise, et calcule l’équivalent en euros (cours BCE du jour de la réservation, sinon du jour de l’import ; pour l’AED, le SAR, le QAR et les autres parités fixes sur le dollar, cours BCE EUR/USD multiplié par la parité officielle). Le taux, sa date, sa méthode et sa source sont enregistrés. Cours indisponible : équivalent vide, avertissement journalisé et renvoyé, aucun taux inventé. Un prix de vente déjà différent de 0 est conservé, sauf forcer_prix true. Le dossier Visible suit le recalcul habituel du grand livre : la ligne existante est mise à jour, aucune écriture supplémentaire n’est créée. La visibilité ne change pas. Aucun message. effacer_avertissement retire la lecture douteuse sans remplacer les autres détails.",
     input: {
       dossier_id: z.string().trim().max(80).optional().describe("Identifiant du dossier"),
       reference: z.string().trim().max(80).optional().describe("Référence du dossier"),
