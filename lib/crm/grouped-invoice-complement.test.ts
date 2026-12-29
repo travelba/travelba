@@ -104,6 +104,16 @@ test("un instantané déjà facturé ne reprend que la hausse", () => {
   );
 });
 
+test("régénérer un complément garde son numéro et n’inclut pas ses propres lignes déjà facturées", () => {
+  const run = readFileSync(new URL("./grouped-invoice-run.ts", import.meta.url), "utf8");
+  assert.match(run, /regenerateGroupedComplement/);
+  assert.match(run, /exceptInvoiceId/);
+  assert.match(run, /Cette facture n’est pas un complément/);
+  const generate = run.slice(run.indexOf("export async function generateGroupedInvoice"), run.indexOf("async function loadGroupedInvoice"));
+  assert.match(generate, /snap\.complementOf/);
+  assert.match(generate, /regenerateGroupedComplement/);
+});
+
 test("le complément et l’action mb3m reprennent le client MB3M de l’origine", () => {
   const run = readFileSync(new URL("./grouped-invoice-run.ts", import.meta.url), "utf8");
   const generate = run.slice(run.indexOf("export async function generateGroupedComplement"), run.indexOf("export function groupedPublicPreview"));

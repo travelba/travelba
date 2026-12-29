@@ -310,7 +310,7 @@ function referenceOf(marker: string) {
  * quand le dossier n’a pas d’autre ligne. Les frais suivants gardent la référence dans le libellé.
  * La note ne part que si elle est déjà « Pliant : … », sur une ligne Dépense.
  * Le libellé d’une prestation ne change pas.
- * La commission d’agence part en « Frais agence 10 % » (ou 7,5 %, ou 5 %).
+ * La commission d’agence part en « Frais agence 10 % » (ou 7,5 %, ou 5 %), marge entière.
  */
 export function stampGroupedMb3mSection(marker: string, lines: Mb3mLine[]): Mb3mLine[] {
   const reference = referenceOf(marker);
@@ -319,7 +319,7 @@ export function stampGroupedMb3mSection(marker: string, lines: Mb3mLine[]): Mb3m
   return lines.map((line) => {
     const kept = (line.note || "").trim();
     const stripped = { ...line, note: kept.startsWith("Pliant : ") ? kept : null };
-    if (line.type === "Custom") {
+    if (line.type === "Custom" || /frais agence|commission d.agence|frais d.agence/i.test(line.label)) {
       const extra = !hasStandard && !marked ? marker : reference;
       marked = true;
       if (!extra || line.label.includes(extra) || (reference && line.label.includes(reference))) return stripped;
@@ -335,14 +335,15 @@ function restoreAgencyCommission(sendable: Mb3mAccountLine[], soap: Mb3mLine[]) 
   if (!wanted.length) return soap;
   let index = 0;
   return soap.map((line) => {
-    const code = line.customType?.complementary;
     const source = wanted[index];
-    if (line.type !== "Custom" || !code || !source || source.customCode !== code) return line;
+    if (!source || line.marginUnit == null || Math.abs((line.netPriceUnit || 0) + (line.marginUnit || 0) - source.amount) > 0.001) {
+      return line;
+    }
+    if (!isMb3mAgencyCommissionLabel(source.label) && !source.label.startsWith("Frais agence")) return line;
     index += 1;
     return {
       ...line,
-      label: mb3mAgencyFeeInvoiceLabel({}),
-      customType: { complementary: "12" as const, lineType: 4 as const },
+      label: source.label.startsWith("Frais agence") || isMb3mAgencyCommissionLabel(source.label) ? source.label : mb3mAgencyFeeInvoiceLabel({}),
     };
   });
 }
