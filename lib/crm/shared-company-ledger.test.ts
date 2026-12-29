@@ -369,4 +369,6 @@ test("la migration pose le trigger et n’écrit aucune donnée", () => {
   assert.equal(/insert\s+into\s+public\.crm_(companies|transactions|bookings)/i.test(sql), false);
   assert.equal(/update\s+public\.crm_transactions[\s\S]*f4d740fb/i.test(sql), false);
   assert.match(sql, /Non appliquée/);
+  const proof = readFileSync(join(root, "scripts/check-creer-societe-partagee.sql"), "utf8");
+  assert.match(proof, /TB-NILOS-AIL' and t\.company_id is distinct from decoy/);
 });
