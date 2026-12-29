@@ -9,6 +9,7 @@ import { removeCrmFiles, safeFileName, uploadCrmFile } from "./files";
 import { assertUpload } from "./upload-policy";
 import { emptyToNull, holderAddressPatch, printedAddressFromParts } from "./identity";
 import { cleanPersonalNumber } from "./passport-extract";
+import { enforcePassportArchiveForDocument } from "./passport-archive";
 import { DOC_TYPES, type CrmTravelDocument, type TravelDocType } from "./types";
 
 export type TravelDocumentInput = {
@@ -97,10 +98,7 @@ async function retirePreviousSameType(
       ? query.eq("companion_id", input.companionId)
       : query.is("companion_id", null);
   }
-  if (
-    (input.docType === "passport" || input.docType === "id_card") &&
-    input.issuingCountry
-  ) {
+  if (input.docType === "id_card" && input.issuingCountry) {
     query = query.eq("issuing_country", input.issuingCountry);
   }
   const { error } = await query;
@@ -165,8 +163,8 @@ export async function insertTravelDocument(
       console.info("[uk-eta] synchro après passeport ignorée");
     }
   }
-  const replacesVaultPiece = !bookingId && (docType === "passport" || docType === "id_card");
-  if (input.replacePrevious !== false && (bookingId || replacesVaultPiece)) {
+  const replacesVaultPiece = !bookingId && docType === "id_card";
+  if (input.replacePrevious !== false && (bookingId || replacesVaultPiece) && docType !== "passport") {
     await retirePreviousSameType(supabase, {
       customerId: input.customerId,
       companionId,
@@ -176,6 +174,9 @@ export async function insertTravelDocument(
       issuingCountry: resolveNationality(input.issuingCountry),
       keepId: data.id,
     });
+  }
+  if (docType === "passport") {
+    await enforcePassportArchiveForDocument(supabase, data as CrmTravelDocument);
   }
   return data as CrmTravelDocument;
 }

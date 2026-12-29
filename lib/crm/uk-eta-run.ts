@@ -310,7 +310,7 @@ async function loadStay(admin: Admin, bookingId: string) {
     booking: row,
     items: (items.data || []) as CrmBookingItem[],
     travelers: (travelers.data || []) as CrmBookingTraveler[],
-    documents: (documents.data || []) as CrmTravelDocument[],
+    documents: ((documents.data || []) as CrmTravelDocument[]).filter((doc) => !doc.archived_at),
     holder:
       (customer.data as (PersonName & {
         email?: string | null;

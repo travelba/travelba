@@ -53,7 +53,7 @@ async function linkParty(supabase: SupabaseClient, customerId: string) {
     last_name: string | null;
     usage_name: string | null;
   }[];
-  let docs = (documents || []) as CrmTravelDocument[];
+  let docs = ((documents || []) as CrmTravelDocument[]).filter((doc) => !doc.archived_at);
   const byBooking = new Map<string, CrmBookingTraveler[]>();
   for (const row of (travelerRows || []) as CrmBookingTraveler[]) {
     const list = byBooking.get(row.booking_id);

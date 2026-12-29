@@ -8,6 +8,7 @@ import { loyaltyProgramKey, mergeLoyaltyEntries, type LoyaltyKey, type LoyaltyMa
 import { missingDbColumn } from "@/lib/crm/optional-column";
 import { McpWriteError } from "@/lib/crm/mcp-write";
 import { storedCompanionPhone } from "@/lib/crm/trip-share";
+import { enforcePassportArchive } from "@/lib/crm/passport-archive";
 import { insertTravelDocument } from "@/lib/crm/travel-document-write";
 import {
   companionAttachPlan,
@@ -334,6 +335,13 @@ export async function updateVoyageur(input: Record<string, unknown>, admin?: Adm
     place,
     booklet,
   });
+  if (passportWrote) {
+    await enforcePassportArchive(
+      db,
+      booking.customer_id,
+      holder && !detacher ? null : passportTraveler.companion_id
+    );
+  }
   if (
     !loaded.identityColumns &&
     !passportWrote &&
@@ -558,18 +566,32 @@ async function writeTraveler(db: Admin, id: string, patch: Record<string, unknow
 async function loadPassports(db: Admin, customerId: string) {
   const { data, error } = await db
     .from("crm_travel_documents")
-    .select("id, companion_id, traveler_id, booking_id, doc_type, issuing_country")
+    .select("id, companion_id, traveler_id, booking_id, doc_type, issuing_country, archived_at")
     .eq("customer_id", customerId)
     .eq("doc_type", "passport")
     .limit(80);
-  if (error) throw new McpWriteError("Passeport non enregistré.");
-  return ((data || []) as (PassportBrief & { doc_type?: string })[]).map((row) => ({
-    id: row.id,
-    companion_id: row.companion_id,
-    traveler_id: row.traveler_id,
-    booking_id: row.booking_id,
-    issuing_country: row.issuing_country,
-  }));
+  let rows = data;
+  if (error && /archived_at/i.test(error.message || "")) {
+    const retry = await db
+      .from("crm_travel_documents")
+      .select("id, companion_id, traveler_id, booking_id, doc_type, issuing_country")
+      .eq("customer_id", customerId)
+      .eq("doc_type", "passport")
+      .limit(80);
+    if (retry.error) throw new McpWriteError("Passeport non enregistré.");
+    rows = retry.data as typeof rows;
+  } else if (error) {
+    throw new McpWriteError("Passeport non enregistré.");
+  }
+  return ((rows || []) as (PassportBrief & { doc_type?: string; archived_at?: string | null })[])
+    .filter((row) => !row.archived_at)
+    .map((row) => ({
+      id: row.id,
+      companion_id: row.companion_id,
+      traveler_id: row.traveler_id,
+      booking_id: row.booking_id,
+      issuing_country: row.issuing_country,
+    }));
 }
 
 function passportBelongs(row: PassportBrief, traveler: StayTraveler, holder: boolean) {

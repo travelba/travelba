@@ -356,12 +356,7 @@ test("a traveller without a companion keeps both passports under the corrected n
   assert.equal(inserted[0].payload.number, "AA1111111");
   const wiped = writes.filter((row) => row.op === "update" && row.table === "crm_travel_documents");
   assert.equal(wiped.length, 0);
-  const removed = writes.filter((row) => row.op === "delete");
-  assert.equal(removed.every((row) => row.eqs.some(([column, value]) => column === "issuing_country" && (value === "IL" || value === "FR"))), true);
-  assert.equal(
-    removed.some((row) => row.eqs.some(([column, value]) => column === "issuing_country" && value === "IL") && row.eqs.some(([column, value]) => column === "issuing_country" && value === "FR")),
-    false
-  );
+  assert.equal(writes.some((row) => row.op === "delete" && row.table === "crm_travel_documents"), false);
 });
 
 test("a second nationality does not replace the passport already on file", async () => {
@@ -377,8 +372,7 @@ test("a second nationality does not replace the passport already on file", async
   assert.equal(inserted?.payload.authority, null);
   assert.equal(inserted?.payload.first_name, null);
   assert.equal(inserted?.payload.nationality, null);
-  const removed = writes.find((row) => row.op === "delete");
-  assert.equal(removed?.eqs.some(([column, value]) => column === "issuing_country" && value === "IL"), true);
+  assert.equal(writes.some((row) => row.op === "delete" && row.table === "crm_travel_documents"), false);
   assert.equal(result.notifie, false);
   assert.equal(writes.some((row) => row.table === "crm_whatsapp_messages"), false);
 });
