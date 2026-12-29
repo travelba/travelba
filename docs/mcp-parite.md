@@ -73,7 +73,7 @@ Légende : **couvert** = le geste admin a déjà un outil. **ajouté** = outil d
 | Statut d’enregistrement des vols | `enregistrement_en_ligne` — couvert |
 | Brouillon WhatsApp d’un ajout | `preparer_message_carnet` — couvert, n’envoie pas |
 | Demander ou annuler une option (extras), devis chauffeur | hors API |
-| Responsable du dossier | hors API |
+| Responsable du dossier | `attribuer_dossier` — ajouté. `dossier_id` ou `reference`, `membre` (staff_id, e-mail ou nom), `liberer` true pour remettre à prendre. Sans `confirmer`, aperçu avant/après. `confirmer` true écrit `owner_staff_id`. Un agent peut se mettre en charge ; attribuer à un collègue suit le droit Attribuer un dossier. Ambiguïté : erreur avec les candidats. Aucun message. |
 | Partage WhatsApp à un accompagnateur | `partager_sejour` — ajouté. Sans `confirmer`, aperçu (prénom, titre, destinataire masqué, « lien personnel »). `confirmer` true envoie. Le lien n’est pas renvoyé |
 | Partage interne, dossier encore Non visible | `partager_dossier_interne` — ajouté. Lien en lecture seule, empreinte seulement, 7 jours, `avec_couts` false par défaut. `revoquer_partage_interne` le révoque. Aucun message. Visibilité, grand livre et transactions inchangés |
 | Partager le voyage (lien public, vue client) | `partager_voyage` — ajouté. `action` creer, regenerer ou desactiver. Empreinte seulement. Lecture seule, prix et cartes montrés. Le journal ne contient pas le jeton |
