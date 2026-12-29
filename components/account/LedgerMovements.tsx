@@ -64,6 +64,9 @@ export function LedgerMovements({ rows }: { rows: LedgerMovementRow[] }) {
                       Facturé à {row.companyLabel}
                     </span>
                   ) : null}
+                  {row.tripPurposeLabel ? (
+                    <span className="mt-0.5 block text-[13px] leading-snug text-muted">{row.tripPurposeLabel}</span>
+                  ) : null}
                 </span>
               </span>
               <span className="flex shrink-0 flex-col items-end">

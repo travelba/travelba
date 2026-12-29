@@ -23,6 +23,8 @@ export type LedgerMovementRow = {
   cancellable?: boolean;
   /** Raison sociale, seulement si le compte a plusieurs sociétés. */
   companyLabel?: string | null;
+  /** Objet du voyage. Absent d’un virement sans dossier. */
+  tripPurposeLabel?: string | null;
   /** Voyageurs du débit. Vide : la carte et le dossier n’en nomment aucun. */
   travelerNames?: string[];
   /** Pastille à la place de Encaissé / Posté. « En cours » n’est pas un paiement reçu. */

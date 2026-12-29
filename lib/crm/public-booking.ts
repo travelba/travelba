@@ -22,6 +22,7 @@ export const PUBLIC_BOOKING_KEYS = [
   "notes_client",
   "prices_visible",
   "visible_to_client",
+  "trip_purpose",
   "offer_chauffeur",
   "offer_greeter",
   "offer_checkin",

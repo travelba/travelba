@@ -25,6 +25,7 @@ import { ledgerDebitPayer } from "@/lib/crm/payer";
 import { emptyToNull } from "@/lib/crm/identity";
 import { stayCurrency } from "@/lib/crm/stay-currency";
 import { agencyFeeForBooking, agencyFeeRateColumn, agencyFeeRateField } from "@/lib/crm/agency-fee-rate";
+import { tripPurposeField } from "@/lib/crm/trip-purpose";
 import { bookingFeesAreLocked, ownerHasZeroFees } from "@/lib/crm/zero-fees";
 import {
   COMMERCIAL_DISCOUNT_LABEL,
@@ -96,6 +97,7 @@ const BOOKING_META_KEYS = [
   "billing_customer_id",
   "billing_company_id",
   "payer_kind",
+  "trip_purpose",
   "fees_follow_stay",
   "include_in_ledger",
   "agency_commission",
@@ -144,6 +146,11 @@ export function bookingMetaPatch(body: Record<string, unknown>) {
       if (kind === "company" || kind === "personal") patch[key] = kind;
       continue;
     }
+    if (key === "trip_purpose") {
+      const parsed = tripPurposeField(body[key]);
+      if (!("error" in parsed)) patch[key] = parsed.purpose;
+      continue;
+    }
     if (key === "agency_fee_rate") {
       const parsed = agencyFeeRateField(body[key]);
       if (!("error" in parsed)) patch[key] = agencyFeeRateColumn(parsed.rate);
@@ -186,6 +193,10 @@ export function bookingMetaPatch(body: Record<string, unknown>) {
 export function bookingMetaError(body: Record<string, unknown>) {
   if ("agency_fee_rate" in body) {
     const parsed = agencyFeeRateField(body.agency_fee_rate);
+    if ("error" in parsed) return parsed.error;
+  }
+  if ("trip_purpose" in body) {
+    const parsed = tripPurposeField(body.trip_purpose);
     if ("error" in parsed) return parsed.error;
   }
   return null;

@@ -62,7 +62,11 @@ function CompanyCard({ company }: { company: SharedCompanyAdminView }) {
   return (
     <section className="rounded-2xl border border-[#e5e3dc] bg-white p-4">
       <p className="text-[10px] font-bold uppercase tracking-[0.14em] text-[#9e7e51]">Société partagée</p>
-      <h2 className="mt-1 font-display text-xl font-bold text-[var(--admin-navy)]">{company.legalName}</h2>
+      <h2 className="mt-1 font-display text-xl font-bold text-[var(--admin-navy)]">
+        <a href={`/admin/societes/${company.id}`} className="underline-offset-2 hover:underline">
+          {company.legalName}
+        </a>
+      </h2>
       <p className="mt-1 text-sm text-[var(--admin-navy)]">
         Mandat {company.ibanLast4 ? `····${company.ibanLast4}` : "sans RIB"} · {company.mandateLabel}
       </p>

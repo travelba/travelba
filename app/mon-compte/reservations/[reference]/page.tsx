@@ -26,7 +26,8 @@ import { type CrmBookingDocument, type CrmBookingTraveler } from "@/lib/crm/type
 import { toPublicBooking } from "@/lib/crm/public-booking";
 import { applyClientBookingScope, type ClientBookingScope } from "@/lib/crm/company-role";
 import { clientBookingScope, clientTwinIds } from "@/lib/crm/company-peers";
-import { clientHidesPrices, foreignPriceOwnerIds, stayHidesPrices, stripClientMoneyItem } from "@/lib/crm/client-price-privacy";
+import { clientHidesPrices, foreignPriceOwnerIds, stayHidesPricesForViewer, stripClientMoneyItem } from "@/lib/crm/client-price-privacy";
+import { TripPurposeBadge } from "@/components/crm/TripPurposeBadge";
 import { hiddenPriceCustomerIds } from "@/lib/crm/client-price-privacy-load";
 
 type Props = { params: Promise<{ reference: string }>; searchParams: Promise<{ confirme?: string }> };
@@ -148,7 +149,7 @@ export default async function ReservationDetailPage({ params, searchParams }: Pr
   const hiddenOwners = clientHidesPrices(customer)
     ? new Set<string>()
     : await hiddenPriceCustomerIds(foreignPriceOwnerIds(customer.id, [b.customer_id], await clientTwinIds(customer.id)));
-  const hideMoney = stayHidesPrices(customer, b.customer_id, hiddenOwners);
+  const hideMoney = stayHidesPricesForViewer(customer, b.customer_id, hiddenOwners, b.trip_purpose);
   const heroItems = hideMoney ? withoutHotelRosterItems(face.items).map((item) => stripClientMoneyItem(item)) : withoutHotelRosterItems(face.items);
 
   return (
@@ -185,6 +186,7 @@ export default async function ReservationDetailPage({ params, searchParams }: Pr
               <span className="rounded-full bg-black/35 px-3 py-1 text-[11px] font-bold backdrop-blur">
                 {b.reference}
               </span>
+              <TripPurposeBadge purpose={b.trip_purpose} className="bg-black/35 text-white ring-white/30" />
             </div>
             <div>
               <h1 className="font-display text-[1.7rem] font-extrabold leading-tight">{headline}</h1>

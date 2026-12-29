@@ -1371,7 +1371,7 @@ export const MCP_TOOLS: ToolDef[] = [
     name: "definir_role_societe",
     write: true,
     description:
-      "Pose le rôle du client sur sa société, comme la fiche agence. admin : wallet société, voit les dépenses de son équipe, pas le carnet d’un collaborateur (ses dossiers et ceux où il voyage restent). conjoint admin : mêmes droits et même espace que l’admin société auquel la fiche est liée (crm_customer_twins) ; sans cette liaison, les droits ne s’appliquent pas. membre : collaborateur, payeur_id est l’admin société qui paie (pas lui-même, pas un autre collaborateur). particulier : ni payeur ni plafond. droit_depense est le plafond en euros, vide pour l’effacer. Aucun message.",
+      "Pose le rôle du client sur sa société, comme la fiche agence. admin : wallet société, voit les dépenses de son équipe, pas le carnet d’un collaborateur (ses dossiers et ceux où il voyage restent). conjoint admin : le jumelage reste, sans le grand livre de la société. Pour un compte particulier, poser particulier : la liaison familiale est conservée. membre : collaborateur, payeur_id est l’admin société qui paie (pas lui-même, pas un autre collaborateur). particulier : ni payeur ni plafond. droit_depense est le plafond en euros, vide pour l’effacer. Aucun message.",
     input: {
       id: z.string().trim().describe("Identifiant du client"),
       role: z.string().trim().describe("admin, conjoint admin, membre ou particulier"),

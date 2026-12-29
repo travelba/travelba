@@ -150,7 +150,11 @@ function paintSection(draw: Draw, index: number) {
   const section = draw.model.sections[index];
   if (draw.y - 150 < contentBottom()) newPage(draw, true);
   const title = [section.reference, section.destination].filter(Boolean).join(" · ");
-  const meta = [section.dates, section.travelers.length ? `Voyageurs : ${section.travelers.join(", ")}` : ""]
+  const meta = [
+    section.dates,
+    section.tripPurposeLabel || "",
+    section.travelers.length ? `Voyageurs : ${section.travelers.join(", ")}` : "",
+  ]
     .filter(Boolean)
     .join("  ·  ");
   ensure(draw, 54);

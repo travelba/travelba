@@ -69,6 +69,7 @@ export type GroupedSection = {
   travelers: string[];
   /** Vrai si le dossier porte la commission d’agence. La ligne, elle, vient du livre. */
   commission: boolean;
+  tripPurposeLabel?: string | null;
   lines: { label: string; amount: number; amountLabel: string }[];
   subtotal: number;
   subtotalLabel: string;
@@ -243,6 +244,7 @@ export type GroupedSectionInput = {
   dates: string;
   travelers: string[];
   commission: boolean;
+  tripPurposeLabel?: string | null;
   lines: { label: string; amount: number }[];
   payments: { label: string; amount: number }[];
   foreignPayments?: boolean;
@@ -350,6 +352,7 @@ export function groupedInvoiceDocument(input: {
       dates: section.dates.trim(),
       travelers: section.travelers.map((name) => name.trim()).filter(Boolean),
       commission: section.commission === true,
+      tripPurposeLabel: (section.tripPurposeLabel || "").trim() || null,
       lines,
       subtotal,
       subtotalLabel: money(subtotal),
@@ -467,6 +470,7 @@ export function groupedClientText(doc: Pick<
       section.reference,
       section.destination,
       section.dates,
+      section.tripPurposeLabel || "",
       ...section.travelers,
       ...section.lines.flatMap((line) => [line.label, line.amountLabel]),
       section.subtotalLabel,

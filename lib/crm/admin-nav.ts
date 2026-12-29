@@ -278,6 +278,7 @@ export function adminNavGroups(input: {
       title: "Clients",
       items: [
         { href: ADMIN_ROUTES.clients, label: "Clients", icon: "group" },
+        { href: "/admin/societes", label: "Sociétés", icon: "account_balance" },
         { href: `${ADMIN_ROUTES.clients}?filtre=echeance`, label: "Pièces à échéance", icon: "id_card", badge: "pieces" },
         ...(admin || input.allows?.review_signups
           ? [{ href: "/admin/inscriptions", label: "Inscriptions", icon: "person_add" } satisfies AdminNavItem]

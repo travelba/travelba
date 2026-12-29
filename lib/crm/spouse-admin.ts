@@ -52,9 +52,8 @@ export function pickCompanyWallet(rows: WalletRow[]): CompanyWallet | null {
 }
 
 /**
- * Sujet du grand livre. Conjoint admin lié : le wallet de l’admin société.
- * Sans liaison, la fiche reste elle-même : les droits société ne s’appliquent pas.
- * Le nom et le plafond ne sont pas recopiés : la lecture les reprend sur le wallet.
+ * Sujet du grand livre. Le conjoint, même encore marqué conjoint admin,
+ * lit son propre compte. Le jumelage reste. Le wallet société n’est pas ouvert.
  */
 export function companyWalletSubject<
   T extends {
@@ -65,17 +64,8 @@ export function companyWalletSubject<
     last_name?: string | null;
     spending_allowance?: number | null;
   },
->(viewer: T, wallet: CompanyWallet | null): T {
-  if (!isSpouseAdmin(viewer.company_role) || !wallet || wallet.id === viewer.id) return viewer;
-  return {
-    ...viewer,
-    id: wallet.id,
-    company_role: "admin",
-    billing_parent_id: wallet.billing_parent_id,
-    first_name: undefined,
-    last_name: undefined,
-    spending_allowance: undefined,
-  };
+>(viewer: T, _wallet?: CompanyWallet | null): T {
+  return viewer;
 }
 
 /**
@@ -116,9 +106,7 @@ export async function linkedCompanyWallet(customerId: string, admin?: SupabaseCl
   return pickCompanyWallet(data as WalletRow[]);
 }
 
-/** Compte dont l’espace lit l’encours. Le conjoint admin lié lit le wallet ; sinon le sien. */
+/** Compte dont l’espace lit l’encours. Le conjoint lit le sien, jamais celui de la société. */
 export async function companyLedgerOwnerId(customer: { id: string; company_role: CompanyRole | null }) {
-  if (!isSpouseAdmin(customer.company_role)) return customer.id;
-  const wallet = await linkedCompanyWallet(customer.id);
-  return wallet?.id || customer.id;
+  return customer.id;
 }

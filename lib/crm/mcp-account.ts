@@ -749,8 +749,8 @@ export async function updateCompanionIdentity(input: Record<string, unknown>, ad
 }
 
 /**
- * Rôle sur la société du client. ADMIN voit le wallet. Conjoint admin voit le même
- * wallet tant qu’il est lié à cet admin. Un membre est rattaché à un admin société.
+ * Rôle sur la société du client. ADMIN voit le wallet. Conjoint admin ne lit plus
+ * le grand livre de la société ; le jumelage reste. Un membre est rattaché à un admin société.
  * Un particulier n’a ni payeur ni plafond. Aucun message.
  */
 export async function setCompanyRole(input: Record<string, unknown>, admin?: Admin) {

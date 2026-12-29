@@ -5,7 +5,7 @@ import { companyWalletSubject, pickCompanyWallet, spouseBillingWrite } from "./s
 const SPOUSE = "11111111-1111-4111-8111-111111111111";
 const ADMIN = "22222222-2222-4222-8222-222222222222";
 
-test("le conjoint admin lié lit le wallet, et plus rien sans liaison", () => {
+test("le conjoint, même encore admin, lit son propre compte et pas le wallet société", () => {
   const viewer = {
     id: SPOUSE,
     company_role: "spouse_admin" as const,
@@ -20,10 +20,10 @@ test("le conjoint admin lié lit le wallet, et plus rien sans liaison", () => {
   ]);
   assert.equal(wallet?.id, ADMIN);
   const linked = companyWalletSubject(viewer, wallet);
-  assert.equal(linked.id, ADMIN);
-  assert.equal(linked.company_role, "admin");
-  assert.equal(linked.first_name, undefined);
-  assert.equal(linked.spending_allowance, undefined);
+  assert.equal(linked.id, SPOUSE);
+  assert.equal(linked.company_role, "spouse_admin");
+  assert.equal(linked.first_name, "Margot");
+  assert.equal(linked.spending_allowance, 10);
 
   const dropped = companyWalletSubject(viewer, null);
   assert.equal(dropped.id, SPOUSE);

@@ -182,6 +182,7 @@ export async function renderInvoicePdf(input: InvoiceInput | InvoiceDocument) {
     ["Séjour", model.title],
     ["Référence", model.reference],
     ["Dates", model.dates],
+    ["Objet", model.tripPurposeLabel || ""],
   ].filter((row) => row[1]);
   let rightY = issuerTop;
   for (const [label, value] of meta) {
