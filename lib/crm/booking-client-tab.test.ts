@@ -103,6 +103,9 @@ test("une étape s’applique puis s’enregistre, sans second bandeau", () => {
   assert.match(panel, /setCardVisible\(item, concealed\)/);
   assert.equal(panel.includes('method: "PATCH"'), false);
   assert.match(editor, /Modifications non enregistrées/);
+  assert.match(editor, /adoptStayTitleDraft/);
+  assert.match(editor, /setStepsPending\(false\)/);
+  assert.match(panel, /if \(!plan\.pending\) \{\s*pendingRef\.current = false;\s*setPending\(false\);/);
 });
 
 test("une seule zone de dépôt sur Voyage : joindre sans lire est une option", () => {

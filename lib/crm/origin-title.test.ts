@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { listStayDestination, listStayTitle, stayHeadline } from "./carnet";
 import { bookingCoverPlan } from "./covers";
-import { nextStayLabels, stayTitleFromItems, withoutHomeCity } from "./staff-stay";
+import { adoptStayTitleDraft, nextStayLabels, stayTitleFromItems, withoutHomeCity } from "./staff-stay";
 import { tripCityPlan, type TripStep } from "./layover";
 
 function flight(from: string, to: string, start: string, end: string, iataFrom = "", iataTo = ""): TripStep {
@@ -113,6 +113,24 @@ test("open-jaw : on quitte Paris, on séjourne à Rome et Milan, on atterrit à 
   assert.equal(labels.title, "Rome · Milan");
   assert.equal(labels.destination, "Rome · Milan");
   assert.equal(tripCityPlan(items).origins.join(" · "), "Paris");
+});
+
+test("une ancienne liste de villes ne laisse pas le bandeau allumé après Enregistrer", () => {
+  const items = [
+    flight("Tel Aviv", "Paris", "2027-01-10T11:05:00", "2027-01-10T15:15:00", "TLV", "CDG"),
+    flight("Paris", "Casablanca", "2027-01-12T07:00:00", "2027-01-12T09:10:00", "CDG", "CMN"),
+    hotel("Casablanca", "2027-01-12", "2027-01-15"),
+    flight("Casablanca", "Paris", "2027-01-15T07:10:00", "2027-01-15T11:15:00", "CMN", "CDG"),
+    hotel("Londres", "2027-01-17", "2027-01-20"),
+    flight("Londres", "Tel Aviv", "2027-01-20T10:25:00", "2027-01-20T17:25:00", "LTN", "TLV"),
+  ];
+  const stored = "Paris · Casablanca · Londres";
+  const shown = stayTitleFromItems(stored, stored, items, "Séjour", "Tel Aviv");
+  assert.equal(shown, "Casablanca · Londres");
+  assert.equal(adoptStayTitleDraft(stored, shown, stored, items, "Tel Aviv"), shown);
+  assert.equal(adoptStayTitleDraft(stored, shown, shown, items, "Tel Aviv"), shown);
+  assert.equal(adoptStayTitleDraft("40 ans", "40 ans", "40 ans", items, "Tel Aviv"), "40 ans");
+  assert.equal(adoptStayTitleDraft(stored, shown, "40 ans", items, "Tel Aviv"), "40 ans");
 });
 
 test("la ville de la fiche sort du titre si le séjour est ailleurs", () => {

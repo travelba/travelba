@@ -223,6 +223,27 @@ export function isAutoCityList(
   return parts.every((part) => keys.has(cityPlaceKey(part)));
 }
 
+/**
+ * Le brouillon du nom suit le titre montré tant que l’agence n’a pas saisi autre chose.
+ * Une ancienne liste de villes encore égale au titre stocké n’est pas une saisie :
+ * sinon Enregistrer réécrit l’ancien titre et le bandeau reste allumé.
+ */
+export function adoptStayTitleDraft(
+  stored: string | null | undefined,
+  shown: string,
+  draft: string,
+  items: Step[],
+  homeCity?: string | null
+) {
+  const current = draft.trim() ? draft : shown;
+  const saved = (stored || "").trim();
+  if (current === shown) return draft.trim() ? draft : shown;
+  if (saved && current.trim() === saved && shown !== saved && isAutoCityList(saved, items, homeCity)) {
+    return shown;
+  }
+  return draft;
+}
+
 /** Retire le domicile d’une liste de villes. Une ville seule reste : ce peut être l’arrivée. */
 export function withoutHomeCity(value: string | null | undefined, homeCity: string | null | undefined) {
   const home = cityPlaceKey(homeCity || "");
