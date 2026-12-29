@@ -1931,6 +1931,11 @@ export async function updateHotel(
     if (price.documentCurrency) details.document_currency = price.documentCurrency;
     else delete details.document_currency;
   }
+  // Un prix de vente écrit ici passe la carte Avec prix. Sans cela, Sans prix reste
+  // et le montant du séjour ignore l’hôtel alors que fiche_dossier montre le prix.
+  if ("amount" in patch) {
+    details.price_mode = Number(patch.amount) > 0 ? "avec" : "sans";
+  }
 
   const eraseWarning = flag(input.effacer_avertissement, "Effacer l’avertissement");
   if (eraseWarning) {
