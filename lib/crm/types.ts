@@ -186,7 +186,7 @@ export type CrmCustomer = {
   billing_postal_code: string | null;
   billing_city: string | null;
   billing_country: string | null;
-  /** null = particulier ; admin = wallet société ; spouse_admin = même wallet si lié à un admin ; member = frais de ses voyages seulement */
+  /** null = particulier ; admin = wallet société ; spouse_admin = conjoint lié, sans le grand livre société ; member = frais de ses voyages seulement */
   company_role: CompanyRole | null;
   /** Pour member : wallet / admin société qui paie */
   billing_parent_id: string | null;
@@ -284,6 +284,8 @@ export type CrmBooking = {
   billing_company_id?: string | null;
   /** company = société du compte ; personal = particulier. */
   payer_kind?: "company" | "personal" | null;
+  /** pro, perso_entreprise ou perso. Null = À confirmer. Absent avant la migration. */
+  trip_purpose?: "pro" | "perso_entreprise" | "perso" | null;
   /** false : frais d’agence et dépenses portent l’autre mention que le séjour. */
   fees_follow_stay?: boolean;
   /** True : l’agence a rangé les cartes autrement que par les dates. */

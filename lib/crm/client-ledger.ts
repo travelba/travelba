@@ -2,7 +2,7 @@ import type { SupabaseClient } from "@supabase/supabase-js";
 import { bookingIdsWhereClientTravels, filterClientLedgerRows, isCompanyMember } from "@/lib/crm/company-role";
 import { alignPersonalBalance, isSharedCompanyCredit } from "@/lib/crm/shared-company-credit";
 import { clientTwinIds } from "@/lib/crm/company-peers";
-import { companyWalletSubject, isSpouseAdmin, linkedCompanyWallet } from "@/lib/crm/spouse-admin";
+import { companyWalletSubject } from "@/lib/crm/spouse-admin";
 import {
   ledgerMovementTitle,
   ledgerPlace,
@@ -27,6 +27,7 @@ import {
   type SpendingDesk,
 } from "@/lib/crm/spending-desk";
 import { createServiceClient } from "@/lib/supabase/admin";
+import { missingDbColumn } from "@/lib/crm/optional-column";
 import { mb3mPieceLinksFor } from "@/lib/crm/mb3m-invoice";
 import { isReleasableCredit } from "@/lib/crm/releasable-credit";
 import {
@@ -35,6 +36,7 @@ import {
   type LedgerPartyTraveler,
 } from "@/lib/crm/ledger-travelers";
 import { fundingPockets, payingCompanyLabels, type FundingCompany, type FundingPocket } from "@/lib/crm/funding-wallet";
+import { tripPurposeLabel } from "@/lib/crm/trip-purpose";
 import { owedByPayer, payerSettlement } from "@/lib/crm/payer";
 import {
   coverOwed,
@@ -72,6 +74,7 @@ export type ClientLedgerBooking = {
   end_date: string | null;
   visible_to_client: boolean;
   payer_kind?: "company" | "personal" | null;
+  trip_purpose?: string | null;
   /** Titulaire du dossier : le compte de rattachement du droit de dépense. */
   customer_id?: string | null;
   owner_name?: string | null;
@@ -292,6 +295,7 @@ export function shapeClientLedger(input: {
       carnetHref: carnet.href,
       carnetLabel: carnet.label,
       companyLabel: transactionCompanyLabel(input.billingCompanyCount || 0, companyName),
+      tripPurposeLabel: booking ? tripPurposeLabel(booking.trip_purpose) : null,
       bookingId: row.booking_id,
       amountValue: Number(row.amount),
       source: row.source,
@@ -484,7 +488,17 @@ async function loadLedgerParties(reader: SupabaseClient, bookingIds: string[]) {
 }
 
 const SPEND_BOOKING_SELECT =
+  "id, title, destination, reference, start_date, end_date, visible_to_client, payer_kind, trip_purpose, customer_id, billing_company_id, status, total_amount, agency_commission, fee_mode, client_settles_stay";
+const SPEND_BOOKING_SELECT_LEGACY =
   "id, title, destination, reference, start_date, end_date, visible_to_client, payer_kind, customer_id, billing_company_id, status, total_amount, agency_commission, fee_mode, client_settles_stay";
+
+async function loadSpendBookingRows(reader: SupabaseClient, ids: string[]) {
+  const first = await reader.from("crm_bookings").select(SPEND_BOOKING_SELECT).in("id", ids);
+  if (first.error && missingDbColumn(first.error, "trip_purpose")) {
+    return reader.from("crm_bookings").select(SPEND_BOOKING_SELECT_LEGACY).in("id", ids);
+  }
+  return first;
+}
 
 async function enrichSpendBookings(
   reader: SupabaseClient,
@@ -569,8 +583,7 @@ async function loadClientLedgerRows(
   audiences: ClientLedgerAudience[]
 ): Promise<ClientLedgerView[]> {
   const viewerId = customer.id;
-  const wallet = isSpouseAdmin(customer.company_role) ? await linkedCompanyWallet(customer.id) : null;
-  const account = companyWalletSubject(customer, wallet);
+  const account = companyWalletSubject(customer);
   const reader = account.id === viewerId ? supabase : serviceClientOrNull() || supabase;
   const member = isCompanyMember(account);
   const { data: myBookings } = await reader
@@ -633,10 +646,7 @@ async function loadClientLedgerRows(
   const contextIds = [...new Set(rows.map((row) => row.booking_id).filter(Boolean))] as string[];
   let bookings: ClientLedgerBooking[] = [];
   if (contextIds.length) {
-    const { data: linked } = await reader
-      .from("crm_bookings")
-      .select(SPEND_BOOKING_SELECT)
-      .in("id", contextIds);
+    const { data: linked } = await loadSpendBookingRows(reader, contextIds);
     bookings = (linked || []) as ClientLedgerBooking[];
   }
 
@@ -878,7 +888,7 @@ async function loadSpendAccounts(
       }
 
       if (contextIds.length) {
-        const { data: linked } = await admin.from("crm_bookings").select(SPEND_BOOKING_SELECT).in("id", contextIds);
+        const { data: linked } = await loadSpendBookingRows(admin, contextIds);
         const byId = new Map(bookings.map((booking) => [booking.id, booking]));
         for (const row of (linked || []) as ClientLedgerBooking[]) {
           const current = byId.get(row.id);

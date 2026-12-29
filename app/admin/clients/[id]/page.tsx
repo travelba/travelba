@@ -9,6 +9,7 @@ import { CustomerEditor } from "@/components/admin/CustomerEditor";
 import { openPersonalDossiers } from "@/lib/crm/company-dossiers";
 import { TwinAccountPanel } from "@/components/admin/TwinAccountPanel";
 import { SharedCompanyBlock } from "@/components/admin/SharedCompanyBlock";
+import { TripPurposeBadge } from "@/components/crm/TripPurposeBadge";
 import { staffCompanyViews } from "@/lib/crm/shared-company-store";
 import { HotelAccessCard } from "@/components/admin/HotelAccessCard";
 import { HotelDirectDesk, type DirectDeskStay } from "@/components/admin/HotelDirectDesk";
@@ -546,6 +547,9 @@ export default async function AdminClientDetailPage({ params, searchParams }: Pr
                       <span className="block break-words text-xs text-muted lg:truncate">
                         {b.reference} · {formatDateFr(b.start_date)}
                         {travelerLine ? ` · ${travelerLine}` : ""}
+                      </span>
+                      <span className="mt-1 inline-flex">
+                        <TripPurposeBadge purpose={b.trip_purpose} />
                       </span>
                     </span>
                   </Link>

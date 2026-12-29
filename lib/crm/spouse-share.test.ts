@@ -3,7 +3,6 @@ import test from "node:test";
 import {
   planSpouseTravelDeliveries,
   selectTravelWhatsappAudience,
-  travelTextForTwin,
   type TravelAudienceCompanion,
   type TravelAudienceHolder,
   type TravelAudienceTraveler,
@@ -40,8 +39,8 @@ function traveler(patch: Partial<ShareTraveler> = {}): ShareTraveler {
   return { isAccountHolder: false, ...patch };
 }
 
-function see(travelers: ShareTraveler[], companions: ShareCompanion[] = []) {
-  return spouseSharesBooking({ ownerId: OWNER, spouse: camille, travelers, companions });
+function see(travelers: ShareTraveler[], companions: ShareCompanion[] = [], tripPurpose: string | null = "perso") {
+  return spouseSharesBooking({ ownerId: OWNER, spouse: camille, travelers, companions, tripPurpose, purposeReady: true });
 }
 
 test("un conjoint seul : l’autre ne voit pas le dossier", () => {
@@ -87,6 +86,8 @@ test("Margot Amar reconnaît Margot Marion Dessaint, nom de passeport différent
     ],
     companions: [companion],
     reference: "TB-2026-0151",
+    tripPurpose: "perso",
+    purposeReady: true,
   });
   assert.equal(trip.shared, true);
   assert.equal(trip.reason, "voyageur");
@@ -107,6 +108,8 @@ test("nom de jeune fille, prénoms multiples, accents et nom d’usage d’un se
       traveler({ firstName: "Beatrice Jacqueline Michelle", lastName: "Halpern" }),
     ],
     companions: [],
+    tripPurpose: "perso_entreprise",
+    purposeReady: true,
   });
   assert.equal(maiden.shared, true);
 
@@ -118,6 +121,8 @@ test("nom de jeune fille, prénoms multiples, accents et nom d’usage d’un se
       traveler({ firstName: "Ilana", lastName: "Taieb" }),
     ],
     companions: [],
+    tripPurpose: "perso",
+    purposeReady: true,
   });
   assert.equal(compound.shared, true);
 
@@ -129,6 +134,8 @@ test("nom de jeune fille, prénoms multiples, accents et nom d’usage d’un se
       traveler({ firstName: "Lea Marie", lastName: "Dupont", usageName: "Cohen" }),
     ],
     companions: [],
+    tripPurpose: "perso",
+    purposeReady: true,
   });
   assert.equal(usageOnly.shared, true);
 });
@@ -143,6 +150,8 @@ test("deux voyageurs au même premier prénom, sans identité, restent ambigus",
       traveler({ firstName: "Margot", lastName: "Bernard" }),
     ],
     companions: [],
+    tripPurpose: "perso",
+    purposeReady: true,
   });
   assert.equal(trip.shared, false);
   assert.equal(trip.reason, "seul");
@@ -157,6 +166,8 @@ test("une date de naissance contradictoire écarte le premier prénom", () => {
       traveler({ firstName: "Margot Marion", lastName: "Dessaint", birthDate: "1990-01-01" }),
     ],
     companions: [],
+    tripPurpose: "perso",
+    purposeReady: true,
   });
   assert.equal(trip.shared, false);
 });
@@ -179,7 +190,7 @@ test("le couple : les deux voient le dossier", () => {
   assert.equal(both.reason, "voyageur");
 });
 
-test("avec les enfants : les deux parents voient le dossier", () => {
+test("avec les enfants, sans le conjoint : le dossier reste fermé", () => {
   const child = companion({ id: "noa", customerId: OWNER, relationship: "enfant" });
   const trip = see(
     [
@@ -188,15 +199,53 @@ test("avec les enfants : les deux parents voient le dossier", () => {
     ],
     [child]
   );
-  assert.equal(trip.shared, true);
-  assert.equal(trip.reason, "famille");
+  assert.equal(trip.shared, false);
+  assert.equal(trip.reason, "seul");
 });
 
-test("enfants seuls : les deux parents voient le dossier", () => {
+test("enfants seuls : le conjoint qui ne voyage pas ne voit pas le dossier", () => {
   const child = companion({ id: "noa", customerId: OWNER, relationship: "enfant" });
   const only = see([traveler({ companionId: "noa", firstName: "Noa", lastName: "Martin" })], [child]);
-  assert.equal(only.shared, true);
-  assert.equal(only.reason, "famille");
+  assert.equal(only.shared, false);
+  assert.equal(only.reason, "seul");
+});
+
+test("un séjour Pro reste fermé même si le conjoint voyage", () => {
+  const trip = see(
+    [
+      traveler({ isAccountHolder: true, firstName: "Hugo", lastName: "Martin" }),
+      traveler({ firstName: "Camille", lastName: "Martin", birthDate: "1988-04-02" }),
+    ],
+    [],
+    "pro"
+  );
+  assert.equal(trip.shared, false);
+  assert.equal(trip.reason, "pro");
+});
+
+test("un objet encore vide reste fermé au conjoint", () => {
+  const trip = see(
+    [
+      traveler({ isAccountHolder: true, firstName: "Hugo", lastName: "Martin" }),
+      traveler({ firstName: "Camille", lastName: "Martin", birthDate: "1988-04-02" }),
+    ],
+    [],
+    null
+  );
+  assert.equal(trip.shared, false);
+  assert.equal(trip.reason, "a_confirmer");
+});
+
+test("le titulaire voit son propre dossier, quel que soit l’objet", () => {
+  const own = spouseSharesBooking({
+    ownerId: OWNER,
+    spouse: { id: OWNER, first_name: "Hugo", last_name: "Martin" },
+    travelers: [traveler({ isAccountHolder: true, firstName: "Hugo", lastName: "Martin" })],
+    companions: [],
+    tripPurpose: "pro",
+    purposeReady: true,
+  });
+  assert.equal(own.shared, true);
 });
 
 test("un accompagnant présent sur les deux fiches ouvre le dossier", () => {
@@ -217,8 +266,8 @@ test("un accompagnant présent sur les deux fiches ouvre le dossier", () => {
     birth_date: "1992-01-01",
   });
   const trip = see([traveler({ companionId: "nounou" })], [nanny, same]);
-  assert.equal(trip.shared, true);
-  assert.equal(trip.reason, "famille");
+  assert.equal(trip.shared, false);
+  assert.equal(trip.reason, "seul");
 });
 
 const holder: TravelAudienceHolder = {
@@ -267,17 +316,18 @@ function childTraveler(): TravelAudienceTraveler {
 
 const BODY = "Vol AF123 Paris → Tel Aviv.\nhttps://travelba.fr/mon-compte/reservations/TB-1";
 
-test("enfants seuls : les deux conjoints reçoivent le même WhatsApp", () => {
+test("enfants seuls : le conjoint lié ne reçoit pas le WhatsApp", () => {
   const selected = selectTravelWhatsappAudience({
     holder,
     travelers: [childTraveler()],
     companions: [childCompanion()],
     twins: [twin],
+    tripPurpose: "perso",
+    purposeReady: true,
   });
   assert.equal(selected.recipients.some((row) => row.role === "holder"), true);
   const copy = selected.recipients.find((row) => row.role === "jumeau");
-  assert.equal(copy?.phone, twinPhone);
-  assert.equal(copy?.introSent, true);
+  assert.equal(copy, undefined);
   const plan = planSpouseTravelDeliveries({
     kind: "vol",
     visible: true,
@@ -285,20 +335,7 @@ test("enfants seuls : les deux conjoints reçoivent le même WhatsApp", () => {
     dossier: "Tel Aviv",
     audience: selected,
   });
-  assert.equal(plan.length, 1);
-  assert.equal(plan[0]?.intro, null);
-  assert.equal(plan[0]?.body, travelTextForTwin(BODY));
-  assert.match(plan[0]?.body || "", /AF123/);
-  assert.match(plan[0]?.body || "", /mon-compte\/reservations\/TB-1/);
-
-  const hidden = planSpouseTravelDeliveries({
-    kind: "vol",
-    visible: false,
-    body: BODY,
-    dossier: "Tel Aviv",
-    audience: selected,
-  });
-  assert.equal(hidden.length, 0);
+  assert.equal(plan.length, 0);
 });
 
 test("enfants seuls, même numéro : un seul envoi", () => {
@@ -307,9 +344,11 @@ test("enfants seuls, même numéro : un seul envoi", () => {
     travelers: [childTraveler()],
     companions: [childCompanion()],
     twins: [{ ...twin, phone: holder.phone }],
+    tripPurpose: "perso",
+    purposeReady: true,
   });
   assert.equal(selected.recipients.filter((row) => row.phone === holder.phone).length, 1);
-  assert.equal(selected.skipped.some((row) => row.reason === "doublon"), true);
+  assert.equal(selected.recipients.some((row) => row.role === "jumeau"), false);
   const plan = planSpouseTravelDeliveries({
     kind: "vol",
     visible: true,
@@ -324,6 +363,7 @@ test("TB-2026-0033 n’est jamais partagé et n’envoie aucun WhatsApp au conjo
   const child = companion({ id: "noa", customerId: OWNER, relationship: "enfant" });
   const travelers = [
     traveler({ isAccountHolder: true, firstName: "Simon", lastName: "Albilila" }),
+    traveler({ firstName: "Camille", lastName: "Martin", birthDate: "1988-04-02" }),
     traveler({ companionId: "noa", firstName: "Noa", lastName: "Martin" }),
   ];
   const open = spouseSharesBooking({
@@ -332,6 +372,8 @@ test("TB-2026-0033 n’est jamais partagé et n’envoie aucun WhatsApp au conjo
     travelers,
     companions: [child],
     reference: "TB-2026-0001",
+    tripPurpose: "perso",
+    purposeReady: true,
   });
   assert.equal(open.shared, true);
   const closed = spouseSharesBooking({
@@ -340,6 +382,8 @@ test("TB-2026-0033 n’est jamais partagé et n’envoie aucun WhatsApp au conjo
     travelers,
     companions: [child],
     reference: SPOUSE_EXCLUDED_BOOKING_REFERENCE,
+    tripPurpose: "perso",
+    purposeReady: true,
   });
   assert.equal(closed.shared, false);
   assert.equal(closed.reason, "exclu");
@@ -361,6 +405,8 @@ test("TB-2026-0033 n’est jamais partagé et n’envoie aucun WhatsApp au conjo
     companions: [childCompanion(), spouse],
     twins: [twin],
     reference: "tb-2026-0033",
+    tripPurpose: "perso",
+    purposeReady: true,
   });
   assert.equal(selected.recipients.some((row) => row.role === "holder"), true);
   assert.equal(selected.recipients.some((row) => row.role === "jumeau" || row.role === "spouse"), false);

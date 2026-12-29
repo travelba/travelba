@@ -39,8 +39,13 @@ function companion(patch: Partial<ShareCompanion> & Pick<ShareCompanion, "id" | 
   };
 }
 
-function stay(id: string, customerId: string, reference: string | null = null): ClientDossierBooking {
-  return { id, customer_id: customerId, reference };
+function stay(
+  id: string,
+  customerId: string,
+  reference: string | null = null,
+  trip_purpose: string | null = "perso"
+): ClientDossierBooking {
+  return { id, customer_id: customerId, reference, trip_purpose };
 }
 
 function traveler(bookingId: string, patch: Partial<ClientDossierTraveler> = {}): ClientDossierTraveler {
@@ -109,12 +114,12 @@ test("le conjoint voyageur, l’enfant commun et le nom de naissance entrent une
   assert.deepEqual(liens(rows), {
     "sarah-own": "titulaire",
     "yoni-couple": "voyageur",
-    "yoni-enfant": "conjoint",
     "autre-naissance": "voyageur",
     "autre-compagnon": "voyageur",
   });
   assert.equal(rows.some((row) => row.reference === SPOUSE_EXCLUDED_BOOKING_REFERENCE), false);
   assert.equal(rows.some((row) => row.id === "yoni-seul"), false);
+  assert.equal(rows.some((row) => row.id === "yoni-enfant"), false);
   assert.equal(new Set(rows.map((row) => row.id)).size, rows.length);
 
   const lines = clientDossierPublicLines(
@@ -163,6 +168,7 @@ test("Margot voit le séjour du conjoint même sous son nom de passeport", () =>
       stay("solo", BENJAMIN, "TB-2026-0145"),
       stay("ami", BENJAMIN, "TB-2026-0143"),
       stay("prive", BENJAMIN, SPOUSE_EXCLUDED_BOOKING_REFERENCE),
+      stay("pro", BENJAMIN, "TB-2026-0999", "pro"),
     ],
     travelers: [
       traveler("chambery", { is_account_holder: true, first_name: "Benjamin Salomon", last_name: "Amar" }),
@@ -173,6 +179,8 @@ test("Margot voit le séjour du conjoint même sous son nom de passeport", () =>
       traveler("solo", { is_account_holder: true, first_name: "Benjamin Salomon", last_name: "Amar" }),
       traveler("ami", { first_name: "Sid Ahmed", last_name: "Badsi" }),
       traveler("prive", { companion_id: "margot-passport", first_name: "Margot Marion", last_name: "Dessaint" }),
+      traveler("pro", { is_account_holder: true, first_name: "Benjamin Salomon", last_name: "Amar" }),
+      traveler("pro", { companion_id: "margot-passport", first_name: "Margot Marion", last_name: "Dessaint" }),
     ],
     companions: [passport],
   });
@@ -180,7 +188,7 @@ test("Margot voit le séjour du conjoint même sous son nom de passeport", () =>
     chambery: "voyageur",
     deauville: "voyageur",
   });
-  assert.equal(rows.some((row) => row.id === "solo" || row.id === "ami"), false);
+  assert.equal(rows.some((row) => row.id === "solo" || row.id === "ami" || row.id === "pro"), false);
   assert.equal(rows.some((row) => row.reference === SPOUSE_EXCLUDED_BOOKING_REFERENCE), false);
 });
 

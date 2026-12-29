@@ -50,11 +50,20 @@ async function defaultSend(input: { phone: string; body: string; intro: boolean;
 }
 
 export async function loadTravelWhatsappAudience(admin: Admin, bookingId: string) {
-  const booking = await admin
+  let booking = await admin
     .from("crm_bookings")
-    .select("id, customer_id, reference, title, visible_to_client")
+    .select("id, customer_id, reference, title, visible_to_client, trip_purpose")
     .eq("id", bookingId)
     .maybeSingle();
+  let purposeReady = true;
+  if (booking.error && columnMissing(booking.error, "trip_purpose")) {
+    purposeReady = false;
+    booking = await admin
+      .from("crm_bookings")
+      .select("id, customer_id, reference, title, visible_to_client")
+      .eq("id", bookingId)
+      .maybeSingle();
+  }
   if (booking.error || !booking.data) return null;
   const row = booking.data as {
     id: string;
@@ -62,6 +71,7 @@ export async function loadTravelWhatsappAudience(admin: Admin, bookingId: string
     reference: string | null;
     title: string | null;
     visible_to_client: boolean | null;
+    trip_purpose?: string | null;
   };
   const customer = await admin
     .from("crm_customers")
@@ -236,6 +246,8 @@ export async function loadTravelWhatsappAudience(admin: Admin, bookingId: string
       twins,
       otherCustomerPhones: other,
       reference: row.reference,
+      tripPurpose: row.trip_purpose,
+      purposeReady,
     }),
   };
 }

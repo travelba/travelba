@@ -63,6 +63,22 @@ export function stayHidesPrices(
   return clientHidesPrices(viewer) || Boolean(ownerId && hiddenOwnerIds.has(ownerId));
 }
 
+/**
+ * Montants d’un séjour lu par le conjoint.
+ * Perso imputé entreprise : le conjoint voyageur peut les voir, sauf si sa propre fiche les masque.
+ * Le titulaire garde la règle habituelle.
+ */
+export function stayHidesPricesForViewer(
+  viewer: { id?: string | null; hide_client_prices?: boolean | null } | null | undefined,
+  ownerId: string | null | undefined,
+  hiddenOwnerIds: ReadonlySet<string>,
+  tripPurpose?: string | null
+) {
+  if (viewer?.id && ownerId && viewer.id === ownerId) return clientHidesPrices(viewer);
+  if (tripPurpose === "perso_entreprise" && !clientHidesPrices(viewer)) return false;
+  return stayHidesPrices(viewer, ownerId, hiddenOwnerIds);
+}
+
 export function isClientMoneyFile(path: string) {
   const value = path.toLowerCase();
   if (value.includes("/mb3m/") || value.includes("/releves/") || value.includes("/factures/")) return true;

@@ -1,7 +1,6 @@
 import { cache } from "react";
 import { bookingIdsWhereClientTravels, collaboratorTripOwnerIds, type ClientBookingScope } from "@/lib/crm/company-role";
 import { twinIdsOf } from "@/lib/crm/customer-twins";
-import { isSpouseAdmin, linkedCompanyWallet } from "@/lib/crm/spouse-admin";
 import { isUuid } from "@/lib/crm/ids";
 import { sharedTwinBookingIds } from "@/lib/crm/spouse-access";
 import { createServiceClient } from "@/lib/supabase/admin";
@@ -36,12 +35,8 @@ export async function clientTripOwnerIds(customer: PeerCustomer) {
  * Les autres séjours facturés à la société restent fermés. Repli : aucun.
  */
 async function travelerBookingIds(customer: PeerCustomer) {
-  let walletId = customer.id;
-  if (isSpouseAdmin(customer.company_role)) {
-    const linked = await linkedCompanyWallet(customer.id);
-    if (!linked) return [] as string[];
-    walletId = linked.id;
-  } else if (customer.company_role !== "admin" || !isUuid(customer.id)) {
+  const walletId = customer.id;
+  if (customer.company_role !== "admin" || !isUuid(customer.id)) {
     return [] as string[];
   }
   if (!isUuid(walletId)) return [] as string[];

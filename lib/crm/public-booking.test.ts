@@ -9,6 +9,7 @@ const row: CrmBooking = {
   billing_customer_id: "c-2",
   billing_company_id: "co-1",
   payer_kind: "company",
+  trip_purpose: "perso",
   fees_follow_stay: true,
   reference: "TB-2026-0004",
   title: "Marrakech",

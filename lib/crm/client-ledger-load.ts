@@ -6,7 +6,6 @@ import {
   type ClientLedgerView,
 } from "@/lib/crm/client-ledger";
 import { reconcileCustomerSepa } from "@/lib/crm/sepa-ledger";
-import { isSpouseAdmin, linkedCompanyWallet } from "@/lib/crm/spouse-admin";
 import { createServiceClient } from "@/lib/supabase/admin";
 import type { CrmCustomer } from "@/lib/crm/types";
 import type { SupabaseClient } from "@supabase/supabase-js";
@@ -17,20 +16,10 @@ type LedgerCustomer = Pick<CrmCustomer, "id" | "company_role"> &
 /** Relit Stripe avant le grand livre, pour un prélèvement déjà lancé dont le webhook a manqué. */
 export async function reconcileLedgerSepa(customer: LedgerCustomer) {
   if (customer.company_role === "member") return;
-  let target = customer;
-  if (isSpouseAdmin(customer.company_role)) {
-    const wallet = await linkedCompanyWallet(customer.id);
-    if (!wallet?.stripe_customer_id) return;
-    target = {
-      id: wallet.id,
-      company_role: "admin",
-      stripe_customer_id: wallet.stripe_customer_id,
-    };
-  }
-  const stripeCustomerId = target.stripe_customer_id || null;
+  const stripeCustomerId = customer.stripe_customer_id || null;
   if (!stripeCustomerId) return;
   try {
-    await reconcileCustomerSepa(createServiceClient(), { id: target.id, stripeCustomerId });
+    await reconcileCustomerSepa(createServiceClient(), { id: customer.id, stripeCustomerId });
   } catch (error) {
     console.error("[sepa]", error instanceof Error ? error.message : "rapprochement");
   }

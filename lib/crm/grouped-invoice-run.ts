@@ -13,6 +13,7 @@ import { dossierShownName } from "@/lib/crm/client-stay-face";
 import { staffStayFacts } from "@/lib/crm/staff-stay";
 import { stayDiscountEuros, stayPricedDiscounts } from "@/lib/crm/displayed-stay";
 import { isActiveItem } from "@/lib/crm/types";
+import { tripPurposeLabel } from "@/lib/crm/trip-purpose";
 import type { SaleLedgerRow } from "@/lib/crm/trip-costs";
 import { renderGroupedInvoicePdf } from "@/lib/crm/grouped-invoice-pdf";
 import {
@@ -87,6 +88,7 @@ type BookingRow = GroupedBookingRow & {
   total_amount: number | string | null;
   fee_mode: string | null;
   status: string | null;
+  trip_purpose?: string | null;
 };
 
 type ItemRow = {
@@ -195,7 +197,7 @@ async function loadDueDays(admin: SupabaseClient) {
 }
 
 const BOOKING_COLUMNS =
-  "id, reference, title, destination, start_date, end_date, customer_id, billing_customer_id, payer_kind, billing_company_id, status, archived_at, currency, agency_commission, agency_fee_rate, remise_type, remise_value, total_amount, fee_mode";
+  "id, reference, title, destination, start_date, end_date, customer_id, billing_customer_id, payer_kind, billing_company_id, status, archived_at, currency, agency_commission, agency_fee_rate, remise_type, remise_value, total_amount, fee_mode, trip_purpose";
 
 type DeskDossier = {
   id: string;
@@ -245,6 +247,12 @@ async function selectBookingRows(
   run: (columns: string) => PromiseLike<{ data: unknown; error: DbError }>
 ) {
   const withCompany = await run(`${BOOKING_COLUMNS}, company_id`);
+  if (withCompany.error && missingDbColumn(withCompany.error, "trip_purpose")) {
+    const withoutPurpose = BOOKING_COLUMNS.replace(", trip_purpose", "");
+    const retry = await run(`${withoutPurpose}, company_id`);
+    if (retry.error && missingDbColumn(retry.error, "company_id")) return run(withoutPurpose);
+    return retry;
+  }
   if (withCompany.error && missingDbColumn(withCompany.error, "company_id")) return run(BOOKING_COLUMNS);
   return withCompany;
 }
@@ -773,6 +781,7 @@ function sharedCompanyDeskFrom(
       companyId: booking.company_id || null,
       amount: postedGroupedAmount(booking.id, debits, Number(booking.total_amount) || 0),
       commission: booking.agency_commission === true,
+      tripPurposeLabel: tripPurposeLabel(booking.trip_purpose),
       currency: booking.currency,
       status: booking.status,
       archived: Boolean(booking.archived_at),
@@ -1070,6 +1079,7 @@ export async function previewGroupedInvoice(
       dates: facts.dates || datesOf(booking),
       travelers: travelers.map(travelerName).filter(Boolean),
       commission: booking.agency_commission === true,
+      tripPurposeLabel: tripPurposeLabel(booking.trip_purpose),
       debits: bundle.debits,
       credits,
       discountEuros: stayDiscountEuros(

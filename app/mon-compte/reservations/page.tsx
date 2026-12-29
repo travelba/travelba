@@ -27,7 +27,9 @@ import { BoardingReadyNote } from "@/components/account/BoardingPassStack";
 import { boardingPassBookingIds } from "@/lib/crm/client-boarding-pass-load";
 import { Icon } from "@/components/crm/icons";
 import { siteConfig } from "@/lib/site";
-import { clientHidesPrices, foreignPriceOwnerIds, stayHidesPrices, stripClientMoneyItem } from "@/lib/crm/client-price-privacy";
+import { clientHidesPrices, foreignPriceOwnerIds, stayHidesPricesForViewer, stripClientMoneyItem } from "@/lib/crm/client-price-privacy";
+import { bookingMatchesTripPurposeFilter, parseTripPurposeFilter, TRIP_PURPOSE_FILTER_LABELS, TRIP_PURPOSE_FILTERS } from "@/lib/crm/trip-purpose";
+import { TripPurposeBadge } from "@/components/crm/TripPurposeBadge";
 import { hiddenPriceCustomerIds } from "@/lib/crm/client-price-privacy-load";
 
 export const metadata = { title: `Réservations — ${siteConfig.shortName}` };
@@ -35,9 +37,10 @@ export const metadata = { title: `Réservations — ${siteConfig.shortName}` };
 export default async function ReservationsPage({
   searchParams,
 }: {
-  searchParams: Promise<{ tab?: string }>;
+  searchParams: Promise<{ tab?: string; objet?: string }>;
 }) {
-  const { tab } = await searchParams;
+  const { tab, objet } = await searchParams;
+  const purposeFilter = parseTripPurposeFilter(objet);
   const { supabase, user } = await getSessionUser();
   if (!user) redirect("/connexion");
   const customer = await ensureCustomerForUser(user);
@@ -57,8 +60,9 @@ export default async function ReservationsPage({
   const hiddenOwners = viewerHides
     ? new Set<string>()
     : await hiddenPriceCustomerIds(foreignPriceOwnerIds(customer.id, all.map((row) => row.customer_id), twinIds));
-  const hidesStay = (ownerId: string) => stayHidesPrices(customer, ownerId, hiddenOwners);
-  const priced = viewerHides ? [] : all.filter((row) => !hidesStay(row.customer_id));
+  const hidesStay = (ownerId: string, purpose?: string | null) =>
+    stayHidesPricesForViewer(customer, ownerId, hiddenOwners, purpose);
+  const priced = viewerHides ? [] : all.filter((row) => !hidesStay(row.customer_id, row.trip_purpose));
   const walletIds = [...new Set(all.map((row) => row.billing_customer_id || row.customer_id))];
   const [displayedAmounts, payerResult, boardingReady] = await Promise.all([
     priced.length
@@ -79,8 +83,9 @@ export default async function ReservationsPage({
     list.push(company);
     companiesByWallet.set(company.customer_id, list);
   }
-  const upcoming = sortBookingsByStart(all.filter((b) => isClientUpcomingStay(b)), "asc");
-  const past = sortBookingsByStart(all.filter((b) => isClientPastStay(b)), "desc");
+  const visible = all.filter((b) => bookingMatchesTripPurposeFilter(b.trip_purpose, purposeFilter));
+  const upcoming = sortBookingsByStart(visible.filter((b) => isClientUpcomingStay(b)), "asc");
+  const past = sortBookingsByStart(visible.filter((b) => isClientPastStay(b)), "desc");
   const showPast = tab === "passes";
   const list = showPast ? past : upcoming;
   const coverRows = list.map((row) => ({
@@ -124,7 +129,7 @@ export default async function ReservationsPage({
 
       <div className="flex rounded-full border border-[#c5c6cd]/40 bg-[#efeeeb] p-1" role="tablist">
         <Link
-          href="/mon-compte/reservations"
+          href={purposeFilter === "tous" ? "/mon-compte/reservations" : `/mon-compte/reservations?objet=${purposeFilter}`}
           prefetch
           aria-selected={!showPast}
           className={`flex flex-1 items-center justify-center gap-1.5 rounded-full px-3 py-2 text-[12px] font-semibold uppercase tracking-[0.06em] transition ${
@@ -149,7 +154,11 @@ export default async function ReservationsPage({
           </span>
         </Link>
         <Link
-          href="/mon-compte/reservations?tab=passes"
+          href={
+            purposeFilter === "tous"
+              ? "/mon-compte/reservations?tab=passes"
+              : `/mon-compte/reservations?tab=passes&objet=${purposeFilter}`
+          }
           prefetch
           aria-selected={showPast}
           className={`flex flex-1 items-center justify-center gap-1.5 rounded-full px-3 py-2 text-[12px] font-semibold uppercase tracking-[0.06em] transition ${
@@ -172,12 +181,39 @@ export default async function ReservationsPage({
         </Link>
       </div>
 
+      <div className="flex flex-wrap gap-1.5" role="tablist" aria-label="Objet du voyage">
+        {TRIP_PURPOSE_FILTERS.map((filter) => {
+          const href =
+            filter === "tous"
+              ? showPast
+                ? "/mon-compte/reservations?tab=passes"
+                : "/mon-compte/reservations"
+              : showPast
+                ? `/mon-compte/reservations?tab=passes&objet=${filter}`
+                : `/mon-compte/reservations?objet=${filter}`;
+          const selected = purposeFilter === filter;
+          return (
+            <Link
+              key={filter}
+              href={href}
+              prefetch
+              aria-selected={selected}
+              className={`rounded-full px-3 py-1.5 text-[11px] font-semibold ${
+                selected ? "bg-[var(--admin-navy)] text-white" : "bg-[#efeeeb] text-[var(--admin-navy)]"
+              }`}
+            >
+              {TRIP_PURPOSE_FILTER_LABELS[filter]}
+            </Link>
+          );
+        })}
+      </div>
+
       <ul className="space-y-6">
         {list.map((b) => {
           const countdown = !showPast ? jMinusLabel(b.start_date) : null;
           const nights = tripDurationDays(b.start_date, b.end_date);
           // Même montant que le détail (cartes + commission + billetterie + dépenses) ; sinon « — », jamais le total nu.
-          const hideMoney = hidesStay(b.customer_id);
+          const hideMoney = hidesStay(b.customer_id, b.trip_purpose);
           const displayed = hideMoney ? null : displayedAmounts.get(b.id);
           const amountLabel = hideMoney
             ? null
@@ -243,6 +279,7 @@ export default async function ReservationsPage({
                     </div>
                     ) : null}
                   </div>
+                  <TripPurposeBadge purpose={b.trip_purpose} />
                   {payerLabel ? (
                     <p className="text-[13px] font-semibold text-[var(--admin-navy)]">Réglé par {payerLabel}</p>
                   ) : null}

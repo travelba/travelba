@@ -135,6 +135,8 @@ function audience(input?: {
     companions: input?.companions ?? [spouse()],
     twins: input?.twins,
     otherCustomerPhones: input?.other,
+    tripPurpose: "perso",
+    purposeReady: true,
   });
 }
 
@@ -462,7 +464,7 @@ test("le chargement du dossier ajoute le jumeau opt-in du titulaire", async () =
         whatsapp_opt_out_at: null,
       },
     ],
-    crm_bookings: [{ id: bookingId, customer_id: holderId, reference: "TB-2026-0001", title: "Tel Aviv", visible_to_client: true }],
+    crm_bookings: [{ id: bookingId, customer_id: holderId, reference: "TB-2026-0001", title: "Tel Aviv", visible_to_client: true, trip_purpose: "perso" }],
     crm_booking_travelers: [
       {
         id: "55555555-5555-4555-8555-555555555555",
@@ -515,7 +517,7 @@ test("le chargement du dossier ajoute le jumeau opt-in du titulaire", async () =
         whatsapp_opt_out_at: null,
       },
     ],
-    crm_bookings: [{ id: bookingId, customer_id: holderId, reference: "TB-2026-0001", title: "Tel Aviv", visible_to_client: true }],
+    crm_bookings: [{ id: bookingId, customer_id: holderId, reference: "TB-2026-0001", title: "Tel Aviv", visible_to_client: true, trip_purpose: "perso" }],
     crm_booking_travelers: [
       {
         id: "55555555-5555-4555-8555-555555555555",
