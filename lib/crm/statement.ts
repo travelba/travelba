@@ -1,6 +1,7 @@
 import type { ClientLedgerView, ClientLedgerWallet } from "./client-ledger";
 import type { LedgerMovementRow } from "./ledger-movement";
 import { ledgerTravelerLabel } from "./ledger-travelers";
+import { groupLedgerByDossier, type StatementDossierGroup } from "./statement-groups";
 import { encoursCaption } from "./money";
 import type { SpendingCard } from "./spending-desk";
 import { MISSING_STATEMENT_WHATSAPP_PHONE, MISSING_STATEMENT_WHATSAPP_PHONE_CLIENT } from "./whatsapp-phone-copy";
@@ -44,6 +45,10 @@ export type StatementStay = {
   meta: string;
   amount: string;
   rows: StatementRow[];
+  billed?: string;
+  paid?: string;
+  remaining?: string;
+  settled?: boolean;
 };
 
 export type StatementSection = {
@@ -249,6 +254,37 @@ function sharedStatementSummaries(view: ClientLedgerView): StatementSummary[] {
   ];
 }
 
+function dossierStay(group: StatementDossierGroup, currency: string): StatementStay {
+  const travelers = ledgerTravelerLabel(group.travelers, 0);
+  return {
+    title: [group.reference, group.destination].filter(Boolean).join(" · "),
+    meta: [group.dates, group.statusLabel, travelers, group.holder, group.tripPurposeLabel].filter(Boolean).join(" · "),
+    amount: formatStatementMoney(group.remaining, currency),
+    rows: [...group.expenses, ...group.payments].map(movementRow),
+    billed: formatStatementMoney(group.billed, currency),
+    paid: formatStatementMoney(group.paid, currency),
+    remaining: formatStatementMoney(group.remaining, currency),
+    settled: group.settled,
+  };
+}
+
+function groupedSection(
+  heading: string,
+  movements: LedgerMovementRow[],
+  view: ClientLedgerView,
+  emptyNote?: string | null
+): StatementSection {
+  const groups = groupLedgerByDossier(movements, view.statementBookings || []);
+  const currency = view.currency || "EUR";
+  const rows = [...groups.globalPayments, ...groups.other].map(movementRow);
+  return {
+    heading,
+    stays: groups.dossiers.map((group) => dossierStay(group, currency)),
+    rows,
+    emptyNote: groups.dossiers.length || rows.length ? null : emptyNote || null,
+  };
+}
+
 function stayBlock(card: SpendingCard): StatementStay {
   return {
     title: card.title,
@@ -384,17 +420,15 @@ export function buildStatement(input: {
 
   const sections: StatementSection[] = [];
   if (view.shared && !dossierRef) {
-    sections.push({
-      heading: view.shared.company.heading,
-      stays: [],
-      rows: view.shared.company.movements.map(movementRow),
-    });
-    sections.push({
-      heading: view.shared.personal.heading,
-      stays: [],
-      rows: view.shared.personal.movements.map(movementRow),
-      emptyNote: view.shared.personal.movements.length ? null : "Aucun mouvement particulier.",
-    });
+    sections.push(groupedSection(view.shared.company.heading, view.shared.company.movements, view));
+    sections.push(
+      groupedSection(
+        view.shared.personal.heading,
+        view.shared.personal.movements,
+        view,
+        "Aucun mouvement particulier."
+      )
+    );
   } else if (spending) {
     sections.push({
       heading: "Réservations",
@@ -409,11 +443,7 @@ export function buildStatement(input: {
       });
     }
   } else {
-    sections.push({
-      heading: member ? "Frais de voyage" : "Mouvements",
-      stays: [],
-      rows: view.movements.map(movementRow),
-    });
+    sections.push(groupedSection(member ? "Frais de voyage" : "Mouvements", view.movements, view));
   }
 
   const hasLines = sections.some((section) => section.rows.length || section.stays.length);

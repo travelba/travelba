@@ -478,7 +478,7 @@ export default async function AdminClientDetailPage({ params, searchParams }: Pr
         </Link>
       </nav>
       {onglet === "finances" && finance ? (
-        <div className="max-w-[480px] space-y-4">
+        <div className="max-w-3xl space-y-4">
           {payFollowUp ? (
             <ClientPayFollowUp
               title={payFollowUp.title}

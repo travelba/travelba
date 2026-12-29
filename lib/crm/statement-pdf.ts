@@ -371,6 +371,24 @@ function drawStay(draw: Draw, stay: StatementStay) {
   });
   draw.y = baseline - 6;
   drawRows(draw, stay.rows);
+  if (stay.billed || stay.paid || stay.remaining) {
+    ensure(draw, 36);
+    if (stay.billed) {
+      drawLine(draw, "Sous-total", MARGIN, draw.y - 12, 9, draw.bold, INK);
+      drawRight(draw, stay.billed, PAGE_W - MARGIN, draw.y - 12, 9, draw.bold, INK);
+      draw.y -= 14;
+    }
+    if (stay.paid) {
+      drawLine(draw, "Paiements reçus", MARGIN, draw.y - 12, 9, draw.regular, INK);
+      drawRight(draw, stay.paid, PAGE_W - MARGIN, draw.y - 12, 9, draw.regular, INK);
+      draw.y -= 14;
+    }
+    if (stay.remaining) {
+      drawLine(draw, stay.settled ? "Soldé" : "Reste à payer", MARGIN, draw.y - 12, 9, draw.bold, INK);
+      drawRight(draw, stay.remaining, PAGE_W - MARGIN, draw.y - 12, 9, draw.bold, INK);
+      draw.y -= 16;
+    }
+  }
   draw.y -= 6;
 }
 
@@ -439,6 +457,11 @@ function drawSection(draw: Draw, section: StatementSection) {
   drawLine(draw, section.heading, MARGIN, draw.y - 12, 13, draw.bold, INK);
   draw.y -= 24;
   for (const stay of section.stays) drawStay(draw, stay);
+  if (section.rows.length && section.stays.length) {
+    ensure(draw, 20);
+    drawLine(draw, "Paiements globaux", MARGIN, draw.y - 12, 11, draw.bold, INK);
+    draw.y -= 20;
+  }
   drawRows(draw, section.rows);
   if (!section.stays.length && !section.rows.length && section.emptyNote) {
     ensure(draw, 20);
