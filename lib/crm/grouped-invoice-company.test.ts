@@ -11,7 +11,10 @@ import {
   type GroupedBookingRow,
 } from "./grouped-invoice";
 import {
+  companyInvoiceDesk,
+  companyInvoiceOwner,
   sharedCompanyBillTo,
+  sharedCompanyBillingFallback,
   sharedCompanyDesk,
   sharedCompanyEmail,
   type GroupedSepaSchedule,
@@ -682,4 +685,170 @@ test("une fiche société non liée à la société partagée n’y rattache pas
     ),
     COMPANY
   );
+});
+
+const NILOS = "43a19fc1-36ba-4814-87d1-38f507192514";
+const RAPHAEL = "30c1eaff-a968-4e1e-9387-05450e90e024";
+const EYTAN = "f41a588d-4c27-48fc-9506-0b24c2daffeb";
+const BILL_R = "ee270a86-c679-47c6-bb37-33f8e65fd45a";
+const BILL_E = "34301497-a484-42d2-a198-2e7c62cc610b";
+
+const NILOS_COMPANY = {
+  id: NILOS,
+  legalName: "Nilos Financial Services Ltd.",
+  addressLine: null,
+  postalCode: null,
+  city: null,
+  country: null,
+  email: null,
+  siret: null,
+  vatNumber: null,
+};
+
+const NILOS_MEMBERS = [
+  { customerId: RAPHAEL, companyId: NILOS, role: "co_admin", active: true, name: "Raphael Haim Fettaya" },
+  { customerId: EYTAN, companyId: NILOS, role: "co_admin", active: true, name: "Eytan Messika" },
+];
+
+const NILOS_LINKS = [
+  {
+    id: BILL_R,
+    customerId: RAPHAEL,
+    sharedCompanyId: NILOS,
+    email: null,
+    createdAt: "2026-01-01T00:00:00.000Z",
+    addressLine: "HaArbaa 18",
+    postalCode: "6100000",
+    city: "Tel Aviv",
+    country: "IL",
+  },
+  {
+    id: BILL_E,
+    customerId: EYTAN,
+    sharedCompanyId: NILOS,
+    email: null,
+    createdAt: "2026-01-02T00:00:00.000Z",
+    addressLine: "HaArbaa 18",
+    postalCode: "6100000",
+    city: "Tel Aviv",
+    country: "IL",
+  },
+];
+
+function nilosBooking(
+  ref: string,
+  amount: number,
+  owner: string,
+  billing: string,
+  patch: Partial<SharedDeskBooking> = {}
+): SharedDeskBooking {
+  return {
+    id: `00000000-0000-4000-8000-${ref.padStart(12, "0")}`,
+    reference: `TB-2026-${ref}`,
+    title: `Séjour ${ref}`,
+    dates: "",
+    customerId: owner,
+    billingCustomerId: owner,
+    payerKind: "company",
+    billingCompanyId: billing,
+    companyId: NILOS,
+    amount,
+    currency: "EUR",
+    status: "confirmed",
+    archived: false,
+    travelers: [owner === RAPHAEL ? "Raphael Haim Fettaya" : "Eytan Messika"],
+    ...patch,
+  };
+}
+
+test("Nilos : tous les dossiers cochés, le reste est l’encours 1 889,71 €", () => {
+  const bookings = [
+    nilosBooking("0077", 1527.09, RAPHAEL, BILL_R),
+    nilosBooking("0079", 4986.86, EYTAN, BILL_E),
+    nilosBooking("0087", 372, EYTAN, BILL_E),
+    nilosBooking("0211", 3909.63, RAPHAEL, BILL_R),
+    nilosBooking("0212", 2415.03, RAPHAEL, BILL_R),
+    nilosBooking("0078", 0, RAPHAEL, BILL_R, { archived: true, status: "draft" }),
+    nilosBooking("0394", 0, EYTAN, BILL_E, { status: "draft" }),
+    nilosBooking("0099", 120, RAPHAEL, BILL_R, {
+      payerKind: "personal",
+      billingCompanyId: null,
+      companyId: null,
+    }),
+  ];
+  const desk = companyInvoiceDesk({
+    company: NILOS_COMPANY,
+    members: NILOS_MEMBERS,
+    links: NILOS_LINKS,
+    bookings,
+    schedules: [],
+    wallet: [
+      {
+        id: "b690a3e0-49d6-42c7-b8cb-c81b2ee3082a",
+        booking_id: null,
+        customer_id: RAPHAEL,
+        company_id: NILOS,
+        payer_kind: "company",
+        direction: "credit",
+        status: "posted",
+        currency: "EUR",
+        amount: 11320.9,
+        label: "Virement Revolut Nilos Financial Services Ltd · compte société",
+        occurred_on: "2026-11-30",
+      },
+    ],
+  });
+  assert.ok(desk);
+  assert.deepEqual(
+    desk.dossiers.map((row) => row.reference),
+    ["TB-2026-0077", "TB-2026-0079", "TB-2026-0087", "TB-2026-0211", "TB-2026-0212"]
+  );
+  assert.equal(desk.dossiers.some((row) => row.reference === "TB-2026-0394"), false);
+  assert.equal(desk.dossiers.some((row) => row.reference === "TB-2026-0099"), false);
+  assert.equal(desk.dossiers.find((row) => row.reference === "TB-2026-0079")?.compte, "Eytan Messika");
+  assert.equal(desk.dossiers.find((row) => row.reference === "TB-2026-0211")?.compte, "Raphael Haim Fettaya");
+  assert.equal(desk.total, 13210.61);
+  assert.equal(desk.wallet.length, 1);
+  assert.equal(desk.deduction, 11320.9);
+  assert.equal(desk.reste, 1889.71);
+  assert.equal(desk.encours, 1889.71);
+  assert.equal(desk.label, "Nilos Financial Services Ltd.");
+  assert.equal(desk.billTo.includes("HaArbaa 18"), true);
+  assert.equal(companyInvoiceOwner(NILOS_MEMBERS, NILOS), RAPHAEL);
+  const filled = sharedCompanyBillingFallback(NILOS_COMPANY, NILOS_LINKS);
+  assert.equal(filled.legalName, "Nilos Financial Services Ltd.");
+  assert.equal(filled.city, "Tel Aviv");
+  const doc = groupedInvoiceDocument({
+    number: "FG-2026-0099",
+    billTo: desk.billTo,
+    payerLabel: desk.label,
+    sections: desk.dossiers.map((row) => ({
+      bookingId: row.id,
+      reference: row.reference,
+      destination: row.title,
+      dates: row.dates,
+      travelers: row.voyageurs,
+      commission: false,
+      lines: [{ label: "Séjour", amount: row.amount }],
+      payments: [],
+    })),
+    walletCredits: desk.wallet,
+    now: new Date("2026-12-29T10:00:00.000Z"),
+  });
+  assert.equal(doc.payerLabel, "Nilos Financial Services Ltd.");
+  assert.equal(doc.total, 13210.61);
+  assert.equal(doc.paid, 11320.9);
+  assert.equal(doc.balance, 1889.71);
+  assert.equal(doc.walletPayments.length, 1);
+  assert.equal(doc.walletPayments[0]?.amount, 11320.9);
+});
+
+test("la page société porte le bouton Facture société", () => {
+  const page = readFileSync(new URL("../../app/admin/societes/[id]/page.tsx", import.meta.url), "utf8");
+  const panel = readFileSync(new URL("../../components/admin/GroupedInvoicePanel.tsx", import.meta.url), "utf8");
+  assert.match(page, /GroupedInvoicePanel/);
+  assert.match(page, /companyId=\{account\.id\}/);
+  assert.match(panel, /Facture société/);
+  assert.match(panel, /facture-societe/);
+  assert.match(panel, /Rien n’est envoyé/);
 });

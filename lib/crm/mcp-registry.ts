@@ -96,7 +96,7 @@ import { envoyerMessageLibre } from "@/lib/crm/mcp-free-message";
 import { redactMcp } from "@/lib/crm/mcp-redact";
 import { releaseMatchedCredit } from "@/lib/crm/unmatch-credit";
 import { preparerFactureMb3m, statutFactureMb3m } from "@/lib/crm/mcp-mb3m-invoice";
-import { factureGroupee } from "@/lib/crm/grouped-invoice-run";
+import { factureGroupee, factureSociete } from "@/lib/crm/grouped-invoice-run";
 import { envoyerFacture } from "@/lib/crm/mcp-invoice";
 import {
   comptabiliteSortie,
@@ -189,7 +189,7 @@ import { attachPostedCredit, payerKindFromInput } from "@/lib/crm/attach-credit"
 import { redactPaymentUrlsInText } from "@/lib/crm/payment-url";
 
 /** Plafond = nombre d’outils. Le relever dans le même changement qu’un outil nouveau. */
-export const MCP_TOOL_CAP = 201;
+export const MCP_TOOL_CAP = 202;
 
 async function attachCreditFromRegistry(args: Record<string, unknown>) {
   const id = [args.id, args.mouvement_id].find((value) => typeof value === "string" && value.trim());
@@ -3861,6 +3861,35 @@ export const MCP_TOOLS: ToolDef[] = [
     run: (args: ToolArgs) =>
       factureGroupee({
         client_id: typeof args.client_id === "string" ? args.client_id : undefined,
+        dossiers: Array.isArray(args.dossiers) ? args.dossiers.filter((value): value is string => typeof value === "string") : undefined,
+        facture_id: typeof args.facture_id === "string" ? args.facture_id : undefined,
+        numero: typeof args.numero === "string" ? args.numero : undefined,
+        action: typeof args.action === "string" ? args.action : undefined,
+        confirmer: args.confirmer === true,
+        accepter_lignes: args.accepter_lignes === true,
+      }),
+  },
+  {
+    name: "facture_societe",
+    write: true,
+    selfJournal: true,
+    description:
+      "Prépare une facture pro forma société pour les dossiers company_id d’une société partagée, tous membres confondus, et une seule pièce pro forma MB3M au nom de la société (raison sociale, SIRET, adresse de crm_companies). societe_id. dossiers (identifiants ou références TB-…). Sans dossiers, liste le bureau. Les crédits société sont déduits une fois, quel que soit le membre qui les porte, dans la limite du reste, dossiers les plus anciens d’abord. Tous les dossiers cochés : le reste égale l’encours société. Le PDF est déposé sur chaque dossier, masqué. confirmer true crée aussi la pièce MB3M, sans l’imprimer. action retirer, restaurer ou mb3m. Sans confirmer, aperçu, aucun appel MB3M en écriture. Aucun e-mail, aucun WhatsApp.",
+    input: {
+      societe_id: z.string().trim().max(80).describe("Identifiant de la société partagée"),
+      dossiers: z.array(z.string().trim().max(80)).max(30).optional().describe("Identifiants ou références TB-…, au moins deux"),
+      facture_id: z.string().trim().max(80).optional().describe("Facture société à mettre à jour, pousser vers MB3M, retirer ou restaurer"),
+      numero: z.string().trim().max(40).optional().describe("Numéro FG-AAAA-NNNN, pour créer la pièce MB3M sans refaire le PDF"),
+      action: z.enum(["generer", "retirer", "restaurer", "mb3m"]).optional().describe("generer par défaut. mb3m ne refait pas le PDF"),
+      confirmer: confirmOpt,
+      accepter_lignes: z
+        .boolean()
+        .optional()
+        .describe("Vrai : envoie la pièce même si des lignes CRM sont listées comme non envoyées. Un écart inexpliqué reste bloqué."),
+    },
+    run: (args: ToolArgs) =>
+      factureSociete({
+        societe_id: typeof args.societe_id === "string" ? args.societe_id : undefined,
         dossiers: Array.isArray(args.dossiers) ? args.dossiers.filter((value): value is string => typeof value === "string") : undefined,
         facture_id: typeof args.facture_id === "string" ? args.facture_id : undefined,
         numero: typeof args.numero === "string" ? args.numero : undefined,

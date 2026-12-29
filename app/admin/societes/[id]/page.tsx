@@ -5,6 +5,7 @@ import { TripPurposeBadge } from "@/components/crm/TripPurposeBadge";
 import { requireStaffPage } from "@/lib/crm/auth";
 import { formatDateFr, formatMoney } from "@/lib/crm/money";
 import { loadCompanyAccount } from "@/lib/crm/company-account";
+import { GroupedInvoicePanel } from "@/components/admin/GroupedInvoicePanel";
 import { createServiceClient } from "@/lib/supabase/admin";
 import { isUuid } from "@/lib/crm/ids";
 
@@ -30,9 +31,12 @@ export default async function AdminCompanyAccountPage({ params }: { params: Prom
         title={account.legalName}
         subtitle={account.siret ? `SIRET ${account.siret}` : "Compte société"}
       />
-      <p className="text-sm text-[var(--admin-navy)]">
-        Encours société {formatMoney(account.balance, account.currency)}
-      </p>
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <p className="text-sm text-[var(--admin-navy)]">
+          Encours société {formatMoney(account.balance, account.currency)}
+        </p>
+        <GroupedInvoicePanel companyId={account.id} />
+      </div>
       <section className="rounded-2xl border border-[#e5e3dc] bg-white p-4">
         <h2 className="font-display text-lg font-bold text-[var(--admin-navy)]">Membres</h2>
         <ul className="mt-3 space-y-2 text-sm">

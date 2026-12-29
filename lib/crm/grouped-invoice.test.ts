@@ -334,6 +334,7 @@ test("la facture groupée ne lit pas usage_name sur crm_booking_travelers", () =
     new URL("./grouped-invoice.ts", import.meta.url),
     new URL("./grouped-invoice-pdf.ts", import.meta.url),
     new URL("../../app/api/admin/clients/[id]/facture-groupee/route.ts", import.meta.url),
+    new URL("../../app/api/admin/societes/[id]/facture-societe/route.ts", import.meta.url),
     new URL("./mcp-registry.ts", import.meta.url),
   ];
   let seen = 0;
@@ -346,7 +347,7 @@ test("la facture groupée ne lit pas usage_name sur crm_booking_travelers", () =
       assert.equal(columns.includes("usage_name"), false, `${file.pathname} : ${match[1]}`);
     }
   }
-  assert.equal(seen, 2);
+  assert.equal(seen, 3);
 });
 
 test("une lecture des lignes de vente remonte le message de la base", () => {
