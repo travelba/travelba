@@ -297,7 +297,7 @@ describe("note Pliant", () => {
 });
 
 describe("lignes de facture", () => {
-  it("met les frais d’agence en Custom, LineType 4, sans marge", () => {
+  it("met la billetterie et la remise en Custom, et la commission en marge", () => {
     assert.equal(mb3mFeeCode({ label: "Frais de billeterie (2 billets)", amount: 50 }), "401");
     assert.equal(mb3mFeeCode({ label: "Commission d’agence", amount: 100, items: [{ kind: "hotel" }] }), "12");
     assert.equal(mb3mFeeCode({ label: "Commission d’agence", amount: 100, items: [{ kind: "hotel" }, { kind: "transfer" }] }), "13");
@@ -322,6 +322,15 @@ describe("lignes de facture", () => {
         0.01
       );
       const xml = linesXml("InvoiceLine", [line], agency);
+      if (code === "12" || code === "13") {
+        assert.equal(line.type, "Standard");
+        assert.equal(line.netPriceUnit, 0.01);
+        assert.equal(line.marginUnit, 24.99);
+        assert.ok(xml.includes("<MarginUnit>24.99</MarginUnit>"), xml);
+        assert.ok(xml.includes("<ActivityId>22</ActivityId>"), xml);
+        assert.equal(xml.includes("<Complementary>"), false);
+        continue;
+      }
       assert.equal(line.marginUnit, null);
       assert.equal(line.type, "Custom");
       assert.ok(xml.includes(`<Complementary>${code}</Complementary>`), xml);

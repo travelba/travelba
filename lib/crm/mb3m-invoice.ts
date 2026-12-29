@@ -271,7 +271,8 @@ type PiecePatch = {
  * facture »), et ses types Fees / Note ne conviennent pas (non supporté / ligne absente du PDF).
  * Une ligne sans coût pointé ni prix d’achat part donc avec un net plancher
  * d’un centime et la marge qui complète : la pièce imprime le bon montant, la marge varie de 0,01 €.
- * Un frais d’agence (10 %, 7,5 % ou 5 %) part en ligne Custom « Frais agence », sans marge.
+ * Une commission d’agence ou un frais d’agence est une marge entière. Elle part en Standard,
+ * activité 22, avec cette marge. Le net 0 n’est pas accepté : le plancher d’un centime reste.
  * Une dépense de dossier part en Standard, activité 22. Un vol garde son activité (2, 1001 ou 27)
  * tant que la commission de 1 € est ouverte. Sinon il part en activité 22, comme un vol forcé.
  * Le train et le maritime partent toujours en 22, tant que CommissionId n’est pas utilisé.

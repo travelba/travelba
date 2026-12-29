@@ -1623,6 +1623,13 @@ export async function generateGroupedInvoice(
     avertissementMb3m: string | null;
   }>
 > {
+  const existingId = (invoiceId || "").trim();
+  if (existingId && isUuid(existingId)) {
+    const snap = await readInvoiceSnapshot(admin, existingId);
+    if (snap.complementOf) {
+      return regenerateGroupedComplement(admin, customerId, existingId, actor, companyId);
+    }
+  }
   const preview = await previewGroupedInvoice(admin, customerId, bookingIds, new Date(), companyId);
   if (!preview.ok) return preview;
   const exceptId = (invoiceId || "").trim();
@@ -2059,7 +2066,11 @@ async function syncGroupedMb3m(input: {
         ctx.lines = wanted.map((line) => {
           const source = ctx.lines.find((row) => row.transactionId === line.transactionId);
           const amount = roundMoney(line.amount);
-          const margin = source ? Math.min(Math.max(0, Number(source.margin) || 0), amount) : 0;
+          const rawMargin = source?.margin;
+          const margin =
+            rawMargin == null || !Number.isFinite(Number(rawMargin))
+              ? amount
+              : Math.min(Math.max(0, Number(rawMargin)), amount);
           return {
             transactionId: line.transactionId,
             label: line.label,
@@ -2376,6 +2387,38 @@ export async function factureGroupee(args: {
     if (!result.ok) throw new McpWriteError(result.error);
     return { ok: true, ecrit: true, envoye: false, pro_forma: true, numero: result.data.number };
   }
+  const existingId = (args.facture_id || "").trim();
+  if (existingId && isUuid(existingId)) {
+    const snap = await readInvoiceSnapshot(admin, existingId);
+    if (snap.complementOf) {
+      if (args.confirmer !== true) {
+        const head = await readGroupedHead(admin, existingId);
+        if (!head.ok) throw new McpWriteError(head.error);
+        return {
+          apercu: true,
+          ecrit: false,
+          envoye: false,
+          pro_forma: true,
+          numero: head.data.number,
+          complement_de: snap.complementOf,
+          message: "Aperçu. confirmer true régénère ce complément, garde son numéro et remplace sa pro forma MB3M si elle n’est pas imprimée.",
+        };
+      }
+      const created = await regenerateGroupedComplement(admin, clientId, existingId, actor);
+      if (!created.ok) throw new McpWriteError(created.error);
+      return {
+        ok: true,
+        ecrit: true,
+        envoye: false,
+        pro_forma: true,
+        numero: created.data.number,
+        numero_mb3m: created.data.numeroMb3m,
+        erreur_mb3m: created.data.erreurMb3m,
+        total: created.data.document.total,
+        imprime: false,
+      };
+    }
+  }
   const tokens = (args.dossiers || []).map((value) => value.trim()).filter(Boolean);
   const ids: string[] = [];
   for (const token of tokens) {
@@ -2552,6 +2595,38 @@ export async function factureSociete(args: {
     if (!result.ok) throw new McpWriteError(result.error);
     return { ok: true, ecrit: true, envoye: false, pro_forma: true, numero: result.data.number };
   }
+  const existingId = (args.facture_id || "").trim();
+  if (existingId && isUuid(existingId)) {
+    const snap = await readInvoiceSnapshot(admin, existingId);
+    if (snap.complementOf) {
+      if (args.confirmer !== true) {
+        const head = await readGroupedHead(admin, existingId);
+        if (!head.ok) throw new McpWriteError(head.error);
+        return {
+          apercu: true,
+          ecrit: false,
+          envoye: false,
+          pro_forma: true,
+          numero: head.data.number,
+          complement_de: snap.complementOf,
+          message: "Aperçu. confirmer true régénère ce complément, garde son numéro et remplace sa pro forma MB3M si elle n’est pas imprimée.",
+        };
+      }
+      const created = await regenerateGroupedComplement(admin, owner.data.ownerId, existingId, actor, companyId);
+      if (!created.ok) throw new McpWriteError(created.error);
+      return {
+        ok: true,
+        ecrit: true,
+        envoye: false,
+        pro_forma: true,
+        numero: created.data.number,
+        numero_mb3m: created.data.numeroMb3m,
+        erreur_mb3m: created.data.erreurMb3m,
+        total: created.data.document.total,
+        imprime: false,
+      };
+    }
+  }
   const tokens = (args.dossiers || []).map((value) => value.trim()).filter(Boolean);
   const ids: string[] = [];
   for (const token of tokens) {
@@ -2679,7 +2754,12 @@ async function readInvoiceSnapshot(admin: SupabaseClient, invoiceId: string): Pr
   };
 }
 
-async function activeComplementSnapshots(admin: SupabaseClient, originNumber: string, bookingIds: string[]) {
+async function activeComplementSnapshots(
+  admin: SupabaseClient,
+  originNumber: string,
+  bookingIds: string[],
+  exceptInvoiceId?: string | null
+) {
   const links = bookingIds.length
     ? await admin.from("crm_grouped_invoice_bookings").select("grouped_invoice_id, booking_id").in("booking_id", bookingIds)
     : { data: [], error: null };
@@ -2688,7 +2768,7 @@ async function activeComplementSnapshots(admin: SupabaseClient, originNumber: st
   const invoices = await admin.from("crm_grouped_invoices").select("id, number, removed_at").in("id", invoiceIds);
   const lines: ComplementBilledLine[] = [];
   for (const row of (invoices.data || []) as { id: string; removed_at: string | null }[]) {
-    if (row.removed_at) continue;
+    if (row.removed_at || row.id === exceptInvoiceId) continue;
     const snap = await readInvoiceSnapshot(admin, row.id);
     if (snap.complementOf === originNumber) lines.push(...snap.lines);
   }
@@ -2700,7 +2780,8 @@ export async function previewGroupedComplement(
   customerId: string,
   originInvoiceId: string,
   edits?: { key?: string; libelle?: string }[] | null,
-  companyId?: string | null
+  companyId?: string | null,
+  exceptInvoiceId?: string | null
 ): Promise<
   GroupedResult<{
     document: GroupedInvoiceDocument;
@@ -2775,7 +2856,7 @@ export async function previewGroupedComplement(
       createdAt: row.created_at,
       updatedAt: row.updated_at || row.created_at,
     }));
-  const later = await activeComplementSnapshots(admin, originRow.number, bookingIds);
+  const later = await activeComplementSnapshots(admin, originRow.number, bookingIds, exceptInvoiceId);
   const billed = [...originSnap.lines, ...later];
   const deltas = applyComplementLabels(
     complementDeltaLines({
@@ -2968,6 +3049,168 @@ export async function generateGroupedComplement(
     data: {
       id,
       number,
+      fichier: `/api/files?path=${encodeURIComponent(storagePath)}`,
+      document,
+      numeroMb3m: mb3m.numero,
+      erreurMb3m: mb3m.erreur,
+      avertissementMb3m: mb3m.avertissement,
+    },
+  };
+}
+
+function overlayComplementLabels(
+  deltas: ComplementDeltaLine[],
+  snapshot: ComplementBilledLine[]
+): ComplementDeltaLine[] {
+  const kept = new Map(
+    snapshot.flatMap((line) => {
+      const id = (line.transactionId || "").trim();
+      return id && line.label ? [[id, line.label] as const] : [];
+    })
+  );
+  return deltas.map((line) => {
+    const previous = kept.get(line.transactionId);
+    if (!previous || previous === line.label) return line;
+    if (/^Dépense · /.test(previous) && /^Dépense · /.test(line.label)) return line;
+    return { ...line, label: previous };
+  });
+}
+
+/** Refait le PDF et la pro forma MB3M d’un complément. L’origine et son numéro restent. */
+export async function regenerateGroupedComplement(
+  admin: SupabaseClient,
+  customerId: string,
+  complementInvoiceId: string,
+  actor: GroupedActor,
+  companyId?: string | null
+): Promise<
+  GroupedResult<{
+    id: string;
+    number: string;
+    fichier: string;
+    document: GroupedInvoiceDocument;
+    numeroMb3m: string | null;
+    erreurMb3m: string | null;
+    avertissementMb3m: string | null;
+  }>
+> {
+  if (!isUuid(complementInvoiceId)) return fail(400, "Facture introuvable.");
+  const head = await readGroupedHead(admin, complementInvoiceId);
+  if (!head.ok) return head;
+  if (!(await groupedInvoiceVisible(admin, customerId, head.data, companyId))) return fail(404, "Facture introuvable.");
+  if (head.data.removed_at) return fail(400, "Cette pro forma est retirée.");
+  const snap = await readInvoiceSnapshot(admin, complementInvoiceId);
+  if (!snap.complementOf) return fail(400, "Cette facture n’est pas un complément.");
+  const origin = await admin.from("crm_grouped_invoices").select("id").eq("number", snap.complementOf).maybeSingle();
+  const originId = ((origin.data as { id?: string } | null)?.id || "").trim();
+  if (!originId) return fail(400, "La facture d’origine est introuvable.");
+  const preview = await previewGroupedComplement(admin, customerId, originId, null, companyId, complementInvoiceId);
+  if (!preview.ok) return preview;
+  const deltas = overlayComplementLabels(preview.data.deltas, snap.lines);
+  const sections = complementSections(
+    deltas,
+    new Map(
+      preview.data.sections.map((section) => [
+        section.bookingId,
+        {
+          destination: section.destination,
+          dates: section.dates,
+          travelers: section.travelers,
+          commission: section.commission,
+        },
+      ])
+    )
+  );
+  const now = new Date();
+  const document = groupedInvoiceDocument({
+    number: head.data.number,
+    billTo: preview.data.document.billTo,
+    payerLabel: preview.data.document.payerLabel,
+    sections,
+    now,
+    dueDays: preview.data.dueDays,
+    wire: preview.data.wire,
+    outsideEu: preview.data.outsideEu,
+    walletCredits: [],
+    schedulePayments: [],
+    complementOf: complementReferenceNote(preview.data.originNumber),
+  });
+  const pdf = await renderGroupedInvoicePdf(document);
+  const bytes = Buffer.from(pdf);
+  const storagePath = head.data.storage_path || `customers/${customerId}/factures-groupees/${complementInvoiceId}.pdf`;
+  try {
+    await uploadCrmFile(storagePath, bytes, "application/pdf", { upsert: true });
+  } catch {
+    return fail(400, "Le PDF n’a pas été enregistré.");
+  }
+  const guarded = await guardGroupedMb3m(admin, complementInvoiceId);
+  if (!guarded.ok) return guarded;
+  const updated = await writeGroupedPayload(admin, "update", complementInvoiceId, {
+    customer_id: head.data.customer_id,
+    payer_kind: preview.data.payerKind,
+    billing_company_id: preview.data.companyId,
+    company_id: preview.data.sharedCompanyId,
+    number: head.data.number,
+    storage_path: storagePath,
+    content_sha256: sha256(bytes),
+    total_amount: document.total,
+    paid_amount: 0,
+    balance_amount: document.balance,
+    currency: "EUR",
+    removed_at: null,
+    updated_at: now.toISOString(),
+  });
+  if (updated.error) return fail(400, asError(updated.error, "La facture complémentaire n’a pas été mise à jour."));
+  const syncedDocs = await syncDocuments(admin, complementInvoiceId, preview.data.bookingIds, document.filename, storagePath);
+  if (!syncedDocs.ok) return fail(400, syncedDocs.error);
+  await writeInvoiceSnapshot(admin, complementInvoiceId, {
+    complementOf: preview.data.originNumber,
+    lines: snapshotFromDocument(document, deltas),
+  });
+  let mb3m: Mb3mSync;
+  try {
+    mb3m = await syncGroupedMb3m({
+      customerId,
+      invoiceId: complementInvoiceId,
+      number: head.data.number,
+      bookingIds: preview.data.bookingIds,
+      previous: {
+        ...guarded.data,
+        customerUid: guarded.data.customerUid || (await originMb3mCustomerUid(admin, preview.data.originNumber)),
+      },
+      complement: true,
+      complementLines: deltas.map((line) => ({
+        bookingId: line.bookingId,
+        transactionId: line.transactionId,
+        label: line.label,
+        amount: line.amount,
+      })),
+    });
+  } catch (error) {
+    if (!(error instanceof Mb3mSendBlocked)) throw error;
+    mb3m = {
+      numero: guarded.data.pieceNumber,
+      erreur: error.message,
+      avertissement: null,
+      enregistre: false,
+      remplacee: false,
+      lignes: [],
+    };
+  }
+  await recordAgencyJournal({
+    staffId: actor.staffId,
+    action: "update",
+    entityType: companyId ? "finance" : "client",
+    entityId: companyId || customerId,
+    summary: `Facture complémentaire ${head.data.number} régénérée par ${actor.name}. L’origine ${preview.data.originNumber} reste.`.slice(0, 500),
+    path: companyId ? `/admin/societes/${companyId}` : `/admin/clients/${customerId}`,
+    diff: { numero: head.data.number, origine: preview.data.originNumber, envoye: false, imprime: false },
+  });
+  return {
+    ok: true,
+    data: {
+      id: complementInvoiceId,
+      number: head.data.number,
       fichier: `/api/files?path=${encodeURIComponent(storagePath)}`,
       document,
       numeroMb3m: mb3m.numero,
