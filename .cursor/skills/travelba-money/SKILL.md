@@ -122,7 +122,7 @@ Bouton **Facture société** sur `/admin/societes/[id]`. Même panneau que la fa
 
 ## Facture complémentaire
 
-Depuis une facture groupée ou une facture société déjà active, **Facture complémentaire** ne reprend que les lignes ajoutées ou augmentées. Les intitulés se corrigent dans l’aperçu. Les paiements déjà imputés ne sont pas redéduits. Nouveau numéro FG, mention « Complément de FG-… », nouvelle pro forma MB3M, l’origine reste active. PDF masqué, rien n’est envoyé. MCP `facture_groupee` action `complement`.
+Depuis une facture groupée ou une facture société déjà active, **Facture complémentaire** ne reprend que les lignes ajoutées ou augmentées. Les intitulés se corrigent dans l’aperçu. Les paiements déjà imputés ne sont pas redéduits. Nouveau numéro FG, mention « Complément de FG-… », nouvelle pro forma MB3M, l’origine reste active. La pièce MB3M du complément, et l’action `mb3m` sur ce complément, reprennent le client MB3M (`mb3m_customer_uid`) de la facture d’origine. Si une société partagée a plusieurs clients MB3M, la facture prend celui de la fiche de facturation du payeur. PDF masqué, rien n’est envoyé. MCP `facture_groupee` action `complement`.
 
 ## Facture groupée
 

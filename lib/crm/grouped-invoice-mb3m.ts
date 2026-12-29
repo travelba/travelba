@@ -194,8 +194,11 @@ export type GroupedMb3mStored = {
 
 export type GroupedMb3mDeps = {
   linkedCompany?: (input: { customerId: string; companyId: string }) => Promise<{ uid: string; partnerId?: string | null } | null>;
-  /** Un seul client MB3M pour la société partagée, déjà lié ou non. */
-  linkedSharedCompany?: (input: { companyId: string }) => Promise<{ uid: string; partnerId?: string | null } | null>;
+  /** Client MB3M de la société partagée. `billingCompanyId` départage plusieurs fiches. */
+  linkedSharedCompany?: (input: {
+    companyId: string;
+    billingCompanyId?: string | null;
+  }) => Promise<{ uid: string; partnerId?: string | null } | null>;
   findCompanies?: (query: { name: string; email?: string | null }) => Promise<Mb3mCustomerHit[]>;
   rememberCompany?: (input: {
     customerId: string;
@@ -511,7 +514,10 @@ async function resolveCustomer(
   const address = company?.address || null;
   if (ctx.payerKind === "company" && company && address) {
     if (company.sharedCompanyId && deps.linkedSharedCompany) {
-      const known = await deps.linkedSharedCompany({ companyId: company.sharedCompanyId });
+      const known = await deps.linkedSharedCompany({
+        companyId: company.sharedCompanyId,
+        billingCompanyId: company.anchorBillingCompanyId || company.id,
+      });
       if (known?.uid) {
         if (deps.rememberSharedCompany) {
           await deps.rememberSharedCompany({
@@ -844,7 +850,7 @@ async function settleKnownPiece(
 export function groupedMb3mDeps(admin: SupabaseClient): GroupedMb3mDeps {
   return {
     linkedCompany: ({ customerId, companyId }) => readMb3mParty(admin, customerId, companyId),
-    linkedSharedCompany: ({ companyId }) => readSharedMb3mParty(admin, companyId),
+    linkedSharedCompany: ({ companyId, billingCompanyId }) => readSharedMb3mParty(admin, companyId, billingCompanyId),
     findCompanies: (query) => mb3mCollectCompanies(query),
     rememberCompany: ({ customerId, companyId, uid, partnerId }) =>
       writeMb3mParty(admin, customerId, companyId, uid, partnerId),
