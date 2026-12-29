@@ -230,6 +230,12 @@ export function mergeSharedCompanyLedger(input: {
       personal: personalWallet.remaining,
     },
     movements: [...input.companyView.movements, ...input.personalView.movements],
+    statementBookings: [
+      ...(input.companyView.statementBookings || []),
+      ...(input.personalView.statementBookings || []).filter(
+        (booking) => !(input.companyView.statementBookings || []).some((row) => row.id === booking.id)
+      ),
+    ],
     shared,
   };
 }

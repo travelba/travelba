@@ -5,6 +5,8 @@ import { TripPurposeBadge } from "@/components/crm/TripPurposeBadge";
 import { requireStaffPage } from "@/lib/crm/auth";
 import { formatDateFr, formatMoney } from "@/lib/crm/money";
 import { loadCompanyAccount } from "@/lib/crm/company-account";
+import { loadCompanyStatement } from "@/lib/crm/company-statement";
+import { CompanyStatement } from "@/components/admin/CompanyStatement";
 import { GroupedInvoicePanel } from "@/components/admin/GroupedInvoicePanel";
 import { createServiceClient } from "@/lib/supabase/admin";
 import { isUuid } from "@/lib/crm/ids";
@@ -19,10 +21,14 @@ export default async function AdminCompanyAccountPage({ params }: { params: Prom
   const { id } = await params;
   if (!isUuid(id)) notFound();
   let account: Awaited<ReturnType<typeof loadCompanyAccount>> = null;
+  let statement: Awaited<ReturnType<typeof loadCompanyStatement>> = null;
   try {
-    account = await loadCompanyAccount(createServiceClient(), id);
+    const admin = createServiceClient();
+    account = await loadCompanyAccount(admin, id);
+    statement = account ? await loadCompanyStatement(admin, id) : null;
   } catch {
     account = null;
+    statement = null;
   }
   if (!account) notFound();
   return (
@@ -68,6 +74,7 @@ export default async function AdminCompanyAccountPage({ params }: { params: Prom
           {!account.family.length ? <li className="text-muted">Aucun compte familial lié.</li> : null}
         </ul>
       </section>
+      {statement ? <CompanyStatement statement={statement} /> : null}
       {account.groups.map((group) => (
         <section key={group.key} className="rounded-2xl border border-[#e5e3dc] bg-white p-4">
           <h2 className="font-display text-lg font-bold text-[var(--admin-navy)]">{group.label}</h2>

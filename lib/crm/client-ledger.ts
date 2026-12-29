@@ -50,6 +50,7 @@ import {
 } from "@/lib/crm/ledger-travelers";
 import { fundingPockets, payingCompanyLabels, type FundingCompany, type FundingPocket } from "@/lib/crm/funding-wallet";
 import { tripPurposeLabel } from "@/lib/crm/trip-purpose";
+import { statementBookingsFrom } from "@/lib/crm/statement-groups";
 import { owedByPayer, payerSettlement } from "@/lib/crm/payer";
 import {
   coverOwed,
@@ -99,6 +100,7 @@ export type ClientLedgerBooking = {
   agency_commission?: boolean | null;
   fee_mode?: string | null;
   client_settles_stay?: boolean | null;
+  archived_at?: string | null;
 };
 
 export type ClientLedgerWallet = {
@@ -147,6 +149,8 @@ export type ClientLedgerView = {
    * section société, puis section particulier. Absent pour un membre ou un conjoint.
    */
   shared?: SharedLedgerSplit | null;
+  /** Métadonnées des dossiers du relevé, pour regrouper les lignes. */
+  statementBookings?: import("@/lib/crm/statement-groups").StatementBookingMeta[];
 };
 
 function walletView(
@@ -445,6 +449,7 @@ export function shapeClientLedger(input: {
       : null,
     sepaHolds,
     sepaFailures,
+    statementBookings: statementBookingsFrom(input.bookings, input.parties?.travelers || []),
   };
 }
 
@@ -523,7 +528,7 @@ async function loadLedgerParties(reader: SupabaseClient, bookingIds: string[]) {
 }
 
 const SPEND_BOOKING_SELECT =
-  "id, title, destination, reference, start_date, end_date, visible_to_client, payer_kind, trip_purpose, customer_id, billing_company_id, status, total_amount, agency_commission, fee_mode, client_settles_stay";
+  "id, title, destination, reference, start_date, end_date, visible_to_client, payer_kind, trip_purpose, customer_id, billing_company_id, status, total_amount, agency_commission, fee_mode, client_settles_stay, archived_at";
 const SPEND_BOOKING_SELECT_LEGACY =
   "id, title, destination, reference, start_date, end_date, visible_to_client, payer_kind, customer_id, billing_company_id, status, total_amount, agency_commission, fee_mode, client_settles_stay";
 
@@ -775,7 +780,7 @@ async function loadSharedCompanyOverlay(
       admin
         .from("crm_bookings")
         .select(
-          "id, title, destination, reference, start_date, end_date, visible_to_client, payer_kind, customer_id, billing_company_id, company_id, status, total_amount, agency_commission, fee_mode, client_settles_stay"
+          "id, title, destination, reference, start_date, end_date, visible_to_client, payer_kind, trip_purpose, customer_id, billing_company_id, company_id, status, total_amount, agency_commission, fee_mode, client_settles_stay, archived_at"
         )
         .in("customer_id", memberIds),
     ]);

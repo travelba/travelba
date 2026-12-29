@@ -1,6 +1,7 @@
 import type { ReactNode } from "react";
 import Link from "next/link";
 import { LedgerMovements } from "@/components/account/LedgerMovements";
+import { StatementDossiers } from "@/components/account/StatementDossiers";
 import { SepaEcheancier } from "@/components/account/SepaEcheancier";
 import { SepaInFlight } from "@/components/account/SepaInFlight";
 import { SpendingBookings } from "@/components/account/SpendingBookings";
@@ -297,7 +298,13 @@ export function ClientTransactionsPanel({
             <h2 className="font-display text-xl font-semibold text-[var(--admin-navy)]">{shared.company.heading}</h2>
           </div>
           {shared.company.movements.length ? (
-            <LedgerMovements rows={shared.company.movements} />
+            <StatementDossiers
+              movements={shared.company.movements}
+              bookings={view.statementBookings}
+              currency={shared.company.wallet.currency}
+              emptyTitle="Aucun mouvement société"
+              emptyDescription="Les dépenses et règlements de la société apparaîtront ici."
+            />
           ) : (
             <EmptyState title="Aucun mouvement société" description="Les dépenses et règlements de la société apparaîtront ici." />
           )}
@@ -306,7 +313,13 @@ export function ClientTransactionsPanel({
             <h2 className="font-display text-xl font-semibold text-[var(--admin-navy)]">{shared.personal.heading}</h2>
           </div>
           {shared.personal.movements.length ? (
-            <LedgerMovements rows={shared.personal.movements} />
+            <StatementDossiers
+              movements={shared.personal.movements}
+              bookings={view.statementBookings}
+              currency={shared.personal.wallet.currency}
+              emptyTitle="Aucun mouvement particulier"
+              emptyDescription="Les dépenses personnelles de cette fiche apparaîtront ici."
+            />
           ) : (
             <EmptyState title="Aucun mouvement particulier" description="Les dépenses personnelles de cette fiche apparaîtront ici." />
           )}
@@ -349,7 +362,17 @@ export function ClientTransactionsPanel({
           </div>
 
           {movements.length ? (
-            <LedgerMovements rows={movements} />
+            <StatementDossiers
+              movements={movements}
+              bookings={view.statementBookings}
+              currency={currency}
+              emptyTitle={member ? "Aucun frais de voyage" : "Aucun mouvement"}
+              emptyDescription={
+                member
+                  ? "Les débits de vos dossiers confirmés apparaîtront ici."
+                  : "Les dépenses des séjours et les virements reçus apparaîtront ici."
+              }
+            />
           ) : (
             <EmptyState
               title={member ? "Aucun frais de voyage" : "Aucun mouvement"}
