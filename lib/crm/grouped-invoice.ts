@@ -109,6 +109,8 @@ export type GroupedInvoiceDocument = {
   walletPayments: GroupedPayment[];
   /** Échéancier SEPA : encaissé, en cours et à venir. Déduit en entier, avant le portefeuille. */
   schedulePayments: GroupedPayment[];
+  /** Présent sur une facture complémentaire : « Complément de FG-… ». */
+  complementOf: string | null;
   filename: string;
   /** Tout le texte imprimé, pour refuser IATA, APST et le nom du logiciel. */
   clientText: string;
@@ -326,6 +328,7 @@ export function groupedInvoiceDocument(input: {
   walletCredits?: GroupedWalletCredit[];
   /** Tranches du plan SEPA, déjà libellées. Elles passent avant les autres crédits. */
   schedulePayments?: { label: string; amount: number }[];
+  complementOf?: string | null;
 }): GroupedInvoiceDocument {
   const now = input.now || new Date();
   const issuedOn = parisIsoDate(now);
@@ -422,6 +425,7 @@ export function groupedInvoiceDocument(input: {
     paymentMissing: !iban,
     walletPayments,
     schedulePayments,
+    complementOf: (input.complementOf || "").trim() || null,
     filename: number ? `Facture-pro-forma-${number}.pdf` : "Facture-pro-forma-groupee.pdf",
     clientText: "",
   };
@@ -447,10 +451,12 @@ export function groupedClientText(doc: Pick<
   | "paymentLines"
   | "walletPayments"
   | "schedulePayments"
+  | "complementOf"
 >) {
   const parts = [
     doc.kicker,
     doc.numberLabel,
+    doc.complementOf || "",
     doc.payerLabel,
     ...doc.billTo,
     ...doc.issuer,

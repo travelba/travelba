@@ -274,6 +274,7 @@ export async function renderGroupedInvoicePdf(
     ["Échéance", model.dueLabel],
     ["Payeur", model.payerLabel],
     ["Dossiers", String(model.sections.length)],
+    ["Référence", model.complementOf || ""],
   ];
   for (const [label, value] of meta) {
     if (!value) continue;
