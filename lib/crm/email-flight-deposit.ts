@@ -1,4 +1,4 @@
-import { findFlightCard, findFlightPnrConflict, flightNumbersAlign, flightPnrsConflict, statedTicketCount, type MatchableItem } from "@/lib/crm/item-match";
+import { findFlightCard, findFlightPnrConflict, flightNumbersAlign, flightPnrsConflict, type MatchableItem } from "@/lib/crm/item-match";
 import {
   mergeBookingSuggestions,
   suggestBookingByReference,
@@ -11,7 +11,7 @@ import {
 import type { BookingExtract } from "@/lib/crm/ingest-types";
 import { isPlaceholderReference } from "@/lib/crm/ingest-samples";
 import { isPlaceholderTraveler } from "@/lib/crm/person-match";
-import { countRealTickets, guardAutoFlightTravelers, passengerIsTariffNoise, ticketNumberDigits } from "@/lib/crm/ticket-party";
+import { guardAutoFlightTravelers, passengerIsTariffNoise, ticketNumberDigits } from "@/lib/crm/ticket-party";
 
 export { guardAutoFlightTravelers };
 
@@ -285,19 +285,6 @@ export function planFlightDeposit(extract: FlightExtract | null | undefined): { 
   return { cartes };
 }
 
-function countedTickets(item: MatchableItem, fallback: number) {
-  const real = countRealTickets(item.details?.passengers, item.details?.ticket_numbers);
-  if (real != null) return real;
-  const stated = statedTicketCount(item);
-  if (stated != null) return stated;
-  const passengers = item.details?.passengers;
-  if (Array.isArray(passengers)) {
-    const named = passengers.filter((person) => person && typeof person === "object").length;
-    if (named > 0) return named;
-  }
-  return fallback;
-}
-
 function seenEmailIds(item: MatchableItem) {
   const raw = item.details?.ticket_email_ids;
   if (!Array.isArray(raw)) return [];
@@ -334,13 +321,6 @@ export function sumFlightTicketCounts<T extends FlightExtract>(
     const hit = findFlightCard(existing, item) || findFlightPnrConflict(existing, item);
     const pnrConflict = Boolean(hit && flightPnrsConflict(hit, item));
     const already = Boolean(hit && seenEmailIds(hit).includes(emailId));
-    const extras = already
-      ? []
-      : folded.flatMap((extra) => extra.items || []).filter((other) => flightSameSegment(item, other));
-    const previous = hit ? countedTickets(hit, 0) : 0;
-    const incoming = already
-      ? 0
-      : countedTickets(item, 1) + extras.reduce((sum, other) => sum + countedTickets(other, 1), 0);
     const ids = new Set([...(hit ? seenEmailIds(hit) : []), emailId]);
     const currentPeople = namedPeople(hit?.details?.passengers);
     const incomingPeople = already || pnrConflict
@@ -368,10 +348,10 @@ export function sumFlightTicketCounts<T extends FlightExtract>(
     else details.document_amount = cost;
     if (refund == null) delete details.refund_amount;
     else details.refund_amount = refund;
-    const realTickets = countRealTickets(passengers);
-    details.ticket_count = pnrConflict
-      ? realTickets ?? currentPeople.length
-      : realTickets ?? (revision.revised ? passengers.length : previous + incoming);
+    delete details.ticket_count;
+    if (hit?.details && hit.details.ticket_count != null && hit.details.ticket_count !== "") {
+      details.ticket_count = hit.details.ticket_count;
+    }
     details.ticket_email_ids = [...ids];
     if (hit) delete details.email_ingest_id;
     if (passengers.length || revision.revised) details.passengers = passengers;

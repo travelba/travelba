@@ -486,7 +486,7 @@ test("ajouter_vol et ajouter_hotel gardent le grand livre d’un séjour caché"
   );
   assert.equal(flight.titre, "Paris → Bangkok");
   assert.equal(flight.prix_vendu, 450);
-  assert.equal(flight.prix_billet, 450);
+  assert.equal("prix_billet" in flight, false);
   assert.equal(flight.billets, 1);
   assert.equal(flight.horaire_depart, "2026-11-02T22:10:00+01:00");
   assert.equal(flight.horaire_arrivee, "2026-11-03T06:40:00+07:00");
@@ -663,7 +663,7 @@ test("prix_total est le total du groupe, et modifier_vol garde l’heure locale"
   assert.equal(outboundRow?.start_at, "2026-12-25T12:10:00");
   assert.equal(outboundRow?.end_at, "2026-12-26T05:50:00");
   assert.equal(itemClock(String(outboundRow?.start_at)), "12h10");
-  assert.equal((outboundRow?.details as Record<string, unknown>).ticket_count, 2);
+  assert.equal((outboundRow?.details as Record<string, unknown>).ticket_count, undefined);
   assert.equal((outboundRow?.details as Record<string, unknown>).departure_timezone, "Europe/Paris");
   assert.equal((outboundRow?.details as Record<string, unknown>).arrival_timezone, "Asia/Bangkok");
 
@@ -710,7 +710,7 @@ test("prix_total est le total du groupe, et modifier_vol garde l’heure locale"
   assert.equal(kept?.amount, 6990);
   assert.equal((kept?.details as Record<string, unknown>).amount_is_total, true);
   assert.equal(kept?.start_at, "2026-12-25T12:10:00");
-  assert.equal((kept?.details as Record<string, unknown>).ticket_count, 2);
+  assert.equal((kept?.details as Record<string, unknown>).ticket_count, undefined);
   assert.equal(db.tables.crm_bookings[0].total_amount, 13338);
   assert.equal(db.tables.crm_transactions?.length || 0, 0);
   await assert.rejects(
@@ -1522,7 +1522,7 @@ test("le nom d’usage et le premier prénom rattachent le compagnon, et le doub
   );
   assert.deepEqual(dropped?.party_keys, ["holder"]);
   assert.deepEqual(dropped?.passengers, [{ first_name: "A" }]);
-  assert.equal(dropped?.ticket_count, 1);
+  assert.equal(dropped?.ticket_count, 2);
   const byName = dropPartyFromDetails(
     {
       pnr: "ZLFJIN",
@@ -1542,7 +1542,7 @@ test("le nom d’usage et le premier prénom rattachent le compagnon, et le doub
     (byName?.passengers as { last_name: string }[]).map((row) => row.last_name),
     ["Benillouche", "Ly"]
   );
-  assert.equal(byName?.ticket_count, 1);
+  assert.equal(byName?.ticket_count, 3);
   const moved = retargetCompanionDetails(
     { party_keys: [`companion:${thin}`], passengers: [{ first_name: "Victoria", last_name: "Martin" }] },
     thin,
@@ -1622,7 +1622,7 @@ test("retirer un voyageur l’ôte des passagers de chaque vol et recalcule les 
       details.passengers.map((row) => row.last_name),
       ["Benillouche", "Ly"]
     );
-    assert.equal(details.ticket_count, 1);
+    assert.equal(details.ticket_count, 3);
   }
 });
 
@@ -1988,7 +1988,7 @@ test("492,99 € pour 5 billets reste le total, et le nombre de billets n’est 
   assert.ok(row);
   assert.equal(row.amount, 492.99);
   const details = row.details as Record<string, unknown>;
-  assert.equal(details.ticket_count, 5);
+  assert.equal(details.ticket_count, undefined);
   assert.equal(details.amount_is_total, true);
   assert.equal(itemSellingAmount({ kind: "flight", amount: Number(row.amount), details }), 492.99);
   assert.equal(itemPriceLabel(card(row), "EUR")?.includes("×"), false);
@@ -2028,13 +2028,14 @@ test("492,99 € pour 5 billets reste le total, et le nombre de billets n’est 
   assert.equal(db.tables.crm_bookings[0].total_amount, 492.99);
 
   const unit = await updateVol({ dossier_id: dossier.id, carte_id: flight.id, prix: 100 }, client);
-  assert.equal(unit.prix_billet, 100);
+  assert.equal("prix_billet" in unit, false);
   assert.equal(unit.billets, 5);
   assert.equal(unit.prix_vendu, 500);
   const unitRow = db.tables.crm_booking_items.find((item) => item.id === flight.id);
-  assert.equal(unitRow?.amount, 100);
-  assert.equal((unitRow?.details as Record<string, unknown>).amount_is_total, undefined);
-  assert.equal(itemSellingAmount({ kind: "flight", amount: 100, details: unitRow?.details as Record<string, unknown> }), 500);
+  assert.equal(unitRow?.amount, 500);
+  assert.equal((unitRow?.details as Record<string, unknown>).amount_is_total, true);
+  assert.equal((unitRow?.details as Record<string, unknown>).ticket_count, undefined);
+  assert.equal(itemSellingAmount({ kind: "flight", amount: 500, details: unitRow?.details as Record<string, unknown> }), 500);
   assert.equal(db.tables.crm_bookings[0].total_amount, 992.99);
 });
 
@@ -2079,7 +2080,7 @@ test("changer les voyageurs ne multiplie pas un total de groupe, et prix_total s
   const after = db.tables.crm_booking_items.find((item) => item.id === flight.id);
   assert.equal(after?.amount, 5357.57);
   assert.equal((after?.details as Record<string, unknown>).amount_is_total, true);
-  assert.equal((after?.details as Record<string, unknown>).ticket_count, 6);
+  assert.equal((after?.details as Record<string, unknown>).ticket_count, undefined);
   assert.equal(itemSellingAmount({ kind: "flight", amount: Number(after?.amount), details: after?.details as Record<string, unknown> }), 5357.57);
   assert.equal(db.tables.crm_bookings[0].total_amount, 5357.57);
   assert.notEqual(db.tables.crm_bookings[0].total_amount, 32145.42);

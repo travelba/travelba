@@ -409,7 +409,7 @@ describe("reçu compagnie, une passagère et des références AF/PNR", () => {
     assert.equal(parsed.travelers[0]?.last_name, "Benillouche");
     const flight = parsed.items.find((item) => item.kind === "flight");
     const details = flight?.details as { passengers?: { first_name: string; last_name: string }[]; ticket_count?: number };
-    assert.equal(details?.ticket_count, 1);
+    assert.equal(details?.ticket_count, undefined);
     assert.deepEqual(
       (details?.passengers || []).map((row) => `${row.first_name} ${row.last_name}`),
       ["Zoe Benillouche"]
@@ -1058,7 +1058,7 @@ describe("mergeExtractItems", () => {
       }))
     );
     assert.equal(merged.length, 1);
-    assert.equal((merged[0]?.details as { ticket_count?: number } | undefined)?.ticket_count, 5);
+    assert.equal((merged[0]?.details as { ticket_count?: number } | undefined)?.ticket_count, undefined);
   });
 });
 
