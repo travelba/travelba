@@ -315,6 +315,75 @@ describe("pièce MB3M de la facture groupée", () => {
     assert.equal(body.includes("APST"), false);
   });
 
+  it("un complément Nilos reprend le client MB3M de FG-2026-0009", async () => {
+    arm();
+    const originUid = "b3fcd713-d0fa-4eb3-8897-49c05e1c36ae";
+    const contexts = nilosContexts().map((ctx) => ({
+      ...ctx,
+      company: {
+        ...ctx.company!,
+        sharedCompanyId: "43a19fc1-36ba-4814-87d1-38f507192514",
+        anchorBillingCompanyId: "ee270a86-c679-47c6-bb37-33f8e65fd45a",
+      },
+    }));
+    const pushed = await emitGroupedMb3mPiece(
+      {
+        customerId: CUSTOMER,
+        invoiceId: INVOICE,
+        number: "FG-2026-0016",
+        contexts,
+        previous: { pieceNumber: null, folderId: null, customerUid: originUid },
+        complement: true,
+      },
+      fakeDeps({
+        linkedSharedCompany: async () => {
+          throw new Mb3mError("Plusieurs clients MB3M sont liés à cette société. La facture n’en choisit pas un.", -1);
+        },
+        saveCompany: async () => {
+          throw new Error("nouveau client");
+        },
+        addInvoice: async (input) => {
+          assert.equal(input.customerUid, originUid);
+          assert.equal(input.refCommand, "FG-2026-0016");
+          return { number: "2241", uid: "piece-complement" };
+        },
+        recordPayments: async () => {
+          throw new Error("règlement du complément");
+        },
+      })
+    );
+    assert.equal(pushed.customerUid, originUid);
+    assert.equal(pushed.number, "2241");
+
+    const asked: { companyId: string; billingCompanyId?: string | null }[] = [];
+    const byFiche = await emitGroupedMb3mPiece(
+      {
+        customerId: CUSTOMER,
+        invoiceId: INVOICE,
+        number: "FG-2026-0016",
+        contexts,
+        previous: { pieceNumber: null, folderId: null, customerUid: null },
+        complement: true,
+      },
+      fakeDeps({
+        linkedSharedCompany: async (input) => {
+          asked.push(input);
+          return { uid: originUid };
+        },
+        saveCompany: async () => {
+          throw new Error("nouveau client");
+        },
+        addInvoice: async (input) => {
+          assert.equal(input.customerUid, originUid);
+          return { number: "2242", uid: "piece-fiche" };
+        },
+      })
+    );
+    assert.equal(byFiche.customerUid, originUid);
+    assert.equal(asked[0]?.companyId, "43a19fc1-36ba-4814-87d1-38f507192514");
+    assert.equal(asked[0]?.billingCompanyId, "ee270a86-c679-47c6-bb37-33f8e65fd45a");
+  });
+
   it("cherche puis crée la société quand aucun lien n’existe", async () => {
     arm();
     const calls: string[] = [];

@@ -1964,6 +1964,40 @@ async function guardGroupedMb3m(admin: SupabaseClient, invoiceId: string): Promi
   return { ok: true, data: { pieceNumber: number, folderId: stored.folderId, customerUid: stored.customerUid } };
 }
 
+async function groupedInvoiceBillingCompanyId(admin: SupabaseClient, invoiceId: string) {
+  const row = await admin.from("crm_grouped_invoices").select("billing_company_id").eq("id", invoiceId).maybeSingle();
+  if (row.error) return null;
+  return ((row.data as { billing_company_id?: string | null } | null)?.billing_company_id || "").trim() || null;
+}
+
+async function originMb3mCustomerUid(admin: SupabaseClient, originNumber: string) {
+  const number = originNumber.trim();
+  if (!number) return null;
+  const origin = await admin.from("crm_grouped_invoices").select("id").eq("number", number).maybeSingle();
+  const id = ((origin.data as { id?: string } | null)?.id || "").trim();
+  if (!id) return null;
+  try {
+    const stored = await readGroupedMb3m(admin, id);
+    return stored.customerUid;
+  } catch {
+    return null;
+  }
+}
+
+async function complementMb3mRetry(admin: SupabaseClient, invoiceId: string) {
+  const snap = await readInvoiceSnapshot(admin, invoiceId);
+  if (!snap.complementOf) return null;
+  const lines = snap.lines.flatMap((line) => {
+    const transactionId = (line.transactionId || "").trim();
+    if (!line.bookingId || !transactionId) return [];
+    return [{ bookingId: line.bookingId, transactionId, label: line.label, amount: line.amount }];
+  });
+  return {
+    originCustomerUid: await originMb3mCustomerUid(admin, snap.complementOf),
+    lines,
+  };
+}
+
 async function syncGroupedMb3m(input: {
   customerId: string;
   invoiceId: string;
@@ -1993,13 +2027,25 @@ async function syncGroupedMb3m(input: {
     const shared = opened.find(
       (row) => rows.length > 0 && rows.every((booking) => sharedPayerId(booking, row.scope) === row.profile.id)
     );
+    const billingCompanyId =
+      (await groupedInvoiceBillingCompanyId(service, input.invoiceId)) || shared?.anchorBillingCompanyId || null;
+    const previous = {
+      ...input.previous,
+      customerUid: (input.previous.customerUid || "").trim() || null,
+    };
+    if (!previous.customerUid && input.complement) {
+      const snap = await readInvoiceSnapshot(service, input.invoiceId);
+      if (snap.complementOf) previous.customerUid = await originMb3mCustomerUid(service, snap.complementOf);
+    }
     if (shared) {
-      const known = await readSharedMb3mParty(service, shared.profile.id);
+      const known = previous.customerUid
+        ? { uid: previous.customerUid, partnerId: null as string | null }
+        : await readSharedMb3mParty(service, shared.profile.id, billingCompanyId);
       if (known?.uid) {
         await writeSharedMb3mParty(service, {
           customerId: input.customerId,
           sharedCompanyId: shared.profile.id,
-          billingCompanyId: shared.anchorBillingCompanyId,
+          billingCompanyId: billingCompanyId || shared.anchorBillingCompanyId,
           uid: known.uid,
           partnerId: known.partnerId,
         });
@@ -2044,7 +2090,7 @@ async function syncGroupedMb3m(input: {
           email: shared.profile.email || null,
           siret: shared.profile.siret || null,
           address,
-          anchorBillingCompanyId: shared.anchorBillingCompanyId,
+          anchorBillingCompanyId: billingCompanyId || shared.anchorBillingCompanyId,
         });
       }
     }
@@ -2054,7 +2100,7 @@ async function syncGroupedMb3m(input: {
         invoiceId: input.invoiceId,
         number: input.number,
         contexts,
-        previous: input.previous,
+        previous,
         acceptDropped: input.acceptDropped === true,
         complement: input.complement === true,
       },
@@ -2118,11 +2164,11 @@ async function syncGroupedMb3m(input: {
   }
 }
 
-async function orderedBookingIds(admin: SupabaseClient, invoiceId: string) {
+async function orderedBookingIds(admin: SupabaseClient, invoiceId: string, minimum = 2) {
   const links = await admin.from("crm_grouped_invoice_bookings").select("booking_id").eq("grouped_invoice_id", invoiceId);
   if (links.error) return fail(400, asError(links.error, "Les dossiers de la facture ne sont pas lisibles."));
   const ids = ((links.data || []) as { booking_id: string }[]).map((row) => row.booking_id);
-  if (ids.length < 2) return fail(400, "Cette facture ne réunit pas deux dossiers.");
+  if (ids.length < minimum) return fail(400, "Cette facture ne réunit pas deux dossiers.");
   const bookings = await admin.from("crm_bookings").select("id, reference, start_date").in("id", ids);
   if (bookings.error) return fail(400, "Les dossiers de la facture ne sont pas lisibles.");
   const rows = (bookings.data || []) as { id: string; reference: string | null; start_date: string | null }[];
@@ -2143,7 +2189,8 @@ export async function pushGroupedInvoiceToMb3m(
   const row = existing.data;
   if (!(await groupedInvoiceVisible(admin, customerId, row, options?.companyId))) return fail(404, "Facture introuvable.");
   if (row.removed_at) return fail(400, "Cette pro forma est retirée.");
-  const bookings = await orderedBookingIds(admin, invoiceId);
+  const retry = await complementMb3mRetry(admin, invoiceId);
+  const bookings = await orderedBookingIds(admin, invoiceId, retry ? 1 : 2);
   if (!bookings.ok) return bookings;
   const guarded = await guardGroupedMb3m(admin, invoiceId);
   if (!guarded.ok) return guarded;
@@ -2152,8 +2199,13 @@ export async function pushGroupedInvoiceToMb3m(
     invoiceId,
     number: row.number,
     bookingIds: bookings.data,
-    previous: guarded.data,
+    previous: {
+      ...guarded.data,
+      customerUid: guarded.data.customerUid || retry?.originCustomerUid || null,
+    },
     acceptDropped: options?.acceptDropped === true,
+    complement: Boolean(retry),
+    complementLines: retry?.lines,
   });
   const created = Boolean(synced.numero) && synced.numero !== guarded.data.pieceNumber;
   if (synced.erreur && !created) return fail(400, synced.erreur);
@@ -2869,6 +2921,12 @@ export async function generateGroupedComplement(
     complementOf: preview.data.originNumber,
     lines: snapshotFromDocument(document, preview.data.deltas),
   });
+  let originCustomerUid: string | null = null;
+  try {
+    originCustomerUid = (await readGroupedMb3m(admin, originInvoiceId)).customerUid;
+  } catch {
+    originCustomerUid = null;
+  }
   let mb3m: Mb3mSync;
   try {
     mb3m = await syncGroupedMb3m({
@@ -2876,7 +2934,7 @@ export async function generateGroupedComplement(
       invoiceId: id,
       number,
       bookingIds: preview.data.bookingIds,
-      previous: { pieceNumber: null, folderId: null, customerUid: null },
+      previous: { pieceNumber: null, folderId: null, customerUid: originCustomerUid },
       complement: true,
       complementLines: preview.data.deltas.map((line) => ({
         bookingId: line.bookingId,

@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 import { mb3mCompanyButtons, mb3mCompanyError, mb3mCompanyIsNamed } from "./mb3m-companies";
-import { mb3mCompanyDraft, mb3mFicheBlocker, mb3mHandCompanies, mb3mPersonDraft, mb3mPersonSubject } from "./mb3m-party";
+import { mb3mCompanyDraft, mb3mFicheBlocker, mb3mHandCompanies, mb3mPersonDraft, mb3mPersonSubject, pickSharedMb3mUid } from "./mb3m-party";
 
 const customerId = "11111111-2222-4333-8444-555555555555";
 
@@ -305,6 +305,27 @@ describe("fiche MB3M", () => {
       restore("MB3M_API_PASSWORD", previous.password);
       restore("VERCEL_ENV", previous.vercel);
     }
+  });
+});
+
+describe("client MB3M d’une société partagée", () => {
+  it("Nilos : Raphaël reprend le client de sa fiche, Eytan le sien", () => {
+    const raphael = "b3fcd713-d0fa-4eb3-8897-49c05e1c36ae";
+    const eytan = "c43582ca-a3e4-4dec-8ad6-6355c126df30";
+    assert.deepEqual(
+      pickSharedMb3mUid({ billingUid: raphael, companyUid: null, linkedUids: [raphael, eytan] }),
+      { uid: raphael }
+    );
+    assert.deepEqual(
+      pickSharedMb3mUid({ billingUid: eytan, companyUid: raphael, linkedUids: [raphael, eytan] }),
+      { uid: eytan }
+    );
+    assert.deepEqual(pickSharedMb3mUid({ billingUid: null, companyUid: null, linkedUids: [raphael, eytan] }), {
+      ambiguous: true,
+    });
+    assert.deepEqual(pickSharedMb3mUid({ billingUid: null, companyUid: raphael, linkedUids: [raphael, eytan] }), {
+      uid: raphael,
+    });
   });
 });
 

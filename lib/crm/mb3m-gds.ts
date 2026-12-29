@@ -305,7 +305,7 @@ export async function mb3mPayerCustomerUid(
   const sharedCompanyId = await sharedCompanyIdOf(supabase, input.bookingId, input.billingCompanyId);
   if (sharedCompanyId) {
     try {
-      const shared = await readSharedMb3mParty(supabase, sharedCompanyId);
+      const shared = await readSharedMb3mParty(supabase, sharedCompanyId, input.billingCompanyId);
       if (shared?.uid) return { uid: shared.uid, sharedCompanyId };
     } catch (error) {
       if (error instanceof Mb3mError && /Plusieurs clients MB3M/.test(error.message)) throw error;

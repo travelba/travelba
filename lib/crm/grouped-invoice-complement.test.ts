@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
 import test from "node:test";
 import { groupedInvoiceDocument } from "./grouped-invoice";
 import {
@@ -101,4 +102,18 @@ test("un instantané déjà facturé ne reprend que la hausse", () => {
       ["Dépense · Evisa — TB-2026-0212", 253.48],
     ]
   );
+});
+
+test("le complément et l’action mb3m reprennent le client MB3M de l’origine", () => {
+  const run = readFileSync(new URL("./grouped-invoice-run.ts", import.meta.url), "utf8");
+  const generate = run.slice(run.indexOf("export async function generateGroupedComplement"), run.indexOf("export function groupedPublicPreview"));
+  assert.match(generate, /readGroupedMb3m\(admin, originInvoiceId\)/);
+  assert.match(generate, /customerUid: originCustomerUid/);
+  const push = run.slice(run.indexOf("export async function pushGroupedInvoiceToMb3m"), run.indexOf("async function groupedInvoiceTarget"));
+  assert.match(push, /complementMb3mRetry/);
+  assert.match(push, /originCustomerUid/);
+  assert.match(push, /complement: Boolean\(retry\)/);
+  const sync = run.slice(run.indexOf("async function syncGroupedMb3m"), run.indexOf("async function orderedBookingIds"));
+  assert.match(sync, /readSharedMb3mParty\(service, shared\.profile\.id, billingCompanyId\)/);
+  assert.match(sync, /originMb3mCustomerUid/);
 });
