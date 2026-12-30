@@ -79,6 +79,7 @@ import {
 } from "./hotel-desk";
 import { classificationSuperseded, HOTEL_COURRIER_CLASS_CLEAR } from "./hotel-courrier-board";
 import {
+  GMAIL_GAP_SLACK_MS,
   hotelSearchStampKey,
   hotelThreadResyncWindowMs,
   hotelThreadSearchDue,
@@ -480,21 +481,26 @@ export async function refreshStaleHotelThreads(
   }[];
   const itemIds = [...new Set(rows.map((row) => row.booking_item_id).filter(Boolean))];
   const { data: items } = itemIds.length
-    ? await admin.from("crm_booking_items").select("id, start_at").in("id", itemIds)
+    ? await admin.from("crm_booking_items").select("id, start_at, end_at").in("id", itemIds)
     : { data: [] };
-  const checkInOf = new Map(
-    ((items || []) as { id: string; start_at: string | null }[]).map((item) => [item.id, item.start_at])
+  const stayOf = new Map(
+    ((items || []) as { id: string; start_at: string | null; end_at: string | null }[]).map((item) => [
+      item.id,
+      { checkIn: item.start_at, checkOut: item.end_at },
+    ])
   );
   const ids: string[] = [];
   for (const row of rows) {
     if (!row.booking_id || ids.includes(row.booking_id)) continue;
+    const stay = stayOf.get(row.booking_item_id);
     const windowMs = hotelThreadResyncWindowMs({
       status: row.status,
       kind: row.kind,
-      checkIn: checkInOf.get(row.booking_item_id) || null,
+      checkIn: stay?.checkIn || null,
+      checkOut: stay?.checkOut || null,
       nowMs,
     });
-    if (!threadStampDue(row.thread_synced_at, nowMs, windowMs)) continue;
+    if (!threadStampDue(row.thread_synced_at, nowMs, Math.max(0, windowMs - GMAIL_GAP_SLACK_MS))) continue;
     ids.push(row.booking_id);
     if (ids.length >= limit) break;
   }
@@ -527,9 +533,10 @@ export async function syncHotelDeskThreads(admin: Admin, bookingId: string, prel
         status: anchor.status,
         kind: anchor.kind,
         checkIn: context.checkIns.get(anchor.bookingItemId) || null,
+        checkOut: context.checkOuts.get(anchor.bookingItemId) || null,
         nowMs,
       });
-      return anchor.stamps.some((stamp) => threadStampDue(stamp.syncedAt, nowMs, windowMs));
+      return anchor.stamps.some((stamp) => threadStampDue(stamp.syncedAt, nowMs, Math.max(0, windowMs - GMAIL_GAP_SLACK_MS)));
     });
     if (anchors.length > 0 && dueAnchors.length === 0) return replied;
     for (const anchor of anchors) {
@@ -550,6 +557,7 @@ export async function syncHotelDeskThreads(admin: Admin, bookingId: string, prel
         status: anchor.status,
         kind: anchor.kind,
         checkIn: context.checkIns.get(anchor.bookingItemId) || null,
+        checkOut: context.checkOuts.get(anchor.bookingItemId) || null,
         nowMs,
       });
       const search = hotelThreadSearchDue({
@@ -677,12 +685,13 @@ function anchorSince(row: { sent_at: string | null; created_at: string; follow_u
 async function replyContext(admin: Admin, bookingId: string) {
   const confirmations = new Map<string, string>();
   const checkIns = new Map<string, string>();
+  const checkOuts = new Map<string, string>();
   let guest = "";
   let reference = "";
   const hotels = new Map<string, string>();
   const { data: itemRows } = await admin
     .from("crm_booking_items")
-    .select("id, confirmation_ref, title, details, start_at")
+    .select("id, confirmation_ref, title, details, start_at, end_at")
     .eq("booking_id", bookingId)
     .eq("kind", "hotel");
   for (const row of (itemRows || []) as {
@@ -691,9 +700,11 @@ async function replyContext(admin: Admin, bookingId: string) {
     title?: string | null;
     details?: { hotel_name?: unknown } | null;
     start_at?: string | null;
+    end_at?: string | null;
   }[]) {
     if (row.id && row.confirmation_ref) confirmations.set(row.id, row.confirmation_ref);
     if (row.id && row.start_at) checkIns.set(row.id, row.start_at);
+    if (row.id && row.end_at) checkOuts.set(row.id, row.end_at);
     const named = typeof row.details?.hotel_name === "string" ? row.details.hotel_name.trim() : "";
     const hotel = named || (row.title || "").trim();
     if (row.id && hotel) hotels.set(row.id, hotel);
@@ -716,7 +727,7 @@ async function replyContext(admin: Admin, bookingId: string) {
     holder,
   });
   guest = `${lead.firstName} ${lead.lastName}`.trim();
-  return { confirmations, hotels, guest, reference, checkIns };
+  return { confirmations, hotels, guest, reference, checkIns, checkOuts };
 }
 
 function replyCues(

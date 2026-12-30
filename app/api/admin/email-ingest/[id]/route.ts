@@ -29,6 +29,7 @@ import { closeIngestSiblings, loadEmailIngestFiles, noteIngestDecision, rematchE
 import { sanitizeEmailHtml } from "@/lib/crm/email-source";
 import type { CrmEmailIngest } from "@/lib/crm/types";
 import { businessAuditRows, withoutUiUsage } from "@/lib/crm/ui-usage";
+import { withGmailPriority } from "@/lib/crm/gmail-rate-store";
 
 export const runtime = "nodejs";
 export const maxDuration = 300;
@@ -61,6 +62,10 @@ export async function GET(_request: Request, ctx: Ctx) {
 }
 
 export async function POST(request: Request, ctx: Ctx) {
+  return withGmailPriority(() => staffEmailAction(request, ctx));
+}
+
+async function staffEmailAction(request: Request, ctx: Ctx) {
   const auth = await requireStaff();
   if (auth instanceof NextResponse) return auth;
   const { id } = await ctx.params;

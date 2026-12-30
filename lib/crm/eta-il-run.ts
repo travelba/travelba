@@ -3,6 +3,7 @@ import type { SupabaseClient } from "@supabase/supabase-js";
 import { openEtaIlPortal } from "./eta-il-browser";
 import { gmailConfigured, searchInbox } from "./gmail";
 import { isGmailRateLimit } from "./gmail-rate";
+import { withGmailPriority } from "./gmail-rate-store";
 import { MAILBOX_CODE_UNREAD, MailboxReadError, pollVerificationCode, verificationMailQuery } from "./mailbox-code";
 import type { EtaIlDraft, EtaIlPhase } from "./eta-il-draft";
 import { portalEvent, safePortalLabel, stepAfterPortalRun, type PortalLogKind } from "./eta-il-log";
@@ -147,7 +148,7 @@ async function readAgencyVerificationCode(sinceMs: number, onTick?: () => Promis
       query: verificationMailQuery(),
       onTick,
       search: async (query, max) => {
-        const messages = await searchInbox(query, max);
+        const messages = await withGmailPriority(() => searchInbox(query, max));
         return messages.map((message) => ({
           subject: message.subject,
           text: message.text,

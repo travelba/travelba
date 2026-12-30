@@ -8,6 +8,7 @@ import {
   watchMailbox,
 } from "@/lib/crm/gmail";
 import { setEmailWatch } from "@/lib/crm/email-ingest";
+import { withGmailPriority } from "@/lib/crm/gmail-rate-store";
 import { createServiceClient } from "@/lib/supabase/admin";
 
 /** Une fois par jour à 5 h 17 UTC. Le watch Gmail dure plusieurs jours. */
@@ -31,16 +32,20 @@ export async function GET(request: Request) {
     return NextResponse.json({ skipped: true, reason: "no_topic" });
   }
   try {
-    const labelIds = await resolveLabelIds(gmailLabelNames());
-    if (!labelIds.size) {
+    const renewed = await withGmailPriority(async () => {
+      const labelIds = await resolveLabelIds(gmailLabelNames());
+      if (!labelIds.size) return null;
+      const watch = await watchMailbox(topic, [...labelIds.values()]);
+      return { watch, labels: [...labelIds.keys()] };
+    });
+    if (!renewed) {
       return NextResponse.json({ skipped: true, reason: "labels_not_found" });
     }
-    const watch = await watchMailbox(topic, [...labelIds.values()]);
-    await setEmailWatch(createServiceClient(), watch.historyId, watch.expiration);
+    await setEmailWatch(createServiceClient(), renewed.watch.historyId, renewed.watch.expiration);
     return NextResponse.json({
       ok: true,
-      labels: [...labelIds.keys()],
-      expiration: watch.expiration,
+      labels: renewed.labels,
+      expiration: renewed.watch.expiration,
     });
   } catch (err) {
     console.error("[cron/gmail-watch-renew]", err instanceof Error ? err.message : err);

@@ -112,7 +112,12 @@ export async function pollVerificationCode(opts: {
       hard = 0;
     } catch (err) {
       const failure = err instanceof MailboxReadError ? err : mailboxReadFailure(err);
-      if (failure?.kind === "limite") throw failure;
+      if (failure?.kind === "limite") {
+        if (attempt + 1 >= attempts) throw failure;
+        hard = 0;
+        await sleep(Math.max(waitMs, 8000));
+        continue;
+      }
       hard += 1;
       const last = attempt + 1 >= attempts;
       if (hard >= 2 || last) throw failure || new MailboxReadError("erreur", MAILBOX_CODE_UNREAD);

@@ -7,6 +7,7 @@ import {
   gmailCronShouldRun,
   gmailNightQuiet,
   hotelArrivalSoon,
+  hotelGuestInHouse,
   hotelThreadResyncWindowMs,
   hotelThreadSearchDue,
   hotelThreadSearchUrgent,
@@ -15,7 +16,16 @@ import {
   HOTEL_THREAD_REPLIED_MS,
   HOTEL_THREAD_WAIT_MS,
 } from "./gmail-cadence";
-import { gmailCooldownError, gmailCooldownSeconds, isGmailCooldownSkip, isGmailRateLimit } from "./gmail-rate";
+import {
+  emptyGmailBoxRate,
+  gmailCooldownError,
+  gmailCooldownSeconds,
+  gmailStrikesAfterClean,
+  gmailUntilAfterSuccess,
+  isGmailCooldownSkip,
+  isGmailRateLimit,
+  nextGmailStrike,
+} from "./gmail-rate";
 import { parseStoredGmailId } from "./email-wave1";
 
 const root = process.cwd();
@@ -29,6 +39,7 @@ test("la nuit Paris espace le cron, le jour le laisse toutes les 5 minutes", () 
   assert.equal(gmailCronShouldRun(night, null), true);
   assert.equal(gmailCronShouldRun(night, night - 5 * 60 * 1000), false);
   assert.equal(gmailCronShouldRun(night, night - GMAIL_NIGHT_GAP_MS), true);
+  assert.equal(gmailCronShouldRun(night, night - (GMAIL_NIGHT_GAP_MS - 60_000)), true);
 });
 
 test("un fil hôtel déjà répondu attend une heure, le lien et l’arrivée restent au quart d’heure", () => {
@@ -47,6 +58,18 @@ test("un fil hôtel déjà répondu attend une heure, le lien et l’arrivée re
   );
   assert.equal(hotelArrivalSoon("2026-12-31", now), true);
   assert.equal(hotelArrivalSoon("2027-02-01", now), false);
+  assert.equal(hotelGuestInHouse("2026-12-28", "2027-01-02", now), true);
+  assert.equal(hotelGuestInHouse("2026-12-30", "2027-01-02", now), false);
+  assert.equal(
+    hotelThreadResyncWindowMs({
+      status: "replied",
+      kind: "precheckin",
+      checkIn: "2026-12-28",
+      checkOut: "2027-01-02",
+      nowMs: now,
+    }),
+    HOTEL_THREAD_WAIT_MS
+  );
   assert.equal(hotelThreadSearchUrgent({ status: "sent", kind: "payment_link", checkIn: "2027-02-01", nowMs: now }), true);
 });
 
@@ -87,6 +110,15 @@ test("le délai 429 s’allonge, puis se reconnaît sans rappeler Gmail", () => 
   const skip = gmailCooldownError();
   assert.equal(isGmailRateLimit(skip), true);
   assert.equal(isGmailCooldownSkip(skip), true);
+  const first = { until: 0, strikes: 0, last429At: 0 };
+  assert.equal(nextGmailStrike(first, 1_000), 1);
+  const burst = { until: 70_000, strikes: 1, last429At: 1_000 };
+  assert.equal(nextGmailStrike(burst, 20_000), 1);
+  assert.equal(nextGmailStrike(burst, 50_000), 2);
+  assert.equal(gmailUntilAfterSuccess(70_000, 20_000), 70_000);
+  assert.equal(gmailStrikesAfterClean(burst, 20_000), 1);
+  assert.equal(gmailStrikesAfterClean({ ...burst, until: 0 }, 1_000 + 15 * 60 * 1000), 0);
+  assert.equal(emptyGmailBoxRate().strikes, 0);
 });
 
 test("le client Gmail, le cron et les autres lecteurs respectent le délai partagé", () => {
@@ -99,17 +131,26 @@ test("le client Gmail, le cron et les autres lecteurs respectent le délai parta
   assert.match(gmail, /gmailCoolingDown/);
   assert.match(gmail, /rememberGmailCooldown/);
   assert.match(gmail, /noteGmailSuccess/);
+  assert.match(gmail, /gmailPriorityActive/);
   assert.match(cron, /gmailCronShouldRun/);
   assert.match(cron, /gmailSafetyNetDue/);
   assert.match(cron, /allowHeadScan: safetyNet/);
   assert.match(cron, /backfillRecentGmailMessages\(30\)/);
+  assert.match(cron, /processReceivedEmailIngest\(10\)/);
+  assert.match(cron, /reason: "night"/);
   assert.match(hotel, /hotelThreadSearchDue/);
   assert.match(hotel, /gmailCoolingDown/);
   assert.match(hotel, /gmailThreadMissing/);
-  assert.match(arrival, /gmailCoolingDown/);
+  assert.match(hotel, /checkOut/);
+  assert.match(arrival, /gmailCooldownError/);
   assert.match(replies, /syncRecentHotelReplies/);
-  assert.match(ingest, /getThread\(threadId, meta.mailbox\)/);
-  assert.match(ingest, /parseStoredGmailId\(row.gmail_message_id\)/);
-  const mcp = readFileSync(join(root, "lib/crm/mcp-read.ts"), "utf8");
-  assert.match(mcp, /refreshStaleHotelThreads/);
+  assert.match(ingest, /if \(stored\.mailbox\) continue/);
+  assert.match(ingest, /getThread\(threadId, meta\.mailbox\)/);
+  const watch = readFileSync(join(root, "app/api/cron/gmail-watch-renew/route.ts"), "utf8");
+  assert.match(watch, /withGmailPriority/);
+  const mcp = readFileSync(join(root, "app/api/mcp/route.ts"), "utf8");
+  assert.match(mcp, /withGmailPriority/);
+  assert.match(mcp, /preferredRegion = "cdg1"/);
+  const dashboard = readFileSync(join(root, "lib/crm/mcp-read.ts"), "utf8");
+  assert.match(dashboard, /refreshStaleHotelThreads/);
 });

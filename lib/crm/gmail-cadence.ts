@@ -9,6 +9,8 @@ export const GMAIL_NIGHT_GAP_MS = 15 * 60 * 1000;
 export const GMAIL_SAFETY_NET_MS = 60 * 60 * 1000;
 export const GMAIL_CANCELLATION_SCAN_MS = 15 * 60 * 1000;
 export const GMAIL_THREAD_404_SKIP_MS = 24 * 60 * 60 * 1000;
+/** Le cron peut partir quelques secondes trop tôt : 15 min ne doit pas devenir 20. */
+export const GMAIL_GAP_SLACK_MS = 90_000;
 
 export const HOTEL_THREAD_WAIT_MS = 15 * 60 * 1000;
 export const HOTEL_THREAD_REPLIED_MS = 60 * 60 * 1000;
@@ -47,12 +49,12 @@ export function gmailNightQuiet(now: Date | number = Date.now()) {
 export function gmailCronShouldRun(nowMs: number, lastNightRunMs: number | null) {
   if (!gmailNightQuiet(nowMs)) return true;
   if (lastNightRunMs == null || !Number.isFinite(lastNightRunMs)) return true;
-  return nowMs - lastNightRunMs >= GMAIL_NIGHT_GAP_MS;
+  return gmailStampDue(lastNightRunMs, nowMs, GMAIL_NIGHT_GAP_MS);
 }
 
-export function gmailStampDue(lastMs: number | null | undefined, nowMs: number, gapMs: number) {
+export function gmailStampDue(lastMs: number | null | undefined, nowMs: number, gapMs: number, slackMs = GMAIL_GAP_SLACK_MS) {
   if (lastMs == null || !Number.isFinite(lastMs)) return true;
-  return nowMs - lastMs >= gapMs;
+  return nowMs - lastMs >= Math.max(0, gapMs - slackMs);
 }
 
 export function addIsoDays(isoDate: string, days: number) {
@@ -72,13 +74,33 @@ export function hotelArrivalSoon(checkIn: string | null | undefined, nowMs: numb
   return day >= today && day <= last;
 }
 
+/** Client déjà arrivé, pas encore parti : le fil reste relu au quart d’heure. */
+export function hotelGuestInHouse(checkIn: string | null | undefined, checkOut: string | null | undefined, nowMs: number) {
+  const inn = (checkIn || "").slice(0, 10);
+  const out = (checkOut || "").slice(0, 10);
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(inn)) return false;
+  const today = parisIsoDateAt(nowMs);
+  if (!today || inn >= today) return false;
+  if (/^\d{4}-\d{2}-\d{2}$/.test(out)) return today < out;
+  return true;
+}
+
+export function hotelStayNeedsFastSync(
+  checkIn: string | null | undefined,
+  checkOut: string | null | undefined,
+  nowMs: number
+) {
+  return hotelArrivalSoon(checkIn, nowMs) || hotelGuestInHouse(checkIn, checkOut, nowMs);
+}
+
 export function hotelThreadResyncWindowMs(input: {
   status?: string | null;
   kind?: string | null;
   checkIn?: string | null;
+  checkOut?: string | null;
   nowMs: number;
 }) {
-  if (hotelArrivalSoon(input.checkIn, input.nowMs)) return HOTEL_THREAD_WAIT_MS;
+  if (hotelStayNeedsFastSync(input.checkIn, input.checkOut, input.nowMs)) return HOTEL_THREAD_WAIT_MS;
   if (input.kind === "payment_link" && input.status !== "replied") return HOTEL_THREAD_WAIT_MS;
   if (input.status === "replied") return HOTEL_THREAD_REPLIED_MS;
   return HOTEL_THREAD_WAIT_MS;
@@ -88,9 +110,10 @@ export function hotelThreadSearchUrgent(input: {
   status?: string | null;
   kind?: string | null;
   checkIn?: string | null;
+  checkOut?: string | null;
   nowMs: number;
 }) {
-  if (hotelArrivalSoon(input.checkIn, input.nowMs)) return true;
+  if (hotelStayNeedsFastSync(input.checkIn, input.checkOut, input.nowMs)) return true;
   return input.kind === "payment_link" && input.status !== "replied";
 }
 

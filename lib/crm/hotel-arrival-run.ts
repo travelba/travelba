@@ -4,7 +4,7 @@ import { readAllPages } from "@/lib/crm/postgrest-page";
 import { hotelCardBookingStatus } from "./dossier-status";
 import { pliantCardCaption, pliantCardNomination, pliantDesignation } from "./eta-il-fee";
 import { gmailConfigured, searchInbox } from "./gmail";
-import { isGmailRateLimit } from "./gmail-rate";
+import { gmailCooldownError, isGmailRateLimit } from "./gmail-rate";
 import { gmailCoolingDown } from "./gmail-rate-store";
 import { hotelContact, leHotelIdFromItem } from "./hotel-contact";
 import { redactPaymentUrlsInText } from "./payment-url";
@@ -216,7 +216,7 @@ async function defaultFindReplies(emails: string[], sinceMs: number): Promise<Re
   const replies: Reply[] = [];
   const safe = emails.map(safeEmail).filter(Boolean);
   if (gmailConfigured() && safe.length) {
-    if (await gmailCoolingDown()) return replies;
+    if (await gmailCoolingDown()) throw gmailCooldownError();
     const since = new Date(sinceMs);
     const stamp = `${since.getUTCFullYear()}/${String(since.getUTCMonth() + 1).padStart(2, "0")}/${String(since.getUTCDate()).padStart(2, "0")}`;
     const query = `after:${stamp} (${safe.map((email) => `from:${email}`).join(" OR ")})`;

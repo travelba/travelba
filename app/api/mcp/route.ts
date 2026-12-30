@@ -2,6 +2,7 @@ import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { WebStandardStreamableHTTPServerTransport } from "@modelcontextprotocol/sdk/server/webStandardStreamableHttp.js";
 import { NextResponse } from "next/server";
 import { resolveMcpAccess, resolveMcpAuthorized, runWithMcpAccess } from "@/lib/crm/mcp-auth";
+import { withGmailPriority } from "@/lib/crm/gmail-rate-store";
 import { registerTravelbaTools } from "@/lib/crm/mcp-registry";
 import { requestIp, runWithBookingUserIp } from "@/lib/crm/ratehawk/http";
 
@@ -30,7 +31,9 @@ export async function POST(request: Request) {
   registerTravelbaTools(server);
   await server.connect(transport);
   try {
-    return await runWithMcpAccess(access, () => runWithBookingUserIp(requestIp(request), () => transport.handleRequest(request)));
+    return await withGmailPriority(() =>
+      runWithMcpAccess(access, () => runWithBookingUserIp(requestIp(request), () => transport.handleRequest(request)))
+    );
   } finally {
     await server.close();
   }

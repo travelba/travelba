@@ -7,6 +7,7 @@ import {
   resolveLabelIds,
 } from "@/lib/crm/gmail";
 import { EMAIL_SYNC_PROVIDER } from "@/lib/crm/email-ingest";
+import { withGmailPriority } from "@/lib/crm/gmail-rate-store";
 import type { EmailIngestStatus } from "@/lib/crm/types";
 
 export const runtime = "nodejs";
@@ -27,7 +28,7 @@ export async function GET() {
 
   if (configured) {
     try {
-      const map = await resolveLabelIds(requested);
+      const map = await withGmailPriority(() => resolveLabelIds(requested));
       const found = [...map.keys()];
       gmail = {
         ok: true,

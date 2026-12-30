@@ -1413,6 +1413,8 @@ export async function backfillSeenGmailThreads(limit = 8) {
     const threadId = String(row.gmail_thread_id || "").trim();
     if (!threadId || threads.has(threadId)) continue;
     const stored = parseStoredGmailId(String(row.gmail_message_id || ""));
+    // Les fils benjamin@ n’étaient jamais relus ici. Les rouvrir importerait tout le passé du fil.
+    if (stored.mailbox) continue;
     if (await gmailThreadMissing(threadId, stored.mailbox)) continue;
     threads.set(threadId, { label: String(row.label || "crm"), mailbox: stored.mailbox });
     if (threads.size >= bounded) break;
@@ -1468,7 +1470,11 @@ export async function processReceivedEmailIngest(limit = 10) {
       await processEmailIngestRow(row);
       processed += 1;
     } catch (err) {
-      if (isGmailRateLimit(err)) throw err;
+      if (isGmailRateLimit(err)) {
+        const mailbox = parseStoredGmailId(row.gmail_message_id).mailbox;
+        if (mailbox) continue;
+        throw err;
+      }
       failed += 1;
       const message = err instanceof Error ? err.message : "Traitement impossible";
       await admin
@@ -1554,6 +1560,11 @@ export async function backfillEmailBodies(
     }
     try {
       const stored = parseStoredGmailId(row.gmail_message_id);
+      // Un corps vide d’une autre boîte n’était pas relu. On ne le complète pas ici : ce n’est pas une nouvelle arrivée.
+      if (stored.mailbox) {
+        out.push(row);
+        continue;
+      }
       const message = await getMessage(stored.gmailId, stored.mailbox);
       const body_text = clipEmailBody(message.text);
       const body_html = clipEmailBody(message.html);

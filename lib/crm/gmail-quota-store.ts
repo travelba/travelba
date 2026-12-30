@@ -2,6 +2,7 @@ import "server-only";
 
 import {
   GMAIL_THREAD_404_SKIP_MS,
+  gmailStampDue,
   missingThreadKey,
   pruneTimedMap,
 } from "@/lib/crm/gmail-cadence";
@@ -92,7 +93,7 @@ export async function rememberGmailNightRun(nowMs = Date.now()) {
 
 export async function gmailSafetyNetDue(nowMs = Date.now(), gapMs: number) {
   const last = stampMs((await readExtra()).lastSafetyNetAt);
-  return last == null || nowMs - last >= gapMs;
+  return gmailStampDue(last, nowMs, gapMs);
 }
 
 export async function rememberGmailSafetyNet(nowMs = Date.now()) {
@@ -101,7 +102,7 @@ export async function rememberGmailSafetyNet(nowMs = Date.now()) {
 
 export async function gmailCancellationScanDue(nowMs = Date.now(), gapMs: number) {
   const last = stampMs((await readExtra()).lastCancellationAt);
-  return last == null || nowMs - last >= gapMs;
+  return gmailStampDue(last, nowMs, gapMs);
 }
 
 export async function rememberGmailCancellationScan(nowMs = Date.now()) {

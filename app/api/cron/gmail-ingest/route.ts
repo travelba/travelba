@@ -57,11 +57,20 @@ export async function GET(request: Request) {
   }
   try {
     const nowMs = Date.now();
-    if (gmailNightQuiet(nowMs) && !gmailCronShouldRun(nowMs, await gmailLastNightRunMs())) {
-      return NextResponse.json({ skipped: true, reason: "night" });
+    const nightHold = gmailNightQuiet(nowMs) && !gmailCronShouldRun(nowMs, await gmailLastNightRunMs());
+    if (nightHold) {
+      // La nuit, les mails déjà en file restent traités : c’est une lecture bornée, pas un balayage.
+      let processed = { scanned: 0, processed: 0, failed: 0 };
+      try {
+        processed = await processReceivedEmailIngest(10);
+      } catch (err) {
+        if (!(isGmailRateLimit(err) || isGmailCooldownSkip(err))) {
+          console.error("[cron/gmail-ingest]", "traitement", err instanceof Error ? err.message : err);
+        }
+      }
+      return NextResponse.json({ skipped: true, reason: "night", ...processed });
     }
-    // Un 429 arrête tout appel Gmail, y compris le traitement des mails déjà en file.
-    // Les lignes restent `received` : le passage suivant les reprend.
+    // Un 429 sur contact@ n’arrête pas benjamin@. Les lignes restent `received`.
     let rateLimited = await gmailCoolingDown();
     if (rateLimited) console.error("[cron/gmail-ingest]", "délai Gmail");
     async function gmail<T>(label: string, fallback: T, run: () => Promise<T>): Promise<T> {
@@ -79,23 +88,28 @@ export async function GET(request: Request) {
       }
     }
     let result = { scanned: 0, processed: 0, failed: 0 };
-    if (!rateLimited) {
-      try {
-        result = await processReceivedEmailIngest(10);
-      } catch (err) {
-        if (isGmailRateLimit(err) || isGmailCooldownSkip(err)) {
-          rateLimited = true;
-          console.error("[cron/gmail-ingest]", "traitement", "limite Gmail");
-        } else {
-          console.error("[cron/gmail-ingest]", "traitement", err instanceof Error ? err.message : err);
-        }
+    try {
+      result = await processReceivedEmailIngest(10);
+    } catch (err) {
+      if (isGmailRateLimit(err) || isGmailCooldownSkip(err)) {
+        rateLimited = true;
+        console.error("[cron/gmail-ingest]", "traitement", "limite Gmail");
+      } else {
+        console.error("[cron/gmail-ingest]", "traitement", err instanceof Error ? err.message : err);
       }
     }
     const emptyScan = { captured: 0, scanned: 0 };
     const cutoff = await ensureWave1Cutoff(createServiceClient());
-    const benjamin = await gmail("benjamin", { captured: 0, initialized: false, pending: false }, () =>
-      captureBenjaminArrivals(createServiceClient())
-    );
+    let benjamin = { captured: 0, initialized: false, pending: false };
+    try {
+      benjamin = await captureBenjaminArrivals(createServiceClient());
+    } catch (err) {
+      if (isGmailRateLimit(err) || isGmailCooldownSkip(err)) {
+        console.error("[cron/gmail-ingest]", "benjamin", "limite Gmail");
+      } else {
+        console.error("[cron/gmail-ingest]", "benjamin", err instanceof Error ? err.message : err);
+      }
+    }
     const scanCancellations = await gmailCancellationScanDue(nowMs, GMAIL_CANCELLATION_SCAN_MS);
     const cancellationReplies = scanCancellations
       ? await gmail("annulation-reponse", { captured: 0, scanned: 0 }, async () => {
