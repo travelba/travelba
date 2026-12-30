@@ -47,6 +47,7 @@ import {
   hasReservationCard,
   nonReservationReason,
   looksLikeCancellation,
+  mailboxMessageId,
 } from "@/lib/crm/email-wave1";
 import { ensureWave1Cutoff } from "@/lib/crm/email-wave1-run";
 import { withoutTariffPassengers } from "@/lib/crm/ticket-party";
@@ -276,14 +277,11 @@ const BILLET_BACKFILL_NEW = 15;
  */
 async function backfillLabeledMessages(
   provider: string,
-  labelKey: string
+  labelKey: string,
+  opts?: { allowHeadScan?: boolean }
 ): Promise<{ captured: number; scanned: number }> {
   const target = gmailLabelNames().find((name) => gmailLabelMatchKey(name) === labelKey);
   if (!target) return { captured: 0, scanned: 0 };
-
-  const labelIds = await resolveLabelIds([target]);
-  const labelId = labelIds.get(target);
-  if (!labelId) return { captured: 0, scanned: 0 };
 
   const admin = createServiceClient();
   const { data: sync } = await admin
@@ -293,6 +291,11 @@ async function backfillLabeledMessages(
     .maybeSingle();
   const stored = String(sync?.history_id || "").trim();
   const headOnly = stored === BILLET_BACKFILL_DONE;
+  if (headOnly && !opts?.allowHeadScan) return { captured: 0, scanned: 0 };
+
+  const labelIds = await resolveLabelIds([target]);
+  const labelId = labelIds.get(target);
+  if (!labelId) return { captured: 0, scanned: 0 };
   let resumeToken = !stored || headOnly ? "" : stored;
 
   let page: { ids: string[]; nextPageToken?: string };
@@ -353,33 +356,33 @@ async function backfillLabeledMessages(
   return { captured, scanned: page.ids.length };
 }
 
-export function backfillBilletAvionMessages() {
-  return backfillLabeledMessages(BILLET_BACKFILL_PROVIDER, BILLET_AVION_LABEL);
+export function backfillBilletAvionMessages(opts?: { allowHeadScan?: boolean }) {
+  return backfillLabeledMessages(BILLET_BACKFILL_PROVIDER, BILLET_AVION_LABEL, opts);
 }
 
-export function backfillBookingCancellationMessages() {
-  return backfillLabeledMessages(CANCELLATION_BACKFILL_PROVIDER, BOOKING_CANCELLATION_LABEL);
+export function backfillBookingCancellationMessages(opts?: { allowHeadScan?: boolean }) {
+  return backfillLabeledMessages(CANCELLATION_BACKFILL_PROVIDER, BOOKING_CANCELLATION_LABEL, opts);
 }
 
 const CRM_BACKFILL_PROVIDER = "gmail-crm";
 
 /** Importe les messages déjà sous `label:crm`. */
-export function backfillCrmMessages() {
-  return backfillLabeledMessages(CRM_BACKFILL_PROVIDER, CRM_ALIAS_LABEL);
+export function backfillCrmMessages(opts?: { allowHeadScan?: boolean }) {
+  return backfillLabeledMessages(CRM_BACKFILL_PROVIDER, CRM_ALIAS_LABEL, opts);
 }
 
 const RESERVATIONS_TBA_BACKFILL_PROVIDER = "gmail-reservations-tba";
 
 /** Importe les messages déjà sous `label:reservations-tba`. */
-export function backfillReservationsTbaMessages() {
-  return backfillLabeledMessages(RESERVATIONS_TBA_BACKFILL_PROVIDER, RESERVATIONS_TBA_LABEL);
+export function backfillReservationsTbaMessages(opts?: { allowHeadScan?: boolean }) {
+  return backfillLabeledMessages(RESERVATIONS_TBA_BACKFILL_PROVIDER, RESERVATIONS_TBA_LABEL, opts);
 }
 
 const CDSGROUPE_BACKFILL_PROVIDER = "gmail-cdsgroupe.com";
 
 /** Importe les messages déjà sous `label:cdsgroupe.com`. */
-export function backfillCdsgroupeMessages() {
-  return backfillLabeledMessages(CDSGROUPE_BACKFILL_PROVIDER, CDSGROUPE_LABEL);
+export function backfillCdsgroupeMessages(opts?: { allowHeadScan?: boolean }) {
+  return backfillLabeledMessages(CDSGROUPE_BACKFILL_PROVIDER, CDSGROUPE_LABEL, opts);
 }
 
 async function computeSuggestions(admin: Admin, extract: BookingExtract) {
@@ -1398,36 +1401,45 @@ export async function backfillSeenGmailThreads(limit = 8) {
   const bounded = Math.min(12, Math.max(1, limit));
   const { data } = await admin
     .from("crm_email_ingest")
-    .select("gmail_thread_id, label, received_at")
+    .select("gmail_thread_id, gmail_message_id, label, received_at")
     .not("gmail_thread_id", "is", null)
     .gte("received_at", since)
     .order("received_at", { ascending: false })
     .limit(80);
-  const threads = new Map<string, string>();
+  const threads = new Map<string, { label: string; mailbox?: string }>();
+  const { gmailThreadMissing, rememberMissingGmailThread } = await import("@/lib/crm/gmail-quota-store");
+  const { isGmailNotFound } = await import("@/lib/crm/gmail-cadence");
   for (const row of data || []) {
     const threadId = String(row.gmail_thread_id || "").trim();
     if (!threadId || threads.has(threadId)) continue;
-    threads.set(threadId, String(row.label || "crm"));
+    const stored = parseStoredGmailId(String(row.gmail_message_id || ""));
+    if (await gmailThreadMissing(threadId, stored.mailbox)) continue;
+    threads.set(threadId, { label: String(row.label || "crm"), mailbox: stored.mailbox });
     if (threads.size >= bounded) break;
   }
   let captured = 0;
   let scanned = 0;
-  for (const [threadId, label] of threads) {
+  for (const [threadId, meta] of threads) {
     let messages: { id: string }[] = [];
     try {
-      messages = await getThread(threadId);
+      messages = await getThread(threadId, meta.mailbox);
     } catch (err) {
+      if (isGmailRateLimit(err)) throw err;
+      if (isGmailNotFound(err)) await rememberMissingGmailThread(threadId, meta.mailbox);
       console.error("[import] fil non relu", err instanceof Error ? err.message : "");
       continue;
     }
     scanned += messages.length;
-    const ids = messages.map((message) => message.id).filter(Boolean);
+    const ids = messages.map((message) => mailboxMessageId(meta.mailbox || "contact@travelba.fr", message.id)).filter(Boolean);
     if (!ids.length) continue;
     const { data: existing } = await admin.from("crm_email_ingest").select("gmail_message_id").in("gmail_message_id", ids);
     const known = (existing || []).map((row) => String(row.gmail_message_id || ""));
-    for (const messageId of unseenMessageIds(known, messages)) {
+    const rawMessages = messages.map((message) => ({
+      id: mailboxMessageId(meta.mailbox || "contact@travelba.fr", message.id),
+    }));
+    for (const messageId of unseenMessageIds(known, rawMessages)) {
       const { error } = await admin.from("crm_email_ingest").upsert(
-        { gmail_message_id: messageId, label, status: "received" },
+        { gmail_message_id: messageId, label: meta.label, status: "received" },
         { onConflict: "gmail_message_id", ignoreDuplicates: true }
       );
       if (error) return { captured, scanned };
@@ -1541,7 +1553,8 @@ export async function backfillEmailBodies(
       continue;
     }
     try {
-      const message = await getMessage(row.gmail_message_id);
+      const stored = parseStoredGmailId(row.gmail_message_id);
+      const message = await getMessage(stored.gmailId, stored.mailbox);
       const body_text = clipEmailBody(message.text);
       const body_html = clipEmailBody(message.html);
       if (!body_text && !body_html) {
@@ -1552,7 +1565,8 @@ export async function backfillEmailBodies(
       }
       await admin.from("crm_email_ingest").update({ body_text, body_html }).eq("id", row.id);
       out.push({ ...row, body_text, body_html });
-    } catch {
+    } catch (err) {
+      if (isGmailRateLimit(err)) throw err;
       out.push(row);
     }
   }

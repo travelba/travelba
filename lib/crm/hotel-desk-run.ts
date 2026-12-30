@@ -78,6 +78,21 @@ import {
   subjectsToFollow,
 } from "./hotel-desk";
 import { classificationSuperseded, HOTEL_COURRIER_CLASS_CLEAR } from "./hotel-courrier-board";
+import {
+  hotelSearchStampKey,
+  hotelThreadResyncWindowMs,
+  hotelThreadSearchDue,
+  hotelThreadSearchUrgent,
+  isGmailNotFound,
+} from "./gmail-cadence";
+import { isGmailRateLimit } from "./gmail-rate";
+import { gmailCoolingDown } from "./gmail-rate-store";
+import {
+  gmailThreadMissing,
+  hotelSearchLastMs,
+  rememberHotelSearch,
+  rememberMissingGmailThread,
+} from "./gmail-quota-store";
 import { HOTEL_REPLY_STAY_STATUSES, shouldSyncHotelReplies, stayNeedsHotelReplyWatch } from "./hotel-reply-notice";
 import { precheckParty, selectedPrecheckPieces } from "./hotel-precheck";
 import { bookingCardValidity } from "./manual-stay-card";
@@ -305,7 +320,7 @@ export async function refreshHotelDesk(admin: Admin, deps: { now?: Date; fetchIm
     await admin.from("crm_hotel_requests").update({ status: next }).eq("id", row.id);
     marked += 1;
   }
-  const replied = await syncOpenHotelThreads(admin, ids);
+  const replied = (await gmailCoolingDown()) ? 0 : await syncOpenHotelThreads(admin, ids);
   return { marked, replied };
 }
 
@@ -327,6 +342,8 @@ type ThreadAnchor = {
   syncedAt: string | null;
   recipients: string[];
   confirmations: string[];
+  status: string;
+  kind: string;
 };
 
 type GmailHit = {
@@ -356,6 +373,7 @@ const HOTEL_REPLY_SYNC_PROVIDER = "gmail-hotel-replies";
  * Douze fils les plus anciens : le tableau de bord reste court sur le téléphone.
  */
 export async function syncRecentHotelReplies(admin: Admin, nowMs = Date.now()) {
+  if (!gmailConfigured() || (await gmailCoolingDown(nowMs))) return { ran: false, replied: 0 };
   const { data } = await admin
     .from("crm_email_sync")
     .select("updated_at")
@@ -429,37 +447,65 @@ export async function syncOpenHotelThreads(admin: Admin, bookingIds: string[], l
   return replied;
 }
 
-const HOTEL_THREAD_STALE_MS = 2 * 60 * 1000;
+const HOTEL_THREAD_STALE_MS = 15 * 60 * 1000;
 
 /**
  * Relit les fils Gmail les plus anciens (contact@ et les réponses @travelba.fr du même fil).
  * Le budget borne l’attente : au-delà, la lecture du tableau continue sur ce qui est déjà en base.
+ * Un fil déjà répondu attend une heure, sauf arrivée proche ou lien de paiement encore attendu.
  */
 export async function refreshStaleHotelThreads(
   admin: Admin,
   options?: { limit?: number; budgetMs?: number; nowMs?: number }
 ) {
-  if (!gmailConfigured()) return 0;
+  if (!gmailConfigured() || (await gmailCoolingDown(options?.nowMs ?? Date.now()))) return 0;
   const limit = Math.max(1, options?.limit ?? 6);
   const budgetMs = Math.max(200, options?.budgetMs ?? 4000);
   const nowMs = options?.nowMs ?? Date.now();
   const cutoff = new Date(nowMs - HOTEL_THREAD_STALE_MS).toISOString();
   const { data, error } = await admin
     .from("crm_hotel_requests")
-    .select("booking_id")
+    .select("booking_id, booking_item_id, status, kind, thread_synced_at")
     .in("status", ["sent", "follow_up", "replied"])
     .or(`thread_synced_at.is.null,thread_synced_at.lt.${cutoff}`)
     .order("thread_synced_at", { ascending: true, nullsFirst: true })
-    .limit(limit * 4);
+    .limit(limit * 20);
   if (error || !data?.length) return 0;
+  const rows = data as {
+    booking_id: string;
+    booking_item_id: string;
+    status: string;
+    kind: string;
+    thread_synced_at: string | null;
+  }[];
+  const itemIds = [...new Set(rows.map((row) => row.booking_item_id).filter(Boolean))];
+  const { data: items } = itemIds.length
+    ? await admin.from("crm_booking_items").select("id, start_at").in("id", itemIds)
+    : { data: [] };
+  const checkInOf = new Map(
+    ((items || []) as { id: string; start_at: string | null }[]).map((item) => [item.id, item.start_at])
+  );
   const ids: string[] = [];
-  for (const row of data as { booking_id: string }[]) {
+  for (const row of rows) {
     if (!row.booking_id || ids.includes(row.booking_id)) continue;
+    const windowMs = hotelThreadResyncWindowMs({
+      status: row.status,
+      kind: row.kind,
+      checkIn: checkInOf.get(row.booking_item_id) || null,
+      nowMs,
+    });
+    if (!threadStampDue(row.thread_synced_at, nowMs, windowMs)) continue;
     ids.push(row.booking_id);
     if (ids.length >= limit) break;
   }
+  if (!ids.length) return 0;
   const snapshot = await loadHotelDeskSnapshot(admin, ids);
-  const pending = ids.map((bookingId) => syncHotelDeskThreads(admin, bookingId, snapshot).catch(() => 0));
+  const pending = ids.map((bookingId) =>
+    syncHotelDeskThreads(admin, bookingId, snapshot).catch((err) => {
+      if (isGmailRateLimit(err)) throw err;
+      return 0;
+    })
+  );
   await Promise.race([Promise.all(pending), new Promise((resolve) => setTimeout(resolve, budgetMs))]);
   return ids.length;
 }
@@ -475,9 +521,17 @@ export async function syncHotelDeskThreads(admin: Admin, bookingId: string, prel
     const existing = loaded.threads;
     const anchors = threadAnchors(letters, notes);
     const nowMs = Date.now();
-    const dueAnchors = anchors.filter((anchor) => anchor.stamps.some((stamp) => threadStampDue(stamp.syncedAt, nowMs)));
-    if (anchors.length > 0 && dueAnchors.length === 0) return replied;
     const context = await replyContext(admin, bookingId);
+    const dueAnchors = anchors.filter((anchor) => {
+      const windowMs = hotelThreadResyncWindowMs({
+        status: anchor.status,
+        kind: anchor.kind,
+        checkIn: context.checkIns.get(anchor.bookingItemId) || null,
+        nowMs,
+      });
+      return anchor.stamps.some((stamp) => threadStampDue(stamp.syncedAt, nowMs, windowMs));
+    });
+    if (anchors.length > 0 && dueAnchors.length === 0) return replied;
     for (const anchor of anchors) {
       const ref = context.confirmations.get(anchor.bookingItemId) || "";
       for (const token of hotelConfirmationTokens(ref)) {
@@ -491,7 +545,21 @@ export async function syncHotelDeskThreads(admin: Admin, bookingId: string, prel
         .filter((row) => row.booking_item_id === anchor.bookingItemId && row.subject_key === anchor.subjectKey && row.gmail_thread_id)
         .map((row) => row.gmail_thread_id || "");
       const memory = threadMemory(existing, anchor);
-      const found = await collectThreadHits(anchor, knownThreads, memory.links);
+      const stampKey = hotelSearchStampKey(anchor.bookingItemId, anchor.subjectKey);
+      const urgent = hotelThreadSearchUrgent({
+        status: anchor.status,
+        kind: anchor.kind,
+        checkIn: context.checkIns.get(anchor.bookingItemId) || null,
+        nowMs,
+      });
+      const search = hotelThreadSearchDue({
+        knownThreadCount: new Set(knownThreads.filter(Boolean)).size,
+        lastSearchMs: await hotelSearchLastMs(stampKey),
+        nowMs,
+        urgent,
+      });
+      const found = await collectThreadHits(anchor, knownThreads, memory.links, search);
+      if (search && !found.searchFailed) await rememberHotelSearch(stampKey, nowMs);
       if (found.hits.length) {
         const people = await storeThreadHits(admin, bookingId, anchor, found.hits, cues, sharedConfirmation, memory);
         named.push(...people);
@@ -500,7 +568,6 @@ export async function syncHotelDeskThreads(admin: Admin, bookingId: string, prel
       if (!found.searchFailed) {
         const stamped = new Date().toISOString();
         for (const stamp of anchor.stamps) {
-          if (!threadStampDue(stamp.syncedAt, nowMs)) continue;
           await admin.from(stamp.table).update({ thread_synced_at: stamped }).eq("id", stamp.id);
         }
       }
@@ -517,7 +584,8 @@ export async function syncHotelDeskThreads(admin: Admin, bookingId: string, prel
         messageId: latest.gmail_message_id,
       }).catch(() => undefined);
     }
-  } catch {
+  } catch (err) {
+    if (isGmailRateLimit(err)) throw err;
     replied = 0;
   }
   await rememberThreadHotelContacts(admin, bookingId, named);
@@ -569,6 +637,8 @@ function threadAnchors(letters: CrmHotelRequest[], notes: CrmHotelMessage[]) {
         syncedAt: row.thread_synced_at ?? null,
         recipients: cleanRecipients(row.recipients || []),
         confirmations: hotelConfirmationTokens(row.subject, ...(row.sent_subjects || [])),
+        status: row.status,
+        kind: row.kind,
       });
     }
   }
@@ -586,6 +656,8 @@ function threadAnchors(letters: CrmHotelRequest[], notes: CrmHotelMessage[]) {
         syncedAt: row.thread_synced_at ?? null,
         recipients: cleanRecipients(row.recipients || []),
         confirmations: hotelConfirmationTokens(row.subject, ...(row.sent_subjects || [])),
+        status: row.sent_at ? "sent" : "draft",
+        kind: "other",
       });
     }
   }
@@ -604,12 +676,13 @@ function anchorSince(row: { sent_at: string | null; created_at: string; follow_u
 
 async function replyContext(admin: Admin, bookingId: string) {
   const confirmations = new Map<string, string>();
+  const checkIns = new Map<string, string>();
   let guest = "";
   let reference = "";
   const hotels = new Map<string, string>();
   const { data: itemRows } = await admin
     .from("crm_booking_items")
-    .select("id, confirmation_ref, title, details")
+    .select("id, confirmation_ref, title, details, start_at")
     .eq("booking_id", bookingId)
     .eq("kind", "hotel");
   for (const row of (itemRows || []) as {
@@ -617,8 +690,10 @@ async function replyContext(admin: Admin, bookingId: string) {
     confirmation_ref?: string | null;
     title?: string | null;
     details?: { hotel_name?: unknown } | null;
+    start_at?: string | null;
   }[]) {
     if (row.id && row.confirmation_ref) confirmations.set(row.id, row.confirmation_ref);
+    if (row.id && row.start_at) checkIns.set(row.id, row.start_at);
     const named = typeof row.details?.hotel_name === "string" ? row.details.hotel_name.trim() : "";
     const hotel = named || (row.title || "").trim();
     if (row.id && hotel) hotels.set(row.id, hotel);
@@ -641,7 +716,7 @@ async function replyContext(admin: Admin, bookingId: string) {
     holder,
   });
   guest = `${lead.firstName} ${lead.lastName}`.trim();
-  return { confirmations, hotels, guest, reference };
+  return { confirmations, hotels, guest, reference, checkIns };
 }
 
 function replyCues(
@@ -724,16 +799,19 @@ function threadMemory(existing: CrmHotelThreadMessage[], anchor: { bookingItemId
 async function collectThreadHits(
   anchor: ThreadAnchor & { subjectKey: string },
   knownThreads: string[],
-  storedLinks: Map<string, string | null>
+  storedLinks: Map<string, string | null>,
+  search = true
 ) {
   if (!gmailConfigured()) return { hits: [] as GmailHit[], searchFailed: false };
   const after = gmailAfterDate(anchor.sinceMs);
-  const queries = hotelLooseSearchQueries({
-    subject: anchor.subject,
-    emails: anchor.recipients,
-    confirmations: anchor.confirmations,
-    after,
-  });
+  const queries = search
+    ? hotelLooseSearchQueries({
+        subject: anchor.subject,
+        emails: anchor.recipients,
+        confirmations: anchor.confirmations,
+        after,
+      })
+    : [];
   const hits: GmailHit[] = [];
   const byId = new Map<string, GmailHit>();
   const push = (message: Omit<GmailHit, "inThread">, inThread: boolean) => {
@@ -767,22 +845,27 @@ async function collectThreadHits(
         if (spec.bindsThread || boundThreads.has(message.threadId)) boundThreads.add(message.threadId);
         else looseThreads.add(message.threadId);
       }
-    } catch {
+    } catch (err) {
+      if (isGmailRateLimit(err)) throw err;
       searchFailed = true;
     }
   }
   for (const threadId of [...boundThreads].slice(0, 5)) {
+    if (await gmailThreadMissing(threadId, undefined)) continue;
     try {
       for (const message of await getThread(threadId)) await take(message, true);
-    } catch {
-      continue;
+    } catch (err) {
+      if (isGmailRateLimit(err)) throw err;
+      if (isGmailNotFound(err)) await rememberMissingGmailThread(threadId, undefined);
     }
   }
   for (const threadId of [...looseThreads].filter((id) => !boundThreads.has(id)).slice(0, 5)) {
+    if (await gmailThreadMissing(threadId, undefined)) continue;
     try {
       for (const message of await getThread(threadId)) await take(message, false);
-    } catch {
-      continue;
+    } catch (err) {
+      if (isGmailRateLimit(err)) throw err;
+      if (isGmailNotFound(err)) await rememberMissingGmailThread(threadId, undefined);
     }
   }
   return { hits, searchFailed };

@@ -56,6 +56,9 @@ test("un 429 Gmail accuse réception et le délai est borné", () => {
   assert.equal(gmailCooldownSeconds(1), 60);
   assert.equal(gmailCooldownSeconds(120), 120);
   assert.equal(gmailCooldownSeconds(9_999), 15 * 60);
+  assert.equal(gmailCooldownSeconds(null, 2), 120);
+  assert.equal(gmailCooldownSeconds(null, 3), 240);
+  assert.equal(gmailCooldownSeconds(null, 8), 15 * 60);
 });
 
 test("une recherche RateHawk en échec quitte le spinner", () => {

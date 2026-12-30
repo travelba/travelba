@@ -16,13 +16,27 @@ import {
   rematchStoredEmailIngest,
 } from "@/lib/crm/email-ingest";
 import { gmailConfigured } from "@/lib/crm/gmail";
-import { gmailRetryAfter, isGmailRateLimit } from "@/lib/crm/gmail-rate";
-import { gmailCoolingDown, rememberGmailCooldown } from "@/lib/crm/gmail-rate-store";
+import { isGmailCooldownSkip, isGmailRateLimit } from "@/lib/crm/gmail-rate";
+import { gmailCoolingDown } from "@/lib/crm/gmail-rate-store";
+import {
+  GMAIL_CANCELLATION_SCAN_MS,
+  GMAIL_SAFETY_NET_MS,
+  gmailCronShouldRun,
+  gmailNightQuiet,
+} from "@/lib/crm/gmail-cadence";
+import {
+  gmailCancellationScanDue,
+  gmailLastNightRunMs,
+  gmailSafetyNetDue,
+  rememberGmailCancellationScan,
+  rememberGmailNightRun,
+  rememberGmailSafetyNet,
+} from "@/lib/crm/gmail-quota-store";
 import { captureBenjaminArrivals, captureUnlabeledCancellations, ensureWave1Cutoff } from "@/lib/crm/email-wave1-run";
 import { refreshStaleHotelThreads } from "@/lib/crm/hotel-desk-run";
 import { createServiceClient } from "@/lib/supabase/admin";
 
-/** Toutes les 5 minutes, décalé d’une minute. Les billets ne peuvent pas attendre un quart d’heure. */
+/** Toutes les 5 minutes le jour. La nuit, le passage trop proche est sauté. */
 export const runtime = "nodejs";
 export const maxDuration = 300;
 
@@ -42,7 +56,12 @@ export async function GET(request: Request) {
     return NextResponse.json({ skipped: true, reason: "ai_not_configured" });
   }
   try {
-    // Un 429 arrête les balayages Gmail suivants. Le traitement des mails déjà en base n’est pas dans ce coupe-circuit.
+    const nowMs = Date.now();
+    if (gmailNightQuiet(nowMs) && !gmailCronShouldRun(nowMs, await gmailLastNightRunMs())) {
+      return NextResponse.json({ skipped: true, reason: "night" });
+    }
+    // Un 429 arrête tout appel Gmail, y compris le traitement des mails déjà en file.
+    // Les lignes restent `received` : le passage suivant les reprend.
     let rateLimited = await gmailCoolingDown();
     if (rateLimited) console.error("[cron/gmail-ingest]", "délai Gmail");
     async function gmail<T>(label: string, fallback: T, run: () => Promise<T>): Promise<T> {
@@ -50,9 +69,8 @@ export async function GET(request: Request) {
       try {
         return await run();
       } catch (err) {
-        if (isGmailRateLimit(err)) {
+        if (isGmailRateLimit(err) || isGmailCooldownSkip(err)) {
           rateLimited = true;
-          await rememberGmailCooldown(gmailRetryAfter(err));
           console.error("[cron/gmail-ingest]", label, "limite Gmail");
           return fallback;
         }
@@ -61,15 +79,16 @@ export async function GET(request: Request) {
       }
     }
     let result = { scanned: 0, processed: 0, failed: 0 };
-    try {
-      result = await processReceivedEmailIngest(10);
-    } catch (err) {
-      if (isGmailRateLimit(err)) {
-        rateLimited = true;
-        await rememberGmailCooldown(gmailRetryAfter(err));
-        console.error("[cron/gmail-ingest]", "traitement", "limite Gmail");
-      } else {
-        console.error("[cron/gmail-ingest]", "traitement", err instanceof Error ? err.message : err);
+    if (!rateLimited) {
+      try {
+        result = await processReceivedEmailIngest(10);
+      } catch (err) {
+        if (isGmailRateLimit(err) || isGmailCooldownSkip(err)) {
+          rateLimited = true;
+          console.error("[cron/gmail-ingest]", "traitement", "limite Gmail");
+        } else {
+          console.error("[cron/gmail-ingest]", "traitement", err instanceof Error ? err.message : err);
+        }
       }
     }
     const emptyScan = { captured: 0, scanned: 0 };
@@ -77,24 +96,32 @@ export async function GET(request: Request) {
     const benjamin = await gmail("benjamin", { captured: 0, initialized: false, pending: false }, () =>
       captureBenjaminArrivals(createServiceClient())
     );
-    const cancellationReplies = await gmail("annulation-reponse", { captured: 0, scanned: 0 }, () =>
-      captureUnlabeledCancellations(createServiceClient(), cutoff)
-    );
+    const scanCancellations = await gmailCancellationScanDue(nowMs, GMAIL_CANCELLATION_SCAN_MS);
+    const cancellationReplies = scanCancellations
+      ? await gmail("annulation-reponse", { captured: 0, scanned: 0 }, async () => {
+          const found = await captureUnlabeledCancellations(createServiceClient(), cutoff);
+          await rememberGmailCancellationScan(nowMs);
+          return found;
+        })
+      : emptyScan;
     const catchUp = await gmail("catchup", { captured: 0, historyId: "" }, () => catchUpGmailHistory());
     const captured = catchUp.captured;
-    const backfill = await gmail("billet-avion", emptyScan, () => backfillBilletAvionMessages());
-    const cancellationBackfill = await gmail("booking-cancellation", emptyScan, () => backfillBookingCancellationMessages());
-    const crmBackfill = await gmail("crm", emptyScan, () => backfillCrmMessages());
-    const reservationsTbaBackfill = await gmail("reservations-tba", emptyScan, () => backfillReservationsTbaMessages());
-    const cdsgroupeBackfill = await gmail("cdsgroupe.com", emptyScan, () => backfillCdsgroupeMessages());
+    const safetyNet = await gmailSafetyNetDue(nowMs, GMAIL_SAFETY_NET_MS);
+    const head = { allowHeadScan: safetyNet };
+    const backfill = await gmail("billet-avion", emptyScan, () => backfillBilletAvionMessages(head));
+    const cancellationBackfill = await gmail("booking-cancellation", emptyScan, () => backfillBookingCancellationMessages(head));
+    const crmBackfill = await gmail("crm", emptyScan, () => backfillCrmMessages(head));
+    const reservationsTbaBackfill = await gmail("reservations-tba", emptyScan, () => backfillReservationsTbaMessages(head));
+    const cdsgroupeBackfill = await gmail("cdsgroupe.com", emptyScan, () => backfillCdsgroupeMessages(head));
     let reopened = { scanned: 0, reopened: 0 };
     try {
       reopened = await reopenDistinctPassengerTickets(20);
     } catch (err) {
       console.error("[cron/gmail-ingest] reopen", err instanceof Error ? err.message : err);
     }
-    const recent = await gmail("recent", emptyScan, () => backfillRecentGmailMessages(30));
-    const threads = await gmail("threads", emptyScan, () => backfillSeenGmailThreads(8));
+    const recent = safetyNet ? await gmail("recent", emptyScan, () => backfillRecentGmailMessages(30)) : emptyScan;
+    const threads = safetyNet ? await gmail("threads", emptyScan, () => backfillSeenGmailThreads(8)) : emptyScan;
+    if (safetyNet && !rateLimited) await rememberGmailSafetyNet(nowMs);
     let rematch = { scanned: 0, rematched: 0, failed: 0 };
     try {
       rematch = await rematchStoredEmailIngest(8);
@@ -109,6 +136,7 @@ export async function GET(request: Request) {
     const hotelThreads = await gmail("hotel-threads", 0, () =>
       refreshStaleHotelThreads(createServiceClient(), { limit: 6, budgetMs: 12000 })
     );
+    if (gmailNightQuiet(nowMs) && !rateLimited) await rememberGmailNightRun(nowMs);
     return NextResponse.json({
       rateLimited,
       captured,
@@ -126,6 +154,7 @@ export async function GET(request: Request) {
       reopened,
       recent,
       threads,
+      safetyNet,
     });
   } catch (err) {
     console.error("[cron/gmail-ingest]", err instanceof Error ? err.message : err);

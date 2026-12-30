@@ -2,6 +2,7 @@ import "server-only";
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { openEtaIlPortal } from "./eta-il-browser";
 import { gmailConfigured, searchInbox } from "./gmail";
+import { isGmailRateLimit } from "./gmail-rate";
 import { MAILBOX_CODE_UNREAD, MailboxReadError, pollVerificationCode, verificationMailQuery } from "./mailbox-code";
 import type { EtaIlDraft, EtaIlPhase } from "./eta-il-draft";
 import { portalEvent, safePortalLabel, stepAfterPortalRun, type PortalLogKind } from "./eta-il-log";
@@ -156,6 +157,7 @@ async function readAgencyVerificationCode(sinceMs: number, onTick?: () => Promis
     });
   } catch (err) {
     if (err instanceof MailboxReadError) throw err;
+    if (isGmailRateLimit(err)) throw err;
     console.error("[eta-il] boîte", err instanceof Error ? err.message : "échec");
     throw new MailboxReadError("erreur", MAILBOX_CODE_UNREAD);
   }

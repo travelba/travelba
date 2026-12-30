@@ -39,7 +39,7 @@ export const CRON_CADENCE: CronCadence[] = [
     path: "/api/cron/gmail-ingest",
     schedule: "1,6,11,16,21,26,31,36,41,46,51,56 * * * *",
     reason:
-      "Les billets et les annulations restent lus toutes les 5 minutes. Le même passage reprend un lot de mails déjà en file. Décalé d’une minute pour éviter la minute pile, où plusieurs crons se rejoignaient.",
+      "Les billets restent lus toutes les 5 minutes le jour. La nuit, heure de Paris, un passage trop proche de 15 minutes est sauté. Les labels déjà rattrapés et la recherche des 30 jours ne repartent qu’une fois par heure. Décalé d’une minute pour éviter la minute pile.",
   },
   {
     path: "/api/cron/gmail-watch-renew",

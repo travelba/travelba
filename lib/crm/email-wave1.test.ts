@@ -45,14 +45,14 @@ test("chaque mail vague 1 du cron écrit son journal avant l’ancien rattacheme
   assert.match(run, /input\.apply === false/);
 });
 
-test("un 429 Gmail ne court-circuite plus le parse des mails déjà en base", () => {
+test("un 429 Gmail laisse les mails déjà en file pour le passage suivant", () => {
   const route = readFileSync(new URL("../../app/api/cron/gmail-ingest/route.ts", import.meta.url), "utf8");
   assert.equal(route.includes('gmail("traitement"'), false);
   const parseAt = route.indexOf("processReceivedEmailIngest(10)");
   const helperAt = route.indexOf("async function gmail");
   assert.ok(parseAt > helperAt);
-  const call = route.slice(parseAt - 80, parseAt);
-  assert.equal(call.includes("gmail("), false);
+  assert.match(route, /if \(!rateLimited\)/);
+  assert.match(route, /processReceivedEmailIngest\(10\)/);
   assert.match(route, /captureBenjaminArrivals/);
   assert.match(route, /captureUnlabeledCancellations/);
 });
