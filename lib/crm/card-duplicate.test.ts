@@ -6,7 +6,7 @@ import {
   findStayDuplicate,
   sellingPriceConflict,
 } from "./card-duplicate";
-import { decideCardWrite } from "./card-duplicate";
+import { decideCardUpdate, decideCardWrite } from "./card-duplicate";
 
 const parkroyal = {
   id: "54042896-bf8b-465b-8d62-749c4251627e",
@@ -264,5 +264,67 @@ describe("fillMissingCardFields", () => {
   it("détecte un conflit de prix de vente", () => {
     assert.equal(sellingPriceConflict(parkroyal, { ...parkroyalMcp, amount: 500 }), true);
     assert.equal(sellingPriceConflict(parkroyal, parkroyalMcp), false);
+  });
+});
+
+describe("decideCardUpdate", () => {
+  const twin = {
+    ...parkroyal,
+    id: "twin-0210",
+    confirmation_ref: "B6V6AL50506",
+    start_at: "2026-12-05",
+    end_at: "2026-12-08",
+    amount: 1044,
+  };
+  const other = { ...twin, id: "other-0210", title: "SO Sotogrande" };
+
+  it("laisse modifier une note d’une paire déjà facturée", () => {
+    const decision = decideCardUpdate([twin, other], twin, { ...twin, details: { ...twin.details, notes: "Relu" } }, {});
+    assert.equal(decision.action, "create");
+  });
+
+  it("laisse renvoyer une carte inchangée", () => {
+    const decision = decideCardUpdate([twin, other], twin, twin, {});
+    assert.equal(decision.action, "create");
+  });
+
+  it("refuse seulement si la modification crée un nouveau doublon facturé", () => {
+    const lonely = { ...twin, id: "lonely", confirmation_ref: "AUTRE-REF" };
+    const decision = decideCardUpdate([other, lonely], lonely, { ...lonely, confirmation_ref: "B6V6AL50506" }, {});
+    assert.equal(decision.action, "refuse");
+  });
+
+  it("ne fusionne pas un vol, même segment et mêmes passagers", () => {
+    const flight = {
+      id: "vol-1",
+      kind: "flight",
+      title: "Paris → Marrakech",
+      confirmation_ref: "ZUROAF",
+      start_at: "2027-02-12T12:00:00",
+      details: { flight_number: "AT749", passengers: [{ first_name: "Maya", last_name: "Khiari" }] },
+    };
+    assert.equal(findStayDuplicate([flight], { ...flight, title: "Paris → Marrakech" }), null);
+    const decision = decideCardUpdate([flight], flight, { ...flight, title: "Paris → Marrakech " }, {});
+    assert.equal(decision.action, "create");
+  });
+
+  it("ne fusionne pas les séjours Casa Cipriani aux dates différentes", () => {
+    const longStay = {
+      id: "casa-long",
+      kind: "hotel",
+      title: "Casa Cipriani New York",
+      confirmation_ref: "595708644;595708974",
+      start_at: "2026-11-15",
+      end_at: "2026-11-22",
+    };
+    const shortStay = {
+      id: "",
+      kind: "hotel",
+      title: "Casa Cipriani New York",
+      confirmation_ref: "595708974;32548SH083901",
+      start_at: "2026-11-20",
+      end_at: "2026-11-22",
+    };
+    assert.equal(findStayDuplicate([longStay], shortStay), null);
   });
 });

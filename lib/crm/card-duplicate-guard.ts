@@ -1,5 +1,6 @@
 import type { SupabaseClient } from "@supabase/supabase-js";
 import {
+  decideCardUpdate,
   decideCardWrite,
   duplicateCompleteMessage,
   duplicateForceStamp,
@@ -119,7 +120,11 @@ export async function guardDirectCardWrite(
   if (!loaded.billable && incoming.kind !== "hotel") {
     return { action: "create", details: incoming.details, force: false };
   }
-  const decision = decideCardWrite(loaded.cards, incoming, body, ignoreId);
+  const current = ignoreId ? loaded.cards.find((row) => row.id === ignoreId) : null;
+  const decision =
+    ignoreId && current
+      ? decideCardUpdate(loaded.cards, current, incoming, body)
+      : decideCardWrite(loaded.cards, incoming, body, ignoreId);
   if (decision.action === "refuse") {
     return {
       action: "refuse",
@@ -129,13 +134,7 @@ export async function guardDirectCardWrite(
     };
   }
   if (decision.action === "complete") {
-    if (ignoreId) {
-      return {
-        action: "refuse",
-        error: `Cette réservation est déjà sur la carte ${decision.card.id}.`,
-        carte_id: decision.card.id,
-      };
-    }
+    if (ignoreId) return { action: "create", details: incoming.details, force: false };
     const completed = await completeExistingCard(supabase, bookingId, decision.card, incoming, actor);
     if ("error" in completed) return { action: "refuse", error: completed.error || "Carte non complétée.", carte_id: decision.card.id };
     return {

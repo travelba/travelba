@@ -460,7 +460,15 @@ async function updateBookingItem(
       { source: "admin" },
       itemId
     );
-    if (guarded.action === "refuse") return { error: jsonError(guarded.error, 409) };
+    if (guarded.action === "refuse") {
+      return {
+        error: jsonError(guarded.error, 409, {
+          carte_id: guarded.carte_id,
+          carte_force: itemId,
+          confirmation_requise: guarded.confirmation_requise,
+        }),
+      };
+    }
     if (guarded.action === "create" && guarded.force) patch.details = guarded.details;
   }
   const wasHidden =

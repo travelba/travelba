@@ -2,7 +2,6 @@ import { readCardPriceMode } from "./card-price";
 import {
   findFlightCard,
   findHotelExactStay,
-  findHotelSameStay,
   findMatchingItem,
   flightPnrsConflict,
   hotelRefsShareBooking,
@@ -70,11 +69,6 @@ function text(value: unknown) {
 function day(value: string | null | undefined) {
   const raw = (value || "").slice(0, 10);
   return /^\d{4}-\d{2}-\d{2}$/.test(raw) ? raw : "";
-}
-
-function nextDay(iso: string) {
-  const [year, month, date] = iso.split("-").map(Number);
-  return new Date(Date.UTC(year, month - 1, date + 1)).toISOString().slice(0, 10);
 }
 
 function money(value: unknown) {
@@ -186,12 +180,10 @@ export function cardsShareNormalizedRef(left: MatchableItem, right: MatchableIte
 function hotelStayAligns(left: MatchableItem, right: MatchableItem) {
   const leftStart = day(left.start_at);
   const rightStart = day(right.start_at);
-  if (!leftStart || !rightStart) return false;
-  const leftEnd = day(left.end_at) || leftStart;
-  const rightEnd = day(right.end_at) || rightStart;
-  const leftCheckout = leftEnd > leftStart ? leftEnd : nextDay(leftStart);
-  const rightCheckout = rightEnd > rightStart ? rightEnd : nextDay(rightStart);
-  return leftStart < rightCheckout && rightStart < leftCheckout;
+  const leftEnd = day(left.end_at);
+  const rightEnd = day(right.end_at);
+  if (!leftStart || !rightStart || !leftEnd || !rightEnd) return false;
+  return leftStart === rightStart && leftEnd === rightEnd;
 }
 
 function railStayAligns(left: MatchableItem, right: MatchableItem) {
@@ -222,13 +214,11 @@ export function sameStayOrSegment(left: MatchableItem, right: MatchableItem) {
 
 function hotelDatesNeedConfirm(existing: Array<DuplicateCard & { kind: string }>, incoming: MatchableItem) {
   if ((incoming.kind || "") !== "hotel") return null;
-  const exact = findHotelExactStay(existing, incoming);
-  if (exact) return exact;
-  return findHotelSameStay(existing, incoming);
+  return findHotelExactStay(existing, incoming);
 }
 
 export function findStayDuplicate(existing: DuplicateCard[], incoming: MatchableItem): DuplicateHit | null {
-  if (!stayCardKind(incoming.kind)) return null;
+  if ((incoming.kind || "") !== "hotel") return null;
   const probe: MatchableItem = { ...incoming, kind: incoming.kind || "" };
   const active = existing
     .filter((row) => isActiveItem(row) && (row.kind || "") === (incoming.kind || ""))
@@ -370,4 +360,42 @@ export function decideCardWrite(
     };
   }
   return { action: "complete", card: hit.card, message: duplicateCompleteMessage(hit.card.id) };
+}
+
+function hotelDuplicateKey(card: DuplicateCard) {
+  if ((card.kind || "") !== "hotel") return "";
+  const refs = reservationRefTokens(card.confirmation_ref).sort().join(",");
+  const start = day(card.start_at);
+  const end = day(card.end_at);
+  if (!refs || !start || !end) return "";
+  return `${refs}|${start}|${end}`;
+}
+
+/** Une modification ne bloque que si elle crée un doublon hôtel qui n’existait pas déjà. */
+export function decideCardUpdate(
+  existing: DuplicateCard[],
+  current: DuplicateCard,
+  next: DuplicateCard,
+  body: Record<string, unknown>
+): DuplicateDecision {
+  if ((next.kind || "") !== "hotel") return { action: "create", force: false };
+  const pool = existing.filter((row) => row.id !== current.id);
+  const before = findStayDuplicate(pool, { ...current, kind: current.kind || "" });
+  const after = findStayDuplicate(pool, { ...next, kind: next.kind || "" });
+  if (!after) return { action: "create", force: false };
+  if (before && before.card.id === after.card.id) return { action: "create", force: false };
+  if (hotelDuplicateKey(current) && hotelDuplicateKey(current) === hotelDuplicateKey(next) && before) {
+    return { action: "create", force: false };
+  }
+  const decision = decideCardWrite(pool, next, body);
+  if (decision.action === "complete" && cardIsBilled(after.card) && cardIsBilled(next)) {
+    return {
+      action: "refuse",
+      error: `Cette réservation est déjà sur la carte ${decision.card.id}.`,
+      status: 409,
+      carte_id: decision.card.id,
+    };
+  }
+  if (decision.action === "complete") return { action: "create", force: false };
+  return decision;
 }

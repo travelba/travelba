@@ -37,7 +37,7 @@ import {
   loadActiveBookingCards,
   stampForcedDuplicate,
 } from "@/lib/crm/card-duplicate-guard";
-import { stayCardKind, wantsForceDuplicate } from "@/lib/crm/card-duplicate";
+import { decideCardUpdate, stayCardKind, wantsForceDuplicate } from "@/lib/crm/card-duplicate";
 import { journalCardWrite, type CardWriteActor } from "@/lib/crm/card-write-log";
 
 const SORT_ORDER_ERROR = `Ordre de la carte invalide (0 à ${MAX_SORT_ORDER}).`;
@@ -537,7 +537,18 @@ export async function patchStaffBookingCard(
       amount: "amount" in patch ? (patch.amount as number | null) : parseMoney(row.amount),
       details: nextDetails,
     };
-    const decision = decideCardWrite(loaded.cards, incoming, body, itemId);
+    const currentCard = {
+      id: itemId,
+      kind: row.kind,
+      title: row.title,
+      supplier: row.supplier,
+      confirmation_ref: row.confirmation_ref,
+      start_at: row.start_at,
+      end_at: (current as { end_at?: string | null }).end_at,
+      amount: parseMoney(row.amount),
+      details: (row.details || null) as Record<string, unknown> | null,
+    };
+    const decision = decideCardUpdate(loaded.cards, currentCard, incoming, body);
     if (decision.action === "refuse") {
       return {
         error: decision.error,
@@ -546,14 +557,7 @@ export async function patchStaffBookingCard(
         confirmation_requise: decision.confirmation_requise,
       };
     }
-    if (decision.action === "complete") {
-      return {
-        error: `Cette réservation est déjà sur la carte ${decision.card.id}.`,
-        status: 409,
-        carte_id: decision.card.id,
-      };
-    }
-    if (decision.force) patch.details = stampForcedDuplicate(nextDetails);
+    if (decision.action === "create" && decision.force) patch.details = stampForcedDuplicate(nextDetails);
   }
   const { data, error } = await writeBookingItem(supabase, "update", patch, { id: itemId, bookingId });
   if (error || !data) return { error: dbErrorMessage(error as DbErrorLike, "Carte non modifiée."), status: 400 };

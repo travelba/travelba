@@ -100,6 +100,18 @@ begin
     return new;
   end if;
   if tg_op = 'UPDATE' then
+    if old.booking_id is distinct from new.booking_id
+      and old.kind is not distinct from new.kind
+      and old.confirmation_ref is not distinct from new.confirmation_ref
+      and old.start_at is not distinct from new.start_at
+      and old.end_at is not distinct from new.end_at
+      and old.amount is not distinct from new.amount
+      and old.details is not distinct from new.details
+      and old.price_mode is not distinct from new.price_mode
+      and old.lifecycle is not distinct from new.lifecycle
+    then
+      return new;
+    end if;
     was_billed := public.crm_card_billed_mode(old.details, old.price_mode, old.amount) = 'avec'
       and coalesce(old.amount, 0) > 0
       and coalesce(old.lifecycle, 'active') = 'active'
@@ -113,6 +125,26 @@ begin
         is not distinct from public.crm_card_billed_mode(new.details, new.price_mode, new.amount)
     then
       return new;
+    end if;
+    if was_billed and old.start_at is not null then
+      if exists (
+        select 1
+        from public.crm_booking_items prior
+        join public.crm_bookings prior_booking on prior_booking.id = prior.booking_id
+        where prior.id is distinct from old.id
+          and prior.kind = 'hotel'
+          and coalesce(prior.lifecycle, 'active') = 'active'
+          and prior.superseded_by is null
+          and public.crm_booking_cards_are_billed(prior_booking)
+          and public.crm_card_billed_mode(prior.details, prior.price_mode, prior.amount) = 'avec'
+          and coalesce(prior.amount, 0) > 0
+          and prior.start_at is not null
+          and public.crm_hotel_ref_tokens(prior.confirmation_ref) && public.crm_hotel_ref_tokens(old.confirmation_ref)
+          and prior.start_at::date = old.start_at::date
+          and coalesce(prior.end_at::date, prior.start_at::date) = coalesce(old.end_at::date, old.start_at::date)
+      ) then
+        return new;
+      end if;
     end if;
   end if;
   tokens := public.crm_hotel_ref_tokens(new.confirmation_ref);
@@ -131,8 +163,11 @@ begin
     and public.crm_card_billed_mode(other.details, other.price_mode, other.amount) = 'avec'
     and coalesce(other.amount, 0) > 0
     and other.start_at is not null
+    and new.end_at is not null
+    and other.end_at is not null
+    and other.start_at::date = new.start_at::date
+    and other.end_at::date = new.end_at::date
     and public.crm_hotel_ref_tokens(other.confirmation_ref) && tokens
-    and public.crm_hotel_nights_overlap(other.start_at, other.end_at, new.start_at, new.end_at)
   limit 1;
   if hit is not null then
     raise exception 'Cette réservation d’hôtel est déjà facturée sur % (carte %). Forcez seulement s’il s’agit d’une autre chambre.', dossier, hit
