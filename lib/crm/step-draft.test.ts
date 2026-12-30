@@ -82,6 +82,35 @@ describe("étape en attente d’enregistrement", () => {
     assert.deepEqual(plan.order, ["b", "a"]);
   });
 
+  it("ne voit pas un changement quand seule l’écriture de la date ou l’ordre des détails diffère", () => {
+    const hotel = step({
+      id: "a",
+      start_at: "2027-01-12T00:00:00+00:00",
+      end_at: "2027-01-15 00:00:00+00",
+      details: { city: "Casablanca", hotel_name: "Four Seasons" },
+    });
+    const rewritten = step({
+      id: "a",
+      start_at: "2027-01-12",
+      end_at: "2027-01-15",
+      details: { hotel_name: "Four Seasons", city: "Casablanca" },
+    });
+    assert.equal(stepCommitPlan([hotel], [rewritten]).pending, false);
+    const flight = step({
+      id: "b",
+      kind: "flight",
+      start_at: "2027-01-10T11:05:00+00:00",
+      end_at: "2027-01-10T15:15:00+00:00",
+    });
+    const local = step({
+      id: "b",
+      kind: "flight",
+      start_at: "2027-01-10T11:05:00",
+      end_at: "2027-01-10T15:15:00",
+    });
+    assert.equal(stepCommitPlan([flight], [local]).pending, false);
+  });
+
   it("retient Cacher jusqu’à l’enregistrement", () => {
     const plan = stepCommitPlan(
       [step({ id: "a" })],

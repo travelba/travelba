@@ -84,6 +84,8 @@ export function dbErrorMessage(error: DbErrorLike, fallback = "Opération imposs
   switch (code) {
     case "23505":
       return constraintMessage(error?.message) || (column ? `Cette valeur existe déjà (${column}).` : "Cette valeur existe déjà.");
+    case "TBD01":
+      return error?.message || "Cette réservation d’hôtel est déjà facturée. Forcez seulement s’il s’agit d’une autre chambre.";
     case "P0002":
       return "Carte introuvable.";
     case "23503":

@@ -1,7 +1,7 @@
 import type { ConciergeHistoryTurn } from "./whatsapp-conversation";
 
 const CLIENT_TURNS = 6;
-const MAX_BODY = 700;
+const MAX_BODY = 4000;
 
 function fold(value: string) {
   return value

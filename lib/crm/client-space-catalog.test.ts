@@ -81,6 +81,13 @@ test("annuler le séjour reste à l’agence, annuler l’hôtel est le geste du
   assert.equal(classifyClientSpace("Retirez la carte bancaire 4242")?.id, "retirer_carte");
   assert.equal(classifyClientSpace("Enregistrer une carte")?.id, "enregistrer_carte");
   assert.equal(classifyClientSpace("Annule l’hôtel Mondrian")?.id, "annuler_hotel");
+  assert.equal(classifyClientSpace("Pouvez-vous annuler mon hôtel ?")?.id, "annuler_hotel");
+  assert.equal(
+    classifyClientSpace(
+      "Devis pour un séjour à Chamonix, Lykke Hôtel, avec les conditions d’annulation."
+    ),
+    null
+  );
   assert.equal(classifyClientSpace("Je veux payer mon encours")?.id, "regler_encours");
   assert.equal(classifyClientSpace("Change mon mot de passe")?.id, "mot_de_passe");
   assert.equal(classifyClientSpace("Ajoute l’accompagnateur Marie Martin")?.id, "ajouter_accompagnateur");

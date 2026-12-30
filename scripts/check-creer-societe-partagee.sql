@@ -209,7 +209,7 @@ begin
   ) or exists (
     select 1 from public.crm_transactions t
     join public.crm_bookings b on b.id = t.booking_id
-    where b.reference = 'TB-NILOS-AIL' and t.company_id is not null
+    where b.reference = 'TB-NILOS-AIL' and t.company_id is distinct from decoy
   ) then
     raise exception 'une transaction hors périmètre a été rattachée';
   end if;

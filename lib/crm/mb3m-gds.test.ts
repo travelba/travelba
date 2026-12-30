@@ -581,17 +581,66 @@ describe("vols déjà dans MB3M via Amadeus", () => {
     };
     tables.crm_mb3m_parties.push(second);
     party.company_id = null;
-    await assert.rejects(
-      () =>
-        writeSharedMb3mParty(admin, {
-          customerId: "bdcec465-2222-4222-8222-222222222222",
-          sharedCompanyId: company,
-          billingCompanyId: benFiche,
-          uid,
-          partnerId: null,
-        }),
-      /Plusieurs clients MB3M/
-    );
+    await writeSharedMb3mParty(admin, {
+      customerId: "bdcec465-2222-4222-8222-222222222222",
+      sharedCompanyId: company,
+      billingCompanyId: benFiche,
+      uid,
+      partnerId: null,
+    });
+    assert.equal(second.mb3m_uid, "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa");
+    assert.equal(party.company_id, null);
+  });
+
+  it("Nilos : deux clients MB3M, la fiche de Raphaël reprend le sien", async () => {
+    const nilos = "43a19fc1-36ba-4814-87d1-38f507192514";
+    const billR = "ee270a86-c679-47c6-bb37-33f8e65fd45a";
+    const billE = "34301497-a484-42d2-a198-2e7c62cc610b";
+    const uidR = "b3fcd713-d0fa-4eb3-8897-49c05e1c36ae";
+    const uidE = "c43582ca-a3e4-4dec-8ad6-6355c126df30";
+    const booking = "02110000-0000-4000-8000-000000000211";
+    const nilosAdmin = memoryAdmin({
+      crm_bookings: [
+        {
+          id: booking,
+          company_id: nilos,
+          payer_kind: "company",
+          customer_id: "30c1eaff-a968-4e1e-9387-05450e90e024",
+          billing_company_id: billR,
+        },
+      ],
+      crm_billing_companies: [
+        { id: billR, shared_company_id: nilos },
+        { id: billE, shared_company_id: nilos },
+      ],
+      crm_mb3m_parties: [
+        {
+          id: "party-raphael",
+          billing_company_id: billR,
+          company_id: null,
+          mb3m_uid: uidR,
+          realm: mb3mRealm(),
+          customer_id: "30c1eaff-a968-4e1e-9387-05450e90e024",
+        },
+        {
+          id: "party-eytan",
+          billing_company_id: billE,
+          company_id: null,
+          mb3m_uid: uidE,
+          realm: mb3mRealm(),
+          customer_id: "f41a588d-4c27-48fc-9506-0b24c2daffeb",
+        },
+      ],
+      crm_mb3m_pieces: [],
+      crm_company_members: [],
+    });
+    const found = await mb3mPayerCustomerUid(nilosAdmin, {
+      payerId: "30c1eaff-a968-4e1e-9387-05450e90e024",
+      billingCompanyId: billR,
+      bookingId: booking,
+    });
+    assert.equal(found.uid, uidR);
+    assert.equal(found.sharedCompanyId, nilos);
   });
 
   it("une société sans client MB3M ne bloque pas la recherche Amadeus", async () => {

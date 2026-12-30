@@ -7,6 +7,9 @@ import { missingDbColumn } from "@/lib/crm/optional-column";
 import { downloadCrmFile, removeCrmFiles } from "@/lib/crm/files";
 import { parseStepCommit } from "@/lib/crm/step-add";
 import { commitAddedSteps, discardStepPaths, loadStepContext, stepAddAllowed, type LoadedCard } from "@/lib/crm/step-add-run";
+import { guardDirectCardWrite } from "@/lib/crm/card-duplicate-guard";
+import { stayCardKind } from "@/lib/crm/card-duplicate";
+import { journalCardWrite } from "@/lib/crm/card-write-log";
 import type { SupabaseClient } from "@supabase/supabase-js";
 
 export const runtime = "nodejs";
@@ -21,9 +24,49 @@ async function writeRow(
   row: Record<string, unknown>,
   id?: string
 ) {
-  const run = (payload: Record<string, unknown>) => {
+  const run = async (payload: Record<string, unknown>) => {
     if (action === "insert") {
-      return supabase.from("crm_booking_items").insert({ booking_id: bookingId, ...payload }).select("id").single();
+      const kind = typeof payload.kind === "string" ? payload.kind : "";
+      if (stayCardKind(kind)) {
+        const guarded = await guardDirectCardWrite(
+          supabase,
+          bookingId,
+          {
+            id: "",
+            kind,
+            title: typeof payload.title === "string" ? payload.title : null,
+            supplier: typeof payload.supplier === "string" ? payload.supplier : null,
+            confirmation_ref: typeof payload.confirmation_ref === "string" ? payload.confirmation_ref : null,
+            start_at: typeof payload.start_at === "string" ? payload.start_at : null,
+            end_at: typeof payload.end_at === "string" ? payload.end_at : null,
+            amount: typeof payload.amount === "number" ? payload.amount : null,
+            details:
+              payload.details && typeof payload.details === "object"
+                ? (payload.details as Record<string, unknown>)
+                : {},
+          },
+          payload.duplicateAction === "create" || payload.forcer_doublon === true ? { forcer_doublon: true } : payload,
+          { source: "etapes", path: `/api/admin/bookings/${bookingId}/etapes` }
+        );
+        if (guarded.action === "refuse") throw new Error(guarded.error);
+        if (guarded.action === "complete") return { data: { id: guarded.carte_id }, error: null };
+        payload = { ...payload, details: guarded.details };
+      }
+      const row = { ...payload };
+      delete row.forcer_doublon;
+      delete row.duplicateAction;
+      delete row.confirmer_doublon;
+      const inserted = await supabase.from("crm_booking_items").insert({ booking_id: bookingId, ...row }).select("id").single();
+      if (!inserted.error && inserted.data) {
+        await journalCardWrite({
+          bookingId,
+          cardId: String((inserted.data as { id: string }).id),
+          title: String(payload.title || ""),
+          actor: { source: "etapes", path: `/api/admin/bookings/${bookingId}/etapes` },
+          gesture: payload.forcer_doublon === true || payload.duplicateAction === "create" ? "force" : "create",
+        });
+      }
+      return inserted;
     }
     return supabase.from("crm_booking_items").update(payload).eq("id", id || "").eq("booking_id", bookingId).select("id").single();
   };

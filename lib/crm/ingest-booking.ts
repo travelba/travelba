@@ -670,16 +670,14 @@ async function upsertItemsAndTravelers(
           if (emailIngestId || opts?.keepSellingPrice) preserveManualTicketCount(insertedDetails, null);
           markImportedSellingTotal(kind, insertedDetails, amount);
         }
-        const { data: inserted, error } = await supabase
-          .from("crm_booking_items")
-          .insert({
-            booking_id: bookingId,
-            sort_order: sort++,
-            ...payload,
-            details: insertedDetails,
-          })
-          .select("id")
-          .single();
+        const { insertItemRow } = await import("@/lib/crm/booking-item-write");
+        const { data: inserted, error } = await insertItemRow(supabase, {
+          booking_id: bookingId,
+          sort_order: sort++,
+          ...payload,
+          details: insertedDetails,
+          ...(replacing ? { remplacement: true } : {}),
+        });
         if (error) throw dbFailure(error, "Carte non enregistrée.");
         if (inserted?.id) {
           createdIds.push(inserted.id);

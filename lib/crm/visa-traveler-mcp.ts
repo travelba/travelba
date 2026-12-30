@@ -65,7 +65,7 @@ export async function lireVisaVoyageurs(args: Record<string, unknown>) {
     loadVisaTravelerRows(admin, booking.id),
   ]);
   const party = (travelers || []) as CrmBookingTraveler[];
-  const docs = (documents || []) as CrmTravelDocument[];
+  const docs = ((documents || []) as CrmTravelDocument[]).filter((doc) => !doc.archived_at);
   const today = todayIsoDate();
   const countries = (countryFilter ? [countryFilter] : ["IL", "US", "GB"]) as VisaCorridor[];
   const lignes = countries.flatMap((country) => {

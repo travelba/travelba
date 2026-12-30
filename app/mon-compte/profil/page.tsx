@@ -4,6 +4,7 @@ import { createClient } from "@/lib/supabase/server";
 import { ensureCustomerForUser } from "@/lib/crm/auth";
 import { readVerifiedUser } from "@/lib/crm/verified-user";
 import { DESK_COOKIE, deskBypass } from "@/lib/crm/desk-mode";
+import { activeTravelDocuments } from "@/lib/crm/passport-archive";
 import type { CrmTravelDocument } from "@/lib/crm/types";
 import { AccountDeletion } from "@/components/account/AccountDeletion";
 import { ReferralShare } from "@/components/account/ReferralShare";
@@ -38,7 +39,11 @@ export default async function ProfilPage() {
     <div className="space-y-4">
       {!customer.phone && !desk ? <PhoneWallBanner /> : null}
 
-      <ProfileForm key={customer.updated_at} customer={customer} documents={(documents || []) as CrmTravelDocument[]} />
+      <ProfileForm
+        key={customer.updated_at}
+        customer={customer}
+        documents={activeTravelDocuments((documents || []) as CrmTravelDocument[])}
+      />
 
       {share ? (
         <ReferralShare remaining={share.remaining} cap={share.cap} firstName={share.firstName} />

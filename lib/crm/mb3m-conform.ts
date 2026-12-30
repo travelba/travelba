@@ -587,7 +587,15 @@ export function mb3mDossierExpenseLabel(input: {
 
 export function isMb3mAgencyCommissionLabel(label: string) {
   const fold = foldMb3mName(label);
-  return fold === "commission d agence" || fold === "frais d agence";
+  if (!fold || fold.includes("billetterie")) return false;
+  return (
+    fold === "commission d agence" ||
+    fold === "frais d agence" ||
+    fold.startsWith("commission d agence ") ||
+    fold.startsWith("frais d agence ") ||
+    fold.includes(" commission d agence") ||
+    fold.includes(" frais d agence")
+  );
 }
 
 /** « 10 % », « 7,5 % » ou « 5 % » dans le libellé. « 15 % » ne compte pas. */
@@ -661,7 +669,13 @@ function diversTerrestreLine(line: Mb3mAccountLine, item: Mb3mConformItem | null
   };
 }
 
-function agencyFeeLine(line: Mb3mAccountLine, reference: string | null | undefined, agencyFeeRate: number | null | undefined): Mb3mAccountLine {
+function agencyFeeLine(
+  line: Mb3mAccountLine,
+  reference: string | null | undefined,
+  agencyFeeRate: number | null | undefined,
+  keepLabel = false
+): Mb3mAccountLine {
+  const amount = Math.round(line.amount * 100) / 100;
   return {
     ...line,
     activityId: null,
@@ -669,7 +683,8 @@ function agencyFeeLine(line: Mb3mAccountLine, reference: string | null | undefin
     agencyProvider: true,
     providerId: null,
     providerName: null,
-    margin: null,
+    // 100 % marge. Le net 0 est refusé par MB3M : l’envoi pose le plancher.
+    margin: amount,
     note: null,
     held: false,
     rollup: false,
@@ -679,8 +694,13 @@ function agencyFeeLine(line: Mb3mAccountLine, reference: string | null | undefin
     refPiece: null,
     refCommand: null,
     ticketRefs: [],
-    label: mb3mAgencyFeeInvoiceLabel({ rate: agencyFeeRate, reference }),
+    label: keepLabel ? line.label : mb3mAgencyFeeInvoiceLabel({ rate: agencyFeeRate, reference }),
   };
+}
+
+function plainAgencyCommissionLabel(label: string) {
+  const fold = foldMb3mName(label);
+  return fold === "commission d agence" || /^frais agence( |$)/.test(fold);
 }
 
 function ticketingFeeLine(line: Mb3mAccountLine): Mb3mAccountLine {
@@ -744,8 +764,13 @@ export function conformMb3mAccountLines(
     if ((feeLike || isMb3mClientExpense(kind, line.label)) && ticketingFee) {
       return ticketingFeeLine(line);
     }
-    if (feeLike && mb3mIsAgencyFeeLabel(line.label) && !ticketingFee) {
-      return agencyFeeLine(line, reference, agencyFeeRate);
+    const agencyNamed =
+      isMb3mAgencyCommissionLabel(line.label) ||
+      isMb3mAgencyCommissionLabel(item?.title || "") ||
+      isMb3mAgencyCommissionLabel(expenseType({ title: item?.title, ledgerLabel: line.label }).type);
+    if (!ticketingFee && line.amount > 0 && ((feeLike && mb3mIsAgencyFeeLabel(line.label)) || agencyNamed)) {
+      const keepLabel = !plainAgencyCommissionLabel(line.label) && !mb3mLabeledAgencyPercent(line.label);
+      return agencyFeeLine(line, reference, agencyFeeRate, keepLabel);
     }
     if (feeLike && discountFee) return discountFeeLine(line);
     const dossierExpense = feeLike || isMb3mClientExpense(kind, line.label);
@@ -1049,8 +1074,34 @@ export function mb3mInvoiceRefCommand(dossierRef: string, lines: Mb3mLine[]) {
   return dossierRef;
 }
 
-/** Ligne SOAP. Les frais d’agence sont Custom, sans marge. Les vols partent avec la commission fixe de 1 €, sans CommissionId, seulement si le drapeau est ouvert. Le train et le maritime partent toujours en 22. */
+/** Ligne SOAP. Les frais d’agence partent en Standard, marge entière. Les vols partent avec la commission fixe de 1 €, sans CommissionId, seulement si le drapeau est ouvert. Le train et le maritime partent toujours en 22. */
 export function mb3mConformInvoiceLine(line: Mb3mAccountLine, minNet: number): Mb3mLine {
+  const agencyMargin =
+    line.customCode === MB3M_CLIENT_FEE_CODE ||
+    line.customCode === "13" ||
+    (line.amount > 0 && isMb3mAgencyCommissionLabel(line.label) && !mb3mTicketingFeeLabel(line.label));
+  if (agencyMargin) {
+    const amount = Math.round(line.amount * 100) / 100;
+    let net = 0;
+    let margin = amount;
+    // MB3M refuse une ligne Standard à net 0 (-504). Le centime reste le plancher.
+    if (amount >= minNet && net < minNet) {
+      net = minNet;
+      margin = Math.round((amount - minNet) * 100) / 100;
+    }
+    const keepLabel = line.label.startsWith("Frais agence") || isMb3mAgencyCommissionLabel(line.label);
+    return {
+      label: keepLabel ? line.label : mb3mFeeLabel(line.customCode || MB3M_CLIENT_FEE_CODE, line.label),
+      quantity: 1,
+      netPriceUnit: net,
+      netPriceTotal: net,
+      activityId: MB3M_ACTIVITY.land,
+      type: "Standard",
+      providerRole: "agency",
+      marginUnit: margin,
+      note: null,
+    };
+  }
   if (line.customCode) {
     const amount = Math.round(line.amount * 100) / 100;
     const keepLabel = line.label.startsWith("Frais agence");

@@ -31,6 +31,15 @@ import {
   type ExpensePreset,
 } from "@/lib/crm/expense-presets";
 import { loadExpensePresets } from "@/lib/crm/expense-presets-db";
+import {
+  completeExistingCard,
+  decideCardWrite,
+  guardDirectCardWrite,
+  loadActiveBookingCards,
+  stampForcedDuplicate,
+} from "@/lib/crm/card-duplicate-guard";
+import { decideCardUpdate, stayCardKind, wantsForceDuplicate } from "@/lib/crm/card-duplicate";
+import { journalCardWrite, type CardWriteActor } from "@/lib/crm/card-write-log";
 
 const SORT_ORDER_ERROR = `Ordre de la carte invalide (0 à ${MAX_SORT_ORDER}).`;
 
@@ -73,7 +82,58 @@ async function writeBookingItem(
 
 /** Insert d’une carte. Sans la colonne `price_mode`, l’écriture reprend sans elle. */
 export async function insertItemRow(supabase: SupabaseClient, payload: Record<string, unknown>) {
-  return writeBookingItem(supabase, "insert", payload);
+  const bookingId = typeof payload.booking_id === "string" ? payload.booking_id : "";
+  const kind = typeof payload.kind === "string" ? payload.kind : "";
+  if (bookingId && stayCardKind(kind)) {
+    const details =
+      payload.details && typeof payload.details === "object" && !Array.isArray(payload.details)
+        ? (payload.details as Record<string, unknown>)
+        : {};
+    const guarded = await guardDirectCardWrite(
+      supabase,
+      bookingId,
+      {
+        id: "",
+        kind,
+        title: typeof payload.title === "string" ? payload.title : null,
+        supplier: typeof payload.supplier === "string" ? payload.supplier : null,
+        confirmation_ref: typeof payload.confirmation_ref === "string" ? payload.confirmation_ref : null,
+        start_at: typeof payload.start_at === "string" ? payload.start_at : null,
+        end_at: typeof payload.end_at === "string" ? payload.end_at : null,
+        amount: typeof payload.amount === "number" || typeof payload.amount === "string" ? payload.amount : null,
+        details,
+        price_mode: typeof payload.price_mode === "string" ? payload.price_mode : null,
+      },
+      payload,
+      { source: "ingest" }
+    );
+    const paid = payload.supplier_paid === true || payload.remplacement === true;
+    if (guarded.action === "refuse" && !paid) return { data: null, error: { message: guarded.error } };
+    if (guarded.action === "complete" && !paid) return { data: guarded.item, error: null };
+    if (guarded.action === "create") payload = { ...payload, details: guarded.details };
+  }
+  if (payload.supplier_paid === true || payload.remplacement === true) {
+    const details =
+      payload.details && typeof payload.details === "object" && !Array.isArray(payload.details)
+        ? (payload.details as Record<string, unknown>)
+        : {};
+    payload = { ...payload, details: { ...details, force_billed_duplicate: true } };
+  }
+  delete payload.supplier_paid;
+  delete payload.remplacement;
+  const written = await writeBookingItem(supabase, "insert", payload);
+  if (!written.error && written.data && bookingId) {
+    await journalCardWrite({
+      bookingId,
+      cardId: String((written.data as { id?: string }).id || ""),
+      title: String(payload.title || ""),
+      actor: { source: typeof payload.details === "object" && payload.details && (payload.details as Record<string, unknown>).source === "ratehawk" ? "ratehawk" : typeof payload.details === "object" && payload.details && (payload.details as Record<string, unknown>).source === "little_emperors" ? "little_emperors" : "ingest" },
+      gesture: payload.details && typeof payload.details === "object" && (payload.details as Record<string, unknown>).force_billed_duplicate === true
+        ? "force"
+        : "create",
+    });
+  }
+  return written;
 }
 
 function knownKind(value: unknown) {
@@ -115,8 +175,18 @@ async function billingCompanyPatch(supabase: SupabaseClient, bookingId: string, 
 export async function addStaffBookingCard(
   supabase: SupabaseClient,
   bookingId: string,
-  body: Record<string, unknown>
-): Promise<{ item: Record<string, unknown>; ledgerWarning: string | null } | { error: string; status: number }> {
+  body: Record<string, unknown>,
+  actor: CardWriteActor = { source: "admin" }
+): Promise<
+  | {
+      item: Record<string, unknown>;
+      ledgerWarning: string | null;
+      completed?: boolean;
+      message?: string;
+      carte_id?: string;
+    }
+  | { error: string; status: number; carte_id?: string; confirmation_requise?: boolean }
+> {
   const title = String(body.title || "").trim();
   const kind = knownKind(body.kind || "fee");
   if (!kind) return { error: "Type de carte inconnu", status: 400 };
@@ -148,7 +218,7 @@ export async function addStaffBookingCard(
   }
   const { data: existing, error: existingError } = await supabase
     .from("crm_booking_items")
-    .select("id, sort_order, kind, title, start_at, end_at, lifecycle, details")
+    .select("id, sort_order, kind, title, start_at, end_at, lifecycle, details, confirmation_ref, supplier, amount, visible_to_client, price_mode")
     .eq("booking_id", bookingId);
   if (existingError) return { error: dbErrorMessage(existingError as DbErrorLike, "Carte non créée."), status: 400 };
   const rows = (existing || []) as {
@@ -160,6 +230,11 @@ export async function addStaffBookingCard(
     end_at?: string | null;
     lifecycle?: string | null;
     details?: Record<string, unknown> | null;
+    confirmation_ref?: string | null;
+    supplier?: string | null;
+    amount?: number | string | null;
+    visible_to_client?: boolean | null;
+    price_mode?: string | null;
   }[];
   const maxSort = rows.reduce((max, row) => Math.max(max, Number(row.sort_order || 0)), -1);
   const sortOrder = body.sort_order == null || body.sort_order === "" ? maxSort + 1 : parseSortOrder(body.sort_order);
@@ -224,6 +299,50 @@ export async function addStaffBookingCard(
     nextDetails = withCardPriceMode(nextDetails, columnMode);
   }
   if (kind === "rail") nextDetails = stampRailPassengerSeats(nextDetails);
+  const incoming = {
+    id: "",
+    kind,
+    title: String(nextBody.title || title).trim(),
+    supplier: typeof nextBody.supplier === "string" ? nextBody.supplier : null,
+    confirmation_ref: typeof nextBody.confirmation_ref === "string" ? nextBody.confirmation_ref : null,
+    start_at: typeof nextBody.start_at === "string" ? nextBody.start_at : null,
+    end_at: typeof nextBody.end_at === "string" ? nextBody.end_at : null,
+    amount: nextAmount,
+    details: nextDetails,
+    price_mode: columnMode,
+  };
+  if (stayCardKind(kind)) {
+    const decision = decideCardWrite(
+      rows.map((row) => ({
+        id: String(row.id || ""),
+        kind: row.kind,
+        title: row.title,
+        supplier: row.supplier,
+        confirmation_ref: row.confirmation_ref,
+        start_at: row.start_at,
+        end_at: row.end_at,
+        amount: row.amount,
+        details: row.details,
+        lifecycle: row.lifecycle,
+        visible_to_client: row.visible_to_client,
+        price_mode: row.price_mode,
+      })),
+      incoming,
+      body
+    );
+    if (decision.action === "refuse") {
+      return {
+        error: decision.error,
+        status: decision.status,
+        carte_id: decision.carte_id,
+        confirmation_requise: decision.confirmation_requise,
+      };
+    }
+    if (decision.action === "complete") {
+      return completeExistingCard(supabase, bookingId, decision.card, incoming, actor);
+    }
+    if (decision.force) nextDetails = stampForcedDuplicate(nextDetails);
+  }
   const company = await billingCompanyPatch(supabase, bookingId, body.billing_company_id);
   if ("error" in company && company.error) return { error: company.error, status: 400 };
   const { data, error } = await writeBookingItem(supabase, "insert", {
@@ -263,6 +382,13 @@ export async function addStaffBookingCard(
     }
   }
   const warning = await ledgerWarning("Ajout enregistré", () => refreshBookingLedger(supabase, bookingId));
+  await journalCardWrite({
+    bookingId,
+    cardId: String(data.id),
+    title: String(data.title || nextBody.title || title),
+    actor,
+    gesture: stayCardKind(kind) && wantsForceDuplicate(body) ? "force" : "create",
+  });
   return { item: data as Record<string, unknown>, ledgerWarning: warning };
 }
 
@@ -275,10 +401,13 @@ export async function patchStaffBookingCard(
   bookingId: string,
   itemId: string,
   body: Record<string, unknown>
-): Promise<{ item: Record<string, unknown>; ledgerWarning: string | null } | { error: string; status: number }> {
+): Promise<
+  | { item: Record<string, unknown>; ledgerWarning: string | null }
+  | { error: string; status: number; carte_id?: string; confirmation_requise?: boolean }
+> {
   const { data: current, error: currentError } = await supabase
     .from("crm_booking_items")
-    .select("id, kind, title, amount, start_at, details, confirmation_ref, supplier, lifecycle, include_in_ledger")
+    .select("id, kind, title, amount, start_at, end_at, details, confirmation_ref, supplier, lifecycle, include_in_ledger")
     .eq("id", itemId)
     .eq("booking_id", bookingId)
     .maybeSingle();
@@ -403,6 +532,45 @@ export async function patchStaffBookingCard(
     patch.details = normalizeHotelBreakfastDetails(patch.details as Record<string, unknown>);
   }
   if (!Object.keys(patch).length) return { error: "Rien à mettre à jour", status: 400 };
+  if (stayCardKind(row.kind)) {
+    const loaded = await loadActiveBookingCards(supabase, bookingId);
+    if ("error" in loaded) return { error: loaded.error || "Cartes du dossier illisibles.", status: 400 };
+    const nextDetails = (
+      patch.details && typeof patch.details === "object" ? patch.details : row.details
+    ) as Record<string, unknown> | null;
+    const incoming = {
+      id: itemId,
+      kind: row.kind,
+      title: typeof patch.title === "string" ? patch.title : row.title,
+      supplier: "supplier" in patch ? (patch.supplier as string | null) : row.supplier,
+      confirmation_ref: "confirmation_ref" in patch ? (patch.confirmation_ref as string | null) : row.confirmation_ref,
+      start_at: "start_at" in patch ? (patch.start_at as string | null) : row.start_at,
+      end_at: "end_at" in patch ? (patch.end_at as string | null) : (current as { end_at?: string | null }).end_at,
+      amount: "amount" in patch ? (patch.amount as number | null) : parseMoney(row.amount),
+      details: nextDetails,
+    };
+    const currentCard = {
+      id: itemId,
+      kind: row.kind,
+      title: row.title,
+      supplier: row.supplier,
+      confirmation_ref: row.confirmation_ref,
+      start_at: row.start_at,
+      end_at: (current as { end_at?: string | null }).end_at,
+      amount: parseMoney(row.amount),
+      details: (row.details || null) as Record<string, unknown> | null,
+    };
+    const decision = decideCardUpdate(loaded.cards, currentCard, incoming, body);
+    if (decision.action === "refuse") {
+      return {
+        error: decision.error,
+        status: decision.status,
+        carte_id: decision.carte_id,
+        confirmation_requise: decision.confirmation_requise,
+      };
+    }
+    if (decision.action === "create" && decision.force) patch.details = stampForcedDuplicate(nextDetails);
+  }
   if (!("kind" in patch) && row.kind) patch.kind = row.kind;
   const { data, error } = await writeBookingItem(supabase, "update", patch, { id: itemId, bookingId });
   if (error || !data) return { error: dbErrorMessage(error as DbErrorLike, "Carte non modifiée."), status: 400 };

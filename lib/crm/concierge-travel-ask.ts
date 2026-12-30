@@ -329,7 +329,7 @@ export function parseNaturalDates(message: string, now = new Date()): TravelDate
 
   const range = text.match(
     new RegExp(
-      `\\b(?:du\\s+)?(\\d{1,2})(?:er)?\\s+(?:au\\s+)?(\\d{1,2})(?:er)?\\s+(${MONTH_ALT})(?:\\s+(\\d{4}))?`
+      `\\b(?:du\\s+)?(?:(?:${WEEKDAY_ALT})\\s+)?(\\d{1,2})(?:er)?\\s+au\\s+(?:(?:${WEEKDAY_ALT})\\s+)?(\\d{1,2})(?:er)?\\s+(${MONTH_ALT})(?:\\s+(\\d{4}))?`
     )
   );
   if (range) {

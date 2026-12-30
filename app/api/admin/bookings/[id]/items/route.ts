@@ -31,6 +31,8 @@ import { expenseLooksUnconverted, EXPENSE_EUR_MANUAL_KEY, EXPENSE_EUR_SOURCE_KEY
 import { settleExpenseWrite } from "@/lib/crm/expense-eur-db";
 import { awaitingExpenseDetails, validatedExpenseDetails } from "@/lib/crm/expense-validation";
 import { addStaffBookingCard } from "@/lib/crm/booking-item-write";
+import { guardDirectCardWrite } from "@/lib/crm/card-duplicate-guard";
+import { stayCardKind } from "@/lib/crm/card-duplicate";
 import { persistBookingCardOrder } from "@/lib/crm/item-order";
 import { isAutoTicketingExpense, TICKETING_FEE_OFF } from "@/lib/crm/ticketing-fee";
 import { composeAccueilVip, readAccueilVipFields, type AccueilVipFlight } from "@/lib/crm/accueil-vip";
@@ -436,6 +438,39 @@ async function updateBookingItem(
     patch.details = normalizeHotelBreakfastDetails(patch.details as Record<string, unknown>);
   }
   if (!Object.keys(patch).length) return { error: jsonError("Rien à mettre à jour") };
+  if (stayCardKind(nextKind)) {
+    const nextDetails = (
+      patch.details && typeof patch.details === "object" ? patch.details : current.details
+    ) as Record<string, unknown> | null;
+    const guarded = await guardDirectCardWrite(
+      supabase,
+      bookingId,
+      {
+        id: itemId,
+        kind: nextKind,
+        title: typeof patch.title === "string" ? patch.title : current.title,
+        supplier: "supplier" in patch ? (patch.supplier as string | null) : current.supplier,
+        confirmation_ref: "confirmation_ref" in patch ? (patch.confirmation_ref as string | null) : current.confirmation_ref,
+        start_at: "start_at" in patch ? (patch.start_at as string | null) : current.start_at,
+        end_at: "end_at" in patch ? (patch.end_at as string | null) : current.end_at,
+        amount: "amount" in patch ? (patch.amount as number | null) : current.amount,
+        details: nextDetails,
+      },
+      body,
+      { source: "admin" },
+      itemId
+    );
+    if (guarded.action === "refuse") {
+      return {
+        error: jsonError(guarded.error, 409, {
+          carte_id: guarded.carte_id,
+          carte_force: itemId,
+          confirmation_requise: guarded.confirmation_requise,
+        }),
+      };
+    }
+    if (guarded.action === "create" && guarded.force) patch.details = guarded.details;
+  }
   const wasHidden =
     current.visible_to_client !== true ||
     keptHiddenFromClient(
@@ -599,6 +634,45 @@ async function commitStaySteps(
     if (!prepared.row || !prepared.kind || typeof prepared.visible !== "boolean") {
       return jsonError("Étape invalide");
     }
+    if (stayCardKind(prepared.kind)) {
+      const guarded = await guardDirectCardWrite(
+        supabase,
+        bookingId,
+        {
+          id: "",
+          kind: prepared.kind,
+          title: typeof prepared.row.title === "string" ? prepared.row.title : null,
+          supplier: typeof prepared.row.supplier === "string" ? prepared.row.supplier : null,
+          confirmation_ref: typeof prepared.row.confirmation_ref === "string" ? prepared.row.confirmation_ref : null,
+          start_at: typeof prepared.row.start_at === "string" ? prepared.row.start_at : null,
+          end_at: typeof prepared.row.end_at === "string" ? prepared.row.end_at : null,
+          amount: typeof prepared.row.amount === "number" ? prepared.row.amount : null,
+          details:
+            prepared.row.details && typeof prepared.row.details === "object"
+              ? (prepared.row.details as Record<string, unknown>)
+              : {},
+        },
+        row,
+        { staffId: staffId || null, source: "commit", path: `/api/admin/bookings/${bookingId}/items` }
+      );
+      if (guarded.action === "refuse") return jsonError(guarded.error, 409);
+      if (guarded.action === "complete") {
+        preparedUpdates.push({
+          id: guarded.carte_id,
+          patch: {
+            title: guarded.item.title,
+            supplier: guarded.item.supplier,
+            confirmation_ref: guarded.item.confirmation_ref,
+            start_at: guarded.item.start_at,
+            end_at: guarded.item.end_at,
+            amount: guarded.item.amount,
+            details: guarded.item.details,
+          },
+        });
+        continue;
+      }
+      if (guarded.details) prepared.row.details = guarded.details;
+    }
     preparedCreates.push({
       clientId: String(row.client_id || ""),
       row: prepared.row,
@@ -698,8 +772,21 @@ export async function POST(request: Request, ctx: Ctx) {
     schedulePendingFlightRematch();
     return saved;
   }
-  const saved = await addStaffBookingCard(auth.supabase, id, (body || {}) as Record<string, unknown>);
-  if ("error" in saved) return jsonError(saved.error, saved.status);
+  const saved = await addStaffBookingCard(auth.supabase, id, (body || {}) as Record<string, unknown>, {
+    staffId: auth.staff.id,
+    source: "admin",
+    path: `/api/admin/bookings/${id}/items`,
+  });
+  if ("error" in saved) {
+    return NextResponse.json(
+      {
+        error: saved.error,
+        ...(saved.carte_id ? { carte_id: saved.carte_id } : {}),
+        ...(saved.confirmation_requise ? { confirmation_requise: true } : {}),
+      },
+      { status: saved.status }
+    );
+  }
   schedulePendingFlightRematch();
   scheduleBookingDerived(id, { signatory: hotelSignatoryName(auth.staff.full_name) });
   revalidatePath(`/admin/reservations/${id}`);
@@ -708,6 +795,7 @@ export async function POST(request: Request, ctx: Ctx) {
   return NextResponse.json({
     item: saved.item,
     ...(saved.ledgerWarning ? { ledger_warning: saved.ledgerWarning } : {}),
+    ...(saved.completed ? { carte_completee: true, message: saved.message, carte_id: saved.carte_id } : {}),
   });
 }
 

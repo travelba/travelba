@@ -85,6 +85,11 @@ test("les dates naturelles françaises donnent le bon jour et la bonne année", 
     end: "2027-03-15",
     monthOnly: false,
   });
+  assert.deepEqual(parseNaturalDates("du jeudi 7 au dimanche 10 janvier 2027", NOW), {
+    start: "2027-01-07",
+    end: "2027-01-10",
+    monthOnly: false,
+  });
   assert.deepEqual(parseNaturalDates("départ 28 mars retour le 30", NOW), {
     start: "2027-03-28",
     end: "2027-03-30",

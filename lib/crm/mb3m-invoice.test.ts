@@ -45,7 +45,7 @@ describe("mb3mInvoiceLine", () => {
     assert.equal(hotel.netPriceTotal, 8910);
     assert.equal(hotel.marginUnit, 990);
     // Marge pure : MB3M refuse un net à 0 (-504). Un centime de net, la marge complète, la pièce fait le montant.
-    const fee = mb3mInvoiceLine({ transactionId: "tx-2", label: "Frais d’agence 10 %", amount: 2279.24, activityId: 22, margin: 2279.24 });
+    const fee = mb3mInvoiceLine({ transactionId: "tx-2", label: "Frais d’agence 10 %", amount: 2279.24, activityId: 22, margin: 2279.24, customCode: "12", agencyProvider: true });
     assert.equal(fee.netPriceUnit, 0.01);
     assert.equal(fee.netPriceTotal, 0.01);
     assert.equal(fee.marginUnit, 2279.23);
@@ -855,7 +855,7 @@ describe("facture MB3M", () => {
     assert.equal(fee?.agencyProvider, true);
     assert.equal(fee?.label, "Frais agence 10 % · TB-2026-0028");
     assert.equal(fee?.note ?? null, null);
-    assert.equal(fee?.activityId ?? null, null);
+    assert.equal(fee?.margin, fee?.amount);
 
     const reduced = buildMb3mInvoiceContext({
       booking: booking({ reference: "TB-2026-0028", agency_fee_rate: "0.0750" }),
@@ -884,12 +884,12 @@ describe("facture MB3M", () => {
     assert.match(etaXml, /<Note>Pliant : 40,00 €<\/Note>/);
     assert.equal(etaXml.includes("Fournisseur"), false);
     const feeXml = block("Frais agence 10 % · TB-2026-0028");
-    assert.match(feeXml, /<Complementary>12<\/Complementary>/);
-    assert.match(feeXml, /<LineType>4<\/LineType>/);
-    assert.match(feeXml, /<Type>Custom<\/Type>/);
+    assert.equal(feeXml.includes("<Complementary>"), false);
+    assert.match(feeXml, /<Type>Standard<\/Type>/);
+    assert.match(feeXml, /<ActivityId>22<\/ActivityId>/);
+    assert.match(feeXml, /<NetPriceUnit>0.01<\/NetPriceUnit>/);
+    assert.match(feeXml, /<MarginUnit>/);
     assert.equal(feeXml.includes("<Note>"), false);
-    assert.equal(feeXml.includes("<ActivityId>"), false);
-    assert.equal(feeXml.includes("<MarginUnit>"), false);
     const ticketXml = block("Frais Agence Billetterie");
     assert.match(ticketXml, /<Complementary>401<\/Complementary>/);
     assert.equal(ticketXml.includes("<Note>"), false);
@@ -901,7 +901,7 @@ describe("facture MB3M", () => {
       22
     );
     assert.equal(grouped.lines.find((line) => line.label.includes("ETA-IL"))?.note, "Pliant : 40,00 €");
-    assert.equal(grouped.lines.find((line) => line.customType?.complementary === "12")?.label, "Frais agence 10 % · TB-2026-0028");
+    assert.equal(grouped.lines.find((line) => (line.label || "").startsWith("Frais agence 10 %"))?.label, "Frais agence 10 % · TB-2026-0028");
     const ticketsGrouped = grouped.lines.find((line) => line.customType?.complementary === "401");
     assert.equal(ticketsGrouped?.label.startsWith("Frais Agence Billetterie"), true);
     assert.equal(ticketsGrouped?.note ?? null, null);

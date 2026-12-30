@@ -285,7 +285,8 @@ test("le formulaire facture un collaborateur par l’admin, sans associé", () =
     })
   );
   assert.match(spouseHtml, /Conjoint admin/);
-  assert.match(spouseHtml, /Si la liaison est retirée/);
+  assert.match(spouseHtml, /n’ouvre plus le grand livre/);
+  assert.match(spouseHtml, /liaison familiale est conservée/);
   assert.equal(spouseHtml.includes("Facturé par"), false);
 });
 

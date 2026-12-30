@@ -1,6 +1,7 @@
 import type { ReactNode } from "react";
 import Link from "next/link";
 import { LedgerMovements } from "@/components/account/LedgerMovements";
+import { StatementDossiers } from "@/components/account/StatementDossiers";
 import { SepaEcheancier } from "@/components/account/SepaEcheancier";
 import { SepaInFlight } from "@/components/account/SepaInFlight";
 import { SpendingBookings } from "@/components/account/SpendingBookings";
@@ -124,6 +125,7 @@ export function ClientTransactionsPanel({
     ? view.wallets
     : [{ currency, balanceValue: view.balanceValue, debits, remaining, remainingPct, creditCount }];
   const several = wallets.length > 1;
+  const shared = view.shared;
 
   return (
     <div className="space-y-5">
@@ -172,6 +174,55 @@ export function ClientTransactionsPanel({
               </p>
             </>
           )
+        ) : shared ? (
+          <>
+            <WalletBlock
+              wallet={shared.company.wallet}
+              label={`Encours ${shared.legalName}`}
+              caption={
+                shared.company.wallet.debits > 0 && shared.company.wallet.remaining <= 0
+                  ? "Soldé"
+                  : shared.company.wallet.balanceValue < 0
+                    ? "Reste à régler"
+                    : null
+              }
+            />
+            <p className="mt-2 text-xs text-muted">
+              Dépenses {formatMoney(shared.company.wallet.debits, shared.company.wallet.currency)}
+              {" · "}
+              Règlements {formatMoney(shared.company.credits, shared.company.wallet.currency)}
+            </p>
+            <div className="mt-4 border-t border-[#e9e8e5] pt-3">
+              <WalletBlock
+                wallet={shared.personal.wallet}
+                label="Encours particulier"
+                caption={
+                  shared.personal.wallet.debits > 0 && shared.personal.wallet.remaining <= 0 ? "Soldé" : null
+                }
+              />
+              <p className="mt-2 text-xs text-muted">
+                Dépenses {formatMoney(shared.personal.wallet.debits, shared.personal.wallet.currency)}
+                {" · "}
+                Règlements {formatMoney(shared.personal.credits, shared.personal.wallet.currency)}
+              </p>
+            </div>
+            {payments ? <div className="mt-3">{payments}</div> : null}
+            {billingHref ? (
+              <Link
+                href={billingHref}
+                className="mt-3 inline-flex h-11 w-full items-center justify-center gap-1.5 rounded-full border border-[var(--admin-gold)]/30 bg-[var(--admin-gold)]/15 text-[12px] font-semibold uppercase tracking-[0.06em] text-[var(--admin-navy)]"
+              >
+                <Icon name="account_balance" className="h-[18px] w-[18px] text-[#9c7c4e]" />
+                Facturation
+              </Link>
+            ) : null}
+            <StatementRequest
+              endpoint={statementEndpoint}
+              audience={statementAudience}
+              detail={statementDetail}
+              ficheHref={statementFicheHref}
+            />
+          </>
         ) : (
           <>
             {pockets?.length
@@ -240,7 +291,40 @@ export function ClientTransactionsPanel({
         ) : null}
       </section>
 
-      {spending ? (
+      {shared ? (
+        <>
+          <div className="flex items-center gap-1.5">
+            <Icon name="account_balance_wallet" className="h-5 w-5 text-[var(--admin-navy)]" />
+            <h2 className="font-display text-xl font-semibold text-[var(--admin-navy)]">{shared.company.heading}</h2>
+          </div>
+          {shared.company.movements.length ? (
+            <StatementDossiers
+              movements={shared.company.movements}
+              bookings={view.statementBookings}
+              currency={shared.company.wallet.currency}
+              emptyTitle="Aucun mouvement société"
+              emptyDescription="Les dépenses et règlements de la société apparaîtront ici."
+            />
+          ) : (
+            <EmptyState title="Aucun mouvement société" description="Les dépenses et règlements de la société apparaîtront ici." />
+          )}
+          <div className="flex items-center gap-1.5">
+            <Icon name="account_balance_wallet" className="h-5 w-5 text-[var(--admin-navy)]" />
+            <h2 className="font-display text-xl font-semibold text-[var(--admin-navy)]">{shared.personal.heading}</h2>
+          </div>
+          {shared.personal.movements.length ? (
+            <StatementDossiers
+              movements={shared.personal.movements}
+              bookings={view.statementBookings}
+              currency={shared.personal.wallet.currency}
+              emptyTitle="Aucun mouvement particulier"
+              emptyDescription="Les dépenses personnelles de cette fiche apparaîtront ici."
+            />
+          ) : (
+            <EmptyState title="Aucun mouvement particulier" description="Les dépenses personnelles de cette fiche apparaîtront ici." />
+          )}
+        </>
+      ) : spending ? (
         <>
           <div className="flex items-center gap-1.5">
             <Icon name="account_balance_wallet" className="h-5 w-5 text-[var(--admin-navy)]" />
@@ -278,7 +362,17 @@ export function ClientTransactionsPanel({
           </div>
 
           {movements.length ? (
-            <LedgerMovements rows={movements} />
+            <StatementDossiers
+              movements={movements}
+              bookings={view.statementBookings}
+              currency={currency}
+              emptyTitle={member ? "Aucun frais de voyage" : "Aucun mouvement"}
+              emptyDescription={
+                member
+                  ? "Les débits de vos dossiers confirmés apparaîtront ici."
+                  : "Les dépenses des séjours et les virements reçus apparaîtront ici."
+              }
+            />
           ) : (
             <EmptyState
               title={member ? "Aucun frais de voyage" : "Aucun mouvement"}

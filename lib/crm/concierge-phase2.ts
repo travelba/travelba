@@ -16,6 +16,8 @@ import { foldHotelLabel, type HotelDirectoryEntry } from "@/lib/crm/hotel-catalo
 import { planConciergeAgent, type AgentAction, type AgentContext } from "@/lib/crm/concierge-agent";
 import { asksHotelDesk } from "@/lib/crm/concierge-hotel-case";
 import { stayForAction } from "@/lib/crm/concierge-act";
+import { isNewTripTurn, planNewStayTurn, stayIdForNewTrip } from "@/lib/crm/concierge-new-trip";
+import { stripConfirmContradiction } from "@/lib/crm/concierge-actions";
 import { conciergeEngineCanSpeak, conciergeEngineMode, runConciergeEngine, type EngineGenerate } from "@/lib/crm/concierge-engine";
 import { activeConciergeBrief } from "@/lib/crm/concierge-brief";
 import { orderStays, type EngineCheckin, type EngineTraveler } from "@/lib/crm/concierge-engine-dossier";
@@ -73,7 +75,6 @@ import {
   selfBookedFlightReply,
   shouldHandleSelfBookedFlight,
 } from "@/lib/crm/concierge-self-flight";
-import { stripConfirmContradiction } from "@/lib/crm/concierge-actions";
 import type { HotelBookRunResult } from "@/lib/crm/concierge-hotel-book-run";
 
 export type Phase2Result = {
@@ -793,8 +794,10 @@ export async function planPhase2(input: {
 
   const engineOff = conciergeEngineMode(input.engineEnv) === "off";
   const live = !engineOff && (Boolean(input.engineGenerate) || conciergeEngineCanSpeak(input.engineEnv));
-  const stayId =
-    stayForAction(input.message, input.dossier, now)?.id || orderStays(input.dossier.stays, now)[0]?.id || null;
+  const newTrip = isNewTripTurn(input.message, history) || planNewStayTurn({ message: input.message, history, dossier: input.dossier, now });
+  const stayId = newTrip
+    ? stayIdForNewTrip(input.message, history, input.dossier, now)
+    : stayForAction(input.message, input.dossier, now)?.id || orderStays(input.dossier.stays, now)[0]?.id || null;
 
   const booked = await applyHotelBook({
     message: input.message,
@@ -835,6 +838,11 @@ export async function planPhase2(input: {
     if (fact) {
       turn = signedFactTurn(fact, stayId, ["faits_dossier"]);
     }
+  }
+
+  const tripTurn = planNewStayTurn({ message: input.message, history, dossier: input.dossier, now });
+  if (!turn! && tripTurn) {
+    turn = tripTurn;
   }
 
   if (turn!) {
@@ -1187,6 +1195,11 @@ export async function planPhase2(input: {
     message: input.message,
     lang: lang === "en" ? "en" : "fr",
   });
+  if (turn.handoff === "quote" || newTrip) {
+    const cleaned = stripConfirmContradiction(turn.text, { dropReserved: true, dropAsk: true });
+    turn = { ...turn, text: cleaned, messages: [cleaned], interactive: null };
+  }
+
   turn = attachChoiceInteractive(turn, lang === "en" ? "en" : "fr");
 
   if (shouldHandleSelfBookedFlight(input.message, input.dossier, now)) {

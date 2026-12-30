@@ -713,11 +713,12 @@ function StepForm({
       {step.duplicate ? (
         <fieldset className="space-y-2 rounded-2xl border border-[#e8e4dc] px-3 py-3">
           <legend className="text-sm font-semibold text-[var(--admin-navy)]">Déjà au dossier : {step.duplicate.title}</legend>
+          <p className="text-sm text-[#44474c]">Même réservation ou même séjour. Fusionner complète la carte existante. Créer quand même est journalisé.</p>
           {(
             [
               ["merge", "Fusionner"],
               ["replace", "Remplacer"],
-              ["create", "Créer une étape à part"],
+              ["create", "Créer quand même"],
             ] as const
           ).map(([action, label]) => (
             <label key={action} className="flex items-center gap-2 text-sm">

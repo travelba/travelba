@@ -73,7 +73,7 @@ Légende : **couvert** = le geste admin a déjà un outil. **ajouté** = outil d
 | Statut d’enregistrement des vols | `enregistrement_en_ligne` — couvert |
 | Brouillon WhatsApp d’un ajout | `preparer_message_carnet` — couvert, n’envoie pas |
 | Demander ou annuler une option (extras), devis chauffeur | hors API |
-| Responsable du dossier | hors API |
+| Responsable du dossier | `attribuer_dossier` — ajouté. `dossier_id` ou `reference`, `membre` (staff_id, e-mail ou nom), `liberer` true pour remettre à prendre. Sans `confirmer`, aperçu avant/après. `confirmer` true écrit `owner_staff_id`. Un agent peut se mettre en charge ; attribuer à un collègue suit le droit Attribuer un dossier. Ambiguïté : erreur avec les candidats. Aucun message. |
 | Partage WhatsApp à un accompagnateur | `partager_sejour` — ajouté. Sans `confirmer`, aperçu (prénom, titre, destinataire masqué, « lien personnel »). `confirmer` true envoie. Le lien n’est pas renvoyé |
 | Partage interne, dossier encore Non visible | `partager_dossier_interne` — ajouté. Lien en lecture seule, empreinte seulement, 7 jours, `avec_couts` false par défaut. `revoquer_partage_interne` le révoque. Aucun message. Visibilité, grand livre et transactions inchangés |
 | Partager le voyage (lien public, vue client) | `partager_voyage` — ajouté. `action` creer, regenerer ou desactiver. Empreinte seulement. Lecture seule, prix et cartes montrés. Le journal ne contient pas le jeton |
@@ -110,6 +110,7 @@ Légende : **couvert** = le geste admin a déjà un outil. **ajouté** = outil d
 | Rattacher un crédit déjà encaissé | `rattacher_credit` — ajouté. Dossier et payeur. Sans `confirmer`, aperçu. Aucun nouveau paiement, le montant ne change pas |
 | Préparer / lire la facture MB3M | `preparer_facture_mb3m`, `statut_facture_mb3m` — couvert. `preparer_facture_mb3m` : sans `confirmer`, aperçu, aucune pièce |
 | Facture groupée (plusieurs dossiers, même payeur) | `facture_groupee` — ajouté. Sans `confirmer`, aperçu, aucun appel MB3M en écriture. PDF pro forma masqué sur chaque dossier, et une pièce pro forma MB3M au nom du payeur. `action` `mb3m` pousse une facture déjà générée sans refaire le PDF. Aucun envoi, aucune impression |
+| Facture société (page Sociétés, tous les membres) | `facture_societe` — ajouté. `societe_id`. Sans `confirmer`, aperçu. Une pro forma au nom de la société, crédits société déduits une fois. Tous les dossiers cochés : le reste égale l’encours. Aucun envoi, aucune impression |
 | Envoyer la facture et demander le paiement | `envoyer_facture` — ajouté. Sans `confirmer`, aperçu seulement |
 | Avoir et nouvelle facture (marge périmée) | `reprendre_facture_mb3m` — seulement si `MB3M_ALLOW_CREDIT_NOTE` vaut `true` (non définie en production). Sinon refus. Avec le drapeau : sans `confirmer`, aperçu, aucun avoir |
 | Créditer un virement, Revolut ou Stripe | `crediter_virement`, `crediter_revolut`, `crediter_stripe` — sans `confirmer`, aperçu, rien n’est écrit |

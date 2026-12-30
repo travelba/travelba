@@ -1899,6 +1899,38 @@ test("modifier_hotel garde le prix de vente, et l’aligne seulement si prix est
   assert.equal((afterHotel?.details as Record<string, unknown>).address, "Avenue Bab Jdid");
 });
 
+test("modifier_hotel avec un prix de vente passe une carte Sans prix en Avec prix", async () => {
+  const { db, client } = adminOf({
+    crm_customers: [customer(CLIENT, "Camille", "Martin")],
+    crm_billing_companies: [],
+  });
+  const dossier = await createDossier({ client_id: CLIENT, titre: "Chamonix", devise: "EUR" }, client);
+  const hotel = await addHotel(
+    {
+      dossier_id: dossier.id,
+      nom: "Lykke",
+      ville: "Chamonix",
+      arrivee: "2027-01-07",
+      depart: "2027-01-10",
+    },
+    client
+  );
+  const created = db.tables.crm_booking_items.find((item) => item.id === hotel.id);
+  assert.equal(created?.amount, null);
+  assert.equal(created?.price_mode, "sans");
+  assert.equal((created?.details as Record<string, unknown>).price_mode, "sans");
+
+  const sold = await updateHotel({ dossier_id: dossier.id, carte_id: hotel.id, prix: 972.22 }, client);
+  assert.equal(sold.prix_vendu, 972.22);
+  const row = db.tables.crm_booking_items.find((item) => item.id === hotel.id);
+  assert.equal(row?.amount, 972.22);
+  assert.equal(row?.price_mode, "avec");
+  assert.equal((row?.details as Record<string, unknown>).price_mode, "avec");
+  assert.equal(row?.include_in_ledger, true);
+  const booking = db.tables.crm_bookings.find((item) => item.id === dossier.id);
+  assert.equal(Number(booking?.total_amount), 972.22);
+});
+
 test("valider_lecture lève toutes les cartes marquées, sans message ni changement de visibilité", async () => {
   const { db, client } = adminOf({
     crm_customers: [customer(CLIENT, "Camille", "Martin")],

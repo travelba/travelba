@@ -15,6 +15,8 @@ import {
   type InvoiceWire,
 } from "./invoice-document";
 import { isPendingSepaRow } from "./sepa-hold";
+import { missingDbColumn } from "./optional-column";
+import { tripPurposeLabel } from "./trip-purpose";
 import { resolveAgencyContentSid } from "./agency-templates-arm";
 import { whatsappContentApproved } from "./twilio-content-sid";
 
@@ -178,11 +180,18 @@ export async function loadInvoiceSnapshot(
   const piece = await loadInvoicePiece(admin, bookingId);
   const number = (piece?.piece_number || "").trim();
   if (!piece || !number) return null;
-  const { data: booking, error: bookingError } = await admin
+  const bookingSelect =
+    "reference, title, start_date, end_date, payer_kind, billing_company_id, billing_customer_id, customer_id";
+  let bookingRead = await admin
     .from("crm_bookings")
-    .select("reference, title, start_date, end_date, payer_kind, billing_company_id, billing_customer_id, customer_id")
+    .select(`${bookingSelect}, trip_purpose`)
     .eq("id", bookingId)
     .maybeSingle();
+  if (bookingRead.error && missingDbColumn(bookingRead.error, "trip_purpose")) {
+    bookingRead = await admin.from("crm_bookings").select(bookingSelect).eq("id", bookingId).maybeSingle();
+  }
+  const booking = bookingRead.data;
+  const bookingError = bookingRead.error;
   if (bookingError) throw new Error(bookingError.message);
   const stay = booking as {
     reference: string;
@@ -193,6 +202,7 @@ export async function loadInvoiceSnapshot(
     billing_company_id: string | null;
     billing_customer_id: string | null;
     customer_id: string | null;
+    trip_purpose?: string | null;
   } | null;
   if (!stay) return null;
   const payerId = stay.billing_customer_id || stay.customer_id;
@@ -323,6 +333,7 @@ export async function loadInvoiceSnapshot(
     heldSepa,
     payerFirstName: person?.first_name,
     outsideEu: firm ? businessOutsideEu(firm.billing_country) : false,
+    tripPurposeLabel: tripPurposeLabel(stay.trip_purpose),
   });
   const email = (firm?.billing_email || person?.billing_email || person?.email || "").trim() || null;
   const phone = (person?.phone || "").trim() || null;

@@ -128,10 +128,10 @@ export function TwinAccountPanel({
         </button>
       </div>
       <p className="mt-2 text-sm text-muted">
-        {customerName} garde son accès. La fiche liée aussi. Un dossier se voit des deux côtés s’il y a l’un des
-        conjoints, un enfant ou un accompagnant commun. Un voyage seul reste à celui qui part. La facturation, les
-        passeports du foyer et les messages de voyage suivent. Le dossier et l’encours restent uniques. Aucun message
-        n’est envoyé.
+        {customerName} garde son accès. La fiche liée aussi. Le titulaire voit toujours ses propres dossiers. Le
+        conjoint ne voit un dossier de l’autre que s’il voyage et que l’objet est Perso ou Perso imputé entreprise. Un
+        séjour Pro, un objet encore vide, ou un voyage sans le conjoint restent fermés. Les voyageurs perso de la fiche
+        liée se lisent des deux côtés. Les voyageurs pro restent sur leur fiche. Aucun message n’est envoyé.
       </p>
       {twins.length ? (
         <ul className="mt-3 divide-y divide-border text-sm">

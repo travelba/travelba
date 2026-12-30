@@ -37,7 +37,7 @@ export default async function CompanionsPage() {
               </li>
             ))}
           </ul>
-          <p className="mt-2 text-xs text-muted">Ces voyageurs se choisissent sur le séjour. Leurs pièces sont dans le coffre.</p>
+          <p className="mt-2 text-xs text-muted">Voyageurs perso de la fiche liée. Leurs pièces sont dans le coffre.</p>
         </section>
       ) : null}
     </div>

@@ -4,6 +4,7 @@ import { missingDbColumn, queryWithOptionalColumn } from "@/lib/crm/optional-col
 import { isSepaLockId, SEPA_PENDING_TITLE } from "@/lib/crm/sepa-hold";
 import { customerFullName } from "@/lib/crm/types";
 import { bookingsOfSharedCompany, payerMember } from "@/lib/crm/shared-company-credit";
+import { companySignedBalance } from "@/lib/crm/shared-company-ledger";
 import {
   activeMembership,
   canManageSharedCompany,
@@ -160,6 +161,7 @@ export async function staffCompanyViews(admin: Admin, customerId: string) {
       ibanLast4: company.iban_last4 || null,
       mandateLabel: mandateLabel(asMandate(company.mandate_status)),
       encours: statement.amount,
+      signedBalance: companySignedBalance(statement),
       currency: statement.currency,
       members: statement.byMember.flatMap((member) => {
         const source = members.find((row) => row.customerId === member.customerId);
@@ -201,17 +203,37 @@ async function linesOf(admin: Admin, companyId: string, customerIds: string[]) {
     "company_id"
   );
   if (result.error) return [] as SharedLine[];
-  return ((result.data || []) as Record<string, unknown>[]).map((row): SharedLine => {
+  const rows = (result.data || []) as Record<string, unknown>[];
+  const bookingIds = [...new Set(rows.map((row) => row.booking_id).filter(Boolean))] as string[];
+  const bookingCompany = new Map<string, { company_id: string | null; payer_kind: string | null }>();
+  if (bookingIds.length) {
+    const bookings = await admin.from("crm_bookings").select("id, company_id, payer_kind").in("id", bookingIds);
+    if (!bookings.error) {
+      for (const booking of (bookings.data || []) as { id: string; company_id?: string | null; payer_kind?: string | null }[]) {
+        bookingCompany.set(booking.id, {
+          company_id: booking.company_id || null,
+          payer_kind: booking.payer_kind || null,
+        });
+      }
+    }
+  }
+  return rows.map((row): SharedLine => {
     const direction: "credit" | "debit" = row.direction === "credit" ? "credit" : "debit";
+    const booking = row.booking_id ? bookingCompany.get(String(row.booking_id)) : undefined;
+    const payerKind = (row.payer_kind as string | null) || null;
+    const attached =
+      (row.company_id as string | null) ||
+      (payerKind !== "personal" && booking?.payer_kind !== "personal" ? booking?.company_id || null : null) ||
+      (payerKind === "company" ? companyId : null);
     return {
       customerId: String(row.customer_id || ""),
       bookingId: (row.booking_id as string | null) || null,
-      companyId: (row.company_id as string | null) || companyId,
+      companyId: attached,
       direction,
       amount: row.amount as number,
       status: (row.status as string | null) || null,
       currency: (row.currency as string | null) || null,
-      payerKind: (row.payer_kind as string | null) || null,
+      payerKind,
       billingCompanyId: (row.billing_company_id as string | null) || null,
     };
   });

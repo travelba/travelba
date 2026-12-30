@@ -1174,7 +1174,7 @@ export async function receiveWhatsappWebhook(input: {
   if (handoff) {
     const stay =
       (bookingId ? briefDossier?.stays.find((row) => row.id === bookingId) : null) ||
-      (briefDossier?.stays.length === 1 ? briefDossier.stays[0] : null);
+      (handoff !== "quote" && briefDossier?.stays.length === 1 ? briefDossier.stays[0] : null);
     const stayLine = stay ? [stay.reference, stay.destination || stay.title].filter(Boolean).join(" · ") : null;
     const request: WhatsappRequestInsert = {
       customer_id: customers.length === 1 || companion ? customer?.id || null : null,
@@ -1188,11 +1188,17 @@ export async function receiveWhatsappWebhook(input: {
       status: "open",
     };
     try {
-      await input.store.insertRequest(request);
-      try {
-        await input.alert?.(request);
-      } catch (err) {
-        console.error("[whatsapp-concierge] alerte", err instanceof Error ? err.name : "error");
+      const already =
+        handoff === "quote" && customer
+          ? ((await input.store.openRequests?.(customer.id)) || []).some((row) => row.kind === "quote")
+          : false;
+      if (!already) {
+        await input.store.insertRequest(request);
+        try {
+          await input.alert?.(request);
+        } catch (err) {
+          console.error("[whatsapp-concierge] alerte", err instanceof Error ? err.name : "error");
+        }
       }
     } catch (err) {
       console.error("[whatsapp-concierge] demande", err instanceof Error ? err.name : "error");

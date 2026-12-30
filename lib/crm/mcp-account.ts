@@ -25,6 +25,7 @@ import { whatsappConfigured } from "@/lib/crm/whatsapp";
 import { currentMcpAccess } from "@/lib/crm/mcp-auth";
 import { McpWriteError } from "@/lib/crm/mcp-write";
 import { isStaffRole, mustSetPassword } from "@/lib/crm/session";
+import { enforcePassportArchive } from "@/lib/crm/passport-archive";
 import { insertTravelDocument } from "@/lib/crm/travel-document-write";
 import type { CompanyRole, CrmCustomer } from "@/lib/crm/types";
 import { createServiceClient } from "@/lib/supabase/admin";
@@ -502,13 +503,26 @@ async function loadPassports(db: Admin, customerId: string, companionId: string 
   const { data, error } = await db
     .from("crm_travel_documents")
     .select(
-      "id, companion_id, booking_id, issuing_country, first_name, last_name, usage_name, birth_date, sex, nationality, place_of_birth, issued_on"
+      "id, companion_id, booking_id, issuing_country, first_name, last_name, usage_name, birth_date, sex, nationality, place_of_birth, issued_on, archived_at"
     )
     .eq("customer_id", customerId)
     .eq("doc_type", "passport")
     .limit(80);
+  if (error && /archived_at/i.test(error.message || "")) {
+    const retry = await db
+      .from("crm_travel_documents")
+      .select(
+        "id, companion_id, booking_id, issuing_country, first_name, last_name, usage_name, birth_date, sex, nationality, place_of_birth, issued_on"
+      )
+      .eq("customer_id", customerId)
+      .eq("doc_type", "passport")
+      .limit(80);
+    if (retry.error) throw new McpWriteError("Passeport non enregistré.");
+    return ((retry.data || []) as PassportRow[]).filter((row) => (row.companion_id || null) === companionId);
+  }
   if (error) throw new McpWriteError("Passeport non enregistré.");
-  return ((data || []) as PassportRow[]).filter((row) => (row.companion_id || null) === companionId);
+  return ((data || []) as (PassportRow & { archived_at?: string | null })[])
+    .filter((row) => (row.companion_id || null) === companionId && !row.archived_at);
 }
 
 async function journal(db: Admin, action: string, customerId: string, summary: string, detail: Record<string, unknown>) {
@@ -674,6 +688,9 @@ export async function updateHolderProfile(input: Record<string, unknown>, admin?
       throw new McpWriteError("Passeport non enregistré.");
     }
   }
+  if (targets.length > 0 || create) {
+    await enforcePassportArchive(db, draft.id, draft.compagnonId);
+  }
   const passportTouched = targets.length > 0 || create;
   await journal(
     db,
@@ -749,8 +766,8 @@ export async function updateCompanionIdentity(input: Record<string, unknown>, ad
 }
 
 /**
- * Rôle sur la société du client. ADMIN voit le wallet. Conjoint admin voit le même
- * wallet tant qu’il est lié à cet admin. Un membre est rattaché à un admin société.
+ * Rôle sur la société du client. ADMIN voit le wallet. Conjoint admin ne lit plus
+ * le grand livre de la société ; le jumelage reste. Un membre est rattaché à un admin société.
  * Un particulier n’a ni payeur ni plafond. Aucun message.
  */
 export async function setCompanyRole(input: Record<string, unknown>, admin?: Admin) {

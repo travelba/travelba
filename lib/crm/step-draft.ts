@@ -40,18 +40,42 @@ function text(value: string | null | undefined) {
   return trimmed || null;
 }
 
+/** Minuit UTC et une date seule sont le même jour. Le fuseau collé au timestamptz ne compte pas. */
+export function stampKey(value: string | null | undefined) {
+  const raw = (value || "").trim();
+  if (!raw) return null;
+  const date = raw.slice(0, 10);
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(date)) return raw;
+  const time = raw.match(/[T ](\d{2}):(\d{2})(?::(\d{2}))?/);
+  if (!time || (time[1] === "00" && time[2] === "00" && (!time[3] || time[3] === "00"))) return date;
+  return `${date}T${time[1]}:${time[2]}:${time[3] || "00"}`;
+}
+
+function stableDetails(value: unknown): string {
+  if (value == null) return "null";
+  if (Array.isArray(value)) return `[${value.map((item) => stableDetails(item)).join(",")}]`;
+  if (typeof value === "object") {
+    const row = value as Record<string, unknown>;
+    return `{${Object.keys(row)
+      .sort()
+      .map((key) => `${JSON.stringify(key)}:${stableDetails(row[key])}`)
+      .join(",")}}`;
+  }
+  return JSON.stringify(value);
+}
+
 function sameStep(left: StepSnapshot, right: StepSnapshot) {
   return (
     left.kind === right.kind &&
     left.title.trim() === right.title.trim() &&
     text(left.supplier) === text(right.supplier) &&
     text(left.confirmation_ref) === text(right.confirmation_ref) &&
-    text(left.start_at) === text(right.start_at) &&
-    text(left.end_at) === text(right.end_at) &&
+    stampKey(left.start_at) === stampKey(right.start_at) &&
+    stampKey(left.end_at) === stampKey(right.end_at) &&
     money(left.amount) === money(right.amount) &&
     Boolean(left.include_in_ledger) === Boolean(right.include_in_ledger) &&
     Boolean(left.visible_to_client) === Boolean(right.visible_to_client) &&
-    JSON.stringify(left.details || {}) === JSON.stringify(right.details || {})
+    stableDetails(left.details || {}) === stableDetails(right.details || {})
   );
 }
 

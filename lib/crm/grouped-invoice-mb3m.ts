@@ -194,8 +194,11 @@ export type GroupedMb3mStored = {
 
 export type GroupedMb3mDeps = {
   linkedCompany?: (input: { customerId: string; companyId: string }) => Promise<{ uid: string; partnerId?: string | null } | null>;
-  /** Un seul client MB3M pour la société partagée, déjà lié ou non. */
-  linkedSharedCompany?: (input: { companyId: string }) => Promise<{ uid: string; partnerId?: string | null } | null>;
+  /** Client MB3M de la société partagée. `billingCompanyId` départage plusieurs fiches. */
+  linkedSharedCompany?: (input: {
+    companyId: string;
+    billingCompanyId?: string | null;
+  }) => Promise<{ uid: string; partnerId?: string | null } | null>;
   findCompanies?: (query: { name: string; email?: string | null }) => Promise<Mb3mCustomerHit[]>;
   rememberCompany?: (input: {
     customerId: string;
@@ -307,7 +310,7 @@ function referenceOf(marker: string) {
  * quand le dossier n’a pas d’autre ligne. Les frais suivants gardent la référence dans le libellé.
  * La note ne part que si elle est déjà « Pliant : … », sur une ligne Dépense.
  * Le libellé d’une prestation ne change pas.
- * La commission d’agence part en « Frais agence 10 % » (ou 7,5 %, ou 5 %).
+ * La commission d’agence part en « Frais agence 10 % » (ou 7,5 %, ou 5 %), marge entière.
  */
 export function stampGroupedMb3mSection(marker: string, lines: Mb3mLine[]): Mb3mLine[] {
   const reference = referenceOf(marker);
@@ -316,7 +319,7 @@ export function stampGroupedMb3mSection(marker: string, lines: Mb3mLine[]): Mb3m
   return lines.map((line) => {
     const kept = (line.note || "").trim();
     const stripped = { ...line, note: kept.startsWith("Pliant : ") ? kept : null };
-    if (line.type === "Custom") {
+    if (line.type === "Custom" || /frais agence|commission d.agence|frais d.agence/i.test(line.label)) {
       const extra = !hasStandard && !marked ? marker : reference;
       marked = true;
       if (!extra || line.label.includes(extra) || (reference && line.label.includes(reference))) return stripped;
@@ -332,14 +335,15 @@ function restoreAgencyCommission(sendable: Mb3mAccountLine[], soap: Mb3mLine[]) 
   if (!wanted.length) return soap;
   let index = 0;
   return soap.map((line) => {
-    const code = line.customType?.complementary;
     const source = wanted[index];
-    if (line.type !== "Custom" || !code || !source || source.customCode !== code) return line;
+    if (!source || line.marginUnit == null || Math.abs((line.netPriceUnit || 0) + (line.marginUnit || 0) - source.amount) > 0.001) {
+      return line;
+    }
+    if (!isMb3mAgencyCommissionLabel(source.label) && !source.label.startsWith("Frais agence")) return line;
     index += 1;
     return {
       ...line,
-      label: mb3mAgencyFeeInvoiceLabel({}),
-      customType: { complementary: "12" as const, lineType: 4 as const },
+      label: source.label.startsWith("Frais agence") || isMb3mAgencyCommissionLabel(source.label) ? source.label : mb3mAgencyFeeInvoiceLabel({}),
     };
   });
 }
@@ -511,7 +515,10 @@ async function resolveCustomer(
   const address = company?.address || null;
   if (ctx.payerKind === "company" && company && address) {
     if (company.sharedCompanyId && deps.linkedSharedCompany) {
-      const known = await deps.linkedSharedCompany({ companyId: company.sharedCompanyId });
+      const known = await deps.linkedSharedCompany({
+        companyId: company.sharedCompanyId,
+        billingCompanyId: company.anchorBillingCompanyId || company.id,
+      });
       if (known?.uid) {
         if (deps.rememberSharedCompany) {
           await deps.rememberSharedCompany({
@@ -652,11 +659,16 @@ export async function emitGroupedMb3mPiece(
     previous: { pieceNumber: string | null; folderId: string | null; customerUid: string | null };
     /** Vrai seulement après confirmation des lignes qui ne partent pas. */
     acceptDropped?: boolean;
+    /** Complément : une nouvelle pièce, sans remplacer l’origine, sans relettrer les règlements. */
+    complement?: boolean;
   },
   deps: GroupedMb3mDeps
 ): Promise<GroupedMb3mPush> {
   if (!mb3mConfigured()) throw new Mb3mError("L’accès MB3M n’est pas configuré.", 0);
-  if (input.contexts.length < 2) throw new Mb3mError("Une facture groupée réunit au moins deux dossiers.", 0);
+  if (!input.complement && input.contexts.length < 2) {
+    throw new Mb3mError("Une facture groupée réunit au moins deux dossiers.", 0);
+  }
+  if (input.complement && input.contexts.length < 1) throw new Mb3mError("Aucun dossier à facturer.", 0);
   const head = input.contexts[0];
   if (!head) throw new Mb3mError("Aucun dossier à facturer.", 0);
   const payerKey = contextPayerKey(head);
@@ -788,14 +800,16 @@ export async function emitGroupedMb3mPiece(
   const held = built.warnings.filter(Boolean).join(" ");
   const skipped = built.skipped.length ? `Dossiers sans ligne envoyée : ${built.skipped.join(", ")}.` : "";
   const amount = pieceAmount(built.lines);
-  const payments = await settleGroupedPayments(deps, {
-    contexts: input.contexts,
-    folderId,
-    customerUid,
-    invoiceNumber: invoice.number,
-    invoiceAmount: amount,
-    balance: amount,
-  });
+  const payments = input.complement
+    ? null
+    : await settleGroupedPayments(deps, {
+        contexts: input.contexts,
+        folderId,
+        customerUid,
+        invoiceNumber: invoice.number,
+        invoiceAmount: amount,
+        balance: amount,
+      });
   console.info(`[mb3m] facture groupée ${input.number} pro forma ${invoice.number}`);
   return {
     number: invoice.number,
@@ -837,7 +851,7 @@ async function settleKnownPiece(
 export function groupedMb3mDeps(admin: SupabaseClient): GroupedMb3mDeps {
   return {
     linkedCompany: ({ customerId, companyId }) => readMb3mParty(admin, customerId, companyId),
-    linkedSharedCompany: ({ companyId }) => readSharedMb3mParty(admin, companyId),
+    linkedSharedCompany: ({ companyId, billingCompanyId }) => readSharedMb3mParty(admin, companyId, billingCompanyId),
     findCompanies: (query) => mb3mCollectCompanies(query),
     rememberCompany: ({ customerId, companyId, uid, partnerId }) =>
       writeMb3mParty(admin, customerId, companyId, uid, partnerId),

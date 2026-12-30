@@ -11,6 +11,8 @@ import dynamic from "next/dynamic";
 import { usePathname, useRouter, useSearchParams } from "next/navigation";
 import Link from "next/link";
 import { BOOKING_ATTACH_OPTIONS } from "@/lib/crm/booking-document-kind";
+import { parseTripPurpose, TRIP_PURPOSE_LABELS, TRIP_PURPOSE_PENDING_LABEL, type TripPurpose } from "@/lib/crm/trip-purpose";
+import { TripPurposeBadge } from "@/components/crm/TripPurposeBadge";
 import { greetingGivenName, shownPersonName } from "@/lib/crm/identity";
 import { completeFlightRoutes } from "@/lib/crm/flight-route";
 import {
@@ -137,6 +139,7 @@ import {
   staffLedgerCaption,
   staffStayFacts,
   staffStayLabel,
+  adoptStayTitleDraft,
   stayTitleFromItems,
 } from "@/lib/crm/staff-stay";
 import { type ClientVisaStep, type EstaAnswers } from "@/lib/crm/visa-flow";
@@ -757,7 +760,9 @@ export function BookingEditor({
   // le serveur à chaque `router.refresh()` (une étape ajoutée met déjà à jour la ligne du dossier).
   const routeTitle = stayTitleFromItems(booking.title, booking.destination, items, "Séjour", customer?.city);
   const [titleDraft, setTitleDraft] = useMirror(routeTitle);
-  const titleEdit = stayNameField(routeTitle, titleDraft);
+  const adoptedTitle = adoptStayTitleDraft(booking.title, routeTitle, titleDraft, items, customer?.city);
+  if (adoptedTitle !== titleDraft) setTitleDraft(adoptedTitle);
+  const titleEdit = stayNameField(routeTitle, adoptedTitle);
   const [coverOpen, setCoverOpen] = useState(false);
   const tab = bookingTabFromParam(searchParams.get("tab"));
   useEffect(() => {
@@ -829,6 +834,8 @@ export function BookingEditor({
   const serverCompanyId =
     serverPayer === "personal" ? "" : booking.billing_company_id || defaultCompany?.id || "";
   const [payerKind, setPayerKind] = useMirror<"company" | "personal">(serverPayer);
+  const serverTripPurpose = parseTripPurpose(booking.trip_purpose) || "";
+  const [tripPurpose, setTripPurpose] = useMirror<TripPurpose | "">(serverTripPurpose);
   const [payerCompanyId, setPayerCompanyId] = useMirror(serverCompanyId);
   const serverFeesFollow = booking.fees_follow_stay !== false;
   const [feesFollowStay, setFeesFollowStay] = useMirror(serverFeesFollow);
@@ -872,6 +879,7 @@ export function BookingEditor({
     destinationDraft !== (booking.destination || "") ||
     currencyDraft !== serverCurrency ||
     payerKind !== serverPayer ||
+    tripPurpose !== serverTripPurpose ||
     (payerKind === "company" && payerCompanyId !== serverCompanyId) ||
     feesFollowStay !== serverFeesFollow ||
     clientSettles !== serverSettles ||
@@ -1062,6 +1070,7 @@ export function BookingEditor({
     setIssues([]);
     try {
       if (!(await persistSteps())) return;
+      setStepsPending(false);
       const res = await fetch(`/api/admin/bookings/${booking.id}`, {
         method: "PATCH",
         headers: { "Content-Type": "application/json" },
@@ -1828,6 +1837,7 @@ export function BookingEditor({
         </p>
         <div className="flex flex-wrap items-center gap-2">
           {stateChip}
+          <TripPurposeBadge purpose={tripPurpose || booking.trip_purpose} />
           <button
             type="button"
             onClick={openRemises}
@@ -2297,6 +2307,18 @@ export function BookingEditor({
               type="hidden"
               name="billing_company_id"
               value={payerKind === "company" ? payerCompanyId : ""}
+            />
+            <input type="hidden" name="trip_purpose" value={tripPurpose} />
+            <Segmented<TripPurpose | "">
+              label="Objet du voyage"
+              value={tripPurpose}
+              options={[
+                { value: "", title: TRIP_PURPOSE_PENDING_LABEL, hint: "L’objet n’est pas encore confirmé. Le payeur et l’encours ne changent pas." },
+                { value: "pro", title: TRIP_PURPOSE_LABELS.pro, hint: "Voyage professionnel, entièrement entreprise. Le conjoint ne le voit pas." },
+                { value: "perso_entreprise", title: TRIP_PURPOSE_LABELS.perso_entreprise, hint: "Voyage personnel imputé à l’entreprise. Le conjoint voyageur peut le voir, montants compris." },
+                { value: "perso", title: TRIP_PURPOSE_LABELS.perso, hint: "Voyage personnel payé par le client. Le conjoint voyageur peut le voir." },
+              ]}
+              onChange={setTripPurpose}
             />
             <Segmented<"company" | "personal">
               label="Part de l’encours"

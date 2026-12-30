@@ -69,6 +69,7 @@ export type GroupedSection = {
   travelers: string[];
   /** Vrai si le dossier porte la commission d’agence. La ligne, elle, vient du livre. */
   commission: boolean;
+  tripPurposeLabel?: string | null;
   lines: { label: string; amount: number; amountLabel: string }[];
   subtotal: number;
   subtotalLabel: string;
@@ -108,6 +109,8 @@ export type GroupedInvoiceDocument = {
   walletPayments: GroupedPayment[];
   /** Échéancier SEPA : encaissé, en cours et à venir. Déduit en entier, avant le portefeuille. */
   schedulePayments: GroupedPayment[];
+  /** Présent sur une facture complémentaire : « Complément de FG-… ». */
+  complementOf: string | null;
   filename: string;
   /** Tout le texte imprimé, pour refuser IATA, APST et le nom du logiciel. */
   clientText: string;
@@ -243,6 +246,7 @@ export type GroupedSectionInput = {
   dates: string;
   travelers: string[];
   commission: boolean;
+  tripPurposeLabel?: string | null;
   lines: { label: string; amount: number }[];
   payments: { label: string; amount: number }[];
   foreignPayments?: boolean;
@@ -324,6 +328,7 @@ export function groupedInvoiceDocument(input: {
   walletCredits?: GroupedWalletCredit[];
   /** Tranches du plan SEPA, déjà libellées. Elles passent avant les autres crédits. */
   schedulePayments?: { label: string; amount: number }[];
+  complementOf?: string | null;
 }): GroupedInvoiceDocument {
   const now = input.now || new Date();
   const issuedOn = parisIsoDate(now);
@@ -350,6 +355,7 @@ export function groupedInvoiceDocument(input: {
       dates: section.dates.trim(),
       travelers: section.travelers.map((name) => name.trim()).filter(Boolean),
       commission: section.commission === true,
+      tripPurposeLabel: (section.tripPurposeLabel || "").trim() || null,
       lines,
       subtotal,
       subtotalLabel: money(subtotal),
@@ -419,6 +425,7 @@ export function groupedInvoiceDocument(input: {
     paymentMissing: !iban,
     walletPayments,
     schedulePayments,
+    complementOf: (input.complementOf || "").trim() || null,
     filename: number ? `Facture-pro-forma-${number}.pdf` : "Facture-pro-forma-groupee.pdf",
     clientText: "",
   };
@@ -444,10 +451,12 @@ export function groupedClientText(doc: Pick<
   | "paymentLines"
   | "walletPayments"
   | "schedulePayments"
+  | "complementOf"
 >) {
   const parts = [
     doc.kicker,
     doc.numberLabel,
+    doc.complementOf || "",
     doc.payerLabel,
     ...doc.billTo,
     ...doc.issuer,
@@ -467,6 +476,7 @@ export function groupedClientText(doc: Pick<
       section.reference,
       section.destination,
       section.dates,
+      section.tripPurposeLabel || "",
       ...section.travelers,
       ...section.lines.flatMap((line) => [line.label, line.amountLabel]),
       section.subtotalLabel,
