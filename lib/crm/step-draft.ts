@@ -28,6 +28,14 @@ export function isDraftStepId(id: string) {
   return id.startsWith(DRAFT_STEP_PREFIX);
 }
 
+/** Carte à forcer après un refus. Une nouvelle carte n’a pas encore d’id serveur : l’éditeur peut déjà être fermé. */
+export function duplicateForceTarget(carteForce: string | null | undefined, editingId: string | null | undefined) {
+  const forced = (carteForce || "").trim();
+  if (forced) return forced;
+  if (editingId && editingId !== "new") return editingId;
+  return null;
+}
+
 function money(value: number | null | undefined) {
   if (value == null) return null;
   const amount = Number(value);

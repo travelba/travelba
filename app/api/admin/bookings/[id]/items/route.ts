@@ -655,7 +655,13 @@ async function commitStaySteps(
         row,
         { staffId: staffId || null, source: "commit", path: `/api/admin/bookings/${bookingId}/items` }
       );
-      if (guarded.action === "refuse") return jsonError(guarded.error, 409);
+      if (guarded.action === "refuse") {
+        return jsonError(guarded.error, 409, {
+          carte_id: guarded.carte_id,
+          carte_force: String(row.client_id || ""),
+          confirmation_requise: guarded.confirmation_requise,
+        });
+      }
       if (guarded.action === "complete") {
         preparedUpdates.push({
           id: guarded.carte_id,
