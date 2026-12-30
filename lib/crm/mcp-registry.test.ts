@@ -417,6 +417,10 @@ test("mcp tools stay unique, named, and under the cap", () => {
   assert.match(MCP_TOOLS.find((tool) => tool.name === "fiche_dossier")?.description || "", /carte_id/);
   assert.match(MCP_TOOLS.find((tool) => tool.name === "fiche_dossier")?.description || "", /voyageur_id/);
   assert.match(MCP_TOOLS.find((tool) => tool.name === "modifier_vol")?.description || "", /voyageur_ids/);
+  assert.doesNotMatch(MCP_TOOLS.find((tool) => tool.name === "ajouter_vol")?.description || "", /complétée/);
+  assert.match(MCP_TOOLS.find((tool) => tool.name === "ajouter_vol")?.description || "", /ne fusionne pas les vols/);
+  assert.match(MCP_TOOLS.find((tool) => tool.name === "ajouter_carte")?.description || "", /Vol et train : pas de fusion automatique/);
+  assert.doesNotMatch(MCP_TOOLS.find((tool) => tool.name === "ajouter_carte")?.description || "", /Même référence et même séjour : la carte existante est complétée/);
   assert.match(MCP_TOOLS.find((tool) => tool.name === "retirer_passager_vol")?.description || "", /confirmer/);
   assert.match(MCP_TOOLS.find((tool) => tool.name === "retirer_passager_vol")?.description || "", /grand livre/);
   assert.match(MCP_TOOLS.find((tool) => tool.name === "comptabilite_voyage")?.description || "", /carte_id/);

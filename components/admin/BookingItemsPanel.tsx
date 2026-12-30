@@ -47,7 +47,7 @@ import { visibleEmailDuplicates } from "@/lib/crm/le-mail-reconcile";
 import { bookingStepAnchor } from "@/lib/crm/booking-tabs";
 import { justificatifsRetiresAvec, mentionRetraitJustificatifs } from "@/lib/crm/stay-documents";
 import { isAbortError } from "@/lib/crm/admin-json";
-import { DRAFT_STEP_PREFIX, isDraftStepId, stepCommitPlan, type StepSnapshot } from "@/lib/crm/step-draft";
+import { DRAFT_STEP_PREFIX, duplicateForceTarget, isDraftStepId, stepCommitPlan, type StepSnapshot } from "@/lib/crm/step-draft";
 import { formatMoney } from "@/lib/crm/money";
 import { shortStayDay, shortStayRange } from "@/lib/crm/staff-stay";
 import { flightCheckinViews, isBoardingPassDocument, type StoredFlightCheckin } from "@/lib/crm/online-checkin";
@@ -865,17 +865,18 @@ export function BookingItemsPanel({
       if (!res.ok) {
         const message =
           typeof json.error === "string" && json.error ? json.error : "Les étapes n’ont pas été enregistrées.";
-        const refused =
-          json.details?.carte_force ||
-          (editingId && editingId !== "new" ? editingId : null);
+        const refused = duplicateForceTarget(json.details?.carte_force, editingId);
         if (refused) setForceCardId(null);
         setDuplicateCardId(refused);
+        const kept = refused ? rowsRef.current.find((item) => item.id === refused) : null;
+        if (kept) startEdit(kept);
         setError(message);
         onStepErrorRef.current?.(message);
         return false;
       }
       onStepErrorRef.current?.(null);
       setForceCardId(null);
+      setDuplicateCardId(null);
       if (json.warning) setNotice(json.warning);
       setLedgerNote(readLedgerWarning(json));
       const ids = (json.ids || {}) as Record<string, string>;
@@ -1581,12 +1582,12 @@ export function BookingItemsPanel({
         </div>
       ) : null}
       {error ? <p className="mt-2 text-sm text-accent">{error}</p> : null}
-      {error && /déjà|doublon|carte/i.test(error) ? (
+      {duplicateCardId ? (
         <button
           type="button"
           className="admin-tap mt-2 rounded-full border border-[#e8e4dc] bg-white px-4 py-2 text-sm font-semibold text-[var(--admin-navy)]"
           onClick={() => {
-            setForceCardId(duplicateCardId || (editingId && editingId !== "new" ? editingId : null));
+            setForceCardId(duplicateCardId);
             setError("Le prochain Enregistrer forcera seulement cette carte. Ce geste est journalisé.");
           }}
         >

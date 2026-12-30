@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
-import { isDraftStepId, stepCommitPlan, type StepSnapshot } from "./step-draft";
+import { readFileSync } from "node:fs";
+import { duplicateForceTarget, isDraftStepId, stepCommitPlan, type StepSnapshot } from "./step-draft";
 
 function step(patch: Partial<StepSnapshot> & Pick<StepSnapshot, "id">): StepSnapshot {
   return {
@@ -120,5 +121,24 @@ describe("étape en attente d’enregistrement", () => {
     assert.equal(plan.updated.length, 1);
     assert.equal(plan.updated[0]?.visible_to_client, false);
     assert.equal(plan.updated[0]?.details?.client_hidden, true);
+  });
+});
+
+describe("forcer le doublon", () => {
+  it("garde la nouvelle carte refusée même si l’éditeur est fermé", () => {
+    assert.equal(duplicateForceTarget("draft:hotel-neuf", null), "draft:hotel-neuf");
+    assert.equal(duplicateForceTarget("draft:hotel-neuf", "new"), "draft:hotel-neuf");
+    assert.equal(duplicateForceTarget("", null), null);
+    assert.equal(duplicateForceTarget(null, "new"), null);
+    assert.equal(duplicateForceTarget(null, "carte-existante"), "carte-existante");
+  });
+
+  it("l’enregistrement du séjour renvoie l’identifiant de la nouvelle carte refusée", () => {
+    const route = readFileSync(new URL("../../app/api/admin/bookings/[id]/items/route.ts", import.meta.url), "utf8");
+    const panel = readFileSync(new URL("../../components/admin/BookingItemsPanel.tsx", import.meta.url), "utf8");
+    assert.match(route, /carte_force: String\(row\.client_id \|\| ""\)/);
+    assert.match(panel, /duplicateForceTarget\(json\.details\?\.carte_force, editingId\)/);
+    assert.match(panel, /if \(kept\) startEdit\(kept\)/);
+    assert.match(panel, /forceCardId && step\.id === forceCardId \? \{ forcer_doublon: true \}/);
   });
 });
