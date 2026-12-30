@@ -76,6 +76,7 @@ export type RailCardFace = {
   title: string;
   supplier: string | null;
   startAt: string | null;
+  endAt?: string | null;
   visible: boolean;
   hidden: boolean;
   cancelled: boolean;

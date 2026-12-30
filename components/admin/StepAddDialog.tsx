@@ -649,6 +649,14 @@ function StepForm({
             <Field label="Référence">
               <input value={step.confirmation_ref} onChange={(event) => onChange({ ...step, confirmation_ref: event.target.value })} className={fieldControlClass} />
             </Field>
+            <Field label="Lien de pré-check-in" className="sm:col-span-2">
+              <input
+                value={String(details.precheckin_url || "")}
+                onChange={(event) => setDetail("precheckin_url", event.target.value)}
+                placeholder="https://"
+                className={fieldControlClass}
+              />
+            </Field>
           </>
         ) : null}
         {step.kind === "other" ? (

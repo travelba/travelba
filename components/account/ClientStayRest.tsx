@@ -22,6 +22,10 @@ import { SepaEcheancier } from "@/components/account/SepaEcheancier";
 import { SepaInFlight } from "@/components/account/SepaInFlight";
 import { googlePhoneMap } from "@/lib/crm/calendar-ics";
 import { ClientTripBody } from "@/components/account/ClientTripBody";
+import { StayFormalityBanner } from "@/components/account/StayFormalityBanner";
+import { StayPracticalInfo } from "@/components/account/StayPracticalInfo";
+import { buildFormalityBanner } from "@/lib/crm/formality-banner";
+import { shownPracticalInfo } from "@/lib/crm/practical-info";
 import { missingPassportCount } from "@/lib/crm/trip-documents";
 import { siteConfig } from "@/lib/site";
 import { ReservationFiles } from "@/components/crm/ReservationFiles";
@@ -157,6 +161,20 @@ export async function ClientStayRest({
   const schedules = hidePrices ? [] : await loadSepaScheduleViews(createServiceClient(), { customerId: customer.id });
 
   const visibleItems = (hidePrices ? withoutHotelRosterItems(catalogItems).map((item) => stripClientMoneyItem(item)) : withoutHotelRosterItems(catalogItems));
+  const travelerStatuses = await loadVisaTravelerRows(supabase, b.id);
+  const formalityRows = buildFormalityBanner({
+    travelers: party.map((row) => ({
+      id: row.id,
+      name: [row.first_name, row.last_name].filter(Boolean).join(" ") || "Voyageur",
+    })),
+    statuses: travelerStatuses,
+    documents: identity
+      .filter((doc) => doc.doc_type === "eta" || doc.doc_type === "visa")
+      .map((doc) => ({
+        traveler_id: doc.traveler_id,
+        href: doc.storage_path ? `/api/files?path=${encodeURIComponent(doc.storage_path)}` : null,
+      })),
+  });
   const jar = await cookies();
   const desk = Boolean(customer.auth_user_id && deskBypass(jar.get(DESK_COOKIE)?.value, customer.auth_user_id));
   const hotelCancels =
@@ -245,6 +263,8 @@ export async function ClientStayRest({
       intro={
         <>
           {tableEvenings.length ? <VosTables reference={b.reference} evenings={tableEvenings} /> : null}
+          <StayFormalityBanner rows={formalityRows} />
+          <StayPracticalInfo text={shownPracticalInfo(b.practical_info)} />
           {encoursPay}
         </>
       }
@@ -309,7 +329,7 @@ export async function ClientStayRest({
             proposed={visaProposed(b)}
             settled={settled}
             returnOn={b.end_date}
-            travelerStatuses={await loadVisaTravelerRows(supabase, b.id)}
+            travelerStatuses={travelerStatuses}
           />
         ) : null
       }

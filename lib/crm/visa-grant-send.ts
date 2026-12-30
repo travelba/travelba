@@ -89,7 +89,7 @@ export async function sendVisaGrantWhatsapp(input: {
   greetingName: string | null;
   country: string | null;
   docType: string | null;
-}, deps?: { fetchImpl?: typeof fetch; store?: ContentSidStore }): Promise<{ ok: true; sid: string; template: VisaGrantTemplate; body: string } | { ok: false; error: string }> {
+}, deps?: { fetchImpl?: typeof fetch; store?: ContentSidStore; admin?: import("@supabase/supabase-js").SupabaseClient }): Promise<{ ok: true; sid: string; template: VisaGrantTemplate; body: string } | { ok: false; error: string }> {
   const header = visaGrantHeader(input.mime, input.storedName);
   if (!header) return { ok: false, error: VISA_GRANT_UNSUPPORTED };
   const chosen = await chooseVisaGrantTemplate(header, deps?.fetchImpl, deps?.store);
@@ -116,9 +116,22 @@ export async function sendVisaGrantWhatsapp(input: {
       )
     : null;
   if (!variables) return { ok: false, error: "L’adresse du document n’a pas pu être signée." };
-  const result = await sendContentTemplate({ phone: input.phone, contentSid: sid, variables, fetchImpl: deps?.fetchImpl });
+  const result = deps?.admin
+    ? await (await import("./whatsapp-dispatch")).sendGuardedContentTemplate({
+        admin: deps.admin,
+        phone: input.phone,
+        contentSid: sid,
+        variables,
+        templateKey: template,
+        body: named,
+        fetchImpl: deps.fetchImpl,
+        zone: "Europe/Paris",
+      })
+    : await sendContentTemplate({ phone: input.phone, contentSid: sid, variables, fetchImpl: deps?.fetchImpl });
   if (result.ok) return { ok: true, sid: result.sid, template, body: named };
-  if (result.reason === "not_configured") return { ok: false, error: "WhatsApp n’est pas configuré." };
-  if (result.reason === "no_phone") return { ok: false, error: MISSING_CLIENT_WHATSAPP_PHONE };
+  if ("reason" in result && result.reason === "deferred") return { ok: false, error: "deferred" };
+  if ("reason" in result && result.reason === "duplicate") return { ok: true, sid: "deja", template, body: named };
+  if ("reason" in result && result.reason === "not_configured") return { ok: false, error: "WhatsApp n’est pas configuré." };
+  if ("reason" in result && result.reason === "no_phone") return { ok: false, error: MISSING_CLIENT_WHATSAPP_PHONE };
   return { ok: false, error: "WhatsApp a refusé le message." };
 }

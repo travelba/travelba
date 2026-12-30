@@ -1857,6 +1857,12 @@ export async function updateHotel(
   if ("fournisseur" in input) patch.supplier = optionalText(input.fournisseur, "Fournisseur", 120);
   const notes = optionalText(input.notes, "Notes", 2000);
   if (notes) details.notes = notes;
+  if ("precheckin_url" in input) {
+    const url = optionalText(input.precheckin_url, "Pré-check-in", 400);
+    if (url && !/^https:\/\//i.test(url)) throw new McpWriteError("Le lien de pré-check-in doit être en https.");
+    if (url) details.precheckin_url = url;
+    else delete details.precheckin_url;
+  }
   const conditions = lines(input.annulation, "Annulation");
   if (conditions.length) details.conditions = conditions;
   const inclus = lines("avantages" in input ? input.avantages : input.inclus, "Avantages");
@@ -1989,6 +1995,7 @@ export async function updateHotel(
     "prix_net_eur",
     "prix",
     "devise",
+    "precheckin_url",
   ].some((key) => input[key] != null && input[key] !== "");
   if (!asked && !eraseWarning) throw new McpWriteError("Rien à modifier.");
 

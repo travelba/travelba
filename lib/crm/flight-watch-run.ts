@@ -34,6 +34,15 @@ import { flightNoticeKey, flightPushCopy } from "./push-copy";
 import { sendCustomerPush } from "./push-notices";
 import { siteConfig } from "../site";
 import { sendContentTemplate } from "./whatsapp";
+import { sendGuardedContentTemplate } from "./whatsapp-dispatch";
+import { flightAlertChange } from "./flight-live-badge";
+import {
+  lot2LogicalKey,
+  lot2Preview,
+  resolveLot2Sid,
+  volAlerteVariables,
+} from "./lot2-whatsapp";
+import { toE164 } from "./phone";
 import { copyTravelNoticeToSpouses } from "./travel-whatsapp-fanout";
 import { proactiveWhatsappAllowed } from "./whatsapp-concierge";
 import { stayDatesOpen, stayToday } from "./stay-moment";
@@ -135,6 +144,108 @@ function arrivalPlace(details: Record<string, unknown>) {
   const code = typeof details.to === "string" ? details.to : "";
   const named = typeof details.country === "string" ? details.country : "";
   return welcomePlace({ city, country: countryName(countryForIata(code)) || named });
+}
+
+function delayMinutes(previous: string, next: string) {
+  const a = Date.parse(previous);
+  const b = Date.parse(next);
+  if (!Number.isFinite(a) || !Number.isFinite(b)) return 0;
+  return Math.max(0, Math.round((b - a) / 60000));
+}
+
+async function notifyLot2FlightAlert(input: {
+  admin: Admin;
+  item: ItemRow;
+  booking: BookingRow;
+  customer: CustomerRow | undefined;
+  previous: Record<string, unknown>;
+  next: Record<string, unknown>;
+  now: Date;
+}) {
+  if (!input.booking.visible_to_client) return;
+  const before = readFlightWatchSafe(input.previous);
+  const after = readFlightWatchSafe(input.next);
+  const change = flightAlertChange({
+    previousDelayMin: delayMinutes(before.sold_out || input.item.start_at || "", before.estimated_out || before.sold_out || ""),
+    delayMin: delayMinutes(after.sold_out || input.item.start_at || "", after.estimated_out || ""),
+    previousGate: before.gate,
+    gate: after.gate,
+    previousTerminal: before.terminal,
+    terminal: after.terminal,
+  });
+  if (!change) return;
+  const sid = await resolveLot2Sid("vol_alerte_temps_reel");
+  if (!sid || !input.customer) return;
+  const flight = flightNumberLabel(input.next);
+  const route = flightRouteLabel(input.next);
+  const estimated = flightClockLabel(after.estimated_out) || "horaire en cours de confirmation";
+  const place = [after.terminal ? `Terminal ${after.terminal}` : "", after.gate ? `Porte ${after.gate}` : ""].filter(Boolean).join(" · ");
+  const phones: { phone: string; firstName: string }[] = [];
+  if (input.customer.phone && proactiveWhatsappAllowed(input.customer)) {
+    const phone = toE164(input.customer.phone, "FR");
+    if (phone) phones.push({ phone, firstName: "" });
+  }
+  const { data: travelers } = await input.admin
+    .from("crm_booking_travelers")
+    .select("companion_id, is_account_holder, first_name, whatsapp_travel_updates")
+    .eq("booking_id", input.booking.id);
+  const companionIds = (travelers || []).map((row) => row.companion_id).filter(Boolean);
+  if (companionIds.length) {
+    const { data: companions } = await input.admin
+      .from("crm_travel_companions")
+      .select("id, phone, first_name, whatsapp_opt_out_at")
+      .in("id", companionIds);
+    for (const traveler of travelers || []) {
+      if (traveler.is_account_holder || traveler.whatsapp_travel_updates === false) continue;
+      const companion = (companions || []).find((row) => row.id === traveler.companion_id);
+      const phone = companion?.phone ? toE164(companion.phone, "FR") : null;
+      if (!phone || companion?.whatsapp_opt_out_at || phones.some((row) => row.phone === phone)) continue;
+      phones.push({ phone, firstName: companion?.first_name || traveler.first_name || "" });
+    }
+  }
+  for (const person of phones) {
+    const variables = volAlerteVariables({
+      firstName: person.firstName,
+      flight,
+      route,
+      reason: change.text,
+      estimated,
+      place,
+    });
+    const preview = variables ? lot2Preview("vol_alerte_temps_reel", variables) : null;
+    if (!variables || !preview) continue;
+    await sendGuardedContentTemplate({
+      admin: input.admin,
+      phone: person.phone,
+      contentSid: sid,
+      variables,
+      templateKey: "vol_alerte_temps_reel",
+      bookingId: input.booking.id,
+      customerId: input.customer.id,
+      dedupeKey: lot2LogicalKey({
+        bookingId: input.booking.id,
+        recipient: person.phone,
+        template: "vol_alerte_temps_reel",
+        step: `${input.item.id}:${change.kind}:${change.text}`,
+      }),
+      body: preview,
+      email: input.customer.email,
+      urgent: true,
+      now: input.now,
+    });
+  }
+}
+
+function readFlightWatchSafe(details: Record<string, unknown>) {
+  const raw = details.flight_watch;
+  const watch = raw && typeof raw === "object" ? (raw as Record<string, unknown>) : {};
+  const text = (key: string) => (typeof watch[key] === "string" ? String(watch[key]) : "");
+  return {
+    sold_out: text("sold_out"),
+    estimated_out: text("estimated_out"),
+    gate: text("gate") || text("gate_origin"),
+    terminal: text("terminal") || text("terminal_origin"),
+  };
 }
 
 async function notify(input: {
@@ -435,6 +546,15 @@ export async function runFlightWatch(
       }
       const patch = applyAeroFlight(item, chosen, now, { note, error });
       let details = patch.details;
+      await notifyLot2FlightAlert({
+        admin,
+        item,
+        booking,
+        customer: customers.get(booking.customer_id),
+        previous: item.details,
+        next: details,
+        now,
+      });
       const noticed = { ...item, start_at: patch.start_at, end_at: patch.end_at, details };
       for (const kind of pendingFlightNotices(noticed)) {
         const place = kind === "arrivee" ? arrivalPlace(details) : null;

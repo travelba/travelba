@@ -146,6 +146,12 @@ export const CRON_CADENCE: CronCadence[] = [
       "55 fiches Little Emperors sans point, une fois par heure à la minute 46, une seconde entre chaque lecture. Un 429 arrête le passage. Plus aucun hôtel sans point : le passage ne fait rien.",
   },
   {
+    path: "/api/cron/lot2-concierge",
+    schedule: "6,21,36,51 * * * *",
+    reason:
+      "Carnet prêt à 10 h locales, arrivée consolidée la veille à 18 h, et reprise de la file WhatsApp hors fenêtre. Toutes les 15 minutes.",
+  },
+  {
     path: "/api/cron/hotel-fiche-photos",
     schedule: "20 6 * * *",
     reason:

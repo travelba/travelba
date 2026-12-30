@@ -101,6 +101,10 @@
     {
       "path": "/api/cron/hotel-fiche-photos",
       "schedule": "20 6 * * *"
+    },
+    {
+      "path": "/api/cron/lot2-concierge",
+      "schedule": "6,21,36,51 * * * *"
     }
   ]
 }

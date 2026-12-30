@@ -20,7 +20,10 @@ import { railTicketLabel, ticketFallbackPlace, ticketPassengerPhrase, type Ticke
 import { toE164 } from "./phone";
 import { timezoneForCity } from "./stay-timezone";
 import { sendContentTemplate } from "./whatsapp";
+import { sendGuardedContentTemplate } from "./whatsapp-dispatch";
 import { proactiveWhatsappAllowed } from "./whatsapp-concierge";
+import { lot2Preview, resolveLot2Sid, trainDepartH24Variables } from "./lot2-whatsapp";
+import { flightClockLabel } from "./flight-watch";
 
 const SENT = new Set(["sent", "delivered", "read", "queued"]);
 const HOUR = 60 * 60 * 1000;
@@ -31,6 +34,7 @@ type ItemRow = {
   title?: string | null;
   supplier?: string | null;
   start_at?: string | null;
+  end_at?: string | null;
   visible_to_client?: boolean | null;
   lifecycle?: string | null;
   details?: Record<string, unknown> | null;
@@ -50,6 +54,7 @@ type CustomerRow = {
   first_name?: string | null;
   last_name?: string | null;
   phone?: string | null;
+  email?: string | null;
   whatsapp_opt_in_at?: string | null;
   whatsapp_opt_out_at?: string | null;
 };
@@ -118,6 +123,8 @@ type SendDeps = {
   signFree: (documentId: string, filename: string) => string | null;
   resolveTrainSid: () => Promise<string | null>;
   resolveVoyageSid: () => Promise<string | null>;
+  resolveTrainH24Sid: () => Promise<string | null>;
+  guarded: boolean;
 };
 
 function quiet(error: { message?: string } | null, label: string) {
@@ -133,6 +140,7 @@ function asCard(row: ItemRow): RailCardFace {
     title: row.title || "",
     supplier: row.supplier || null,
     startAt: row.start_at || null,
+    endAt: row.end_at || null,
     visible: row.visible_to_client !== false,
     hidden: details.client_hidden === true,
     cancelled: lifecycle === "cancelled" || lifecycle === "superseded",
@@ -168,6 +176,8 @@ function defaultDeps(now: Date, dryRun: boolean): SendDeps {
     signFree: (documentId, filename) => freeMessageSignedPath(documentId, filename),
     resolveTrainSid: () => resolveTrainBilletSid(),
     resolveVoyageSid: () => resolveBilletVoyageSid(),
+    resolveTrainH24Sid: () => resolveLot2Sid("train_depart_h24"),
+    guarded: true,
   };
 }
 
@@ -233,7 +243,13 @@ export async function runRailTickets(
   options?: Partial<SendDeps> & { now?: Date; dryRun?: boolean }
 ): Promise<RailTicketRunResult> {
   const now = options?.now || new Date();
-  const deps = { ...defaultDeps(now, options?.dryRun === true), ...options, now, dryRun: options?.dryRun === true };
+  const deps = {
+    ...defaultDeps(now, options?.dryRun === true),
+    ...options,
+    now,
+    dryRun: options?.dryRun === true,
+    guarded: options?.sendTemplate ? false : options?.guarded !== false,
+  };
   const empty: RailTicketRunResult = {
     ok: true,
     essai: deps.dryRun,
@@ -250,7 +266,7 @@ export async function runRailTickets(
   const items = await rowsOf<ItemRow & { kind?: string | null }>(
     admin
       .from("crm_booking_items")
-      .select("id, booking_id, title, supplier, start_at, visible_to_client, lifecycle, details, kind")
+      .select("id, booking_id, title, supplier, start_at, end_at, visible_to_client, lifecycle, details, kind")
       .eq("kind", "rail")
       .gte("start_at", from)
       .lte("start_at", to)
@@ -281,7 +297,7 @@ export async function runRailTickets(
   const customers = await rowsOf<CustomerRow>(
     admin
       .from("crm_customers")
-      .select("id, first_name, last_name, phone, whatsapp_opt_in_at, whatsapp_opt_out_at")
+      .select("id, first_name, last_name, phone, email, whatsapp_opt_in_at, whatsapp_opt_out_at")
       .in("id", customerIds)
   );
   const customerById = new Map(customers.map((row) => [row.id, row]));
@@ -386,7 +402,8 @@ export async function runRailTickets(
 
   const trainSid = await deps.resolveTrainSid();
   const voyageSid = await deps.resolveVoyageSid();
-  const sendSid = voyageSid || trainSid;
+  const trainH24 = await deps.resolveTrainH24Sid();
+  const sendSid = trainH24 || voyageSid || trainSid;
   const travelersByBooking = new Map<string, TicketPerson[]>();
   for (const booking of readyBookings) {
     const customer = customerById.get(booking.customer_id || "");
@@ -531,19 +548,41 @@ export async function runRailTickets(
     if (deps.dryRun) continue;
 
     const signedPath = deps.signFree(row.send.documentId, row.send.filename);
-    const plannedSend = signedPath
-      ? await planTicketWhatsappSend({
-          firstName: fields.firstName,
-          passenger,
-          label,
-          route: fields.route,
-          when: fields.when,
-          fallbackPlace,
-          mediaPath: signedPath,
-          resolveVoyageSid: async () => voyageSid,
-          resolveTrainSid: async () => trainSid,
-        })
-      : null;
+    const ends = fields.route.split(/\s*(?:→|->)\s*/);
+    const h24Vars =
+      trainH24 && signedPath
+        ? trainDepartH24Variables({
+            firstName: fields.firstName,
+            train: fields.train,
+            departClock: fields.when,
+            departStation: ends[0] || fields.route,
+            arriveStation: ends[1] || "",
+            arriveClock: card?.endAt ? flightClockLabel(card.endAt) || "" : "",
+            reference: typeof details.pnr === "string" ? details.pnr : "",
+            mediaPath: signedPath,
+          })
+        : null;
+    const plannedSend =
+      trainH24 && h24Vars
+        ? {
+            templateKey: "train_depart_h24",
+            contentSid: trainH24,
+            variables: h24Vars,
+            preview: lot2Preview("train_depart_h24", h24Vars) || "",
+          }
+        : signedPath
+          ? await planTicketWhatsappSend({
+              firstName: fields.firstName,
+              passenger,
+              label,
+              route: fields.route,
+              when: fields.when,
+              fallbackPlace,
+              mediaPath: signedPath,
+              resolveVoyageSid: async () => voyageSid,
+              resolveTrainSid: async () => trainSid,
+            })
+          : null;
     const storedPath = (doc?.storage_path || "").trim() || null;
     if (!signedPath || !plannedSend) {
       result.echecs += 1;
@@ -573,11 +612,33 @@ export async function runRailTickets(
       continue;
     }
 
-    const sent = await deps.sendTemplate({
-      phone: row.recipient.phone,
-      contentSid: plannedSend.contentSid,
-      variables: plannedSend.variables,
-    });
+    const fromCity = typeof details.city_from === "string" ? details.city_from : typeof details.from === "string" ? details.from : "";
+    const sent = deps.guarded
+      ? await sendGuardedContentTemplate({
+          admin,
+          phone: row.recipient.phone,
+          contentSid: plannedSend.contentSid,
+          variables: plannedSend.variables,
+          templateKey: plannedSend.templateKey,
+          bookingId: row.booking.id,
+          customerId: row.recipient.customerId,
+          dedupeKey: row.send.dedupeKey,
+          body: plannedSend.preview,
+          email: customerById.get(row.booking.customer_id || "")?.email || null,
+          firstName: row.recipient.firstName,
+          zone: timezoneForCity(fromCity) || "Europe/Paris",
+          departureAt: new Date(row.send.instant).toISOString(),
+          now,
+        })
+      : await deps.sendTemplate({
+          phone: row.recipient.phone,
+          contentSid: plannedSend.contentSid,
+          variables: plannedSend.variables,
+        });
+    if (!sent.ok && "reason" in sent && sent.reason === "deferred") {
+      result.ignores += 1;
+      continue;
+    }
     if (!sent.ok) {
       await remember(admin, {
         customerId: row.recipient.customerId,

@@ -188,6 +188,7 @@ test("à H-1 en hiver le PDF part une fois et ne repart pas", async () => {
     readText: async () => TICKET,
     resolveTrainSid: async () => "HXtrainbillet",
     resolveVoyageSid: async () => null,
+    resolveTrainH24Sid: async () => null,
     sendTemplate: async (input) => {
       sent.push(input.contentSid);
       assert.equal(input.variables?.["1"], "Camille");
@@ -210,6 +211,7 @@ test("à H-1 en hiver le PDF part une fois et ne repart pas", async () => {
     readText: async () => TICKET,
     resolveTrainSid: async () => "HXtrainbillet",
     resolveVoyageSid: async () => null,
+    resolveTrainH24Sid: async () => null,
     sendTemplate: async () => {
       throw new Error("second envoi");
     },
@@ -227,6 +229,7 @@ test("le retour du même PDF part à son heure, un essai n’écrit rien, un opt
     readText: async () => TICKET,
     resolveTrainSid: async () => "HXtrainbillet",
     resolveVoyageSid: async () => null,
+    resolveTrainH24Sid: async () => null,
     sendTemplate: async () => {
       throw new Error("essai");
     },
@@ -242,6 +245,7 @@ test("le retour du même PDF part à son heure, un essai n’écrit rien, un opt
     readText: async () => TICKET,
     resolveTrainSid: async () => "HXtrainbillet",
     resolveVoyageSid: async () => null,
+    resolveTrainH24Sid: async () => null,
     sendTemplate: async () => ({ ok: true, sid: "SM" }),
     signFree: () => "token/Billet.pdf",
   });
@@ -252,6 +256,7 @@ test("le retour du même PDF part à son heure, un essai n’écrit rien, un opt
     readText: async () => TICKET,
     resolveTrainSid: async () => "HXtrainbillet",
     resolveVoyageSid: async () => null,
+    resolveTrainH24Sid: async () => null,
     sendTemplate: async () => ({ ok: true, sid: "SM" }),
     signFree: () => "token/Billet.pdf",
   });
@@ -280,6 +285,7 @@ test("le billet part aussi au voyageur qui a son propre numéro, une seule fois 
     readText: async () => TICKET,
     resolveTrainSid: async () => "HXtrainbillet",
     resolveVoyageSid: async () => null,
+    resolveTrainH24Sid: async () => null,
     sendTemplate: async (input) => {
       phones.push(input.phone);
       return { ok: true, sid: "SM" };
@@ -297,6 +303,7 @@ test("sans modèle, l’abandon est écrit et ne reste pas silencieux", async ()
     readText: async () => TICKET,
     resolveTrainSid: async () => null,
     resolveVoyageSid: async () => null,
+    resolveTrainH24Sid: async () => null,
     sendTemplate: async () => {
       throw new Error("ne doit pas partir");
     },
@@ -350,6 +357,7 @@ test("à H-24 le reçu de billet d’avion ne part pas, le billet de train part"
     readText: async (path) => (String(path).includes("Billet_VN") ? "" : TICKET),
     resolveTrainSid: async () => "HXtrainbillet",
     resolveVoyageSid: async () => null,
+    resolveTrainH24Sid: async () => null,
     sendTemplate: async (input) => {
       sentKinds.push(String(input.variables?.["2"] || ""));
       return { ok: true, sid: "SM-train" };
@@ -423,6 +431,7 @@ test("VB 6398 : à H-24 le reçu de billet d’avion ne part pas, même sans car
     readText: async () => "",
     resolveTrainSid: async () => "HXtrainbillet",
     resolveVoyageSid: async () => "HXbilletvoyage",
+    resolveTrainH24Sid: async () => null,
     sendTemplate: async () => {
       throw new Error("le reçu de billet d’avion ne doit pas partir");
     },
@@ -431,5 +440,26 @@ test("VB 6398 : à H-24 le reçu de billet d’avion ne part pas, même sans car
   assert.equal(sent.envoyes, 0);
   assert.equal(sent.prevus, 0);
   assert.equal(db.tables.crm_whatsapp_messages.length, 0);
+});
+
+test("un train part avec train_depart_h24 dès que le modèle est approuvé", async () => {
+  const db = world();
+  const sent = await runRailTickets(db as unknown as SupabaseClient, {
+    now: winter,
+    readText: async () => TICKET,
+    resolveTrainSid: async () => "HXtrainbillet",
+    resolveVoyageSid: async () => "HXbilletvoyage",
+    resolveTrainH24Sid: async () => "HX80aba1cf3f1eebbcd17317a9d5ff25cc",
+    sendTemplate: async (input) => {
+      assert.equal(input.contentSid, "HX80aba1cf3f1eebbcd17317a9d5ff25cc");
+      assert.match(String(input.variables?.["2"] || ""), /6941/);
+      assert.match(String(input.variables?.["8"] || ""), /\.pdf$/);
+      return { ok: true, sid: "SM-h24" };
+    },
+    signFree: () => "token/Billet-train.pdf",
+  });
+  assert.equal(sent.envoyes, 1);
+  assert.equal(db.tables.crm_whatsapp_messages[0]?.template_key, "train_depart_h24");
+  assert.doesNotMatch(String(db.tables.crm_whatsapp_messages[0]?.body), /Place : billet/);
 });
 
