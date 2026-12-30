@@ -370,7 +370,7 @@ async function loadEstaBundle(admin: Admin, bookingId: string): Promise<EstaBund
     booking: booking as EstaBundle["booking"],
     items: (items.data || []) as CrmBookingItem[],
     travelers: (travelers.data || []) as CrmBookingTraveler[],
-    documents: (documents.data || []) as CrmTravelDocument[],
+    documents: ((documents.data || []) as CrmTravelDocument[]).filter((doc) => !doc.archived_at),
     holder,
     phone: holder?.phone || null,
     email: holder?.email || null,
@@ -552,7 +552,7 @@ export async function sendEstaToClient(
   } | null) || null;
   const person = (traveler as CrmBookingTraveler | null) || null;
   const passport = person
-    ? passportForEsta(person, (documents || []) as CrmTravelDocument[], {
+    ? passportForEsta(person, ((documents || []) as CrmTravelDocument[]).filter((doc) => !doc.archived_at), {
         first_name: account?.first_name ?? null,
         last_name: account?.last_name ?? null,
       })
@@ -588,7 +588,7 @@ export async function sendEstaToClient(
       optOutAt: account?.whatsapp_opt_out_at,
       again: options?.again,
       grant: visaGrantPayload(
-        pickVisaGrantFile((documents || []) as CrmTravelDocument[], {
+        pickVisaGrantFile(((documents || []) as CrmTravelDocument[]).filter((doc) => !doc.archived_at), {
           country: "US",
           travelerId,
           bookingId,

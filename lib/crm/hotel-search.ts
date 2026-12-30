@@ -80,6 +80,9 @@ export type HotelOffer = {
   roomArea?: string;
   roomBed?: string;
   roomOutlook?: string;
+  /** Texte de la chambre, distinct de la description de l’hôtel. */
+  roomDescription?: string;
+  roomAmenities?: string[];
   /** Session et tarif fournisseur. Absents de la réponse client. */
   sessionId?: string | null;
   rateIndex?: string | null;

@@ -65,11 +65,15 @@ import {
   findHotelBookingCard,
   findHotelExactStay,
   findMatchingItem,
+  findFlightPnrConflict,
+  flightPnrsConflict,
   hotelMatchKeepsStay,
   isServiceKind,
   keptHotelStayFields,
+  markImportedSellingTotal,
   mergeFilledDetails,
   mergeFlightPassengers,
+  preserveManualTicketCount,
 } from "@/lib/crm/item-match";
 import { planTicketOnExistingCard } from "@/lib/crm/flight-ticket";
 import { resyncAccueilVip } from "@/lib/crm/accueil-vip-sync";
@@ -82,7 +86,6 @@ import {
   zodIssuesToBookingIssues,
 } from "@/lib/crm/booking-issues";
 import { planTravelerInsert, printedStayTravelers, type StayTravelerRow } from "@/lib/crm/document-passengers";
-import { countRealTickets } from "@/lib/crm/ticket-party";
 import {
   alignTicketParty,
   applyRoomGuestLabels,
@@ -472,12 +475,33 @@ async function upsertItemsAndTravelers(
       details,
     };
     let match = findMatchingItem(pool, probe);
+    if (!match && kind === "flight") {
+      match = findFlightPnrConflict(pool, probe);
+    }
+    const pnrConflict = Boolean(match && kind === "flight" && flightPnrsConflict(match, probe));
     const revisedParty = kind === "flight" && details.passengers_revised === true;
-    if (kind === "flight" && match && !revisedParty) {
+    if (kind === "flight" && match && !revisedParty && !pnrConflict) {
       const passengers = mergeFlightPassengers(match.details, details);
       if (passengers.length) {
         details.passengers = passengers;
-        details.ticket_count = countRealTickets(passengers) ?? passengers.length;
+      }
+    } else if (pnrConflict && match) {
+      const kept = mergeFlightPassengers(match.details, { passengers: [] }, false);
+      if (kept.length) {
+        details.passengers = kept;
+      }
+    }
+    if (kind === "flight" || kind === "rail") {
+      const existingDetails =
+        match?.details && typeof match.details === "object" && !Array.isArray(match.details)
+          ? (match.details as Record<string, unknown>)
+          : null;
+      if (emailIngestId || opts?.keepSellingPrice) {
+        preserveManualTicketCount(details, existingDetails);
+      } else if (match) {
+        preserveManualTicketCount(details, {
+          ticket_count: details.ticket_count ?? existingDetails?.ticket_count,
+        });
       }
     }
     let sameBooking = Boolean(match && hotelMatchKeepsStay(match, probe));
@@ -568,6 +592,30 @@ async function upsertItemsAndTravelers(
     const mailDetails = fromMail ? detailsAfterMailReview(mailCard) : serviceDetails;
     const freeze = Boolean(opts?.freezeClientVisibility);
     const visible = freeze ? (match ? null : false) : fromMail ? false : cardStaysShown(match, Boolean(opts?.keepSellingPrice));
+    const reviewedDetails = {
+      ...(snapshotReview({
+        kind,
+        title: kept?.title || title,
+        start_at: kept?.start_at || emptyToNull(item.start_at),
+        end_at: kept?.end_at || emptyToNull(item.end_at),
+        confirmation_ref: kept ? kept.confirmation_ref : confirmationRef,
+        details: kept?.details || flightDetails || mailDetails,
+      }).details || {}),
+    };
+    if (reviewedDetails && (kind === "flight" || kind === "rail")) {
+      const existingDetails =
+        match?.details && typeof match.details === "object" && !Array.isArray(match.details)
+          ? (match.details as Record<string, unknown>)
+          : null;
+      if (emailIngestId || opts?.keepSellingPrice) {
+        preserveManualTicketCount(reviewedDetails, existingDetails);
+      } else if (match) {
+        preserveManualTicketCount(reviewedDetails, {
+          ticket_count: reviewedDetails.ticket_count ?? existingDetails?.ticket_count,
+        });
+      }
+      markImportedSellingTotal(kind, reviewedDetails, amount);
+    }
     const payload = {
       kind,
       title: kept?.title || title,
@@ -582,14 +630,7 @@ async function upsertItemsAndTravelers(
         ? kept.end_at
         : emptyToNull(item.end_at) || (match && isServiceKind(kind) ? emptyToNull(match.end_at) : null),
       amount,
-      details: snapshotReview({
-        kind,
-        title: kept?.title || title,
-        start_at: kept?.start_at || emptyToNull(item.start_at),
-        end_at: kept?.end_at || emptyToNull(item.end_at),
-        confirmation_ref: kept ? kept.confirmation_ref : confirmationRef,
-        details: kept?.details || flightDetails || mailDetails,
-      }).details,
+      details: reviewedDetails,
       ...(visible === null ? {} : { visible_to_client: visible }),
       source_document_id: sourceDocId(details, docs),
       ...(replacing
@@ -614,19 +655,21 @@ async function upsertItemsAndTravelers(
             .eq("booking_id", bookingId);
         }
       } else {
-        const insertedDetails = emailIngestId
-          ? { ...mailDetails, email_ingest_id: emailIngestId }
-          : mailDetails;
-        const { data: inserted, error } = await supabase
-          .from("crm_booking_items")
-          .insert({
-            booking_id: bookingId,
-            sort_order: sort++,
-            ...payload,
-            details: insertedDetails,
-          })
-          .select("id")
-          .single();
+        const insertedDetails = {
+          ...(emailIngestId ? { ...mailDetails, email_ingest_id: emailIngestId } : mailDetails),
+        };
+        if (kind === "flight" || kind === "rail") {
+          if (emailIngestId || opts?.keepSellingPrice) preserveManualTicketCount(insertedDetails, null);
+          markImportedSellingTotal(kind, insertedDetails, amount);
+        }
+        const { insertItemRow } = await import("@/lib/crm/booking-item-write");
+        const { data: inserted, error } = await insertItemRow(supabase, {
+          booking_id: bookingId,
+          sort_order: sort++,
+          ...payload,
+          details: insertedDetails,
+          ...(replacing ? { remplacement: true } : {}),
+        });
         if (error) throw dbFailure(error, "Carte non enregistrée.");
         if (inserted?.id) {
           createdIds.push(inserted.id);

@@ -10,6 +10,8 @@ import { foldName } from "@/lib/crm/person-match";
 import { passportNumberKey } from "@/lib/crm/passport-extract";
 import { loyaltyPatchFromBody } from "@/lib/crm/loyalty";
 import { storedCompanionPhone } from "@/lib/crm/trip-share";
+import { travelKindPatchFromBody } from "@/lib/crm/travel-kind";
+import { missingDbColumn } from "@/lib/crm/optional-column";
 import { insertTravelDocument } from "@/lib/crm/travel-document-write";
 import { createServiceClient } from "@/lib/supabase/admin";
 
@@ -56,16 +58,21 @@ export async function insertCompanion(supabase: SupabaseClient, customerId: stri
   if (!customerId || !patch.first_name || !patch.last_name) {
     return { data: null, error: null, message: "Champs requis" };
   }
-  const { data, error } = await supabase
-    .from("crm_travel_companions")
-    .insert({
-      customer_id: customerId,
-      ...patch,
-      ...loyaltyPatchFromBody(body),
-    })
-    .select("*")
-    .single();
-  return { data: (data as CompanionRow | null) ?? null, error, message: null as string | null };
+  const kind = travelKindPatchFromBody(body);
+  if ("error" in kind) return { data: null, error: null, message: kind.error };
+  const row: Record<string, unknown> = {
+    customer_id: customerId,
+    ...patch,
+    ...loyaltyPatchFromBody(body),
+    ...kind,
+  };
+  const first = await supabase.from("crm_travel_companions").insert(row).select("*").single();
+  if (first.error && missingDbColumn(first.error, "travel_kind") && "travel_kind" in kind) {
+    const { travel_kind: _omittedKind, ...withoutKind } = row;
+    const retry = await supabase.from("crm_travel_companions").insert(withoutKind).select("*").single();
+    return { data: (retry.data as CompanionRow | null) ?? null, error: retry.error, message: null as string | null };
+  }
+  return { data: (first.data as CompanionRow | null) ?? null, error: first.error, message: null as string | null };
 }
 
 /** Mêmes prénoms, même nom, même date de naissance. Les accents ne font pas une autre personne. */

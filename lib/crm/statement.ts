@@ -1,6 +1,7 @@
 import type { ClientLedgerView, ClientLedgerWallet } from "./client-ledger";
 import type { LedgerMovementRow } from "./ledger-movement";
 import { ledgerTravelerLabel } from "./ledger-travelers";
+import { groupLedgerByDossier, type StatementDossierGroup } from "./statement-groups";
 import { encoursCaption } from "./money";
 import type { SpendingCard } from "./spending-desk";
 import { MISSING_STATEMENT_WHATSAPP_PHONE, MISSING_STATEMENT_WHATSAPP_PHONE_CLIENT } from "./whatsapp-phone-copy";
@@ -44,12 +45,17 @@ export type StatementStay = {
   meta: string;
   amount: string;
   rows: StatementRow[];
+  billed?: string;
+  paid?: string;
+  remaining?: string;
+  settled?: boolean;
 };
 
 export type StatementSection = {
   heading: string;
   stays: StatementStay[];
   rows: StatementRow[];
+  emptyNote?: string | null;
 };
 
 export type StatementAllowance = {
@@ -208,31 +214,75 @@ function encoursHint(wallet: ClientLedgerWallet) {
   return caption;
 }
 
-function walletSummaries(wallets: ClientLedgerWallet[], several: boolean): StatementSummary[] {
+/** Règlements = crédits réellement comptabilisés. Jamais solde + dépenses. */
+export function statementCollectedCredits(wallet: ClientLedgerWallet) {
+  if (wallet.credits != null && Number.isFinite(wallet.credits)) return roundMoney(wallet.credits);
+  return roundMoney((wallet.postedBalance ?? wallet.balanceValue) + wallet.debits);
+}
+
+function walletSummaries(wallets: ClientLedgerWallet[], several: boolean, prefix = ""): StatementSummary[] {
   return wallets.flatMap((wallet) => {
     const currency = wallet.currency || "EUR";
     const mark = several ? ` ${currency.toUpperCase()}` : "";
+    const suffix = prefix ? ` · ${prefix}` : "";
     return [
       {
-        label: `Encours${mark}`,
+        label: `Encours${suffix}${mark}`,
         value: formatStatementMoney(wallet.balanceValue, currency),
         hint: encoursHint(wallet),
       },
       {
-        label: `Dépenses${mark}`,
+        label: `Dépenses${suffix}${mark}`,
         value: formatStatementMoney(wallet.debits, currency),
         hint: null,
       },
       {
-        label: `Règlements${mark}`,
-        value: formatStatementMoney(
-          roundMoney((wallet.postedBalance ?? wallet.balanceValue) + wallet.debits),
-          currency
-        ),
+        label: `Règlements${suffix}${mark}`,
+        value: formatStatementMoney(statementCollectedCredits(wallet), currency),
         hint: null,
       },
     ];
   });
+}
+
+function sharedStatementSummaries(view: ClientLedgerView): StatementSummary[] {
+  const shared = view.shared;
+  if (!shared) return [];
+  return [
+    ...walletSummaries([shared.company.wallet], false, shared.legalName),
+    ...walletSummaries([shared.personal.wallet], false, "particulier"),
+  ];
+}
+
+function dossierStay(group: StatementDossierGroup, currency: string): StatementStay {
+  const travelers = ledgerTravelerLabel(group.travelers, 0);
+  return {
+    title: [group.reference, group.destination].filter(Boolean).join(" · "),
+    meta: [group.dates, group.statusLabel, travelers, group.holder, group.tripPurposeLabel].filter(Boolean).join(" · "),
+    amount: formatStatementMoney(group.remaining, currency),
+    rows: [...group.expenses, ...group.payments].map(movementRow),
+    billed: formatStatementMoney(group.billed, currency),
+    paid: formatStatementMoney(group.paid, currency),
+    remaining: formatStatementMoney(group.remaining, currency),
+    settled: group.settled,
+  };
+}
+
+function groupedSection(
+  heading: string,
+  movements: LedgerMovementRow[],
+  view: ClientLedgerView,
+  emptyNote?: string | null
+): StatementSection {
+  const groups = groupLedgerByDossier(movements, view.statementBookings || []);
+  const currency = view.currency || "EUR";
+  const rows = [...groups.globalPayments, ...groups.other].map(movementRow);
+  return {
+    heading,
+    stays: groups.dossiers.map((group) => dossierStay(group, currency)),
+    rows,
+    emptyNote: groups.dossiers.length || rows.length ? null : emptyNote || null,
+  };
 }
 
 function stayBlock(card: SpendingCard): StatementStay {
@@ -348,11 +398,13 @@ export function buildStatement(input: {
         },
         {
           label: `Règlements · ${pocket.label}`,
-          value: formatStatementMoney(roundMoney(pocket.balance + pocket.debits), view.currency),
+          value: formatStatementMoney(pocket.credits, view.currency),
           hint: null,
         },
       ];
     });
+  } else if (view.shared) {
+    summaries = sharedStatementSummaries(view);
   } else {
     summaries = walletSummaries(wallets, wallets.length > 1);
   }
@@ -367,7 +419,17 @@ export function buildStatement(input: {
       : [];
 
   const sections: StatementSection[] = [];
-  if (spending) {
+  if (view.shared && !dossierRef) {
+    sections.push(groupedSection(view.shared.company.heading, view.shared.company.movements, view));
+    sections.push(
+      groupedSection(
+        view.shared.personal.heading,
+        view.shared.personal.movements,
+        view,
+        "Aucun mouvement particulier."
+      )
+    );
+  } else if (spending) {
     sections.push({
       heading: "Réservations",
       stays: spending.cards.map(stayBlock),
@@ -381,11 +443,7 @@ export function buildStatement(input: {
       });
     }
   } else {
-    sections.push({
-      heading: member ? "Frais de voyage" : "Mouvements",
-      stays: [],
-      rows: view.movements.map(movementRow),
-    });
+    sections.push(groupedSection(member ? "Frais de voyage" : "Mouvements", view.movements, view));
   }
 
   const hasLines = sections.some((section) => section.rows.length || section.stays.length);

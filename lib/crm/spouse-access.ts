@@ -1,5 +1,6 @@
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { twinIdsOf } from "./customer-twins";
+import { missingDbColumn } from "./optional-column";
 import { spouseBookingIsPrivate, spouseSharesBooking, type ShareCompanion, type ShareSpouse, type ShareTraveler } from "./spouse-share";
 import { twinTravelsOnBooking, type TravelAudienceCompanion, type TravelAudienceTraveler, type TravelAudienceTwin } from "./travel-whatsapp-audience";
 
@@ -93,14 +94,25 @@ export async function sharedTwinBookingIds(admin: SupabaseClient, viewerId: stri
     .maybeSingle();
   if (viewer.error || !viewer.data) return [];
   const person = viewer.data as ViewerRow;
-  const stays = await admin
+  const staySelect = "id, customer_id, status, reference, trip_purpose";
+  let stays = await admin
     .from("crm_bookings")
-    .select("id, customer_id, status, reference")
+    .select(staySelect)
     .in("customer_id", twinIds)
     .eq("visible_to_client", true)
     .is("archived_at", null);
+  let purposeReady = true;
+  if (stays.error && missingDbColumn(stays.error, "trip_purpose")) {
+    purposeReady = false;
+    stays = (await admin
+      .from("crm_bookings")
+      .select("id, customer_id, status, reference")
+      .in("customer_id", twinIds)
+      .eq("visible_to_client", true)
+      .is("archived_at", null)) as typeof stays;
+  }
   if (stays.error) return [];
-  const bookings = ((stays.data || []) as { id: string; customer_id: string; status: string | null; reference: string | null }[]).filter(
+  const bookings = ((stays.data || []) as { id: string; customer_id: string; status: string | null; reference: string | null; trip_purpose?: string | null }[]).filter(
     (row) => row.status !== "cancelled" && row.id && !spouseBookingIsPrivate(row.reference)
   );
   if (!bookings.length) return [];
@@ -141,18 +153,24 @@ export async function sharedTwinBookingIds(admin: SupabaseClient, viewerId: stri
   const shared: string[] = [];
   for (const booking of bookings) {
     const rows = travelers.filter((row) => row.booking_id === booking.id);
-    const travels = twinTravelsOnBooking({
-      twin: twinAudience,
-      holderId: booking.customer_id,
-      travelers: rows.map(audienceTraveler),
-      companions: audienceCompanions,
-    });
     const family = spouseSharesBooking({
       ownerId: booking.customer_id,
       spouse,
       travelers: rows.map(asTraveler),
       companions: shareCompanions,
       reference: booking.reference,
+      tripPurpose: booking.trip_purpose,
+      purposeReady,
+    });
+    if (purposeReady) {
+      if (family.shared) shared.push(booking.id);
+      continue;
+    }
+    const travels = twinTravelsOnBooking({
+      twin: twinAudience,
+      holderId: booking.customer_id,
+      travelers: rows.map(audienceTraveler),
+      companions: audienceCompanions,
     });
     if (travels || family.shared) shared.push(booking.id);
   }

@@ -1,6 +1,7 @@
 /**
  * Recherche web du concierge, derrière une interface.
- * AI Gateway (Perplexity) d’abord, Tavily si la clé est là et pas la passerelle, sinon coupé.
+ * Perplexity direct si PERPLEXITY_API_KEY est là, sinon la passerelle si elle est vraiment configurée,
+ * puis Tavily, sinon coupé. Jamais le jeu de fixtures hors test.
  * Aucun nom, aucun téléphone, aucune référence de dossier dans la requête.
  */
 
@@ -46,11 +47,15 @@ export type WebHit = {
   snippet: string;
 };
 
+export type WebProviderName = "perplexity" | "gateway" | "tavily" | "fixture" | "off";
+
 export type WebProvider = {
-  name: "gateway" | "tavily" | "fixture" | "off";
+  name: WebProviderName;
   search(query: string): Promise<WebHit[]>;
   read(url: string): Promise<{ url: string; text: string } | null>;
 };
+
+export const PERPLEXITY_CONCIERGE_MODEL = "sonar";
 
 const cache = new Map<string, { at: number; hits: WebHit[] }>();
 
@@ -253,6 +258,96 @@ async function gatewaySearch(query: string): Promise<WebHit[]> {
   return hits;
 }
 
+type FetchLike = typeof fetch;
+
+function stripProviderTalk(text: string) {
+  return text.replace(/\b(perplexity|openai|tavily|ai gateway|sonar(?:-pro)?)\b/gi, "").replace(/\s{2,}/g, " ").trim();
+}
+
+function asRecord(value: unknown) {
+  return value && typeof value === "object" && !Array.isArray(value) ? (value as Record<string, unknown>) : null;
+}
+
+/** Lit les résultats Sonar (chat/completions) ou Agent API, sans nom de fournisseur. */
+export function hitsFromPerplexityPayload(payload: unknown): WebHit[] {
+  const root = asRecord(payload);
+  if (!root) return [];
+  const hits: WebHit[] = [];
+  const push = (title: unknown, url: unknown, snippet: unknown) => {
+    const href = typeof url === "string" ? url : "";
+    if (!href) return;
+    hits.push({
+      title: stripProviderTalk(typeof title === "string" ? title : ""),
+      url: href,
+      snippet: stripProviderTalk(typeof snippet === "string" ? snippet : ""),
+    });
+  };
+  const results = Array.isArray(root.search_results) ? root.search_results : [];
+  for (const item of results) {
+    const row = asRecord(item);
+    if (!row) continue;
+    push(row.title, row.url, row.snippet || row.content);
+  }
+  const output = Array.isArray(root.output) ? root.output : [];
+  for (const step of output) {
+    const row = asRecord(step);
+    if (!row) continue;
+    const nested = Array.isArray(row.results) ? row.results : [];
+    for (const item of nested) {
+      const hit = asRecord(item);
+      if (!hit) continue;
+      push(hit.title, hit.url, hit.snippet || hit.content);
+    }
+  }
+  if (!hits.length && Array.isArray(root.citations)) {
+    const choices = Array.isArray(root.choices) ? root.choices : [];
+    const message = asRecord(asRecord(choices[0])?.message);
+    const content = typeof message?.content === "string" ? stripProviderTalk(message.content).slice(0, 400) : "";
+    for (const citation of root.citations) {
+      if (typeof citation === "string") push("", citation, content);
+    }
+  }
+  return hits;
+}
+
+async function perplexityChatSearch(key: string, query: string, fetchImpl: FetchLike): Promise<WebHit[]> {
+  const response = await fetchImpl("https://api.perplexity.ai/chat/completions", {
+    method: "POST",
+    redirect: "manual",
+    signal: AbortSignal.timeout(SEARCH_TIMEOUT_MS),
+    headers: { "content-type": "application/json", authorization: `Bearer ${key}` },
+    body: JSON.stringify({
+      model: PERPLEXITY_CONCIERGE_MODEL,
+      temperature: 0.1,
+      messages: [
+        {
+          role: "system",
+          content:
+            "Réponds de façon factuelle, neutre et concise. Cite des sources publiques. N’inclus aucun nom de personne, téléphone ni référence de dossier.",
+        },
+        { role: "user", content: query },
+      ],
+    }),
+  });
+  if (response.status === 400 || response.status === 404 || response.status === 410) {
+    return perplexityAgentSearch(key, query, fetchImpl);
+  }
+  if (!response.ok) return [];
+  return hitsFromPerplexityPayload(await response.json());
+}
+
+async function perplexityAgentSearch(key: string, query: string, fetchImpl: FetchLike): Promise<WebHit[]> {
+  const response = await fetchImpl("https://api.perplexity.ai/v1/agent", {
+    method: "POST",
+    redirect: "manual",
+    signal: AbortSignal.timeout(SEARCH_TIMEOUT_MS),
+    headers: { "content-type": "application/json", authorization: `Bearer ${key}` },
+    body: JSON.stringify({ effort: "fast", input: query }),
+  });
+  if (!response.ok) return [];
+  return hitsFromPerplexityPayload(await response.json());
+}
+
 function cachedProvider(name: WebProvider["name"], search: GatewaySearch, read: WebProvider["read"]): WebProvider {
   return {
     name,
@@ -287,6 +382,14 @@ export function gatewayWebProvider(): WebProvider {
   return cachedProvider("gateway", gatewaySearch, async (url) => readPublicPage(url));
 }
 
+export function perplexityWebProvider(key: string, fetchImpl: FetchLike = fetch): WebProvider {
+  return cachedProvider(
+    "perplexity",
+    (query) => perplexityChatSearch(key, query, fetchImpl),
+    async (url) => readPublicPage(url, fetchImpl)
+  );
+}
+
 export function disabledWebProvider(): WebProvider {
   return {
     name: "off",
@@ -299,18 +402,61 @@ export function disabledWebProvider(): WebProvider {
   };
 }
 
+/** Passerelle seulement si une clé ou un jeton OIDC est vraiment là. VERCEL seul ne suffit pas. */
 export function gatewaySearchConfigured(env: Record<string, string | undefined> = process.env) {
-  return Boolean(
-    env.AI_GATEWAY_API_KEY?.trim() || env.VERCEL_OIDC_TOKEN?.trim() || env.VERCEL || env.OPENAI_API_KEY?.trim().startsWith("sk-")
-  );
+  return Boolean(env.AI_GATEWAY_API_KEY?.trim() || env.VERCEL_OIDC_TOKEN?.trim());
 }
 
-/** Passerelle d’abord, Tavily ensuite, sinon coupé. */
+function fallbackWebProvider(primary: WebProvider, secondary: WebProvider): WebProvider {
+  let used: WebProviderName = primary.name;
+  return {
+    get name() {
+      return used;
+    },
+    async search(query) {
+      const first = await primary.search(query);
+      if (first.length) {
+        used = primary.name;
+        return first;
+      }
+      const next = await secondary.search(query);
+      used = next.length ? secondary.name : primary.name;
+      return next;
+    },
+    async read(url) {
+      return (await primary.read(url)) || secondary.read(url);
+    },
+  };
+}
+
+/**
+ * Perplexity direct dès que la clé existe (chemin production déjà utilisé pour les hôtels).
+ * Passerelle ensuite, avec repli Perplexity si les deux sont là. Tavily en dernier. Jamais fixture.
+ */
 export function resolveWebProvider(env: Record<string, string | undefined> = process.env): WebProvider {
-  if (gatewaySearchConfigured(env)) return gatewayWebProvider();
+  const perplexity = env.PERPLEXITY_API_KEY?.trim();
+  const gateway = gatewaySearchConfigured(env);
+  if (perplexity && gateway) return fallbackWebProvider(perplexityWebProvider(perplexity), gatewayWebProvider());
+  if (perplexity) return perplexityWebProvider(perplexity);
+  if (gateway) return gatewayWebProvider();
   const tavily = env.TAVILY_API_KEY?.trim();
   if (tavily) return tavilyWebProvider(tavily);
   return disabledWebProvider();
+}
+
+export function webProviderLogName(name: string | null | undefined) {
+  if (!name || name === "off") return "none";
+  return name;
+}
+
+/** Fixture seulement en test, et seulement si le test l’injecte ou si NODE_ENV vaut test. */
+export function defaultEngineWebProvider(
+  explicit: WebProvider | undefined,
+  env: Record<string, string | undefined> = process.env
+): WebProvider {
+  if (explicit) return explicit;
+  if (env.NODE_ENV === "test") return fixtureWebProvider();
+  return resolveWebProvider(env);
 }
 
 const FIXTURES: { test: RegExp; hit: WebHit }[] = [

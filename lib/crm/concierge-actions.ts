@@ -2,6 +2,7 @@ import { createHash, randomUUID } from "node:crypto";
 import { sessionWindowClosesAt } from "@/lib/crm/whatsapp-inbox";
 import { isConciergeStop } from "@/lib/crm/whatsapp-concierge";
 import { VOICE_NOTE_UNAVAILABLE } from "@/lib/crm/whatsapp-voice";
+import { stripConciergeSignature } from "@/lib/crm/whatsapp";
 
 export const ACTION_STATUSES = ["proposed", "confirmed", "cancelled", "expired", "executed"] as const;
 export type ActionStatus = (typeof ACTION_STATUSES)[number];
@@ -95,7 +96,7 @@ export function actionIdempotencyKey(input: { customerId: string; bookingId: str
     .slice(0, 32);
 }
 
-const YES_LEAD = /^(oui|yes|ok|okay|ouais|d'accord|vas-y|allez-y|c'est bon|je confirme)\b/;
+const YES_LEAD = /^(oui|yes|ok|okay|ouais|d'accord|vas-y|allez-y|c'est bon|je confirme|oui,? transmettre)\b/;
 
 /** Oui nu, non, ambigu, deux actes, ou stop. Une note sans transcription n’est pas un oui. */
 export function detectClientDecision(message: string, openCount: number): ClientDecision {
@@ -107,7 +108,7 @@ export function detectClientDecision(message: string, openCount: number): Client
   const yes = YES_LEAD.exec(text);
   if (!yes) return "none";
   const rest = text.slice(yes[0].length).replace(/^[, ]+/, "");
-  const polite = !rest || /^(merci|thanks|thank you|svp|please|je confirme)$/.test(rest);
+  const polite = !rest || /^(merci|thanks|thank you|svp|please|je confirme|transmettre)$/.test(rest);
   if (!polite) return "ambiguous";
   if (openCount >= 2) return "which";
   return "yes";
@@ -130,20 +131,119 @@ function cancelProposed(actions: ConciergeAction[]) {
   return actions.map((row) => (row.status === "proposed" ? { ...row, status: "cancelled" as const } : row));
 }
 
-export function ensureConfirmQuestion(text: string) {
-  let body = text.replace(/\s+/g, " ").trim();
+const INFO_ASK =
+  /\b(distance|combien de (?:km|kilom[eè]tres?)|temps de trajet|combien de temps|m[eé]t[eé]o|climat|quartier|g[eé]ograph|o[uù] se trouve|c['’]est quoi|entre les deux a[eé]roports?|plan de cabine|seat\s*map|si[eè]ges?|bagages?|franchise|salon|lounge|mod[eè]le d['’]avion|boeing|airbus|cabine|porte|terminal|horaire)\b/i;
+const ENGAGING_ASK =
+  /\b(annul|modif|chang(?:er|ement)|r[eé]serv|command|tarif|prix|devis|payer|paiement|chambre|surclass|transfert|chauffeur|restaurant|spa)\b/i;
+
+/** Question d’information : distance, météo, cabine, siège, conseil. Pas une action à confirmer. */
+export function isInformationalAsk(message: string) {
+  const text = message.replace(/\s+/g, " ").trim();
+  if (!text) return false;
+  if (ENGAGING_ASK.test(text) && !/\bdistance\b|\bentre les deux a[eé]roports?\b|\bplan de cabine\b|\bsi[eè]ges?\b/i.test(text)) {
+    return false;
+  }
+  return INFO_ASK.test(text);
+}
+
+function tidyConfirmSpacing(text: string) {
+  return text
+    .replace(/\r\n/g, "\n")
+    .split("\n")
+    .map((line) =>
+      line
+        .replace(/[ \t]+/g, " ")
+        .replace(/\s+\./g, ".")
+        .replace(/\.{2,}/g, ".")
+        .replace(/\s+\?/g, " ?")
+        .trimEnd()
+    )
+    .join("\n")
+    .replace(/\n{3,}/g, "\n\n")
+    .trim();
+}
+
+function stripMechanicalConfirm(text: string) {
+  return tidyConfirmSpacing(
+    text
+      .replace(/\s*Je confirme(?:\s+(?:votre|la)\s+demande)?\s*[.?!]*/gi, " ")
+      .replace(/Je confirme\s*\?/gi, " ")
+  );
+}
+
+function collapseConfirmStutter(text: string) {
+  return stripMechanicalConfirm(text);
+}
+
+export function stripConfirmQuestion(text: string, options?: { keepIfPresent?: boolean }) {
+  const body = collapseConfirmStutter(text);
+  if (options?.keepIfPresent) return body;
+  return stripMechanicalConfirm(body);
+}
+
+export function hotelBookingAlreadySettled(text: string) {
+  return /votre r[ée]servation est confirm[ée]e|confirmation\s+\S+|pour r[ée]gler par carte bancaire|lien s[ée]curis[ée]/i.test(
+    text
+  );
+}
+
+export function agencyRequestAlreadyOpen(text: string) {
+  return /(?:est bien demand[ée]|l['’]agence reprend|demande (?:est )?(?:ouverte|transmise|transmis)|(?:c['’]est|est|a été) transmis(?:e)?|transmis(?:e)? à l['’]équipe|l['’]équipe Travel BA (?:finalise|reprend|a bien|vous confirmera|contactera|est prévenue)|l['’]équipe contactera l['’]hôtel)/i.test(
+    text
+  );
+}
+
+export function replyClaimsHotelContacted(text: string) {
+  return /(?:demande|late check[- ]?out|d[ée]part tardif|early check[- ]?in).{0,80}(?:est|a [ée]t[ée]) envoy[ée]e|(?:j['’]ai|nous avons) (?:[ée]crit|contact[ée]|demand[ée]) (?:à |a )?(?:l['’]h[ôo]tel|la r[ée]ception)|(?:h[ôo]tel|r[ée]ception) (?:a [ée]t[ée]|est) (?:contact[ée]|pr[ée]venu|inform[ée])/i.test(
+    text
+  );
+}
+
+const TRANSMIT_ASK = /\s*Souhaitez-vous que je transmette cette demande à l['’]agence\s*\?/gi;
+const NOTHING_RESERVED = /\s*Rien n['’]est r[ée]serv[ée]\.?/gi;
+
+/** Retire la question de transmission et « Rien n’est réservé » quand ils contredisent le corps. */
+export function stripConfirmContradiction(text: string, options?: { dropReserved?: boolean; dropAsk?: boolean }) {
+  let body = tidyConfirmSpacing(text);
+  if (options?.dropAsk !== false) body = body.replace(TRANSMIT_ASK, "");
+  if (options?.dropReserved) body = body.replace(NOTHING_RESERVED, "");
+  return tidyConfirmSpacing(body.replace(/\s+\./g, ".").replace(/\.{2,}/g, "."));
+}
+
+export function ensureConfirmQuestion(
+  text: string,
+  options?: { booked?: boolean; requestOpen?: boolean; hotelSpecial?: boolean }
+) {
+  let body = stripConciergeSignature(tidyConfirmSpacing(text));
+  if (options?.booked || hotelBookingAlreadySettled(body)) return body;
+  const alreadyOpen = Boolean(options?.requestOpen) || agencyRequestAlreadyOpen(body);
+  if (alreadyOpen || options?.hotelSpecial) {
+    body = stripConfirmContradiction(body, {
+      dropReserved: Boolean(options?.hotelSpecial) || alreadyOpen,
+      dropAsk: alreadyOpen,
+    });
+    if (alreadyOpen) return body;
+  }
+  if (options?.hotelSpecial) {
+    if (/souhaitez-vous que je transmette/i.test(body)) return clipConfirm(body);
+    const next = `${body.replace(/[.?!]+$/, "")}. Souhaitez-vous que je transmette cette demande à l’agence ?`;
+    return clipConfirm(tidyConfirmSpacing(next));
+  }
   body = body.replace(/je transmets\s+(?:cela\s+|ça\s+|ca\s+)?à l['’]agence[^.?!]*/gi, "Rien n’est envoyé");
-  body = body.replace(/\s+/g, " ").replace(/\s+\./g, ".").trim();
+  body = collapseConfirmStutter(body);
   if (!body) body = "Rien n’est envoyé.";
-  if (/je confirme\s*\?/i.test(body)) return clipConfirm(body);
-  const next = `${body.replace(/[.?!]+$/, "")}. Je confirme ?`;
-  return clipConfirm(next.replace(/\s+/g, " ").trim());
+  if (/souhaitez-vous que je transmette/i.test(body)) return clipConfirm(body);
+  if (!/rien n['’]est (?:r[ée]serv[ée]|envoy[ée]|command[ée])/i.test(body)) {
+    body = `${body.replace(/[.?!]+$/, "")}. Rien n’est réservé.`;
+  }
+  const next = `${body.replace(/[.?!]+$/, "")}. Souhaitez-vous que je transmette cette demande à l’agence ?`;
+  return clipConfirm(tidyConfirmSpacing(next));
 }
 
 function clipConfirm(value: string) {
-  if (value.length <= 280) return value;
-  const cut = value.slice(0, 264).replace(/\s+\S*$/, "");
-  return `${cut}. Je confirme ?`;
+  if (value.length <= 1600) return value;
+  const cut = value.slice(0, 1580).replace(/\s+\S*$/, "");
+  return `${cut}. Souhaitez-vous que je transmette cette demande à l’agence ?`;
 }
 
 function makeAction(input: ActionProposal, messageId: string | null, now: Date, engine: "shadow" | "live"): ConciergeAction {
@@ -197,7 +297,7 @@ export function applyConciergeTurn(input: {
       actions,
       decision,
       executed: false,
-      reply: "Je n’ai pas compris si vous confirmez. Je confirme ?",
+      reply: "Je n’ai pas compris si vous confirmez. Souhaitez-vous que je transmette cette demande à l’agence ?",
     };
   }
   if (decision === "which") {
@@ -226,10 +326,20 @@ export function applyConciergeTurn(input: {
   if (!input.proposal) return { actions, decision, executed: false, reply: "" };
   const fresh = makeAction(input.proposal, input.messageId, input.now, input.engine);
   const existing = actions.find((row) => row.idempotencyKey === fresh.idempotencyKey && OPEN_STATUSES.has(row.status));
-  if (existing) return { actions, decision, executed: false, reply: ensureConfirmQuestion(existing.summary) };
+  const hotelSpecial = /d[ée]part tardif|late check|early check|arriv[ée]e anticip|lit b[ée]b[ée]|surclass|demande particuli/i.test(
+    `${input.message} ${fresh.summary}`
+  );
+  if (existing) {
+    return {
+      actions,
+      decision,
+      executed: false,
+      reply: ensureConfirmQuestion(existing.summary, { hotelSpecial, requestOpen: hotelSpecial }),
+    };
+  }
   actions = actions.map((row) => (row.status === "proposed" ? { ...row, status: "cancelled" as const } : row));
   actions = [...actions, fresh];
-  return { actions, decision, executed: false, reply: ensureConfirmQuestion(fresh.summary) };
+  return { actions, decision, executed: false, reply: ensureConfirmQuestion(fresh.summary, { hotelSpecial, requestOpen: hotelSpecial }) };
 }
 
 export function actionFromRow(row: Record<string, unknown>): ConciergeAction | null {

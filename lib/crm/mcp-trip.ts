@@ -43,7 +43,7 @@ import { parseMoney } from "@/lib/crm/money";
 import { defaultBillingCompany, type PayerCompany } from "@/lib/crm/payer";
 import { listedPersonName, shownPersonName } from "@/lib/crm/identity";
 import { addedTravelerNames, foldName, holderMatchesAddedTraveler, namesReferToSamePerson, sameAddedTraveler, type PersonIdentity } from "@/lib/crm/person-match";
-import { countRealTickets, realTicketList, ticketNumberDigits } from "@/lib/crm/ticket-party";
+import { realTicketList, ticketNumberDigits } from "@/lib/crm/ticket-party";
 import { readStayPriceMode, withCardPriceMode } from "@/lib/crm/card-price";
 import { missingDbColumn } from "@/lib/crm/optional-column";
 import { dossierFace } from "@/lib/crm/dossier-status";
@@ -393,9 +393,9 @@ export function flightPrice(input: {
 }): PricePlan {
   const devise = input.devise || input.dossierDevise;
   const ticketCount = input.passengers > 0 ? input.passengers : null;
+  const count = ticketCount ?? 1;
   if (input.prixTotal != null) {
     if (input.prix != null) {
-      const count = ticketCount ?? 1;
       const expected = Math.round(input.prix * count * 100) / 100;
       if (Math.abs(expected - input.prixTotal) > 0.05) {
         throw new McpWriteError("Le prix du billet et le total ne correspondent pas.");
@@ -421,18 +421,18 @@ export function flightPrice(input: {
     };
   }
   const unit = input.prix;
-  const documentAmount = unit == null || !ticketCount ? unit : Math.round(unit * ticketCount * 100) / 100;
+  const total = unit == null ? null : Math.round(unit * count * 100) / 100;
   if (devise !== input.dossierDevise) {
     return {
       amount: null,
       ticketCount,
-      documentAmount,
+      documentAmount: total,
       documentCurrency: unit == null ? null : devise,
       devise,
-      amountIsTotal: false,
+      amountIsTotal: true,
     };
   }
-  return { amount: unit, ticketCount, documentAmount: null, documentCurrency: null, devise, amountIsTotal: false };
+  return { amount: total, ticketCount, documentAmount: null, documentCurrency: null, devise, amountIsTotal: unit != null };
 }
 
 export function hotelPrice(input: { prix: number | null; devise: string | null; dossierDevise: string }): PricePlan {
@@ -504,7 +504,6 @@ export function buildFlightCard(
   const arrivalZone = timezoneForIata(to);
   if (departureZone) details.departure_timezone = departureZone;
   if (arrivalZone) details.arrival_timezone = arrivalZone;
-  if (input.price.ticketCount) details.ticket_count = input.price.ticketCount;
   if (input.price.amountIsTotal) details.amount_is_total = true;
   if (input.price.documentAmount != null) details.document_amount = input.price.documentAmount;
   if (input.price.documentCurrency) details.document_currency = input.price.documentCurrency;
@@ -679,7 +678,13 @@ function applyFlightBaggageInput(details: Record<string, unknown>, input: Record
   }
 }
 
-function cardReply(item: Record<string, unknown>, booking: CrmBooking, price: PricePlan, warning: string | null) {
+function cardReply(
+  item: Record<string, unknown>,
+  booking: CrmBooking,
+  price: PricePlan,
+  warning: string | null,
+  saved?: { completed?: boolean; message?: string; carte_id?: string }
+) {
   const tickets = price.ticketCount && price.ticketCount > 0 ? price.ticketCount : null;
   const groupTotal = price.amountIsTotal === true;
   return {
@@ -697,6 +702,13 @@ function cardReply(item: Record<string, unknown>, booking: CrmBooking, price: Pr
     visible: item.visible_to_client === true,
     notifie: false,
     ...(warning ? { avertissement: warning } : {}),
+    ...(saved?.completed
+      ? {
+          carte_completee: true,
+          carte_id: saved.carte_id || item.id,
+          message: saved.message || "La carte existante a été complétée.",
+        }
+      : {}),
   };
 }
 
@@ -1092,9 +1104,12 @@ export async function addVol(input: Record<string, unknown>, admin?: Admin) {
   if (input.sans_prix === true && selling) throw new McpWriteError("Sans prix ne porte pas de montant.");
   body.details = withCardPriceMode(body.details as Record<string, unknown>, selling && input.sans_prix !== true ? "avec" : "sans");
   body.details = applyFlightBaggageInput(body.details as Record<string, unknown>, input);
-  const saved = await addStaffBookingCard(db, booking.id, body);
+  const flightBody: Record<string, unknown> = { ...body };
+  if (input.forcer_doublon === true) flightBody.forcer_doublon = true;
+  if (input.confirmer_doublon === true) flightBody.confirmer_doublon = true;
+  const saved = await addStaffBookingCard(db, booking.id, flightBody);
   if ("error" in saved) throw new McpWriteError(saved.error);
-  return cardReply(saved.item, booking, price, saved.ledgerWarning);
+  return cardReply(saved.item, booking, price, saved.ledgerWarning, saved);
 }
 
 function stampFlightZones(details: Record<string, unknown>) {
@@ -1123,7 +1138,6 @@ export function sellingCurrency(
 }
 
 function applyFlightPrice(details: Record<string, unknown>, price: PricePlan) {
-  if (price.ticketCount) details.ticket_count = price.ticketCount;
   if (price.amountIsTotal) details.amount_is_total = true;
   else delete details.amount_is_total;
   if (price.documentAmount != null) details.document_amount = price.documentAmount;
@@ -1243,7 +1257,8 @@ export async function updateVol(input: Record<string, unknown>, admin?: Admin) {
   if (input.avec_prix === true && input.sans_prix === true) {
     throw new McpWriteError("Choisissez avec prix ou sans prix.");
   }
-  const count = passengers ? passengers.length : statedTicketCount({ kind: "flight", details }) ?? 0;
+  const named = Array.isArray(details.passengers) ? details.passengers.length : 0;
+  const count = passengers ? passengers.length : named || statedTicketCount({ kind: "flight", details }) || 0;
   let price = priceFromFlight(item, originalDetails, booking);
   if (prix != null || prixTotal != null) {
     const explicitDevise = input.devise == null || input.devise === "" ? null : currencyOf(input.devise);
@@ -1258,14 +1273,12 @@ export async function updateVol(input: Record<string, unknown>, admin?: Admin) {
       dossierDevise: booking.currency || "EUR",
     });
     applyFlightPrice(details, price);
-    if (passengers) details.ticket_count = passengers.length;
     if (!explicitDevise && price.documentCurrency == null) {
       if (keptDocumentCurrency) details.document_currency = keptDocumentCurrency;
       if (keptDocumentAmount != null) details.document_amount = keptDocumentAmount;
     }
     patch.amount = price.amount;
   } else if (passengers) {
-    details.ticket_count = passengers.length;
     if (saleBefore != null) {
       details.amount_is_total = true;
       patch.amount = saleBefore;
@@ -1300,6 +1313,7 @@ export async function updateVol(input: Record<string, unknown>, admin?: Admin) {
   }
   if (input.sans_prix === true) details.price_mode = "sans";
   else if (input.avec_prix === true || prix != null || prixTotal != null) details.price_mode = sold ? "avec" : "sans";
+  if (input.forcer_doublon === true) patch.forcer_doublon = true;
   const saved = await patchStaffBookingCard(db, booking.id, carteId, patch);
   if ("error" in saved) throw new McpWriteError(saved.error);
   await resyncAccueilVip(db, booking.id);
@@ -1573,9 +1587,12 @@ export async function addHotel(input: Record<string, unknown>, admin?: Admin) {
     (body.details || {}) as Record<string, unknown>,
     hotelSelling && input.sans_prix !== true ? "avec" : "sans"
   );
-  const saved = await addStaffBookingCard(db, booking.id, body);
+  const hotelBody: Record<string, unknown> = { ...body };
+  if (input.forcer_doublon === true) hotelBody.forcer_doublon = true;
+  if (input.confirmer_doublon === true) hotelBody.confirmer_doublon = true;
+  const saved = await addStaffBookingCard(db, booking.id, hotelBody);
   if ("error" in saved) throw new McpWriteError(saved.error);
-  return cardReply(saved.item, booking, price, saved.ledgerWarning);
+  return cardReply(saved.item, booking, price, saved.ledgerWarning, saved);
 }
 
 type SupplierNet = {
@@ -1940,6 +1957,11 @@ export async function updateHotel(
     if (price.documentCurrency) details.document_currency = price.documentCurrency;
     else delete details.document_currency;
   }
+  // Un prix de vente écrit ici passe la carte Avec prix. Sans cela, Sans prix reste
+  // et le montant du séjour ignore l’hôtel alors que fiche_dossier montre le prix.
+  if ("amount" in patch) {
+    details.price_mode = Number(patch.amount) > 0 ? "avec" : "sans";
+  }
 
   const eraseWarning = flag(input.effacer_avertissement, "Effacer l’avertissement");
   if (eraseWarning) {
@@ -1973,9 +1995,11 @@ export async function updateHotel(
     "prix_net_eur",
     "prix",
     "devise",
+    "precheckin_url",
   ].some((key) => input[key] != null && input[key] !== "");
   if (!asked && !eraseWarning) throw new McpWriteError("Rien à modifier.");
 
+  if (input.forcer_doublon === true) patch.forcer_doublon = true;
   const saved = await patchStaffBookingCard(db, booking.id, carteId, patch);
   if ("error" in saved) throw new McpWriteError(saved.error);
   const savedDetails =
@@ -2180,12 +2204,8 @@ export function dropPartyFromDetails(
   if (changed && passengers) {
     next.passengers = passengers;
     const numbers = realTicketList(passengers);
-    const real = countRealTickets(passengers);
-    next.ticket_count = real ?? passengers.length;
     if (numbers.length) next.ticket_numbers = numbers;
     else delete next.ticket_numbers;
-  } else if (changed && typeof details.ticket_count === "number" && Array.isArray(next.party_keys)) {
-    next.ticket_count = next.party_keys.length;
   }
   if (Array.isArray(details.rooms)) {
     next.rooms = details.rooms.map((room) => {

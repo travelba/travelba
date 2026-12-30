@@ -39,7 +39,7 @@ export function CompanyRoleFields({
         <p className={`text-sm text-muted ${heading ? "mt-1" : ""}`}>
           Un voyageur peut être payé par une société. L’admin voit les dépenses de son équipe, pas
           le voyage d’un collaborateur. Il garde ses dossiers et ceux où il voyage. Le conjoint admin
-          voit le même wallet tant qu’il est lié à cet admin. Le collaborateur
+          ne lit plus le grand livre de la société. Le jumelage reste. Le collaborateur
           voit son droit de dépense et les frais de ses voyages, pas les versements de la société.
         </p>
       </div>
@@ -103,8 +103,8 @@ export function CompanyRoleFields({
       ) : null}
       {role === "spouse_admin" ? (
         <p className="text-xs text-[#9e7e51]">
-          Même wallet et même espace que l’admin société lié. Si la liaison est retirée, ces droits
-          ne s’appliquent plus.
+          Le jumelage reste. Ce rôle n’ouvre plus le grand livre de la société.
+          Pour un compte particulier, choisissez Particulier : la liaison familiale est conservée.
         </p>
       ) : null}
     </section>

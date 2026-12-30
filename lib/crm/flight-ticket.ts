@@ -1,6 +1,10 @@
-import { mergeFlightPassengers, type FlightPassengerRow, type MatchableItem } from "@/lib/crm/item-match";
+import {
+  mergeFlightPassengers,
+  preserveManualTicketCount,
+  type FlightPassengerRow,
+  type MatchableItem,
+} from "@/lib/crm/item-match";
 import { snapshotReview } from "@/lib/crm/review-doubt";
-import { countRealTickets } from "@/lib/crm/ticket-party";
 
 export const TICKET_DUPLICATE_MESSAGE = "Possible doublon de billets.";
 
@@ -79,8 +83,10 @@ export function planTicketOnExistingCard(existing: MatchableItem, incoming: Matc
     if (!text(current.seat) && seats.length === 1) details.seat = seats[0];
     if (passengers.length) {
       details.passengers = passengers;
-      details.ticket_count = countRealTickets(passengers) ?? passengers.length;
     }
+    preserveManualTicketCount(details, {
+      ticket_count: current.ticket_count ?? next.ticket_count,
+    });
     const ids = emailIds(current, next);
     if (ids.length) details.ticket_email_ids = ids;
   } else if (passengers.length) {

@@ -55,7 +55,7 @@ describe("reçus Amadeus Singapore SQ 336", () => {
     const passengers = flight?.details?.passengers as { ticket_number?: string; baggage?: string }[];
     assert.equal(passengers[0]?.ticket_number, "6189020220481");
     assert.deepEqual(flight?.details?.ticket_numbers, ["6189020220481"]);
-    assert.equal(flight?.details?.ticket_count, 1);
+    assert.equal(flight?.details?.ticket_count, undefined);
     const guarded = guardAutoFlightTravelers(parsed);
     assert.equal(guarded.held.some((line) => /billet absent/i.test(line)), false);
     assert.equal(guarded.record.some((row) => row.first_name === "Noa"), true);
@@ -91,7 +91,7 @@ describe("reçus Amadeus Singapore SQ 336", () => {
       ticket_number?: string;
     }[];
     assert.equal(passengers.length, 4);
-    assert.equal(card.details?.ticket_count, 4);
+    assert.equal(card.details?.ticket_count, undefined);
     const party = alignTicketParty(
       passengers,
       { first_name: "Sarah", last_name: "Nizard" },
@@ -287,7 +287,7 @@ describe("reçus Amadeus multilignes", () => {
     assert.equal((infant as { ticket_number?: string })?.ticket_number, "6189020220481");
     assert.equal((infant as { baggage?: string })?.baggage, "10K");
     assert.deepEqual(flight?.details?.ticket_numbers, ["6189020220481"]);
-    assert.equal(flight?.details?.ticket_count, 1);
+    assert.equal(flight?.details?.ticket_count, undefined);
   });
 
   it("fusionne les quatre reçus multilignes sur une carte, sans perdre de billet", () => {
@@ -303,7 +303,7 @@ describe("reçus Amadeus multilignes", () => {
     assert.match(String(card.details?.baggage), /25K/);
     const numbers = card.details?.ticket_numbers as string[];
     assert.equal(numbers.length, 4);
-    assert.equal(card.details?.ticket_count, 4);
+    assert.equal(card.details?.ticket_count, undefined);
     assert.deepEqual(
       [...numbers].sort(),
       ["6189020220481", "6189020220482", "6189020220483", "6189020220484"].sort()

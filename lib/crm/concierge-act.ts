@@ -151,7 +151,24 @@ export function flightStatusFallback(input: {
 }
 
 export function stayForAction(message: string, dossier: ConciergeDossier, now: Date) {
-  return pickObviousStay(message, dossier.stays, now) || (dossier.stays.length === 1 ? dossier.stays[0] : null);
+  const named = pickObviousStay(message, dossier.stays, now);
+  if (named && dossier.stays.length > 1) return named;
+  if (dossier.stays.length === 1) {
+    const stay = dossier.stays[0]!;
+    const dest = (stay.destination || stay.title || "")
+      .normalize("NFD")
+      .replace(/\p{M}/gu, "")
+      .toLowerCase();
+    const text = message
+      .normalize("NFD")
+      .replace(/\p{M}/gu, "")
+      .toLowerCase();
+    const otherCity = text.match(/\b(?:sejour|voyage)\s+a\s+([a-z][a-z' -]{2,40})/);
+    if (otherCity?.[1] && dest && !dest.includes(otherCity[1].trim()) && !otherCity[1].includes(dest)) return null;
+    if (/\b(devis|nouveau sejour|demande de reservation)\b/.test(text) && dest && !text.includes(dest)) return null;
+    return stay;
+  }
+  return named;
 }
 
 export function flightForAction(message: string, stay: ConciergeDossier["stays"][number] | null, dossier: ConciergeDossier) {

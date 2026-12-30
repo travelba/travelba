@@ -32,6 +32,8 @@ export type InvoiceInput = {
   payerFirstName?: string | null;
   /** Société établie hors Union européenne. La mention de marge ne change pas de régime. */
   outsideEu?: boolean;
+  /** Objet du voyage, sans effet sur les montants. */
+  tripPurposeLabel?: string | null;
 };
 
 export type InvoiceDocument = {
@@ -69,6 +71,7 @@ export type InvoiceDocument = {
   message: string;
   filename: string;
   payerFirstName: string;
+  tripPurposeLabel: string | null;
 };
 
 const STRIPE_HOSTS = new Set(["buy.stripe.com", "pay.stripe.com", "checkout.stripe.com", "invoice.stripe.com"]);
@@ -280,6 +283,7 @@ export function invoiceDocument(input: InvoiceInput): InvoiceDocument {
     message: "",
     filename: number ? `Facture-pro-forma-${number}.pdf` : "Facture-pro-forma.pdf",
     payerFirstName,
+    tripPurposeLabel: (input.tripPurposeLabel || "").trim() || null,
   };
   doc.subject = `Facture pro forma ${doc.numberLabel}${reference ? ` — ${reference}` : ""}`;
   doc.message = invoiceMessage(doc);

@@ -504,6 +504,8 @@ export function BookingItemsPanel({
   const [searchingHotel, setSearchingHotel] = useState(false);
   const [ficheRevision, setFicheRevision] = useState(0);
   const [error, setError] = useState<string | null>(null);
+  const [forceCardId, setForceCardId] = useState<string | null>(null);
+  const [duplicateCardId, setDuplicateCardId] = useState<string | null>(null);
   const rowsRef = useRef(rows);
   const cardRowsRef = useRef<CrmBookingItem[]>([]);
   const orderDirty = useRef(false);
@@ -823,7 +825,11 @@ export function BookingItemsPanel({
       current = rowsRef.current;
     }
     const plan = stepCommitPlan(baselineRef.current.map(toSnapshot), stayCards(current).map(toSnapshot));
-    if (!plan.pending) return true;
+    if (!plan.pending) {
+      pendingRef.current = false;
+      setPending(false);
+      return true;
+    }
     if (plan.deleted.length) {
       const leaving = baselineRef.current.filter((item) => plan.deleted.includes(item.id));
       if (leaving.length) {
@@ -844,8 +850,8 @@ export function BookingItemsPanel({
         body: JSON.stringify({
           commit: true,
           deleted: plan.deleted,
-          updated: plan.updated,
-          created: plan.created.map((step) => ({ ...step, client_id: step.id })),
+          created: plan.created.map((step) => ({ ...step, client_id: step.id, ...(forceCardId && step.id === forceCardId ? { forcer_doublon: true } : {}) })),
+          updated: plan.updated.map((step) => ({ ...step, ...(forceCardId && step.id === forceCardId ? { forcer_doublon: true } : {}) })),
           order: plan.order,
         }),
       });
@@ -853,15 +859,23 @@ export function BookingItemsPanel({
         error?: string;
         ids?: Record<string, string>;
         warning?: string;
+        carte_id?: string;
+        details?: { carte_id?: string; carte_force?: string };
       };
       if (!res.ok) {
         const message =
           typeof json.error === "string" && json.error ? json.error : "Les étapes n’ont pas été enregistrées.";
+        const refused =
+          json.details?.carte_force ||
+          (editingId && editingId !== "new" ? editingId : null);
+        if (refused) setForceCardId(null);
+        setDuplicateCardId(refused);
         setError(message);
         onStepErrorRef.current?.(message);
         return false;
       }
       onStepErrorRef.current?.(null);
+      setForceCardId(null);
       if (json.warning) setNotice(json.warning);
       setLedgerNote(readLedgerWarning(json));
       const ids = (json.ids || {}) as Record<string, string>;
@@ -1567,6 +1581,18 @@ export function BookingItemsPanel({
         </div>
       ) : null}
       {error ? <p className="mt-2 text-sm text-accent">{error}</p> : null}
+      {error && /déjà|doublon|carte/i.test(error) ? (
+        <button
+          type="button"
+          className="admin-tap mt-2 rounded-full border border-[#e8e4dc] bg-white px-4 py-2 text-sm font-semibold text-[var(--admin-navy)]"
+          onClick={() => {
+            setForceCardId(duplicateCardId || (editingId && editingId !== "new" ? editingId : null));
+            setError("Le prochain Enregistrer forcera seulement cette carte. Ce geste est journalisé.");
+          }}
+        >
+          Forcer le doublon
+        </button>
+      ) : null}
       {composer ? (
         <StepAddDialog
           bookingId={bookingId}

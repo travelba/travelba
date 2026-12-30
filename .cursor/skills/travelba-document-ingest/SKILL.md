@@ -89,8 +89,9 @@ IATA **8 chiffres** (20287864, 20255270, 96020293, 20289905) = code agence, **ja
 ## Vol
 
 - Aller + retour **imprimés** (même PDF) = **deux** cartes. Correspondance = deux. Pas de retour fantôme.
-- 10 e-tickets passagers du **même n° + jour** = **une** carte. Noms → `travelers`. `details.ticket_count` = nombre de **vrais numéros de billet** (13 chiffres). Prix vendu = **prix du billet pour l’aller-retour** (aller simple : le prix de ce vol).
-- « Référence du dossier compagnie AF/ZLFJIN, LY/ZLFJIN » n’est pas un passager. Un code à 2 caractères / PNR à 6 caractères est ignoré. Un prénom ou un nom égal au PNR, ou un nom qui est le code compagnie du reçu, n’est pas un voyageur.
+- 10 e-tickets passagers du **même n° + jour + même PNR** = **une** carte. Deux PNR différents sur le même vol restent deux cartes : les passagers ne se mélangent pas. Noms → `travelers`. `details.ticket_count` = nombre de **vrais numéros de billet** (13 chiffres). Prix vendu = **prix du billet pour l’aller-retour** (aller simple : le prix de ce vol).
+- « bagage à main » / « hand baggage » sans dimensions cabine ni « cabine » / « compartiment supérieur » / carry-on / trolley n’est **pas** un bagage cabine. `40×30×20` = sac sous le siège. Doute = rien afficher.
+- « Référence du dossier compagnie AF/ZLFJIN, LY/ZLFJIN » n’est pas un passager. Un code à 2 caractères / PNR à 6 caractères est ignoré. Un prénom ou un nom égal au PNR, ou un nom qui est le code compagnie du reçu, n’est pas un voyageur. Une civilité sans prénom réel (« Madame Benillouche ») et un tarif (« Saver End », Basic, Flex) ne sont pas des passagers et ne gonflent pas `ticket_count`.
 - Chaque PDF de ces passagers reste **un fichier**. `details.source_files` retient tous les noms fusionnés sur le segment. L’affichage le montre sur **chaque** vol du même PNR (et sur les segments lus), sans seconde copie. Une carte d’embarquement ne suit pas l’autre segment. Skill `travelba-carnet`.
 - `confirmation_ref` = PNR GDS. `details.pnr` = réf. compagnie (`AF/AB12CD`).
 - `details.airline` = **opérant**. `supplier` = émetteur (Hahn Air ≠ Air Panama).
@@ -129,7 +130,7 @@ Aéroports déjà mappés (`inferAirportIata`) : Gelabert/Albrook `PAC`, Isla Co
 
 | Kind | Clé |
 |------|-----|
-| flight | `flight_number` + jour, sinon PNR + jour |
+| flight | `flight_number` + jour + PNR si les deux cartes en ont un. Deux PNR différents = deux cartes |
 | hotel | confirmation exacte. Deux numéros distincts = deux cartes. `…SH…` + confirmation hôtel de la même chambre, mêmes dates, même document = une carte |
 | rail | n° de train + jour, sinon réf. + jour, sinon titre + jour. Un autre jour = une carte nouvelle. Deux billets du même train le même jour = une carte |
 | car / transfer / activity / insurance | réf. sinon titre + jour |

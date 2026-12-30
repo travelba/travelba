@@ -110,22 +110,22 @@ test("Paris Montpellier aller-retour : aller, choix, retour, proposition prête"
     searchOk
   );
   for (const phase of turns) clean(phase.turn.text);
-  assert.match(turns[0].turn.text, /Paris → Montpellier/);
-  assert.match(turns[0].turn.text, /1\. Air France AF7488/);
-  assert.match(turns[0].turn.text, /ORY → MPL/);
-  assert.match(turns[0].turn.text, /8h30/);
-  assert.match(turns[0].turn.text, /direct/);
+  assert.match(turns[0].turn.text, /\*Vols directs Paris → Montpellier\*/);
+  assert.match(turns[0].turn.text, /Air France AF7488 \(ORY\)/);
+  assert.match(turns[0].turn.text, /08h30/);
   assert.match(turns[0].turn.text, /119 €/);
-  assert.match(turns[0].turn.text, /option aller/);
+  assert.match(turns[0].turn.text, /horaire préférez-vous pour l’aller/);
+  assert.match(turns[0].turn.text, /\n\n/);
+  assert.equal(turns[0].turn.text.includes("`"), false);
   assert.equal(turns[0].proposal, null);
   assert.equal(turns[0].brief?.flightPick?.step, "outbound");
   assert.equal(turns[0].brief?.flightPick?.outbound.length, 3);
 
   assert.match(turns[1].turn.text, /Aller retenu/);
   assert.match(turns[1].turn.text, /AF7588/);
-  assert.match(turns[1].turn.text, /Retour Montpellier → Paris/);
+  assert.match(turns[1].turn.text, /Montpellier → Paris/);
   assert.match(turns[1].turn.text, /AF7489/);
-  assert.match(turns[1].turn.text, /option retour/);
+  assert.match(turns[1].turn.text, /horaire préférez-vous pour le retour/);
   assert.equal(turns[1].brief?.flightPick?.chosenOutbound?.flightNumber, "AF7588");
 
   assert.match(turns[2].turn.text, /Aller :/);
@@ -149,7 +149,7 @@ test("le choix par horaire ou par compagnie du matin est compris", async () => {
     searchOk
   );
   assert.equal(byHour[1].brief?.flightPick?.chosenOutbound?.flightNumber, "AF7488");
-  assert.match(byHour[1].turn.text, /Retour/);
+  assert.match(byHour[1].turn.text, /retour/i);
 
   const morning = await converse(
     ["Il me faut un vol Paris Montpellier départ dimanche 28 mars retour mardi", "Air France du matin"],
@@ -161,7 +161,7 @@ test("le choix par horaire ou par compagnie du matin est compris", async () => {
 test("un aller simple crée la proposition dès le choix aller", async () => {
   const turns = await converse(["Il me faut un vol Paris Montpellier départ dimanche 28 mars", "la 1"], searchOk);
   for (const phase of turns) clean(phase.turn.text);
-  assert.match(turns[0].turn.text, /option aller/);
+  assert.match(turns[0].turn.text, /horaire préférez-vous pour l’aller/);
   assert.equal(turns[0].brief?.flightPick?.roundTrip, false);
   assert.match(turns[1].turn.text, /AF7488/);
   assert.equal(/Retour/.test(turns[1].turn.text), false);
@@ -176,7 +176,7 @@ test("un autre créneau ou une autre date relance la recherche sans boucler", as
     ["Il me faut un vol Paris Montpellier départ dimanche 28 mars retour mardi", "d’autres horaires"],
     searchOk
   );
-  assert.match(other[1].turn.text, /AF7688|option aller/);
+  assert.match(other[1].turn.text, /AF7688|horaire préférez-vous pour l’aller/);
   assert.equal(other[0].turn.text === other[1].turn.text, false);
 
   const moved = await converse(
@@ -274,5 +274,5 @@ test("les horaires AeroAPI et les offres Amadeus se lisent sans inventer", () =>
     ...OUT,
   ]);
   assert.equal(ranked[0]?.stops, 0);
-  assert.ok(ranked.length <= 4);
+  assert.ok(ranked.length <= 6);
 });

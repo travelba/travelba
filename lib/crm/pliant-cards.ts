@@ -34,6 +34,8 @@ export type PliantCardDraft = {
   max_transaction_count: number | null;
   /** Montant d’origine hors euro. Vide pour une carte déjà en euros. */
   note: string | null;
+  usage_kind?: "prestation" | "extra" | null;
+  booking_item_id?: string | null;
 };
 
 export type PliantCardPatch = Partial<Omit<PliantCardDraft, "pliant_card_id">> & {
@@ -56,6 +58,8 @@ export function mergePliantCard(existing: PliantCardDraft | null, incoming: Plia
     transaction_limit_cents: incoming.transaction_limit_cents ?? existing?.transaction_limit_cents ?? null,
     max_transaction_count: incoming.max_transaction_count ?? existing?.max_transaction_count ?? null,
     note: incoming.note !== undefined ? incoming.note : (existing?.note ?? null),
+    usage_kind: incoming.usage_kind ?? existing?.usage_kind ?? "prestation",
+    booking_item_id: incoming.booking_item_id !== undefined ? incoming.booking_item_id : (existing?.booking_item_id ?? null),
   };
 }
 

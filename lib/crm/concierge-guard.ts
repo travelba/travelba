@@ -3,10 +3,10 @@ import { redactIngestText } from "./ingest-redact";
 import { redactEmailReadText } from "./mcp-email";
 
 const B2B =
-  /\b(expedia(?:\s+taap)?|taap|ratehawk|rate hawk|little emperors|myler|myler\.bookings|myler\.reservations|amadeus|hotelbeds|booking\.com)\b/gi;
+  /\b(expedia(?:\s+taap)?|taap|ratehawk|rate hawk|little emperors|myler|myler\.bookings|myler\.reservations|amadeus|aeroapi|hotelbeds|booking\.com|perplexity|tavily|grossiste|fournisseur)\b/gi;
 
 const NET =
-  /\b(prix net|co[uû]t net|net price|commission|marge|markup|prix d['’]achat)\b[^.\n]*/gi;
+  /\b(prix net|co[uû]t net|net price|net rate|commission|marge|markup|prix d['’]achat)\b[^.\n]*/gi;
 
 const MONEY_NET = /\b(?:net|commission|marge)\s*[:=]?\s*\d+(?:[.,]\d+)?\s*(?:€|eur|usd|\$)?/gi;
 
@@ -76,7 +76,7 @@ export function leakInText(text: string) {
     return true;
   }
   B2B.lastIndex = 0;
-  if (/\b(prix net|co[uû]t net|commission|marge)\b/i.test(text)) return true;
+  if (/\b(prix net|co[uû]t net|commission|marge|grossiste|fournisseur|api)\b/i.test(text)) return true;
   if (looksLikePan(text)) return true;
   if (MRZ.test(text.replace(/\s/g, ""))) return true;
   return false;

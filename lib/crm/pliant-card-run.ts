@@ -24,35 +24,51 @@ import { PLIANT_SINGLE_USE } from "./pliant-controls";
 type Admin = { from: (table: string) => any };
 
 const CARD_COLUMNS =
+  "pliant_card_id, customer_id, booking_id, label, last4, ceiling_cents, currency, status, limit_manual, transaction_limit_cents, max_transaction_count, note, usage_kind, booking_item_id";
+const CARD_COLUMNS_LEGACY =
   "pliant_card_id, customer_id, booking_id, label, last4, ceiling_cents, currency, status, limit_manual, transaction_limit_cents, max_transaction_count, note";
 
 export async function rememberPliantCard(admin: Admin, incoming: PliantCardPatch) {
   try {
-    const { data } = await admin
+    const first = await admin
       .from("crm_pliant_cards")
       .select(CARD_COLUMNS)
       .eq("pliant_card_id", incoming.pliant_card_id)
       .maybeSingle();
-    const row = mergePliantCard(asDraft(data), incoming);
-    const { error } = await admin.from("crm_pliant_cards").upsert(
-      {
-        pliant_card_id: row.pliant_card_id,
-        customer_id: row.customer_id,
-        booking_id: row.booking_id,
-        label: row.label || "",
-        last4: row.last4,
-        ceiling_cents: row.limit_cents,
-        currency: row.currency,
-        status: row.status,
-        limit_manual: row.limit_manual,
-        transaction_limit_cents: row.transaction_limit_cents,
-        max_transaction_count: row.max_transaction_count,
-        note: row.note,
-        updated_at: new Date().toISOString(),
-      },
-      { onConflict: "pliant_card_id" }
-    );
-    if (error) console.error("[pliant] carte", error.message);
+    const loaded =
+      first.error && /usage_kind|booking_item_id/i.test(first.error.message || "")
+        ? await admin
+            .from("crm_pliant_cards")
+            .select(CARD_COLUMNS_LEGACY)
+            .eq("pliant_card_id", incoming.pliant_card_id)
+            .maybeSingle()
+        : first;
+    const row = mergePliantCard(asDraft(loaded.data), incoming);
+    const payload = {
+      pliant_card_id: row.pliant_card_id,
+      customer_id: row.customer_id,
+      booking_id: row.booking_id,
+      label: row.label || "",
+      last4: row.last4,
+      ceiling_cents: row.limit_cents,
+      currency: row.currency,
+      status: row.status,
+      limit_manual: row.limit_manual,
+      transaction_limit_cents: row.transaction_limit_cents,
+      max_transaction_count: row.max_transaction_count,
+      note: row.note,
+      usage_kind: row.usage_kind || "prestation",
+      booking_item_id: row.booking_item_id || null,
+      updated_at: new Date().toISOString(),
+    };
+    const written = await admin.from("crm_pliant_cards").upsert(payload, { onConflict: "pliant_card_id" });
+    if (written.error && /usage_kind|booking_item_id/i.test(written.error.message || "")) {
+      const { usage_kind: _usage, booking_item_id: _item, ...legacy } = payload;
+      const retry = await admin.from("crm_pliant_cards").upsert(legacy, { onConflict: "pliant_card_id" });
+      if (retry.error) console.error("[pliant] carte", retry.error.message);
+    } else if (written.error) {
+      console.error("[pliant] carte", written.error.message);
+    }
   } catch (err) {
     console.error("[pliant] carte", err instanceof Error ? err.message : "échec");
   }
@@ -385,6 +401,8 @@ function asDraft(data: unknown): PliantCardDraft | null {
     transaction_limit_cents: numberOrNull(row.transaction_limit_cents),
     max_transaction_count: numberOrNull(row.max_transaction_count),
     note: typeof row.note === "string" && row.note.trim() ? row.note.trim().slice(0, 180) : null,
+    usage_kind: row.usage_kind === "extra" ? "extra" : "prestation",
+    booking_item_id: row.booking_item_id || null,
   };
 }
 

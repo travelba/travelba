@@ -662,34 +662,32 @@ async function linkDossier(supabase: SupabaseClient, row: BookingRow) {
     await supabase.from("crm_ratehawk_bookings").update({ link_error: "Dossier introuvable." }).eq("id", row.id);
     return;
   }
-  const inserted = await supabase
-    .from("crm_booking_items")
-    .insert({
-      booking_id: bookingId,
-      kind: "hotel",
-      title: row.hotel_name || "Hôtel",
-      supplier: "Ratehawk",
-      confirmation_ref: row.partner_order_id,
-      start_at: row.checkin,
-      end_at: row.checkout,
-      amount: null,
-      visible_to_client: false,
-      include_in_ledger: false,
-      details: {
-        source: "ratehawk",
-        partner_order_id: row.partner_order_id,
-        hid: row.hid,
-        net_amount: row.net_amount,
-        currency: row.currency,
-        commission_cents: row.form_payment?.commission_cents ?? null,
-        commission_percent: row.form_payment?.commission_percent ?? null,
-        room_name: row.form_payment?.room_name ?? null,
-        prix_vente: null,
-        environment: row.environment,
-      },
-    })
-    .select("id")
-    .single();
+  const { insertItemRow } = await import("@/lib/crm/booking-item-write");
+  const inserted = await insertItemRow(supabase, {
+    booking_id: bookingId,
+    kind: "hotel",
+    title: row.hotel_name || "Hôtel",
+    supplier: "Ratehawk",
+    confirmation_ref: row.partner_order_id,
+    start_at: row.checkin,
+    end_at: row.checkout,
+    amount: null,
+    supplier_paid: true,
+    visible_to_client: false,
+    include_in_ledger: false,
+    details: {
+      source: "ratehawk",
+      partner_order_id: row.partner_order_id,
+      hid: row.hid,
+      net_amount: row.net_amount,
+      currency: row.currency,
+      commission_cents: row.form_payment?.commission_cents ?? null,
+      commission_percent: row.form_payment?.commission_percent ?? null,
+      room_name: row.form_payment?.room_name ?? null,
+      prix_vente: null,
+      environment: row.environment,
+    },
+  });
   if (inserted.error) {
     await supabase.from("crm_ratehawk_bookings").update({ crm_booking_id: bookingId, link_error: inserted.error.message }).eq("id", row.id);
     return;

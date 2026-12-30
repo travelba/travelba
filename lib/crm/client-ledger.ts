@@ -1,8 +1,21 @@
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { bookingIdsWhereClientTravels, filterClientLedgerRows, isCompanyMember } from "@/lib/crm/company-role";
 import { alignPersonalBalance, isSharedCompanyCredit } from "@/lib/crm/shared-company-credit";
+import {
+  mergeSharedCompanyLedger,
+  seesSharedCompanyEncours,
+  splitViewerRows,
+  type SharedLedgerSplit,
+} from "@/lib/crm/shared-company-ledger";
+import {
+  activeMembership,
+  parseSharedRole,
+  type SharedMember,
+  type SharedRole,
+} from "@/lib/crm/shared-company";
+import { isSpouseAdmin } from "@/lib/crm/spouse-admin";
 import { clientTwinIds } from "@/lib/crm/company-peers";
-import { companyWalletSubject, isSpouseAdmin, linkedCompanyWallet } from "@/lib/crm/spouse-admin";
+import { companyWalletSubject } from "@/lib/crm/spouse-admin";
 import {
   ledgerMovementTitle,
   ledgerPlace,
@@ -27,6 +40,7 @@ import {
   type SpendingDesk,
 } from "@/lib/crm/spending-desk";
 import { createServiceClient } from "@/lib/supabase/admin";
+import { missingDbColumn } from "@/lib/crm/optional-column";
 import { mb3mPieceLinksFor } from "@/lib/crm/mb3m-invoice";
 import { isReleasableCredit } from "@/lib/crm/releasable-credit";
 import {
@@ -35,6 +49,8 @@ import {
   type LedgerPartyTraveler,
 } from "@/lib/crm/ledger-travelers";
 import { fundingPockets, payingCompanyLabels, type FundingCompany, type FundingPocket } from "@/lib/crm/funding-wallet";
+import { tripPurposeLabel } from "@/lib/crm/trip-purpose";
+import { statementBookingsFrom } from "@/lib/crm/statement-groups";
 import { owedByPayer, payerSettlement } from "@/lib/crm/payer";
 import {
   coverOwed,
@@ -72,6 +88,7 @@ export type ClientLedgerBooking = {
   end_date: string | null;
   visible_to_client: boolean;
   payer_kind?: "company" | "personal" | null;
+  trip_purpose?: string | null;
   /** Titulaire du dossier : le compte de rattachement du droit de dépense. */
   customer_id?: string | null;
   owner_name?: string | null;
@@ -83,6 +100,7 @@ export type ClientLedgerBooking = {
   agency_commission?: boolean | null;
   fee_mode?: string | null;
   client_settles_stay?: boolean | null;
+  archived_at?: string | null;
 };
 
 export type ClientLedgerWallet = {
@@ -92,6 +110,8 @@ export type ClientLedgerWallet = {
   remaining: number;
   remainingPct: number | null;
   creditCount: number;
+  /** Somme des crédits postés. Absent : le relevé la recalcule, sans solde + dépenses. */
+  credits?: number;
   /** Solde des lignes postées, avant réservation SEPA. */
   postedBalance?: number;
   /** Montant réservé par un prélèvement encore à la banque. */
@@ -124,6 +144,13 @@ export type ClientLedgerView = {
   sepaHolds: SepaHoldView[];
   /** Dernier refus par part. Vide quand le prélèvement est de nouveau en cours. */
   sepaFailures: SepaFailureView[];
+  /**
+   * Admin payeur ou co-admin d’une société partagée :
+   * section société, puis section particulier. Absent pour un membre ou un conjoint.
+   */
+  shared?: SharedLedgerSplit | null;
+  /** Métadonnées des dossiers du relevé, pour regrouper les lignes. */
+  statementBookings?: import("@/lib/crm/statement-groups").StatementBookingMeta[];
 };
 
 function walletView(
@@ -132,11 +159,12 @@ function walletView(
   rows: { direction: "debit" | "credit"; amount: number | string; currency: string }[]
 ): ClientLedgerWallet {
   const inCurrency = rows.filter((row) => (row.currency || "EUR") === currency);
-  const { debits, settledPct } = postedLedgerTotals(inCurrency);
+  const { credits, debits, settledPct } = postedLedgerTotals(inCurrency);
   return {
     currency,
     balanceValue: balance,
     debits,
+    credits,
     remaining: Math.max(0, -balance),
     remainingPct: settledPct == null ? null : Math.max(0, 100 - settledPct),
     creditCount: inCurrency.filter((row) => row.direction === "credit").length,
@@ -160,9 +188,23 @@ export function clientLedgerAdminHref(customerId: string) {
 export function clientLedgerForBooking(view: ClientLedgerView, bookingId: string): ClientLedgerView {
   const id = bookingId.trim();
   const movements = view.movements.filter((row) => row.bookingId === id);
+  const shared = view.shared
+    ? {
+        ...view.shared,
+        company: {
+          ...view.shared.company,
+          movements: view.shared.company.movements.filter((row) => row.bookingId === id),
+        },
+        personal: {
+          ...view.shared.personal,
+          movements: view.shared.personal.movements.filter((row) => row.bookingId === id),
+        },
+      }
+    : view.shared;
   return {
     ...view,
     movements,
+    shared,
     creditCount: movements.filter((row) => row.credit).length,
     spending: view.spending
       ? {
@@ -292,6 +334,7 @@ export function shapeClientLedger(input: {
       carnetHref: carnet.href,
       carnetLabel: carnet.label,
       companyLabel: transactionCompanyLabel(input.billingCompanyCount || 0, companyName),
+      tripPurposeLabel: booking ? tripPurposeLabel(booking.trip_purpose) : null,
       bookingId: row.booking_id,
       amountValue: Number(row.amount),
       source: row.source,
@@ -406,6 +449,7 @@ export function shapeClientLedger(input: {
       : null,
     sepaHolds,
     sepaFailures,
+    statementBookings: statementBookingsFrom(input.bookings, input.parties?.travelers || []),
   };
 }
 
@@ -484,7 +528,17 @@ async function loadLedgerParties(reader: SupabaseClient, bookingIds: string[]) {
 }
 
 const SPEND_BOOKING_SELECT =
+  "id, title, destination, reference, start_date, end_date, visible_to_client, payer_kind, trip_purpose, customer_id, billing_company_id, status, total_amount, agency_commission, fee_mode, client_settles_stay, archived_at";
+const SPEND_BOOKING_SELECT_LEGACY =
   "id, title, destination, reference, start_date, end_date, visible_to_client, payer_kind, customer_id, billing_company_id, status, total_amount, agency_commission, fee_mode, client_settles_stay";
+
+async function loadSpendBookingRows(reader: SupabaseClient, ids: string[]) {
+  const first = await reader.from("crm_bookings").select(SPEND_BOOKING_SELECT).in("id", ids);
+  if (first.error && missingDbColumn(first.error, "trip_purpose")) {
+    return reader.from("crm_bookings").select(SPEND_BOOKING_SELECT_LEGACY).in("id", ids);
+  }
+  return first;
+}
 
 async function enrichSpendBookings(
   reader: SupabaseClient,
@@ -569,8 +623,7 @@ async function loadClientLedgerRows(
   audiences: ClientLedgerAudience[]
 ): Promise<ClientLedgerView[]> {
   const viewerId = customer.id;
-  const wallet = isSpouseAdmin(customer.company_role) ? await linkedCompanyWallet(customer.id) : null;
-  const account = companyWalletSubject(customer, wallet);
+  const account = companyWalletSubject(customer);
   const reader = account.id === viewerId ? supabase : serviceClientOrNull() || supabase;
   const member = isCompanyMember(account);
   const { data: myBookings } = await reader
@@ -633,10 +686,7 @@ async function loadClientLedgerRows(
   const contextIds = [...new Set(rows.map((row) => row.booking_id).filter(Boolean))] as string[];
   let bookings: ClientLedgerBooking[] = [];
   if (contextIds.length) {
-    const { data: linked } = await reader
-      .from("crm_bookings")
-      .select(SPEND_BOOKING_SELECT)
-      .in("id", contextIds);
+    const { data: linked } = await loadSpendBookingRows(reader, contextIds);
     bookings = (linked || []) as ClientLedgerBooking[];
   }
 
@@ -665,13 +715,150 @@ async function loadClientLedgerRows(
   };
   const unique = [...new Set(audiences)];
   const links = await Promise.all(unique.map((audience) => mb3mLinksForLedger(customer.id, rows, audience)));
-  return unique.map((audience, index) =>
+  const views = unique.map((audience, index) =>
     shapeClientLedger({
       ...shared,
       audience,
       mb3mByTransaction: links[index],
     })
   );
+  if (member || isSpouseAdmin(account.company_role)) return views;
+  const overlay = await loadSharedCompanyOverlay(account.id, unique);
+  if (!overlay) return views;
+  return views.map((view, index) => overlay[index] || view);
+}
+
+type SharedMemberRow = {
+  company_id: string;
+  customer_id: string;
+  role: string;
+  left_at?: string | null;
+};
+
+async function loadSharedCompanyOverlay(
+  viewerId: string,
+  audiences: ClientLedgerAudience[]
+): Promise<ClientLedgerView[] | null> {
+  const admin = serviceClientOrNull();
+  if (!admin) return null;
+  try {
+    const memberships = await admin
+      .from("crm_company_members")
+      .select("company_id, customer_id, role, left_at")
+      .eq("customer_id", viewerId);
+    if (memberships.error || !memberships.data?.length) return null;
+    const active = (memberships.data as SharedMemberRow[]).find(
+      (row) => activeMembership({ leftAt: row.left_at }) && seesSharedCompanyEncours(parseSharedRole(row.role))
+    );
+    if (!active) return null;
+    const role = parseSharedRole(active.role) as SharedRole;
+    const { data: company } = await admin
+      .from("crm_companies")
+      .select("id, legal_name")
+      .eq("id", active.company_id)
+      .maybeSingle();
+    if (!company) return null;
+    const { data: memberRows } = await admin
+      .from("crm_company_members")
+      .select("company_id, customer_id, role, left_at")
+      .eq("company_id", active.company_id);
+    const members: SharedMember[] = ((memberRows || []) as SharedMemberRow[]).map((row) => ({
+      customerId: row.customer_id,
+      companyId: row.company_id,
+      role: parseSharedRole(row.role) || "membre",
+      leftAt: row.left_at,
+    }));
+    const memberIds = members.map((member) => member.customerId);
+    if (!memberIds.length) return null;
+    const [{ data: txs }, { data: bookingRows }] = await Promise.all([
+      admin
+        .from("crm_transactions")
+        .select("*")
+        .in("customer_id", memberIds)
+        .eq("status", "posted")
+        .order("occurred_on", { ascending: false }),
+      admin
+        .from("crm_bookings")
+        .select(
+          "id, title, destination, reference, start_date, end_date, visible_to_client, payer_kind, trip_purpose, customer_id, billing_company_id, company_id, status, total_amount, agency_commission, fee_mode, client_settles_stay, archived_at"
+        )
+        .in("customer_id", memberIds),
+    ]);
+    const lines = (txs || []) as CrmTransaction[];
+    const bookings = (bookingRows || []) as (ClientLedgerBooking & { company_id?: string | null })[];
+    const split = splitViewerRows({
+      viewerId,
+      companyId: active.company_id,
+      rows: lines,
+      bookings,
+    });
+    const companyBookingIds = [...new Set(split.companyRows.map((row) => row.booking_id).filter(Boolean))] as string[];
+    const personalBookingIds = [...new Set(split.personalRows.map((row) => row.booking_id).filter(Boolean))] as string[];
+    const [companyParties, personalParties] = await Promise.all([
+      loadLedgerParties(admin, companyBookingIds),
+      loadLedgerParties(admin, personalBookingIds),
+    ]);
+    return Promise.all(
+      audiences.map(async (audience) => {
+        const [companyLinks, personalLinks] = await Promise.all([
+          mb3mLinksForLedger(viewerId, split.companyRows, audience),
+          mb3mLinksForLedger(viewerId, split.personalRows, audience),
+        ]);
+        const companyView = shapeClientLedger({
+          companyRole: null,
+          travelerBookingIds: companyBookingIds,
+          rows: split.companyRows,
+          walletBalance: 0,
+          currency: "EUR",
+          bookings,
+          audience,
+          parties: companyParties,
+          mb3mByTransaction: companyLinks,
+          viewerId,
+        });
+        const personalView = shapeClientLedger({
+          companyRole: null,
+          travelerBookingIds: personalBookingIds,
+          rows: split.personalRows,
+          walletBalance: 0,
+          currency: "EUR",
+          bookings,
+          audience,
+          parties: personalParties,
+          mb3mByTransaction: personalLinks,
+          viewerId,
+        });
+        const personalNet = personalView.wallets[0];
+        const personalBalance =
+          (personalNet?.credits || 0) - (personalNet?.debits || 0);
+        const personalShaped = shapeClientLedger({
+          companyRole: null,
+          travelerBookingIds: personalBookingIds,
+          rows: split.personalRows,
+          walletBalance: personalBalance,
+          currency: "EUR",
+          bookings,
+          audience,
+          parties: personalParties,
+          mb3mByTransaction: personalLinks,
+          viewerId,
+        });
+        return mergeSharedCompanyLedger({
+          companyId: active.company_id,
+          legalName: (company as { legal_name?: string }).legal_name || "Société",
+          role,
+          members,
+          lines: lines,
+          bookings,
+          companyView,
+          personalView: personalShaped,
+        });
+      })
+    );
+  } catch (error) {
+    console.error("[societe] relevé", error instanceof Error ? error.message : "lecture");
+    return null;
+  }
 }
 
 export async function loadClientLedger(
@@ -878,7 +1065,7 @@ async function loadSpendAccounts(
       }
 
       if (contextIds.length) {
-        const { data: linked } = await admin.from("crm_bookings").select(SPEND_BOOKING_SELECT).in("id", contextIds);
+        const { data: linked } = await loadSpendBookingRows(admin, contextIds);
         const byId = new Map(bookings.map((booking) => [booking.id, booking]));
         for (const row of (linked || []) as ClientLedgerBooking[]) {
           const current = byId.get(row.id);

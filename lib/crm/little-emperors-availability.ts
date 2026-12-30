@@ -53,10 +53,74 @@ function field(room: Record<string, unknown>, keys: string[]) {
     const direct = text(room[key]);
     if (direct) return direct;
     const row = record(room[key]);
-    const nested = text(row?.name) || text(row?.type) || text(row?.value) || text(row?.label);
+    const nested = text(row?.name) || text(row?.type) || text(row?.value) || text(row?.label) || text(row?.description);
     if (nested) return nested;
+    if (Array.isArray(room[key])) {
+      const joined = (room[key] as unknown[])
+        .map((entry) => text(entry) || text(record(entry)?.name) || text(record(entry)?.type) || text(record(entry)?.label))
+        .filter(Boolean)
+        .join(", ");
+      if (joined) return joined;
+    }
   }
   return "";
+}
+
+function proseOf(value: unknown): string {
+  const direct = text(value);
+  if (direct) return direct;
+  if (Array.isArray(value)) {
+    return value
+      .map((entry) => proseOf(entry))
+      .filter(Boolean)
+      .join(" ");
+  }
+  const row = record(value);
+  if (!row) return "";
+  return (
+    text(row.description) ||
+    text(row.long_description) ||
+    text(row.room_description) ||
+    text(row.short_description) ||
+    text(row.text) ||
+    text(row.value) ||
+    text(row.content) ||
+    ""
+  );
+}
+
+/** Texte de chambre Little Emperors, quel que soit le nom du champ. */
+export function roomCopyFromLe(room: Record<string, unknown> | null | undefined) {
+  if (!room) return "";
+  const nested = record(room.room) || record(room.details) || record(room.room_info) || record(room.information);
+  return (
+    proseOf(room.description) ||
+    proseOf(room.long_description) ||
+    proseOf(room.room_description) ||
+    proseOf(room.short_description) ||
+    proseOf(room.details) ||
+    proseOf(room.overview) ||
+    proseOf(room.summary) ||
+    proseOf(room.about) ||
+    proseOf(room.text) ||
+    proseOf(room.content) ||
+    proseOf(nested) ||
+    ""
+  );
+}
+
+function amenityLines(room: Record<string, unknown>) {
+  const keys = ["amenities", "features", "highlights", "facilities", "room_amenities"];
+  const out: string[] = [];
+  for (const key of keys) {
+    const value = room[key];
+    if (!Array.isArray(value)) continue;
+    for (const entry of value) {
+      const line = text(entry) || text(record(entry)?.name) || text(record(entry)?.label) || text(record(entry)?.title);
+      if (line && !out.includes(line)) out.push(line);
+    }
+  }
+  return out;
 }
 
 function text(value: unknown) {
@@ -229,6 +293,8 @@ function pushOffer(
     roomArea?: string;
     roomBed?: string;
     roomOutlook?: string;
+    roomDescription?: string;
+    roomAmenities?: string[];
     sessionId?: string | null;
     rateIndex?: string | null;
     cancellationDeadline?: string | null;
@@ -265,6 +331,8 @@ function pushOffer(
     roomArea: input.roomArea || "",
     roomBed: input.roomBed || "",
     roomOutlook: input.roomOutlook || "",
+    roomDescription: input.roomDescription || "",
+    roomAmenities: input.roomAmenities || [],
     sessionId: input.sessionId || null,
     rateIndex: input.rateIndex || null,
     cancellationDeadline: input.cancellationDeadline || null,
@@ -305,13 +373,15 @@ export function offersFromLeAvailability(payload: unknown, cityHint = ""): Hotel
     for (const roomRow of rooms) {
       const room = record(roomRow);
       if (!room) continue;
-      const roomName = text(room.name) || null;
+      const roomName = text(room.name) || text(room.room_name) || text(room.title) || null;
+      const roomDescription = roomCopyFromLe(room);
+      const roomAmenities = amenityLines(room);
       const spec = roomFacts({
         name: roomName || "",
-        description: text(room.description),
-        size: sizeOf(room),
-        bed: field(room, ["bed_type", "bedding", "bedroom", "bed"]),
-        view: field(room, ["view", "view_from_room", "room_view"]),
+        description: roomDescription,
+        size: sizeOf(room) || sizeOf(record(room.room) || {}) || sizeOf(record(room.details) || {}),
+        bed: field(room, ["bed_type", "bedding", "bedroom", "bed", "beds", "bed_types", "bedding_type"]),
+        view: field(room, ["view", "view_from_room", "room_view", "views", "outlook"]),
         exterior: field(room, ["exterior", "balcony", "outdoor", "outdoor_space"]),
       });
       const roomImage = photos(room.images);
@@ -349,6 +419,8 @@ export function offersFromLeAvailability(payload: unknown, cityHint = ""): Hotel
           roomArea: spec.area,
           roomBed: spec.bed,
           roomOutlook: spec.outlook,
+          roomDescription,
+          roomAmenities,
         });
         emitted = true;
       }
@@ -422,4 +494,32 @@ export function profileFromLeHotel(payload: unknown): LeHotelProfile {
     checkOutTime: text(short?.check_out_time),
     funFact: text(row?.fun_fact).slice(0, 280),
   };
+}
+
+export type LeCatalogRoom = {
+  id: number | null;
+  name: string;
+  description: string;
+};
+
+/** Chambres du catalogue public ou de la fiche `/v2/hotels/{id}`. */
+export function roomsFromLeHotelCatalog(payload: unknown): LeCatalogRoom[] {
+  const row = record(payload);
+  const lists = [row?.child_rooms, row?.rooms, row?.room_types, Array.isArray(payload) ? payload : null];
+  const out: LeCatalogRoom[] = [];
+  for (const list of lists) {
+    if (!Array.isArray(list)) continue;
+    for (const entry of list) {
+      const room = record(entry);
+      const name = text(room?.name) || text(room?.room_name);
+      if (!name) continue;
+      out.push({
+        id: integer(room?.id),
+        name,
+        description: roomCopyFromLe(room),
+      });
+    }
+    if (out.length) break;
+  }
+  return out;
 }

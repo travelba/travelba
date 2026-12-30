@@ -170,6 +170,9 @@ export async function PATCH(request: Request, ctx: Ctx) {
       ) {
         return jsonError("Le prix forfait n’est pas encore en place. Appliquez la migration, puis enregistrez.");
       }
+      if ("trip_purpose" in patch && missingDbColumn(error, "trip_purpose")) {
+        return jsonError("L’objet du voyage n’est pas encore en place. Appliquez la migration, puis enregistrez.");
+      }
       return dbError(error, 400);
     }
     booking = data as CrmBooking;

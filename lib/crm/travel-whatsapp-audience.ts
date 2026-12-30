@@ -265,11 +265,12 @@ export function twinReceivesTravelNotice(
   holderId: string,
   travelers: TravelAudienceTraveler[],
   companions: TravelAudienceCompanion[],
-  reference?: string | null
+  reference?: string | null,
+  tripPurpose?: string | null,
+  purposeReady?: boolean
 ) {
   if (spouseBookingIsPrivate(reference)) return false;
-  if (twinTravelsOnBooking({ twin, holderId, travelers, companions })) return true;
-  return spouseSharesBooking({
+  const share = spouseSharesBooking({
     ownerId: holderId,
     spouse: {
       id: twin.id,
@@ -293,7 +294,13 @@ export function twinReceivesTravelNotice(
       usage_name: row.usageName || null,
       birth_date: row.birthDate || null,
     })),
-  }).shared;
+    reference,
+    tripPurpose,
+    purposeReady,
+  });
+  if (purposeReady !== false) return share.shared;
+  if (twinTravelsOnBooking({ twin, holderId, travelers, companions })) return true;
+  return share.shared;
 }
 
 /**
@@ -314,6 +321,8 @@ export function selectTravelWhatsappAudience(input: {
   household?: TravelAudienceCompanion[];
   /** Référence du dossier. TB-2026-0033 n’a aucun destinataire conjoint. */
   reference?: string | null;
+  tripPurpose?: string | null;
+  purposeReady?: boolean;
 }): { recipients: TravelAudienceRecipient[]; skipped: TravelAudienceSkip[] } {
   const recipients: TravelAudienceRecipient[] = [];
   const skipped: TravelAudienceSkip[] = [];
@@ -324,7 +333,17 @@ export function selectTravelWhatsappAudience(input: {
   const privateBooking = spouseBookingIsPrivate(input.reference);
   const traveling = privateBooking
     ? []
-    : twins.filter((row) => twinReceivesTravelNotice(row, input.holder.id, input.travelers, household, input.reference));
+    : twins.filter((row) =>
+        twinReceivesTravelNotice(
+          row,
+          input.holder.id,
+          input.travelers,
+          household,
+          input.reference,
+          input.tripPurpose,
+          input.purposeReady
+        )
+      );
   const twinIds = new Set(traveling.map((row) => row.id));
   const twinHandsets = new Set(traveling.map(twinPhone).filter((value): value is string => Boolean(value)));
   const otherPhones = new Set<string>();

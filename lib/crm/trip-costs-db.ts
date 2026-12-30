@@ -5,9 +5,9 @@ import { refreshBookingLedger } from "./bookings";
 import { pliantAgencyCardLabel } from "./pliant-match";
 import { pliantExpenseTitle } from "./pliant-booking";
 import { pliantExpenseDraft } from "./pliant-expense";
-import { ensurePliantExpenseItem, removePliantExpenseItem } from "./pliant-expense-db";
+import { cleanupOrphanPliantExpense, ensurePliantExpenseItem, removePliantExpenseItem } from "./pliant-expense-db";
+import { matchingTripCardsForPliantSpend } from "./pliant-expense";
 import { EXPENSE_QUANTITY_KEY, EXPENSE_UNIT_PRICE_KEY } from "./expense-pricing";
-import { validatedExpenseDetails } from "./expense-validation";
 import { withoutRefusedSuggestions, type TripCostActor } from "./pliant-link";
 import { revolutDebitLine } from "./revolut-inbox";
 import { hintsFromExtract, markDuplicateOutgoing } from "./cost-match";
@@ -313,6 +313,10 @@ export type AttachInput = {
   eurAmount?: number | null;
   /** Qui fait le geste. Le journal garde le nom, pas l’e-mail. */
   actor?: TripCostActor | null;
+  /** Extra Pliant : créer une dépense à valider. Défaut : coût seulement. */
+  asExtra?: boolean;
+  /** Confirmation explicite quand une carte du dossier ressemble à ce débit. */
+  confirmDuplicate?: boolean;
 };
 
 async function resolveCostItem(admin: SupabaseClient, input: AttachInput, draft: TripCostDraft) {
@@ -344,7 +348,7 @@ async function resolveCostItem(admin: SupabaseClient, input: AttachInput, draft:
               ? { pliant_transaction_id: input.sourceId, [EXPENSE_QUANTITY_KEY]: 1 }
               : { [EXPENSE_QUANTITY_KEY]: 1 }
             : pliant
-              ? { ...validatedExpenseDetails(pliant.details), [EXPENSE_UNIT_PRICE_KEY]: sold }
+              ? { ...pliant.details, [EXPENSE_UNIT_PRICE_KEY]: sold }
               : input.source === "pliant"
                 ? { pliant_transaction_id: input.sourceId, [EXPENSE_QUANTITY_KEY]: 1, [EXPENSE_UNIT_PRICE_KEY]: sold }
                 : { [EXPENSE_QUANTITY_KEY]: 1, [EXPENSE_UNIT_PRICE_KEY]: sold },
@@ -367,9 +371,8 @@ async function resolveCostItem(admin: SupabaseClient, input: AttachInput, draft:
     return input.itemId;
   }
   if (input.stayOnly) return null;
-  // Par défaut, une dépense Pliant devient une ligne Dépense du dossier (une par transaction),
-  // montant modifiable ensuite. Un remboursement garde l’ancienne règle (ligne devinée, sinon le séjour).
-  if (input.source === "pliant") {
+  // Extra explicite : une dépense à valider. Sinon Pliant suit Revolut : coût sur la carte, ou le séjour.
+  if (input.source === "pliant" && input.asExtra) {
     try {
       const expense = await ensurePliantExpenseItem(admin, input.bookingId, draft);
       if (expense) return expense.itemId;
@@ -378,6 +381,32 @@ async function resolveCostItem(admin: SupabaseClient, input: AttachInput, draft:
     }
   }
   return defaultItemFor(admin, input.bookingId, draft);
+}
+
+async function warnIfPliantSaleDuplicate(
+  admin: SupabaseClient,
+  input: AttachInput,
+  draft: TripCostDraft
+) {
+  if (input.source !== "pliant" || input.confirmDuplicate) return;
+  if (!input.newExpense && !input.asExtra) return;
+  const { data } = await admin
+    .from("crm_booking_items")
+    .select("id, kind, title, supplier, amount, lifecycle, include_in_ledger, details")
+    .eq("booking_id", input.bookingId);
+  const hits = matchingTripCardsForPliantSpend(
+    { amount: Math.abs(draft.amountEur), supplier: draft.supplier },
+    ((data || []) as { id: string; kind: string | null; title: string | null; supplier: string | null; amount: number | null; lifecycle: string | null; include_in_ledger: boolean | null; details: unknown }[])
+  );
+  if (!hits.length) return;
+  const labels = hits
+    .slice(0, 3)
+    .map((card) => card.title || "carte")
+    .join(", ");
+  throw new TripCostError(
+    `Doublon possible avec ${labels}. Confirmez s’il s’agit d’un extra distinct ou d’un second paiement.`,
+    409
+  );
 }
 
 /** Rattache une sortie à une ligne du dossier. Rien ne part au client : la vente ne bouge pas. */
@@ -391,6 +420,7 @@ export async function attachOutgoing(input: AttachInput, admin: SupabaseClient =
   const bookingRow = booking as { reference?: string | null; billing_customer_id?: string | null; customer_id?: string | null };
   const payer = bookingRow.billing_customer_id || bookingRow.customer_id || null;
   const draft = await draftFor(admin, input.source, input.sourceId, input.eurAmount);
+  await warnIfPliantSaleDuplicate(admin, input, draft);
   const itemId = await resolveCostItem(admin, input, draft);
   const lineTitle = (input.lineTitle || "").trim().slice(0, 160);
   if (lineTitle && itemId) {
@@ -479,8 +509,25 @@ export async function retargetTripCost(costId: string, itemId: string | null, ad
       .maybeSingle();
     if (!item) throw new TripCostError("Cette ligne n’est pas sur ce séjour.", 404);
   }
+  const previousItemId = cost.bookingItemId;
   const { error } = await admin.from("crm_trip_costs").update({ booking_item_id: itemId }).eq("id", costId);
   if (error) throw new TripCostError(error.message, 500);
+  if (cost.source === "pliant" && previousItemId && previousItemId !== itemId) {
+    const { data: previous } = await admin
+      .from("crm_booking_items")
+      .select("id, kind")
+      .eq("id", previousItemId)
+      .maybeSingle();
+    if ((previous as { kind?: string | null } | null)?.kind === "expense") {
+      try {
+        await cleanupOrphanPliantExpense(admin, cost.bookingId, cost.sourceId);
+      } catch (cleanupError) {
+        console.error("[comptabilite] dépense Pliant orpheline non retirée", cleanupError instanceof Error ? cleanupError.message : cleanupError);
+      }
+    }
+  } else if (cost.source === "pliant") {
+    await refreshBookingLedger(admin, cost.bookingId);
+  }
   return { ...cost, bookingItemId: itemId };
 }
 
@@ -510,6 +557,13 @@ export async function detachTripCost(
     fromItemId: cost.bookingItemId,
     fromReference,
   });
+  if (cost.source === "pliant") {
+    try {
+      await cleanupOrphanPliantExpense(admin, cost.bookingId, cost.sourceId);
+    } catch (cleanupError) {
+      console.error("[comptabilite] dépense Pliant non retirée au détachement", cleanupError instanceof Error ? cleanupError.message : cleanupError);
+    }
+  }
   return cost;
 }
 
@@ -531,6 +585,7 @@ export async function moveOutgoing(input: AttachInput, admin: SupabaseClient = c
   if (!booking) throw new TripCostError("Séjour introuvable.", 404);
   const bookingRow = booking as { reference?: string | null; billing_customer_id?: string | null; customer_id?: string | null };
   const draft = await draftFor(admin, input.source, input.sourceId, input.eurAmount);
+  await warnIfPliantSaleDuplicate(admin, input, draft);
   const itemId = await resolveCostItem(admin, input, draft);
   if (cost.bookingId === input.bookingId && (cost.bookingItemId || null) === (itemId || null)) {
     throw new TripCostError("Cette dépense est déjà sur ce dossier.");

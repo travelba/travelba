@@ -28,6 +28,7 @@ import {
   UploadPolicyError,
 } from "@/lib/crm/upload-policy";
 import { missingDbColumn } from "@/lib/crm/optional-column";
+import { enforcePassportArchiveForDocument } from "@/lib/crm/passport-archive";
 import { createServiceClient } from "@/lib/supabase/admin";
 import { McpWriteError } from "./mcp-write";
 
@@ -263,7 +264,7 @@ type SavedPiece = {
 };
 
 const PASSPORT_COLUMNS =
-  "id, companion_id, booking_id, traveler_id, number, issuing_country, issued_on, expires_on, first_name, last_name, usage_name, birth_date, nationality, sex, place_of_birth, authority, personal_number, created_at";
+  "id, companion_id, booking_id, traveler_id, number, issuing_country, issued_on, expires_on, first_name, last_name, usage_name, birth_date, nationality, sex, place_of_birth, authority, personal_number, created_at, archived_at";
 
 function textOrNull(value: unknown) {
   if (typeof value !== "string") return null;
@@ -448,8 +449,20 @@ async function loadPassports(db: SupabaseClient, customerId: string) {
     .eq("customer_id", customerId)
     .eq("doc_type", "passport")
     .limit(80);
+  if (error && missingDbColumn(error, "archived_at")) {
+    const retry = await db
+      .from("crm_travel_documents")
+      .select(PASSPORT_COLUMNS.replace(", archived_at", ""))
+      .eq("customer_id", customerId)
+      .eq("doc_type", "passport")
+      .limit(80);
+    if (retry.error) failDb(retry.error, "Enregistrement impossible.");
+    return ((retry.data || []) as unknown as Record<string, unknown>[]).map(asPassport);
+  }
   if (error) failDb(error, "Enregistrement impossible.");
-  return ((data || []) as Record<string, unknown>[]).map(asPassport);
+  return ((data || []) as Record<string, unknown>[])
+    .filter((row) => !row.archived_at)
+    .map(asPassport);
 }
 
 async function scanPassportIssueDate(bytes: Uint8Array, type: string, name: string): Promise<string | null> {
@@ -499,9 +512,20 @@ async function updatePassport(
   const updated = await db.from("crm_travel_documents").update(patch).eq("id", row.id).eq("customer_id", customerId);
   if (updated.error) failDb(updated.error, "Enregistrement impossible.");
   for (const extra of extras) {
-    const removed = await db.from("crm_travel_documents").delete().eq("id", extra.id).eq("customer_id", customerId);
-    if (removed.error) failDb(removed.error, "Enregistrement impossible.");
+    const archived = await db
+      .from("crm_travel_documents")
+      .update({ archived_at: new Date().toISOString() })
+      .eq("id", extra.id)
+      .eq("customer_id", customerId);
+    if (archived.error && !missingDbColumn(archived.error, "archived_at")) {
+      failDb(archived.error, "Enregistrement impossible.");
+    }
   }
+  await enforcePassportArchiveForDocument(db, {
+    customer_id: customerId,
+    companion_id: row.companion_id,
+    doc_type: "passport",
+  });
   return {
     id: row.id,
     doc_type: "passport",

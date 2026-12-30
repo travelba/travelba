@@ -4,6 +4,7 @@ import {
   documentLabel,
   hotelCityLine,
   hotelDisplayName,
+  hotelRooms,
   hotelStayLabel,
   itemClock,
 } from "./carnet";
@@ -51,6 +52,7 @@ import {
   type TransactionKind,
   type TravelDocType,
 } from "./types";
+import { asksCancelIntent } from "./concierge-cancel-intent";
 import { clientVisaStepCopy, clientVisaStepNote, type ClientVisaStep } from "./visa-flow";
 import { flightLiveBrief } from "./flight-live-badge";
 import { authorizationDisplayName } from "./visa-fr";
@@ -73,11 +75,11 @@ export const MISSING_INCLUDED = "Je n’ai pas le détail des inclus dans votre 
 export const MISSING_PRICE = "Je n’ai pas ce prix dans votre dossier.";
 export const MISSING_DRIVER = "Je n’ai pas de chauffeur dans votre dossier.";
 export const MISSING_FORMALITY = "Je n’ai pas de formalité déposée dans votre dossier.";
-export const VERIFY_SENTENCE = "Je vérifie avec Benjamin.";
-/** Paiement, plainte, doute : Benjamin reprend. Le reste reste à l’agence. */
-export const BENJAMIN_HANDOFF = "Je transmets à Benjamin.";
-export const CONCIERGE_REPLY_MAX_CHARS = 900;
-export const CONCIERGE_REPLY_MAX_LINES = 8;
+export const VERIFY_SENTENCE = "Je vérifie avec votre conseiller Travel BA.";
+/** Paiement, plainte, doute : l’équipe Travel BA reprend. Jamais un prénom de conseiller. */
+export const BENJAMIN_HANDOFF = "Je transmets à l’équipe Travel BA.";
+export const CONCIERGE_REPLY_MAX_CHARS = 3500;
+export const CONCIERGE_REPLY_MAX_LINES = 40;
 
 export const HANDOFF_KINDS = [
   "change",
@@ -158,6 +160,12 @@ export type ConciergeItem = {
   baggage: string;
   /** Catégorie de chambre. Vide hors hôtel. */
   room: string;
+  /** Nombre de chambres, si le dossier le donne. */
+  hotelRooms?: number;
+  /** Occupation lue sur la carte hôtel. */
+  hotelGuests?: string;
+  /** Pension ou petit-déjeuner, si écrit. */
+  hotelBoard?: string;
   pnr: string;
   seats: string;
   gate: string;
@@ -224,6 +232,18 @@ export type ConciergeBalance = {
   balance: number;
 };
 
+export type ConciergeCompanion = {
+  firstName: string;
+  lastName: string;
+  relationship: string | null;
+};
+
+export type ConciergeTraveler = {
+  bookingId: string;
+  firstName: string | null;
+  lastName: string | null;
+};
+
 /** Uniquement ce qui est déjà publié. Les brouillons n’y entrent pas. */
 export type ConciergeDossier = {
   firstName: string;
@@ -237,6 +257,14 @@ export type ConciergeDossier = {
   balances: ConciergeBalance[];
   /** Dernier contrôle ESTA ou ETA Royaume-Uni. Sans numéro de passeport ni de dossier. */
   authorizations?: ConciergeAuthorization[];
+  /** Raison sociale connue, sans SIRET ni IBAN. */
+  company?: string | null;
+  /** Accompagnants de la fiche, sans téléphone ni pièce. */
+  companions?: ConciergeCompanion[];
+  /** Voyageurs des séjours publiés. */
+  travelers?: ConciergeTraveler[];
+  /** Ville de la fiche, pour le départ habituel. Vide si elle n’est pas connue. */
+  homeCity?: string | null;
 };
 
 export type ConciergeTurn = {
@@ -247,6 +275,14 @@ export type ConciergeTurn = {
   messages?: string[];
   /** Image du sujet : billet, visa, hôtel… La couverture du lieu seulement pour le séjour lui-même. */
   cover: string | null;
+  /** Photos d’hôtel ou de chambre, 1 à 4, envoyées en médias WhatsApp. */
+  mediaUrls?: string[];
+  /** Légende de chaque photo, même ordre que mediaUrls. */
+  photoCaptions?: string[];
+  /** Proposition de chambres : carrousel WhatsApp, sinon une bulle par catégorie. */
+  hotelCatalog?: import("./concierge-hotel-carousel").HotelCatalogPlan | null;
+  /** Boutons ou liste WhatsApp, dans la fenêtre de 24 h. */
+  interactive?: import("./concierge-whatsapp-interactive").ConciergeInteractive | null;
   optOut: boolean;
   access: boolean;
   tools?: string[];
@@ -594,6 +630,12 @@ function itemLines(item: RawItem, prices: boolean): ConciergeItem {
     reference,
     hotelCheckIn: item.kind === "hotel" ? hotelClock(detailStr(card, "check_in_time")) : "",
     hotelCheckOut: item.kind === "hotel" ? hotelClock(detailStr(card, "check_out_time")) : "",
+    hotelRooms: item.kind === "hotel" ? Math.max(1, hotelRooms(card).length || 1) : undefined,
+    hotelGuests: item.kind === "hotel" ? detailStr(card, "guests") : "",
+    hotelBoard:
+      item.kind === "hotel"
+        ? [detailStr(card, "board"), detailStr(card, "pension"), ...safeIncluded].filter(Boolean).join(", ")
+        : "",
   };
 }
 
@@ -671,6 +713,9 @@ export function buildConciergeDossier(input: {
   balances?: RawBalance[] | null;
   authorizations?: ConciergeAuthorization[] | null;
   travelers?: { id: string; bookingId: string; firstName: string | null; lastName: string | null }[] | null;
+  company?: string | null;
+  companions?: { firstName?: string | null; lastName?: string | null; relationship?: string | null }[] | null;
+  homeCity?: string | null;
 }): ConciergeDossier {
   const visible = (input.bookings || []).filter((booking) => booking.visible_to_client);
   const visibleIds = new Set(visible.map((booking) => booking.id));
@@ -774,6 +819,22 @@ export function buildConciergeDossier(input: {
     authorizations: (input.authorizations || []).filter(
       (row) => visibleIds.has(row.bookingId) && !row.traveler.match(/\d{6,}/)
     ),
+    company: scrubClientText(input.company || "") || null,
+    companions: (input.companions || [])
+      .map((row) => ({
+        firstName: (row.firstName || "").trim(),
+        lastName: (row.lastName || "").trim(),
+        relationship: (row.relationship || "").trim() || null,
+      }))
+      .filter((row) => row.firstName || row.lastName),
+    travelers: (input.travelers || [])
+      .filter((row) => visibleIds.has(row.bookingId))
+      .map((row) => ({
+        bookingId: row.bookingId,
+        firstName: row.firstName,
+        lastName: row.lastName,
+      })),
+    homeCity: scrubClientText(input.homeCity || "") || null,
   };
 }
 
@@ -784,7 +845,7 @@ export function conciergeContextText(dossier: ConciergeDossier) {
 
 export function classifyHandoff(message: string): HandoffKind | null {
   const text = fold(message);
-  if (/\b(annuler|annulez|annulation|annule|cancel|cancellation)\b/.test(text) || /לבטל|ביטול/.test(message)) {
+  if (asksCancelIntent(message)) {
     return "cancel";
   }
   if (
@@ -1212,7 +1273,7 @@ function cityIsStay(name: string, stays: ConciergeStay[]) {
   return stays.some((stay) => stayCities(stay).some((city) => fold(city) === key) || fold(stay.destination || "") === key);
 }
 
-/** Codes et noms d’aéroport : hors du texte client, sauf si la question les demande. Les villes du trajet restent dicibles. */
+/** Codes IATA : hors du texte client, sauf si la question les demande. Les noms complets d’aéroport restent dicibles. */
 export function forbiddenClientPlaces(dossier: ConciergeDossier) {
   const found = new Set<string>();
   const add = (value: string) => {
@@ -1223,8 +1284,6 @@ export function forbiddenClientPlaces(dossier: ConciergeDossier) {
     for (const item of stay.items) {
       add(item.fromCode);
       add(item.toCode);
-      add(airportSpokenName(item.fromCode));
-      add(airportSpokenName(item.toCode));
     }
   }
   return [...found];
@@ -1327,6 +1386,14 @@ export function conciergeBrief(dossier: ConciergeDossier, now: Date = new Date()
     "Ne jamais citer un taux d’agence, un prix d’achat, un nom de grossiste, un numéro de pièce ni une zone de lecture.",
   ];
   if (dossier.firstName) lines.push(`Client : ${dossier.firstName}.`);
+  if (dossier.company) lines.push(`Société : ${dossier.company}.`);
+  if (dossier.companions?.length) {
+    lines.push(
+      `Accompagnants : ${dossier.companions
+        .map((row) => `${[row.firstName, row.lastName].filter(Boolean).join(" ")}${row.relationship ? ` (${row.relationship})` : ""}`)
+        .join(", ")}.`
+    );
+  }
   const langue = dossier.language === "en" ? "anglais" : dossier.language === "he" ? "hébreu" : "français";
   lines.push(`Langue de la fiche : ${langue}. Répondre dans la langue du message.`);
   const prefs = [
@@ -2252,11 +2319,6 @@ function subjectStay(message: string, dossier: ConciergeDossier, topic: string) 
   return null;
 }
 
-function clientIsBenjamin(dossier: ConciergeDossier) {
-  const first = fold(dossier.firstName || "").split(/[^a-z]+/).find(Boolean) || "";
-  return first === "benjamin";
-}
-
 function offerAgency(lang: ReplyLang) {
   return lang === "en"
     ? "I don’t have that information. Would you like me to ask the agency?"
@@ -2294,8 +2356,8 @@ function previousClientText(history?: Array<BubbleHistory & { body?: string | nu
 function benjaminHandoff(lang: ReplyLang) {
   return say(lang, {
     fr: BENJAMIN_HANDOFF,
-    en: "I’m passing this to Benjamin.",
-    he: "אני מעביר את זה ל-Benjamin.",
+    en: "I’m passing this to the Travel BA team.",
+    he: "אני מעביר את זה לצוות Travel BA.",
   });
 }
 
@@ -2312,13 +2374,22 @@ export const HANDOFF_NOT_RECORDED = "Je n’ai pas transmis cela à l’agence."
 /** Vrai si le texte dit que la demande est déjà chez l’agence. Une question (« souhaitez-vous ») ne compte pas. */
 export function replyClaimsAgencyHandoff(text: string) {
   const folded = fold(text).replace(/[’']/g, "'");
-  if (!/\b(agence|agency|benjamin)\b/.test(folded)) return false;
+  if (
+    /\bsouhaitez-vous que je transmette\b/.test(folded) &&
+    !/\b(?:c'est |est |a ete )?transmis(?:e)?\b/.test(folded)
+  ) {
+    return false;
+  }
+  if (!/\b(agence|agency|benjamin|equipe travel ba|equipe)\b/.test(folded)) return false;
   if (/\bje ne transmets\b/.test(folded)) return false;
   if (/\bi won'?t pass\b/.test(folded)) return false;
   if (/\bje transmets\b/.test(folded)) return true;
   if (/\bj'ai transmis\b/.test(folded)) return true;
   if (/\bj'ai passe\b/.test(folded)) return true;
   if (/\bdemande\b/.test(folded) && /\b(passe|transmise|transmis)\b/.test(folded)) return true;
+  if (/\btransmis(?:e)? a l'equipe\b/.test(folded)) return true;
+  if (/\bc'est transmis\b/.test(folded)) return true;
+  if (/\bagence reprend\b/.test(folded)) return true;
   if (/\bi(?:'m| am) passing\b/.test(folded)) return true;
   if (/\bi (?:have )?passed\b/.test(folded)) return true;
   return false;
@@ -2596,17 +2667,11 @@ export function planConciergeTurn(
       }
     }
     const stay = focusStay(message, dossier.stays, now);
-    const body = clientIsBenjamin(dossier)
-      ? say(lang, {
-          fr: "Je vérifie avec l’agence.",
-          en: "I’ll check with the agency.",
-          he: "אני בודק מול הסוכנות.",
-        })
-      : say(lang, {
-          fr: VERIFY_SENTENCE,
-          en: "I’ll check with Benjamin.",
-          he: "אני בודק מול הסוכנות.",
-        });
+    const body = say(lang, {
+      fr: VERIFY_SENTENCE,
+      en: "I’ll check with your Travel BA advisor.",
+      he: "אני בודק מול הסוכנות.",
+    });
     const packed = sayTurn(body);
     return {
       ...empty,
@@ -2665,9 +2730,7 @@ export function planConciergeTurn(
     const stay = serviceQuote ? null : focusStay(message, dossier.stays, now);
     const sentence =
       handoff === "payment"
-        ? clientIsBenjamin(dossier)
-          ? handoffSentence(lang)
-          : benjaminHandoff(lang)
+        ? benjaminHandoff(lang)
         : serviceQuote
           ? quoteComing(lang)
           : handoffSentence(lang);
@@ -2813,8 +2876,8 @@ export function planConciergeTurn(
   const complaint = isComplaint(message);
   const thin = answerIsThin(body) || body.includes("Lequel vous intéresse") || body.includes("Which one do you mean");
   if (complaint && (thin || answerHandoff)) {
-    const pass = clientIsBenjamin(dossier) ? handoffSentence(lang) : benjaminHandoff(lang);
-    if (clientIsBenjamin(dossier) ? !/transmets à l’agence/i.test(body) : !/benjamin/i.test(body)) {
+    const pass = benjaminHandoff(lang);
+    if (!/équipe Travel BA|Travel BA team|transmets à l’agence/i.test(body)) {
       body = `${body}\n${pass}`;
     }
     const stay = pinned || subjectStay(message, dossier, topic);

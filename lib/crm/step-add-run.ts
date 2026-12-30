@@ -176,6 +176,7 @@ function cardPatch(draft: StepDraft, mode: "create" | "replace") {
     include_in_ledger: priced,
     details,
     price_mode: priced ? "avec" : "sans",
+    ...(draft.duplicateAction === "create" ? { forcer_doublon: true, duplicateAction: "create" } : {}),
   };
 }
 

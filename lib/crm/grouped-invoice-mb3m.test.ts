@@ -217,12 +217,12 @@ describe("pièce MB3M de la facture groupée", () => {
     assert.equal(first?.label, "Hôtel Lagos");
     assert.equal(first?.note ?? null, null);
     assert.equal(first?.activityId, MB3M_ACTIVITY.hotel);
-    const fee = built.lines.find((row) => row.type === "Custom");
-    assert.equal(fee?.label, "Frais agence 10 % · TB-2026-0212");
-    assert.match(fee?.label || "", /10 %/);
+    const fee = built.lines.find((row) => /commission d.agence|frais agence/i.test(row.label || ""));
+    assert.match(fee?.label || "", /TB-2026-0212|Commission d’agence|Frais agence/);
     assert.equal(fee?.note ?? null, null);
-    assert.equal(fee?.customType?.complementary, "12");
-    assert.equal(fee?.customType?.lineType, 4);
+    assert.equal(fee?.type, "Standard");
+    assert.equal(fee?.netPriceUnit, 0.01);
+    assert.equal(fee?.marginUnit, 299.99);
     assert.equal(/IATA|APST/.test(built.lines.map((row) => row.label).join(" ")), false);
     const frankfurt = built.lines.find((row) => row.label === "Train Francfort");
     assert.equal(frankfurt?.activityId, MB3M_ACTIVITY.land);
@@ -310,9 +310,158 @@ describe("pièce MB3M de la facture groupée", () => {
     assert.match(body, /Train Francfort/);
     assert.match(body, /TB-2026-0212/);
     assert.equal(body.includes("<Note>"), false);
-    assert.match(body, /Frais agence 10 %/);
+    assert.match(body, /Commission d’agence|Frais agence/);
+    assert.match(body, /<MarginUnit>299.99<\/MarginUnit>/);
+    assert.match(body, /<NetPriceUnit>0.01<\/NetPriceUnit>/);
     assert.equal(body.includes("IATA"), false);
     assert.equal(body.includes("APST"), false);
+  });
+
+  it("un complément Nilos reprend le client MB3M de FG-2026-0009", async () => {
+    arm();
+    const originUid = "b3fcd713-d0fa-4eb3-8897-49c05e1c36ae";
+    const contexts = nilosContexts().map((ctx) => ({
+      ...ctx,
+      company: {
+        ...ctx.company!,
+        sharedCompanyId: "43a19fc1-36ba-4814-87d1-38f507192514",
+        anchorBillingCompanyId: "ee270a86-c679-47c6-bb37-33f8e65fd45a",
+      },
+    }));
+    const pushed = await emitGroupedMb3mPiece(
+      {
+        customerId: CUSTOMER,
+        invoiceId: INVOICE,
+        number: "FG-2026-0016",
+        contexts,
+        previous: { pieceNumber: null, folderId: null, customerUid: originUid },
+        complement: true,
+      },
+      fakeDeps({
+        linkedSharedCompany: async () => {
+          throw new Mb3mError("Plusieurs clients MB3M sont liés à cette société. La facture n’en choisit pas un.", -1);
+        },
+        saveCompany: async () => {
+          throw new Error("nouveau client");
+        },
+        addInvoice: async (input) => {
+          assert.equal(input.customerUid, originUid);
+          assert.equal(input.refCommand, "FG-2026-0016");
+          return { number: "2241", uid: "piece-complement" };
+        },
+        recordPayments: async () => {
+          throw new Error("règlement du complément");
+        },
+      })
+    );
+    assert.equal(pushed.customerUid, originUid);
+    assert.equal(pushed.number, "2241");
+
+    const asked: { companyId: string; billingCompanyId?: string | null }[] = [];
+    const byFiche = await emitGroupedMb3mPiece(
+      {
+        customerId: CUSTOMER,
+        invoiceId: INVOICE,
+        number: "FG-2026-0016",
+        contexts,
+        previous: { pieceNumber: null, folderId: null, customerUid: null },
+        complement: true,
+      },
+      fakeDeps({
+        linkedSharedCompany: async (input) => {
+          asked.push(input);
+          return { uid: originUid };
+        },
+        saveCompany: async () => {
+          throw new Error("nouveau client");
+        },
+        addInvoice: async (input) => {
+          assert.equal(input.customerUid, originUid);
+          return { number: "2242", uid: "piece-fiche" };
+        },
+      })
+    );
+    assert.equal(byFiche.customerUid, originUid);
+    assert.equal(asked[0]?.companyId, "43a19fc1-36ba-4814-87d1-38f507192514");
+    assert.equal(asked[0]?.billingCompanyId, "ee270a86-c679-47c6-bb37-33f8e65fd45a");
+  });
+
+  it("Raphaël : frais d’agence et commission partent en marge, total 668,81", () => {
+    const contexts = [
+      context({
+        reference: "TB-2026-0211",
+        destination: "Lagos",
+        dateStart: "2026-03-04",
+        dateEnd: "2026-03-08",
+        travelers: [{ firstName: "Camille", lastName: "Martin" }],
+        lines: [
+          {
+            transactionId: "visa-fee-211",
+            label: "Dépense · Frais d'agence — TB-2026-0211",
+            amount: 65,
+            activityId: 22,
+            margin: 65,
+            note: null,
+          },
+          {
+            transactionId: "evisa-211",
+            label: "Dépense · Evisa — TB-2026-0211",
+            amount: 253.48,
+            activityId: 22,
+            margin: 253.48,
+            note: null,
+          },
+        ],
+      }),
+      context({
+        reference: "TB-2026-0212",
+        destination: "Lagos",
+        dateStart: "2026-03-04",
+        dateEnd: "2026-03-08",
+        travelers: [{ firstName: "Louis", lastName: "Martin" }],
+        lines: [
+          {
+            transactionId: "visa-fee-212",
+            label: "Frais d'agence",
+            amount: 65,
+            activityId: 22,
+            margin: 65,
+            customCode: "12",
+            agencyProvider: true,
+            note: null,
+          },
+          {
+            transactionId: "evisa-212",
+            label: "Dépense · Evisa — TB-2026-0212",
+            amount: 253.48,
+            activityId: 22,
+            margin: 253.48,
+            note: null,
+          },
+          {
+            transactionId: "commission-212",
+            label: "Commission d'agence sur visas",
+            amount: 31.85,
+            activityId: null,
+            margin: 31.85,
+            customCode: "12",
+            agencyProvider: true,
+            note: null,
+          },
+        ],
+      }),
+    ];
+    const built = assembleGroupedMb3m(contexts);
+    const total = built.lines.reduce((sum, line) => sum + line.netPriceTotal + (line.marginUnit || 0), 0);
+    assert.equal(Math.round(total * 100) / 100, 668.81);
+    const fees = built.lines.filter((line) => /frais d.?agence|commission d.?agence/i.test(line.label));
+    assert.equal(fees.length, 3);
+    for (const line of fees) {
+      assert.equal(line.type, "Standard");
+      assert.equal(line.netPriceUnit, 0.01);
+      assert.equal(Math.round(((line.marginUnit || 0) + line.netPriceUnit) * 100) / 100, line.label.includes("31") || line.label.includes("Commission") ? 31.85 : 65);
+    }
+    assert.equal(built.lines.some((line) => line.label.startsWith("Commission d'agence sur visas")), true);
   });
 
   it("cherche puis crée la société quand aucun lien n’existe", async () => {

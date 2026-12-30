@@ -25,14 +25,20 @@ export function greetingForWhatsapp(firstName: string | null | undefined) {
   return greetingGivenName(firstName) || "";
 }
 
-/** Enlève une signature de fin, répétée, avec ou sans point. Le « Le Concierge » d’une phrase reste. */
-function stripConciergeSignature(body: string) {
-  let text = body.replace(/\s+$/u, "");
-  const tail = /(?:^|\n)[ \t]*le concierge(?:\s*-\s*travel ba)?\.?[ \t]*$/i;
+/** Enlève une signature de fin, du milieu, répétée, collée à une URL, avec ou sans point. Le « Le Concierge » d’une phrase reste. */
+export function stripConciergeSignature(body: string) {
+  let text = (body || "").replace(/\r\n/g, "\n");
+  text = text.replace(/\s*Le Concierge\s*-\s*Travel BA\.?/gi, "\n");
+  text = text.replace(/\s+$/u, "");
+  const tail = /(?:^|[\s\n])le concierge\.?[ \t]*$/i;
   while (tail.test(text)) {
     text = text.replace(tail, "").replace(/\s+$/u, "");
   }
-  return text.trim();
+  return text
+    .replace(/[ \t]+\n/g, "\n")
+    .replace(/\n{3,}/g, "\n\n")
+    .replace(/[ \t]{2,}/g, " ")
+    .trim();
 }
 
 export function withConciergeSignature(body: string) {
@@ -259,13 +265,20 @@ export function whatsappFailureSentence(code: string | null | undefined, detail?
 }
 
 /** Erreur à écrire sur un accusé `failed` ou `undelivered`. Null pour les autres statuts. */
-export function whatsappCallbackFailure(status: string, code?: string | null, message?: string | null) {
+export function whatsappCallbackFailure(
+  status: string,
+  code?: string | null,
+  message?: string | null,
+  channelStatusMessage?: string | null
+) {
   const normalized = status.trim().toLowerCase();
   if (normalized !== "failed" && normalized !== "undelivered") return null;
   const sentence = whatsappFailureSentence(code, message);
   const known = twilioErrorCode(code);
-  if (known && !sentence.includes(known)) return `${sentence} (${known})`.slice(0, 300);
-  return sentence;
+  const base = known && !sentence.includes(known) ? `${sentence} (${known})` : sentence;
+  const channel = redactTwilioDetail(channelStatusMessage);
+  if (channel && !base.includes(channel)) return `${base} ${channel}`.slice(0, 300);
+  return base.slice(0, 300);
 }
 
 async function deliverTwilioContent(input: {

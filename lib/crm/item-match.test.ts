@@ -34,6 +34,52 @@ describe("itemMatchKey", () => {
     assert.equal(itemMatchKey(a), itemMatchKey(b));
   });
 
+  it("ne fusionne pas deux PNR Transavia sur le même vol", () => {
+    const first = {
+      kind: "flight",
+      confirmation_ref: "JG2YXT",
+      start_at: "2026-09-12T08:00:00",
+      details: {
+        flight_number: "TO 3458",
+        pnr: "JG2YXT",
+        passengers: [
+          { first_name: "Lea", last_name: "Martin" },
+          { first_name: "Paul", last_name: "Martin" },
+        ],
+      },
+    };
+    const second = {
+      kind: "flight",
+      confirmation_ref: "TCJKXC",
+      start_at: "2026-09-12T08:00:00",
+      details: {
+        flight_number: "TO 3458",
+        pnr: "TCJKXC",
+        passengers: [
+          { first_name: "Noa", last_name: "Durand" },
+          { first_name: "Adam", last_name: "Durand" },
+        ],
+      },
+    };
+    assert.notEqual(itemMatchKey(first), itemMatchKey(second));
+    assert.equal(findMatchingItem([first], second), null);
+    const merged = mergeExtractItems([first, second, { ...second, confirmation_ref: "ZEHLYM", details: { ...second.details, pnr: "ZEHLYM" } }]);
+    assert.equal(merged.length, 3);
+    assert.equal((merged[0]?.details?.passengers as unknown[] | undefined)?.length, 2);
+    const same = mergeExtractItems([
+      first,
+      {
+        ...first,
+        details: {
+          ...first.details,
+          passengers: [{ first_name: "Anne", last_name: "Martin" }],
+        },
+      },
+    ]);
+    assert.equal(same.length, 1);
+    assert.equal((same[0]?.details?.passengers as unknown[] | undefined)?.length, 3);
+  });
+
   it("ne fusionne pas aller et retour", () => {
     const out = itemMatchKey({
       kind: "flight",
@@ -295,7 +341,7 @@ describe("itemMatchKey", () => {
       }))
     );
     assert.equal(merged.length, 1);
-    assert.equal((merged[0]?.details as { ticket_count?: number } | undefined)?.ticket_count, 5);
+    assert.equal((merged[0]?.details as { ticket_count?: number } | undefined)?.ticket_count, undefined);
   });
 
   it("un PNR à deux segments reste deux cartes, et un passager de plus rejoint la sienne", () => {
@@ -367,7 +413,7 @@ describe("itemMatchKey", () => {
       },
     ]);
     assert.equal(merged.length, 1);
-    assert.equal((merged[0]?.details as { ticket_count?: number }).ticket_count, 2);
+    assert.equal((merged[0]?.details as { ticket_count?: number }).ticket_count, undefined);
     assert.equal(merged[0]?.start_at, "2026-11-02T09:10:00");
   });
 

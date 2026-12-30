@@ -97,7 +97,7 @@ test("la copie d’une carte garde le contenu et pointe le nouveau document", ()
   assert.equal(item.kind, "hotel");
   assert.equal(item.title, "Les Cimes");
   assert.equal(item.source_document_id, "new-doc");
-  assert.deepEqual(item.details, { city: "Avoriaz" });
+  assert.deepEqual(item.details, { city: "Avoriaz", force_billed_duplicate: true });
   const doc = duplicateDocumentRow(
     { id: "old-doc", booking_id: "old", kind: "hotel", file_name: "voucher.pdf", booking_item_id: "old-item" },
     "new-booking",

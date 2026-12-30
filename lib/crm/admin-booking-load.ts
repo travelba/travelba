@@ -13,6 +13,7 @@ import { loadVisaTravelerRows } from "@/lib/crm/visa-traveler-write";
 import { pliantConfigured } from "@/lib/crm/pliant";
 import { pliantCardForBooking, pliantSpendsForCards, withPliantSpendBookings } from "@/lib/crm/pliant-card-run";
 import { piecesActives } from "@/lib/crm/dossier-piece";
+import { activeTravelDocuments } from "@/lib/crm/passport-archive";
 import { loadFlightPartySources } from "@/lib/crm/flight-party";
 import { hotelDisplayName } from "@/lib/crm/carnet";
 import type { PliantCardDraft, PliantSpendLine } from "@/lib/crm/pliant-cards";
@@ -351,7 +352,7 @@ export async function loadAdminBookingCritical(input: {
   const party = (first.relatedCustomers.data || []) as CrmCustomer[];
   const customer = party.find((row) => row.id === b.customer_id) || null;
   const billingCustomer = party.find((row) => row.id === (b.billing_customer_id || b.customer_id)) || customer;
-  const allIdentity = (first.identityDocs.data || []) as CrmTravelDocument[];
+  const allIdentity = activeTravelDocuments((first.identityDocs.data || []) as CrmTravelDocument[]);
   const bookingTravelers = (first.travelers.data || []) as CrmBookingTraveler[];
   const visaRows = (first.visaRows.data || []) as {
     id?: string;

@@ -662,15 +662,24 @@ export async function matchRevolutExpense(input: Record<string, unknown>, admin?
 }
 
 export function preparePliantReconcile(input: Record<string, unknown>) {
+  const modeRaw = typeof input.mode === "string" ? input.mode : "";
+  const carte = typeof input.carte_id === "string" ? input.carte_id.trim() : "";
   return {
     mouvementId: uuid(input.mouvement_id, "Dépense"),
     dossierId: uuid(input.dossier_id, "Dossier"),
+    mode: modeRaw,
+    carteId: carte ? uuid(carte, "Carte") : null,
+    confirmDuplicate: input.confirmer_doublon === true || input.confirm_duplicate === true,
   };
 }
 
 /** Dépense Pliant → coût de la réservation désignée. Rien n’est écrit au grand livre du client. */
 export async function reconcilePliantDebit(input: Record<string, unknown>, admin?: McpAdmin) {
-  const { mouvementId, dossierId } = preparePliantReconcile(input);
+  const { parsePliantReconcileMode } = await import("@/lib/crm/pliant-usage");
+  const prepared = preparePliantReconcile(input);
+  const { mouvementId, dossierId } = prepared;
+  const mode = parsePliantReconcileMode(prepared.mode) || (prepared.carteId ? "cout_carte" : "cout_sejour");
+  if (mode === "cout_carte" && !prepared.carteId) throw new McpWriteError("Indiquez la carte.");
   const db = client(admin);
   const { data: booking, error: bookingError } = await db
     .from("crm_bookings")
@@ -682,9 +691,21 @@ export async function reconcilePliantDebit(input: Record<string, unknown>, admin
   if (!stay) throw new McpWriteError("Dossier introuvable.");
   let cost: Awaited<ReturnType<typeof attachOutgoing>>;
   try {
-    cost = await attachOutgoing({ source: "pliant", sourceId: mouvementId, bookingId: dossierId, actor: { label: "mcp" } }, db);
+    cost = await attachOutgoing(
+      {
+        source: "pliant",
+        sourceId: mouvementId,
+        bookingId: dossierId,
+        actor: { label: "mcp" },
+        itemId: mode === "cout_carte" ? prepared.carteId : null,
+        stayOnly: mode === "cout_sejour",
+        asExtra: mode === "extra",
+        confirmDuplicate: prepared.confirmDuplicate,
+      },
+      db
+    );
   } catch (err) {
-    if (err instanceof TripCostError) throw new McpWriteError(err.status === 409 ? "Déjà rapprochée." : err.message);
+    if (err instanceof TripCostError) throw new McpWriteError(err.status === 409 ? err.message || "Déjà rapprochée." : err.message);
     throw err;
   }
   return {
@@ -697,8 +718,10 @@ export async function reconcilePliantDebit(input: Record<string, unknown>, admin
       devise: "EUR",
       sens: cost.amountEur < 0 ? "credit" : "debit",
       source: "pliant",
-      /** Ligne Dépense du dossier créée (ou retrouvée) pour cette transaction ; null pour un remboursement. */
-      ligne_depense_id: cost.bookingItemId,
+      mode,
+      carte_id: cost.bookingItemId,
+      /** Ligne Dépense du dossier créée pour un extra ; null pour un coût de prestation. */
+      ligne_depense_id: mode === "extra" ? cost.bookingItemId : null,
     },
   };
 }

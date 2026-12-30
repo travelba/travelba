@@ -234,7 +234,7 @@ export async function adoptExistingSharedCustomer(
   admin: SupabaseClient,
   input: { customerId: string; billingCompanyId: string | null; sharedCompanyId: string }
 ) {
-  const known = await readSharedMb3mParty(admin, input.sharedCompanyId);
+  const known = await readSharedMb3mParty(admin, input.sharedCompanyId, input.billingCompanyId);
   if (!known?.uid) return null;
   await writeSharedMb3mParty(admin, {
     customerId: input.customerId,
@@ -318,52 +318,96 @@ async function partyExists(customerId: string) {
   return Boolean(data?.id);
 }
 
+export const MB3M_SHARED_AMBIGUOUS =
+  "Plusieurs clients MB3M sont liés à cette société. La facture n’en choisit pas un.";
+
 /**
- * Un seul client MB3M pour la société partagée.
- * D’abord `company_id`, sinon une fiche société déjà liée à cette société.
- * Plusieurs identifiants distincts : on n’en choisit pas un.
+ * Client MB3M d’une société partagée.
+ * La fiche de facturation du payeur l’emporte, puis `company_id`, puis l’unique fiche liée.
+ * Plusieurs identifiants sans fiche du payeur : on n’en choisit pas un.
  */
-export async function readSharedMb3mParty(admin: SupabaseClient, companyId: string) {
+export function pickSharedMb3mUid(input: {
+  billingUid?: string | null;
+  companyUid?: string | null;
+  linkedUids: Array<string | null | undefined>;
+}): { uid: string } | { ambiguous: true } | null {
+  const billing = (input.billingUid || "").trim();
+  if (billing) return { uid: billing };
+  const company = (input.companyUid || "").trim();
+  if (company) return { uid: company };
+  const uids = [...new Set(input.linkedUids.map((uid) => (uid || "").trim()).filter(Boolean))];
+  if (uids.length > 1) return { ambiguous: true };
+  if (uids.length === 1) return { uid: uids[0] };
+  return null;
+}
+
+async function partyUidForBillingCompany(admin: SupabaseClient, billingCompanyId: string, realm: string) {
+  const found = await admin
+    .from("crm_mb3m_parties")
+    .select("mb3m_uid, partner_id")
+    .eq("billing_company_id", billingCompanyId)
+    .eq("realm", realm);
+  if (found.error) throw new Mb3mError(found.error.message || "Le lien MB3M de la société n’est pas lisible.", -1);
+  const rows = (found.data || []) as { mb3m_uid?: string | null; partner_id?: string | null }[];
+  const uids = [...new Set(rows.map((row) => (row.mb3m_uid || "").trim()).filter(Boolean))];
+  if (uids.length > 1) throw new Mb3mError(MB3M_SHARED_AMBIGUOUS, -1);
+  if (uids.length !== 1) return null;
+  const partner = (rows.find((row) => (row.mb3m_uid || "").trim() === uids[0])?.partner_id || "").trim();
+  return { uid: uids[0], partnerId: partner || null };
+}
+
+/**
+ * Client MB3M de la société partagée.
+ * `billingCompanyId` : fiche du payeur ou du membre qui émet la facture.
+ */
+export async function readSharedMb3mParty(
+  admin: SupabaseClient,
+  companyId: string,
+  billingCompanyId?: string | null
+) {
   const realm = mb3mRealm();
+  const billingId = (billingCompanyId || "").trim();
+  const billing = billingId ? await partyUidForBillingCompany(admin, billingId, realm) : null;
+  if (billing?.uid) return billing;
   const byCompany = await admin
     .from("crm_mb3m_parties")
     .select("mb3m_uid, partner_id")
     .eq("company_id", companyId)
     .eq("realm", realm)
     .maybeSingle();
+  let companyUid = "";
+  let companyPartner: string | null = null;
   if (!byCompany.error) {
-    const uid = ((byCompany.data as { mb3m_uid?: string | null } | null)?.mb3m_uid || "").trim();
-    if (uid) {
-      const partner = ((byCompany.data as { partner_id?: string | null } | null)?.partner_id || "").trim();
-      return { uid, partnerId: partner || null };
-    }
+    companyUid = ((byCompany.data as { mb3m_uid?: string | null } | null)?.mb3m_uid || "").trim();
+    companyPartner = ((byCompany.data as { partner_id?: string | null } | null)?.partner_id || "").trim() || null;
   } else if (!missingSharedColumn(byCompany.error)) {
     throw new Mb3mError(byCompany.error.message || "Le lien MB3M de la société n’est pas lisible.", -1);
   }
   const links = await admin.from("crm_billing_companies").select("id").eq("shared_company_id", companyId);
   if (links.error) {
-    if (missingSharedColumn(links.error)) return null;
+    if (missingSharedColumn(links.error)) {
+      const picked = pickSharedMb3mUid({ billingUid: billing?.uid, companyUid, linkedUids: [] });
+      if (picked && "uid" in picked) return { uid: picked.uid, partnerId: companyPartner };
+      return null;
+    }
     throw new Mb3mError(links.error.message || "Les fiches société ne sont pas lisibles.", -1);
   }
   const ids = ((links.data || []) as { id: string }[]).map((row) => row.id).filter(Boolean);
-  if (!ids.length) return null;
-  const parties = await admin
-    .from("crm_mb3m_parties")
-    .select("mb3m_uid")
-    .in("billing_company_id", ids)
-    .eq("realm", realm);
-  if (parties.error) throw new Mb3mError(parties.error.message || "Le lien MB3M de la société n’est pas lisible.", -1);
-  const uids = [
-    ...new Set(
-      ((parties.data || []) as { mb3m_uid?: string | null }[])
-        .map((row) => (row.mb3m_uid || "").trim())
-        .filter(Boolean)
-    ),
-  ];
-  if (uids.length > 1) {
-    throw new Mb3mError("Plusieurs clients MB3M sont liés à cette société. La facture n’en choisit pas un.", -1);
+  let linkedUids: string[] = [];
+  if (ids.length) {
+    const parties = await admin
+      .from("crm_mb3m_parties")
+      .select("mb3m_uid")
+      .in("billing_company_id", ids)
+      .eq("realm", realm);
+    if (parties.error) throw new Mb3mError(parties.error.message || "Le lien MB3M de la société n’est pas lisible.", -1);
+    linkedUids = ((parties.data || []) as { mb3m_uid?: string | null }[]).map((row) => row.mb3m_uid || "");
   }
-  if (uids.length === 1) return { uid: uids[0], partnerId: null };
+  const picked = pickSharedMb3mUid({ billingUid: billing?.uid, companyUid, linkedUids });
+  if (picked && "ambiguous" in picked) throw new Mb3mError(MB3M_SHARED_AMBIGUOUS, -1);
+  if (picked && "uid" in picked) {
+    return { uid: picked.uid, partnerId: picked.uid === companyUid ? companyPartner : null };
+  }
   return null;
 }
 
@@ -434,7 +478,11 @@ export async function writeSharedMb3mParty(
   if (already?.id) {
     const current = (already.mb3m_uid || "").trim();
     if (current && input.uid && current !== input.uid) {
-      throw new Mb3mError("Plusieurs clients MB3M sont liés à cette société. La facture n’en choisit pas un.", -1);
+      if (input.billingCompanyId) {
+        const own = await partyUidForBillingCompany(admin, input.billingCompanyId, realm);
+        if (own?.uid) return;
+      }
+      throw new Mb3mError(MB3M_SHARED_AMBIGUOUS, -1);
     }
     const { error } = await admin.from("crm_mb3m_parties").update({ ...row, mb3m_uid: current || input.uid }).eq("id", already.id);
     if (error && missingSharedColumn(error)) {
@@ -446,7 +494,11 @@ export async function writeSharedMb3mParty(
   }
   const adopted = await adoptLinkedFiche(admin, input.sharedCompanyId, realm);
   if (adopted === "several") {
-    throw new Mb3mError("Plusieurs clients MB3M sont liés à cette société. La facture n’en choisit pas un.", -1);
+    if (!input.billingCompanyId) throw new Mb3mError(MB3M_SHARED_AMBIGUOUS, -1);
+    const own = await partyUidForBillingCompany(admin, input.billingCompanyId, realm);
+    if (own?.uid) return;
+    await writeMb3mParty(admin, input.customerId, input.billingCompanyId, input.uid, input.partnerId);
+    return;
   }
   if (adopted === "one") return;
   if (!input.billingCompanyId) {

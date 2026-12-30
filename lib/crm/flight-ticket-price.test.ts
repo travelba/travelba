@@ -61,6 +61,20 @@ test("un total de groupe reste au centime, même avec un nombre de billets", () 
   );
 });
 
+test("la fusion d’e-billets ne multiplie pas un prix déjà global", () => {
+  const before = { kind: "flight" as const, amount: 2506.3, details: {} };
+  assert.equal(itemSellingAmount(before), 2506.3);
+  const afterAutoCount = { kind: "flight" as const, amount: 2506.3, details: { ticket_count: 6 } };
+  assert.equal(itemSellingAmount(afterAutoCount), 15037.8);
+  const afterFix = {
+    kind: "flight" as const,
+    amount: 2506.3,
+    details: { amount_is_total: true },
+  };
+  assert.equal(itemSellingAmount(afterFix), 2506.3);
+  assert.equal(itemPriceLabel({ ...afterFix, start_at: null, end_at: null }, "EUR")?.includes("×"), false);
+});
+
 test("l’import n’avertit pas et ne bloque pas si le nombre de billets manque", () => {
   const extract = {
     document_status: "confirmed" as const,

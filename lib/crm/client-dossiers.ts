@@ -12,6 +12,7 @@ import {
   type ShareCompanion,
   type ShareTraveler,
 } from "./spouse-share";
+import { missingDbColumn } from "./optional-column";
 import { foldLetters } from "./text";
 
 /** Rôle d’un dossier sur la fiche : le sien, celui du conjoint, ou un séjour où il voyage. */
@@ -29,6 +30,7 @@ export type ClientDossierBooking = {
   id: string;
   customer_id: string;
   reference?: string | null;
+  trip_purpose?: string | null;
 };
 
 export type ClientDossierTraveler = {
@@ -74,6 +76,7 @@ type StoredBooking = {
   created_at: string | null;
   archived_at: string | null;
   status: string | null;
+  trip_purpose?: string | null;
 };
 
 type StoredCompanion = {
@@ -87,6 +90,8 @@ type StoredCompanion = {
 };
 
 const BOOKING_COLUMNS =
+  "id, customer_id, reference, title, destination, start_date, end_date, created_at, archived_at, status, trip_purpose";
+const BOOKING_COLUMNS_LEGACY =
   "id, customer_id, reference, title, destination, start_date, end_date, created_at, archived_at, status";
 const TRAVELER_COLUMNS = "booking_id, companion_id, is_account_holder, first_name, last_name, usage_name, birth_date";
 const COMPANION_COLUMNS = "id, customer_id, relationship, first_name, last_name, usage_name, birth_date";
@@ -231,10 +236,23 @@ export function classifyClientDossiers(input: {
     const travelers = byBooking.get(booking.id) || [];
     const twin = twins.has(booking.customer_id);
     if (twin && spouseBookingIsPrivate(reference)) continue;
-    if (
+    const purposeReady = booking.trip_purpose !== undefined;
+    const travels =
       clientListedAsTraveler(input.viewer, travelers, input.companions) ||
-      (twin && viewerTravelsOnTwinBooking(input.viewer, travelers, input.companions))
-    ) {
+      (twin && viewerTravelsOnTwinBooking(input.viewer, travelers, input.companions));
+    if (travels) {
+      if (twin && purposeReady) {
+        const share = spouseSharesBooking({
+          ownerId: booking.customer_id,
+          spouse: { id: input.viewer.id, ...personOf(input.viewer) },
+          travelers: travelers.map(asShareTraveler),
+          companions: input.companions,
+          reference,
+          tripPurpose: booking.trip_purpose,
+          purposeReady: true,
+        });
+        if (!share.shared) continue;
+      }
       seen.add(booking.id);
       rows.push({ id: booking.id, customerId: booking.customer_id, reference, lien: "voyageur" });
       continue;
@@ -246,6 +264,8 @@ export function classifyClientDossiers(input: {
       travelers: travelers.map(asShareTraveler),
       companions: input.companions,
       reference,
+      tripPurpose: booking.trip_purpose,
+      purposeReady,
     });
     if (!share.shared) continue;
     seen.add(booking.id);
@@ -338,7 +358,12 @@ export async function loadClientDossierLinks(
     twinMap = new Map(ids.map((id) => [id, [] as string[]]));
   }
   const ownerIds = [...new Set([...ids, ...[...twinMap.values()].flat()])];
-  const owned = await readIn<StoredBooking>(admin, "crm_bookings", BOOKING_COLUMNS, "customer_id", ownerIds);
+  let owned = await readIn<StoredBooking>(admin, "crm_bookings", BOOKING_COLUMNS, "customer_id", ownerIds);
+  let bookingColumns = BOOKING_COLUMNS;
+  if (owned.error && missingDbColumn(owned.error, "trip_purpose")) {
+    bookingColumns = BOOKING_COLUMNS_LEGACY;
+    owned = await readIn<StoredBooking>(admin, "crm_bookings", bookingColumns, "customer_id", ownerIds);
+  }
   if (owned.error) {
     logRead(owned.error);
     return null;
@@ -368,7 +393,7 @@ export async function loadClientDossierLinks(
         .filter((id) => id && !known.has(id))
     ),
   ];
-  const extra = await readIn<StoredBooking>(admin, "crm_bookings", BOOKING_COLUMNS, "id", extraIds);
+  const extra = await readIn<StoredBooking>(admin, "crm_bookings", bookingColumns, "id", extraIds);
   if (extra.error) logRead(extra.error);
   const bookings = [...owned.rows, ...(extra.error ? [] : extra.rows)];
   const bookingIds = bookings.map((row) => row.id);

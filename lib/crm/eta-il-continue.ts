@@ -77,7 +77,7 @@ export async function continueEtaIlRequest(bookingId: string, onlyTravelerIds?: 
     const draft = buildEtaIlDraft({
       items: (items || []) as CrmBookingItem[],
       travelers: (travelers || []) as CrmBookingTraveler[],
-      documents: (documents || []) as CrmTravelDocument[],
+      documents: ((documents || []) as CrmTravelDocument[]).filter((doc) => !doc.archived_at),
       holder: customer as Pick<CrmCustomer, "first_name" | "last_name" | "usage_name"> | null,
       startDate: b.start_date,
       endDate: b.end_date,

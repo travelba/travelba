@@ -253,12 +253,12 @@ test("vingt-cinq questions du carnet, passées et à venir", () => {
     { message: "Où en est la formalité du séjour TB-2026-1022 ?", expect: /en cours/, handoff: null },
     { message: "Je souhaite un surclassement", expect: /Je transmets à l’agence/, handoff: "change" },
     { message: "Pouvez-vous réserver un restaurant jeudi ?", expect: /restaurant/, absent: /Nobu|Mamounia/, handoff: "question" },
-    { message: "C’est inacceptable, quel est le prix ?", expect: /Je transmets à Benjamin/, absent: /9999/, handoff: "complaint" },
+    { message: "C’est inacceptable, quel est le prix ?", expect: /Je transmets à l’équipe Travel BA/, absent: /9999/, handoff: "complaint" },
     { message: "Parlez-moi de mon séjour", expect: /n’ai pas de séjour publié/, handoff: null },
     { message: "What time is my flight on Thursday?", expect: /22 October/, absent: /\bCDG\b|09:15|11:00/, handoff: "question" },
     { message: "À quelle heure suis-je parti le 8 octobre ?", expect: /AF1876/, absent: /Charles|\bCDG\b/, handoff: null },
     { message: "Annulez mon vol de jeudi", expect: /Je transmets à l’agence/, handoff: "cancel" },
-    { message: "J’ai fait un virement, merci de le rapprocher", expect: /Je transmets à Benjamin/, handoff: "payment" },
+    { message: "J’ai fait un virement, merci de le rapprocher", expect: /Je transmets à l’équipe Travel BA/, handoff: "payment" },
     { message: "Quel est mon encours ?", expect: /840/, handoff: null },
     { message: "Bonjour", expect: /Bonjour Camille/, handoff: null },
     { message: "Combien coûte le séjour TB-2026-1022 ?", expect: /n’ai pas ce prix/, absent: /9999/, handoff: null },
@@ -322,7 +322,8 @@ test("vingt-cinq questions du carnet, passées et à venir", () => {
   }
   assert.match(UNKNOWN_NUMBER_REPLY, /conseiller/);
   assert.equal(signatures(UNKNOWN_NUMBER_REPLY), 1);
-  assert.equal(replyMentionsForbiddenPlace("départ de Paris Charles de Gaulle", file), true);
+  assert.equal(replyMentionsForbiddenPlace("départ de CDG", file), true);
+  assert.equal(replyMentionsForbiddenPlace("départ de Paris Charles de Gaulle", file), false);
   assert.equal(replyMentionsForbiddenPlace("Paris → Marrakech", file), false);
   assert.equal(replyMentionsForbiddenPlace("à Marrakech", file), false);
   assert.equal(
@@ -332,7 +333,7 @@ test("vingt-cinq questions du carnet, passées et à venir", () => {
 });
 
 test("la skill est versionnée et un fil déjà ouvert ne resalue pas", () => {
-  assert.equal(conciergeSkillVersion(), "1");
+  assert.equal(conciergeSkillVersion(), "2");
   const history = [{ direction: "outbound" as const, body: "Bonjour Camille,\n\nLe Concierge", at: NOW.toISOString() }];
   const turn = planConciergeTurn("Quel est mon hôtel jeudi ?", dossier(), NOW, history);
   assert.equal(/^(Bonjour|Hello)\b/.test(turn.text), false);

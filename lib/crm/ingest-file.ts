@@ -89,7 +89,7 @@ Une correspondance (arrivée et départ en avion en moins de 24 h, sans hôtel n
 
 const PROMPT_FLIGHT = `Vol :
 - Aller et retour = DEUX items si les deux sont imprimés (même PDF). Correspondance = DEUX items. Pas de retour fantôme.
-- Plusieurs e-tickets passagers pour le MÊME vol (même n°, même jour) = UN item. Les noms vont dans travelers. details.ticket_count = nombre de vrais numéros de billet (13 chiffres). « AF/ZLFJIN » (code compagnie / PNR) n’est pas un passager. Un prénom ou un nom égal au PNR, ou un nom qui est un code compagnie, n’est pas un voyageur. L’agent saisit le prix du billet pour l’aller-retour (aller simple : le prix de ce vol).
+- Plusieurs e-tickets passagers pour le MÊME vol (même n°, même jour, même PNR) = UN item. Deux PNR différents restent deux items, passagers séparés. Les noms vont dans travelers. Ne pas remplir details.ticket_count : le prix extrait est le total du groupe. « AF/ZLFJIN » (code compagnie / PNR) n’est pas un passager. Un prénom ou un nom égal au PNR, ou un nom qui est un code compagnie, n’est pas un voyageur. L’agent saisit le prix du billet pour l’aller-retour (aller simple : le prix de ce vol).
 - confirmation_ref = PNR GDS 6 lettres. details.pnr = réf. compagnie. Jamais l’IATA 8 chiffres agence (20287864, 20255270, 96020293, 20289905).
 - details.airline = transporteur opérant. details.airline_iata = code IATA 2 lettres s’il est imprimé (AF, CM). Sinon null. supplier = émetteur du billet (Hahn Air ≠ Air Panama ; Copa opérant = Copa).
 - details.from / to = IATA. Souvent absent du PDF : Gelabert/Albrook=PAC, Isla Colón=BOC, Enrique Malek=DAV, Tocumen=PTY, Charles-de-Gaulle=CDG, Orly=ORY, Tel Aviv=TLV, Genève=GVA, Heathrow=LHR, Marseille Provence=MRS, Seychelles=SEZ, Dubaï=DXB (Al Maktoum=DWC). Une ville à plusieurs aéroports (Paris, Londres) reste vide, sauf si le nom d’aéroport est imprimé. Dans un même dossier, l’arrivée d’un segment est le départ du suivant. needs_review pour les codes IATA seulement s’ils restent inconnus. Le titre du vol est « ville → ville ».
@@ -99,7 +99,9 @@ const PROMPT_FLIGHT = `Vol :
 - Carte fidélité : ne pas extraire.
 - « Scan for check-in. Not to be used as boarding pass » n’est PAS un hôtel.
 - Vol de nuit : start_at = décollage ; noter J+1 dans details.notes si l’arrivée est le lendemain.
-- Bagages inclus seulement s’ils sont imprimés. details.baggage = la phrase. passengers[].baggage = la franchise de ce passager (soute, cabine, sous le siège, poids, dimensions). Un bagage seulement proposé à l’achat n’est pas inclus. Rien d’imprimé = null.`;
+- Bagages inclus seulement s’ils sont imprimés. details.baggage = la phrase. passengers[].baggage = la franchise de ce passager (soute, cabine, sous le siège, poids, dimensions). Un bagage seulement proposé à l’achat n’est pas inclus. Rien d’imprimé = null.
+- « bagage à main », « hand baggage », « hand luggage » sans dimensions cabine (55×40×25 / 56×45×25) ni « cabine » / « compartiment supérieur » / « carry-on » / « trolley » n’est PAS un bagage cabine. 40×30×20 = sac sous le siège. En cas de doute, baggage = null. Ne jamais réécrire « bagage à main » en « bagage cabine ».
+- Une formule « Chère Madame X », un tarif (Saver, Flex, Basic, Economy…) n’est pas un passager.`;
 
 const PROMPT_HOTEL = `Hôtel :
 - UN item même s’il y a deux chambres / deux réf. : details.rooms = [{room, guests, confirmation_ref}, …]. Une ligne par chambre distincte, sans répéter le même libellé.
@@ -140,7 +142,7 @@ const PROMPT_TRANSAVIA = `Confirmation Transavia :
 - Passagers (MR / MRS / CHD) → travelers, une fois chacun, casse normale. Ne pas les remplacer par « Adulte N ».
 - Heure de départ et heure d’arrivée seulement. « Début de l’enregistrement » n’est pas l’horaire du vol.
 - Paris (Orly) = ORY. Tel Aviv = TLV. title / destination = ville d’arrivée, pas Paris.
-- Tarif Basic : bagage à main si la phrase est imprimée. Le bagage en soute payant n’est pas inclus.
+- Tarif Basic : « bagage à main » 40 × 30 × 20 cm = sac sous le siège, jamais un bagage cabine. Sans dimensions ni mention cabine, baggage = null. Le bagage en soute payant n’est pas inclus. Smart / Max : cabine seulement si 55 × 40 × 25 (ou équivalent) est imprimé.
 - « Total des services additionnels » n’est pas le prix des billets : document_amount null si le tarif des vols n’est pas imprimé.`;
 
 const PROMPT_MAEVA = `Confirmation maeva.com / Pierre & Vacances :

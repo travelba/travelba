@@ -27,6 +27,7 @@ export type FundingPocket = {
   balance: number;
   due: number;
   debits: number;
+  credits: number;
   creditCount: number;
   remainingPct: number | null;
 };
@@ -133,6 +134,7 @@ function pocketOf(
     balance,
     due: roundMoney(Math.max(0, -balance)),
     debits,
+    credits: roundMoney(credits),
     creditCount: scoped.filter((row) => row.direction === "credit").length,
     remainingPct: settledPct == null ? null : Math.max(0, 100 - settledPct),
   };

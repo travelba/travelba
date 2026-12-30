@@ -94,10 +94,15 @@ test("le relevé reprend l’encours signé et les mouvements visibles", () => {
   assert.equal(model.summaries[1]?.value, "500,00 EUR");
   assert.equal(model.summaries[2]?.value, "200,00 EUR");
   assert.equal(model.emptyNote, null);
-  const rows = model.sections.flatMap((section) => section.rows);
+  const stays = model.sections.flatMap((section) => section.stays);
+  const rows = [
+    ...model.sections.flatMap((section) => section.rows),
+    ...stays.flatMap((stay) => stay.rows),
+  ];
+  assert.equal(stays.some((stay) => stay.title.includes("TB-2026-0038")), true);
   assert.equal(rows.some((row) => row.title === "Séjour" && row.debit.includes("500,00")), true);
   assert.equal(rows.some((row) => row.title === "Virement" && row.credit.includes("200,00")), true);
-  assert.match(rows.map((row) => row.meta).join(" "), /TB-2026-0038/);
+  assert.equal(model.sections.some((section) => section.rows.some((row) => row.title === "Virement")), true);
 });
 
 test("le relevé imprime les voyageurs du débit", async () => {
@@ -145,7 +150,7 @@ test("le relevé imprime les voyageurs du débit", async () => {
     holderLines: [],
     issuedAt: ISSUED,
   });
-  const row = model.sections.flatMap((section) => section.rows)[0];
+  const row = model.sections.flatMap((section) => [...section.rows, ...section.stays.flatMap((stay) => stay.rows)])[0];
   assert.equal(ledgerTravelerLabel(view.movements[0]?.travelerNames, 0), "Voyageur : Sid Ahmed Badsi");
   assert.match(row?.meta || "", /Voyageur : Sid Ahmed Badsi/);
   assert.match(row?.meta || "", /TB-2026-0145/);

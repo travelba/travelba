@@ -11,6 +11,7 @@ import {
   type FlightSearchFn,
 } from "./concierge-flight-search";
 import {
+  asksDirectFlights,
   asksOtherFlights,
   chosenTripText,
   fallbackFlightText,
@@ -18,10 +19,23 @@ import {
   matchFlightChoice,
   outboundOfferText,
   preferFromMessage,
+  laterDepartMin,
+  momentFromClientMessage,
   returnOfferText,
   unpackFlightWishes,
   type FlightPickState,
 } from "./concierge-flight-pick";
+import { flightChoiceInteractive } from "./concierge-whatsapp-interactive";
+import {
+  chosenHotelText,
+  fallbackHotelText,
+  hotelOfferText,
+  searchConciergeHotels,
+  type HotelStayOption,
+  type HotelStaySearchFn,
+} from "./concierge-hotel-search";
+import type { HotelRoomOccupancy } from "./hotel-search";
+import { asksFlightReoffer, inferFlightAsk } from "./concierge-flight-context";
 
 export type HeldStay = {
   id: string;
@@ -260,12 +274,20 @@ export function extractRoute(message: string): TravelRoute {
   const loose = folded.matchAll(/(?:^|[^a-z])(?:a|vers)\s+([a-z][a-z' -]{2,40})/g);
   for (const hit of loose) pushPlace(marked, cleanPlace(hit[1] || ""));
 
-  const pair = text.match(/\b([A-ZÀ-Ÿ][A-Za-zÀ-ÿ'’-]{2,})\s+([A-ZÀ-Ÿ][A-Za-zÀ-ÿ'’-]{2,})\b/);
+  const dashed = text.replace(/[–—−]/g, "-");
+  const iataPair = dashed.match(/\b([A-Za-z]{3})\s*[-/]\s*([A-Za-z]{3})\b/);
+  const pair =
+    dashed.match(/\b([A-Za-zÀ-ÿ][A-Za-zÀ-ÿ'’-]{2,})\s*[-/]\s*([A-Za-zÀ-ÿ][A-Za-zÀ-ÿ'’-]{2,})\b/) ||
+    dashed.match(/\b([A-ZÀ-Ÿ][A-Za-zÀ-ÿ'’-]{2,})\s+([A-ZÀ-Ÿ][A-Za-zÀ-ÿ'’-]{2,})\b/);
   const pairOrigin = pair ? cleanPlace(pair[1] || "") : null;
   const pairDest = pair ? cleanPlace(pair[2] || "") : null;
 
   const places: string[] = [];
   for (const city of marked) pushPlace(places, city);
+  if (iataPair) {
+    pushPlace(places, iataPair[1].toUpperCase());
+    pushPlace(places, iataPair[2].toUpperCase());
+  }
   pushPlace(places, pairOrigin);
   pushPlace(places, pairDest);
   if (!places.length && text.split(/\s+/).length <= 3 && !/[?]/.test(text)) {
@@ -275,11 +297,12 @@ export function extractRoute(message: string): TravelRoute {
     }
   }
 
-  const destination = marked[0] || pairDest || places[places.length - 1] || null;
+  const destination = (iataPair ? iataPair[2].toUpperCase() : null) || marked[0] || pairDest || places[places.length - 1] || null;
   const origin =
-    pairOrigin && destination && fold(pairOrigin) !== fold(destination)
+    (iataPair ? iataPair[1].toUpperCase() : null) ||
+    (pairOrigin && destination && fold(pairOrigin) !== fold(destination)
       ? pairOrigin
-      : places.find((city) => destination && fold(city) !== fold(destination)) || null;
+      : places.find((city) => destination && fold(city) !== fold(destination)) || null);
   return { origin, destination, places };
 }
 
@@ -292,7 +315,12 @@ export function parseNaturalDates(message: string, now = new Date()): TravelDate
   const text = fold(message);
   const today = civilDate(now, "Europe/Paris");
 
-  if (/\b(depart|aller)\b/.test(text) && /\bdemain\b/.test(text) && /\b(retour|apres-demain|apres demain)\b/.test(text)) {
+  if (
+    /\b(depart|aller)\b/.test(text) &&
+    /\bdemain\b/.test(text) &&
+    /\b(retour|apres-demain|apres demain)\b/.test(text) &&
+    !/\bretour(?:\s+le)?\s+\d{1,2}\b/.test(text)
+  ) {
     return { start: addIsoDays(today, 1), end: addIsoDays(today, 2), monthOnly: false };
   }
   if (/\bdemain\b/.test(text) && /\b(apres-demain|apres demain)\b/.test(text)) {
@@ -301,7 +329,7 @@ export function parseNaturalDates(message: string, now = new Date()): TravelDate
 
   const range = text.match(
     new RegExp(
-      `\\b(?:du\\s+)?(\\d{1,2})(?:er)?\\s+(?:au\\s+)?(\\d{1,2})(?:er)?\\s+(${MONTH_ALT})(?:\\s+(\\d{4}))?`
+      `\\b(?:du\\s+)?(?:(?:${WEEKDAY_ALT})\\s+)?(\\d{1,2})(?:er)?\\s+au\\s+(?:(?:${WEEKDAY_ALT})\\s+)?(\\d{1,2})(?:er)?\\s+(${MONTH_ALT})(?:\\s+(\\d{4}))?`
     )
   );
   if (range) {
@@ -321,6 +349,14 @@ export function parseNaturalDates(message: string, now = new Date()): TravelDate
     new RegExp(`\\bretour(?:\\s+le)?\\s+(?:(${WEEKDAY_ALT})\\s+)?(\\d{1,2})(?:er)?(?:\\s+(${MONTH_ALT}))?(?:\\s+(\\d{4}))?`)
   );
   const weekdayReturn = text.match(new RegExp(`\\bretour\\s+(?:le\\s+)?(${WEEKDAY_ALT})\\b`));
+
+  if (/\bdemain\b/.test(text) && numberedReturn?.[3]) {
+    const month = MONTHS[numberedReturn[3]];
+    const year = upcomingYear(month, Number(numberedReturn[2]), now, numberedReturn[4]);
+    const end = iso(year, month, Number(numberedReturn[2]));
+    const start = addIsoDays(today, 1);
+    if (end && end >= start) return { start, end, monthOnly: false };
+  }
 
   if (outbound) {
     const month = MONTHS[outbound[3]];
@@ -348,8 +384,26 @@ export function parseNaturalDates(message: string, now = new Date()): TravelDate
       const month = MONTHS[monthName];
       const year = upcomingYear(month, Number(numberedReturn[2]), now, numberedReturn[4]);
       const end = iso(year, month, Number(numberedReturn[2]));
-      if (end) return { start: null, end, monthOnly: false };
+      if (end) {
+        const start = /\bdemain\b/.test(text) ? addIsoDays(today, 1) : null;
+        return { start, end, monthOnly: false };
+      }
     }
+  }
+
+  const travelWhen = /\b(vol|vols|avion|hotel|hôtel|depart|retour|rentrer|horaires?|nuit|nuits|sejour|séjour)\b/.test(text);
+  if (travelWhen && /\bapres[- ]demain\b/.test(text) && !/\bdemain\b/.test(text.replace(/apres[- ]demain/g, ""))) {
+    return { start: addIsoDays(today, 2), end: null, monthOnly: false };
+  }
+  if (travelWhen && /\bdemain\b/.test(text)) {
+    return { start: addIsoDays(today, 1), end: null, monthOnly: false };
+  }
+  const weekdayOnly = travelWhen ? text.match(new RegExp(`\\b(?:(?:ce|le)\\s+)?(${WEEKDAY_ALT})\\b`)) : null;
+  if (weekdayOnly && !/\b\d{1,2}\b/.test(text)) {
+    const want = WEEKDAYS[weekdayOnly[1]];
+    const todayDay = weekdayIndex(today);
+    const delta = (want - todayDay + 7) % 7;
+    return { start: addIsoDays(today, delta === 0 ? 7 : delta), end: null, monthOnly: false };
   }
 
   const monthOnly = text.match(new RegExp(`\\b(?:en|pour|courant)\\s+(${MONTH_ALT})(?:\\s+(\\d{4}))?\\b`));
@@ -453,11 +507,44 @@ function asksNewBookingVerb(message: string) {
   );
 }
 
-function asksExistingFlightFact(message: string) {
+export function asksFlightShopping(message: string) {
   const text = fold(message);
+  if (/\b(mon vol|prochain vol|votre vol|vol de retour)\b/.test(text) && !/\b(quels|quelles|options?|directs?|autres? horaires)\b/.test(text)) {
+    return false;
+  }
+  const flightish = /\b(vol|vols|avion|horaires?)\b/.test(text);
+  if (!flightish) return false;
+  if (/\b(quels?|quelles?|directs?|options?|disponib|rentrer|horaires?)\b/.test(text)) return true;
+  if (/\b(j'ai besoin|il me faut|il nous faut|voudrais|aller et retour|aller-retour)\b/.test(text)) return true;
+  if (extractRoute(message).origin && extractRoute(message).destination) return true;
+  return false;
+}
+
+export function asksHotelShopping(message: string) {
+  const text = fold(message);
+  if (/\b(mon hotel|mon hôtel|quel est mon hotel|quel est mon hôtel)\b/.test(text)) return false;
+  if (
+    /\b(quelle|quel)\s+(est\s+)?(la\s+|ma\s+)?chambre\b/.test(text) ||
+    /\bc'?est quelle chambre\b/.test(text) ||
+    (/\b(check[- ]?in|check[- ]?out)\b/.test(text) && /\b(heure|quand|quelle)\b/.test(text) && !/\b(late|early)\b/.test(text)) ||
+    (/\breservation\b/.test(text) && /\b(quelle|chambre|check)\b/.test(text) && !/\b(tarif|prix|disponib|photo)\b/.test(text))
+  ) {
+    return false;
+  }
+  if (/\b(prend[s]?[- ]moi|je prends|je choisis|celle[- ]ci)\b/.test(text) && /\b(chambre|suite|classique)\b/.test(text)) {
+    return false;
+  }
+  const hotelish = /\b(hotel|hôtel|hotels|hôtels|chambre|palace|bristol|ritz)\b/.test(text);
+  const priced = /\b(tarif|tarifs|prix|disponib|combien|nuit|nuits|proposition|sejour|séjour)\b/.test(text);
+  return hotelish && (priced || Boolean(parseNaturalDates(message)));
+}
+
+export function asksExistingFlightFact(message: string) {
+  const text = fold(message);
+  if (asksFlightShopping(message) || asksHotelShopping(message)) return false;
   if (asksNewBookingVerb(message) || asksReservationLookup(message)) return false;
   if (/\b(quel|quelle|quels|quelles|quand|heure|comment)\b/.test(text)) return true;
-  return /\b(prochain vol|mon vol|vol retour|l'escale|escale|check-?out|enregistrement|carte d'embarquement|terminal|lit bebe|lit bébé)\b/.test(
+  return /\b(prochain vol|mon vol|vol retour|l'escale|escale|check-?out|enregistrement|carte d'embarquement|terminal|lit bebe|lit bébé|plan de cabine|cabine|siege|siège|bagage|salon|lounge|distance|meteo|météo|boeing|airbus)\b/.test(
     text
   );
 }
@@ -481,6 +568,7 @@ export function asksNewTravelService(message: string) {
       text
     );
   if (service && want) return true;
+  if (asksFlightShopping(message) || asksFlightReoffer(message) || asksHotelShopping(message)) return true;
   if (asksReservationLookup(message)) return true;
   if (/\bnouveau (sejour|voyage)\b|\bnew trip\b|\bdevis\b/.test(text)) return true;
   if (extractPlaces(message).length && /\b(pars|partir|vol|hotel|train|voiture)\b/.test(text)) return true;
@@ -622,8 +710,9 @@ async function shopFlights(input: {
     Boolean(stored) && (stored!.outboundDate !== input.start || (stored!.returnDate || null) !== (roundTrip ? input.end : null));
   const routeChanged =
     Boolean(stored) && (fold(stored!.origin) !== fold(input.origin) || fold(stored!.destination) !== fold(input.destination));
+  const reoffer = asksFlightReoffer(input.message);
   let pick: FlightPickState =
-    stored && !datesChanged && !routeChanged
+    stored && !datesChanged && !routeChanged && !reoffer
       ? { ...stored }
       : {
           step: "outbound",
@@ -655,7 +744,18 @@ async function shopFlights(input: {
       flightPick: next,
       stage: next.step === "done" || next.fallback ? "ready" : "ready",
     };
-    return { turn: signedTurn(avoidRepeat(text, input.previous, text), input.bookingId, "quote"), brief, proposal };
+    const spoken = avoidRepeat(text, input.previous, text);
+    const turn = signedTurn(spoken, input.bookingId, "quote");
+    const choosing = next.step === "outbound" ? next.outbound : next.step === "return" ? next.inbound : [];
+    if (choosing.length) {
+      turn.interactive = flightChoiceInteractive({
+        body: turn.text,
+        flights: choosing,
+        leg: next.step === "return" ? "retour" : "aller",
+        lang,
+      });
+    }
+    return { turn, brief, proposal };
   };
 
   const fallback = () => {
@@ -744,6 +844,7 @@ async function shopFlights(input: {
         date: input.end || input.start,
         adults: passengers,
         cabin,
+        directOnly: asksDirectFlights(input.message),
       });
       if (!found.ok || !found.flights.length) return fallback();
       pick = { ...pick, inbound: found.flights, step: "return" };
@@ -768,6 +869,7 @@ async function shopFlights(input: {
           date: input.start,
           flights: pick.outbound,
           lang,
+          returnDate: input.end,
         }),
         null,
         pick
@@ -830,6 +932,8 @@ async function shopFlights(input: {
   }
 
   const prefer = preferFromMessage(input.message) || (asksOtherFlights(input.message) ? "evening" : null);
+  const departMin = laterDepartMin(input.message, pick.step === "return" ? pick.inbound : pick.outbound);
+  const moment = momentFromClientMessage(input.message);
   if (pick.step === "return" && pick.chosenOutbound) {
     const found = await search({
       origin: input.destination,
@@ -837,8 +941,11 @@ async function shopFlights(input: {
       date: input.end || input.start,
       adults: passengers,
       cabin,
-      prefer,
+      prefer: departMin ? null : prefer,
+      departMin,
+      moment: departMin ? null : moment,
       excludeIds: asksOtherFlights(input.message) ? pick.inbound.map((row) => row.id) : [],
+      directOnly: asksDirectFlights(input.message),
     });
     if (!found.ok || !found.flights.length) return fallback();
     pick = { ...pick, inbound: found.flights, step: "return" };
@@ -863,8 +970,11 @@ async function shopFlights(input: {
     date: input.start,
     adults: passengers,
     cabin,
-    prefer,
+    prefer: departMin ? null : prefer,
+    departMin,
+    moment: departMin ? null : moment,
     excludeIds: asksOtherFlights(input.message) ? pick.outbound.map((row) => row.id) : [],
+    directOnly: asksDirectFlights(input.message),
   });
   if (!found.ok || !found.flights.length) return fallback();
   pick = {
@@ -883,10 +993,209 @@ async function shopFlights(input: {
       date: input.start,
       flights: found.flights,
       lang,
+      returnDate: input.end,
     }),
     null,
     pick
   );
+}
+
+function hotelRooms(message: string): { rooms: HotelRoomOccupancy[]; needAges: boolean } {
+  const text = fold(message);
+  const adultsHit = text.match(/(\d{1,2})\s*adultes?/);
+  const childrenHit = text.match(/(\d{1,2})\s*enfants?/);
+  const roomsHit = text.match(/(\d{1,2})\s*chambres?/);
+  const adults = Math.max(1, Math.min(6, adultsHit ? Number(adultsHit[1]) : 2));
+  const childrenCount = Math.max(0, Math.min(4, childrenHit ? Number(childrenHit[1]) : 0));
+  const roomCount = Math.max(1, Math.min(4, roomsHit ? Number(roomsHit[1]) : 1));
+  const ages = [...text.matchAll(/\b(\d{1,2})\s*ans\b/g)].map((hit) => Number(hit[1])).filter((age) => age >= 0 && age <= 17);
+  if (childrenCount > 0 && ages.length < childrenCount) return { rooms: [], needAges: true };
+  const children = ages.slice(0, childrenCount).map((age) => ({ age }));
+  const rooms: HotelRoomOccupancy[] = Array.from({ length: roomCount }, (_, index) => ({
+    adults: index === 0 ? adults : adults,
+    children: index === 0 ? children : [],
+  }));
+  if (children.length && roomCount > 1) return { rooms: [{ adults, children }], needAges: false };
+  return { rooms, needAges: false };
+}
+
+function hotelSearchLabel(message: string, destination: string) {
+  const named = message.match(/\b(?:h[ôo]tel|palace)\s+((?:Le |La |Les )?[A-Za-zÀ-ÿ][A-Za-zÀ-ÿ'’ -]{1,40}?)(?=\s+(?:à|a|du|de|pour|,)|$)/i);
+  const hotel = (named?.[1] || "").replace(/\s+/g, " ").trim();
+  if (hotel && fold(hotel) !== fold(destination) && !/^(paris|miami|nice|londres|rome)$/i.test(hotel)) {
+    return `${hotel} ${destination}`.trim();
+  }
+  return destination;
+}
+
+function hotelCommercialProposal(input: {
+  destination: string;
+  start: string;
+  end: string;
+  hotel: HotelStayOption | null;
+  bookingId: string | null;
+  fallback: boolean;
+}): ProposalDraft {
+  return {
+    kind: "commercial",
+    draftBody: [
+      "Demande hôtel",
+      input.destination,
+      `${input.start} → ${input.end}`,
+      input.hotel ? `${input.hotel.hotelName} · ${input.hotel.total} ${input.hotel.currency}` : "Disponibilité à confirmer",
+      input.fallback ? "Recherche indisponible. Critères transmis." : "",
+      "Aucun paiement. Aucune réservation sans validation agence.",
+    ]
+      .filter(Boolean)
+      .join(" · "),
+    amounts: {
+      currency: input.hotel?.currency || "EUR",
+      net: null,
+      sell: input.hotel?.total ?? null,
+      lines: [],
+    },
+    simulated: false,
+    payload: {
+      kind: "hotel",
+      destination: input.destination,
+      startDate: input.start,
+      endDate: input.end,
+      hotel: input.hotel,
+      bookingId: input.bookingId,
+      fallback: input.fallback,
+      paiement: false,
+      reservation: false,
+      emission: false,
+    },
+  };
+}
+
+async function shopHotels(input: {
+  brief: TripBrief;
+  message: string;
+  destination: string;
+  start: string;
+  end: string;
+  bookingId: string | null;
+  lang: ReplyLang;
+  previous: string;
+  searchHotels?: HotelStaySearchFn;
+  hotelEnv?: Record<string, string | undefined>;
+}): Promise<{ turn: ConciergeTurn; brief: TripBrief; proposal: ProposalDraft | null }> {
+  const lang = input.lang === "en" ? "en" : "fr";
+  const stored = input.brief.hotelPick || [];
+  const choosing = stored.length > 0 && !asksHotelShopping(input.message);
+  if (choosing) {
+    const numbered = fold(input.message).match(/\b(?:la |l'|option |le |numero |n°\s*)?([1-4])\b/);
+    const choice = numbered ? stored[Number(numbered[1]) - 1] : stored.find((row) => fold(input.message).includes(fold(row.hotelName)));
+    if (choice) {
+      const brief: TripBrief = {
+        ...input.brief,
+        destination: input.destination,
+        start: input.start,
+        end: input.end,
+        hotelPick: stored,
+        hotelChosen: choice,
+        stage: "ready",
+      };
+      return {
+        turn: signedTurn(chosenHotelText({ hotel: choice, lang }), input.bookingId, "quote"),
+        brief,
+        proposal: hotelCommercialProposal({
+          destination: input.destination,
+          start: input.start,
+          end: input.end,
+          hotel: choice,
+          bookingId: input.bookingId,
+          fallback: false,
+        }),
+      };
+    }
+  }
+  const partySource = `${input.message}\n${input.brief.wishes || ""}`;
+  const party = hotelRooms(partySource);
+  const defaultOccupancy = !/(\d{1,2})\s*(adultes?|personnes|voyageurs|chambres?)/.test(partySource.toLowerCase());
+  if (party.needAges) {
+    const text = lang === "en" ? "Please tell me the age of each child." : "Indiquez l’âge de chaque enfant.";
+    return { turn: signedTurn(text, null, "quote"), brief: { ...input.brief, stage: "dates" }, proposal: null };
+  }
+  const found = await searchConciergeHotels(
+    {
+      destination: hotelSearchLabel(input.message, input.destination),
+      city: input.destination,
+      checkIn: input.start,
+      checkOut: input.end,
+      rooms: party.rooms,
+    },
+    { search: input.searchHotels, env: input.hotelEnv }
+  );
+  if (!found.ok || !found.hotels.length) {
+    const brief: TripBrief = {
+      ...input.brief,
+      destination: input.destination,
+      start: input.start,
+      end: input.end,
+      hotelPick: [],
+      hotelChosen: null,
+      stage: "ready",
+    };
+    return {
+      turn: signedTurn(
+        fallbackHotelText({ destination: input.destination, checkIn: input.start, checkOut: input.end, lang }),
+        input.bookingId,
+        "quote"
+      ),
+      brief,
+      proposal: hotelCommercialProposal({
+        destination: input.destination,
+        start: input.start,
+        end: input.end,
+        hotel: null,
+        bookingId: input.bookingId,
+        fallback: true,
+      }),
+    };
+  }
+  const brief: TripBrief = {
+    ...input.brief,
+    destination: input.destination,
+    start: input.start,
+    end: input.end,
+    hotelPick: found.hotels,
+    hotelChosen: null,
+    stage: "ready",
+  };
+  return {
+    turn: signedTurn(
+      avoidRepeat(
+        hotelOfferText({
+          destination: input.destination,
+          checkIn: input.start,
+          checkOut: input.end,
+          hotels: found.hotels,
+          lang,
+          rooms: party.rooms.length || 1,
+          adults: party.rooms[0]?.adults || 2,
+          defaultOccupancy,
+        }),
+        input.previous,
+        hotelOfferText({
+          destination: input.destination,
+          checkIn: input.start,
+          checkOut: input.end,
+          hotels: found.hotels,
+          lang,
+          rooms: party.rooms.length || 1,
+          adults: party.rooms[0]?.adults || 2,
+          defaultOccupancy,
+        })
+      ),
+      input.bookingId,
+      "quote"
+    ),
+    brief,
+    proposal: null,
+  };
 }
 
 export async function planTravelAsk(input: {
@@ -899,6 +1208,8 @@ export async function planTravelAsk(input: {
   now?: Date;
   searchFlights?: FlightSearchFn;
   flightEnv?: Record<string, string | undefined>;
+  searchHotels?: HotelStaySearchFn;
+  hotelEnv?: Record<string, string | undefined>;
 }): Promise<{ turn: ConciergeTurn; brief: TripBrief; proposal: ProposalDraft | null } | null> {
   const history = input.history || [];
   const now = input.now || new Date();
@@ -908,21 +1219,27 @@ export async function planTravelAsk(input: {
         ...input.brief,
         origin: input.brief.origin || unpacked.origin,
         flightPick: input.brief.flightPick || unpacked.flightPick,
-        wishes: unpacked.flightPick ? unpacked.wishes : input.brief.wishes,
+        hotelPick: input.brief.hotelPick || unpacked.hotelPick,
+        hotelChosen: input.brief.hotelChosen || unpacked.hotelChosen,
+        hotelBook: input.brief.hotelBook || unpacked.hotelBook,
+        wishes: unpacked.flightPick || unpacked.hotelPick ? unpacked.wishes : input.brief.wishes,
       }
     : null;
   const picking = Boolean(briefIn?.flightPick && briefIn.flightPick.step !== "done");
+  const hotelPicking = Boolean(briefIn?.hotelPick?.length && !briefIn.hotelChosen);
   const briefOpen = Boolean(briefIn && briefIn.stage !== "ready");
   const relevant =
     picking ||
+    hotelPicking ||
     asksNewTravelService(input.message) ||
     asksReservationLookup(input.message) ||
-    ((briefOpen || Boolean(briefIn)) &&
+    (briefOpen &&
       !asksExistingFlightFact(input.message) &&
       (Boolean(parseNaturalDates(input.message, now)) ||
         asksReservationLookup(input.message) ||
         extractPlaces(input.message).length > 0 ||
         asksOtherFlights(input.message) ||
+        asksFlightReoffer(input.message) ||
         /\b(depart|retour|dates?|reservation|vol|hotel|train|voiture)\b/.test(fold(input.message))));
   if (!relevant) return null;
   if (asksExistingFlightFact(input.message)) return null;
@@ -949,12 +1266,18 @@ export async function planTravelAsk(input: {
       ? storedDest
       : null;
   const pickingNow = Boolean(brief.flightPick && brief.flightPick.step !== "done");
+  const inferred = inferFlightAsk({
+    message: input.message,
+    history,
+    dossier: input.dossier,
+    now,
+  });
   const destination = pickingNow
-    ? brief.flightPick?.destination || keptDest || routeAll.destination
-    : routeNow.destination || keptDest || routeAll.destination;
+    ? brief.flightPick?.destination || inferred?.destination || keptDest || routeAll.destination || null
+    : routeNow.destination || inferred?.destination || keptDest || routeAll.destination || null;
   const origin = pickingNow
-    ? brief.flightPick?.origin || brief.origin || routeAll.origin
-    : routeNow.origin || brief.origin || brief.flightPick?.origin || routeAll.origin;
+    ? brief.flightPick?.origin || brief.origin || inferred?.origin || routeAll.origin || null
+    : routeNow.origin || inferred?.origin || brief.origin || brief.flightPick?.origin || routeAll.origin || null;
   const placesNow = routeNow.places;
 
   let dates: TravelDates | null = brief.start
@@ -964,6 +1287,10 @@ export async function planTravelAsk(input: {
     dates = mergeDates(dates, parseNaturalDates(row.body, now));
   }
   dates = mergeDates(dates, parseNaturalDates(input.message, now));
+  const askedNow = parseNaturalDates(input.message, now);
+  if (inferred?.start && (!askedNow?.start || askedNow.monthOnly)) {
+    dates = { start: inferred.start, end: inferred.end, monthOnly: false };
+  }
 
   const city = destination || origin || null;
   const hits = city ? findStaysForCity(city, input.dossier, input.heldStays || []) : [];
@@ -986,7 +1313,8 @@ export async function planTravelAsk(input: {
 
   const previous = lastOutbound(history);
   const lookup = asksReservationLookup(input.message);
-  const kind = serviceKind(corpus);
+  const kindNow = serviceKind(input.message);
+  const kind = kindNow !== "stay" ? kindNow : serviceKind(corpus);
 
   if (lookup && city && !matched) {
     const text = avoidRepeat(
@@ -1085,6 +1413,34 @@ export async function planTravelAsk(input: {
 
   const start = dates.start;
   const end = dates.end;
+  if ((kind === "hotel" || asksHotelShopping(input.message) || hotelPicking) && !lookup) {
+    const hotelDest = destination || city || brief.destination;
+    if (!hotelDest) {
+      const text = lang === "en" ? "Which hotel or city should I check?" : "Quel hôtel ou quelle ville dois-je vérifier ?";
+      return { turn: signedTurn(text, null, "quote"), brief, proposal: null };
+    }
+    if (!end || end === start) {
+      const text =
+        lang === "en"
+          ? `${hotelDest}, ${spokenDay(start)}. Which departure date should I use?`
+          : `${hotelDest}, ${spokenDay(start)}. Quelle date de départ dois-je retenir ?`;
+      brief.stage = "dates";
+      brief.destination = hotelDest;
+      return { turn: signedTurn(text, null, "quote"), brief, proposal: null };
+    }
+    return shopHotels({
+      brief,
+      message: input.message,
+      destination: hotelDest,
+      start,
+      end,
+      bookingId: matched?.stay.id || null,
+      lang,
+      previous,
+      searchHotels: input.searchHotels,
+      hotelEnv: input.hotelEnv || input.flightEnv,
+    });
+  }
   if (kind === "flight" && origin && destination && fold(origin) !== fold(destination) && !lookup) {
     return shopFlights({
       brief,

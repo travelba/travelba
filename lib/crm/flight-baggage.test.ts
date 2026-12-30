@@ -71,7 +71,7 @@ describe("franchise bagage", () => {
     assert.equal(view?.passagers[2]?.ligne, "1 sac sous le siège");
     assert.deepEqual(
       view?.passagers[2]?.statuts.map((row) => `${row.type}:${row.libelle}`),
-      ["soute:Non inclus", "cabine:Non inclus", "sous_siege:Inclus"]
+      ["soute:", "cabine:", "sous_siege:Inclus"]
     );
     assert.equal(view?.passagers[0]?.statuts.find((row) => row.type === "cabine")?.libelle, "Inclus · 10 kg");
   });
@@ -130,9 +130,11 @@ describe("franchise bagage", () => {
       ],
     };
     assert.equal(checkedBagMention(mixed, "Alex Martin"), CHECKED_BAG_INCLUDED);
-    assert.equal(checkedBagMention(mixed, "Louis Martin"), CHECKED_BAG_EXCLUDED);
+    assert.equal(checkedBagMention(mixed, "Louis Martin"), null);
     assert.equal(checkedBagMention({ baggage: "1PC" }, "Alex Martin"), CHECKED_BAG_INCLUDED);
     assert.equal(checkedBagMention({ baggage: "0 bagage" }, "Alex Martin"), CHECKED_BAG_EXCLUDED);
+    assert.equal(checkedBagMention({ baggage: "0PC" }, "Alex Martin"), CHECKED_BAG_EXCLUDED);
+    assert.equal(checkedBagMention({ baggage: "bagage en soute non inclus" }, "Alex Martin"), CHECKED_BAG_EXCLUDED);
     assert.equal(checkedBagMention({ passengers: [{ first_name: "Alex", last_name: "Martin" }] }, "Alex Martin"), null);
     assert.equal(
       checkedBagMention(
@@ -145,8 +147,81 @@ describe("franchise bagage", () => {
         },
         "Louis Martin"
       ),
-      CHECKED_BAG_EXCLUDED
+      null
     );
+  });
+
+  it("n’affiche pas la soute quand seule la cabine est connue", () => {
+    const kl = {
+      baggage: "Par passager : 2 bagages cabine",
+      baggage_allowance: {
+        passengers: [{ nom: "Alex Martin", pieces: [{ type: "cabine", quantite: 2, poids_kg: null, dimensions: null }] }],
+      },
+      passengers: [{ first_name: "Alex", last_name: "Martin", baggage: "2 bagages cabine" }],
+    };
+    assert.equal(flightBaggageView(kl)?.resume, "Par passager : 2 bagages cabine");
+    assert.equal(checkedBagMention(kl, "Alex Martin"), null);
+    assert.equal(checkedBagMention({ baggage: "2 bagages cabine" }, "Alex Martin"), null);
+    assert.doesNotMatch(flightBaggageView(kl)?.resume || "", /soute|non inclus|0 bagage/i);
+  });
+
+  it("ne colle pas le poids cabine sur la valise en soute", () => {
+    const af = "1 Petit sac, +1 Bagages à main max. * 12KG total*, 1 Bagage enregistré max. * 158 CM 23KG chacun*";
+    const pieces = parseBaggageText(af);
+    assert.equal(pieces.find((piece) => piece.type === "soute")?.poids_kg, 23);
+    assert.equal(pieces.some((piece) => piece.type === "soute" && piece.poids_kg === 12), false);
+    assert.equal(pieces.find((piece) => piece.type === "sous_siege")?.poids_kg, null);
+    assert.equal(flightBaggageView({ baggage: af })?.resume.includes("12 kg"), false);
+    assert.match(flightBaggageView({ baggage: af })?.resume || "", /valise en soute \(23 kg\)/);
+    assert.deepEqual(parseBaggageText("1 valise en soute"), [
+      { type: "soute", quantite: 1, poids_kg: null, dimensions: null },
+    ]);
+    assert.deepEqual(parseBaggageText("1PC"), [{ type: "soute", quantite: 1, poids_kg: null, dimensions: null }]);
+  });
+
+  it("ne transforme pas un bagage à main ambigu en bagage cabine", () => {
+    assert.deepEqual(parseBaggageText("1 bagage à main"), []);
+    assert.deepEqual(parseBaggageText("hand baggage"), []);
+    assert.deepEqual(parseBaggageText("hand luggage"), []);
+    assert.equal(flightBaggageView({ baggage: "1 bagage à main" }), null);
+    assert.equal(flightBaggageView({ baggage: "No baggage assigned" }), null);
+    assert.equal(flightBaggageView({ confirmation_ref: "SB1SUV", baggage: "1 bagage à main" }), null);
+    assert.equal(flightBaggageView({ baggage: "1 bagage à main", passengers: [{ first_name: "Lea", last_name: "Martin", baggage: "1 bagage à main" }] }), null);
+    const viva = flightBaggageView({ baggage: "1 bagage à main" });
+    assert.equal(viva, null);
+    assert.doesNotMatch(JSON.stringify(viva), /cabine/);
+  });
+
+  it("garde le sac sous le siège Transavia Basic et la cabine seulement avec une preuve", () => {
+    assert.deepEqual(parseBaggageText("1 bagage à main 40 × 30 × 20 cm"), [
+      { type: "sous_siege", quantite: 1, poids_kg: null, dimensions: "40 × 30 × 20 cm" },
+    ]);
+    assert.equal(
+      flightBaggageView({ baggage: "1 bagage à main 40 × 30 × 20 cm" })?.resume,
+      "1 sac sous le siège, 40 × 30 × 20 cm"
+    );
+    assert.deepEqual(parseBaggageText("bagage cabine 10 kg"), [
+      { type: "cabine", quantite: 1, poids_kg: 10, dimensions: null },
+    ]);
+    assert.deepEqual(parseBaggageText("1 bagage cabine 12 kg"), [
+      { type: "cabine", quantite: 1, poids_kg: 12, dimensions: null },
+    ]);
+    assert.deepEqual(parseBaggageText("1 carry-on 55x40x25"), [
+      { type: "cabine", quantite: 1, poids_kg: null, dimensions: "55 × 40 × 25 cm" },
+    ]);
+    assert.deepEqual(parseBaggageText("1 trolley 56 × 45 × 25 cm"), [
+      { type: "cabine", quantite: 1, poids_kg: null, dimensions: "56 × 45 × 25 cm" },
+    ]);
+    assert.deepEqual(parseBaggageText("1 bagage à main 55 × 40 × 25 cm"), [
+      { type: "cabine", quantite: 1, poids_kg: null, dimensions: "55 × 40 × 25 cm" },
+    ]);
+    const mixed = parseBaggageText("3 valises en soute de 20 kg, 1 bagage cabine de 10 kg, 1 sac sous le siège");
+    assert.equal(mixed.find((piece) => piece.type === "soute")?.quantite, 3);
+    assert.equal(mixed.find((piece) => piece.type === "cabine")?.poids_kg, 10);
+    assert.equal(mixed.find((piece) => piece.type === "sous_siege")?.quantite, 1);
+    assert.deepEqual(parseBaggageText("1 bagage cabine 10 kg, 55 × 40 × 25 cm"), [
+      { type: "cabine", quantite: 1, poids_kg: 10, dimensions: "55 × 40 × 25 cm" },
+    ]);
   });
 
   it("enregistre la franchise MCP et la retire", () => {

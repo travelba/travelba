@@ -40,6 +40,7 @@ import {
 import { conciergeOpening, packBubbles } from "../concierge/bubbles";
 import { conciergeSkillPrompt } from "../concierge/skill-prompt";
 import { buildAgencyRequestBrief } from "./whatsapp-request-brief";
+import { quotedContextLine } from "./whatsapp-quote";
 
 const MODEL_TIMEOUT_MS = 8_000;
 const HISTORY_LIMIT = 16;
@@ -67,6 +68,7 @@ export type ConciergeGenerator = (input: {
   knowledge?: string;
   now?: Date;
   pending?: ConciergePending[];
+  quoted?: string | null;
 }) => Promise<ConciergeModelReply | null>;
 
 function systemPrompt() {
@@ -74,7 +76,7 @@ function systemPrompt() {
 
 Français par défaut. Sinon la langue du client. Un seul message. Un itinéraire à plusieurs vols se dit en entier, avec les villes et la date d’arrivée si c’est le lendemain. Pas de formule de politesse.
 Tu ne signes pas. Tu ne salues pas. Tu ne bluffes pas.
-Paiement et plainte : Benjamin. Une information absente : proposer d’en parler à l’agence, jamais au prénom du client. Restaurant ou transfert absent du dossier : ouvrir_demande, sans réserver ni encaisser.
+Paiement et plainte : l’équipe Travel BA. Une information absente : proposer d’en parler à l’agence, jamais au prénom du client ni d’un conseiller. Restaurant ou transfert absent du dossier : ouvrir_demande, sans réserver ni encaisser.
 Un service demandé (fast track, VIP, salon, assistance, accueil, bagage, siège, repas, transfert) qui n’est pas dans le dossier : le programme dit « Je regarde et je vous fais un retour. » et ouvre une question pour l’agence. Tu ne dis pas qu’il n’est pas réservé et tu ne parles pas d’un devis. S’il est dans le dossier, tu le confirmes avec le détail. « le retour » ne donne l’horaire que si la question porte sur l’heure. Le numéro de vol inclut le code compagnie (AF253).
 Le dossier est déjà dans le message. Tu réponds dès que le fait y est : terminal, porte, franchise bagages, chambre, pension, dates d’une location, horaires. Tu n’escalades que le point vraiment absent ou qui demande une action humaine.
 Plusieurs séjours : tu prends celui qui est en cours, ou celui qui part sous 48 h, ou celui que le message désigne. Tu ne demandes « lequel » que s’il reste une vraie ambiguïté.
@@ -139,6 +141,7 @@ export function confirmsAgencyOffer(message: string, history: ConciergeHistoryTu
   const offered = fold(last.body);
   const asked =
     (offered.includes("souhaitez-vous que j") && (offered.includes("agence") || offered.includes("benjamin"))) ||
+    offered.includes("souhaitez-vous que je transmette") ||
     offered.includes("would you like me to ask the agency") ||
     offered.includes("would you like me to ask benjamin");
   if (!asked) return false;
@@ -158,6 +161,7 @@ export function declinesAgencyOffer(message: string, history: ConciergeHistoryTu
   const offered = fold(last.body);
   const asked =
     (offered.includes("souhaitez-vous que j") && (offered.includes("agence") || offered.includes("benjamin"))) ||
+    offered.includes("souhaitez-vous que je transmette") ||
     offered.includes("would you like me to ask the agency") ||
     offered.includes("would you like me to ask benjamin");
   if (!asked) return false;
@@ -212,13 +216,34 @@ function clientWantsAgency(message: string) {
   return /parlez-en|transmettez|demandez a l'agence|ask the agency|tell the agency|passez (cela|ca) a l'agence/.test(text);
 }
 
-function clockTokens(text: string) {
+function clockTokens(text: string, options?: { skipDurations?: boolean }) {
   const found = new Set<string>();
   const re = /(?<![\d])([01]?\d|2[0-3])\s*(?:heures?|[h:])\s*([0-5]\d)(?!\d)/gi;
   for (const match of text.matchAll(re)) {
+    if (options?.skipDurations && isDurationClock(text, match.index ?? 0, match[0].length)) continue;
     found.add(`${match[1].padStart(2, "0")}:${match[2]}`);
   }
   return found;
+}
+
+function isDurationClock(text: string, index: number, length: number) {
+  const window = text.slice(Math.max(0, index - 48), index + length + 48);
+  return /environ|trajet|route|circulation|dur[ée]e|minutes?|\bkm\b|kilom|indicatif|selon|correspondance|escale|aéroport|aeroport/i.test(
+    window
+  );
+}
+
+function unknownFlightOrPnr(text: string, corpus: string) {
+  const known = corpus.toUpperCase().replace(/\s+/g, "");
+  for (const match of text.toUpperCase().matchAll(/\b(?!TB)(?:([A-Z]{2}|[A-Z]\d|\d[A-Z])(\d{2,4})|([A-Z]{2})\s(\d{3,4}))\b/g)) {
+    const token = `${match[1] || match[3] || ""}${match[2] || match[4] || ""}`;
+    if (/^\dH\d{2}$/.test(token)) continue;
+    if (token && !known.includes(token)) return true;
+  }
+  for (const match of text.toUpperCase().matchAll(/\b(?=[A-Z0-9]*\d)[A-Z0-9]{6}\b/g)) {
+    if (!known.includes(match[0])) return true;
+  }
+  return false;
 }
 
 const AMOUNT = "((?:\\d{1,3}(?:[ \\u00a0]\\d{3})+|\\d+)(?:[,.]\\d{1,2})?)";
@@ -308,16 +333,20 @@ export function replyUsesUnknownFact(
   text: string,
   dossier: ConciergeDossier,
   history: ConciergeHistoryTurn[],
-  extra = ""
+  extra = "",
+  options?: { allowPublicUrls?: boolean; ignoreClocks?: boolean }
 ) {
   const corpus = `${conciergeContextText(dossier)}\n${history.map((row) => row.body).join("\n")}\n${extra}`.replace(
     /T00:00(?::00)?/g,
     "T"
   );
-  const clocks = clockTokens(corpus);
-  for (const clock of clockTokens(text)) {
-    if (!clocks.has(clock)) return true;
+  if (!options?.ignoreClocks) {
+    const clocks = clockTokens(corpus);
+    for (const clock of clockTokens(text, { skipDurations: true })) {
+      if (!clocks.has(clock)) return true;
+    }
   }
+  if (unknownFlightOrPnr(text, corpus)) return true;
   const amounts = allowedAmounts(dossier, corpus);
   for (const amount of moneyTokens(text)) {
     if (![...amounts].some((known) => sameAmount(known, amount))) return true;
@@ -328,7 +357,15 @@ export function replyUsesUnknownFact(
   }
   if (unknownReference(text, dossier, corpus)) return true;
   for (const match of text.matchAll(/https?:\/\/[^\s)]+/gi)) {
-    if (!allowedUrl(match[0], dossier, corpus)) return true;
+    if (allowedUrl(match[0], dossier, corpus)) continue;
+    if (
+      options?.allowPublicUrls &&
+      /^https:\/\//i.test(match[0]) &&
+      !/supabase\.co|X-Amz-|signature=|token=/i.test(match[0])
+    ) {
+      continue;
+    }
+    return true;
   }
   if (replyContainsPan(text)) return true;
   return false;
@@ -459,10 +496,11 @@ function userPrompt(input: {
   knowledge?: string;
   now: Date;
   pending?: ConciergePending[];
+  quoted?: string | null;
 }) {
   const history = input.history
     .slice(-HISTORY_LIMIT)
-    .map((row) => `${row.direction === "inbound" ? "Client" : "Concierge"}: ${row.body.slice(0, 1500)}`)
+    .map((row) => `${row.direction === "inbound" ? "Client" : "Concierge"}: ${row.body.slice(0, 4096)}`)
     .join("\n");
   const lang = input.lang === "en" ? "anglais" : input.lang === "he" ? "hébreu" : "français";
   const knowledge = (input.knowledge || "").trim();
@@ -481,7 +519,8 @@ function userPrompt(input: {
     "Historique :",
     history || "(aucun)",
     "Message du client :",
-    input.message.slice(0, 1500),
+    input.message.slice(0, 4096),
+    quotedContextLine(input.quoted),
   ]
     .filter(Boolean)
     .join("\n");
@@ -515,6 +554,7 @@ export async function generateConciergeReply(input: {
   knowledge?: string;
   now?: Date;
   pending?: ConciergePending[];
+  quoted?: string | null;
 }): Promise<ConciergeModelReply | null> {
   if (!aiGatewayConfigured()) return null;
   const key = openaiApiKey();
@@ -536,7 +576,7 @@ export async function generateConciergeReply(input: {
       },
       messages: [
         { role: "system", content: systemPrompt() },
-        { role: "user", content: userPrompt({ ...input, now }) },
+        { role: "user", content: userPrompt({ ...input, now, quoted: input.quoted }) },
       ],
     });
     const request = opened[0];
@@ -633,6 +673,7 @@ export async function planConciergeConversation(input: {
   knowledge?: string;
   now?: Date;
   pending?: ConciergePending[];
+  quoted?: string | null;
 }): Promise<ConciergeTurn> {
   const history = input.history || [];
   const now = input.now ?? new Date();
@@ -672,6 +713,7 @@ export async function planConciergeConversation(input: {
       knowledge: input.knowledge,
       now,
       pending,
+      quoted: input.quoted,
     });
   } catch (err) {
     console.error("[whatsapp-concierge] turn", err instanceof Error ? err.name : "error");
@@ -711,9 +753,8 @@ function modelHandoffAllowed(message: string, kind: NonNullable<ConciergeModelRe
   return false;
 }
 
-/** Fiche « libellé — valeur » ou vol en virgules. On reprend alors la phrase du routeur. */
+/** Fiche « libellé — valeur » ou vol en virgules. Un tiret de phrase n’est pas robotique. */
 export function soundsRobotic(text: string) {
-  if (/ — /.test(text)) return true;
   if (/vous partez .+, à \d/i.test(text)) return true;
   if (/,\s*vol [A-Z0-9]+,/i.test(text)) return true;
   if (/you leave .+, at \d/i.test(text)) return true;

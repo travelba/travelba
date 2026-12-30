@@ -28,7 +28,7 @@ import { agencyFeeExtraAmounts, bookingTotalFromItems } from "@/lib/crm/bookings
 import { readCommercialDiscount } from "@/lib/crm/commercial-discount";
 import { clientStayExpenseLines, clientStayPriceLabel } from "@/lib/crm/ledger-display";
 import { isActiveItem } from "@/lib/crm/types";
-import { expenseCountsForClient } from "@/lib/crm/expense-validation";
+import { expenseSoldToClient } from "@/lib/crm/pliant-expense";
 import { findVisaExtra, visaProposed } from "@/lib/crm/extras";
 import { EXAMPLE_BASE, EXAMPLE_REFERENCE } from "@/lib/crm/example-session";
 import { readExample } from "@/lib/crm/example-store";
@@ -148,7 +148,7 @@ export default async function ExampleReservationPage({ params, searchParams }: P
     feeMode: b.fee_mode,
   });
   const expenseChoices = visibleItems
-    .filter((item) => isActiveItem(item) && expenseCountsForClient(item))
+    .filter((item) => isActiveItem(item) && expenseSoldToClient(item, visibleItems))
     .map((item) => ({
       id: item.id,
       title: item.title,

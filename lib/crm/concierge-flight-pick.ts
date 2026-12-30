@@ -7,6 +7,7 @@ import {
   type FlightSearchQuery,
 } from "./concierge-flight-search";
 import type { ProposalDraft, TripBrief } from "./concierge-journey";
+import type { FlightDayMoment } from "./concierge-flight-search";
 
 export type FlightPickStep = "outbound" | "return" | "done";
 
@@ -41,38 +42,106 @@ function spokenDay(isoDate: string) {
 }
 
 export function packFlightWishes(brief: TripBrief) {
-  if (!brief.flightPick) return brief.wishes;
-  return `${PACK}${JSON.stringify({ origin: brief.origin || brief.flightPick.origin, flightPick: brief.flightPick, month: brief.wishes === "month" })}`;
+  if (!brief.flightPick && !brief.hotelPick?.length && !brief.hotelChosen && !brief.hotelBook) return brief.wishes;
+  return `${PACK}${JSON.stringify({
+    origin: brief.origin || brief.flightPick?.origin || null,
+    flightPick: brief.flightPick || null,
+    hotelPick: brief.hotelPick || null,
+    hotelChosen: brief.hotelChosen || null,
+    hotelBook: brief.hotelBook || null,
+    month: brief.wishes === "month",
+  })}`;
 }
 
 export function unpackFlightWishes(wishes: string | null | undefined): {
   wishes: string | null;
   origin: string | null;
   flightPick: FlightPickState | null;
+  hotelPick: TripBrief["hotelPick"];
+  hotelChosen: TripBrief["hotelChosen"];
+  hotelBook: TripBrief["hotelBook"];
 } {
   const raw = (wishes || "").trim();
-  if (!raw.startsWith(PACK)) return { wishes: wishes || null, origin: null, flightPick: null };
+  if (!raw.startsWith(PACK)) {
+    return { wishes: wishes || null, origin: null, flightPick: null, hotelPick: null, hotelChosen: null, hotelBook: null };
+  }
   try {
     const parsed = JSON.parse(raw.slice(PACK.length)) as {
       origin?: string;
       flightPick?: FlightPickState;
+      hotelPick?: TripBrief["hotelPick"];
+      hotelChosen?: TripBrief["hotelChosen"];
+      hotelBook?: TripBrief["hotelBook"];
       month?: boolean;
     };
     return {
       wishes: parsed.month ? "month" : null,
       origin: parsed.origin || parsed.flightPick?.origin || null,
       flightPick: parsed.flightPick || null,
+      hotelPick: parsed.hotelPick || null,
+      hotelChosen: parsed.hotelChosen || null,
+      hotelBook: parsed.hotelBook || null,
     };
   } catch {
-    return { wishes: wishes || null, origin: null, flightPick: null };
+    return { wishes: wishes || null, origin: null, flightPick: null, hotelPick: null, hotelChosen: null, hotelBook: null };
   }
 }
 
 export function asksOtherFlights(message: string) {
   const text = fold(message);
-  return /\b(autre[s]? (horaire|vol|creneau|option)|plus tot|plus tard|un autre creneau|d'autres horaires|autres horaires)\b/.test(
+  return /\b(autre[s]? (horaire|vol|creneau|option)|plus tot|plus tard|un autre creneau|d'autres horaires|autres horaires|vols? apres)\b/.test(
     text
-  );
+  ) || /\bapres\s*\??$/.test(text.trim());
+}
+
+export function clientDepartClock(message: string) {
+  const text = fold(message);
+  const clock = text.match(/\b(?:depart|a partir(?: de)?|apres|des)\s*(\d{1,2})\s*h(?:\s*(\d{2}))?\b/);
+  if (!clock) return null;
+  const hour = Number(clock[1]);
+  const minute = clock[2] ? Number(clock[2]) : 0;
+  if (hour > 23 || minute > 59) return null;
+  return `${String(hour).padStart(2, "0")}:${String(minute).padStart(2, "0")}`;
+}
+
+export function clientAskedFlightWindow(message: string) {
+  const text = fold(message);
+  if (/\b(plus tot|plus tard|plus que tard|apres|l'apres-midi|apres-midi|apres midi|le soir|ce soir|ce matin|matin|matinee)\b/.test(text)) {
+    return true;
+  }
+  return Boolean(clientDepartClock(message));
+}
+
+export function laterDepartMin(message: string, shown: { departLocal: string }[]) {
+  const asked = clientDepartClock(message);
+  if (asked) return asked;
+  const text = fold(message);
+  if (!/\b(apres|plus tard|plus que tard|l'apres-midi|apres-midi|apres midi|le soir|ce soir)\b/.test(text)) return null;
+  const clocks = shown
+    .map((row) => row.departLocal.match(/T(\d{2}):(\d{2})/))
+    .filter((row): row is RegExpMatchArray => Boolean(row))
+    .map((row) => Number(row[1]) * 60 + Number(row[2]));
+  if (!clocks.length) {
+    if (/\b(soir|soiree)\b/.test(text)) return "18:00";
+    if (/\b(apres-midi|apres midi)\b/.test(text)) return "12:00";
+    return "12:00";
+  }
+  const next = Math.max(...clocks) + 1;
+  const hour = Math.floor(next / 60);
+  const minute = next % 60;
+  return `${String(hour).padStart(2, "0")}:${String(minute).padStart(2, "0")}`;
+}
+
+export function momentFromClientMessage(message: string): FlightDayMoment | null {
+  const prefer = preferFromMessage(message);
+  if (prefer === "morning") return "matin";
+  if (prefer === "afternoon") return "apres_midi";
+  if (prefer === "evening") return "soir";
+  return null;
+}
+
+export function asksDirectFlights(message: string) {
+  return /\b(directs?|sans escale|non[- ]?stop)\b/.test(fold(message));
 }
 
 export function preferFromMessage(message: string): FlightSearchQuery["prefer"] {
@@ -83,6 +152,24 @@ export function preferFromMessage(message: string): FlightSearchQuery["prefer"] 
   return null;
 }
 
+/** « départ 13h » pose 13:00. Sans heure ni créneau, aucun filtre. */
+export function flightDepartMinFromMessage(message: string) {
+  const text = fold(message);
+  const clock = text.match(/\b(?:depart|partir|apres|vers)?\s*(\d{1,2})\s*[h:]\s*(\d{2})?\b/);
+  if (clock && /\b(depart|partir|plus tard|plus que tard|apres|vers|genre)\b/.test(text)) {
+    const hour = Number(clock[1]);
+    const minute = clock[2] ? Number(clock[2]) : 0;
+    if (hour >= 0 && hour <= 23 && minute >= 0 && minute <= 59) {
+      return `${String(hour).padStart(2, "0")}:${String(minute).padStart(2, "0")}`;
+    }
+  }
+  return null;
+}
+
+export function asksFlightTimeFilter(message: string) {
+  return Boolean(preferFromMessage(message) || flightDepartMinFromMessage(message) || laterDepartMin(message, []) || asksOtherFlights(message));
+}
+
 function hourOf(flight: FlightOption) {
   const match = flight.departLocal.match(/T(\d{2}):/);
   return match ? Number(match[1]) : 12;
@@ -91,7 +178,7 @@ function hourOf(flight: FlightOption) {
 export function matchFlightChoice(message: string, options: FlightOption[]): FlightOption | "ambiguous" | null {
   if (!options.length) return null;
   const text = fold(message);
-  const numbered = text.match(/\b(?:la |l'|option |le |numero |n°\s*)?([1-4])\b/);
+  const numbered = text.match(/\b(?:la |l'|option |le |numero |n°\s*)?([1-6])\b/);
   if (numbered && !/\d{1,2}\s*[h:]\s*\d{0,2}/.test(text)) {
     const index = Number(numbered[1]) - 1;
     if (options[index]) return options[index];
@@ -123,18 +210,67 @@ export function matchFlightChoice(message: string, options: FlightOption[]): Fli
   return null;
 }
 
+function clockPad(local: string) {
+  const match = local.match(/T(\d{2}):(\d{2})/) || local.match(/(\d{1,2}):(\d{2})/);
+  if (!match) return spokenClock(local);
+  return `${match[1].padStart(2, "0")}h${match[2]}`;
+}
+
+function flightDaypart(flight: FlightOption): "Matin" | "Après-midi" | "Soir" {
+  const hour = hourOf(flight);
+  if (hour < 12) return "Matin";
+  if (hour < 18) return "Après-midi";
+  return "Soir";
+}
+
+function flightOfferLine(flight: FlightOption) {
+  const hop = flight.stops === 0 ? "" : flight.stops === 1 ? " · escale" : ` · ${flight.stops} escales`;
+  const fare = flight.fare != null ? ` · ${flight.fare} €` : "";
+  return `• ${clockPad(flight.departLocal)} → ${clockPad(flight.arriveLocal)} · ${flight.airline} ${flight.flightNumber} (${flight.from})${hop}${fare}`;
+}
+
+export function formatFlightOfferText(input: {
+  origin: string;
+  destination: string;
+  date: string;
+  flights: FlightOption[];
+  sens: "aller" | "retour";
+  returnDate?: string | null;
+  lang: "fr" | "en";
+}) {
+  const direct = input.flights.length > 0 && input.flights.every((flight) => flight.stops === 0);
+  const title =
+    input.lang === "en"
+      ? `*${direct ? "Direct flights" : "Flights"} ${input.origin} → ${input.destination}*`
+      : `*${direct ? "Vols directs" : "Vols"} ${input.origin} → ${input.destination}*`;
+  const day = spokenDay(input.date);
+  const groups = (["Matin", "Après-midi", "Soir"] as const)
+    .map((label) => ({ label, rows: input.flights.filter((flight) => flightDaypart(flight) === label) }))
+    .filter((group) => group.rows.length);
+  const body =
+    groups.length > 0
+      ? groups.map((group) => `*${group.label}*\n${group.rows.map(flightOfferLine).join("\n")}`).join("\n\n")
+      : input.flights.map(flightOfferLine).join("\n");
+  const question =
+    input.lang === "en"
+      ? input.sens === "aller"
+        ? `Which departure time do you prefer?${input.returnDate ? ` I will then propose the return on ${spokenDay(input.returnDate)}.` : ""}`
+        : "Which return time do you prefer?"
+      : input.sens === "aller"
+        ? `Quel horaire préférez-vous pour l’aller ?${input.returnDate ? ` Je vous propose ensuite le retour du ${spokenDay(input.returnDate)}.` : ""}`
+        : "Quel horaire préférez-vous pour le retour ?";
+  return [title, day, "", body, "", question].join("\n");
+}
+
 export function outboundOfferText(input: {
   origin: string;
   destination: string;
   date: string;
   flights: FlightOption[];
   lang: "fr" | "en";
+  returnDate?: string | null;
 }) {
-  const list = input.flights.map((flight, index) => formatFlightOption(flight, index + 1)).join("\n");
-  if (input.lang === "en") {
-    return `${input.origin} → ${input.destination}, ${spokenDay(input.date)}.\n${list}\nWhich outbound flight suits you, or would you prefer another time?`;
-  }
-  return `${input.origin} → ${input.destination}, ${spokenDay(input.date)}.\n${list}\nQuelle option aller vous convient, ou préférez-vous un autre créneau ?`;
+  return formatFlightOfferText({ ...input, sens: "aller" });
 }
 
 export function returnOfferText(input: {
@@ -145,12 +281,17 @@ export function returnOfferText(input: {
   flights: FlightOption[];
   lang: "fr" | "en";
 }) {
-  const list = input.flights.map((flight, index) => formatFlightOption(flight, index + 1)).join("\n");
   const kept = `${input.chosen.airline} ${input.chosen.flightNumber} · ${spokenClock(input.chosen.departLocal)}`;
-  if (input.lang === "en") {
-    return `Outbound kept: ${kept}.\nReturn ${input.destination} → ${input.origin}, ${spokenDay(input.date)}.\n${list}\nWhich return flight do you keep?`;
-  }
-  return `Aller retenu : ${kept}.\nRetour ${input.destination} → ${input.origin}, ${spokenDay(input.date)}.\n${list}\nQuelle option retour retenez-vous ?`;
+  const offer = formatFlightOfferText({
+    origin: input.destination,
+    destination: input.origin,
+    date: input.date,
+    flights: input.flights,
+    sens: "retour",
+    lang: input.lang,
+  });
+  if (input.lang === "en") return `Outbound kept: ${kept}.\n\n${offer}`;
+  return `Aller retenu : ${kept}.\n\n${offer}`;
 }
 
 export function chosenTripText(input: {

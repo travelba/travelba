@@ -3,13 +3,17 @@ import { loadEcbBoard, leRateDay, parisDay } from "./eur-fx";
 import {
   expenseCurrency,
   expenseLooksUnconverted,
-  expensePostsWithoutTripCard,
   matchPliantExpense,
   planExpenseEur,
   type ExpenseLike,
   type PliantExpenseCandidate,
 } from "./expense-eur";
-import { EXPENSE_AWAITING_KEY, validatedExpenseDetails } from "./expense-validation";
+import {
+  pliantDebitCoversTripCard,
+  pliantExpenseDuplicatesSale,
+  pliantExpenseRemovable,
+  uniqueSoldTripCardForPliantExpense,
+} from "./pliant-expense";
 import { isActiveItem, isLedgerExpenseKind } from "./types";
 
 type ItemRow = ExpenseLike & { id: string; booking_id?: string };
@@ -78,8 +82,8 @@ async function loadCostLinks(admin: SupabaseClient, bookingId: string) {
   if (error) return [];
   return ((data || []) as { source?: string | null; source_id?: string | null; booking_item_id?: string | null }[]).map(
     (row) => ({
-      source: row.source || null,
-      sourceId: row.source_id || null,
+      source: row.source || "pliant",
+      sourceId: row.source_id || "",
       bookingItemId: row.booking_item_id || null,
     })
   );
@@ -129,13 +133,12 @@ async function applyExpensePatch(
 }
 
 /**
- * Avant le grand livre : convertit les dépenses hors euros encore au chiffre d’origine,
- * et fait entrer dans Transactions une dépense sans carte de séjour.
+ * Avant le grand livre : convertit les dépenses hors euros encore au chiffre d’origine.
+ * Une dépense « à valider » n’est jamais validée ici : le clic de l’agence reste obligatoire.
  */
 export async function settleBookingExpenses(admin: SupabaseClient, bookingId: string) {
-  const [items, costs, pliant] = await Promise.all([
+  const [items, pliant] = await Promise.all([
     loadBookingItems(admin, bookingId),
-    loadCostLinks(admin, bookingId),
     loadPliantExpenseCandidates(admin, bookingId),
   ]);
   const boards = new Map<string, Awaited<ReturnType<typeof loadEcbBoard>>>();
@@ -166,19 +169,41 @@ export async function settleBookingExpenses(admin: SupabaseClient, bookingId: st
       }
     }
 
-    const details = (patch.details as Record<string, unknown> | undefined) ||
-      (item.details && typeof item.details === "object" && !Array.isArray(item.details)
-        ? { ...(item.details as Record<string, unknown>) }
-        : {});
-    if (expensePostsWithoutTripCard({ ...item, details }, items, costs)) {
-      if (item.include_in_ledger !== true) patch.include_in_ledger = true;
-      if (details[EXPENSE_AWAITING_KEY] === true) {
-        patch.details = validatedExpenseDetails(details);
-      }
-    }
-
     if (!Object.keys(patch).length) continue;
     await applyExpensePatch(admin, bookingId, item.id, patch);
+    changed = true;
+  }
+  if (await repairDuplicatePliantExpenses(admin, bookingId)) changed = true;
+  return changed;
+}
+
+/** Retire les dépenses Pliant automatiques qui doubleraient une carte déjà vendue. */
+async function repairDuplicatePliantExpenses(admin: SupabaseClient, bookingId: string) {
+  const [items, costs] = await Promise.all([loadBookingItems(admin, bookingId), loadCostLinks(admin, bookingId)]);
+  let changed = false;
+  for (const item of items) {
+    if (!isLedgerExpenseKind(item.kind) || !isActiveItem(item)) continue;
+    if (!pliantExpenseDuplicatesSale(item, items, costs)) continue;
+    if (!pliantExpenseRemovable({ amount: item.amount == null ? null : Number(item.amount), details: item.details })) continue;
+    const details = item.details && typeof item.details === "object" && !Array.isArray(item.details) ? (item.details as Record<string, unknown>) : {};
+    const tx = typeof details.pliant_transaction_id === "string" ? details.pliant_transaction_id : "";
+    const cost = costs.find((row) => row.source === "pliant" && row.sourceId === tx) || null;
+    const covered = tx ? pliantDebitCoversTripCard(tx, costs, items) : false;
+    if (!covered && cost?.bookingItemId === item.id) {
+      const card = uniqueSoldTripCardForPliantExpense(item, items);
+      if (card?.id) {
+        const { error } = await admin
+          .from("crm_trip_costs")
+          .update({ booking_item_id: card.id })
+          .eq("booking_id", bookingId)
+          .eq("source", "pliant")
+          .eq("source_id", tx);
+        if (error) throw new Error(error.message);
+      }
+    }
+    const { deleteItemsKeepingPredecessors } = await import("@/lib/crm/item-succession");
+    const removed = await deleteItemsKeepingPredecessors(admin, [item.id], bookingId);
+    if (!removed.ok) throw new Error(removed.error?.message || "La dépense en double n’a pas pu être retirée.");
     changed = true;
   }
   return changed;

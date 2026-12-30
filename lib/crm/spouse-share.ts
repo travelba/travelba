@@ -6,13 +6,13 @@ import {
   type PersonIdentity,
 } from "./person-match";
 import { foldLetters } from "./text";
+import { spouseMaySeeTripPurpose } from "./trip-purpose";
 
 /**
  * Visibilité d’un dossier entre deux conjoints liés (comptes jumeaux).
- * Le titulaire du dossier le voit toujours. L’autre le voit s’il voyage,
- * ou si un enfant ou un accompagnant commun de la famille voyage.
- * Des enfants seuls, sans les parents, sont vus par les deux.
- * Un conjoint seul, sans membre commun, reste le seul à voir le dossier.
+ * Le titulaire du dossier le voit toujours. L’autre le voit seulement
+ * s’il voyage et si l’objet est perso ou perso imputé entreprise.
+ * Un séjour Pro, un objet encore vide, ou un voyage sans le conjoint restent fermés.
  */
 
 /**
@@ -63,7 +63,7 @@ export type ShareCompanion = PersonIdentity & {
 
 export type ShareSpouse = PersonIdentity & { id: string };
 
-export type ShareReason = "voyageur" | "famille" | "seul" | "exclu";
+export type ShareReason = "voyageur" | "famille" | "seul" | "exclu" | "pro" | "a_confirmer";
 
 function personOf(row: {
   first_name?: string | null;
@@ -164,8 +164,19 @@ export function spouseSharesBooking(input: {
   travelers: ShareTraveler[];
   companions: ShareCompanion[];
   reference?: string | null;
+  tripPurpose?: string | null;
+  /** Faux tant que la colonne n’est pas en base : l’ancienne règle famille reste. */
+  purposeReady?: boolean;
 }): { shared: boolean; reason: ShareReason } {
   if (spouseBookingIsPrivate(input.reference)) return { shared: false, reason: "exclu" };
+  // Le titulaire voit toujours son dossier. La règle conjoint ne s’applique qu’à l’autre fiche.
+  if (input.spouse.id && input.ownerId && input.spouse.id === input.ownerId) {
+    return { shared: true, reason: "voyageur" };
+  }
+  const purposeReady = input.purposeReady !== false;
+  if (purposeReady && !spouseMaySeeTripPurpose(input.tripPurpose)) {
+    return { shared: false, reason: input.tripPurpose === "pro" ? "pro" : "a_confirmer" };
+  }
   const byId = new Map(input.companions.map((row) => [row.id, row]));
   const common = commonCompanions(input.companions, input.ownerId, input.spouse.id);
   const spouseTravels = spouseTravelsOnBooking({
@@ -173,6 +184,10 @@ export function spouseSharesBooking(input: {
     travelers: input.travelers,
     companions: input.companions,
   });
+  if (purposeReady) {
+    if (spouseTravels) return { shared: true, reason: "voyageur" };
+    return { shared: false, reason: "seul" };
+  }
   let familyTravels = false;
   for (const traveler of input.travelers) {
     if (traveler.isAccountHolder) continue;

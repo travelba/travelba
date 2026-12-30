@@ -14,6 +14,7 @@ import {
 import { staffStayLabel } from "@/lib/crm/staff-stay";
 import { Pagination } from "@/components/admin/Pagination";
 import { OwnerBadge } from "@/components/admin/OwnerBadge";
+import { TripPurposeBadge } from "@/components/crm/TripPurposeBadge";
 import {
   ADMIN_PAGE_SIZE,
   bookingSortParam,
@@ -143,6 +144,7 @@ export function BookingsTable({
               </div>
               <div className="flex min-w-0 flex-wrap items-center gap-3">
                 <OwnerBadge name={owners[b.id]} />
+                <TripPurposeBadge purpose={b.trip_purpose} />
                 <span className="rounded-full bg-[var(--admin-peach)] px-2 py-0.5 text-[10px] font-bold uppercase text-[var(--admin-navy)]">
                   {staffStayLabel(b)}
                 </span>

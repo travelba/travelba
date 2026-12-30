@@ -80,7 +80,7 @@ test("la requête web ne porte ni le nom ni la référence", () => {
 });
 
 test("le fil long garde l’ouverture et le dernier message", () => {
-  const turns = Array.from({ length: 40 }, (_, index) => ({
+  const turns = Array.from({ length: 56 }, (_, index) => ({
     direction: "inbound" as const,
     body: index === 0 ? "On part au Mexique" : `message ${index}`,
     at: null,
@@ -88,7 +88,7 @@ test("le fil long garde l’ouverture et le dernier message", () => {
   const cut = truncateHistory(turns);
   assert.ok(cut.length < turns.length);
   assert.equal(cut[0]?.body, "On part au Mexique");
-  assert.equal(cut.at(-1)?.body, "message 39");
+  assert.equal(cut.at(-1)?.body, "message 55");
 });
 
 test("les comparateurs et les prix sortent de la recherche", () => {
@@ -248,7 +248,8 @@ test("l’ombre écrit proposed, confirme au oui, et n’exécute pas", async ()
     { generate: simulateEngineReply, web: fixtureWebProvider() }
   );
   assert.equal(first.stored, true);
-  assert.match(first.result?.reply || "", /Je confirme \?/);
+  assert.match(first.result?.reply || "", /Souhaitez-vous que je transmette cette demande à l’agence \?|Rien n’est réservé/);
+  assert.doesNotMatch(first.result?.reply || "", /Je confirme \?/);
   assert.equal(actions.length, 1);
   assert.equal(actions[0].status, "proposed");
   assert.equal(actions[0].engine, "shadow");

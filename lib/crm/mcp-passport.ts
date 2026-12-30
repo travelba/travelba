@@ -4,6 +4,7 @@ import WebSocket from "ws";
 import { resolveCountryCode, resolveNationality } from "@/lib/crm/countries";
 import { currentMcpAccess } from "@/lib/crm/mcp-auth";
 import { isPlaceholderTraveler, type PersonName } from "@/lib/crm/person-match";
+import { activeTravelDocuments } from "@/lib/crm/passport-archive";
 import { isSameDocumentPiece, reusableDocumentsForTraveler, tripDocumentsForTraveler } from "@/lib/crm/trip-documents";
 import { DOC_TYPE_LABELS, type CrmBookingTraveler, type CrmTravelDocument, type TravelDocType } from "@/lib/crm/types";
 import { signedCrmUrl } from "@/lib/crm/files";
@@ -500,7 +501,7 @@ async function loadIdentity(admin: SupabaseClient, customerId: string) {
   }
   return {
     companions: (companions.data || []) as BioRow[],
-    documents: ((documents.data || []) as Record<string, unknown>[]).map(asDocument),
+    documents: activeTravelDocuments(((documents.data || []) as Record<string, unknown>[]).map(asDocument)),
   };
 }
 
