@@ -1,5 +1,6 @@
 import { HotelBenefits } from "@/components/crm/HotelBenefits";
 import { hotelStayFacts, type HotelFact } from "@/lib/crm/hotel-gallery";
+import { mapsSearchHref } from "@/lib/crm/card-fields";
 import type { CrmBookingItem } from "@/lib/crm/types";
 
 function Fact({ fact }: { fact: HotelFact }) {
@@ -12,6 +13,18 @@ function Fact({ fact }: { fact: HotelFact }) {
             <li key={line}>{line}</li>
           ))}
         </ul>
+      ) : fact.label === "Adresse" && mapsSearchHref(fact.value) ? (
+        <p className="mt-0.5 text-sm text-[var(--admin-navy)]">
+          {fact.value}{" "}
+          <a
+            href={mapsSearchHref(fact.value)}
+            target="_blank"
+            rel="noopener noreferrer"
+            className="text-xs font-semibold text-[var(--admin-navy)] underline-offset-2 hover:underline"
+          >
+            Itinéraire
+          </a>
+        </p>
       ) : (
         <p className="mt-0.5 text-sm text-[var(--admin-navy)]">{fact.value}</p>
       )}

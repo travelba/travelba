@@ -260,6 +260,7 @@ export async function ClientStayRest({
           walletReady={walletSigningReady()}
           guestLabel={stayGuestLabel(party, customer)}
           messagesHref={`/mon-compte/messages?sejour=${encodeURIComponent(b.reference)}`}
+          documentsHref={visibleDocs.length ? "#vos-documents" : null}
           services={{
             variant: "client",
             travelers: party,
@@ -372,6 +373,7 @@ export async function ClientStayRest({
         <>
           <ReservationFiles
             showPassports={false}
+            sectionId="vos-documents"
             attachments={[...attachmentPreviews(looseDocs, visibleItems, b.reference), ...authorizationFiles]}
             leading={
               <Suspense fallback={<div className="h-16 animate-pulse rounded-2xl bg-[#0B192C]/10" aria-hidden />}>

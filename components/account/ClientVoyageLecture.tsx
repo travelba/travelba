@@ -85,6 +85,7 @@ export function ClientVoyageLecture({
               partage={token}
               calendarBase={agenda}
               phones={phones}
+              documentsHref={lecture.docs.length ? "#vos-documents" : null}
             />
           }
           amount={
@@ -108,6 +109,7 @@ export function ClientVoyageLecture({
               attachments={files}
               attachmentsLabel="Documents du voyage"
               emptyLabel="Aucun document sur ce voyage."
+              sectionId="vos-documents"
             />
           }
         />

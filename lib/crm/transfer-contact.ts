@@ -1,4 +1,5 @@
 import { formatPhoneDisplay } from "./phone";
+import { clientSafeSupplier, transferClientFacts } from "./card-fields";
 
 /** Numéro déjà stocké sur la carte (`details.phone`). */
 export function transferProviderPhone(details: Record<string, unknown> | null | undefined): string {
@@ -17,7 +18,8 @@ export function transferOpenedLine(item: {
   details?: Record<string, unknown> | null;
 }): string {
   if (item.visible_to_client === false) return "";
-  const name = (item.supplier || "").trim();
-  const phone = transferProviderPhone(item.details);
+  const name = clientSafeSupplier(item.supplier);
+  const facts = transferClientFacts(item);
+  const phone = transferProviderPhone({ phone: facts.phone || (typeof item.details?.phone === "string" ? item.details.phone : "") });
   return [name, phone].filter(Boolean).join(" · ");
 }

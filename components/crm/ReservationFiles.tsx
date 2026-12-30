@@ -16,6 +16,7 @@ export function ReservationFiles({
   aside,
   leading = null,
   trailing = null,
+  sectionId,
 }: {
   passports?: FilePreviewModel[];
   attachments: FilePreviewModel[];
@@ -30,6 +31,8 @@ export function ReservationFiles({
   leading?: ReactNode;
   /** Complément après les pièces, si un écran en a encore besoin. */
   trailing?: ReactNode;
+  /** Ancre « Vos documents » du carnet. */
+  sectionId?: string;
 }) {
   const card =
     variant === "admin"
@@ -49,7 +52,7 @@ export function ReservationFiles({
         )}
       </section>
       ) : null}
-      <section className={card}>
+      <section id={sectionId} className={card}>
         <p className="text-[10px] font-bold uppercase tracking-[0.14em] text-[var(--admin-gold)]">
           {attachmentsLabel}
         </p>

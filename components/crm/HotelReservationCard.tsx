@@ -16,6 +16,7 @@ export function HotelReservationCard({
   kicker,
   room,
   note = "",
+  reservation = "",
   price,
   item,
   children,
@@ -25,6 +26,7 @@ export function HotelReservationCard({
   kicker: string;
   room: string;
   note?: string;
+  reservation?: string;
   price: string | null;
   item: CrmBookingItem;
   children: ReactNode;
@@ -45,6 +47,9 @@ export function HotelReservationCard({
             <p className="break-words text-sm font-semibold leading-snug text-[var(--admin-navy)]">{title}</p>
             {room ? <p className="mt-0.5 line-clamp-2 break-words text-xs leading-snug text-muted">{room}</p> : null}
             {note ? <p className="mt-0.5 line-clamp-2 break-words text-xs leading-snug text-muted">{note}</p> : null}
+            {reservation ? (
+              <p className="mt-0.5 line-clamp-2 break-words text-[11px] leading-snug text-muted">{reservation}</p>
+            ) : null}
             {price ? <p className="mt-1.5 text-sm font-bold text-[var(--admin-navy)]">{price}</p> : null}
           </button>
           <HotelContactButton item={item} roster={false} trailingArrow />

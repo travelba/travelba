@@ -10,7 +10,7 @@ const CDN = "https://photos.example/anantara";
 
 function item(
   partial: Pick<CrmBookingItem, "id" | "kind" | "title" | "sort_order"> &
-    Partial<Pick<CrmBookingItem, "start_at" | "end_at" | "amount" | "supplier" | "details">>
+    Partial<Pick<CrmBookingItem, "start_at" | "end_at" | "amount" | "supplier" | "details" | "confirmation_ref">>
 ): CrmBookingItem {
   return {
     id: partial.id,
@@ -18,7 +18,7 @@ function item(
     kind: partial.kind,
     title: partial.title,
     supplier: partial.supplier ?? null,
-    confirmation_ref: null,
+    confirmation_ref: partial.confirmation_ref ?? null,
     start_at: partial.start_at ?? null,
     end_at: partial.end_at ?? null,
     amount: partial.amount ?? null,
@@ -91,6 +91,7 @@ describe("carte hôtel horizontale", () => {
             id: "hotel",
             kind: "hotel",
             title: "Anantara Plaza Nice Hotel",
+            confirmation_ref: "HC-4411",
             sort_order: 1,
             start_at: "2026-11-12",
             end_at: "2026-11-14",
@@ -98,6 +99,8 @@ describe("carte hôtel horizontale", () => {
             details: {
               hotel_name: "Anantara Plaza Nice Hotel",
               city: "Nice",
+              address: "12 Quai des États-Unis, Nice",
+              guests: "Camille Morel",
               rooms: [{ room: "Grand Premium Garden View Room with Balcony" }],
               photos: photos(["Chambre", "Façade", "Jardin", "Salon", "Piscine", "Suite"]),
             },
@@ -122,6 +125,8 @@ describe("carte hôtel horizontale", () => {
     assert.match(html, /Hôtel · 2 nuits/);
     assert.match(html, /nuit 2 sur 2/);
     assert.match(html, /Grand Premium Garden View Room with Balcony/);
+    assert.match(html, /Réservation au nom de Camille Morel · Réf. HC-4411/);
+    assert.equal(html.includes("Little Emperors"), false);
     assert.match(html, /6 photos/);
     assert.match(html, /Voir les 6 photos de Anantara Plaza Nice Hotel/);
     assert.match(html, /Voir l’hôtel/);

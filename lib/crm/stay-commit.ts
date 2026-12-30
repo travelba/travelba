@@ -2,6 +2,7 @@ import type { SupabaseClient } from "@supabase/supabase-js";
 import type { DbErrorLike } from "@/lib/crm/db-error";
 import { predecessorsOf, revivePredecessors } from "@/lib/crm/item-succession";
 import { missingDbColumn } from "@/lib/crm/optional-column";
+import { normalizeCardForWrite } from "@/lib/crm/card-fields-write";
 import {
   planDocumentRelease,
   type DocumentRelease,
@@ -55,6 +56,16 @@ function pickColumns(source: Record<string, unknown>) {
   const patch: Record<string, unknown> = {};
   for (const key of UPDATE_COLUMNS) {
     if (key in source) patch[key] = source[key];
+  }
+  if (patch.details && typeof patch.details === "object" && !Array.isArray(patch.details)) {
+    patch.details = normalizeCardForWrite(
+      typeof source.kind === "string" ? source.kind : typeof patch.kind === "string" ? patch.kind : null,
+      patch.details as Record<string, unknown>,
+      {
+        confirmation_ref: typeof patch.confirmation_ref === "string" ? patch.confirmation_ref : null,
+        supplier: typeof patch.supplier === "string" ? patch.supplier : null,
+      }
+    );
   }
   return patch;
 }

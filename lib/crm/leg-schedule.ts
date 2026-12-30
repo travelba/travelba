@@ -3,7 +3,7 @@ import { civilClock } from "@/lib/crm/airport-time";
 /**
  * Ligne fermée d’un vol ou d’un train : heures locales saisies, lieu, terminal.
  * 00:00 et une date seule ne sont pas une heure. Rien n’est inventé.
- * « 06h15 ORY T4 → 09h35 RAK T1 », et « 09h35+1 » si l’arrivée est un autre jour.
+ * « 06h15 ORY T4 → 09h35 RAK T1 », et « 09h35 J+1 » si l’arrivée est un autre jour.
  */
 
 type ScheduleItem = {
@@ -100,7 +100,7 @@ export function legScheduleLine(item: ScheduleItem | null | undefined) {
     detail(details, ["heure_arrivee", "arrival_time"])
   );
   const gap = arriveClock ? calendarGap(item.start_at, item.end_at) : 0;
-  const arriveLabel = arriveClock && gap > 0 ? `${arriveClock}+${gap}` : arriveClock;
+  const arriveLabel = arriveClock && gap > 0 ? `${arriveClock} J+${gap}` : arriveClock;
   const flight = item.kind === "flight";
   const departPlace = flight
     ? placeToken(
