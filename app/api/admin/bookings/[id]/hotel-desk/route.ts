@@ -8,6 +8,7 @@ import { clearClientStayCard, issueHotelCheckinCard, restoreHotelRequest, saveHo
 import { HOTEL_DESK_KINDS } from "@/lib/crm/types";
 import type { HotelDeskKind } from "@/lib/crm/types";
 import { createServiceClient } from "@/lib/supabase/admin";
+import { withGmailPriority } from "@/lib/crm/gmail-rate-store";
 
 export const runtime = "nodejs";
 
@@ -117,6 +118,10 @@ async function readPayload(request: Request) {
 }
 
 export async function POST(request: Request, ctx: Ctx) {
+  return withGmailPriority(() => staffHotelDeskAction(request, ctx));
+}
+
+async function staffHotelDeskAction(request: Request, ctx: Ctx) {
   const auth = await requireStaff();
   if (auth instanceof NextResponse) return auth;
   const { id } = await ctx.params;

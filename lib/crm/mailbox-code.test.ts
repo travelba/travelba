@@ -73,7 +73,7 @@ test("la lecture attend le courriel puis s’arrête", async () => {
   assert.equal(calls, 2);
 });
 
-test("une limite Gmail arrête la lecture tout de suite", async () => {
+test("une limite Gmail est retentée, puis dite si elle dure", async () => {
   let calls = 0;
   await assert.rejects(
     () =>
@@ -92,7 +92,7 @@ test("une limite Gmail arrête la lecture tout de suite", async () => {
       }),
     (error: unknown) => error instanceof Error && error.message === MAILBOX_CODE_LIMIT
   );
-  assert.equal(calls, 1);
+  assert.equal(calls, 4);
 });
 
 test("deux lectures impossibles disent que la boîte n’a pas pu être lue", async () => {

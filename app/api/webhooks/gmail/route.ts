@@ -1,8 +1,8 @@
 import { NextResponse } from "next/server";
 import { decodeGmailPushBody } from "@/lib/crm/gmail-parse";
 import { gmailConfigured } from "@/lib/crm/gmail";
-import { isGmailRateLimit, gmailRetryAfter } from "@/lib/crm/gmail-rate";
-import { gmailCoolingDown, rememberGmailCooldown } from "@/lib/crm/gmail-rate-store";
+import { isGmailCooldownSkip, isGmailRateLimit } from "@/lib/crm/gmail-rate";
+import { gmailCoolingDown } from "@/lib/crm/gmail-rate-store";
 import { captureGmailHistory } from "@/lib/crm/email-ingest";
 import { productionOnlySecret } from "@/lib/crm/preview-secrets";
 import { secretEquals } from "@/lib/crm/secret-equals";
@@ -46,8 +46,7 @@ export async function POST(request: Request) {
     const { captured } = await captureGmailHistory(decoded.historyId);
     return NextResponse.json({ ok: true, captured });
   } catch (err) {
-    if (isGmailRateLimit(err)) {
-      await rememberGmailCooldown(gmailRetryAfter(err));
+    if (isGmailRateLimit(err) || isGmailCooldownSkip(err)) {
       console.error("[webhooks/gmail]", "limite Gmail");
       // 204 : Pub/Sub n’enchaîne pas. Le cron reprend après le délai, depuis le curseur déjà stocké.
       return new NextResponse(null, { status: 204 });

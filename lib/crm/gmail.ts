@@ -15,6 +15,13 @@ import {
   type GmailHeader,
   type ParsedGmailMessage,
 } from "@/lib/crm/gmail-parse";
+import { gmailCooldownError, gmailRetryAfter } from "@/lib/crm/gmail-rate";
+import {
+  gmailCoolingDown,
+  gmailPriorityActive,
+  noteGmailSuccess,
+  rememberGmailCooldown,
+} from "@/lib/crm/gmail-rate-store";
 
 const GMAIL_API = "https://gmail.googleapis.com/gmail/v1/users/me";
 const TOKEN_URL = "https://oauth2.googleapis.com/token";
@@ -117,6 +124,8 @@ export function gmailMailboxSubjects() {
 }
 
 async function gmailApi(path: string, init?: RequestInit, mailbox?: string): Promise<Response> {
+  const box = mailbox || impersonateEmail() || undefined;
+  if (!gmailPriorityActive() && (await gmailCoolingDown({ mailbox: box }))) throw gmailCooldownError();
   const token = await accessToken(mailbox);
   const res = await fetch(`${GMAIL_API}${path}`, {
     ...init,
@@ -132,9 +141,13 @@ async function gmailApi(path: string, init?: RequestInit, mailbox?: string): Pro
       `Gmail ${res.status} ${path.split("?")[0]} ${detail.slice(0, 200)}`
     ) as Error & { status?: number; retryAfter?: number | null };
     err.status = res.status;
-    if (res.status === 429) err.retryAfter = gmailRetryAfterSeconds(res.headers.get("retry-after"));
+    if (res.status === 429) {
+      err.retryAfter = gmailRetryAfterSeconds(res.headers.get("retry-after"));
+      await rememberGmailCooldown(gmailRetryAfter(err), box);
+    }
     throw err;
   }
+  await noteGmailSuccess(box);
   return res;
 }
 

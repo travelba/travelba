@@ -4,6 +4,8 @@ import { readAllPages } from "@/lib/crm/postgrest-page";
 import { hotelCardBookingStatus } from "./dossier-status";
 import { pliantCardCaption, pliantCardNomination, pliantDesignation } from "./eta-il-fee";
 import { gmailConfigured, searchInbox } from "./gmail";
+import { gmailCooldownError, isGmailRateLimit } from "./gmail-rate";
+import { gmailCoolingDown } from "./gmail-rate-store";
 import { hotelContact, leHotelIdFromItem } from "./hotel-contact";
 import { redactPaymentUrlsInText } from "./payment-url";
 import { hotelDisplayName } from "./carnet";
@@ -214,6 +216,7 @@ async function defaultFindReplies(emails: string[], sinceMs: number): Promise<Re
   const replies: Reply[] = [];
   const safe = emails.map(safeEmail).filter(Boolean);
   if (gmailConfigured() && safe.length) {
+    if (await gmailCoolingDown()) throw gmailCooldownError();
     const since = new Date(sinceMs);
     const stamp = `${since.getUTCFullYear()}/${String(since.getUTCMonth() + 1).padStart(2, "0")}/${String(since.getUTCDate()).padStart(2, "0")}`;
     const query = `after:${stamp} (${safe.map((email) => `from:${email}`).join(" OR ")})`;
@@ -229,6 +232,7 @@ async function defaultFindReplies(emails: string[], sinceMs: number): Promise<Re
         });
       }
     } catch (error) {
+      if (isGmailRateLimit(error)) throw error;
       console.error("[hotel-arrival] gmail", error instanceof Error ? error.message : "search");
     }
   }
@@ -913,6 +917,10 @@ export async function runHotelArrivals(admin: Admin, deps: ArrivalDeps = {}, onl
       });
       acted += steps;
     } catch (error) {
+      if (isGmailRateLimit(error)) {
+        console.error("[hotel-arrival] gmail", "limite Gmail");
+        break;
+      }
       console.error("[hotel-arrival]", arrival.id, redactPaymentUrlsInText(error instanceof Error ? error.message : "échec"));
     }
   }
