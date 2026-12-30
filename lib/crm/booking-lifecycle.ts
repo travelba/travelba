@@ -118,6 +118,9 @@ export function duplicateItemRow(
     row[key] = value;
   }
   if (row.details == null) row.details = {};
+  if (row.details && typeof row.details === "object" && !Array.isArray(row.details)) {
+    row.details = { ...(row.details as Record<string, unknown>), force_billed_duplicate: true };
+  }
   return row;
 }
 

@@ -678,7 +678,13 @@ function applyFlightBaggageInput(details: Record<string, unknown>, input: Record
   }
 }
 
-function cardReply(item: Record<string, unknown>, booking: CrmBooking, price: PricePlan, warning: string | null) {
+function cardReply(
+  item: Record<string, unknown>,
+  booking: CrmBooking,
+  price: PricePlan,
+  warning: string | null,
+  saved?: { completed?: boolean; message?: string; carte_id?: string }
+) {
   const tickets = price.ticketCount && price.ticketCount > 0 ? price.ticketCount : null;
   const groupTotal = price.amountIsTotal === true;
   return {
@@ -696,6 +702,13 @@ function cardReply(item: Record<string, unknown>, booking: CrmBooking, price: Pr
     visible: item.visible_to_client === true,
     notifie: false,
     ...(warning ? { avertissement: warning } : {}),
+    ...(saved?.completed
+      ? {
+          carte_completee: true,
+          carte_id: saved.carte_id || item.id,
+          message: saved.message || "La carte existante a été complétée.",
+        }
+      : {}),
   };
 }
 
@@ -1091,9 +1104,12 @@ export async function addVol(input: Record<string, unknown>, admin?: Admin) {
   if (input.sans_prix === true && selling) throw new McpWriteError("Sans prix ne porte pas de montant.");
   body.details = withCardPriceMode(body.details as Record<string, unknown>, selling && input.sans_prix !== true ? "avec" : "sans");
   body.details = applyFlightBaggageInput(body.details as Record<string, unknown>, input);
-  const saved = await addStaffBookingCard(db, booking.id, body);
+  const flightBody: Record<string, unknown> = { ...body };
+  if (input.forcer_doublon === true) flightBody.forcer_doublon = true;
+  if (input.confirmer_doublon === true) flightBody.confirmer_doublon = true;
+  const saved = await addStaffBookingCard(db, booking.id, flightBody);
   if ("error" in saved) throw new McpWriteError(saved.error);
-  return cardReply(saved.item, booking, price, saved.ledgerWarning);
+  return cardReply(saved.item, booking, price, saved.ledgerWarning, saved);
 }
 
 function stampFlightZones(details: Record<string, unknown>) {
@@ -1570,9 +1586,12 @@ export async function addHotel(input: Record<string, unknown>, admin?: Admin) {
     (body.details || {}) as Record<string, unknown>,
     hotelSelling && input.sans_prix !== true ? "avec" : "sans"
   );
-  const saved = await addStaffBookingCard(db, booking.id, body);
+  const hotelBody: Record<string, unknown> = { ...body };
+  if (input.forcer_doublon === true) hotelBody.forcer_doublon = true;
+  if (input.confirmer_doublon === true) hotelBody.confirmer_doublon = true;
+  const saved = await addStaffBookingCard(db, booking.id, hotelBody);
   if ("error" in saved) throw new McpWriteError(saved.error);
-  return cardReply(saved.item, booking, price, saved.ledgerWarning);
+  return cardReply(saved.item, booking, price, saved.ledgerWarning, saved);
 }
 
 type SupplierNet = {

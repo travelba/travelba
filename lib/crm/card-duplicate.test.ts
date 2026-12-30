@@ -1,0 +1,180 @@
+import assert from "node:assert/strict";
+import { describe, it } from "node:test";
+import {
+  duplicateCompleteMessage,
+  fillMissingCardFields,
+  findStayDuplicate,
+  sellingPriceConflict,
+} from "./card-duplicate";
+import { decideCardWrite } from "./card-duplicate";
+
+const parkroyal = {
+  id: "54042896-bf8b-465b-8d62-749c4251627e",
+  kind: "hotel",
+  title: "PARKROYAL COLLECTION Pickering",
+  confirmation_ref: "73623577878036",
+  start_at: "2027-02-23",
+  end_at: "2027-02-24",
+  amount: 482,
+  details: { hotel_name: "PARKROYAL COLLECTION Pickering", price_mode: "avec" },
+  lifecycle: "active",
+  visible_to_client: false,
+};
+
+const parkroyalMcp = {
+  id: "",
+  kind: "hotel",
+  title: "PARKROYAL COLLECTION Pickering, Singapore",
+  confirmation_ref: "73623577878036",
+  start_at: "2027-02-23",
+  end_at: "2027-02-24",
+  amount: 482,
+  details: { hotel_name: "PARKROYAL COLLECTION Pickering, Singapore", price_mode: "avec", board: "Petit-déjeuner" },
+};
+
+describe("findStayDuplicate", () => {
+  it("reconnaît le doublon PARKROYAL après l’import", () => {
+    const hit = findStayDuplicate([parkroyal], parkroyalMcp);
+    assert.equal(hit?.reason, "same_ref");
+    assert.equal(hit?.card.id, parkroyal.id);
+  });
+
+  it("reconnaît le même hôtel dans l’ordre inverse", () => {
+    const first = { ...parkroyalMcp, id: "mcp-first" };
+    const hit = findStayDuplicate([first], parkroyal);
+    assert.equal(hit?.reason, "same_ref");
+    assert.equal(hit?.card.id, "mcp-first");
+  });
+
+  it("laisse deux segments du même PNR", () => {
+    const outbound = {
+      id: "out",
+      kind: "flight",
+      title: "Paris → Ibiza",
+      confirmation_ref: "GPQHPX",
+      start_at: "2027-06-01T08:00:00",
+      details: { flight_number: "VY1234", pnr: "GPQHPX" },
+    };
+    const inbound = {
+      id: "",
+      kind: "flight",
+      title: "Ibiza → Paris",
+      confirmation_ref: "GPQHPX",
+      start_at: "2027-06-08T18:00:00",
+      details: { flight_number: "VY1235", pnr: "GPQHPX" },
+    };
+    assert.equal(findStayDuplicate([outbound], inbound), null);
+  });
+
+  it("laisse deux chambres Little Emperors distinctes", () => {
+    const first = {
+      id: "room-a",
+      kind: "hotel",
+      title: "Marina Bay Sands",
+      confirmation_ref: "25999SH065603",
+      start_at: "2027-02-21",
+      end_at: "2027-02-23",
+    };
+    const second = {
+      id: "",
+      kind: "hotel",
+      title: "Marina Bay Sands",
+      confirmation_ref: "25999SH065604",
+      start_at: "2027-02-21",
+      end_at: "2027-02-23",
+    };
+    assert.equal(findStayDuplicate([first], second), null);
+  });
+
+  it("demande confirmation pour le même hôtel et les mêmes dates sans référence commune", () => {
+    const existing = {
+      id: "stay-1",
+      kind: "hotel",
+      title: "Mondrian Bordeaux Les Carmes",
+      confirmation_ref: null,
+      start_at: "2026-10-13",
+      end_at: "2026-10-14",
+      details: { hotel_name: "Mondrian Bordeaux Les Carmes" },
+    };
+    const incoming = {
+      id: "",
+      kind: "hotel",
+      title: "Mondrian Bordeaux",
+      confirmation_ref: null,
+      start_at: "2026-10-13",
+      end_at: "2026-10-14",
+      details: { hotel_name: "Mondrian Bordeaux" },
+    };
+    const hit = findStayDuplicate([existing], incoming);
+    assert.equal(hit?.reason, "same_hotel_dates");
+  });
+});
+
+describe("decideCardWrite", () => {
+  it("complète PARKROYAL au lieu de créer une seconde carte", () => {
+    const decision = decideCardWrite([parkroyal], parkroyalMcp, {});
+    assert.equal(decision.action, "complete");
+    if (decision.action === "complete") {
+      assert.equal(decision.card.id, parkroyal.id);
+      assert.match(decision.message, /complétée/);
+      assert.match(duplicateCompleteMessage(parkroyal.id), new RegExp(parkroyal.id));
+    }
+  });
+
+  it("refuse un prix de vente différent", () => {
+    const decision = decideCardWrite([parkroyal], { ...parkroyalMcp, amount: 510 }, {});
+    assert.equal(decision.action, "refuse");
+    if (decision.action === "refuse") {
+      assert.equal(decision.carte_id, parkroyal.id);
+      assert.match(decision.error, /prix de vente/i);
+    }
+  });
+
+  it("crée une seconde carte seulement avec forcer_doublon", () => {
+    const decision = decideCardWrite([parkroyal], parkroyalMcp, { forcer_doublon: true });
+    assert.equal(decision.action, "create");
+    if (decision.action === "create") assert.equal(decision.force, true);
+  });
+
+  it("demande confirmation sans référence commune", () => {
+    const existing = {
+      id: "stay-1",
+      kind: "hotel",
+      title: "Mondrian Bordeaux Les Carmes",
+      start_at: "2026-10-13",
+      end_at: "2026-10-14",
+      details: { hotel_name: "Mondrian Bordeaux Les Carmes" },
+    };
+    const incoming = {
+      id: "",
+      kind: "hotel",
+      title: MondrianTitle(),
+      start_at: "2026-10-13",
+      end_at: "2026-10-14",
+      details: { hotel_name: "Mondrian Bordeaux" },
+    };
+    const decision = decideCardWrite([existing], incoming, {});
+    assert.equal(decision.action, "refuse");
+    if (decision.action === "refuse") assert.equal(decision.confirmation_requise, true);
+    const confirmed = decideCardWrite([existing], incoming, { confirmer_doublon: true });
+    assert.equal(confirmed.action, "complete");
+  });
+});
+
+function MondrianTitle() {
+  return "Mondrian Bordeaux";
+}
+
+describe("fillMissingCardFields", () => {
+  it("complète la pension sans changer le prix ni inventer la visibilité", () => {
+    const filled = fillMissingCardFields(parkroyal, parkroyalMcp);
+    assert.equal(filled.details.board, "Petit-déjeuner");
+    assert.equal(filled.amount, 482);
+    assert.equal("visible_to_client" in filled, false);
+  });
+
+  it("détecte un conflit de prix de vente", () => {
+    assert.equal(sellingPriceConflict(parkroyal, { ...parkroyalMcp, amount: 500 }), true);
+    assert.equal(sellingPriceConflict(parkroyal, parkroyalMcp), false);
+  });
+});

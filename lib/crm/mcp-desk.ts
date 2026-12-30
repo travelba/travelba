@@ -539,6 +539,8 @@ export async function ajouterCarte(input: Record<string, unknown>, deps: DeskDep
   const kind = kindOf(input.type);
   if (!kind) throw new McpWriteError("Type de carte inconnu.");
   const body = cardBody(input, kind);
+  if (input.forcer_doublon === true) body.forcer_doublon = true;
+  if (input.confirmer_doublon === true) body.confirmer_doublon = true;
   const booking = await bookingOf(input, deps);
   const add = deps.addCard ?? addStaffBookingCard;
   const result = await add(clientOf(deps, Boolean(deps.addCard)), booking.id, body);
@@ -548,6 +550,9 @@ export async function ajouterCarte(input: Record<string, unknown>, deps: DeskDep
     dossier_id: booking.id,
     reference: booking.reference,
     avertissement: result.ledgerWarning,
+    ...(result.completed
+      ? { carte_completee: true, message: result.message || "La carte existante a été complétée." }
+      : {}),
   };
 }
 
