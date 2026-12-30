@@ -95,10 +95,20 @@ export async function insertItemRow(supabase: SupabaseClient, payload: Record<st
       payload,
       { source: "ingest" }
     );
-    if (guarded.action === "refuse") return { data: null, error: { message: guarded.error } };
-    if (guarded.action === "complete") return { data: guarded.item, error: null };
-    payload = { ...payload, details: guarded.details };
+    const paid = payload.supplier_paid === true || payload.remplacement === true;
+    if (guarded.action === "refuse" && !paid) return { data: null, error: { message: guarded.error } };
+    if (guarded.action === "complete" && !paid) return { data: guarded.item, error: null };
+    if (guarded.action === "create") payload = { ...payload, details: guarded.details };
   }
+  if (payload.supplier_paid === true || payload.remplacement === true) {
+    const details =
+      payload.details && typeof payload.details === "object" && !Array.isArray(payload.details)
+        ? (payload.details as Record<string, unknown>)
+        : {};
+    payload = { ...payload, details: { ...details, force_billed_duplicate: true } };
+  }
+  delete payload.supplier_paid;
+  delete payload.remplacement;
   const written = await writeBookingItem(supabase, "insert", payload);
   if (!written.error && written.data && bookingId) {
     await journalCardWrite({

@@ -283,6 +283,7 @@ async function insertPricedHotelCard(admin: Admin, row: Record<string, unknown>)
   return insertItemRow(admin, {
     ...row,
     price_mode: mode,
+    supplier_paid: true,
     details: withCardPriceMode(details, mode),
   });
 }

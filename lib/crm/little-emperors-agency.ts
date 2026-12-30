@@ -402,6 +402,7 @@ export async function bookLeAgencyStay(
     start_at: quote.checkIn,
     end_at: quote.checkOut,
     amount: sell,
+    supplier_paid: true,
     visible_to_client: false,
     include_in_ledger: false,
     details,

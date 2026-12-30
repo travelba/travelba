@@ -672,6 +672,7 @@ async function linkDossier(supabase: SupabaseClient, row: BookingRow) {
     start_at: row.checkin,
     end_at: row.checkout,
     amount: null,
+    supplier_paid: true,
     visible_to_client: false,
     include_in_ledger: false,
     details: {

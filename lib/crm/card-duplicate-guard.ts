@@ -15,9 +15,30 @@ const CARD_COLUMNS =
   "id, kind, title, supplier, confirmation_ref, start_at, end_at, amount, details, lifecycle, visible_to_client, price_mode, include_in_ledger";
 
 export async function loadActiveBookingCards(supabase: SupabaseClient, bookingId: string) {
-  const { data, error } = await supabase.from("crm_booking_items").select(CARD_COLUMNS).eq("booking_id", bookingId);
+  const [{ data, error }, booking] = await Promise.all([
+    supabase.from("crm_booking_items").select(CARD_COLUMNS).eq("booking_id", bookingId),
+    supabase
+      .from("crm_bookings")
+      .select("status, archived_at, price_mode, client_settles_stay")
+      .eq("id", bookingId)
+      .maybeSingle(),
+  ]);
   if (error) return { error: dbErrorMessage(error as DbErrorLike, "Cartes du dossier illisibles.") };
-  return { cards: ((data || []) as DuplicateCard[]).filter((row) => row.id) };
+  const row = booking.data as {
+    status?: string | null;
+    archived_at?: string | null;
+    price_mode?: string | null;
+    client_settles_stay?: boolean | null;
+  } | null;
+  const billable =
+    row?.status !== "cancelled" &&
+    !row?.archived_at &&
+    row?.price_mode !== "forfait" &&
+    row?.client_settles_stay !== true;
+  return {
+    cards: ((data || []) as DuplicateCard[]).filter((card) => card.id && card.lifecycle !== "superseded"),
+    billable,
+  };
 }
 
 export { decideCardWrite };
@@ -95,6 +116,9 @@ export async function guardDirectCardWrite(
 > {
   const loaded = await loadActiveBookingCards(supabase, bookingId);
   if ("error" in loaded) return { action: "refuse", error: loaded.error || "Cartes du dossier illisibles.", carte_id: "" };
+  if (!loaded.billable && incoming.kind !== "hotel") {
+    return { action: "create", details: incoming.details, force: false };
+  }
   const decision = decideCardWrite(loaded.cards, incoming, body, ignoreId);
   if (decision.action === "refuse") {
     return {

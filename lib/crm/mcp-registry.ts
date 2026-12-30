@@ -1840,6 +1840,7 @@ export const MCP_TOOLS: ToolDef[] = [
       decalage_jour: z.number().optional().describe("Jours à ajouter si l’arrivée est encore le jour du départ, 0 à 3"),
       cabine: z.string().trim().max(80).optional().describe("Cabine"),
       pnr: z.string().trim().max(40).optional().describe("PNR"),
+      forcer_doublon: z.boolean().optional().describe("true : autorise une carte qui recoupe une réservation déjà au dossier. Journalisé"),
       voyageur_ids: z
         .array(z.string())
         .optional()
@@ -2111,6 +2112,7 @@ export const MCP_TOOLS: ToolDef[] = [
       annulation: z.union([z.string(), z.array(z.string())]).optional().describe("Conditions d’annulation, seulement si elles sont connues"),
       avantages: z.union([z.string(), z.array(z.string())]).optional().describe("Avantages, une ligne ou une liste"),
       notes: z.string().trim().max(2000).optional().describe("Notes de la carte"),
+      forcer_doublon: z.boolean().optional().describe("true : autorise une carte hôtel qui recoupe une réservation déjà facturée. Journalisé"),
       reference_le: z
         .string()
         .trim()
@@ -2806,6 +2808,7 @@ export const MCP_TOOLS: ToolDef[] = [
         .boolean()
         .optional()
         .describe("Retire la lecture douteuse. Les autres détails restent"),
+      forcer_doublon: z.boolean().optional().describe("true : autorise une carte qui recoupe une réservation déjà au dossier. Journalisé"),
     },
     run: (args) => modifierCarte(args),
   },

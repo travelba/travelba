@@ -1,4 +1,5 @@
--- Garde-fou : une même réservation facturée deux fois, y compris entre dossiers.
+-- Garde-fou : une même réservation d’hôtel facturée deux fois, y compris entre dossiers.
+-- Vols et trains ne sont pas concernés : un même PNR peut être réparti par passager.
 -- Ne bloque que les nouvelles écritures qui créent ou activent un doublon facturé.
 -- Les doublons déjà en base restent modifiables. Contournement : details.force_billed_duplicate = true.
 -- À jouer à la main. Aucune ligne existante n’est réécrite.
@@ -16,7 +17,7 @@ as $$
   end;
 $$;
 
-create or replace function public.crm_card_ref_tokens(confirmation_ref text, details jsonb)
+create or replace function public.crm_hotel_ref_tokens(confirmation_ref text)
 returns text[]
 language sql
 immutable
@@ -24,59 +25,45 @@ as $$
   select coalesce(array_agg(distinct token), '{}')
   from (
     select upper(regexp_replace(part, '[^A-Za-z0-9]', '', 'g')) as token
-    from regexp_split_to_table(coalesce(confirmation_ref, '') || ' ' || coalesce(details->>'pnr', ''), '[;,\s/|]+') as part
+    from regexp_split_to_table(coalesce(confirmation_ref, ''), '[;,/|]+') as part
   ) tokens
-  where length(token) >= 5;
+  where length(token) >= 5
+    and token not in ('CONFIRMATION', 'BOOKING', 'RESERVATION', 'REFERENCE', 'CONFIRME', 'CONFIRMED');
 $$;
 
-create or replace function public.crm_card_same_stay(
-  kind text,
+create index if not exists crm_booking_items_hotel_ref_tokens_idx
+  on public.crm_booking_items
+  using gin (public.crm_hotel_ref_tokens(confirmation_ref))
+  where kind = 'hotel';
+
+create or replace function public.crm_hotel_nights_overlap(
   start_a timestamptz,
   end_a timestamptz,
-  details_a jsonb,
   start_b timestamptz,
-  end_b timestamptz,
-  details_b jsonb
+  end_b timestamptz
 )
 returns boolean
-language plpgsql
+language sql
 immutable
 as $$
-declare
-  day_a date := start_a::date;
-  day_b date := start_b::date;
-  end_day_a date := coalesce(end_a::date, day_a);
-  end_day_b date := coalesce(end_b::date, day_b);
-  flight_a text := upper(regexp_replace(coalesce(details_a->>'flight_number', ''), '[^A-Za-z0-9]', '', 'g'));
-  flight_b text := upper(regexp_replace(coalesce(details_b->>'flight_number', ''), '[^A-Za-z0-9]', '', 'g'));
-begin
-  if kind = 'hotel' then
-    if day_a is null or day_b is null then
-      return true;
-    end if;
-    return day_a <= end_day_b and day_b <= end_day_a;
-  end if;
-  if kind = 'flight' then
-    if day_a is null or day_b is null or day_a <> day_b then
-      return false;
-    end if;
-    if flight_a = '' or flight_b = '' then
-      return true;
-    end if;
-    return flight_a = flight_b
-      or regexp_replace(flight_a, '^[A-Z]+', '') = regexp_replace(flight_b, '^[A-Z]+', '');
-  end if;
-  if kind = 'rail' then
-    if day_a is null or day_b is null then
-      return true;
-    end if;
-    return day_a = day_b;
-  end if;
-  if day_a is not null and day_b is not null then
-    return day_a = day_b;
-  end if;
-  return true;
-end;
+  select case
+    when start_a is null or start_b is null then false
+    else start_a::date < coalesce(end_b::date, (start_b::date + 1))
+     and start_b::date < coalesce(end_a::date, (start_a::date + 1))
+     and start_a::date <> coalesce(end_b::date, start_b::date)
+     and start_b::date <> coalesce(end_a::date, start_a::date)
+  end;
+$$;
+
+create or replace function public.crm_booking_cards_are_billed(booking public.crm_bookings)
+returns boolean
+language sql
+stable
+as $$
+  select booking.status is distinct from 'cancelled'
+    and booking.archived_at is null
+    and coalesce(booking.price_mode, 'cartes') <> 'forfait'
+    and coalesce(booking.client_settles_stay, false) = false;
 $$;
 
 create or replace function public.crm_guard_billed_card_duplicate()
@@ -88,14 +75,20 @@ declare
   was_billed boolean;
   tokens text[];
   hit uuid;
+  dossier text;
+  booking public.crm_bookings;
 begin
-  if coalesce(new.lifecycle, 'active') <> 'active' then
+  if new.kind is distinct from 'hotel' then
     return new;
   end if;
-  if new.kind in ('fee', 'expense', 'chauffeur', 'greeter', 'visa', 'checkin') then
+  if coalesce(new.lifecycle, 'active') <> 'active' or new.superseded_by is not null then
     return new;
   end if;
   if coalesce(new.details->>'force_billed_duplicate', '') = 'true' then
+    return new;
+  end if;
+  select * into booking from public.crm_bookings where id = new.booking_id;
+  if booking.id is null or not public.crm_booking_cards_are_billed(booking) then
     return new;
   end if;
   billed := public.crm_card_billed_mode(new.details, new.price_mode, new.amount) = 'avec'
@@ -103,10 +96,14 @@ begin
   if not billed then
     return new;
   end if;
+  if new.start_at is null then
+    return new;
+  end if;
   if tg_op = 'UPDATE' then
     was_billed := public.crm_card_billed_mode(old.details, old.price_mode, old.amount) = 'avec'
       and coalesce(old.amount, 0) > 0
-      and coalesce(old.lifecycle, 'active') = 'active';
+      and coalesce(old.lifecycle, 'active') = 'active'
+      and old.superseded_by is null;
     if was_billed
       and old.kind is not distinct from new.kind
       and old.confirmation_ref is not distinct from new.confirmation_ref
@@ -118,31 +115,28 @@ begin
       return new;
     end if;
   end if;
-  tokens := public.crm_card_ref_tokens(new.confirmation_ref, new.details);
+  tokens := public.crm_hotel_ref_tokens(new.confirmation_ref);
   if tokens is null or array_length(tokens, 1) is null then
     return new;
   end if;
-  select other.id into hit
+  select other.id, other_booking.reference
+    into hit, dossier
   from public.crm_booking_items other
+  join public.crm_bookings other_booking on other_booking.id = other.booking_id
   where other.id is distinct from new.id
+    and other.kind = 'hotel'
     and coalesce(other.lifecycle, 'active') = 'active'
-    and other.kind = new.kind
+    and other.superseded_by is null
+    and public.crm_booking_cards_are_billed(other_booking)
     and public.crm_card_billed_mode(other.details, other.price_mode, other.amount) = 'avec'
     and coalesce(other.amount, 0) > 0
-    and public.crm_card_ref_tokens(other.confirmation_ref, other.details) && tokens
-    and public.crm_card_same_stay(
-      new.kind,
-      other.start_at,
-      other.end_at,
-      other.details,
-      new.start_at,
-      new.end_at,
-      new.details
-    )
+    and other.start_at is not null
+    and public.crm_hotel_ref_tokens(other.confirmation_ref) && tokens
+    and public.crm_hotel_nights_overlap(other.start_at, other.end_at, new.start_at, new.end_at)
   limit 1;
   if hit is not null then
-    raise exception 'Cette réservation est déjà facturée sur la carte %.', hit
-      using errcode = '23505';
+    raise exception 'Cette réservation d’hôtel est déjà facturée sur % (carte %). Forcez seulement s’il s’agit d’une autre chambre.', dossier, hit
+      using errcode = 'TBD01';
   end if;
   return new;
 end;
@@ -150,7 +144,7 @@ $$;
 
 drop trigger if exists trg_crm_guard_billed_card_duplicate on public.crm_booking_items;
 create trigger trg_crm_guard_billed_card_duplicate
-before insert or update of kind, confirmation_ref, start_at, end_at, amount, details, price_mode, lifecycle
+before insert or update of kind, confirmation_ref, start_at, end_at, amount, details, price_mode, lifecycle, superseded_by, booking_id
 on public.crm_booking_items
 for each row
 execute function public.crm_guard_billed_card_duplicate();

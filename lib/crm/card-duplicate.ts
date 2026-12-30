@@ -5,12 +5,12 @@ import {
   findHotelSameStay,
   findMatchingItem,
   flightPnrsConflict,
-  hotelRefTokens,
   hotelRefsShareBooking,
   itemMatchKey,
   joinConfirmationRefs,
   type MatchableItem,
 } from "./item-match";
+import { namesReferToSamePerson } from "./person-match";
 import { isActiveItem, isExtraItemKind, isLedgerExpenseKind } from "./types";
 
 export const FORCE_BILLED_DUPLICATE = "force_billed_duplicate";
@@ -72,6 +72,11 @@ function day(value: string | null | undefined) {
   return /^\d{4}-\d{2}-\d{2}$/.test(raw) ? raw : "";
 }
 
+function nextDay(iso: string) {
+  const [year, month, date] = iso.split("-").map(Number);
+  return new Date(Date.UTC(year, month - 1, date + 1)).toISOString().slice(0, 10);
+}
+
 function money(value: unknown) {
   if (value == null || value === "") return null;
   const amount = typeof value === "number" ? value : Number(String(value).replace(",", "."));
@@ -101,11 +106,68 @@ export function cardIsBilled(item: {
   return amount != null && amount > 0;
 }
 
+const GENERIC_REFS = new Set(["CONFIRMATION", "BOOKING", "RESERVATION", "REFERENCE", "CONFIRME", "CONFIRMED"]);
+
+function normRef(value: string) {
+  return value
+    .normalize("NFD")
+    .replace(/[\u0300-\u036f]/g, "")
+    .toUpperCase()
+    .replace(/[^A-Z0-9]/g, "");
+}
+
+/** Référence entière, découpée seulement sur `; , / |`. Les espaces ne séparent pas. */
+export function reservationRefTokens(ref: string | null | undefined) {
+  const tokens: string[] = [];
+  const seen = new Set<string>();
+  for (const part of String(ref || "").split(/[;,/|]+/)) {
+    const token = normRef(part);
+    if (token.length < 5 || GENERIC_REFS.has(token) || seen.has(token)) continue;
+    seen.add(token);
+    tokens.push(token);
+  }
+  return tokens;
+}
+
 function cardRefTokens(item: MatchableItem) {
-  const tokens = new Set(hotelRefTokens(item.confirmation_ref));
+  const tokens = new Set(reservationRefTokens(item.confirmation_ref));
   const pnr = item.details && typeof item.details.pnr === "string" ? item.details.pnr : "";
-  for (const token of hotelRefTokens(pnr)) tokens.add(token);
+  for (const token of reservationRefTokens(pnr)) tokens.add(token);
   return [...tokens];
+}
+
+function passengerRows(item: MatchableItem) {
+  const rows = item.details?.passengers;
+  if (!Array.isArray(rows)) return [];
+  return rows
+    .map((row) => {
+      if (!row || typeof row !== "object") return null;
+      const person = row as { first_name?: unknown; last_name?: unknown; ticket_number?: unknown };
+      const first_name = typeof person.first_name === "string" ? person.first_name.trim() : "";
+      const last_name = typeof person.last_name === "string" ? person.last_name.trim() : "";
+      const ticket = String(person.ticket_number || "").replace(/\D/g, "");
+      if (!first_name && !last_name && ticket.length !== 13) return null;
+      return { first_name, last_name, ticket_number: ticket.length === 13 ? ticket : "" };
+    })
+    .filter((row): row is { first_name: string; last_name: string; ticket_number: string } => Boolean(row));
+}
+
+/** Passagers et billets tous disjoints : ce n’est pas la même carte, même PNR. */
+export function passengersDisjoint(left: MatchableItem, right: MatchableItem) {
+  const a = passengerRows(left);
+  const b = passengerRows(right);
+  if (!a.length || !b.length) return false;
+  const ticketsA = a.map((row) => row.ticket_number).filter(Boolean);
+  const ticketsB = b.map((row) => row.ticket_number).filter(Boolean);
+  if (ticketsA.length && ticketsB.length && ticketsA.some((ticket) => ticketsB.includes(ticket))) return false;
+  return !a.some((person) =>
+    b.some((other) =>
+      namesReferToSamePerson(
+        { first_name: person.first_name, last_name: person.last_name },
+        { first_name: other.first_name, last_name: other.last_name }
+      )
+    )
+  );
 }
 
 export function cardsShareNormalizedRef(left: MatchableItem, right: MatchableItem) {
@@ -113,6 +175,9 @@ export function cardsShareNormalizedRef(left: MatchableItem, right: MatchableIte
   const b = cardRefTokens(right);
   if (a.some((token) => b.includes(token))) return true;
   if ((left.kind || "") === "hotel" && (right.kind || "") === "hotel") {
+    const leftTokens = reservationRefTokens(left.confirmation_ref);
+    const rightTokens = reservationRefTokens(right.confirmation_ref);
+    if (!leftTokens.length || !rightTokens.length) return false;
     return hotelRefsShareBooking(left.confirmation_ref, right.confirmation_ref);
   }
   return false;
@@ -121,10 +186,12 @@ export function cardsShareNormalizedRef(left: MatchableItem, right: MatchableIte
 function hotelStayAligns(left: MatchableItem, right: MatchableItem) {
   const leftStart = day(left.start_at);
   const rightStart = day(right.start_at);
-  if (!leftStart || !rightStart) return true;
+  if (!leftStart || !rightStart) return false;
   const leftEnd = day(left.end_at) || leftStart;
   const rightEnd = day(right.end_at) || rightStart;
-  return leftStart <= rightEnd && rightStart <= leftEnd;
+  const leftCheckout = leftEnd > leftStart ? leftEnd : nextDay(leftStart);
+  const rightCheckout = rightEnd > rightStart ? rightEnd : nextDay(rightStart);
+  return leftStart < rightCheckout && rightStart < leftCheckout;
 }
 
 function railStayAligns(left: MatchableItem, right: MatchableItem) {
@@ -166,15 +233,23 @@ export function findStayDuplicate(existing: DuplicateCard[], incoming: Matchable
   const active = existing
     .filter((row) => isActiveItem(row) && (row.kind || "") === (incoming.kind || ""))
     .map((row) => ({ ...row, kind: row.kind || "" }));
-  const sameRef = active.find((row) => cardsShareNormalizedRef(row, probe) && sameStayOrSegment(row, probe));
+  const sameParty = (row: MatchableItem) =>
+    (probe.kind || "") !== "flight" && (probe.kind || "") !== "rail" ? true : !passengersDisjoint(row, probe);
+  const sameRef = active.find(
+    (row) => cardsShareNormalizedRef(row, probe) && sameStayOrSegment(row, probe) && sameParty(row)
+  );
   if (sameRef) return { reason: "same_ref", card: sameRef };
   if ((probe.kind || "") === "flight") {
     const flight = findFlightCard(active, probe);
-    if (flight && cardsShareNormalizedRef(flight, probe)) return { reason: "same_ref", card: flight };
-    if (flight && !cardRefTokens(probe).length) return { reason: "same_ref", card: flight };
+    if (flight && !passengersDisjoint(flight, probe) && cardsShareNormalizedRef(flight, probe)) {
+      return { reason: "same_ref", card: flight };
+    }
+    if (flight && !passengersDisjoint(flight, probe) && !cardRefTokens(probe).length) {
+      return { reason: "same_ref", card: flight };
+    }
   }
   const keyed = findMatchingItem(active, probe);
-  if (keyed && cardsShareNormalizedRef(keyed, probe) && sameStayOrSegment(keyed, probe)) {
+  if (keyed && !passengersDisjoint(keyed, probe) && cardsShareNormalizedRef(keyed, probe) && sameStayOrSegment(keyed, probe)) {
     return { reason: "same_ref", card: keyed };
   }
   if ((probe.kind || "") === "hotel") {

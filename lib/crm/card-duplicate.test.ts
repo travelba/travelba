@@ -66,6 +66,94 @@ describe("findStayDuplicate", () => {
     assert.equal(findStayDuplicate([outbound], inbound), null);
   });
 
+  it("ne découpe pas une référence sur les espaces", () => {
+    const existing = {
+      id: "exp-1",
+      kind: "hotel",
+      title: "Hôtel",
+      confirmation_ref: "Expedia 73572000696059 (n° hôtel en attente)",
+      start_at: "2026-10-23",
+      end_at: "2026-10-24",
+    };
+    const incoming = {
+      id: "",
+      kind: "hotel",
+      title: "Autre",
+      confirmation_ref: "73572000696059",
+      start_at: "2026-10-23",
+      end_at: "2026-10-24",
+    };
+    assert.equal(findStayDuplicate([existing], incoming), null);
+  });
+
+  it("ignore une référence générique", () => {
+    const existing = {
+      id: "gen-1",
+      kind: "hotel",
+      title: "Hôtel A",
+      confirmation_ref: "CONFIRMATION",
+      start_at: "2026-10-23",
+      end_at: "2026-10-24",
+    };
+    const incoming = {
+      id: "",
+      kind: "hotel",
+      title: "Hôtel B",
+      confirmation_ref: "CONFIRMATION",
+      start_at: "2026-10-23",
+      end_at: "2026-10-24",
+    };
+    assert.equal(findStayDuplicate([existing], incoming), null);
+  });
+
+  it("ne fusionne pas deux séjours d’hôtel consécutifs sous la même référence", () => {
+    const first = {
+      id: "stay-a",
+      kind: "hotel",
+      title: "Hôtel",
+      confirmation_ref: "B6V6AL50506",
+      start_at: "2026-12-05",
+      end_at: "2026-12-08",
+    };
+    const next = {
+      id: "",
+      kind: "hotel",
+      title: "Hôtel",
+      confirmation_ref: "B6V6AL50506",
+      start_at: "2026-12-08",
+      end_at: "2026-12-10",
+    };
+    assert.equal(findStayDuplicate([first], next), null);
+  });
+
+  it("laisse deux vols du même PNR aux passagers disjoints", () => {
+    const evelyne = {
+      id: "fisch",
+      kind: "flight",
+      title: "Paris → Marrakech",
+      confirmation_ref: "YSD84O",
+      start_at: "2027-02-14T08:00:00",
+      details: {
+        flight_number: "AT749",
+        pnr: "YSD84O",
+        passengers: [{ first_name: "Evelyne", last_name: "Fisch" }],
+      },
+    };
+    const shirley = {
+      id: "",
+      kind: "flight",
+      title: "Paris → Marrakech",
+      confirmation_ref: "YSD84O",
+      start_at: "2027-02-14T08:00:00",
+      details: {
+        flight_number: "AT749",
+        pnr: "YSD84O",
+        passengers: [{ first_name: "Shirley", last_name: "Bchir" }],
+      },
+    };
+    assert.equal(findStayDuplicate([evelyne], shirley), null);
+  });
+
   it("laisse deux chambres Little Emperors distinctes", () => {
     const first = {
       id: "room-a",

@@ -1313,6 +1313,7 @@ export async function updateVol(input: Record<string, unknown>, admin?: Admin) {
   }
   if (input.sans_prix === true) details.price_mode = "sans";
   else if (input.avec_prix === true || prix != null || prixTotal != null) details.price_mode = sold ? "avec" : "sans";
+  if (input.forcer_doublon === true) patch.forcer_doublon = true;
   const saved = await patchStaffBookingCard(db, booking.id, carteId, patch);
   if ("error" in saved) throw new McpWriteError(saved.error);
   await resyncAccueilVip(db, booking.id);
@@ -1991,6 +1992,7 @@ export async function updateHotel(
   ].some((key) => input[key] != null && input[key] !== "");
   if (!asked && !eraseWarning) throw new McpWriteError("Rien à modifier.");
 
+  if (input.forcer_doublon === true) patch.forcer_doublon = true;
   const saved = await patchStaffBookingCard(db, booking.id, carteId, patch);
   if ("error" in saved) throw new McpWriteError(saved.error);
   const savedDetails =

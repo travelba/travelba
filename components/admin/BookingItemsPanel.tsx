@@ -504,6 +504,7 @@ export function BookingItemsPanel({
   const [searchingHotel, setSearchingHotel] = useState(false);
   const [ficheRevision, setFicheRevision] = useState(0);
   const [error, setError] = useState<string | null>(null);
+  const [forceDuplicate, setForceDuplicate] = useState(false);
   const rowsRef = useRef(rows);
   const cardRowsRef = useRef<CrmBookingItem[]>([]);
   const orderDirty = useRef(false);
@@ -848,8 +849,8 @@ export function BookingItemsPanel({
         body: JSON.stringify({
           commit: true,
           deleted: plan.deleted,
-          updated: plan.updated,
-          created: plan.created.map((step) => ({ ...step, client_id: step.id })),
+          created: plan.created.map((step) => ({ ...step, client_id: step.id, ...(forceDuplicate ? { forcer_doublon: true } : {}) })),
+          updated: plan.updated.map((step) => ({ ...step, ...(forceDuplicate ? { forcer_doublon: true } : {}) })),
           order: plan.order,
         }),
       });
@@ -1571,6 +1572,18 @@ export function BookingItemsPanel({
         </div>
       ) : null}
       {error ? <p className="mt-2 text-sm text-accent">{error}</p> : null}
+      {error && /déjà|doublon|carte/i.test(error) ? (
+        <button
+          type="button"
+          className="admin-tap mt-2 rounded-full border border-[#e8e4dc] bg-white px-4 py-2 text-sm font-semibold text-[var(--admin-navy)]"
+          onClick={() => {
+            setForceDuplicate(true);
+            setError("Le prochain Enregistrer forcera la carte en double. Ce geste est journalisé.");
+          }}
+        >
+          Forcer le doublon
+        </button>
+      ) : null}
       {composer ? (
         <StepAddDialog
           bookingId={bookingId}

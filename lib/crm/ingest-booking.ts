@@ -668,6 +668,7 @@ async function upsertItemsAndTravelers(
           sort_order: sort++,
           ...payload,
           details: insertedDetails,
+          ...(replacing ? { remplacement: true } : {}),
         });
         if (error) throw dbFailure(error, "Carte non enregistrée.");
         if (inserted?.id) {
