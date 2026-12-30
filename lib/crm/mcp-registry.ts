@@ -154,6 +154,7 @@ import {
 } from "@/lib/crm/mcp-signup";
 import { currentMcpAccess } from "@/lib/crm/mcp-auth";
 import { recordAgencyJournal } from "@/lib/crm/agency-log";
+import { runWithMcpTool } from "@/lib/crm/mcp-tool";
 import { mcpWriteJournalDraft } from "@/lib/crm/mcp-journal";
 import { mcpStaffDenial } from "@/lib/crm/mcp-role";
 import { lireRecherchesHotels } from "@/lib/crm/hotel-activity-run";
@@ -325,7 +326,7 @@ async function guard(
   const denial = mcpStaffDenial(name, currentMcpAccess().staff);
   if (denial) return failed(denial);
   try {
-    const value = await run();
+    const value = await runWithMcpTool(name, run);
     if (write && !selfJournal) await journalPersonalWrite(name, args);
     return text(value, keepPieceNumber, keepSignedUrl, keepCardSecrets);
   } catch (err) {
@@ -1782,7 +1783,7 @@ export const MCP_TOOLS: ToolDef[] = [
     name: "ajouter_vol",
     write: true,
     description:
-      "Ajoute une carte vol au dossier, comme dans l’agence : compagnie, numéro, aéroports, horaires locaux, cabine, PNR, voyageurs, prix, bagages. La carte arrive masquée. Avec un prix, elle est « Avec prix » et aura sa ligne quand le séjour sera montré. Sans prix, ou prix à zéro, elle est « Sans prix » : rien n’est affiché au client et aucune ligne n’est créée. avec_prix exige un montant. sans_prix n’en prend pas. Aucun frais de billeterie n’est ajouté. Une correspondance (arrivée et départ en avion en moins de 24 h, sans hôtel ni autre service sur place) sort du titre et d’une destination qui n’est qu’une liste de villes. Le domicile (départ, retour, ville de la fiche) en sort aussi. Une nuit d’hôtel garde la ville, sauf si c’est seulement le domicile. Un aller simple vers une ville où l’on reste la garde. Une devise différente de celle du dossier reste le prix du document, sans conversion. Le séjour caché ne débite pas. Aucun message.",
+      "Ajoute une carte vol au dossier, comme dans l’agence : compagnie, numéro, aéroports, horaires locaux, cabine, PNR, voyageurs, prix, bagages. La carte arrive masquée. Avec un prix, elle est « Avec prix » et aura sa ligne quand le séjour sera montré. Sans prix, ou prix à zéro, elle est « Sans prix » : rien n’est affiché au client et aucune ligne n’est créée. avec_prix exige un montant. sans_prix n’en prend pas. Aucun frais de billeterie n’est ajouté. Une correspondance (arrivée et départ en avion en moins de 24 h, sans hôtel ni autre service sur place) sort du titre et d’une destination qui n’est qu’une liste de villes. Le domicile (départ, retour, ville de la fiche) en sort aussi. Une nuit d’hôtel garde la ville, sauf si c’est seulement le domicile. Un aller simple vers une ville où l’on reste la garde. Une devise différente de celle du dossier reste le prix du document, sans conversion. Même PNR, autre segment : une autre carte. Même vol, même jour, même PNR : la carte déjà là est complétée, sans seconde carte. forcer_doublon true crée quand même, et c’est journalisé. Le séjour caché ne débite pas. Aucun message.",
     input: {
       dossier_id: z.string().trim().max(80).optional().describe("Identifiant du dossier"),
       reference: z.string().trim().max(80).optional().describe("Référence du dossier"),
@@ -1814,6 +1815,8 @@ export const MCP_TOOLS: ToolDef[] = [
         .array(z.record(z.string(), z.unknown()))
         .optional()
         .describe("Franchise par passager : { nom, bagages }. À utiliser quand les bagages diffèrent"),
+      forcer_doublon: z.boolean().optional().describe("true : crée une seconde carte malgré une réservation déjà au dossier. Journalisé"),
+      confirmer_doublon: z.boolean().optional().describe("true : confirme un même hôtel et les mêmes dates sans référence commune"),
     },
     run: (args) => addVol(args),
   },
@@ -1837,6 +1840,7 @@ export const MCP_TOOLS: ToolDef[] = [
       decalage_jour: z.number().optional().describe("Jours à ajouter si l’arrivée est encore le jour du départ, 0 à 3"),
       cabine: z.string().trim().max(80).optional().describe("Cabine"),
       pnr: z.string().trim().max(40).optional().describe("PNR"),
+      forcer_doublon: z.boolean().optional().describe("true : autorise une carte qui recoupe une réservation déjà au dossier. Journalisé"),
       voyageur_ids: z
         .array(z.string())
         .optional()
@@ -1942,7 +1946,7 @@ export const MCP_TOOLS: ToolDef[] = [
     name: "ajouter_hotel",
     write: true,
     description:
-      "Ajoute une carte hôtel, masquée. Sans prix, elle est « Sans prix ». Un prix la passe « Avec prix » et crée sa ligne quand le séjour est montré. avec_prix exige un montant. Nom, ville, pays, dates, chambre, pension, inclus, confirmation, fournisseur, prix (THB compris), adresse, heures d’arrivée et de départ, photos https et texte d’annulation s’ils sont indiqués. Si la pension ou les inclus disent le petit-déjeuner, la carte le garde (inclus ou non inclus). Le séjour caché ne débite pas. Aucun message.",
+      "Ajoute une carte hôtel, masquée. Sans prix, elle est « Sans prix ». Un prix la passe « Avec prix » et crée sa ligne quand le séjour est montré. avec_prix exige un montant. Nom, ville, pays, dates, chambre, pension, inclus, confirmation, fournisseur, prix (THB compris), adresse, heures d’arrivée et de départ, photos https et texte d’annulation s’ils sont indiqués. Si la pension ou les inclus disent le petit-déjeuner, la carte le garde (inclus ou non inclus). Même référence et même séjour : la carte existante est complétée, la réponse le dit, la visibilité ne change pas. Un prix de vente différent est refusé, avec le carte_id. Même hôtel et mêmes dates sans référence commune : confirmer_doublon true. forcer_doublon true crée une seconde carte, journalisé. Le séjour caché ne débite pas. Aucun message.",
     input: {
       dossier_id: z.string().trim().max(80).optional().describe("Identifiant du dossier"),
       reference: z.string().trim().max(80).optional().describe("Référence du dossier"),
@@ -1978,6 +1982,8 @@ export const MCP_TOOLS: ToolDef[] = [
         .optional()
         .describe("Jusqu’à huit photos https de la chambre ou de l’hôtel"),
       voyageurs: z.array(z.string()).optional().describe("Identifiants des voyageurs du dossier"),
+      forcer_doublon: z.boolean().optional().describe("true : crée une seconde carte malgré une réservation déjà au dossier. Journalisé"),
+      confirmer_doublon: z.boolean().optional().describe("true : confirme un même hôtel et les mêmes dates sans référence commune"),
     },
     run: (args) => addHotel(args),
   },
@@ -2106,6 +2112,7 @@ export const MCP_TOOLS: ToolDef[] = [
       annulation: z.union([z.string(), z.array(z.string())]).optional().describe("Conditions d’annulation, seulement si elles sont connues"),
       avantages: z.union([z.string(), z.array(z.string())]).optional().describe("Avantages, une ligne ou une liste"),
       notes: z.string().trim().max(2000).optional().describe("Notes de la carte"),
+      forcer_doublon: z.boolean().optional().describe("true : autorise une carte hôtel qui recoupe une réservation déjà facturée. Journalisé"),
       reference_le: z
         .string()
         .trim()
@@ -2748,7 +2755,7 @@ export const MCP_TOOLS: ToolDef[] = [
     name: "ajouter_carte",
     write: true,
     description:
-      "Ajoute une carte au dossier, comme le formulaire d’étape : train, transfert, activité, voiture, bateau, assurance, frais, chauffeur, VIP, visa, enregistrement, dépense, accueil, vol ou hôtel. La carte reste cachée. Le séjour caché ne débite pas. Aucun message. Pour une dépense, prix est en euros : une devise citée dans le titre, par exemple « (39 863,32 MXN) », ne convertit pas ce montant. Une saisie hors euros passe par details.devise. Pour un train, details.voiture et details.places (« Prénom 320, … ») sont recopiés sur chaque passager (voiture, seat). Une place absente reste vide. La visibilité ne change pas. Vol et hôtel détaillés : ajouter_vol et ajouter_hotel. Pas de numéro de pièce ni de carte.",
+      "Ajoute une carte au dossier, comme le formulaire d’étape : train, transfert, activité, voiture, bateau, assurance, frais, chauffeur, VIP, visa, enregistrement, dépense, accueil, vol ou hôtel. La carte reste cachée. Le séjour caché ne débite pas. Aucun message. Pour une dépense, prix est en euros : une devise citée dans le titre, par exemple « (39 863,32 MXN) », ne convertit pas ce montant. Une saisie hors euros passe par details.devise. Pour un train, details.voiture et details.places (« Prénom 320, … ») sont recopiés sur chaque passager (voiture, seat). Une place absente reste vide. La visibilité ne change pas. Vol et hôtel détaillés : ajouter_vol et ajouter_hotel. Même référence et même séjour : la carte existante est complétée. forcer_doublon true crée quand même, journalisé. Pas de numéro de pièce ni de carte.",
     input: {
       dossier_id: z.string().trim().max(80).optional(),
       reference: z.string().trim().max(80).optional(),
@@ -2764,6 +2771,8 @@ export const MCP_TOOLS: ToolDef[] = [
         .record(z.string(), z.unknown())
         .optional()
         .describe("Champs de la carte, sans numéro de pièce. Dépense hors euros : details.devise (ex. MXN) et le montant dans cette devise"),
+      forcer_doublon: z.boolean().optional().describe("true : crée une seconde carte malgré une réservation déjà au dossier. Journalisé"),
+      confirmer_doublon: z.boolean().optional().describe("true : confirme un même hôtel et les mêmes dates sans référence commune"),
     },
     run: (args) => ajouterCarte(args),
   },
@@ -2799,6 +2808,7 @@ export const MCP_TOOLS: ToolDef[] = [
         .boolean()
         .optional()
         .describe("Retire la lecture douteuse. Les autres détails restent"),
+      forcer_doublon: z.boolean().optional().describe("true : autorise une carte qui recoupe une réservation déjà au dossier. Journalisé"),
     },
     run: (args) => modifierCarte(args),
   },

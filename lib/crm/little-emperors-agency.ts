@@ -392,23 +392,21 @@ export async function bookLeAgencyStay(
     prix_vente: sell,
     rooms: [{ type: quote.roomName, guests: guest, ...(quote.board ? { board: quote.board } : {}) }],
   };
-  const inserted = await input.supabase
-    .from("crm_booking_items")
-    .insert({
-      booking_id: bookingId,
-      kind: "hotel",
-      title: details.hotel_name,
-      supplier: "Little Emperors",
-      confirmation_ref: confirmation,
-      start_at: quote.checkIn,
-      end_at: quote.checkOut,
-      amount: sell,
-      visible_to_client: false,
-      include_in_ledger: false,
-      details,
-    })
-    .select("id")
-    .single();
+  const { insertItemRow } = await import("@/lib/crm/booking-item-write");
+  const inserted = await insertItemRow(input.supabase, {
+    booking_id: bookingId,
+    kind: "hotel",
+    title: details.hotel_name,
+    supplier: "Little Emperors",
+    confirmation_ref: confirmation,
+    start_at: quote.checkIn,
+    end_at: quote.checkOut,
+    amount: sell,
+    supplier_paid: true,
+    visible_to_client: false,
+    include_in_ledger: false,
+    details,
+  });
   const itemId = (inserted.data as { id?: string } | null)?.id || null;
   const avertissement = inserted.error || !itemId ? "La réservation est créée. La carte du dossier n’a pas été écrite." : null;
 

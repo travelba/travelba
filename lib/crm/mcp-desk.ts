@@ -539,6 +539,8 @@ export async function ajouterCarte(input: Record<string, unknown>, deps: DeskDep
   const kind = kindOf(input.type);
   if (!kind) throw new McpWriteError("Type de carte inconnu.");
   const body = cardBody(input, kind);
+  if (input.forcer_doublon === true) body.forcer_doublon = true;
+  if (input.confirmer_doublon === true) body.confirmer_doublon = true;
   const booking = await bookingOf(input, deps);
   const add = deps.addCard ?? addStaffBookingCard;
   const result = await add(clientOf(deps, Boolean(deps.addCard)), booking.id, body);
@@ -548,6 +550,9 @@ export async function ajouterCarte(input: Record<string, unknown>, deps: DeskDep
     dossier_id: booking.id,
     reference: booking.reference,
     avertissement: result.ledgerWarning,
+    ...(result.completed
+      ? { carte_completee: true, message: result.message || "La carte existante a été complétée." }
+      : {}),
   };
 }
 
@@ -599,6 +604,7 @@ export async function modifierCarte(input: Record<string, unknown>, deps: DeskDe
     if ("error" in chosen) throw new McpWriteError(chosen.error);
     body.mb3m_activity = chosen.value === "land" ? "land" : "automatique";
   }
+  if (input.forcer_doublon === true) body.forcer_doublon = true;
   const patch = deps.patchCard ?? patchStaffBookingCard;
   const result = await patch(clientOf(deps, Boolean(deps.patchCard)), booking.id, carteId, body);
   if ("error" in result) throw new McpWriteError(result.error);
